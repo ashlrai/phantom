@@ -2388,7 +2388,8 @@ implementation escalates only for an explicit implementation bottleneck.
 # Outcome-driven router weight proposals
 
 `src/core/router/tune.ts` exports `tuneRouterWeights({runsDir?, minSample?,
-maxShift?, apply?, now?})` returning `router.tune.report.v1`. It folds
+maxShift?, apply?, now?, communitySeats?})` returning `router.tune.report.v1`.
+It folds
 `metrics/jobs.jsonl` through the `router.outcome.v1` reader and joins
 `work-market.v1` `route_decision` rows by job for `work_class`/`chosen_lane`
 fallback only; both ledgers read bounded newest-bytes tails, with
@@ -2469,7 +2470,21 @@ receipt stands and a later unmeasured launch clears an earlier posture,
 so each block describes the last recorded dispatch or detection
 environment, never an average over attempts. Advisory context never
 folded into the weight, each block null when no member recorded that
-family's evidence. Proposed
+family's evidence. The report also carries the outside-PR community-seat
+tallies an optional `communitySeats` read supplies — an
+`OutsidePrCommunitySeatsRead` (`readOutsidePrCommunitySeats` over
+`metrics/outside-pr-outcomes.jsonl`, community-seats.ts), reported as
+`community_seats_state`/`community_seats_truncated`/
+`community_seats_ignored`/`community_seats_window_days` plus
+`community_seats`/`community_seats_areas`/`community_seats_coverage`,
+the same per-attributed-agent outside-PR tallies
+`router.weight-proposals` carries. The journal is independent of the
+jobs ledger: the seats report whenever a read was supplied, even when
+the outcome fold found no usable jobs ledger, and outside PRs carry no
+lane or work_class so the tallies are advisory context that never
+enters a cohort or its weight; absent the option,
+`community_seats_state` is 'unreported', distinct from 'missing'.
+Proposed
 weights are the cohort
 merge rate over the work-class pool merge rate clamped
 to `1 ± maxShift` (defaults 5 and 0.1). `apply` appends deduplicated

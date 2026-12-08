@@ -5,6 +5,12 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { cmdRouter } from '../src/cli/router.js';
+import { readOutsidePrCommunitySeats } from '../src/core/router/community-seats.js';
+import {
+  OUTSIDE_PR_OUTCOME_JOURNAL_NAME,
+  OUTSIDE_PR_OUTCOME_SCHEMA,
+  OUTSIDE_PR_SCAN_SCHEMA,
+} from '../src/core/fleet/outside-pr-outcome-ledger.js';
 import { tuneRouterWeights } from '../src/core/router/tune.js';
 
 const roots: string[] = [];
@@ -40,6 +46,40 @@ function decision(jobId: string, workClass: string, chosenLane: string | null): 
 /** n jobs on one lane, `merged` of them merged. */
 function cohortJobs(prefix: string, lane: string, n: number, merged: number): string[] {
   return Array.from({ length: n }, (_, i) => job(`${prefix}${i}`, lane, i < merged));
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const daysAgoIso = (days: number): string => new Date(Date.now() - days * DAY_MS).toISOString();
+
+/** A fleet.outside-pr-outcome.v1 row in the shape outside-outcome-sync.ts appends. */
+function outsideOutcome(
+  repo: string,
+  number: number,
+  verdict: 'yes' | 'no' | 'unknown',
+  agent: string | null,
+  mergedDaysAgo: number,
+  over: Record<string, unknown> = {},
+): string {
+  return JSON.stringify({
+    v: 1, kind: OUTSIDE_PR_OUTCOME_SCHEMA, at: new Date().toISOString(),
+    repo, number, title: `outside fix ${number}`, author: 'ext-dev', agent, model: null,
+    mergedAt: daysAgoIso(mergedDaysAgo), reverted: verdict, ...over,
+  });
+}
+
+/** A fleet.outside-pr-scan.v1 coverage receipt in the shape the sync appends. */
+function outsideScan(over: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    v: 1, kind: OUTSIDE_PR_SCAN_SCHEMA, at: new Date().toISOString(),
+    sourceState: 'healthy', windowDays: 30, since: daysAgoIso(30), revertLedger: 'read',
+    repos: [{ repo: 'acme/widgets', state: 'healthy', listed: 5, hitLimit: false, prs: 5 }],
+    ...over,
+  });
+}
+
+/** Write the outside-PR journal fixture under a runsDir helper's metrics/. */
+function writeOutsideJournal(root: string, lines: string[]): void {
+  writeFileSync(join(root, 'metrics', OUTSIDE_PR_OUTCOME_JOURNAL_NAME), `${lines.join('\n')}\n`);
 }
 
 describe('tuneRouterWeights', () => {
@@ -784,6 +824,78 @@ describe('tuneRouterWeights', () => {
     await expect(tuneRouterWeights({ runsDir: root, maxShift: 1.5 })).rejects.toThrow(RangeError);
     await expect(tuneRouterWeights({ runsDir: 'relative/dir' })).rejects.toThrow(RangeError);
   });
+
+  it('reports community-seat tallies as advisory context that never feeds the weight', async () => {
+    const jobs = [...cohortJobs('a', 'lane-a', 5, 5), ...cohortJobs('b', 'lane-b', 5, 0)].join('\n');
+    const root = runsDir(jobs);
+    // devin's two merges (one kept, one reverted) plus one unattributed
+    // unknown-verdict merge carrying no area labels; the scan receipt
+    // supplies the coverage context.
+    writeOutsideJournal(root, [
+      outsideOutcome('acme/widgets', 11, 'no', 'devin', 2, { areas: ['src/core'] }),
+      outsideOutcome('acme/widgets', 12, 'yes', 'devin', 4, { areas: ['src/core'] }),
+      outsideOutcome('acme/widgets', 13, 'unknown', null, 6),
+      outsideScan(),
+    ]);
+    const communitySeats = await readOutsidePrCommunitySeats({ runsDir: root });
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW, communitySeats });
+    expect(report.community_seats_state).toBe('read');
+    expect(report.community_seats_window_days).toBe(30);
+    expect(report.community_seats_truncated).toBe(false);
+    expect(report.community_seats_ignored).toBe(0);
+    expect(report.community_seats_coverage).toMatchObject({ source_state: 'healthy', revert_ledger: 'read' });
+    expect(report.community_seats).toHaveLength(2);
+    const devin = report.community_seats!.find((s) => s.agent === 'devin')!;
+    expect(devin).toMatchObject({ agent: 'devin', repos: 1, prs: 2, kept: 1, reverted: 1, unknown: 0 });
+    const unattributed = report.community_seats!.find((s) => s.agent === null)!;
+    expect(unattributed).toMatchObject({ agent: null, prs: 1, kept: 0, reverted: 0, unknown: 1 });
+    // The two labeled devin merges fold into one src/core cell; the
+    // unlabeled unattributed merge lands in the unknown bucket.
+    expect(report.community_seats_areas).toMatchObject({
+      cells: [{ area: 'src/core', agents: 1, prs: 2, kept: 1, reverted: 1, unknown: 0, closed: 0 }],
+      unknown: 1,
+      empty: 0,
+    });
+    // Advisory only: cohorts and weights are identical to a run that
+    // never saw the community read — outside PRs carry no lane/work_class.
+    const bare = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });
+    expect(bare.community_seats_state).toBe('unreported');
+    expect(bare.community_seats).toBeNull();
+    expect(bare.community_seats_areas).toBeNull();
+    expect(bare.community_seats_coverage).toBeNull();
+    expect(bare.community_seats_truncated).toBe(false);
+    expect(bare.community_seats_ignored).toBeNull();
+    expect(bare.community_seats_window_days).toBeNull();
+    expect(report.cohorts).toEqual(bare.cohorts);
+    expect(report.weights).toEqual(bare.weights);
+  });
+
+  it('still reports community seats when the jobs ledger itself is unavailable', async () => {
+    const root = runsDir();
+    writeOutsideJournal(root, [
+      outsideOutcome('acme/widgets', 11, 'no', 'devin', 2),
+      outsideScan(),
+    ]);
+    const communitySeats = await readOutsidePrCommunitySeats({ runsDir: root });
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW, communitySeats });
+    expect(report.inputs.outcomes.state).not.toBe('read');
+    expect(report.cohorts).toHaveLength(0);
+    expect(report.community_seats_state).toBe('read');
+    expect(report.community_seats).toHaveLength(1);
+  });
+
+  it('marks a missing community journal by state, never as zero seats', async () => {
+    const root = runsDir(cohortJobs('a', 'lane-a', 5, 5).join('\n'));
+    const communitySeats = await readOutsidePrCommunitySeats({ runsDir: root });
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW, communitySeats });
+    expect(report.community_seats_state).toBe('missing');
+    expect(report.community_seats).toBeNull();
+    expect(report.community_seats_areas).toBeNull();
+    expect(report.community_seats_coverage).toBeNull();
+    expect(report.community_seats_ignored).toBeNull();
+    expect(report.community_seats_window_days).toBeNull();
+    expect(report.community_seats_truncated).toBe(false);
+  });
 });
 
 describe('phm router tune', () => {
@@ -795,6 +907,48 @@ describe('phm router tune', () => {
     const out = JSON.parse(spy.mock.calls[0]![0] as string);
     expect(out.schema).toBe('router.tune.report.v1');
     expect(out.weights).toHaveLength(2);
+    // No outside-PR journal under this runs dir: a real 'missing' read,
+    // distinct from 'unreported' (the caller never supplied one).
+    expect(out.community_seats_state).toBe('missing');
+    expect(out.community_seats).toBeNull();
+  });
+
+  it('reads the outside-PR journal into the report and renders community seats', async () => {
+    const root = runsDir([...cohortJobs('a', 'lane-a', 5, 5), ...cohortJobs('b', 'lane-b', 5, 0)].join('\n'));
+    writeOutsideJournal(root, [
+      outsideOutcome('acme/widgets', 11, 'no', 'devin', 2, { areas: ['src/core'] }),
+      outsideOutcome('acme/widgets', 12, 'yes', 'devin', 4, { areas: ['src/core'] }),
+      outsideOutcome('acme/widgets', 13, 'unknown', null, 6),
+      outsideScan(),
+    ]);
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const code = await cmdRouter(['tune', '--root', root, '--min-sample', '5', '--json']);
+    expect(code).toBe(0);
+    const out = JSON.parse(spy.mock.calls[0]![0] as string);
+    expect(out.community_seats_state).toBe('read');
+    expect(out.community_seats_window_days).toBe(30);
+    expect(out.community_seats_coverage).toMatchObject({ source_state: 'healthy', revert_ledger: 'read' });
+    expect(out.community_seats).toHaveLength(2);
+    expect(out.community_seats.find((s: { agent: string | null }) => s.agent === 'devin'))
+      .toMatchObject({ agent: 'devin', prs: 2, kept: 1, reverted: 1, unknown: 0 });
+    expect(out.community_seats_areas.cells).toEqual([
+      { area: 'src/core', agents: 1, prs: 2, kept: 1, reverted: 1, unknown: 0, closed: 0 },
+    ]);
+    expect(out.community_seats_areas.unknown).toBe(1);
+    // Seats never enter the proposals: the same two cohorts and weights
+    // a run without the journal produces.
+    expect(out.cohorts).toHaveLength(2);
+    expect(out.weights).toHaveLength(2);
+
+    spy.mockClear();
+    const textCode = await cmdRouter(['tune', '--root', root, '--min-sample', '5']);
+    expect(textCode).toBe(0);
+    const text = spy.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(text).toContain('community seats (outside-pr-outcomes.jsonl, 30d window');
+    expect(text).toContain('devin: prs=2 reverted=1 kept=1 unknown=0 durability=50.0% over 2 resolved');
+    expect(text).toContain('unattributed: prs=1 reverted=0 kept=0 unknown=1 durability=unknown');
+    expect(text).toContain('src/core: prs=2 kept=1 reverted=1 unknown=0 closed=0 agents=1');
+    expect(text).toContain('area coverage: 1 submission(s) carried no area evidence, 0 recorded no directory surface');
   });
 
   it('exits 2 on bad flags and relative roots', async () => {
