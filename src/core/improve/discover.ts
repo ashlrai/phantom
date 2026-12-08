@@ -12,7 +12,8 @@
  *   - the loop's own evidence-backed proposals (declined handoffs, steward
  *     retention, team feedback), in their public form;
  *   - the fleet's own outcome learning: recurring breakage, revert, dirty,
- *     fixup, empty-failure, launch-death, publish-death, pool-cap and
+ *     fixup, empty-failure, launch-death, publish-death, pool-cap,
+ *     provider-wall, review-reject and
  *     low-merge patterns the jobs ledger and dispatch log already prove
  *     (fleetLearningBacklogItems below), so the fleet's self-diagnosed
  *     improvement work reaches the backlog that does it;
@@ -10147,7 +10148,8 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
 // the dispatch event log and jobs ledger into per-cell statistics and
 // already computes the self-improvement work those statistics justify:
 // `improvementJobs` — recurring breakage, revert, dirty, fixup,
-// empty-failure, launch-death, publish-death, pool-cap and low-merge
+// empty-failure, launch-death, publish-death, pool-cap, provider-wall,
+// review-reject and low-merge
 // patterns, each
 // with a concrete task ("add a regression check that fails before merge").
 // Until now those jobs only surfaced in `phm fleet outcomes`, a report
@@ -10190,6 +10192,12 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
 //    the review-bounce cause the generic closed state cannot name. An
 //    absent or unreadable journal contributes nothing, never a
 //    fabricated rejection.
+//  - Provider walls join without any caller argument: the jobs
+//    ledger's own session-handoff advisory and autobackoff hold
+//    receipts attribute to the attempt whose launch era contains them,
+//    so recurring confirmed walls surface as the provider-wall pattern
+//    from the same bounded tail — merged and reverted attempts keep
+//    their verdicts.
 //  - Unknown stays unknown. Cells exist only for measured attempts;
 //    patterns fire only at the fold's own RECURRING_FAILURES threshold,
 //    and a missing or unreadable source contributes nothing — never a

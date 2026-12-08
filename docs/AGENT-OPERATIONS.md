@@ -259,7 +259,16 @@ each emptied job to `already_done`/`pool_cap`/`blocked`/`no_change_needed`/
 improvement pattern — a quota death the class counts cannot name — while
 `already_done`/`no_change_needed` tags count `emptyNoops` as evidence,
 never a pattern. The tag is consumed by the job's first recorded empty
-close so a relaunch's repeated empties never double-count. Batch
+close so a relaunch's repeated empties never double-count. The jobs
+ledger's own provider-wall receipts join without any caller argument —
+the session-handoff advisory's `rate-limit` verdict and the autobackoff
+scanners' `autobackoff_hold` receipts, the same rows `phm learn propose`
+re-themes 'capacity': because the scanners write after the run ends, the
+fold attributes each receipt to the attempt whose launch era contains it
+and a `closed` attempt with an in-era receipt counts `wallDeaths` (with
+`wallCauses` tallying the newest in-era receipt's label per attempt),
+feeding the `provider-wall` improvement pattern — merged and reverted
+attempts keep their verdicts. Batch
 sessions count per member: a `batch_claim` row is the member's dispatch
 record and the session's `launch` row (under its `RQ-BATCH-*` id) opens one
 attempt per member; a requeue-word `task_outcome` or a session-id

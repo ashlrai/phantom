@@ -1187,6 +1187,117 @@ describe('outcome learning', () => {
       expect(view.cells[0]!.reviewRejectRate).toBeCloseTo(1);
     });
 
+    it('counts recorded provider-wall deaths as named cell evidence', () => {
+      const launch = (job: string, ts: string) =>
+        JSON.stringify({ event: 'launch', job, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts });
+      const finish = (job: string, tokens: number, empty = false) =>
+        JSON.stringify({ event: 'finish', job, lane: 'devin', tokens_total: tokens, wall_s: 200, ...(empty ? { empty: true } : {}) });
+      const advisory = (job: string, trigger: string, ts: string, schema = 'session-failover.v1') =>
+        JSON.stringify({ schema, event: 'session_handoff_advisory', advisory: true, job, lane: 'devin', trigger, ts });
+      const hold = (job: string, pattern: string, ts: string) =>
+        JSON.stringify({ event: 'autobackoff_hold', lane: 'devin', job, pattern, until: '2026-11-02T00:00:00+00:00', src: 'cli_line', ts });
+      const verdict = (job: string, pr: number, outcome: 'MERGED' | 'CLOSED', ts: string) =>
+        JSON.stringify({
+          event: 'publish', source: 'metrics-outcomes-reconciler', jobId: job,
+          prUrl: `https://github.com/ashlrai/phantom/pull/${pr}`, outcome,
+          ...(outcome === 'MERGED' ? { mergedAt: ts } : { closedAt: ts }), ts,
+        });
+      const ledger = [
+        // J-W1's empty finish closes the attempt; the advisory the scanner
+        // writes after the run ends still lands inside the attempt's era —
+        // post-hoc receipts are the normal case, not the exception.
+        launch('J-W1', '2026-11-01T00:00:00+00:00'),
+        finish('J-W1', 300, true),
+        advisory('J-W1', 'rate-limit', '2026-11-01T00:30:00+00:00'),
+        // J-W2 and J-W3 close on reconciler CLOSED verdicts; J-W3's receipt
+        // lands after the verdict stamp — still the same attempt era.
+        launch('J-W2', '2026-11-01T01:00:00+00:00'),
+        finish('J-W2', 400),
+        hold('J-W2', 'codex_usage_limit', '2026-11-01T01:30:00+00:00'),
+        verdict('J-W2', 201, 'CLOSED', '2026-11-01T02:00:00+00:00'),
+        launch('J-W3', '2026-11-01T02:00:00+00:00'),
+        finish('J-W3', 500),
+        verdict('J-W3', 202, 'CLOSED', '2026-11-01T03:00:00+00:00'),
+        advisory('J-W3', 'rate-limit', '2026-11-01T03:30:00+00:00'),
+        // J-W4 merged: the wall receipt in its era is episode evidence —
+        // a retried-into-merge job's wall never counts, matching the
+        // learn propose re-theme's merged-job rule.
+        launch('J-W4', '2026-11-01T04:00:00+00:00'),
+        finish('J-W4', 600),
+        advisory('J-W4', 'rate-limit', '2026-11-01T04:30:00+00:00'),
+        verdict('J-W4', 203, 'MERGED', '2026-11-01T05:00:00+00:00'),
+        // J-W5's receipt predates its launch: it belongs to an era this
+        // fold never counted, so the close stays a plain failure.
+        advisory('J-W5', 'rate-limit', '2026-11-01T05:30:00+00:00'),
+        launch('J-W5', '2026-11-01T06:00:00+00:00'),
+        finish('J-W5', 700, true),
+        // J-W6 walls twice: the hold between the empty close and the
+        // relaunch belongs to attempt one; the second hold belongs to
+        // the relaunched attempt — each dead attempt counts once.
+        launch('J-W6', '2026-11-01T07:00:00+00:00'),
+        finish('J-W6', 800, true),
+        hold('J-W6', 'grok_build_rate_limit', '2026-11-01T07:30:00+00:00'),
+        launch('J-W6', '2026-11-01T08:00:00+00:00'),
+        finish('J-W6', 900, true),
+        hold('J-W6', 'devin_auth_failure', '2026-11-01T08:30:00+00:00'),
+        // J-W11's first attempt closed before any wall was recorded; the
+        // hold lands inside the relaunched attempt's era, so only the
+        // second attempt counts — era isolation keeps the first close a
+        // plain failure.
+        launch('J-W11', '2026-11-01T09:00:00+00:00'),
+        finish('J-W11', 300, true),
+        launch('J-W11', '2026-11-01T10:00:00+00:00'),
+        finish('J-W11', 400),
+        hold('J-W11', 'claude_usage_limit', '2026-11-01T10:30:00+00:00'),
+        verdict('J-W11', 211, 'CLOSED', '2026-11-01T11:00:00+00:00'),
+        // The excluded receipt kinds: quota-exhausted is a dispatch-market
+        // verdict, not a run failure; a foreign schema, an unbounded
+        // pattern and a pool throttle row never join either.
+        launch('J-W7', '2026-11-01T12:00:00+00:00'),
+        finish('J-W7', 300, true),
+        advisory('J-W7', 'quota-exhausted', '2026-11-01T12:30:00+00:00'),
+        launch('J-W8', '2026-11-01T13:00:00+00:00'),
+        finish('J-W8', 300, true),
+        advisory('J-W8', 'rate-limit', '2026-11-01T13:30:00+00:00', 'other.v9'),
+        launch('J-W9', '2026-11-01T14:00:00+00:00'),
+        finish('J-W9', 300, true),
+        hold('J-W9', 'NOT A PATTERN!!', '2026-11-01T14:30:00+00:00'),
+        launch('J-W10', '2026-11-01T15:00:00+00:00'),
+        finish('J-W10', 300, true),
+        JSON.stringify({ event: 'pool', job: 'J-W10', lane: 'devin', pattern: 'codex_usage_limit', ts: '2026-11-01T15:30:00+00:00' }),
+        // Receipts that name no counted attempt: an orphaned job and a
+        // batch session id — neither can attribute to an attempt era.
+        hold('J-ORPHAN', 'codex_usage_limit', '2026-11-01T16:00:00+00:00'),
+        advisory('RQ-BATCH-PHANTOM-A1B2C3D4E5F6', 'rate-limit', '2026-11-01T16:30:00+00:00'),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(view.finished).toBe(13);
+      expect(view.malformed).toBe(0);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // W1, W2, W3, both of W6's attempts and W11's relaunched attempt
+      // died on recorded walls; W4's merge, W5's pre-launch receipt,
+      // W11's first close and the excluded receipt kinds do not count.
+      expect(cell).toMatchObject({ attempts: 13, merges: 1, goodMerges: 1, wallDeaths: 6 });
+      expect(cell?.wallDeathRate).toBeCloseTo(6 / 13);
+      expect(cell?.wallCauses).toEqual([
+        { cause: 'rate-limit', count: 2 },
+        { cause: 'claude_usage_limit', count: 1 },
+        { cause: 'codex_usage_limit', count: 1 },
+        { cause: 'devin_auth_failure', count: 1 },
+        { cause: 'grok_build_rate_limit', count: 1 },
+      ]);
+      const patterns = view.improvementJobs
+        .filter((job) => job.resource === 'devin' && job.repo === 'phantom' && job.jobType === 'work')
+        .map((job) => job.pattern);
+      expect(patterns).toContain('provider-wall');
+      const wallJob = view.improvementJobs.find((job) => job.pattern === 'provider-wall');
+      expect(wallJob).toMatchObject({ attempts: 13, resource: 'devin', repo: 'phantom', jobType: 'work' });
+      expect(wallJob?.rate).toBeCloseTo(6 / 13);
+      expect(wallJob?.task).toContain('6 of 13');
+      expect(wallJob?.task).toContain('rate-limit (2)');
+      expect(formatOutcomeLearning(view)).toContain('6 provider-walled');
+    });
+
     it('skips node-pool producer rows instead of counting them malformed or minting attempts', () => {
       const ledger = [
         // fleet.session-pool.v1 lifecycle rows: `job` is the per-attempt id

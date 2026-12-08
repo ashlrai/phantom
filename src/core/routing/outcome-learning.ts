@@ -23,7 +23,7 @@ export const OUTCOME_LEARNING_SCHEMA = 'routing.outcome-learning.v1' as const;
 /** Three failures is the smallest run that is more than a pair of coincidences. */
 const RECURRING_FAILURES = 3;
 
-export type ImprovementPattern = 'breakage' | 'revert' | 'dirty' | 'fixup' | 'empty-failure' | 'launch-death' | 'publish-death' | 'pool-cap' | 'review-reject' | 'low-merge';
+export type ImprovementPattern = 'breakage' | 'revert' | 'dirty' | 'fixup' | 'empty-failure' | 'launch-death' | 'publish-death' | 'pool-cap' | 'provider-wall' | 'review-reject' | 'low-merge';
 export type LearnedPriority = 'critical' | 'normal';
 export type LearnedAction = 'dispatch' | 'wait' | 'nowhere';
 
@@ -129,6 +129,35 @@ export interface OutcomeCellView {
    * guessed cause, when the caller supplies no reject evidence.
    */
   reviewRejects: number;
+  /**
+   * Attempts resolved `closed` while a recorded provider-wall receipt
+   * for the job fell inside the attempt's launch era — the jobs
+   * ledger's own post-hoc proof a run died on a provider wall: the
+   * session-handoff advisory's `rate-limit` verdict (schema
+   * `session-failover.v1`) and the autobackoff scanners' hold receipts
+   * (a bounded pattern id), the same rows learn/propose.ts re-themes
+   * 'capacity'. The scanners write after the run ends, so the fold
+   * attributes by attempt era — the receipt's line inside
+   * [launch, next launch) — rather than ordering it against the
+   * terminal stamp; a relaunch's repeated walls count each dead
+   * attempt once, a wall during a merged or reverted attempt is
+   * episode evidence and never counts, and a receipt outside every
+   * recorded attempt era stays unattributed. Only the jobs-ledger
+   * dialect produces them; the count stays zero, unknown rather than
+   * a guessed cause, when no wall receipt was recorded.
+   */
+  wallDeaths: number;
+  /**
+   * The newest in-era provider-wall receipt's cause label per walled
+   * attempt — the advisory's `rate-limit` trigger or a hold's bounded
+   * pattern id, the producers' own words — tallied per cell, sorted by
+   * count descending then label and capped at the top eight; null
+   * when no member recorded a wall. Evidence beside `wallDeaths`: it
+   * names which wall kept killing the cell's attempts — a usage-limit
+   * hold and an auth failure need different fixes. Never the pooled
+   * seat score.
+   */
+  wallCauses: { cause: string; count: number }[] | null;
   usage: number;
   /**
    * Sum of the measured usage readings in the dispatch log's allowance unit
@@ -155,6 +184,8 @@ export interface OutcomeCellView {
   poolCapRate: number;
   /** reviewRejects over attempts; 0 when no attempt recorded one. */
   reviewRejectRate: number;
+  /** wallDeaths over attempts; 0 when no attempt recorded one. */
+  wallDeathRate: number;
   meanUsage: number;
   meanMinutesToMerge: number | null;
 }
@@ -242,6 +273,12 @@ interface Cell extends OutcomeCellView {
   timedMerges: number;
   /** Attempts whose usage was measured or estimated. Internal to the fold; the view reports usage/attempts. */
   usageAttempts: number;
+  /**
+   * Internal per-label tally behind the published `wallCauses` list —
+   * `wallCauses` itself stays null on the cell and publish() renders
+   * the sorted, capped view from this map.
+   */
+  wallCauseCounts: Map<string, number>;
 }
 
 interface AssignEvent {
@@ -333,6 +370,21 @@ interface OutcomeEvent {
    * join; jobs-ledger only.
    */
   reviewReject?: boolean;
+  /**
+   * The attempt resolved `closed` while a recorded provider-wall
+   * receipt for its job fell inside the attempt's launch era — the
+   * fleet's confirmed proof the run died on a usage-limit, quota or
+   * auth wall. Set by the post-pass era join; jobs-ledger only;
+   * counted in the cell's `wallDeaths`.
+   */
+  wallDeath?: boolean;
+  /**
+   * The newest in-era provider-wall receipt's cause label — the
+   * advisory's `rate-limit` trigger or a hold's bounded pattern id.
+   * Set only alongside `wallDeath`; tallied in the cell's
+   * `wallCauses`.
+   */
+  wallCause?: string;
 }
 
 type ParsedEvent = AssignEvent | OutcomeEvent;
@@ -376,8 +428,9 @@ const PATTERN_ORDER: Readonly<Record<ImprovementPattern, number>> = {
   'launch-death': 5,
   'publish-death': 6,
   'pool-cap': 7,
-  'review-reject': 8,
-  'low-merge': 9,
+  'provider-wall': 8,
+  'review-reject': 9,
+  'low-merge': 10,
 };
 
 function ident(value: unknown): value is string {
@@ -545,9 +598,11 @@ function blankCell(resource: string, model: string, jobType: string, repo: strin
     resource, model, jobType, repo,
     attempts: 0, censored: 0, reverted: 0, merges: 0, goodMerges: 0, breakages: 0, dirty: 0, fixups: 0,
     emptyFailures: 0, launchDeaths: 0, publishDeaths: 0, poolCaps: 0, emptyNoops: 0, reviewRejects: 0,
+    wallDeaths: 0, wallCauses: null, wallCauseCounts: new Map(),
     usage: 0, usageAllowance: 0, usageAllowanceKnown: 0, mergeMinutes: 0, timedMerges: 0, usageAttempts: 0,
     mergeRate: 0, goodMergeRate: 0, breakageRate: 0, dirtyRate: 0, fixupRate: 0,
     emptyFailureRate: 0, launchDeathRate: 0, publishDeathRate: 0, poolCapRate: 0, reviewRejectRate: 0,
+    wallDeathRate: 0,
     meanUsage: 0, meanMinutesToMerge: null,
   };
 }
@@ -556,11 +611,23 @@ function cellKey(resource: string, model: string, jobType: string, repo: string)
   return `${resource}\0${model}\0${jobType}\0${repo}`;
 }
 
+/** The published wall-cause tally keeps the top eight labels, largest first. */
+const WALL_CAUSE_TALLY_LIMIT = 8;
+
+function wallCausesView(counts: ReadonlyMap<string, number>): { cause: string; count: number }[] | null {
+  if (counts.size === 0) return null;
+  return [...counts.entries()]
+    .map(([cause, count]) => ({ cause, count }))
+    .sort((a, b) => b.count - a.count || a.cause.localeCompare(b.cause))
+    .slice(0, WALL_CAUSE_TALLY_LIMIT);
+}
+
 function publish(cell: Cell): OutcomeCellView {
   const attempts = cell.attempts;
-  const { mergeMinutes, timedMerges, usageAttempts: _usageAttempts, ...view } = cell;
+  const { mergeMinutes, timedMerges, usageAttempts: _usageAttempts, wallCauseCounts, wallCauses: _wallCauses, ...view } = cell;
   return {
     ...view,
+    wallCauses: wallCausesView(wallCauseCounts),
     mergeRate: attempts > 0 ? cell.merges / attempts : 0,
     goodMergeRate: attempts > 0 ? cell.goodMerges / attempts : 0,
     breakageRate: attempts > 0 ? cell.breakages / attempts : 0,
@@ -571,6 +638,7 @@ function publish(cell: Cell): OutcomeCellView {
     publishDeathRate: attempts > 0 ? cell.publishDeaths / attempts : 0,
     poolCapRate: attempts > 0 ? cell.poolCaps / attempts : 0,
     reviewRejectRate: attempts > 0 ? cell.reviewRejects / attempts : 0,
+    wallDeathRate: attempts > 0 ? cell.wallDeaths / attempts : 0,
     meanUsage: attempts > 0 ? cell.usage / attempts : 0,
     meanMinutesToMerge: timedMerges > 0 ? mergeMinutes / timedMerges : null,
   };
@@ -675,6 +743,17 @@ function fold(events: readonly ParsedEvent[], malformed: number, censor?: Censor
     // cell's count records that independent review is why it produced
     // nothing.
     if (event.reviewReject === true) cell.reviewRejects += 1;
+    // A recorded provider wall is additive named-cause evidence like the
+    // other dead-attempt flags: the attempt keeps its `closed` state
+    // while the cell's count and per-cause tally record that a
+    // confirmed provider wall — not an unexplained close — is why it
+    // produced nothing.
+    if (event.wallDeath === true) {
+      cell.wallDeaths += 1;
+      if (event.wallCause !== undefined) {
+        cell.wallCauseCounts.set(event.wallCause, (cell.wallCauseCounts.get(event.wallCause) ?? 0) + 1);
+      }
+    }
     if (!Number.isSafeInteger(cell.attempts) || !Number.isFinite(cell.usage)) {
       malformed += 1;
       continue;
@@ -955,6 +1034,25 @@ function prUrlClaims(lines: readonly string[]): Map<string, string> {
  * recorded empty close consumes it and a relaunch's repeated empties
  * never double-count; `blocked`, `unknown` and foreign tags set neither
  * flag, and absent, empty or unmatched evidence changes nothing.
+ *
+ * The jobs ledger's own provider-wall receipts join without any
+ * caller argument — they are rows of the same text the pass already
+ * parses: the session-handoff advisory's `rate-limit` verdict
+ * (schema `session-failover.v1`) and the autobackoff scanners'
+ * `autobackoff_hold` receipts (a bounded pattern id — the producers
+ * and the excluded `quota-exhausted`/`pool` rows are the ones
+ * learn/propose.ts's providerWallReceipt documents). The scanners
+ * write after the run ends, so a receipt cannot be ordered against
+ * the terminal stamp: the post-pass attributes each receipt to the
+ * attempt whose launch window — its launch line through the line
+ * before the job's next launch — contains it, and a closed attempt
+ * with any in-era receipt resolves with `wallDeath` plus `wallCause`,
+ * the newest in-era receipt's label, counted in the cell's
+ * `wallDeaths`/`wallCauses` and read by the `provider-wall`
+ * improvement pattern. Merged and reverted attempts keep their
+ * verdict — a wall during shipped work is episode evidence —
+ * receipts outside every recorded attempt era stay unattributed, and
+ * absent receipts change nothing.
  */
 function ledgerAssign(row: Record<string, unknown>): AssignEvent | null {
   const job = ledgerJobId(row);
@@ -1006,6 +1104,45 @@ function ledgerPublishDeathClass(value: string): boolean {
   return value === 'empty' || value === 'archived' || value === 'denied' || value.startsWith('abort_');
 }
 
+/**
+ * The jobs ledger's own provider-wall receipts — the fleet's recorded
+ * proof a run died on a provider wall, mirrored from the producers
+ * learn/propose.ts's providerWallReceipt documents (the router outcome
+ * fold reads the same rows): the session-handoff advisory's `rate-limit`
+ * verdict (contrib/mac/session_handoff.py — a run attempt's log tail
+ * matched a usage-limit pattern AND the attempt failed or produced no
+ * usable work) and the autobackoff scanners' `autobackoff_hold`
+ * receipts (contrib/mac/dispatchd.py — a confirmed usage/quota or auth
+ * wall hold, written only after the run's outcome was proven failed or
+ * workless). Both are per-job post-hoc cause evidence, never terminal
+ * rows. The advisory's `quota-exhausted` verdict is a pending-job
+ * market decision about dispatch, not a run failure, and the
+ * slot-throttle `pool` rows are scan-time log-tail detections that
+ * fire on recovered and in-flight runs alike — neither joins.
+ */
+const HANDOFF_SCHEMA = 'session-failover.v1';
+const HANDOFF_EVENT = 'session_handoff_advisory';
+const WALL_HOLD_EVENT = 'autobackoff_hold';
+/** The bounded pattern-id shape every producer hold row carries (the router fold's LEDGER_LABEL). */
+const WALL_PATTERN = /^[a-z0-9][a-z0-9_.-]{0,127}$/;
+
+/**
+ * The cause label a provider-wall receipt records — the advisory's
+ * `rate-limit` trigger or a hold's bounded pattern id, the producers'
+ * own words — or null when the row is not one of the two receipt
+ * kinds. The label feeds the cell's `wallCauses` tally verbatim.
+ */
+function providerWallCause(row: Record<string, unknown>, event: string | null): string | null {
+  if (event === HANDOFF_EVENT) {
+    return row['schema'] === HANDOFF_SCHEMA && row['trigger'] === 'rate-limit' ? 'rate-limit' : null;
+  }
+  if (event === WALL_HOLD_EVENT) {
+    const pattern = row['pattern'];
+    return typeof pattern === 'string' && WALL_PATTERN.test(pattern) ? pattern : null;
+  }
+  return null;
+}
+
 function parseJobsLedgerEvents(
   text: string,
   revertedPrKeys?: ReadonlySet<string> | null,
@@ -1037,6 +1174,26 @@ function parseJobsLedgerEvents(
   // finish consumes it and a relaunch's repeated empties never
   // double-count the same tag.
   const consumedEmptyTags = new Set<string>();
+  // Every launch line per job — launchAtByJob/launchLineByJob keep only
+  // the newest for the revert join, while the provider-wall post-pass
+  // needs each attempt's era boundary: a receipt belongs to the attempt
+  // whose [launch, next launch) window contains its line.
+  const launchLinesByJob = new Map<string, number[]>();
+  // Provider-wall receipt lines per job with their cause labels,
+  // collected in file order for the same post-pass.
+  const wallReceiptsByJob = new Map<string, { line: number; cause: string }[]>();
+  // Closed outcome emissions awaiting wall attribution: the event, its
+  // job, and the launch line that was current when it resolved.
+  const wallCandidates: { event: OutcomeEvent; job: string; launchLine: number | null }[] = [];
+  const noteLaunch = (job: string, lineNo: number): void => {
+    const list = launchLinesByJob.get(job) ?? [];
+    list.push(lineNo);
+    launchLinesByJob.set(job, list);
+  };
+  const trackWallCandidate = (event: OutcomeEvent): void => {
+    if (event.state !== 'closed') return;
+    wallCandidates.push({ event, job: event.job, launchLine: launchLinesByJob.get(event.job)?.at(-1) ?? null });
+  };
   const lines = text.split(/\r?\n/);
   // PR URL → job claims for the standing-revert and merge-queue joins,
   // built only when the caller supplied either evidence source; null keeps
@@ -1065,12 +1222,14 @@ function parseJobsLedgerEvents(
   }
   const closeAttempt = (job: string, state: 'closed' | 'reverted' = 'closed', launchDeath = false, publishDeath = false): void => {
     openJobs.delete(job);
-    events.push({
+    const outcome: OutcomeEvent = {
       kind: 'outcome', job, state,
       usage: usageByJob.get(job) ?? null, usageUnit: 'tokens', minutes: null, breakage: 0,
       ...(launchDeath ? { launchDeath: true } : {}),
       ...(publishDeath ? { publishDeath: true } : {}),
-    });
+    };
+    events.push(outcome);
+    trackWallCandidate(outcome);
   };
   for (const [lineNo, line] of lines.entries()) {
     const trimmed = line.trim();
@@ -1087,6 +1246,20 @@ function parseJobsLedgerEvents(
     // from keying usage on its per-claim id.
     if (isNodePoolLedgerRow(row)) continue;
     const eventName = ledgerEventName(row);
+    // Provider-wall receipts are per-job post-hoc cause evidence rows of
+    // this same ledger — collected by line for the post-pass era
+    // attribution below, before any event dispatch can skip them. Batch
+    // session ids are infrastructure and never attempts, matching every
+    // other join's job-id rule.
+    const wallJob = ledgerJobId(row);
+    if (wallJob !== null && ident(wallJob) && !wallJob.startsWith(BATCH_SESSION_PREFIX)) {
+      const wallCause = providerWallCause(row, eventName);
+      if (wallCause !== null) {
+        const receipts = wallReceiptsByJob.get(wallJob) ?? [];
+        receipts.push({ line: lineNo, cause: wallCause });
+        wallReceiptsByJob.set(wallJob, receipts);
+      }
+    }
     if (eventName === 'batch_claim') {
       const assign = ledgerAssign(row);
       const bid = row['batch'];
@@ -1118,6 +1291,7 @@ function parseJobsLedgerEvents(
             events.push({ ...claim.assign, atMs });
             launchAtByJob.set(member, atMs);
             launchLineByJob.set(member, lineNo);
+            noteLaunch(member, lineNo);
             resolvedJobs.delete(member);
             openJobs.add(member);
           }
@@ -1129,6 +1303,7 @@ function parseJobsLedgerEvents(
       events.push(assign);
       launchAtByJob.set(assign.job, assign.atMs);
       launchLineByJob.set(assign.job, lineNo);
+      noteLaunch(assign.job, lineNo);
       resolvedJobs.delete(assign.job);
       openJobs.add(assign.job);
       continue;
@@ -1172,13 +1347,15 @@ function parseJobsLedgerEvents(
               emptyNoop = tag === 'already_done' || tag === 'no_change_needed';
             }
           }
-          events.push({
+          const emptyOutcome: OutcomeEvent = {
             kind: 'outcome', job, state: 'closed',
             usage, usageUnit: 'tokens', minutes: null, breakage: 0,
             ...(emptyFailure ? { emptyFailure: true } : {}),
             ...(poolCap ? { poolCap: true } : {}),
             ...(emptyNoop ? { emptyNoop: true } : {}),
-          });
+          };
+          events.push(emptyOutcome);
+          trackWallCandidate(emptyOutcome);
         }
       }
       continue;
@@ -1289,7 +1466,7 @@ function parseJobsLedgerEvents(
       }
     }
     const heldMerge = state === 'MERGED' && !prReverted && (maxRevertLine.get(job) ?? -1) < lineNo;
-    events.push({
+    const verdict: OutcomeEvent = {
       kind: 'outcome', job,
       state: state === 'MERGED' ? (heldMerge ? 'merged' : 'reverted') : 'closed',
       usage: usageByJob.get(job) ?? null,
@@ -1297,7 +1474,9 @@ function parseJobsLedgerEvents(
       minutes, breakage: brokeMain ? 1 : 0,
       mergeDirty, mergeFixup,
       ...(reviewReject ? { reviewReject: true } : {}),
-    });
+    };
+    events.push(verdict);
+    trackWallCandidate(verdict);
   }
   // An attempt still open whose job carries revert evidence recorded after
   // its own launch produced a merge that did not hold — close it as
@@ -1325,6 +1504,37 @@ function parseJobsLedgerEvents(
     const pubClass = publishClassByJob.get(job);
     if (pubClass === undefined || !ledgerPublishDeathClass(pubClass)) continue;
     closeAttempt(job, 'closed', false, true);
+  }
+  // Provider-wall receipts are per-job post-hoc evidence: the
+  // session-handoff advisory and the autobackoff scanners write them
+  // after the run ends, so a receipt cannot be ordered against the
+  // terminal stamp the way the revert and standing-key joins order
+  // theirs. Attribution is by attempt era instead — a receipt belongs
+  // to the attempt whose launch window contains its line: the launch
+  // that opened the attempt through the line before the job's next
+  // launch. That covers the post-resolution receipt the scanners
+  // write after the close lands, while a receipt recorded before the
+  // attempt's launch or inside a later attempt's window stays with
+  // that era. Only closed attempts can be wall deaths — a merged or
+  // reverted attempt keeps its verdict because a wall during shipped
+  // work is episode evidence — and each walled attempt takes the
+  // newest in-era receipt's cause label for the cell's `wallCauses`
+  // tally.
+  for (const { event, job, launchLine } of wallCandidates) {
+    if (launchLine === null) continue;
+    const launches = launchLinesByJob.get(job);
+    const receipts = wallReceiptsByJob.get(job);
+    if (launches === undefined || receipts === undefined) continue;
+    const nextLaunch = launches.find((line) => line > launchLine);
+    let cause: string | null = null;
+    for (const receipt of receipts) {
+      if (receipt.line < launchLine) continue;
+      if (nextLaunch !== undefined && receipt.line >= nextLaunch) break;
+      cause = receipt.cause;
+    }
+    if (cause === null) continue;
+    event.wallDeath = true;
+    event.wallCause = cause;
   }
   return { events, malformed };
 }
@@ -1433,6 +1643,7 @@ function patternRate(cell: OutcomeCellView, pattern: ImprovementPattern): number
     case 'launch-death': return cell.launchDeathRate;
     case 'publish-death': return cell.publishDeathRate;
     case 'pool-cap': return cell.poolCapRate;
+    case 'provider-wall': return cell.wallDeathRate;
     case 'review-reject': return cell.reviewRejectRate;
     case 'low-merge': return 1 - cell.goodMergeRate;
     default: {
@@ -1486,6 +1697,15 @@ function patternCopy(cell: OutcomeCellView, pattern: ImprovementPattern): { titl
         title: `Stop the pool-cap empty finishes from ${who} on ${where}`,
         task: `${who} finished ${cell.poolCaps} of ${cell.attempts} ${where} empty with the fleet's recorded cause "model limit or quota" — each run spent its allowance and produced nothing publishable. Check the seat's quota posture and reset timing before assigning this cell more work, and find what keeps pushing it past the cap.`,
       };
+    case 'provider-wall': {
+      const causes = cell.wallCauses ?? [];
+      const causePhrase = causes.length === 0 ? ''
+        : ` — recorded causes: ${causes.slice(0, 3).map((cause) => `${cause.cause} (${cause.count})`).join(', ')}`;
+      return {
+        title: `Stop the provider-wall deaths from ${who} on ${where}`,
+        task: `${who} lost ${cell.wallDeaths} of ${cell.attempts} ${where} attempts to recorded provider walls${causePhrase} — each run hit a usage limit, quota or auth wall the fleet's scanners confirmed. Check the seat's quota posture, credential state and provider limits before assigning this cell more work, and find what keeps driving it into the wall.`,
+      };
+    }
     case 'review-reject':
       return {
         title: `Stop the review-rejected closes from ${who} on ${where}`,
@@ -1514,6 +1734,7 @@ function recurringPatterns(cell: OutcomeCellView): ImprovementPattern[] {
   if (cell.launchDeaths >= RECURRING_FAILURES) patterns.push('launch-death');
   if (cell.publishDeaths >= RECURRING_FAILURES) patterns.push('publish-death');
   if (cell.poolCaps >= RECURRING_FAILURES) patterns.push('pool-cap');
+  if (cell.wallDeaths >= RECURRING_FAILURES) patterns.push('provider-wall');
   if (cell.reviewRejects >= RECURRING_FAILURES) patterns.push('review-reject');
   if (failures >= RECURRING_FAILURES && cell.goodMerges * 2 < cell.attempts) patterns.push('low-merge');
   return patterns;
@@ -1574,6 +1795,10 @@ function evidenceFor(learning: OutcomeLearning, resource: string, model: string,
     sum.poolCaps += cell.poolCaps;
     sum.emptyNoops += cell.emptyNoops;
     sum.reviewRejects += cell.reviewRejects;
+    sum.wallDeaths += cell.wallDeaths;
+    for (const { cause, count } of cell.wallCauses ?? []) {
+      sum.wallCauseCounts.set(cause, (sum.wallCauseCounts.get(cause) ?? 0) + count);
+    }
     sum.usage += cell.usage;
     sum.usageAllowance += cell.usageAllowance;
     sum.usageAllowanceKnown += cell.usageAllowanceKnown;
@@ -1944,6 +2169,7 @@ function cellSentence(cell: OutcomeCellView): string {
     ...(cell.censored > 0 ? [`${cell.censored} unmerged past the horizon`] : []),
     ...(cell.poolCaps > 0 ? [`${cell.poolCaps} pool-cap empty`] : []),
     ...(cell.emptyNoops > 0 ? [`${cell.emptyNoops} recorded no-op`] : []),
+    ...(cell.wallDeaths > 0 ? [`${cell.wallDeaths} provider-walled`] : []),
     ...(cell.reviewRejects > 0 ? [`${cell.reviewRejects} review-rejected`] : []),
   ];
   return `${resourceWords(cell.resource)} (${modelWords(cell.model)}) on ${cell.repo} ${cell.jobType} jobs: `
