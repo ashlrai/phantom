@@ -3,8 +3,9 @@ import { readFile, open, mkdir } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { evaluateAdapter, type TuneObservation } from '../core/tune/evaluation.js';
 import { prepareDataset } from '../core/tune/dataset.js';
+import { generateToolDrills, gradeDrillAnswers, parseDrillAnswers, parseToolDrills } from '../core/tune/tool-drill.js';
 
-const USAGE = 'Usage: phm tune prepare <reviewed-samples.jsonl> <new-output-directory> <scrub.pl> | evaluate <paired-report.json>';
+const USAGE = 'Usage: phm tune prepare <reviewed-samples.jsonl> <new-output-directory> <scrub.pl> | evaluate <paired-report.json> | drills <tools-fixture.json> | grade <drills.jsonl> <answers.jsonl>';
 async function boundedRead(path: string): Promise<string> {
   const handle = await open(resolve(path), 'r');
   try {
@@ -16,15 +17,33 @@ async function boundedRead(path: string): Promise<string> {
 }
 export async function cmdTune(args: string[]): Promise<number> {
   if (args.includes('--help') || args.includes('-h')) { console.log(USAGE); return 0; }
-  if (!((args.length === 4 && args[0] === 'prepare') || (args.length === 2 && args[0] === 'evaluate'))) {
-    console.error(USAGE); return 2;
-  }
+  const verb = args[0];
+  const shaped = (verb === 'prepare' && args.length === 4)
+    || (verb === 'evaluate' && args.length === 2)
+    || (verb === 'drills' && args.length === 2)
+    || (verb === 'grade' && args.length === 3);
+  if (!shaped) { console.error(USAGE); return 2; }
   try {
+    if (verb === 'grade') {
+      const report = gradeDrillAnswers(
+        parseToolDrills(await boundedRead(args[1]!)),
+        parseDrillAnswers(await boundedRead(args[2]!)),
+      );
+      console.log(JSON.stringify(report));
+      return 0;
+    }
     const raw = await boundedRead(args[1]!);
-    if (args[0] === 'evaluate') {
+    if (verb === 'evaluate') {
       const input = JSON.parse(raw) as { baseline: TuneObservation[]; candidate: TuneObservation[]; heldoutIds: string[] };
       const report = evaluateAdapter(input.baseline, input.candidate, input.heldoutIds);
       console.log(JSON.stringify(report)); return report.decision === 'reject' ? 1 : 0;
+    }
+    if (verb === 'drills') {
+      const fixtures = JSON.parse(raw) as unknown;
+      if (!Array.isArray(fixtures)) throw new Error('drill fixtures');
+      const out = generateToolDrills(fixtures).map(drill => JSON.stringify(drill)).join('\n');
+      if (out.length > 0) console.log(out);
+      return 0;
     }
     const scanner = resolve(args[3]!);
     // Check tool availability separately: a missing scanner must fail the whole run.
@@ -46,5 +65,10 @@ export async function cmdTune(args: string[]): Promise<number> {
     try { await manifest.writeFile(JSON.stringify(data.manifest, null, 2) + '\n'); }
     finally { await manifest.close(); }
     console.log(JSON.stringify(data.manifest)); return 0;
-  } catch { console.error('Tune refused: invalid input, scanner, bounds, or output. No lane changed.'); return 1; }
+  } catch {
+    console.error(verb === 'prepare'
+      ? 'Tune refused: invalid input, scanner, bounds, or output. No lane changed.'
+      : 'Tune refused: invalid input, bounds, or output. No lane changed.');
+    return 1;
+  }
 }
