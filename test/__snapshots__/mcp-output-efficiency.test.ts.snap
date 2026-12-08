@@ -5265,6 +5265,16 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
+        "priority": {
+          "description": "<description>",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+          ],
+          "type": "string",
+        },
         "provider": {
           "description": "<description>",
           "enum": [
@@ -7273,7 +7283,27 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
         "claimKey": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "excludeOwner": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "job": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "key": {
           "description": "<description>",
           "type": "string",
         },
@@ -7289,6 +7319,26 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "list",
             "show",
             "resume",
+          ],
+          "type": "string",
+        },
+        "owner": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "status": {
+          "description": "<description>",
+          "enum": [
+            "live",
+            "expired",
           ],
           "type": "string",
         },

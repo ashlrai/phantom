@@ -2040,7 +2040,7 @@ error. Exit 0 acquired,
 never permits a merge, a push, or spending.
 
 **Next-job claim.** `phm agents bus work claim-next [<agent>] --lease-ms
-<1..3600000> [--owner <label>] [--job <id>] [--repo <owner/name>]
+<1..3600000> [--owner <label>] [--job <id>] [--key <claimKey>] [--repo <owner/name>]
 [--provider <p>] [--priority P0..P3] [--tier <fast|mid|work|frontier>] [--announcer <agent>]
 [--exclude-announcer <agent>] [--with <peer>]
 [--channel <name>] [--topic <topic>] [--result <reserved|admitted|complete|failed>]
@@ -2085,7 +2085,20 @@ last status move while the job still reads open, the same
 into a status" is one step; a diverged job stays an ordinary open
 candidate (a `failed` report is retryable work, a `complete` one still
 waits on the announcer's reconcile), so the flag narrows which open jobs
-the walk sees, never how a claim lands. Candidates are the filtered open jobs
+the walk sees, never how a claim lands. `--key <claimKey>` is the
+claim-key overlap filter the `claim list --key` read and `claim acquire`
+share: it keeps only jobs declaring a claim key overlapping the query
+under `claimKeysOverlap` — a `repo:` query matches `repo:`/`path:`
+declarations in that repo, a `path:` query matches overlapping path globs
+in that repo plus the covering whole-repo `repo:` claim, and `queue:`/`pr:`
+queries match same-kind keys only — and, unlike the read surfaces' `--key`,
+it also picks the lease: each candidate tries only its declared keys
+overlapping the query, so the acquired claim always lands inside the
+requested scope and a non-overlapping sibling (`queue:` included, which
+never crosses kinds) is never leased in its place. A job whose overlapping
+keys are all held counts `held` while its other declared keys stay out of
+the walk, and a well-formed key nothing overlaps is an honest `empty`,
+never a widened claim. Candidates are the filtered open jobs
 (`queued`/`rescheduled`) with declared claim keys in the feed view's
 newest-first `updatedAt` order — the `--open` rule minus its
 complete-coverage exclusion, so a job whose every key is provably held
@@ -4500,9 +4513,12 @@ argument keys its CLI verb takes — the same `--contains`/`--since`/
 `--before`/`--priority`/`--channel`/`--topic`/`--from`/`--exclude-from`/
 `--with`/`--id`/`--in-reply-to`/`--body-kind` read filters on `next`, the
 `--action` plus per-action `owner`/`leaseMs`/`token`/`outcome` gating on the
-journal and claim-key verbs, and the feed dims (`job`, `repo`, `provider`,
-`tier`, `announcer`, `excludeAnnouncer`, `result`, `diverged`) on
-`work-claim-next` —
+journal and claim-key verbs, and the feed dims (`job`, `key`, `repo`,
+`provider`, `priority`, `tier`, `announcer`, `excludeAnnouncer`, `with`,
+`channel`, `topic`, `result`, `diverged`, `id`, `since`, `before`,
+`contains`) on `work-claim-next` — where `key` is the claim-key overlap
+filter the `--key` flag applies, narrowing candidates to jobs declaring an
+overlapping key and leasing only the overlapping declared keys —
 resolved through the same `parseSince`, `parseClaimKey`, channel-name,
 priority, provider, tier and outcome grammars the CLI flags validate
 against. `to` and `owner` resolve the addressed agent and lease owner the
