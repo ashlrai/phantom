@@ -4451,31 +4451,32 @@ never a command — the receiver still acts only through its own
 sanctioned verbs.
 
 `ashlr_agent_bus_reply` (the native `phm mcp` gateway, append-class) is
-the request→reply→evidence write the send, claim and work-write tools
-leave open: an MCP-connected agent could claim announced work, read every
-thread and post v2 notes but had to shell out to `phm` to answer a bus
-request envelope or post the evidence receipt the work board classifies
-VERIFIED or BLOCKED. One call runs the same `postBusReply` core `phm
-fleet bus-reply`, `phm fleet bus-reply-stdin` and `phm fleet work-result`
-dispatch to: it finds the live request named by `requestId`, posts one
-reply addressed from the request's own recipient label back to its
-sender with the `inReplyTo` citation the thread reads group, and
-deduplicates on the caller's stable `replyId` so a retry never
-double-posts — missing, expired or malformed requests are refused
-honestly. Exactly one reply body is required: `body` is the
-`fleet bus-reply`/`bus-reply-stdin` contract — one plain JSON object,
-never carrying its own `inReplyTo` — while the `fleet work-result`
-evidence form is given as fields (`pr`+`head`, `tests`, `artifact` or
-`blocked`) run through the same `workResultBody` validator, the two
-mutually exclusive. This is the transport-layer reply, not a v2 send:
-the reply's `from`/`to` derive from the request envelope itself, so
-none of the identity-registry resolution or send-gate decision the
-`ashlr_agent_bus_send` ops apply happens here, exactly as the CLI verbs
-behave. Every other argument key — a caller root, path, cwd or clock —
-is refused before any store read, the tool is refused under KILL before
-its handler runs, and the result is the `agent-bus.reply.v1` receipt:
-`posted`/`duplicate` are clean while `request-not-found`,
-`invalid-input` and `transport-refused` carry an `error` field.
+registered but disabled: every call returns the honest refusal
+`Bus replies over MCP are disabled until the caller can be authenticated
+as the request recipient` — never a posted receipt — pending a caller
+authentication the session-free gateway does not yet have. The
+registration stays so the contract remains visible: `requestId`/`replyId`
+and exactly one reply body — `body`, the `fleet bus-reply`/
+`bus-reply-stdin` contract of one plain JSON object never carrying its
+own `inReplyTo`, or the `fleet work-result` evidence fields (`pr`+`head`,
+`tests`, `artifact` or `blocked`) run through the same `workResultBody`
+validator, the two mutually exclusive — still validate against the
+schema, every other argument key — a caller root, path, cwd or clock —
+is refused before any store read, and the tool stays append-class so
+KILL refuses before its handler runs. It stays off because the reply is
+the transport-layer write, not a v2 send: `postBusReply` derives the
+reply's `from`/`to` from the request envelope itself — the reply posts
+from the request's own recipient label back to its sender with the
+`inReplyTo` citation the thread reads group — so an MCP caller could
+answer any request while impersonating its recipient with no identity
+assertion at all, a stronger claim than the self-asserted `from` labels
+the `ashlr_agent_bus_send` ops record as untrusted routing data. Until
+caller authentication lands, the request→reply→evidence half of the
+coordination loop stays on the CLI verbs `phm fleet bus-reply`,
+`phm fleet bus-reply-stdin` and `phm fleet work-result` — the same
+`postBusReply` core with the same `replyId` dedupe, missing/expired
+request refusals and `inReplyTo` citation — and the refusal text names
+them so an agent that only speaks MCP knows where the write lives.
 Routing labels are data, never authenticated identity — posting a reply
 does not mark work completed, release a claim or prove the responder is
 who the routing label names, and a result receipt is evidence, never

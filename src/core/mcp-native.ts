@@ -2743,7 +2743,7 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'ashlr_agent_bus_reply',
-    description: 'Bus replies over MCP are disabled until the caller can be authenticated as the request recipient.',
+    description: 'Bus replies over MCP are disabled until the caller can be authenticated as the request recipient. The registration stays so the contract remains visible — requestId/replyId and exactly one reply body (a body object, or the pr+head/tests/artifact/blocked evidence fields of the `fleet work-result` form) still validate against the schema, and safety stays append so KILL refuses before the handler runs — but every call returns the honest refusal, never a posted receipt. It stays off because postBusReply derives the reply\'s from/to from the request envelope itself — the reply posts from the request\'s own recipient label back to its sender — so an MCP caller could answer any request while impersonating its recipient with no identity assertion at all. Until caller authentication lands, post replies and work-result receipts through `phm fleet bus-reply`, `phm fleet bus-reply-stdin` and `phm fleet work-result` — the same postBusReply core, replyId dedupe and inReplyTo citation — and like every native result the refusal passes the shared secret scrub; routing labels are data, never authenticated identity, and a reply is evidence, never authority.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2761,7 +2761,7 @@ const TOOLS: NativeToolImpl[] = [
     },
     safety: 'append',
     handler: async () => ({
-      error: 'Bus replies over MCP are disabled until the caller can be authenticated as the request recipient.',
+      error: 'Bus replies over MCP are disabled until the caller can be authenticated as the request recipient; post replies with `phm fleet bus-reply`, `phm fleet bus-reply-stdin` or `phm fleet work-result` instead.',
     }),
   },
   {
