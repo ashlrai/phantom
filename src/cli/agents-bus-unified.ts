@@ -75,7 +75,7 @@ ashlr agents bus work post --job <id> --title <text> --repo <owner/name> [--clai
     [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus work status --job <id> --status <${WORK_STATUSES.join('|')}> [--detail <text>] [--to <label>]
     [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
-ashlr agents bus work feed [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--priority P0..P3] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--id <envelope-id>] [--claims] [--open] [--claimable] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>]
+ashlr agents bus work feed [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--priority P0..P3] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--id <envelope-id>] [--key <claimKey>] [--claims] [--open] [--claimable] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work statuses [--job <id>] [--owner <agent>] [--exclude-owner <agent>] [--status <${WORK_STATUSES.join('|')}>] [--provider <p>] [--repo <owner/name>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--claims] [--limit <1-${BUS_WORK_STATUSES_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work claims [--state <${BUS_WORK_CLAIM_STATES.join('|')}>] [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>] [--job <id>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_CLAIMS_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work claim --job <id> --lease-ms <1..3600000> [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]
@@ -494,7 +494,15 @@ include that wire id — the work.post announcement, newest work.status
 receipt or newest work.result receipt the job cites, the same
 busWorkFeedJobCitesEnvelope match work mine --id applies to its job
 sections, so "which feed job does envelope X belong to" is one filtered
-read and an id nothing on the feed cites is an honest empty match. --frame
+read and an id nothing on the feed cites is an honest empty match. --key keeps only jobs
+declaring a claim key overlapping that v2 claim key under the same
+claimKeysOverlap verdict claim list --key, work statuses --key and claim
+acquire apply — a repo: query matches repo:/path: declarations in that
+repo, a path: query matches overlapping path globs plus the covering
+whole-repo repo: claim, and queue:/pr: queries match same-kind keys only;
+the match reads each job's announced claimKeys, never live holds, so it
+needs no claims join — "which announced jobs declare claim scope
+colliding with mine" is one filtered read of the live feed. --frame
 on work feed prints the same feed as one bounded block marked untrusted —
 BEGIN/END UNTRUSTED AGENT BUS WORK FEED markers, the same scrub and 32 KiB
 clip bound the inbox, channel-read, wakes and work-mine frames apply, the
@@ -2108,6 +2116,10 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       if (contains !== undefined && (contains.trim() === '' || contains.length > BUS_WORK_FEED_CONTAINS_MAX)) {
         throw new UsageError(`--contains takes a non-empty search text of at most ${BUS_WORK_FEED_CONTAINS_MAX} characters.`);
       }
+      const claimKey = one('--key');
+      if (claimKey !== undefined && parseClaimKey(claimKey) === undefined) {
+        throw new UsageError('--key must be a v2 claim key (repo:, path:, queue: or pr:).');
+      }
       const resultOutcome = resultArg();
       const limitRaw = one('--limit');
       const limit = limitRaw === undefined ? undefined : integer(limitRaw, '--limit');
@@ -2124,7 +2136,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         { status: status as WorkJob['status'] | undefined, jobId, repo,
           provider: providerRaw as WorkJob['provider'] | undefined, priority: priorityArg(), tier,
           open: open || undefined, claimable: claimable ? true : undefined, diverged: diverged || undefined,
-          since: sinceArg(), before: beforeArg(), contains, channel, topic, result: resultOutcome, id: envelopeId,
+          since: sinceArg(), before: beforeArg(), contains, channel, topic, result: resultOutcome, id: envelopeId, claimKey,
           toMatch: to === undefined ? undefined : busWorkFeedPendingToMatcher(to, { root: options.root }),
           withMatch: withPeer === undefined || to === undefined ? undefined : busWorkFeedExchangeMatcher(to, withPeer, { root: options.root }),
           ownerMatch: owner === undefined ? undefined : busWorkFeedOwnerMatcher(owner, { root: options.root }),

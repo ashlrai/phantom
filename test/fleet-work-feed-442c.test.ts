@@ -651,6 +651,53 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
     expect(error).toHaveBeenCalledTimes(5);
   });
 
+  it('filters jobs by --key claim-key overlap like every other bus read', async () => {
+    append({ ...post, jobId: 'fake-repo', claimKeys: ['repo:fake/repo', 'path:fake/repo:src/**'] });
+    append({ ...post, jobId: 'fake-queue', claimKeys: ['queue:RQ-QUEUE'], repo: 'other/repo' }, 2);
+    append({ ...post, jobId: 'fake-pr', claimKeys: ['pr:other/repo#7'], repo: 'other/repo' }, 3);
+    append({ ...post, jobId: 'fake-nokeys', claimKeys: [], repo: 'ghost/repo' }, 4);
+    const log = output();
+    // A repo: query matches repo:/path: declarations in that repo only —
+    // case-insensitive like every claim-key repo comparison.
+    for (const key of ['repo:fake/repo', 'repo:Fake/Repo']) {
+      expect(await cmdFleetWorkFeed(['--root', root, '--key', key, '--json'])).toBe(0);
+      expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).jobs.map((job: { id: string }) => job.id))
+        .toEqual(['fake-repo']);
+      log.mockClear();
+    }
+    // A path: query matches overlapping path globs plus the covering repo: claim.
+    expect(await cmdFleetWorkFeed(['--root', root, '--key', 'path:fake/repo:src/core/**', '--json'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).jobs.map((job: { id: string }) => job.id))
+      .toEqual(['fake-repo']);
+    expect(await cmdFleetWorkFeed(['--root', root, '--key', 'path:fake/repo:docs/**'])).toBe(0);
+    expect(log.mock.calls.map(call => String(call[0])).filter(line => line.startsWith('fake-')))
+      .toEqual([expect.stringContaining('fake-repo queued')]);
+    log.mockClear();
+    // queue:/pr: queries match same-kind keys only — other kinds never cross.
+    expect(await cmdFleetWorkFeed(['--root', root, '--key', 'queue:RQ-QUEUE', '--json'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).jobs.map((job: { id: string }) => job.id))
+      .toEqual(['fake-queue']);
+    expect(await cmdFleetWorkFeed(['--root', root, '--key', 'pr:other/repo#7'])).toBe(0);
+    expect(log.mock.calls.map(call => String(call[0])).filter(line => line.startsWith('fake-')))
+      .toEqual([expect.stringContaining('fake-pr queued')]);
+    log.mockClear();
+    // A well-formed key nothing overlaps — and a keyless job — is an honest
+    // empty match, and the filter composes with the other feed dimensions.
+    expect(await cmdFleetWorkFeed(['--root', root, '--key', 'repo:ghost/repo'])).toBe(0);
+    expect(log.mock.calls.at(-1)?.[0]).toContain('jobs=0 receipts=4 feed=ok');
+    expect(await cmdFleetWorkFeed(['--root', root, '--key', 'repo:fake/repo', '--status', 'done', '--json'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).jobs).toEqual([]);
+    // Malformed keys and duplicates are usage errors, never silent widened matches.
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const args of [['--root', root, '--key', 'bogus'], ['--root', root, '--key', 'has space'],
+      ['--root', root, '--key', 'repo:no-slash'], ['--root', root, '--key', 'repo:'],
+      ['--root', root, '--key', 'queue:'], ['--root', root, '--key', 'path:fake/repo:/abs'],
+      ['--root', root, '--key', 'repo:fake/repo', '--key', 'queue:x'], ['--root', root, '--key']]) {
+      expect(await cmdFleetWorkFeed(args)).toBe(2);
+    }
+    expect(error).toHaveBeenCalledTimes(8);
+  });
+
   it('filters to jobs still open for a worker with --open and implies the claims join', async () => {
     const hold = (key: string, sourceId: string) => {
       expect(acquireCoordination({ root, origin: 'resource', key, owner: 'fake-holder',

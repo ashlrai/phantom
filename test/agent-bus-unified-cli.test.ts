@@ -3476,6 +3476,49 @@ describe('phm agents bus (unified)', () => {
     expect((await run(['work', 'feed', '--open', '--status', 'done'])).json.jobs).toEqual([]);
   });
 
+  it('filters the work feed by claim-key overlap like every other bus read', async () => {
+    expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-KEY-REPO', '--title', 'Repo job',
+      '--repo', 'ashlrai/phantom', '--provider', 'claude', '--claim', 'repo:ashlrai/phantom',
+      '--claim', 'path:ashlrai/phantom:src/**', '--id', 'key-ra'])).json).toMatchObject({ status: 'posted' });
+    expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-KEY-QUEUE', '--title', 'Queue job',
+      '--repo', 'ashlrai/other', '--provider', 'claude', '--claim', 'queue:RQ-KEY-QUEUE',
+      '--id', 'key-rq'])).json).toMatchObject({ status: 'posted' });
+    expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-KEY-PR', '--title', 'PR job',
+      '--repo', 'ashlrai/other', '--provider', 'claude', '--claim', 'pr:ashlrai/other#7',
+      '--id', 'key-rp'])).json).toMatchObject({ status: 'posted' });
+    expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-KEY-NONE', '--title', 'Keyless job',
+      '--repo', 'ghost/repo', '--provider', 'claude', '--id', 'key-rn'])).json).toMatchObject({ status: 'posted' });
+
+    // A repo: query matches repo:/path: declarations in that repo only —
+    // case-insensitive like every claim-key repo comparison.
+    for (const ref of ['repo:ashlrai/phantom', 'repo:AshlrAI/Phantom']) {
+      expect((await run(['work', 'feed', '--key', ref])).json.jobs)
+        .toEqual([expect.objectContaining({ id: 'RQ-KEY-REPO' })]);
+    }
+    // A path: query matches overlapping path globs plus the covering repo: claim.
+    expect((await run(['work', 'feed', '--key', 'path:ashlrai/phantom:src/core/**'])).json.jobs)
+      .toEqual([expect.objectContaining({ id: 'RQ-KEY-REPO' })]);
+    expect((await run(['work', 'feed', '--key', 'path:ashlrai/phantom:docs/**'])).json.jobs)
+      .toEqual([expect.objectContaining({ id: 'RQ-KEY-REPO' })]);
+    // queue:/pr: queries match same-kind keys only — other kinds never cross.
+    expect((await run(['work', 'feed', '--key', 'queue:RQ-KEY-QUEUE'])).json.jobs)
+      .toEqual([expect.objectContaining({ id: 'RQ-KEY-QUEUE' })]);
+    expect((await run(['work', 'feed', '--key', 'pr:ashlrai/other#7'])).json.jobs)
+      .toEqual([expect.objectContaining({ id: 'RQ-KEY-PR' })]);
+    // A well-formed key nothing overlaps is an honest empty match; a keyless
+    // job never matches any key.
+    expect((await run(['work', 'feed', '--key', 'repo:ghost/repo'])).json).toMatchObject({ status: 'ok', jobs: [] });
+    // The filter composes with the other feed dimensions.
+    expect((await run(['work', 'feed', '--key', 'repo:ashlrai/phantom', '--provider', 'local'])).json.jobs).toEqual([]);
+    expect((await run(['work', 'feed', '--key', 'repo:ashlrai/phantom', '--status', 'done'])).json.jobs).toEqual([]);
+    // Malformed keys are usage errors, never silent widened matches.
+    for (const bad of ['bogus', 'has space', 'repo:no-slash', 'repo:', 'queue:', 'path:ashlrai/phantom:/abs']) {
+      expect(await run(['work', 'feed', '--key', bad])).toMatchObject({ code: 2 });
+    }
+    expect(await run(['work', 'feed', '--key', 'repo:ashlrai/phantom', '--key', 'queue:x'])).toMatchObject({ code: 2 });
+  });
+
   it('filters claim list by owner through the identity registry', async () => {
     expect((await run(['id', 'register', 'atlas', '--alias', 'lane-atlas'])).json)
       .toMatchObject({ status: 'created' });

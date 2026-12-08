@@ -242,6 +242,33 @@ describe('GET /api/verse/agent-bus/work-feed filters', () => {
     expect(ids((await feedRequest('?status=queued&provider=devin&contains=docs')).wire)).toEqual(['job-a']);
   });
 
+  it('narrows the feed by claim-key overlap under the shared claimKeysOverlap verdict', async () => {
+    const keyed = [
+      job({ id: 'repo-job', claimKeys: ['repo:fake/repo'], updatedAt: 400 }),
+      job({ id: 'path-job', claimKeys: ['path:fake/repo:src/**'], updatedAt: 300 }),
+      job({ id: 'queue-job', claimKeys: ['queue:job-1'], updatedAt: 200 }),
+      job({ id: 'pr-job', claimKeys: ['pr:fake/repo#42'], updatedAt: 100 }),
+      job({ id: 'other-job', claimKeys: ['repo:other/repo'], updatedAt: 50 }),
+    ];
+    const result: BusWorkFeedReadResult = { status: 'ok', jobs: keyed, receipts: 5, skipped: 0, asOf };
+    // A repo: query matches repo:/path: declarations in that repo only.
+    expect(ids((await feedRequest('?key=repo:fake/repo', result)).wire)).toEqual(['repo-job', 'path-job']);
+    // A path: query matches overlapping path globs plus the covering repo: claim.
+    expect(ids((await feedRequest('?key=path:fake/repo:src/core/**', result)).wire)).toEqual(['repo-job', 'path-job']);
+    expect(ids((await feedRequest('?key=path:fake/repo:docs/**', result)).wire)).toEqual(['repo-job']);
+    // queue:/pr: queries match same-kind keys only — # needs %23 in a query.
+    expect(ids((await feedRequest('?key=queue:job-1', result)).wire)).toEqual(['queue-job']);
+    expect(ids((await feedRequest('?key=pr:fake/repo%2342', result)).wire)).toEqual(['pr-job']);
+    // A well-formed key nothing overlaps is an honest empty match.
+    expect(ids((await feedRequest('?key=repo:ghost/repo', result)).wire)).toEqual([]);
+    // The filter composes with the others like every feed dimension.
+    expect(ids((await feedRequest('?key=repo:fake/repo&status=done', result)).wire)).toEqual([]);
+    // A malformed key is a 400 usage error, never a silently widened match.
+    const bad = await feedRequest('?key=bogus', result);
+    expect(bad.status).toBe(400);
+    expect(bad.workFeed).not.toHaveBeenCalled();
+  });
+
   it('keeps only the to-agent and with-peer exchange on the announcement endpoints, either direction', async () => {
     const asOf = '2026-11-18T00:00:00.000Z';
     // No registry identities resolve here, so the shared matchers keep

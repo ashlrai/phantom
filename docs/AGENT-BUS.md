@@ -1744,7 +1744,7 @@ hold coverage rule and reports incomplete coverage as degraded.
 `phm agents bus work feed [--status <s>] [--job <id>] [--repo <owner/name>]
 [--provider <p>] [--priority P0..P3] [--tier <fast|mid|work|frontier>] [--to <label>] [--with <peer>] [--owner <agent>]
 [--exclude-owner <agent>]
-[--channel <name>] [--topic <topic>] [--result <reserved|admitted|complete|failed>] [--diverged] [--id <envelope-id>]
+[--channel <name>] [--topic <topic>] [--result <reserved|admitted|complete|failed>] [--diverged] [--id <envelope-id>] [--key <claimKey>]
 [--claims] [--open] [--claimable]
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-200>] [--frame <cli>]`
 reads the
@@ -1868,7 +1868,21 @@ job's state cites, the same ids the job line prints as `post=`/`status=`/
 belong to" is one filtered read instead of paging the feed and eyeballing
 citations; the match is exact wire-id equality, never a substring or a
 body citation, and an id nothing on the feed cites is an honest empty
-match. `--limit`
+match. `--key` keeps only jobs declaring a claim key overlapping that v2
+claim key under the same `claimKeysOverlap` verdict `claim list --key`,
+`work statuses --key` and claim acquire apply — a `repo:` query matches
+`repo:`/`path:` declarations in that repo, a `path:` query matches
+overlapping path globs plus the covering whole-repo `repo:` claim, and
+`queue:`/`pr:` queries match same-kind keys only — the match reads each
+job's announced `claimKeys`, never live holds, so it needs no claims join:
+"which announced jobs declare claim scope colliding with mine" is one
+filtered read of the live feed, the feed-side answer `work statuses
+--key` gives on the durable registry after the receipts roll off; the
+value takes the `parseClaimKey` grammar — wider than the printable-label
+bound, since a `path:` glob may run to 256 chars and carry spaces — a
+malformed key is a usage error like every other feed filter, and a
+well-formed key nothing overlaps is an honest empty match, never a
+widened one. `--limit`
 pages the filtered view newest-first (1–200) and reports `matched` as the
 true filtered total before the cap and `omitted` as the rest — the same
 page `fleet_work_feed`'s `limit` argument (default 50 there) and the
@@ -4324,8 +4338,8 @@ these shared projections to every enrolled, authenticated peer, independent of
 lane or role. `peers work-feed` accepts the same filter set every other
 work-feed surface serves — `--claims`, `--open`, `--claimable`, `--status`,
 `--job`, `--repo`, `--provider`, `--tier`, `--to`, `--with`, `--owner`,
-`--exclude-owner`, `--channel`, `--topic`, `--result`, `--id`, `--since`,
-`--before`, `--contains` and `--limit` —
+`--exclude-owner`, `--channel`, `--topic`, `--result`, `--id`, `--key`,
+`--since`, `--before`, `--contains` and `--limit` —
 validated through the shared `parseBusWorkFeedQuery` contract, so a remote
 peer's filtered feed reads exactly what `phm fleet work-feed` would; `peers
 mesh` stays unfiltered and every other verb refuses the feed flags.
@@ -4793,14 +4807,17 @@ and newest status/result receipt citations, provider, repo, dispatch spec,
 coverage (`freeKeys`/`heldKeys`/`claimable` tri-state, null when coverage
 cannot prove either way). `status`, `job`, `repo`, `provider`, `tier`,
 `to`, `with`, `owner`, `excludeOwner`, `since`, `before`, `contains`,
-`channel`, `topic`, `result` and `id` narrow the list under the same
+`channel`, `topic`, `result`, `id` and `key` narrow the list under the same
 `parseBusWorkFeedQuery` rules the feed CLIs and the HTTP endpoint share —
 `since` inclusive and `before` exclusive on the job's last activity, one
 `[since, before)` window; `channel` the room's whole `group:<channel>:*`
 traffic, `topic` the exact `group:<room>:<topic>` component across every
 room; `result` the newest retained `work.result` outcome, reported evidence
 that never moved the job's status; `id` the retained envelope citations
-(`postId`/`statusId`/`result.id`) the job line prints. `claims` joins live
+(`postId`/`statusId`/`result.id`) the job line prints; `key` the announced
+`claimKeys` overlap under the `claimKeysOverlap` verdict `claim list --key`,
+`work statuses --key` and claim acquire apply, reading declared keys and
+never live holds so it needs no claims join. `claims` joins live
 coordination holds onto each job and `open`/`claimable` keep open-status
 candidates — `open` and `claimable` imply the claims join — while `limit`
 caps the page (1–200, default 50) and `matched`/`omitted` report the true
@@ -5460,7 +5477,7 @@ channel-name grammar with no registry dependence. The
 endpoint needs a current read session and accepts `claims=true` plus the
 same filter parameters the feed CLIs take — `status`, `job`, `repo`,
 `provider`, `tier`, `to`, `owner`, `excludeOwner`, `since`, `before`, `contains`, `channel`,
-`topic`, `result`, `id`, `open`, `claimable` and `limit` — each a single value validated by the shared
+`topic`, `result`, `id`, `key`, `open`, `claimable` and `limit` — each a single value validated by the shared
 `parseBusWorkFeedQuery` rules (`src/core/agents/bus-work-feed-query.ts`) and
 applied through the same `projectBusWorkFeedView` the CLIs use, so an HTTP
 client gets the identical narrowed, newest-first view: `open`/`claimable`
