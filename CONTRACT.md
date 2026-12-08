@@ -2511,7 +2511,8 @@ implementation escalates only for an explicit implementation bottleneck.
 # Outcome-driven router weight proposals
 
 `src/core/router/tune.ts` exports `tuneRouterWeights({runsDir?, minSample?,
-maxShift?, apply?, now?, communitySeats?})` returning `router.tune.report.v1`.
+maxShift?, apply?, now?, communitySeats?, controllerQuality?})` returning
+`router.tune.report.v1`.
 It folds
 `metrics/jobs.jsonl` through the `router.outcome.v1` reader and joins
 `work-market.v1` `route_decision` rows by job for `work_class`/`chosen_lane`
@@ -2725,6 +2726,22 @@ the outcome fold found no usable jobs ledger, and outside PRs carry no
 lane or work_class so the tallies are advisory context that never
 enters a cohort or its weight; absent the option,
 `community_seats_state` is 'unreported', distinct from 'missing'.
+The report also carries the fleet controller's recorded lane-quality
+verdicts an optional `controllerQuality` read supplies — a
+`ControllerQualityRead` (`readControllerQuality` over
+`queue/fleet-controller.json` `quality_receipts`,
+controller-quality.ts), reported as `controller_quality_state`/
+`controller_quality`/`controller_quality_invalid_rows` — the same
+per-lane `route.quality.v1` newest-verdict list
+`router.weight-proposals` carries — with each cohort's
+`controller_quality` joining the verdict standing on its own lane.
+Unlike the per-outcome tallies this is standing lane-level state, not
+member evidence: every cohort on one lane carries the same verdict, a
+lane with no recorded verdict reads null, and the verdicts never feed
+the weight; absent the option, `controller_quality_state` is
+'unreported', distinct from 'missing'. The state file is independent
+of the jobs ledger: the verdicts report whenever a read was supplied,
+even when the outcome fold found no usable jobs ledger.
 Proposed
 weights are the cohort
 merge rate over the work-class pool merge rate clamped

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { cmdRouter } from '../src/cli/router.js';
+import { readControllerQuality } from '../src/core/router/controller-quality.js';
 import { readOutsidePrCommunitySeats } from '../src/core/router/community-seats.js';
 import {
   OUTSIDE_PR_OUTCOME_JOURNAL_NAME,
@@ -80,6 +81,33 @@ function outsideScan(over: Record<string, unknown> = {}): string {
 /** Write the outside-PR journal fixture under a runsDir helper's metrics/. */
 function writeOutsideJournal(root: string, lines: string[]): void {
   writeFileSync(join(root, 'metrics', OUTSIDE_PR_OUTCOME_JOURNAL_NAME), `${lines.join('\n')}\n`);
+}
+
+/** Write the fleet-controller state fixture under a runsDir helper's queue/. */
+function writeControllerState(root: string, doc: unknown): void {
+  mkdirSync(join(root, 'queue'), { recursive: true });
+  writeFileSync(join(root, 'queue', 'fleet-controller.json'), typeof doc === 'string' ? doc : JSON.stringify(doc));
+}
+
+/** A route.quality.v1 receipt in the dispatcher's own shape. */
+function qualityReceipt(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    schema: 'route.quality.v1',
+    lane: 'lane-a',
+    ts: 1_700_000_000,
+    decided_at: 1_700_000_000,
+    report_at: '2026-01-01T00:00:00.000Z',
+    resolved: 31,
+    score: 0.42,
+    ci_adverse_delta: -0.1,
+    from: 1,
+    to: 0.75,
+    reason: 'quality_adjustment',
+    mode: 'enforce',
+    target_from: 3,
+    target_to: 2,
+    ...over,
+  };
 }
 
 describe('tuneRouterWeights', () => {
@@ -1634,6 +1662,76 @@ describe('tuneRouterWeights', () => {
     expect(report.community_seats_window_days).toBeNull();
     expect(report.community_seats_truncated).toBe(false);
   });
+
+  it('joins the controller\'s lane-quality verdicts onto cohorts as advisory context', async () => {
+    const jobs = [...cohortJobs('a', 'lane-a', 5, 5), ...cohortJobs('b', 'lane-b', 5, 0), ...cohortJobs('c', 'lane-c', 5, 3)].join('\n');
+    const root = runsDir(jobs);
+    // lane-a carries a quality_adjustment verdict; lane-b a same_quality
+    // one; lane-c recorded none. An invalid row and an older duplicate
+    // for lane-a exercise the reader's newest-wins and invalid counts.
+    writeControllerState(root, {
+      quality_receipts: [
+        qualityReceipt({ lane: 'lane-a', ts: 1_700_000_000, score: 0.42, reason: 'quality_adjustment', from: 1, to: 0.75 }),
+        qualityReceipt({ lane: 'lane-a', ts: 1_600_000_000, score: 0.9, reason: 'same_quality', from: 1, to: 1 }),
+        qualityReceipt({ lane: 'lane-b', ts: 1_700_000_001, score: 0.8, reason: 'same_quality', mode: 'shadow', from: 1, to: 1, target_from: null, target_to: null }),
+        { schema: 'route.quality.v1', lane: 'not a lane!', ts: 1 },
+      ],
+    });
+    const controllerQuality = await readControllerQuality({ runsDir: root });
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW, controllerQuality });
+    expect(report.controller_quality_state).toBe('read');
+    expect(report.controller_quality_invalid_rows).toBe(1);
+    // Newest per lane, sorted by lane: the stale lane-a row lost.
+    expect(report.controller_quality).toHaveLength(2);
+    expect(report.controller_quality!.map((r) => r.lane)).toEqual(['lane-a', 'lane-b']);
+    expect(report.controller_quality!.find((r) => r.lane === 'lane-a')).toMatchObject({
+      score: 0.42, reason: 'quality_adjustment', from: 1, to: 0.75, mode: 'enforce',
+    });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    // Each cohort joins its own lane's standing verdict verbatim.
+    expect(byLane['lane-a']!.controller_quality).toMatchObject({ lane: 'lane-a', score: 0.42, reason: 'quality_adjustment' });
+    expect(byLane['lane-b']!.controller_quality).toMatchObject({ lane: 'lane-b', score: 0.8, reason: 'same_quality', mode: 'shadow' });
+    // A lane with no recorded verdict reads null — never a guessed score.
+    expect(byLane['lane-c']!.controller_quality).toBeNull();
+    // Advisory only: the verdicts never feed the weight — identical
+    // weights to a run that never saw the controller read.
+    const bare = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });
+    expect(bare.controller_quality_state).toBe('unreported');
+    expect(bare.controller_quality).toBeNull();
+    expect(bare.controller_quality_invalid_rows).toBeNull();
+    expect(bare.cohorts.every((c) => c.controller_quality === null)).toBe(true);
+    expect(report.weights).toEqual(bare.weights);
+  });
+
+  it('reports degraded controller-quality states without failing the report', async () => {
+    const root = runsDir(cohortJobs('a', 'lane-a', 5, 5).join('\n'));
+    const missing = await readControllerQuality({ runsDir: root });
+    const missingReport = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW, controllerQuality: missing });
+    expect(missingReport.controller_quality_state).toBe('missing');
+    expect(missingReport.controller_quality).toBeNull();
+    expect(missingReport.controller_quality_invalid_rows).toBeNull();
+    expect(missingReport.cohorts[0]!.controller_quality).toBeNull();
+
+    writeControllerState(root, '{not json');
+    const invalid = await readControllerQuality({ runsDir: root });
+    const invalidReport = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW, controllerQuality: invalid });
+    expect(invalidReport.controller_quality_state).toBe('invalid');
+    expect(invalidReport.controller_quality).toBeNull();
+    expect(invalidReport.cohorts[0]!.controller_quality).toBeNull();
+    // The weight path is unaffected by the degraded read.
+    expect(invalidReport.weights).toHaveLength(1);
+  });
+
+  it('still reports controller-quality verdicts when the jobs ledger is unavailable', async () => {
+    const root = runsDir();
+    writeControllerState(root, { quality_receipts: [qualityReceipt({ lane: 'lane-a' })] });
+    const controllerQuality = await readControllerQuality({ runsDir: root });
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW, controllerQuality });
+    expect(report.inputs.outcomes.state).not.toBe('read');
+    expect(report.cohorts).toHaveLength(0);
+    expect(report.controller_quality_state).toBe('read');
+    expect(report.controller_quality).toHaveLength(1);
+  });
 });
 
 describe('phm router tune', () => {
@@ -1687,6 +1785,51 @@ describe('phm router tune', () => {
     expect(text).toContain('unattributed: prs=1 reverted=0 kept=0 unknown=1 durability=unknown');
     expect(text).toContain('src/core: prs=2 kept=1 reverted=1 unknown=0 closed=0 agents=1');
     expect(text).toContain('area coverage: 1 submission(s) carried no area evidence, 0 recorded no directory surface');
+  });
+
+  it('joins controller-quality verdicts into the JSON report and renders them as text', async () => {
+    const root = runsDir([...cohortJobs('a', 'lane-a', 5, 5), ...cohortJobs('b', 'lane-b', 5, 0)].join('\n'));
+    writeControllerState(root, {
+      quality_receipts: [
+        qualityReceipt({ lane: 'lane-a', score: 0.42, reason: 'quality_adjustment', from: 1, to: 0.75 }),
+        qualityReceipt({ lane: 'lane-b', score: 0.8, reason: 'same_quality', mode: 'shadow', from: 1, to: 1, ci_adverse_delta: null, target_from: null, target_to: null }),
+      ],
+    });
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const code = await cmdRouter(['tune', '--root', root, '--min-sample', '5', '--json']);
+    expect(code).toBe(0);
+    const out = JSON.parse(spy.mock.calls[0]![0] as string);
+    expect(out.controller_quality_state).toBe('read');
+    expect(out.controller_quality).toHaveLength(2);
+    const byLane = Object.fromEntries(out.cohorts.map((c: { lane: string }) => [c.lane, c]));
+    expect(byLane['lane-a'].controller_quality).toMatchObject({ lane: 'lane-a', score: 0.42, reason: 'quality_adjustment' });
+    expect(byLane['lane-b'].controller_quality).toMatchObject({ lane: 'lane-b', score: 0.8, reason: 'same_quality' });
+
+    spy.mockClear();
+    const textCode = await cmdRouter(['tune', '--root', root, '--min-sample', '5']);
+    expect(textCode).toBe(0);
+    const text = spy.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(text).toContain('controller quality verdicts (route.quality.v1, newest per lane');
+    expect(text).toContain('lane-a: weight 1->0.75 score=0.42 resolved=31 ci_adverse=-0.1 reason=quality_adjustment mode=enforce');
+    expect(text).toContain('lane-b: weight 1->1 score=0.8 resolved=31 reason=same_quality mode=shadow');
+  });
+
+  it('marks a missing controller state file by state in the JSON report', async () => {
+    const root = runsDir([...cohortJobs('a', 'lane-a', 5, 5)].join('\n'));
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const code = await cmdRouter(['tune', '--root', root, '--min-sample', '5', '--json']);
+    expect(code).toBe(0);
+    const out = JSON.parse(spy.mock.calls[0]![0] as string);
+    expect(out.controller_quality_state).toBe('missing');
+    expect(out.controller_quality).toBeNull();
+    expect(out.controller_quality_invalid_rows).toBeNull();
+    expect(out.cohorts[0].controller_quality).toBeNull();
+
+    spy.mockClear();
+    const textCode = await cmdRouter(['tune', '--root', root, '--min-sample', '5']);
+    expect(textCode).toBe(0);
+    const text = spy.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(text).toContain('controller-quality coverage: fleet-controller.json missing; no lane-quality verdicts joined');
   });
 
   it('exits 2 on bad flags and relative roots', async () => {

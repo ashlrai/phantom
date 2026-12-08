@@ -9,6 +9,11 @@ import type {
   CommunitySeatsState,
   OutsidePrCommunitySeatsRead,
 } from './community-seats.js';
+import type {
+  ControllerQualityRead,
+  ControllerQualityReceipt,
+  ControllerQualityState,
+} from './controller-quality.js';
 import {
   incrementTally,
   rankTallyEntries,
@@ -207,7 +212,24 @@ import {
 // run figure — the same dose evidence phase-times-outcomes bands
 // fleet-wide, scoped to the cohort. Advisory only — none of it
 // feeds the weight; the block is null when no member recorded a
-// phase figure, never zero-filled.
+// phase figure, never zero-filled. The report also carries the
+// fleet controller's recorded lane-quality verdicts the caller
+// supplies through `controllerQuality` — the same
+// queue/fleet-controller.json route.quality.v1 read
+// router.weight-proposals reports: the report-level
+// `controller_quality_state`/`controller_quality`/
+// `controller_quality_invalid_rows` fields carry the read's health
+// and newest-per-lane receipt list, and each cohort's
+// `controller_quality` joins the verdict standing on its own lane.
+// Unlike the per-outcome tallies this is lane-level state, not
+// member evidence — every cohort on one lane carries the same
+// verdict, a lane with no recorded verdict reads null, and a
+// degraded or absent read leaves every cohort null while the
+// report state says which. Advisory only — the verdict is the
+// controller's own post-merge quality assessment beside the
+// cohort's merge-rate inputs, so a proposed weight running
+// against a live quality_adjustment reads the tension, and it
+// never feeds the weight.
 
 export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 export const ROUTER_WEIGHTS_SCHEMA = 'router.weights.v1';
@@ -1018,6 +1040,24 @@ export interface RouterTuneCohort {
    */
   lane_blocked_known: number;
   lane_blocked_reasons: { reason: string; jobs: number }[] | null;
+  /**
+   * The fleet controller's newest recorded lane-quality verdict for this
+   * cohort's lane — the `route.quality.v1` receipt dispatchd's fleet
+   * controller persists in `queue/fleet-controller.json` (post-merge
+   * quality score, weight `from`→`to`, reason and mode), joined from the
+   * caller-supplied `controllerQuality` read — the same evidence
+   * `phm fleet router-weights` reports per lane. Unlike the per-outcome
+   * tallies this is standing lane-level state, not member evidence:
+   * every cohort on one lane carries the same verdict, a lane with no
+   * recorded verdict reads null, and a report built without the read
+   * (or with a degraded one) reads null too — the report-level
+   * `controller_quality_state` tells the three apart. Advisory only —
+   * the verdict is the controller's own post-merge quality assessment
+   * beside the cohort's merge-rate inputs, so a proposed weight that
+   * runs against a live `quality_adjustment` reads the tension instead
+   * of hiding it, and it never feeds the weight.
+   */
+  controller_quality: ControllerQualityReceipt | null;
   weight: number | null;
   status: RouterTuneStatus;
 }
@@ -1132,6 +1172,26 @@ export interface RouterTuneReport {
    * the journal was not read; the tallies then carry no coverage context.
    */
   community_seats_coverage: CommunitySeatsCoverage | null;
+  /**
+   * Health of the fleet controller's lane-quality state file
+   * (`queue/fleet-controller.json` `quality_receipts`, see
+   * controller-quality.ts). 'unreported' means the caller supplied no
+   * read — distinct from 'missing' (no state file yet) and the degraded
+   * states. The verdicts are standing lane-level state joined onto each
+   * cohort's `controller_quality` field by lane; they never enter a
+   * cohort's weight.
+   */
+  controller_quality_state: ControllerQualityState | 'unreported';
+  /**
+   * The controller's newest validated `route.quality.v1` receipt per
+   * lane, sorted by lane — the same list `phm fleet router-weights`
+   * reports. Null unless controller_quality_state==='read'; an empty
+   * array then means the controller recorded no verdicts, a real
+   * measurement.
+   */
+  controller_quality: ControllerQualityReceipt[] | null;
+  /** Receipt rows rejected by validation; null unless state==='read'. */
+  controller_quality_invalid_rows: number | null;
 }
 
 export interface RouterTuneOptions {
@@ -1152,6 +1212,18 @@ export interface RouterTuneOptions {
    * fold found no usable jobs ledger.
    */
   communitySeats?: OutsidePrCommunitySeatsRead | null;
+  /**
+   * Fleet-controller lane-quality read (`queue/fleet-controller.json`
+   * `quality_receipts`, see controller-quality.ts). Absent or null
+   * leaves controller_quality_state 'unreported' — distinct from
+   * 'missing' (no state file yet) — and every cohort's
+   * controller_quality null. Advisory context only: the verdicts are
+   * standing per-lane state joined by lane id, never member evidence,
+   * and they never feed a cohort's weight. The file is independent of
+   * the jobs ledger: the verdicts report whenever a read was supplied,
+   * even when the outcome fold found no usable jobs ledger.
+   */
+  controllerQuality?: ControllerQualityRead | null;
 }
 
 const r6 = (v: number): number => Math.round(v * 1e6) / 1e6;
@@ -1924,6 +1996,15 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
   const now = opts.now ?? new Date();
   const generatedAt = now.toISOString();
   const seats = opts.communitySeats ?? null;
+  const controller = opts.controllerQuality ?? null;
+  // The controller's verdicts are standing per-lane state: index the
+  // newest validated receipt per lane so each cohort joins its own
+  // lane's verdict. A degraded or absent read joins nothing — the
+  // report-level state tells 'unreported'/'missing'/'unreadable' apart
+  // from a real 'read' with no verdicts for the lane.
+  const qualityByLane = controller?.state === 'read'
+    ? new Map(controller.receipts.map((r) => [r.lane, r]))
+    : null;
 
   const [outcomeRead, market] = await Promise.all([
     readRouterOutcomes({ runsDir }),
@@ -2138,6 +2219,7 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
       lane_hints: topJobs(c.laneHintLabels, 'lane'),
       lane_blocked_known: c.laneBlockedKnown,
       lane_blocked_reasons: topJobs(c.laneBlockedReasons, 'reason'),
+      controller_quality: qualityByLane?.get(c.lane) ?? null,
       weight,
       status,
     };
@@ -2227,5 +2309,12 @@ export async function tuneRouterWeights(opts: RouterTuneOptions = {}): Promise<R
     community_seats: seats?.state === 'read' ? seats.seats : null,
     community_seats_areas: seats?.state === 'read' ? seats.areas : null,
     community_seats_coverage: seats?.state === 'read' ? seats.coverage : null,
+    // The controller-quality read is independent of the jobs ledger like
+    // the community seats: the verdicts report whenever the caller
+    // supplied a read, even when the outcome fold found no usable jobs
+    // ledger — the same rule router.weight-proposals applies.
+    controller_quality_state: (controller?.state ?? 'unreported') as RouterTuneReport['controller_quality_state'],
+    controller_quality: controller?.state === 'read' ? controller.receipts : null,
+    controller_quality_invalid_rows: controller?.state === 'read' ? controller.invalid_rows : null,
   };
 }
