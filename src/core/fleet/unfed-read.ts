@@ -20,6 +20,7 @@ import { readPromptTexts } from './prompt-texts.js';
 import { readReadyAdmission } from './ready-admission.js';
 import { emptyGateSkips, readReadyRetryBlocks } from './empty-retry.js';
 import { readReadyDeadJobs } from './ready-dead.js';
+import { readReadyWorktrees } from './ready-worktree.js';
 import {
   currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides,
   foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, type UnfedReport,
@@ -176,11 +177,18 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
   const deadJobs = publishedUnfed
     ? undefined
     : await readReadyDeadJobs(root, ready, routerQueue, runEntries);
+  // dispatchd's finished-worktree deferral — ~/Projects/ashlrai/wt/<job>
+  // marks exempted by queue/keep.txt and supervisor publish receipts — is
+  // dispatchd-host state like the candidate gate, so it evaluates only on
+  // the derived view and only where the checkout root exists.
+  const worktrees = publishedUnfed
+    ? undefined
+    : await readReadyWorktrees(root, ready, routerQueue);
   let current: ReturnType<typeof currentUnfed>;
   try {
     current = currentUnfed(status, ready, {
       slots, models, budget, adaptive, hold, routerQueue,
-      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, deadJobs, nowMs,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, nowMs,
     },
       runEntries === null ? null : diskGuardedJobIds(runEntries), diskGate);
   } catch (error) {
@@ -192,7 +200,7 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     if (message === 'invalid status' || message === 'invalid lane') throw new Error('unfed-status-invalid');
     throw error;
   }
-  const advisory = capacity && ready !== null && current.statusFresh ? readyHints(ready, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs) : null;
+  const advisory = capacity && ready !== null && current.statusFresh ? readyHints(ready, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees) : null;
   const readyOpen = advisory?.byLane.get('') ?? 0;
   return {
     ...current,

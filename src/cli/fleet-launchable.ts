@@ -6,6 +6,7 @@ import { emptyGateSkips, readReadyRetryBlocks } from '../core/fleet/empty-retry.
 import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
 import { readReadyAdmission } from '../core/fleet/ready-admission.js';
+import { readReadyWorktrees } from '../core/fleet/ready-worktree.js';
 import { queueStatusFailureMessage } from '../core/fleet/queue-status-read.js';
 
 const SCHEMA = 'fleet.launchable.v1';
@@ -131,12 +132,16 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   // a ready row whose job the gate already declined is dead supply, not a
   // launchable slot — the market replay names the recorded reason instead.
   const emptySkips = jobsRead?.text == null ? undefined : emptyGateSkips(jobsRead.text);
+  // dispatchd's finished-worktree deferral — ~/Projects/ashlrai/wt/<job>
+  // marks exempted by queue/keep.txt and supervisor publish receipts — is
+  // dispatchd-host state like the candidate gate; undefined off that host.
+  const worktrees = await readReadyWorktrees(runsDir, ready || null, routerQueue || null);
   let plan: LaunchablePlan;
   try {
     plan = await planLaunchable(
       {
         statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped,
-        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips },
+        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees },
       },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
     );

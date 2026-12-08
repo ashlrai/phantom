@@ -801,6 +801,30 @@ a missing RETIRED list, receipt or run listing degrades only its own
 leg. `phm fleet lane-starve`, `phm fleet launchable`, `phm fleet
 autopilot` and `phm fleet unfed` feed the same evidence into their
 market replays.
+The derived view also replays dispatchd's finished-worktree deferral —
+the check the launch fill applies after market selection, quota pacing
+and the codex-local scope gates, ahead of launch_hold, the parked and
+repair-freshness checks and the empty gate. A ready row whose job's
+`~/Projects/ashlrai/wt/<job>` directory still exists defers every tick —
+"finished worktree awaiting reap: never double up" — and records
+`worktree_pending_reap` instead of `deferred_after_selection` on every
+lane view where the row would otherwise defer, so it never counts as
+feedable or launchable. Two exemptions mirror dispatchd's: a job named
+in `queue/keep.txt` (the one-shot supervisor pass the launch consumes)
+and a publish receipt whose last RESULT line is neither `RESULT PR` nor
+`RESULT EMPTY` — PUBLISH-ABORT, FAIL and friends mark work the
+supervisor still owns, while PR/EMPTY receipts and no receipt at all
+stay deferred. The wt/ probes need the dispatchd host's checkout root,
+so the gate evaluates only where `~/Projects/ashlrai` exists — like the
+candidate gate it stays unmodelled elsewhere — while an absent or
+unreadable keep.txt reads as empty and a missing receipt as no RESULT
+line, matching dispatchd's `rd()` defaults. A pacing-blocked row keeps
+`quota_pacing` and a row carrying rejections was never chosen, exactly
+like dispatchd's order; an empty-gate or dead-supply verdict keeps its
+earlier precedence since the recorded decline is the job's terminal
+truth once the worktree clears. `phm fleet lane-starve`, `phm fleet
+launchable`, `phm fleet autopilot` and `phm fleet unfed` feed the same
+evidence into their market replays.
 Ready rows are validated exactly like the dispatcher's
 `work_market.requirements`: a malformed job id, tier or requirements spec —
 including a spec-less row whose `queue/router-queue.md` `(attrs)` envelope
