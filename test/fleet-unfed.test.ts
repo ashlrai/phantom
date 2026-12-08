@@ -1,11 +1,11 @@
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { cmdFleetUnfed } from '../src/cli/fleet-unfed.js';
 import { currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides, foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, renderUnfed } from '../src/core/fleet/unfed-capacity.js';
-import { parseReadyMarketRows, promptSizeHint, readyMarketLine } from '../src/core/fleet/unfed-market.js';
+import { parseReadyMarketRows, promptSizeHint, readyAdmissionKey, readyMarketLine } from '../src/core/fleet/unfed-market.js';
 
 let dir: string;
 const saved = process.env.ASHLR_RUNS_DIR;
@@ -2756,6 +2756,95 @@ describe('ready row validation', () => {
     expect(report.invalidRows).toBe(2);
     expect(report.resources.find(r => r.lane === 'a')).toMatchObject({ readyHinted: 2, waitingElsewhere: 0, unfed: false });
     expect(report.resources.find(r => r.lane === 'b')).toMatchObject({ waitingElsewhere: 2, unfed: true, blocked: { admission_stopped: 2 } });
+  });
+});
+
+describe('candidate admission', () => {
+  const ALANES = {
+    a: { running: 0, target: 2, held: false },
+    b: { running: 0, target: 2, held: false },
+  };
+  const arow = (job: string, repo = 'phantom', prompt = `/q/prompts/${job}.md`, lane = 'a') =>
+    [job, repo, lane, 'work', prompt].join('\t');
+
+  it('counts dispatchd candidate-gate rejections as invalid rows when verdicts are supplied', () => {
+    const admission = new Map([
+      [readyAdmissionKey('ghost', '/q/prompts/RQ-NOREPO.md'), 'repo_missing' as const],
+      [readyAdmissionKey('phantom', '/q/prompts/RQ-NOPROMPT.md'), 'prompt_missing' as const],
+      [readyAdmissionKey('phantom', '/elsewhere/RQ-OUT.md'), 'prompt_outside_prompts' as const],
+    ]);
+    const ready = [
+      arow('RQ-OK'),
+      arow('RQ-NOREPO', 'ghost'),
+      arow('RQ-NOPROMPT'),
+      arow('RQ-OUT', 'phantom', '/elsewhere/RQ-OUT.md'),
+      [arow('RQ-BADSPEC'), '{"bogus":1}'].join('\t'),
+    ].join('\n');
+    const report = currentUnfed(JSON.stringify({ lanes: ALANES }), ready, { admission });
+    // Three gate rejections plus the spec-invalid row; only RQ-OK waits.
+    expect(report.waiting).toBe(1);
+    expect(report.invalidRows).toBe(4);
+    const hints = readyHints(ready, null, null, admission);
+    expect(hints.waiting).toBe(1);
+    expect(hints.invalid).toBe(4);
+    // The same rows without verdicts keep the gate unmodelled: all but the
+    // spec-invalid row wait, exactly like before.
+    const unmodelled = currentUnfed(JSON.stringify({ lanes: ALANES }), ready);
+    expect(unmodelled.waiting).toBe(4);
+    expect(unmodelled.invalidRows).toBe(1);
+  });
+
+  it('keeps gate-rejected rows in the stopped waiting set like dispatchd', () => {
+    // An admission-stopped tick never ran dispatchd's candidate gate either:
+    // its _waiting counts every JID+tier-valid row by raw lane, gate verdicts
+    // or not — while invalidRows still names what the market could not take.
+    const admission = new Map([[readyAdmissionKey('ghost', '/q/prompts/RQ-NOREPO.md'), 'repo_missing' as const]]);
+    const status = JSON.stringify({ lanes: ALANES, paused: 'hold' });
+    const ready = [arow('RQ-OK'), arow('RQ-NOREPO', 'ghost')].join('\n');
+    const report = currentUnfed(status, ready, { admission });
+    expect(report.fleetStop).toBe('admission_stopped');
+    expect(report.waiting).toBe(2);
+    expect(report.invalidRows).toBe(1);
+  });
+
+  it('reads the live gate end to end: repo clone and prompt file decide invalidRows', async () => {
+    // dispatchd's host signature is ~/Projects/ashlrai; create it under the
+    // worker home and remove it again so sibling tests stay unmodelled.
+    const projects = join(homedir(), 'Projects');
+    mkdirSync(join(projects, 'ashlrai', 'phantom'), { recursive: true });
+    try {
+      // The literal prompts-prefix check compares realpath output, so the
+      // runs root must be canonical (macOS tmpdir crosses /var -> /private/var).
+      const root = realpathSync(dir);
+      const prompts = join(root, 'queue', 'prompts');
+      mkdirSync(prompts, { recursive: true });
+      const okPrompt = join(prompts, 'RQ-OK.md');
+      writeFileSync(okPrompt, 'task');
+      const savedRuns = process.env.ASHLR_RUNS_DIR;
+      process.env.ASHLR_RUNS_DIR = root;
+      try {
+        writeFileSync(join(root, 'queue', 'status.json'), JSON.stringify({
+          schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: LANES,
+        }));
+        writeFileSync(join(root, 'queue', 'ready.tsv'), [
+          [ 'RQ-OK', 'phantom', 'codex-personal', 'work', okPrompt ].join('\t'),
+          [ 'RQ-NOREPO', 'ghost', 'codex-personal', 'work', okPrompt ].join('\t'),
+          [ 'RQ-NOPROMPT', 'phantom', 'codex-personal', 'work', join(prompts, 'gone.md') ].join('\t'),
+          [ 'RQ-OUTSIDE', 'phantom', 'codex-personal', 'work', join(root, 'queue', 'outside.md') ].join('\t'),
+        ].join('\n'));
+        const { code, lines } = await run();
+        // Exit 1: the one admitted row still waits on a full lane — unfed.
+        expect(code).toBe(1);
+        const report = JSON.parse(lines.at(-1)!);
+        expect(report.invalidRows).toBe(3);
+        expect(report.waiting).toBe(1);
+      } finally {
+        if (savedRuns === undefined) delete process.env.ASHLR_RUNS_DIR;
+        else process.env.ASHLR_RUNS_DIR = savedRuns;
+      }
+    } finally {
+      rmSync(projects, { recursive: true, force: true });
+    }
   });
 });
 

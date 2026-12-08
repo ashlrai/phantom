@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { cmdFleetLaneStarve, findStarvedLanes as cliFindStarvedLanes } from '../src/cli/fleet-lane-starve.js';
 import { DISKGUARD_SUFFIX, FILLER_ID, diskGuardedJobIds, findStarvedLanes, isParkedReadyRow } from '../src/core/fleet/lane-starve.js';
+import { readyAdmissionKey } from '../src/core/fleet/unfed-market.js';
 
 let dir: string;
 const saved = process.env.ASHLR_RUNS_DIR;
@@ -332,6 +333,30 @@ describe('findStarvedLanes', () => {
     const { lanes } = findStarvedLanes(STATUS, READY, null, NOW, market);
     expect(lanes).toEqual([
       { lane: 'claude-api', running: 1, target: 3, queued: 4, ready: 3, filler: 2, real: 1, blocked: {}, scored: 0, diskguarded: null },
+    ]);
+  });
+  it('drops dispatchd candidate-gate rejections from every tally like the dispatcher', () => {
+    // A row whose (repo, prompt) pair failed dispatchd's filesystem gate never
+    // reaches the market or _waiting there, so it leaves ready/real/scored
+    // here too — the surviving row alone is scored supply.
+    const status = JSON.stringify({
+      last_tick: new Date(NOW).toISOString(),
+      lanes: { claude: { running: 1, target: 3, queued: 2 } },
+    });
+    const ready = [
+      'RQ-OK\tphantom\tclaude\twork\t/prompt-ok',
+      'RQ-DEAD\tphantom\tclaude\twork\t/prompt-dead',
+    ].join('\n');
+    const market = {
+      slots: '{}', nowMs: NOW,
+      admission: new Map([[readyAdmissionKey('phantom', '/prompt-dead'), 'repo_missing' as const]]),
+    };
+    const { lanes } = findStarvedLanes(status, ready, null, NOW, market);
+    expect(lanes).toEqual([
+      {
+        lane: 'claude', running: 1, target: 3, queued: 2, ready: 1, filler: 0, real: 1,
+        blocked: { deferred_after_selection: 1 }, scored: 1, diskguarded: null,
+      },
     ]);
   });
   it('keeps blocked null when the market inputs cannot be read', () => {

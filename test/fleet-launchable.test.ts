@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleetLaunchable } from '../src/cli/fleet-launchable.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
+import { planLaunchable } from '../src/core/fleet/launchable.js';
+import { readyAdmissionKey } from '../src/core/fleet/unfed-market.js';
 
 let root: string;
 let queue: string;
@@ -55,6 +57,35 @@ describe('fleet launchable', () => {
     rmSync(join(queue, 'FILLER_HOLD'));
     expect(await cmdFleetLaunchable(['--json'])).toBe(0);
     expect(report().lanes[0].launchable).toBe(4);
+  });
+  it('excludes dispatchd candidate-gate rejections from launchable supply', async () => {
+    // The gate verdicts arrive precomputed (readReadyAdmission probes the
+    // filesystem); a rejected (repo, prompt) pair is dead work here exactly
+    // like a spec the market refuses — never counted, never launchable.
+    const plan = await planLaunchable({
+      statusJson: JSON.stringify({
+        schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(),
+        lanes: { alpha: { running: 0, target: 2 } },
+      }),
+      readyTsv: [
+        row('RQ-OK', 'alpha', '/p/ok.md'),
+        row('RQ-DEAD', 'alpha', '/p/dead.md'),
+      ].join('\n'),
+      market: { admission: new Map([[readyAdmissionKey('repo', '/p/dead.md'), 'repo_missing' as const]]) },
+    }, { promptExists: () => true });
+    expect(plan.lanes).toEqual([
+      expect.objectContaining({ lane: 'alpha', free: 2, launchable: 1 }),
+    ]);
+    // Without verdicts the same dead row counts as supply — the gate stays
+    // unmodelled off the dispatchd host.
+    const unmodelled = await planLaunchable({
+      statusJson: JSON.stringify({
+        schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(),
+        lanes: { alpha: { running: 0, target: 2 } },
+      }),
+      readyTsv: [row('RQ-OK', 'alpha', '/p/ok.md'), row('RQ-DEAD', 'alpha', '/p/dead.md')].join('\n'),
+    }, { promptExists: () => true });
+    expect(unmodelled.lanes[0]).toMatchObject({ launchable: 2 });
   });
   it('resolves the market lane hint and counts lane-open rows as shared supply', async () => {
     const prompt = join(root, 'prompt.md');

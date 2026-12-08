@@ -17,6 +17,7 @@ import { readRunsDiskGate } from './disk-gate.js';
 import { diskGuardedJobIds } from './lane-starve.js';
 import { LOCAL_LANES } from './unfed-market.js';
 import { readPromptTexts } from './prompt-texts.js';
+import { readReadyAdmission } from './ready-admission.js';
 import {
   currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides,
   foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, type UnfedReport,
@@ -122,14 +123,22 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     listOptional(join(root, 'queue', 'run')),
   ]);
   const nowMs = (options.now ?? Date.now)();
-  // A published unfed_capacity verdict is the dispatcher's own and never
-  // replays per-row sizes; only the derived view pays for prompt reads. The
-  // record test mirrors currentUnfed's isRecord check exactly.
   const unfedCapacity = typeof statusData === 'object' && statusData !== null
     ? (statusData as Record<string, unknown>).unfed_capacity : null;
   const publishedUnfed = typeof unfedCapacity === 'object' && unfedCapacity !== null
     && !Array.isArray(unfedCapacity);
-  const promptTexts = publishedUnfed ? undefined : await readPromptTexts(root, ready, routerQueue);
+  // A published unfed_capacity verdict is the dispatcher's own and never
+  // replays per-row sizes or candidate probes; only the derived view pays
+  // for them. The record test mirrors currentUnfed's isRecord check exactly.
+  const [promptTexts, admission] = publishedUnfed
+    ? [undefined, undefined] as const
+    : await Promise.all([
+        readPromptTexts(root, ready, routerQueue),
+        // dispatchd's candidate gate rejects rows whose repo clone or prompt
+        // file is missing before the market sees them; the replay needs the
+        // same verdicts or dead rows read as live supply.
+        readReadyAdmission(root, ready, routerQueue),
+      ]);
   const [marketRead, jobsRead, capacity, diskGate] = await Promise.all([
     readTail(join(root, 'metrics', 'work-market.jsonl'), HISTORY_TAIL_BYTES),
     readTail(join(root, 'metrics', 'jobs.jsonl'), CLAIMS_TAIL_BYTES),
@@ -147,7 +156,7 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
   try {
     current = currentUnfed(status, ready, {
       slots, models, budget, adaptive, hold, routerQueue,
-      batchSessions, claudeRecoveries, resourceLive, promptTexts, nowMs,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, nowMs,
     },
       runEntries === null ? null : diskGuardedJobIds(runEntries), diskGate);
   } catch (error) {
@@ -159,7 +168,7 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     if (message === 'invalid status' || message === 'invalid lane') throw new Error('unfed-status-invalid');
     throw error;
   }
-  const advisory = capacity && ready !== null && current.statusFresh ? readyHints(ready, routerQueue, promptTexts) : null;
+  const advisory = capacity && ready !== null && current.statusFresh ? readyHints(ready, routerQueue, promptTexts, admission) : null;
   const readyOpen = advisory?.byLane.get('') ?? 0;
   return {
     ...current,

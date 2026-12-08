@@ -17,9 +17,15 @@
  * Rows are validated
  * exactly like work_market.requirements: an invalid job id, tier or spec
  * rejects the row before the market sees it, so it is counted as invalid and
- * never scored. Launch preconditions outside the market (the repo clone under
- * ~/Projects/ashlrai and the prompt file under queue/prompts) are not
- * modelled: a row missing them still counts as waiting here.
+ * never scored. dispatchd's candidate gate also probes the filesystem before
+ * the market runs — the repo clone under ~/Projects/ashlrai, the prompt
+ * cell's realpath under the literal queue/prompts/ prefix and the prompt
+ * file itself (contrib/mac/dispatchd.py launch fill) — and rows failing any
+ * leg are counted invalid there too. This module stays pure, so those
+ * verdicts arrive precomputed through `admission` (readReadyAdmission in
+ * ready-admission.ts): when supplied, a rejected (repo, prompt) pair marks
+ * the row invalid exactly like dispatchd's `bad` count; when absent the
+ * gate stays unmodelled and the row counts as waiting.
  * Pure: text in, codes out. No job ids, task text or credentials.
  */
 
@@ -109,6 +115,19 @@ const rank = (table: Readonly<Record<string, number>>, key: string): number | un
 const known = (table: Readonly<Record<string, number>>, key: unknown): key is string =>
   typeof key === 'string' && rank(table, key) !== undefined;
 
+/** dispatchd's candidate-gate rejection legs, in the dispatcher's `and` order:
+ * the repo clone under ~/Projects/ashlrai, then the prompt cell's realpath
+ * under the literal queue/prompts/ prefix, then the prompt file itself. */
+export type ReadyAdmissionReason = 'repo_missing' | 'prompt_outside_prompts' | 'prompt_missing';
+/** Precomputed candidate-gate verdicts keyed by readyAdmissionKey — only
+ * rejected (repo, prompt) pairs appear; an absent key means the gate
+ * admitted the row or was never evaluated on this host. */
+export type ReadyAdmission = ReadonlyMap<string, ReadyAdmissionReason>;
+/** The (repo, prompt) cell pair dispatchd's candidate gate probes for one row. */
+export function readyAdmissionKey(repo: string, prompt: string): string {
+  return `${repo}\0${prompt}`;
+}
+
 /** Raw text of the dispatcher's market inputs; absent files stay null. */
 export interface UnfedMarketInputs {
   /** queue/slots.json: host executor advertisements. */
@@ -135,6 +154,14 @@ export interface UnfedMarketInputs {
    * prompt-file leg; a job missing from the map keeps an unmodelled (null)
    * size hint exactly like a caller that never looked. */
   promptTexts?: ReadonlyMap<string, string> | null;
+  /** dispatchd's candidate-gate verdicts — the repo clone under
+   * ~/Projects/ashlrai, the prompt cell's realpath under the literal
+   * queue/prompts/ prefix and the prompt file itself — keyed by
+   * readyAdmissionKey(repoCell, prompt) with only rejected pairs present.
+   * readReadyAdmission computes them because this replay never touches the
+   * filesystem; absent or null keeps the gate unmodelled and those rows
+   * count as waiting exactly like before. */
+  admission?: ReadyAdmission | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, and status.json's last_tick freshness is judged against it. */
   nowMs?: number;
 }
@@ -364,10 +391,15 @@ export function readySpecCell(cell: string | undefined): Record<string, unknown>
  * market row, whose `hint` is null for lane-open supply. Status-first rows
  * (`READY job lane ...`) share the file but are not dispatcher jobs — the
  * KNOWN_STATUSES check below returns null for them, exactly like countReady's
- * pre-filter.
+ * pre-filter. `admission` optionally carries dispatchd's candidate-gate
+ * verdicts (readReadyAdmission): the repo clone, prompt realpath prefix and
+ * prompt file probes the dispatcher runs before requirements(), so a
+ * rejected (repo, prompt) pair is 'invalid' here exactly like dispatchd's
+ * `bad` count; absent keeps the gate unmodelled.
  */
 export function readyMarketLine(
   line: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
+  admission?: ReadyAdmission | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -377,6 +409,10 @@ export function readyMarketLine(
   if (!JOB_ID.test(job) || cols[1]!.includes('/')) return 'invalid';
   const tier = cols[3]!;
   if (!known(MARKET_TIERS, tier)) return 'invalid';
+  // dispatchd's candidate gate probes the filesystem before requirements():
+  // a row whose (repo, prompt) pair the gate rejected never reaches the
+  // market there, so it is invalid here too.
+  if (admission?.has(readyAdmissionKey(cols[1]!, cols[4]!))) return 'invalid';
   let spec: Record<string, unknown> = {};
   if (cols.length > 5) {
     const cell = readySpecCell(cols[5]);
@@ -423,14 +459,17 @@ export function readyMarketLine(
  * from the matching router-queue.md envelope; dispatchd then re-validates that
  * spec against the row's own fields (market_specs), so the repo column still
  * feeds spec.repo — repo_unserved is scored by the real repo, not dropped.
+ * `admission` carries dispatchd's candidate-gate verdicts through to
+ * readyMarketLine; absent keeps the filesystem legs unmodelled.
  */
 export function parseReadyMarketRows(
   readyTsv: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
+  admission?: ReadyAdmission | null,
 ): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue, promptTexts);
+    const row = readyMarketLine(line, routerQueue, promptTexts, admission);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }

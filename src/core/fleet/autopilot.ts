@@ -33,6 +33,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { explainFleetAdmission, type FleetAdmissionReport } from '../../cli/fleet-admission.js';
 import { readPromptTexts } from './prompt-texts.js';
+import { readReadyAdmission } from './ready-admission.js';
 import { readyHints } from './unfed-capacity.js';
 import { readFleetQueue, readSource, type FleetQueueV1, type Source } from './runs-parked-queue.js';
 import { clampLocalTarget, LOCAL_LANE } from './local-capacity.js';
@@ -233,6 +234,12 @@ export async function readFleetAutopilotState(
         },
       })
     : null;
+  // dispatchd's candidate gate rejects rows whose repo clone or prompt file
+  // is missing before the market sees them; without the same verdicts dead
+  // rows would read as launchable supply. Undefined off the dispatchd host.
+  const admission = readyMarket.state === 'healthy'
+    ? await readReadyAdmission(runsDir, readyMarket.text, routerQueueMd.text || null)
+    : null;
   // The replay runs only on a verified-complete ready.tsv read: a degraded or
   // missing read would parse as zero supply and could silence real starvation.
   const market: FleetAutopilotMarket | null = readyMarket.state === 'healthy'
@@ -247,9 +254,10 @@ export async function readFleetAutopilotState(
           batchSessions: batchSessions.text || null,
           claudeRecoveries: claudeRecoveries.text || null,
           resourceLive: resourceLive.text || null,
+          admission,
           nowMs: generatedAt.getTime(),
         },
-        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts).rows,
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
       }
     : null;
