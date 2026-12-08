@@ -838,6 +838,18 @@ describe('pull open-work count', () => {
       .toEqual({ pulled: false, slots: 1,
         fenced: { jobs: 1, caps: 1, auth: 0, declined: 0 } });
   });
+  it('never lists a required local-model cap as an addable --caps either', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
+    f.a.enqueue('needs-omlx', { owner: 'o', requires: ['omlx'] });
+    // The job is fenced on the missing lane cap, but capsNeeded stays empty:
+    // the join's lane plan owns omlx — --caps omlx-* would pin a tier the
+    // plan re-derives (joinHintCommand's rule) — so the field is omitted
+    // rather than teach a cap the rejoin cannot honestly serve.
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
+      .toEqual({ pulled: false, slots: 1,
+        fenced: { jobs: 1, caps: 1, auth: 0, declined: 0 } });
+  });
 });
 
 describe('beat open-work count', () => {
@@ -1921,6 +1933,27 @@ describe('leave departed-profile report', () => {
       const refused = JSON.parse(lines.at(-1)!);
       expect(refused['left']).toBe(false);
       expect(refused).not.toHaveProperty('departed');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('omits join-managed local-model caps from the departed profile', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const now = 1_000_000;
+      const deps = { store, now: () => now, phmVersion: () => '9.9.9', providerLanes: () => [] as string[] };
+      // --caps omlx is honored verbatim at join, but the cap is lane-plan
+      // state join re-derives: departed names only what the restore's --caps
+      // carries — the same rule dropped.caps follows for joinDrops.
+      await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme',
+        '--caps', 'build,omlx', '--json'], deps);
+      const session = String(JSON.parse(lines.at(-1)!)['session']);
+      expect(await cmdNodeFleet('leave', ['--node', 'laptop', '--session', session, '--json'], deps)).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out['departed']).toEqual({
+        owners: ['acme'], caps: ['build'],
+        restore: 'phm node join --node laptop --owner acme --caps build --watch',
+      });
     } finally { vi.restoreAllMocks(); }
   });
   it('the SSH endpoint leave reply carries no departed profile — a pool rejoin is not phm node join', () => {

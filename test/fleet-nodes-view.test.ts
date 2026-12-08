@@ -234,6 +234,22 @@ describe('readNodesView', () => {
     });
   });
 
+  it('capsNeeded never lists a local-model cap — the lane plan owns it', () => {
+    const view = readNodesView(deps(tailnet([]), registry(
+      [node('node-a', { owners: ['acme'], caps: ['claude'] })],
+      [
+        { id: 'needs-omlx', state: 'pending', owner: 'acme', requires: ['omlx'] },
+        { id: 'needs-gemini', state: 'pending', owner: 'acme', requires: ['gemini'] },
+      ],
+    )));
+    // Both jobs fence node-a on caps; capsNeeded names only gemini — omlx is
+    // join-managed lane-plan state no --caps rejoin can honestly advertise,
+    // the same rule the version-report cap follows.
+    expect(view.nodes.find(row => row.name === 'node-a')).toMatchObject({
+      fencedJobs: { jobs: 2, caps: 2, auth: 0, declined: 0, capsNeeded: ['gemini'] },
+    });
+  });
+
   it('breaks a multi-session fenced job down by the covering session closest to taking it', () => {
     // Two live sessions on one computer cover the same scope. A job fenced
     // for both counts once, under the session with fewest blockers — the

@@ -1,4 +1,5 @@
 import { scrubSecrets } from '../../util/scrub.js';
+import { isLocalModelCap } from '../../local-runtime/omlx/models.js';
 import { isVersionCap } from './phm-version.js';
 import { isNodeCapacity, NODE_HEARTBEAT_MS, type NodeAuth, type NodeRecord, type NodesState } from './state.js';
 import type { QueueJobV1 } from './queue-v1.js';
@@ -109,8 +110,9 @@ export function openJobsForNode(state: NodesState, node: NodeRecord, owners?: Re
  * reports: `jobs` counts fenced jobs while `caps`/`auth`/`declined` count
  * the fence kinds (a job fenced on two kinds counts once in `jobs` and once
  * in each kind), and `capsNeeded` is the sorted union of required caps a
- * `--caps` rejoin could advertise — version-report caps excluded, the same
- * rule pull applies. `declined` is session-scoped: it names jobs this
+ * `--caps` rejoin could advertise — join-managed caps excluded: version-report
+ * caps and the local-model lane caps the join's lane plan owns, the same rule
+ * pull applies. `declined` is session-scoped: it names jobs this
  * node's CURRENT session declined, so an expired record's stale session
  * still answers for the record it carries. Present only where the registry
  * is standalone — the same rule `openJobs` follows. */
@@ -135,7 +137,7 @@ export function fencedJobsForNode(
       if (kind === 'caps') {
         fencedBy.caps++;
         if (b.startsWith('caps:')) {
-          for (const cap of b.slice(5).split(',')) if (!isVersionCap(cap)) capsNeeded.add(cap);
+          for (const cap of b.slice(5).split(',')) if (!isVersionCap(cap) && !isLocalModelCap(cap)) capsNeeded.add(cap);
         }
       } else if (kind === 'auth') fencedBy.auth++;
       else if (kind === 'declined') fencedBy.declined++;
@@ -175,6 +177,20 @@ function versionCapNote(versioned: string[]): string {
     ` ${versioned.join(',')} names a phm build, not a --caps choice — join cannot advertise it; the node must run that version (phm node self-update).`;
 }
 
+/** Required local-model caps name lane-plan state, not a --caps choice: the
+ * standalone join re-derives the omlx set from local-lanes.json, the RAM class
+ * and live headroom every time, so --caps omlx-* would pin a tier the plan
+ * may not produce — a changed plan is the plan evolving (joinHintCommand's
+ * rule). A standalone fix that suggests a join or rejoin for such a job
+ * carries this caveat, naming the required local caps the candidate does not
+ * already advertise — the lane plan, not --caps, decides whether the rejoin
+ * serves them. The pool path needs none: its explicit --caps is the whole
+ * advertisement, so the cap the fix prints does serve the require. */
+function localModelCapNote(localCaps: string[]): string {
+  return localCaps.length === 0 ? '' :
+    ` ${localCaps.join(',')} names local-model lane caps the lane plan owns — join re-derives them, so --caps omlx-* would pin a tier the plan may not produce; the node must run a plan that produces them (phm node lanes).`;
+}
+
 /** gh is the one required cap routing also fences on the node's own login
  * verdict: a join or rejoin that advertises it still leaves gh jobs refused
  * while the machine's gh login is missing or unverified, so every join fix
@@ -199,9 +215,13 @@ function ghAuthNote(requires: string[], pooled: boolean): string {
  * applies to expired-session fixes. "Every required cap" is the honest claim:
  * this branch runs only when no in-scope node advertises all of them, though
  * one may already cover a subset. Version-report caps stay out of the hint —
- * join re-derives the build marker itself — and a required `phm-<version>`
- * cap is called out separately, because no `--caps` list can advertise a build
- * the node does not run. A gh-required job also carries ghAuthNote: the
+ * join re-derives the build marker itself — and so do the local-model lane
+ * caps on the standalone path, which join re-derives from the lane plan
+ * instead (a pool join takes --caps verbatim and keeps them). A required
+ * `phm-<version>` cap is called out separately, because no `--caps` list can
+ * advertise a build the node does not run; a required local-model cap the
+ * candidate lacks gets the same caveat on the standalone path. A gh-required
+ * job also carries ghAuthNote: the
  * rejoin advertises the cap but cannot supply the machine's gh login, so the
  * fix names that follow-up up front. The slot bound carried is slotsBound —
  * the --slots the join declared — never the effective `slots` a measured
@@ -222,8 +242,16 @@ function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[], pooled: boolea
   const score = (n: NodeRecord) => missing(n) + (needsGh && n.auth !== 'ok' ? 1000 : 0);
   const best = candidates.reduce((a, b) => (score(b) < score(a) ? b : a));
   const versioned = requires.filter(isVersionCap);
-  const caps = [...new Set([...(best.caps ?? []).filter(c => !isVersionCap(c)),
-    ...requires.filter(c => !isVersionCap(c))])];
+  // The caps a printed --caps may carry: version-report caps never ride it —
+  // join re-derives the build marker — and on the standalone path neither do
+  // the local-model lane caps join re-derives from the lane plan
+  // (joinHintCommand's rule: --caps omlx-* would pin a tier the plan no
+  // longer produces). A pool join takes --caps verbatim and re-derives
+  // nothing, so the pool hint keeps them — dropping them would narrow the
+  // advertisement (poolJoinCapsHint's rule).
+  const operatorCap = (c: string) => !isVersionCap(c) && (pooled || !isLocalModelCap(c));
+  const caps = [...new Set([...(best.caps ?? []).filter(operatorCap),
+    ...requires.filter(operatorCap)])];
   const owners = best.owners?.join(',') ?? job.owner!;
   const capsArg = caps.length ? ` --caps ${caps.join(',')}` : '';
   const slots = best.slotsBound === undefined ? '' : ` --slots ${best.slotsBound}`;
@@ -245,23 +273,30 @@ function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[], pooled: boolea
     : `leave and rejoin — ${`phm node leave --node ${best.nodeId} --session ${best.session}`}; then rejoin with: ${rejoin}`;
   // The caveat precedes the command so the fix still ends in the join — the
   // shape routesWithJoinWatch rewrites with --watch on the standalone path.
-  return `No node owned by '${job.owner}' advertises every required cap (${requires.join(',')}).${versionCapNote(versioned)}${ghAuthNote(requires, pooled)} On ${best.nodeId}, ${recovery}`;
+  // The local-model caveat names only the required local caps the candidate
+  // does not already advertise: one it does carry comes back through the
+  // lane plan's re-derivation, so no caveat is owed for it.
+  const localMissing = requires.filter(c => isLocalModelCap(c) && !(best.caps ?? []).includes(c));
+  return `No node owned by '${job.owner}' advertises every required cap (${requires.join(',')}).${versionCapNote(versioned)}${pooled ? '' : localModelCapNote(localMissing)}${ghAuthNote(requires, pooled)} On ${best.nodeId}, ${recovery}`;
 }
 
 /** The fix when no live node belongs to the job's owner scope at all: a first
  * join on a new machine. It advertises exactly the job's requirements — minus
  * version-report caps, which join re-derives from the running build and can
- * never be passed through --caps (the same rule capsRejoinFix follows, with
- * the caveat carried here too). With nothing left to advertise the bare join
+ * never be passed through --caps, and minus the local-model lane caps on the
+ * standalone path, which join re-derives from the lane plan (the same rules
+ * capsRejoinFix follows, both caveats carried here too; a pool join's verbatim
+ * --caps keeps the local caps, so only the standalone path carries that
+ * caveat). With nothing left to advertise the bare join
  * is the command: it auto-detects this machine's sign-in lanes. A gh-required
  * job also carries ghAuthNote — the advertised cap alone does not supply the
  * machine's gh login. The caveats precede the command so the fix still ends
  * in the join — the shape routesWithJoinWatch rewrites with --watch on the
  * standalone path. */
 function firstJoinFix(job: QueueJobV1, requires: string[], pooled: boolean): string {
-  const caps = requires.filter(c => !isVersionCap(c));
+  const caps = requires.filter(c => !isVersionCap(c) && (pooled || !isLocalModelCap(c)));
   const capsArg = caps.length ? ` --caps ${caps.join(',')}` : '';
-  return `No live node belongs to owner '${job.owner}'.${versionCapNote(requires.filter(isVersionCap))}${ghAuthNote(requires, pooled)} Run: phm node join --owner ${job.owner}${capsArg}`;
+  return `No live node belongs to owner '${job.owner}'.${versionCapNote(requires.filter(isVersionCap))}${pooled ? '' : localModelCapNote(requires.filter(isLocalModelCap))}${ghAuthNote(requires, pooled)} Run: phm node join --owner ${job.owner}${capsArg}`;
 }
 
 /** The fix when no routing-live node belongs to the job's owner scope but a
@@ -300,8 +335,9 @@ function staleBeatFix(job: QueueJobV1, state: NodesState, now: number): string |
  * record in it is a session this computer once ran, whatever id it joined
  * under — so naming the record's own rejoin restores the profile it last
  * advertised: all its owners, its caps unioned with the job's requires (the
- * same merge capsRejoinFix applies, minus version-report caps join re-derives
- * from the running build), and the durable slotsBound — never the live
+ * same merge capsRejoinFix applies, minus the join-managed caps join
+ * re-derives — version-report caps from the running build and the
+ * local-model lane caps from the lane plan), and the durable slotsBound — never the live
  * `slots` a measured hold or a beat-level --slots zeroed, the same rule
  * joinHintCommand and nodeProfile follow. No leave precedes the join: the
  * dead session holds nothing, so join replaces the record outright. The
@@ -325,12 +361,13 @@ function expiredRejoinFix(job: QueueJobV1, state: NodesState, now: number): stri
   const best = candidates.length === 0 ? undefined
     : candidates.reduce((a, b) => (missing(b) < missing(a) ? b : a));
   if (best === undefined) return undefined;
-  const caps = [...new Set([...(best.caps ?? []).filter(c => !isVersionCap(c)),
-    ...requires.filter(c => !isVersionCap(c))])];
+  const caps = [...new Set([...(best.caps ?? []).filter(c => !isVersionCap(c) && !isLocalModelCap(c)),
+    ...requires.filter(c => !isVersionCap(c) && !isLocalModelCap(c))])];
   const capsArg = caps.length ? ` --caps ${caps.join(',')}` : '';
   const slots = best.slotsBound === undefined ? '' : ` --slots ${best.slotsBound}`;
   const owners = best.owners?.join(',') ?? job.owner!;
-  return `No live node belongs to owner '${job.owner}'.${versionCapNote(requires.filter(isVersionCap))}${ghAuthNote(requires, false)} On ${best.nodeId}, rejoin with: phm node join --node ${best.nodeId} --owner ${owners}${capsArg}${slots}`;
+  const localMissing = requires.filter(c => isLocalModelCap(c) && !(best.caps ?? []).includes(c));
+  return `No live node belongs to owner '${job.owner}'.${versionCapNote(requires.filter(isVersionCap))}${localModelCapNote(localMissing)}${ghAuthNote(requires, false)} On ${best.nodeId}, rejoin with: phm node join --node ${best.nodeId} --owner ${owners}${capsArg}${slots}`;
 }
 
 /** An observation timestamp is evidence only inside two heartbeat intervals:

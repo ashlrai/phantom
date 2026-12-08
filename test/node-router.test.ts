@@ -331,6 +331,86 @@ describe('node router', () => {
     expect(only.fix).toMatch(/Run: phm node join --owner acme$/);
   });
 
+  it('a local-model cap stays out of the expired-record rejoin — the lane plan re-derives it', () => {
+    const f = fixture();
+    // The record's omlx caps are join-time lane-plan state, not profile the
+    // operator typed: the rejoin's --caps must not pin them — join re-derives
+    // the plan's current set — the same rule joinHintCommand applies.
+    f.box.join('old-box', { owners: ['o'], caps: ['build', 'omlx', 'phm-9.9.9'] });
+    f.box.enqueue('j', { owner: 'o' });
+    f.advance(100);
+    expect(f.box.plan()[0]!.fix).toBe(
+      "No live node belongs to owner 'o'. On old-box, rejoin with: phm node join --node old-box --owner o --caps build");
+  });
+
+  it('a required local-model cap gets the lane-plan caveat, not a --caps entry', () => {
+    const f = fixture();
+    f.box.join('old-box', { owners: ['o'], caps: ['build', 'omlx'] });
+    // omlx-work is lane-plan state like the record's omlx: --caps cannot serve
+    // it honestly, so the fix names the plan caveat and keeps only the caps
+    // join can advertise — the record's omlx drops the same way.
+    f.box.enqueue('j', { owner: 'o', requires: ['aider', 'omlx-work'] });
+    f.advance(100);
+    const fix = f.box.plan()[0]!.fix!;
+    expect(fix).toContain('omlx-work names local-model lane caps the lane plan owns');
+    expect(fix).toContain('phm node lanes');
+    expect(fix).toMatch(/rejoin with: phm node join --node old-box --owner o --caps build,aider$/);
+  });
+
+  it('the caps fix leaves join-managed local-model caps out of the standalone rejoin', () => {
+    const f = fixture();
+    const a = f.box.join('node-a', { owners: ['acme'], caps: ['build', 'omlx'] })!;
+    f.box.heartbeat(a);
+    f.box.enqueue('job-1', { owner: 'acme', requires: ['gh'] });
+    const route = f.box.plan().find(r => r.jobId === 'job-1')!;
+    expect(route.nodeId).toBeNull();
+    // node-a's omlx cap is lane-plan state: the rejoin --caps keeps the
+    // operator caps and the job's, never the plan-owned one.
+    expect(route.fix).toContain('rejoin with: phm node join --node node-a --owner acme --caps build,gh');
+    expect(route.fix).not.toContain('omlx');
+  });
+
+  it('the caps fix keeps local-model caps in a pool rejoin — --caps is verbatim there', () => {
+    const f = fixture();
+    initializePool(f.store, 'primary-mac', 'backup-mac', 1_000);
+    const a = f.box.join('node-a', { owners: ['acme'], caps: ['build', 'omlx'] })!;
+    f.box.heartbeat(a);
+    f.box.enqueue('job-1', { owner: 'acme', requires: ['gh'] });
+    const route = f.box.plan().find(r => r.jobId === 'job-1')!;
+    expect(route.nodeId).toBeNull();
+    // A pool join takes --caps verbatim and re-derives nothing, so the hint
+    // keeps the local-model cap — dropping it would narrow the advertisement.
+    expect(route.fix).toContain('rejoin with: phm node join --node node-a --owner acme --caps build,omlx,gh');
+  });
+
+  it('the first-join fix leaves a required local-model cap to the lane plan', () => {
+    const f = fixture();
+    f.box.enqueue('job-1', { owner: 'acme', requires: ['omlx', 'build'] });
+    f.box.enqueue('job-2', { owner: 'acme', requires: ['omlx'] });
+    const plan = f.box.plan();
+    const mixed = plan.find(r => r.jobId === 'job-1')!;
+    expect(mixed.nodeId).toBeNull();
+    expect(mixed.fix).toContain('omlx names local-model lane caps the lane plan owns');
+    expect(mixed.fix).toContain('phm node lanes');
+    expect(mixed.fix).toMatch(/Run: phm node join --owner acme --caps build$/);
+    // A local-model cap alone leaves nothing --caps can serve: the bare join
+    // is the command, with the plan caveat still named.
+    const only = plan.find(r => r.jobId === 'job-2')!;
+    expect(only.nodeId).toBeNull();
+    expect(only.fix).toContain('omlx names local-model lane caps the lane plan owns');
+    expect(only.fix).toMatch(/Run: phm node join --owner acme$/);
+  });
+
+  it('the first-join fix keeps a required local-model cap in --caps on a pool', () => {
+    const f = fixture();
+    initializePool(f.store, 'primary-mac', 'backup-mac', 1_000);
+    f.box.enqueue('job-1', { owner: 'acme', requires: ['omlx', 'build'] });
+    const route = f.box.plan().find(r => r.jobId === 'job-1')!;
+    expect(route.nodeId).toBeNull();
+    expect(route.fix).toMatch(/Run: phm node join --owner acme --caps build,omlx$/);
+    expect(route.fix).not.toContain('lane plan owns');
+  });
+
   it('the caps fix for a gh job names the gh-login follow-up the rejoin cannot supply', () => {
     const f = fixture();
     const a = f.box.join('node-a', { owners: ['acme'], caps: ['build'] })!;

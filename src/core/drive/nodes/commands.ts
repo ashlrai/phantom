@@ -286,12 +286,15 @@ function joinDrops(prior: NodeProfile | null, next: NodeProfile):
  * slot bound silently unless the leave reply names them here, the same
  * warning joinDrops gives an expired-profile re-join. The `phm-<version>`
  * build marker stays out of `caps` for joinDrops' reason — join re-derives
- * it, so it is never a piece the operator chose to lose — while
- * `restore` is joinHintCommand's paste-ready command with --watch on the
+ * it, so it is never a piece the operator chose to lose — and the omlx lane
+ * caps stay out for the same reason: join re-derives them from the lane
+ * plan every time, so `caps` names exactly what the printed `restore`
+ * command's --caps carries. `restore` is joinHintCommand's paste-ready
+ * command with --watch on the
  * standalone path, exactly the keep-alive every other rejoin hint names. */
 function departedProfile(nodeId: string, prior: NodeProfile, watch: boolean):
   { owners: string[]; caps?: string[]; slots?: number; restore: string } {
-  const caps = (prior.caps ?? []).filter(cap => !isVersionCap(cap));
+  const caps = (prior.caps ?? []).filter(cap => !isVersionCap(cap) && !isLocalModelCap(cap));
   return { owners: [...prior.owners], ...(caps.length ? { caps } : {}),
     ...(prior.slots === undefined ? {} : { slots: prior.slots }),
     restore: joinHintCommand(nodeId, prior, { watch }) };
@@ -853,7 +856,9 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         // waits on a lane this node does not have. A required phm-<version>
         // build marker counts under caps but is never listed: no --caps
         // choice serves it (self-update does), the same rule
-        // versionCapNote applies to route fixes.
+        // versionCapNote applies to route fixes. A required local-model cap
+        // is never listed either: the join's lane plan owns it — --caps
+        // omlx-* would pin a tier the plan re-derives (joinHintCommand's rule).
         const scoped = state.jobs.filter(j => j.owner !== undefined && rec.owners?.includes(j.owner) === true &&
           routable(j, state.observedAt)).map(j => jobBlockers(rec, j));
         const open = scoped.filter(blockers => blockers.length === 0).length;
@@ -868,7 +873,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
             if (kind === 'caps') {
               fencedBy.caps++;
               if (b.startsWith('caps:')) {
-                for (const cap of b.slice(5).split(',')) if (!isVersionCap(cap)) capsNeeded.add(cap);
+                for (const cap of b.slice(5).split(',')) if (!isVersionCap(cap) && !isLocalModelCap(cap)) capsNeeded.add(cap);
               }
             } else if (kind === 'auth') fencedBy.auth++;
             else if (kind === 'declined') fencedBy.declined++;
