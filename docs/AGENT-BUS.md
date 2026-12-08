@@ -2795,7 +2795,42 @@ unreadable board, malformed config, relative path override or disabled
 event bus, never an invented empty list — or refused with one of the
 board's fixed safe denial messages; like the digest it only reads —
 never posts, acknowledges, claims or releases — accepts no caller root,
-path or cwd, and grants no authority.
+path or cwd, and grants no authority. The board's write verbs have their
+own native-gateway tool — `ashlr_agent_bus_board_write` — running the
+one shared adapter in `src/core/agents/bus-board-write-mcp.ts` and
+dispatching the same `BusBoard` methods the `phm bus` writes call:
+`op` is required and selects `thread-create`/`thread-join`/
+`thread-post`/`thread-ack` (the four thread mutations, `thread` naming
+the thread id, `deliveryId` the stored delivery `thread ack`
+consumes, `body` the post text) or `task-create`/`task-claim`/
+`task-handoff`/`task-renew`/`task-release` (the five task mutations,
+`task` the task id, `itemId` the fleet item citation, `title` its board
+title, `recipient` the peer label `task handoff` moves the claim to),
+with `peer` the board label every op runs as — default the configured
+`fleet.sharedQueue.machineId` or hostname, the same default `phm bus`
+applies. Every argument validates before any store read under the same
+per-op key sets the CLI positionals map to — a field the verb does not
+take, a caller root, path or cwd is refused, never dropped — id-shaped
+fields take the board identifier grammar and `title`/`body` the
+non-blank 16 KiB `boardBody` bound, then the `BusBoard` methods
+re-validate under their writer lock exactly as they do for the CLI. A
+write on a board that was never used creates it — the same first-write
+`state.json` the CLI produces — and the result reports `status` ok with
+the op's own return value verbatim under `result` (`{id}` for
+thread-create, `{id, members}` for thread-join, `{delivered,
+envelopeIds, unlogged}` for thread-post, the `BoardReceipt` for
+thread-ack, the `BusTaskView` — owner peer, epoch and leaseUntil only,
+never capability material — for the task ops) plus the resolved `peer`,
+`unavailable` for an unreadable board, malformed config, relative path
+override, disabled event bus or busy/full store — never an invented
+receipt — or `refused` with one of the board's fixed safe denial
+messages. There is no `missing` verdict and no `fleet_*` twin — the
+isolated fleet server stays read-only by design — and the tool is
+append-class: KILL refuses every op before the handler runs. Board
+writes are local coordination only — they never dispatch work or grant
+execution, merge, push, spend or dispatch authority; routing labels are
+data, never authenticated identity, and stored titles and bodies stay
+untrusted text under their `trust:'untrusted'` frame.
 `addressed` marks jobs that are pending work for the agent under the same
 rule the feed `--to` filter applies — any label of its identity or a
 `group:<channel>:<topic>` address of a registry channel it belongs to, minus

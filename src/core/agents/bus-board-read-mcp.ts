@@ -15,8 +15,11 @@
  * shim) and `ashlr_agent_bus_board_read` on the native `phm mcp` gateway
  * (`handleAgentBusBoardReadTool`), so the two surfaces can never disagree on
  * an argument rule, a filter's meaning or a page's honest counts. Write
- * verbs stay CLI-only: posting, acknowledging, claiming, handing off and
- * releasing are never exposed here.
+ * verbs are never exposed here: posting, acknowledging, claiming, handing
+ * off and releasing live on `ashlr_agent_bus_board_write`, whose own
+ * adapter (`bus-board-write-mcp.ts`) dispatches the same `BusBoard`
+ * mutations the `phm bus` writes call — the isolated fleet server stays
+ * read-only by design, so there is no `fleet_*` write twin.
  *
  * `op` is required and selects exactly one read: `pending` is the
  * single-peer `BusBoard.pending` digest (`peer` the board label, default
