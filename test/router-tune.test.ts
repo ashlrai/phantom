@@ -1198,6 +1198,59 @@ describe('tuneRouterWeights', () => {
     expect(byLane['lane-a']!.status).toBe('proposed');
   });
 
+  it('tallies attempt-identity evidence per cohort without feeding the weight', async () => {
+    // The outcome fold joins the launch_precheck digests dispatchd's
+    // claim_identity spreads onto claim and skipped_empty rows —
+    // task_hash (normalized task text), prompt_hash (whole prompt
+    // file), rebase_hash (rebase-request digest) as 64-hex sha256s and
+    // base_sha (upstream base object id) as 40-64 hex — the same
+    // per-group attempt-identity tallies router.weight-proposals
+    // carries. lane-a's five members carry them (j5's malformed digest
+    // must fail the fold's shape gate; j4's closed verdict and j5's
+    // pending state still tally like every other member outcome);
+    // lane-b's clean merges record none.
+    const H = (c: string) => c.repeat(64);
+    const B = (c: string) => c.repeat(40);
+    const jobs = [
+      // j1+j2 share task_hash T1 and base B1: both count as repeat jobs.
+      job('j1', 'lane-a', true, { task_hash: H('a'), prompt_hash: H('1'), base_sha: B('f'), rebase_hash: H('9') }),
+      job('j2', 'lane-a', true, { task_hash: H('a'), prompt_hash: H('2'), base_sha: B('f') }),
+      // j1+j3 share prompt_hash P1 and rebase_hash R1.
+      job('j3', 'lane-a', true, { task_hash: H('b'), prompt_hash: H('1'), base_sha: B('e'), rebase_hash: H('9') }),
+      // A resolved non-merge still tallies its recorded identity.
+      job('j4', 'lane-a', false, { task_hash: H('c'), base_sha: B('f') }),
+      // Pending work tallies too; the malformed digest never joins.
+      job('j5', 'lane-a', null, { task_hash: 'not-a-digest' }),
+      // lane-b: clean merges carrying no attempt identity at all.
+      job('k1', 'lane-b', true), job('k2', 'lane-b', true),
+    ].join('\n');
+    const root = runsDir(jobs);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      attempts: 5, resolved: 4, merged: 3, pending: 1,
+      // task_hash: j1-j4 recorded (j5's malformed value skipped); the
+      // T1 pair makes both carriers repeat jobs.
+      task_hash_known: 4, task_hash_repeat_jobs: 2,
+      // prompt_hash: j1-j3 recorded; the P1 pair repeats.
+      prompt_hash_known: 3, prompt_hash_repeat_jobs: 2,
+      // rebase_hash: j1+j3 share R1 — every carrier is a repeat job.
+      rebase_hash_known: 2, rebase_hash_repeat_jobs: 2,
+      // base_sha tallies coverage only — a qualifier, never an identity.
+      base_sha_known: 4,
+    });
+    // No recorded attempt identity: honest zero-known everywhere.
+    expect(byLane['lane-b']).toMatchObject({
+      task_hash_known: 0, task_hash_repeat_jobs: 0,
+      prompt_hash_known: 0, prompt_hash_repeat_jobs: 0,
+      rebase_hash_known: 0, rebase_hash_repeat_jobs: 0,
+      base_sha_known: 0,
+    });
+    // Advisory only: lane-a 3/4 held vs pool 5/6 -> (3/4)/(5/6) = 0.9.
+    expect(byLane['lane-a']!.weight).toBeCloseTo(0.9, 5);
+    expect(byLane['lane-a']!.status).toBe('proposed');
+  });
+
   it('reports an all-zero non_held block with null tallies when every outcome held', async () => {
     const root = runsDir(cohortJobs('a', 'lane-a', 6, 6).join('\n'));
     const report = await tuneRouterWeights({ runsDir: root, minSample: 5, now: NOW });
