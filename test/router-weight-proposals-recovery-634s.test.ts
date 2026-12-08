@@ -498,6 +498,8 @@ describe('outcome-quality evidence', () => {
       merge_queue_blocked_known: 0,
       merge_queue_blocked_reasons: null,
       merge_queue_check_failures_known: 0,
+      merge_queue_required_check_failures_known: 0,
+      merge_queue_checks_passed_known: 0,
       merge_queue_conflicts_known: 0,
       merge_queue_retries_known: 0,
       merge_queue_recuts_known: 0,
@@ -1213,7 +1215,8 @@ describe('outcome-quality evidence', () => {
       pool_swap_known: 0, pool_swap_gb_mean: null, pool_pressured: 0,
       red_master_known: 0, red_master_unresolved: 0, red_master_minutes_to_fix_mean: null,
       merge_queue_known: 0, merge_queue_blocked_known: 0, merge_queue_blocked_reasons: null,
-      merge_queue_check_failures_known: 0, merge_queue_conflicts_known: 0,
+      merge_queue_check_failures_known: 0, merge_queue_required_check_failures_known: 0,
+      merge_queue_checks_passed_known: 0, merge_queue_conflicts_known: 0,
       merge_queue_retries_known: 0, merge_queue_recuts_known: 0,
       repos_known: 0, repos: null,
       node_outcomes_known: 0, node_verdicts: null,
@@ -3568,8 +3571,10 @@ describe('merge-queue evidence', () => {
       mergeEvent(101, 'auto_merge_disabled'),
       // PR 102: a bare observation joins coverage with zero friction.
       mergeEvent(102, 'opened'),
-      // PR 103: passing checks only — events counted, no friction tallies.
+      // PR 103: passing checks only — events counted, no friction tallies,
+      // plus the observer's checks_passed boundary verdict.
       mergeEvent(103, 'check_observed', { conclusion: 'success', required: true }),
+      mergeEvent(103, 'checks_passed'),
       mergeEvent(103, 'eligible'),
       // Rows that fail the merge-latency validation never join.
       mergeEvent(103, 'blocked'),                                    // missing reason
@@ -3593,13 +3598,16 @@ describe('merge-queue evidence', () => {
         { reason: 'review', jobs: 1 },
       ],
       merge_queue_check_failures_known: 1,
+      merge_queue_required_check_failures_known: 1,
+      merge_queue_checks_passed_known: 1,
       merge_queue_conflicts_known: 1,
       merge_queue_retries_known: 1,
       merge_queue_recuts_known: 1,
     });
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('merge_events=read');
-    expect(out).toContain('merge_queue=4(blocked:2[queue:1,required_checks:1,review:1],check_failures:1,conflicts:1,retries:1,recuts:1)');
+    expect(out).toContain('merge_queue=4(blocked:2[queue:1,required_checks:1,review:1],' +
+      'check_failures:1,required_check_failures:1,checks_passed:1,conflicts:1,retries:1,recuts:1)');
   });
 
   it('tallies unknown-cohort merge-queue diagnostics without reducing unresolved', async () => {
@@ -3620,6 +3628,7 @@ describe('merge-queue evidence', () => {
       mergeEvent(200, 'check_observed', { conclusion: 'failure', required: true }),
       mergeEvent(200, 'retry_requested'),
       mergeEvent(201, 'opened'),
+      mergeEvent(201, 'checks_passed'),
       mergeEvent(201, 'recut_requested'),
     ]);
     const { code, report } = await runJson();
@@ -3631,6 +3640,8 @@ describe('merge-queue evidence', () => {
       unknown_merge_queue_blocked: 1,
       unknown_merge_queue_blocked_reasons: [{ reason: 'conflict', jobs: 1 }],
       unknown_merge_queue_check_failures: 1,
+      unknown_merge_queue_required_check_failures: 1,
+      unknown_merge_queue_checks_passed: 1,
       unknown_merge_queue_conflicts: 0,
       unknown_merge_queue_retries: 1,
       unknown_merge_queue_recuts: 1,
@@ -3639,7 +3650,8 @@ describe('merge-queue evidence', () => {
       unknown_unresolved: 4,
     });
     const { out } = await run(['--runs-dir', runs]);
-    expect(out).toContain('merge_queue=2(blocked:1[conflict:1],check_failures:1,conflicts:0,retries:1,recuts:1)');
+    expect(out).toContain('merge_queue=2(blocked:1[conflict:1],' +
+      'check_failures:1,required_check_failures:1,checks_passed:1,conflicts:0,retries:1,recuts:1)');
     expect(out).toContain('unresolved=4');
   });
 
@@ -3656,7 +3668,10 @@ describe('merge-queue evidence', () => {
       status: 'proposed', merge_events_state: 'missing', merge_events_truncated: false,
       unknown_merge_queue: null, unknown_merge_queue_blocked: null,
       unknown_merge_queue_blocked_reasons: null,
-      unknown_merge_queue_check_failures: null, unknown_merge_queue_conflicts: null,
+      unknown_merge_queue_check_failures: null,
+      unknown_merge_queue_required_check_failures: null,
+      unknown_merge_queue_checks_passed: null,
+      unknown_merge_queue_conflicts: null,
       unknown_merge_queue_retries: null, unknown_merge_queue_recuts: null,
     });
     expect(report.proposals[0].evidence).toMatchObject({ merge_queue_known: 0, merge_queue_blocked_reasons: null });
