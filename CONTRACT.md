@@ -1581,7 +1581,13 @@ ranking, admission or weight math. The read degrades independently:
 `cross_review_truncated` marks a cut tail; anything but `read` leaves
 every `cross_review` null — unknown, never a guessed verdict, and an
 empty readable ledger means zero recorded joins rather than missing
-coverage. `review_load` is the standing pull request's newest recorded
+coverage. A sibling export, `foldCrossReviewRejects(text)`, folds the
+same tail to the `owner/repo#n` → epoch-ms map of each PR's newest
+`reject` verdict — `approve`/`failed`/`skipped` newest verdicts,
+conflict-withheld evidence and undated rejects stay absent — the
+evidence `learnFleetOutcomes`'s optional `reviewRejects` argument joins
+into outcome-learning cells (see CONTRACT-OUTCOME-LEARNING.md).
+`review_load` is the standing pull request's newest recorded
 Devin review-gate observation — the `v:1` rows of
 `<ashlr>/devin/review-signals.jsonl`, the journal
 `src/core/devin/review-signal.ts` appends one row per `fleetDevinReview`

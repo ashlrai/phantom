@@ -4247,7 +4247,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AutomationGh } from '../automations/github.js';
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { loadConfigReadOnly } from '../config.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
@@ -4258,9 +4258,11 @@ import {
   type ImprovementJob,
 } from '../routing/outcome-learning.js';
 import {
+  foldCrossReviewRejects,
   foldEmptyTags,
   foldMergeEvents,
   readLedgerTail,
+  ROUTER_CROSS_REVIEW_LEDGER_RELATIVE,
   ROUTER_EMPTY_TAGS_LEDGER_RELATIVE,
   ROUTER_MERGE_EVENTS_LEDGER_RELATIVE,
   ROUTER_OUTCOME_LEDGER_RELATIVE,
@@ -10167,6 +10169,14 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
 //    the fix-forward failure mode the reverted join cannot see. An absent
 //    or unreadable journal contributes an empty set, never a fabricated
 //    breakage.
+//  - Cross-review rejects join the same way:
+//    <ashlr>/fleet/cross-review.jsonl's latest-verdict-per-PR fold
+//    contributes a `reject` stamp only when the PR's newest recorded
+//    verdict is reject stamped at or before the verdict's own timestamp —
+//    a CLOSED verdict claimed by exactly that job counts reviewRejects,
+//    the review-bounce cause the generic closed state cannot name. An
+//    absent or unreadable journal contributes nothing, never a
+//    fabricated rejection.
 //  - Unknown stays unknown. Cells exist only for measured attempts;
 //    patterns fire only at the fold's own RECURRING_FAILURES threshold,
 //    and a missing or unreadable source contributes nothing — never a
@@ -10201,6 +10211,8 @@ export interface FleetLearningItemsOptions {
   redMasterPath?: string;
   /** Empty-tags ledger override (default: <runsDir>/metrics/empty-tags.jsonl). */
   emptyTagsPath?: string;
+  /** Cross-review verdict journal override (default: <ashlrHome>/fleet/cross-review.jsonl). */
+  crossReviewPath?: string;
   /** Runs dir for the ledger default; $ASHLR_RUNS_DIR wins when set. */
   runsDir?: string;
   /** Home for the default event-log paths (default: os.homedir()). */
@@ -10275,6 +10287,20 @@ async function readFleetEmptyTags(opts: FleetLearningItemsOptions, home: string)
   return tail.state === 'read' ? foldEmptyTags(tail.text) : null;
 }
 
+/**
+ * Per-PR newest cross-review reject stamps folded from the cross-review
+ * verdict journal — the same foldCrossReviewRejects map `phm fleet
+ * outcomes --cross-review` joins. Null when the file is missing or
+ * unreadable; the outcome fold then runs without review evidence,
+ * exactly like the merge-queue join. The journal lives under the ASHLR
+ * home root, not the runs dir, so the default follows ashlrHome().
+ */
+async function readFleetCrossReviewRejects(opts: FleetLearningItemsOptions): Promise<ReadonlyMap<string, number> | null> {
+  const path = opts.crossReviewPath ?? join(ashlrHome(), ROUTER_CROSS_REVIEW_LEDGER_RELATIVE);
+  const tail = await readLedgerTail(path);
+  return tail.state === 'read' ? foldCrossReviewRejects(tail.text) : null;
+}
+
 /** The repository name both vocabularies record: the last path segment, lowercased. */
 function fleetRepoName(repo: string): string {
   return (repo.split('/').pop() ?? repo).trim().toLowerCase();
@@ -10311,17 +10337,18 @@ export async function fleetLearningBacklogItems(opts: FleetLearningItemsOptions)
     const repo = opts.repo.trim();
     if (repo === '') return [];
     const home = opts.homeDir ?? homedir();
-    const [eventsText, ledgerText, mergeQueue, breakagePrKeys, emptyTags] = await Promise.all([
+    const [eventsText, ledgerText, mergeQueue, breakagePrKeys, emptyTags, reviewRejects] = await Promise.all([
       readFleetEventsText(opts, home),
       readFleetLedgerText(opts, home),
       readFleetMergeQueue(opts, home),
       readFleetBreakageKeys(opts, home),
       readFleetEmptyTags(opts, home),
+      readFleetCrossReviewRejects(opts),
     ]);
     if (eventsText === null && ledgerText === null) return [];
     const now = opts.now ?? new Date();
     const censor = censorFromConfig(loadConfigReadOnly().router, now.getTime());
-    const learning = learnFleetOutcomes(eventsText, ledgerText, censor, readStandingRevertKeys(), mergeQueue, breakagePrKeys, emptyTags);
+    const learning = learnFleetOutcomes(eventsText, ledgerText, censor, readStandingRevertKeys(), mergeQueue, breakagePrKeys, emptyTags, reviewRejects);
     const limit = Math.max(1, Math.min(opts.limit ?? FLEET_LEARNING_MAX_ITEMS, FLEET_LEARNING_ITEM_HARD_MAX));
     const items: CloudBacklogItem[] = [];
     for (const job of outcomeLearningView(learning).improvementJobs) {

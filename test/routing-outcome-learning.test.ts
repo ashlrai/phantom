@@ -22,7 +22,7 @@ import {
 import { routeSeat } from '../src/core/routing/router.js';
 import { defaultBudgetPolicy } from '../src/core/routing/policy.js';
 import type { SeatCapacity } from '../src/core/routing/headroom.js';
-import type { MergeQueueEvidence } from '../src/core/router/outcomes.js';
+import { foldCrossReviewRejects, type MergeQueueEvidence } from '../src/core/router/outcomes.js';
 
 const LOG_PATH = join(import.meta.dirname, 'fixtures/routing/outcome-events.txt');
 const LOG = readFileSync(LOG_PATH, 'utf8');
@@ -1045,6 +1045,146 @@ describe('outcome learning', () => {
       expect(view.cells).toHaveLength(1);
       expect(view.cells[0]).toMatchObject({ resource: 'devin', merges: 1, goodMerges: 0, breakages: 1 });
       expect(view.cells[0]!.breakageRate).toBeCloseTo(1);
+    });
+
+    it('counts recorded cross-review rejects on closed-unmerged verdicts through each verdict\'s own PR claim', () => {
+      const ledger = [
+        // J-V1 closed pull/101 unmerged — the PR's newest recorded verdict
+        // is a reject stamped before the close: the review-bounce failure.
+        JSON.stringify({ event: 'launch', job: 'J-V1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-V1', prUrl: 'https://github.com/ashlrai/phantom/pull/101', outcome: 'CLOSED', closedAt: '2026-11-01T01:30:00+00:00', ts: '2026-11-01T01:31:00+00:00' }),
+        // J-V2 closed pull/102 — the reject stamp lands after the close,
+        // so it cannot have caused it: causality orders the join.
+        JSON.stringify({ event: 'launch', job: 'J-V2', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-V2', prUrl: 'https://github.com/ashlrai/phantom/pull/102', outcome: 'CLOSED', closedAt: '2026-11-01T02:30:00+00:00', ts: '2026-11-01T02:31:00+00:00' }),
+        // J-V3 merged pull/103 — a reject before the merge is review
+        // iteration that landed, never a failure: only CLOSED verdicts count.
+        JSON.stringify({ event: 'launch', job: 'J-V3', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T03:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-V3', prUrl: 'https://github.com/ashlrai/phantom/pull/103', outcome: 'MERGED', mergedAt: '2026-11-01T03:30:00+00:00', ts: '2026-11-01T03:31:00+00:00' }),
+        // J-V4 and J-V5 both closed-verdict pull/104 — a contested claim
+        // never joins the PR's reject evidence to either attempt.
+        JSON.stringify({ event: 'launch', job: 'J-V4', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T04:00:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: 'J-V5', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T04:30:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-V4', prUrl: 'https://github.com/ashlrai/phantom/pull/104', outcome: 'CLOSED', closedAt: '2026-11-01T05:00:00+00:00', ts: '2026-11-01T05:01:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-V5', prUrl: 'https://github.com/ashlrai/phantom/pull/104', outcome: 'CLOSED', closedAt: '2026-11-01T05:10:00+00:00', ts: '2026-11-01T05:11:00+00:00' }),
+        // J-V6 closed pull/105 — a reject then a newer approve: the newest
+        // recorded verdict is approve, so no reject stamp exists.
+        JSON.stringify({ event: 'launch', job: 'J-V6', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T06:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-V6', prUrl: 'https://github.com/ashlrai/phantom/pull/105', outcome: 'CLOSED', closedAt: '2026-11-01T06:30:00+00:00', ts: '2026-11-01T06:31:00+00:00' }),
+        // J-V7 closed pull/106 — no review row names the PR: unknown stays
+        // unknown, the close counts but no cause is named.
+        JSON.stringify({ event: 'launch', job: 'J-V7', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T07:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-V7', prUrl: 'https://github.com/ashlrai/phantom/pull/106', outcome: 'CLOSED', closedAt: '2026-11-01T07:30:00+00:00', ts: '2026-11-01T07:31:00+00:00' }),
+        // J-V8 closed pull/107 — an undated reject cannot order causality
+        // against the verdict's own timestamp and never joins.
+        JSON.stringify({ event: 'launch', job: 'J-V8', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T08:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-V8', prUrl: 'https://github.com/ashlrai/phantom/pull/107', outcome: 'CLOSED', closedAt: '2026-11-01T08:30:00+00:00', ts: '2026-11-01T08:31:00+00:00' }),
+      ].join('\n');
+      const review = (pr: number, outcome: string, at: string) => JSON.stringify({
+        schemaVersion: 1, kind: 'review', at,
+        repo: 'ashlrai/phantom', pr,
+        reviewedHeadSha: 'a'.repeat(40), diffSha256: 'b'.repeat(64),
+        producerPool: 'mac-a', producerFamily: 'openai',
+        reviewerPool: 'mac-b', reviewerFamily: 'claude',
+        outcome, reasons: outcome === 'reject' ? ['findings'] : [], failure: null, skippedFor: [],
+      });
+      const xreview = [
+        review(101, 'reject', '2026-11-01T01:00:00Z'),
+        review(102, 'reject', '2026-11-01T03:00:00Z'),
+        review(103, 'reject', '2026-11-01T03:15:00Z'),
+        review(104, 'reject', '2026-11-01T04:45:00Z'),
+        review(105, 'reject', '2026-11-01T05:50:00Z'),
+        review(105, 'approve', '2026-11-01T06:00:00Z'),
+        review(107, 'reject', 'not a time'),
+      ].join('\n');
+      const rejects = foldCrossReviewRejects(xreview);
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, undefined, undefined, undefined, undefined, rejects));
+      expect(view.finished).toBe(8);
+      expect(view.malformed).toBe(0);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // Only J-V1's close drew a reject stamped before it: one merge held,
+      // seven closes, one named review-bounce cause.
+      expect(cell).toMatchObject({ attempts: 8, merges: 1, goodMerges: 1, reviewRejects: 1, censored: 0 });
+      expect(cell?.reviewRejectRate).toBeCloseTo(1 / 8);
+      // Without the join the same ledger names no cause at all.
+      const plain = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(plain.cells.find((c) => c.resource === 'devin' && c.jobType === 'work'))
+        .toMatchObject({ attempts: 8, merges: 1, reviewRejects: 0 });
+      const empty = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, undefined, undefined, undefined, undefined, new Map()));
+      expect(empty.cells.find((c) => c.resource === 'devin' && c.jobType === 'work'))
+        .toMatchObject({ attempts: 8, merges: 1, reviewRejects: 0 });
+    });
+
+    it('surfaces recurring review-reject closes as a review-reject improvement job', () => {
+      const ledger = [
+        // Three closed-unmerged verdicts whose PRs each drew a recorded
+        // cross-review reject, beside three closes whose PRs drew approve
+        // verdicts: reviewRejects names the recurring cause the generic
+        // closed state cannot.
+        ...[1, 2, 3].flatMap((n) => [
+          JSON.stringify({ event: 'launch', job: `J-E${n}`, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: `2026-11-01T0${n}:00:00+00:00` }),
+          JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: `J-E${n}`, prUrl: `https://github.com/ashlrai/phantom/pull/${200 + n}`, outcome: 'CLOSED', closedAt: `2026-11-01T0${n}:30:00+00:00`, ts: `2026-11-01T0${n}:31:00+00:00` }),
+        ]),
+        ...[1, 2, 3].flatMap((n) => [
+          JSON.stringify({ event: 'launch', job: `J-F${n}`, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: `2026-11-01T1${n}:00:00+00:00` }),
+          JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: `J-F${n}`, prUrl: `https://github.com/ashlrai/phantom/pull/${210 + n}`, outcome: 'CLOSED', closedAt: `2026-11-01T1${n}:30:00+00:00`, ts: `2026-11-01T1${n}:31:00+00:00` }),
+        ]),
+      ].join('\n');
+      const review = (pr: number, outcome: string, at: string) => JSON.stringify({
+        schemaVersion: 1, kind: 'review', at,
+        repo: 'ashlrai/phantom', pr,
+        reviewedHeadSha: 'a'.repeat(40), diffSha256: 'b'.repeat(64),
+        producerPool: 'mac-a', producerFamily: 'openai',
+        reviewerPool: 'mac-b', reviewerFamily: 'claude',
+        outcome, reasons: [], failure: null, skippedFor: [],
+      });
+      const xreview = [
+        review(201, 'reject', '2026-11-01T01:10:00Z'),
+        review(202, 'reject', '2026-11-01T02:10:00Z'),
+        review(203, 'reject', '2026-11-01T03:10:00Z'),
+        review(211, 'approve', '2026-11-01T11:10:00Z'),
+        review(212, 'approve', '2026-11-01T12:10:00Z'),
+        review(213, 'approve', '2026-11-01T13:10:00Z'),
+      ].join('\n');
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, undefined, undefined, undefined, undefined, foldCrossReviewRejects(xreview)));
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      expect(cell).toMatchObject({ attempts: 6, merges: 0, goodMerges: 0, reviewRejects: 3 });
+      expect(cell?.reviewRejectRate).toBeCloseTo(0.5);
+      const job = view.improvementJobs.find((j) => j.pattern === 'review-reject');
+      expect(job).toMatchObject({
+        pattern: 'review-reject', resource: 'devin', model: 'swe-2-max', jobType: 'work', repo: 'phantom', attempts: 6,
+      });
+      expect(job?.rate).toBeCloseTo(0.5);
+      expect(job?.title).toContain('review-rejected');
+      expect(job?.task).toContain('cross-review');
+    });
+
+    it('folds cross-review reject rows into the view through --cross-review', async () => {
+      home = mkdtempSync(join(tmpdir(), 'outcome-xreview-'));
+      const ledgerPath = join(home, 'jobs.jsonl');
+      writeFileSync(ledgerPath, [
+        JSON.stringify({ event: 'launch', job: 'J-X1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-X1', prUrl: 'https://github.com/ashlrai/phantom/pull/301', outcome: 'CLOSED', closedAt: '2026-11-01T01:30:00+00:00', ts: '2026-11-01T01:31:00+00:00' }),
+        // A decision row is merge-action evidence, never a review verdict.
+        JSON.stringify({ schemaVersion: 1, kind: 'decision', at: '2026-11-01T01:00:00Z', repo: 'ashlrai/phantom', pr: 302, action: 'reject' }),
+      ].join('\n'));
+      const xreviewPath = join(home, 'cross-review.jsonl');
+      writeFileSync(xreviewPath, [
+        JSON.stringify({
+          schemaVersion: 1, kind: 'review', at: '2026-11-01T01:00:00Z',
+          repo: 'ashlrai/phantom', pr: 301,
+          reviewedHeadSha: 'a'.repeat(40), diffSha256: 'b'.repeat(64),
+          producerPool: 'mac-a', producerFamily: 'openai',
+          reviewerPool: 'mac-b', reviewerFamily: 'claude',
+          outcome: 'reject', reasons: ['findings'], failure: null, skippedFor: [],
+        }),
+      ].join('\n') + '\n');
+      const res = await run(['--ledger', ledgerPath, '--cross-review', xreviewPath, '--json']);
+      expect(res.code).toBe(0);
+      const view = JSON.parse(res.out) as { cells: Array<{ resource?: string; reviewRejects?: number; reviewRejectRate?: number }> };
+      expect(view.cells).toHaveLength(1);
+      expect(view.cells[0]).toMatchObject({ resource: 'devin', reviewRejects: 1 });
+      expect(view.cells[0]!.reviewRejectRate).toBeCloseTo(1);
     });
 
     it('skips node-pool producer rows instead of counting them malformed or minting attempts', () => {

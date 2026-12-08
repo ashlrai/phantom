@@ -23,7 +23,7 @@ export const OUTCOME_LEARNING_SCHEMA = 'routing.outcome-learning.v1' as const;
 /** Three failures is the smallest run that is more than a pair of coincidences. */
 const RECURRING_FAILURES = 3;
 
-export type ImprovementPattern = 'breakage' | 'revert' | 'dirty' | 'fixup' | 'empty-failure' | 'launch-death' | 'publish-death' | 'pool-cap' | 'low-merge';
+export type ImprovementPattern = 'breakage' | 'revert' | 'dirty' | 'fixup' | 'empty-failure' | 'launch-death' | 'publish-death' | 'pool-cap' | 'review-reject' | 'low-merge';
 export type LearnedPriority = 'critical' | 'normal';
 export type LearnedAction = 'dispatch' | 'wait' | 'nowhere';
 
@@ -115,6 +115,20 @@ export interface OutcomeCellView {
    * only, same join and consume-once rule as `poolCaps`.
    */
   emptyNoops: number;
+  /**
+   * Attempts whose jobs-ledger reconciler verdict resolved `closed`
+   * unmerged while the verdict row's own unambiguously claimed pull
+   * request carried a recorded cross-review `reject` verdict stamped
+   * at or before the close — the fleet's review-bounce failure: the
+   * pull request drew independent rejection and then closed without
+   * merging, a named cause the generic `closed` state cannot tell
+   * from an operator close. Only the jobs-ledger dialect produces
+   * them (the dispatch log carries no review signal), only CLOSED
+   * verdicts count — a merge that landed after review iteration is
+   * not a failure — and the count stays zero, unknown rather than a
+   * guessed cause, when the caller supplies no reject evidence.
+   */
+  reviewRejects: number;
   usage: number;
   /**
    * Sum of the measured usage readings in the dispatch log's allowance unit
@@ -139,6 +153,8 @@ export interface OutcomeCellView {
   publishDeathRate: number;
   /** poolCaps over attempts; 0 when no attempt recorded one. */
   poolCapRate: number;
+  /** reviewRejects over attempts; 0 when no attempt recorded one. */
+  reviewRejectRate: number;
   meanUsage: number;
   meanMinutesToMerge: number | null;
 }
@@ -308,6 +324,15 @@ interface OutcomeEvent {
    * same join and consume-once rule as `poolCap`.
    */
   emptyNoop?: boolean;
+  /**
+   * The attempt's reconciler verdict resolved `closed` unmerged while
+   * its own unambiguously claimed pull request's newest recorded
+   * cross-review verdict was `reject` stamped at or before the close —
+   * the fleet's review-bounce failure the generic `closed` state
+   * cannot name. Only set through the caller-supplied `reviewRejects`
+   * join; jobs-ledger only.
+   */
+  reviewReject?: boolean;
 }
 
 type ParsedEvent = AssignEvent | OutcomeEvent;
@@ -351,7 +376,8 @@ const PATTERN_ORDER: Readonly<Record<ImprovementPattern, number>> = {
   'launch-death': 5,
   'publish-death': 6,
   'pool-cap': 7,
-  'low-merge': 8,
+  'review-reject': 8,
+  'low-merge': 9,
 };
 
 function ident(value: unknown): value is string {
@@ -518,10 +544,10 @@ function blankCell(resource: string, model: string, jobType: string, repo: strin
   return {
     resource, model, jobType, repo,
     attempts: 0, censored: 0, reverted: 0, merges: 0, goodMerges: 0, breakages: 0, dirty: 0, fixups: 0,
-    emptyFailures: 0, launchDeaths: 0, publishDeaths: 0, poolCaps: 0, emptyNoops: 0,
+    emptyFailures: 0, launchDeaths: 0, publishDeaths: 0, poolCaps: 0, emptyNoops: 0, reviewRejects: 0,
     usage: 0, usageAllowance: 0, usageAllowanceKnown: 0, mergeMinutes: 0, timedMerges: 0, usageAttempts: 0,
     mergeRate: 0, goodMergeRate: 0, breakageRate: 0, dirtyRate: 0, fixupRate: 0,
-    emptyFailureRate: 0, launchDeathRate: 0, publishDeathRate: 0, poolCapRate: 0,
+    emptyFailureRate: 0, launchDeathRate: 0, publishDeathRate: 0, poolCapRate: 0, reviewRejectRate: 0,
     meanUsage: 0, meanMinutesToMerge: null,
   };
 }
@@ -544,6 +570,7 @@ function publish(cell: Cell): OutcomeCellView {
     launchDeathRate: attempts > 0 ? cell.launchDeaths / attempts : 0,
     publishDeathRate: attempts > 0 ? cell.publishDeaths / attempts : 0,
     poolCapRate: attempts > 0 ? cell.poolCaps / attempts : 0,
+    reviewRejectRate: attempts > 0 ? cell.reviewRejects / attempts : 0,
     meanUsage: attempts > 0 ? cell.usage / attempts : 0,
     meanMinutesToMerge: timedMerges > 0 ? mergeMinutes / timedMerges : null,
   };
@@ -643,6 +670,11 @@ function fold(events: readonly ParsedEvent[], malformed: number, censor?: Censor
     if (event.publishDeath === true) cell.publishDeaths += 1;
     if (event.poolCap === true) cell.poolCaps += 1;
     if (event.emptyNoop === true) cell.emptyNoops += 1;
+    // A review-rejected close is additive named-cause evidence like the
+    // dead-attempt flags: the attempt keeps its `closed` state while the
+    // cell's count records that independent review is why it produced
+    // nothing.
+    if (event.reviewReject === true) cell.reviewRejects += 1;
     if (!Number.isSafeInteger(cell.attempts) || !Number.isFinite(cell.usage)) {
       malformed += 1;
       continue;
@@ -980,6 +1012,7 @@ function parseJobsLedgerEvents(
   mergeQueue?: ReadonlyMap<string, MergeQueueEvidence> | null,
   breakagePrKeys?: ReadonlySet<string> | null,
   emptyTags?: ReadonlyMap<string, string> | null,
+  reviewRejects?: ReadonlyMap<string, number> | null,
 ): { events: ParsedEvent[]; malformed: number } {
   const events: ParsedEvent[] = [];
   let malformed = 0;
@@ -1011,6 +1044,7 @@ function parseJobsLedgerEvents(
   const urlToJob = (revertedPrKeys !== undefined && revertedPrKeys !== null && revertedPrKeys.size > 0)
     || (mergeQueue !== undefined && mergeQueue !== null && mergeQueue.size > 0)
     || (breakagePrKeys !== undefined && breakagePrKeys !== null && breakagePrKeys.size > 0)
+    || (reviewRejects !== undefined && reviewRejects !== null && reviewRejects.size > 0)
     ? prUrlClaims(lines)
     : null;
   // Newest ledger line carrying positive revert evidence per job id. Every
@@ -1213,6 +1247,7 @@ function parseJobsLedgerEvents(
     let mergeDirty = false;
     let mergeFixup = false;
     let brokeMain = false;
+    let reviewReject = false;
     if (urlToJob !== null) {
       const verdictUrl = rowPrUrl(row);
       if (verdictUrl !== null && urlToJob.get(verdictUrl) === job) {
@@ -1232,6 +1267,24 @@ function parseJobsLedgerEvents(
             mergeDirty = queue.conflicts > 0 || queue.recuts > 0 || queue.blocked_reasons.includes('conflict');
             mergeFixup = queue.required_check_failures > 0 || queue.retry_failures > 0;
           }
+          // A closed-unmerged verdict whose own PR's newest recorded
+          // cross-review verdict is `reject` stamped at or before the
+          // verdict's own timestamp is the fleet's review-bounce
+          // failure: the pull request drew independent rejection and
+          // then closed without merging — the named cause the generic
+          // `closed` state cannot tell from an operator close. The
+          // stamp orders causality the same way the revert join does:
+          // a reject recorded after the close cannot have caused it,
+          // an undated verdict (atMs null) orders nothing and never
+          // joins, and approve/failed/skipped newest verdicts are
+          // absent from the map upstream. Only CLOSED verdicts count —
+          // a MERGED verdict that later reverted is a different
+          // failure, and a merge that landed after review iteration
+          // is not a failure at all.
+          if (state === 'CLOSED' && atMs !== null) {
+            const rejectAt = reviewRejects?.get(key);
+            reviewReject = rejectAt !== undefined && rejectAt <= atMs;
+          }
         }
       }
     }
@@ -1243,6 +1296,7 @@ function parseJobsLedgerEvents(
       usageUnit: 'tokens',
       minutes, breakage: brokeMain ? 1 : 0,
       mergeDirty, mergeFixup,
+      ...(reviewReject ? { reviewReject: true } : {}),
     });
   }
   // An attempt still open whose job carries revert evidence recorded after
@@ -1323,6 +1377,22 @@ function parseJobsLedgerEvents(
  * recorded empty close; `blocked`, `unknown` and foreign tags set
  * neither flag. Absent, empty or unmatched tags change nothing, so
  * callers that never read the tags ledger fold exactly as before.
+ *
+ * `reviewRejects` is the optional per-PR newest-reject map (`owner/repo#n`
+ * → reject verdict's epoch ms) `foldCrossReviewRejects` produces from
+ * `fleet/cross-review.jsonl` — the fleet's journal of independent
+ * cross-review verdicts on every pull request. When supplied, a CLOSED
+ * verdict whose own PR URL is unambiguously claimed by its job and
+ * whose key's newest recorded cross-review verdict was `reject` stamped
+ * at or before the close resolves with `reviewReject`, counted in the
+ * cell's `reviewRejects` and read by the `review-reject` improvement
+ * pattern — the review-bounce failure the generic `closed` state
+ * cannot name. The stamp orders causality the same way the revert join
+ * does: a reject recorded after the close cannot have caused it, an
+ * undated verdict orders nothing, MERGED verdicts never count (a merge
+ * that landed after review iteration is not a failure), and
+ * approve/failed/skipped newest verdicts are absent from the map
+ * upstream. Absent, empty or unmatched evidence changes nothing.
  */
 export function learnFleetOutcomes(
   dispatchLog: string | null,
@@ -1332,13 +1402,14 @@ export function learnFleetOutcomes(
   mergeQueue?: ReadonlyMap<string, MergeQueueEvidence> | null,
   breakagePrKeys?: ReadonlySet<string> | null,
   emptyTags?: ReadonlyMap<string, string> | null,
+  reviewRejects?: ReadonlyMap<string, number> | null,
 ): OutcomeLearning {
   const dispatch = dispatchLog === null
     ? { events: [] as ParsedEvent[], malformed: 0 }
     : parseEvents(dispatchLog);
   const ledger = jobsLedger === null
     ? { events: [] as ParsedEvent[], malformed: 0 }
-    : parseJobsLedgerEvents(jobsLedger, revertedPrKeys, mergeQueue, breakagePrKeys, emptyTags);
+    : parseJobsLedgerEvents(jobsLedger, revertedPrKeys, mergeQueue, breakagePrKeys, emptyTags, reviewRejects);
   return fold([...dispatch.events, ...ledger.events], dispatch.malformed + ledger.malformed, censor);
 }
 
@@ -1362,6 +1433,7 @@ function patternRate(cell: OutcomeCellView, pattern: ImprovementPattern): number
     case 'launch-death': return cell.launchDeathRate;
     case 'publish-death': return cell.publishDeathRate;
     case 'pool-cap': return cell.poolCapRate;
+    case 'review-reject': return cell.reviewRejectRate;
     case 'low-merge': return 1 - cell.goodMergeRate;
     default: {
       const neverPattern: never = pattern;
@@ -1414,6 +1486,11 @@ function patternCopy(cell: OutcomeCellView, pattern: ImprovementPattern): { titl
         title: `Stop the pool-cap empty finishes from ${who} on ${where}`,
         task: `${who} finished ${cell.poolCaps} of ${cell.attempts} ${where} empty with the fleet's recorded cause "model limit or quota" — each run spent its allowance and produced nothing publishable. Check the seat's quota posture and reset timing before assigning this cell more work, and find what keeps pushing it past the cap.`,
       };
+    case 'review-reject':
+      return {
+        title: `Stop the review-rejected closes from ${who} on ${where}`,
+        task: `${who} closed ${cell.reviewRejects} of ${cell.attempts} ${where} unmerged after the fleet's recorded cross-review verdict rejected the pull request — each named pull request drew independent rejection and then closed without merging. Find what those jobs changed that review keeps refusing — the prompt's scope or test bar, a repo convention the brief never states, or a systematic mismatch between the ask and the diff — and add the check that catches it before the pull request opens.`,
+      };
     case 'low-merge':
       return {
         title: `Raise the merge rate of ${who} on ${where}`,
@@ -1437,6 +1514,7 @@ function recurringPatterns(cell: OutcomeCellView): ImprovementPattern[] {
   if (cell.launchDeaths >= RECURRING_FAILURES) patterns.push('launch-death');
   if (cell.publishDeaths >= RECURRING_FAILURES) patterns.push('publish-death');
   if (cell.poolCaps >= RECURRING_FAILURES) patterns.push('pool-cap');
+  if (cell.reviewRejects >= RECURRING_FAILURES) patterns.push('review-reject');
   if (failures >= RECURRING_FAILURES && cell.goodMerges * 2 < cell.attempts) patterns.push('low-merge');
   return patterns;
 }
@@ -1495,6 +1573,7 @@ function evidenceFor(learning: OutcomeLearning, resource: string, model: string,
     sum.publishDeaths += cell.publishDeaths;
     sum.poolCaps += cell.poolCaps;
     sum.emptyNoops += cell.emptyNoops;
+    sum.reviewRejects += cell.reviewRejects;
     sum.usage += cell.usage;
     sum.usageAllowance += cell.usageAllowance;
     sum.usageAllowanceKnown += cell.usageAllowanceKnown;
@@ -1865,6 +1944,7 @@ function cellSentence(cell: OutcomeCellView): string {
     ...(cell.censored > 0 ? [`${cell.censored} unmerged past the horizon`] : []),
     ...(cell.poolCaps > 0 ? [`${cell.poolCaps} pool-cap empty`] : []),
     ...(cell.emptyNoops > 0 ? [`${cell.emptyNoops} recorded no-op`] : []),
+    ...(cell.reviewRejects > 0 ? [`${cell.reviewRejects} review-rejected`] : []),
   ];
   return `${resourceWords(cell.resource)} (${modelWords(cell.model)}) on ${cell.repo} ${cell.jobType} jobs: `
     + `${Math.round(cell.mergeRate * 100)}% merge, ${time}, usage ${formatUsage(cell.meanUsage)}, `

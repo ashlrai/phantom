@@ -273,6 +273,39 @@ describe('fleet outcome-learning items', () => {
     expect(items).toEqual([]);
   });
 
+  /** Three jobs-ledger closes whose own PRs each recorded a cross-review reject. */
+  const rejectLedger = (): string =>
+    [1, 2, 3].flatMap((n) => [
+      JSON.stringify({ event: 'launch', job: `R-${n}`, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: FTS }),
+      JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: `R-${n}`, prUrl: `https://github.com/ashlrai/phantom/pull/${400 + n}`, outcome: 'CLOSED', closedAt: FTS, ts: FTS }),
+    ]).join('\n') + '\n';
+  /** cross-review.jsonl rows: a reject verdict per claimed PR, stamped before the close. */
+  const rejectReviews = (): string =>
+    [401, 402, 403].map((pr) => JSON.stringify({
+      schemaVersion: 1, kind: 'review', at: '2026-10-31T23:00:00Z',
+      repo: 'ashlrai/phantom', pr,
+      reviewedHeadSha: 'a'.repeat(40), diffSha256: 'b'.repeat(64),
+      producerPool: 'mac-a', producerFamily: 'openai',
+      reviewerPool: 'mac-b', reviewerFamily: 'claude',
+      outcome: 'reject', reasons: ['findings'], failure: null, skippedFor: [],
+    })).join('\n') + '\n';
+
+  it('turns recurring review-rejected closes into a review-reject backlog item', async () => {
+    const ledgerPath = fleetFile('.ashlr-runs/metrics/jobs.jsonl', rejectLedger());
+    // No verdict journal yet: the closes stay causeless and only the
+    // low-merge catch-all fires.
+    expect((await fleetLearningBacklogItems({ repo: 'ashlrai/phantom', ledgerPath })).map((i) => i.area))
+      .toEqual(['fleet-low-merge']);
+    // The default journal path: <ashlr home>/fleet/cross-review.jsonl.
+    fleetFile('.ashlr/fleet/cross-review.jsonl', rejectReviews());
+    const items = await fleetLearningBacklogItems({ repo: 'ashlrai/phantom', ledgerPath });
+    expect(items.map((i) => i.area)).toEqual(['fleet-review-reject', 'fleet-low-merge']);
+    expect(items[0]).toMatchObject({ priority: 3, repo: 'ashlrai/phantom' });
+    expect(validBacklogItem(items[0]!)).not.toBeNull();
+    expect(items[0]!.title).toContain('review-rejected');
+    expect(items[0]!.prompt).toContain('cross-review');
+  });
+
   /** Three reverted merges beside three held ones — a revert-only recurring cell. */
   const revertedLedger = (): string =>
     [
