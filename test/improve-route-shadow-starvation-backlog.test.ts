@@ -134,6 +134,27 @@ describe('foldShadowSupplyJournal', () => {
     expect(fold.disagreedSupported).toBe(3);
     expect(fold.pending).toHaveLength(4);
   });
+
+  it('scopes supply metrics to the class-failure-avoidance policy — other registered policies never inflate matched evidence', () => {
+    const rows = [
+      // Valid tune-weights supported records would otherwise masquerade as
+      // promotion-gate evidence for the policy this feed watches.
+      shadowRow(iso(0), { job: 'RQ-TW1', policy: 'tune-weights' }),
+      shadowRow(iso(HOUR), { job: 'RQ-TW2', policy: 'tune-weights', support_status: 'insufficient_support' }),
+      shadowRow(iso(2 * HOUR), { job: 'RQ-C1' }),
+    ].join('\n');
+    const fold = foldShadowSupplyJournal(rows, NOW_MS, ROUTE_SHADOW_STARVATION_WINDOW_MS);
+    expect(fold.records).toBe(1);
+    expect(fold.supported).toBe(1);
+    expect(fold.insufficientSupport).toBe(0);
+    expect(fold.pending).toHaveLength(1);
+    const onlyTw = foldShadowSupplyJournal(
+      [shadowRow(iso(0), { job: 'RQ-TW3', policy: 'tune-weights' })].join('\n'),
+      NOW_MS, ROUTE_SHADOW_STARVATION_WINDOW_MS,
+    );
+    expect(onlyTw.records).toBe(0);
+    expect(onlyTw.supported).toBe(0);
+  });
 });
 
 describe('shadowSupplyVerdict', () => {

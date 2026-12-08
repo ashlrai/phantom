@@ -19,7 +19,9 @@ export const ROUTER_TUNE_USAGE =
   'Folds metrics/jobs.jsonl outcomes (enriched by work-market.v1 route_decision rows) into\n' +
   'per-(work_class, lane) cohorts and proposes bounded router.weights.v1 multipliers vs the\n' +
   'work-class pool merge rate. Advisory only: dry run writes nothing; --apply appends\n' +
-  'deduplicated proposal rows to metrics/router-weights.jsonl, which no router consumes.\n' +
+  'deduplicated proposal rows to metrics/router-weights.jsonl — consumed only as\n' +
+  'observational evidence by the route-shadow-eval-sync tune-weights policy; no\n' +
+  'router, bandit, queue or spend path routes on it.\n' +
   'Cohorts below --min-sample resolved outcomes (default 5) or with an unmeasurable pool are\n' +
   'refused, never guessed. The report also carries the outside-PR outcome journal\n' +
   '(metrics/outside-pr-outcomes.jsonl) as advisory per-agent community-seat tallies — outside\n' +

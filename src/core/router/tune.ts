@@ -16,6 +16,7 @@ import type {
 } from './controller-quality.js';
 import { routeIdSchema } from '../routing/decision-schema.js';
 import {
+  DEFAULT_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_LIMIT,
   SHADOW_POLICY_LEDGER_RELATIVE,
   SHADOW_POLICY_RECORD_SCHEMA,
@@ -31,14 +32,21 @@ import {
   type RouterOutcome,
   type RouterOutcomeRead,
 } from './outcomes.js';
+import {
+  ROUTER_WEIGHTS_LEDGER_LIMIT, ROUTER_WEIGHTS_RELATIVE, ROUTER_WEIGHTS_SCHEMA,
+} from './weights-journal.js';
 
 // Outcome-driven router weight proposals (ENDSTATE D5 first step). Folds the
 // recorded router.outcome.v1 jobs ledger, enriched by work-market.v1
 // route_decision rows (work_class, chosen_lane), into per-(work_class, lane)
 // cohorts and emits bounded router.weights.v1 proposals relative to the
 // work-class pool merge rate. Everything is advisory: --apply only appends
-// proposal rows to metrics/router-weights.jsonl; nothing reads that journal
-// for routing, and unknown evidence stays null, never 0. Merge evidence
+// proposal rows to metrics/router-weights.jsonl; no router, bandit, queue
+// or spend path routes on that journal — its one consumer is the
+// route-shadow-eval-sync's tune-weights shadow policy, which replays the
+// recorded proposals against real route requests as observational
+// evidence (src/core/router/tune-weight-ledger.ts +
+// shadow-request-sync.ts). Unknown evidence stays null, never 0. Merge evidence
 // follows the sibling outcome folds: an outcome whose merge was recorded as
 // reverted stays resolved — its merge state is known — but never counts as a
 // held merge, so merge_rate, the pool rate, cost_per_merged_usd and every
@@ -334,9 +342,13 @@ import {
 // never feeds the weight.
 
 export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
-export const ROUTER_WEIGHTS_SCHEMA = 'router.weights.v1';
-export const ROUTER_WEIGHTS_LEDGER_LIMIT = 4 * 1024 * 1024;
-export const ROUTER_WEIGHTS_RELATIVE = join('metrics', 'router-weights.jsonl');
+// The journal's identity lives in weights-journal.ts — a leaf module the
+// shadow-eval reader can import without pulling this file into the Tier-1
+// authority closure. Re-exported here so existing `from './tune.js'`
+// consumers keep working.
+export {
+  ROUTER_WEIGHTS_LEDGER_LIMIT, ROUTER_WEIGHTS_RELATIVE, ROUTER_WEIGHTS_SCHEMA,
+} from './weights-journal.js';
 export const ROUTER_TUNE_DEFAULT_MIN_SAMPLE = 5;
 export const ROUTER_TUNE_DEFAULT_MAX_SHIFT = 0.1;
 
@@ -1883,7 +1895,8 @@ function foldRouteDecisions(text: string): { decisions: Map<string, RouteDecisio
 /**
  * The route.shadow.v1 fields the cohort fold joins, keyed by job —
  * the class-failure-avoidance policy's advisory verdict on the same
- * route request the live lane answered. `disagreed` is the sibling
+ * route request the live lane answered (other registered policies'
+ * records never join this block). `disagreed` is the sibling
  * report's recomputed verdict (live_lane !== shadow_lane), never the
  * stored flag; `shadow_lane` keeps only route-id-shaped labels so the
  * cohort tally never grows an unbounded cell.
@@ -1896,10 +1909,11 @@ interface RouteShadowEval {
 }
 
 /**
- * Latest route.shadow.v1 evaluation per job; a later recognized row
- * replaces the whole earlier record, the same newest-wins rule the
- * sibling report's outcome join applies. Rows are counted only under
- * the writer's contract — schema, advisory/dispatched flags, a
+ * Latest class-failure-avoidance route.shadow.v1 evaluation per job; a
+ * later recognized row of that policy replaces the whole earlier
+ * record, the same newest-wins rule the sibling report's outcome join
+ * applies. Rows are counted only under the writer's contract — schema,
+ * advisory/dispatched flags, the class-failure-avoidance policy name, a
  * route-id job and repo, the closed support_status vocabulary and
  * null-or-string lane fields — anything less is skipped, never
  * partially trusted.
@@ -1914,6 +1928,11 @@ function foldRouteShadow(text: string): { evals: Map<string, RouteShadowEval>; r
     if (value === null || typeof value !== 'object' || Array.isArray(value)) continue;
     const row = value as Record<string, unknown>;
     if (row['schema'] !== SHADOW_POLICY_RECORD_SCHEMA || row['advisory'] !== true || row['dispatched'] !== false) continue;
+    // The cohort block documents the class-failure-avoidance policy's
+    // verdict on the live lane; other registered policies' records
+    // (tune-weights and kin) are the shadow report's per-policy view,
+    // never this join's evidence.
+    if (row['policy'] !== DEFAULT_SHADOW_POLICY) continue;
     const job = str(row['job']);
     const repo = str(row['repo']);
     if (job === null || repo === null) continue;

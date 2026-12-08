@@ -2591,6 +2591,37 @@ describe('phm router tune', () => {
     expect(byLane['lane-a']!.weight).not.toBeNull();
   });
 
+  it('scopes route_shadow coverage and cohort tallies to the class-failure-avoidance policy', async () => {
+    // The shadow journal now carries a second registered policy
+    // (tune-weights) replaying router tune --apply proposals. Its records
+    // must not inflate the cohort's shadow coverage or join its tallies —
+    // the block names the policy it measured.
+    const jobs = [
+      job('a1', 'lane-a', true),
+      job('a2', 'lane-a', true),
+    ].join('\n');
+    const shadow = [
+      // Two tune-weights records on a1 — valid contract, wrong policy.
+      shadowEval('a1', { policy: 'tune-weights', shadow_lane: 'lane-b', disagreed: true }),
+      shadowEval('a1', { policy: 'tune-weights', shadow_lane: 'lane-b', disagreed: true }),
+      // The one in-scope class-failure-avoidance record.
+      shadowEval('a1'),
+    ].join('\n');
+    const root = runsDir(jobs, undefined, shadow);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    // shadow_rows counts only in-scope policy records.
+    expect(report.inputs.route_shadow).toMatchObject({ state: 'read', shadow_rows: 1, truncated: false });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      shadow_known: 1,
+      shadow: {
+        supported: 1, disagreed: 0,
+        lanes: [{ lane: 'lane-a', jobs: 1 }],
+        statuses: [{ status: 'supported', jobs: 1 }],
+      },
+    });
+  });
+
   it('reports route_shadow read state honestly when the journal is absent', async () => {
     const root = runsDir(cohortJobs('a', 'lane-a', 3, 2).join('\n'));
     const report = await tuneRouterWeights({ runsDir: root, minSample: 1, now: NOW });

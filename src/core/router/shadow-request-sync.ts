@@ -19,6 +19,16 @@
  * outcome ranking run on evaluation-time sources, outcomes and quality
  * receipts — the comparison the policy exists to measure.
  *
+ * Every registered policy the run's evidence supports evaluates each
+ * request: class-failure-avoidance always, and tune-weights whenever the
+ * router.weights.v1 journal (metrics/router-weights.jsonl, read through
+ * readTuneWeightTable) retains at least one class-scoped proposal — the
+ * first consumer that journal ever had. Each policy's record is
+ * independent evidence: a failed evaluation or append is counted and
+ * skipped like any poison row, while the per-run cap admits a request
+ * row only when every policy's record fits — the watermark never
+ * passes a row the cap deferred half-evaluated.
+ *
  * Honesty rules, same as every other sync:
  *  - Read-only on every input journal; the only writes are the shadow
  *    ledger appends and the watermark state file, both under the runs dir.
@@ -50,9 +60,11 @@ import {
   readRouterOutcomes, resolveRouterRunsDir, type RouterOutcome,
 } from './outcomes.js';
 import {
-  evaluateShadowPolicy, parseShadowRouteRequestRow, recordShadowPolicyDecision,
-  SHADOW_REQUESTS_LEDGER_RELATIVE, type ShadowPolicyRecord, type ShadowRouteRequestRow,
+  DEFAULT_SHADOW_POLICY, evaluateShadowPolicy, parseShadowRouteRequestRow, recordShadowPolicyDecision,
+  SHADOW_REQUESTS_LEDGER_RELATIVE, TUNE_WEIGHTS_SHADOW_POLICY,
+  type ShadowPolicyName, type ShadowPolicyRecord, type ShadowRouteRequestRow,
 } from './shadow-policy.js';
+import { readTuneWeightTable, type TuneWeightTableRead } from './tune-weight-ledger.js';
 
 export const SHADOW_EVAL_STATE_RELATIVE = join('metrics', 'route.shadow-eval.json');
 export const SHADOW_EVAL_STATE_SCHEMA = 'route.shadow-eval-state.v1' as const;
@@ -68,6 +80,13 @@ export interface ShadowEvalSyncDeps {
   outcomes?: (runsDir: string) => Promise<readonly RouterOutcome[]>;
   /** Controller quality receipts; default readControllerQuality(...).receipts. */
   quality?: (runsDir: string) => Promise<readonly ControllerQualityReceipt[]>;
+  /**
+   * router.weights.v1 proposal table for the tune-weights policy; default
+   * readTuneWeightTable. A failed or empty read leaves the
+   * class-failure-avoidance evaluation untouched — tune-weights simply
+   * records nothing that run.
+   */
+  weights?: (runsDir: string) => Promise<TuneWeightTableRead>;
   /** Policy evaluation; default evaluateShadowPolicy. */
   evaluate?: typeof evaluateShadowPolicy;
   /** Shadow-ledger append; default recordShadowPolicyDecision. */
@@ -168,6 +187,8 @@ const defaultOutcomes = async (runsDir: string): Promise<readonly RouterOutcome[
   (await readRouterOutcomes({ runsDir })).outcomes;
 const defaultQuality = async (runsDir: string): Promise<readonly ControllerQualityReceipt[]> =>
   (await readControllerQuality({ runsDir })).receipts;
+const defaultWeights = async (runsDir: string): Promise<TuneWeightTableRead> =>
+  readTuneWeightTable(runsDir);
 
 /**
  * Fold unevaluated request rows into route.shadow.v1 records. Per-row
@@ -187,6 +208,7 @@ export async function syncRouteShadowEvaluations(opts: {
   const sourcesFn = deps.sources ?? defaultSources;
   const outcomesFn = deps.outcomes ?? defaultOutcomes;
   const qualityFn = deps.quality ?? defaultQuality;
+  const weightsFn = deps.weights ?? defaultWeights;
   const evaluate = deps.evaluate ?? evaluateShadowPolicy;
   const record = deps.record ?? recordShadowPolicyDecision;
   const maxEvals = Math.max(1, Math.min(MAX_SHADOW_EVALS_PER_RUN, Math.trunc(opts.maxEvals ?? MAX_SHADOW_EVALS_PER_RUN)));
@@ -225,7 +247,10 @@ export async function syncRouteShadowEvaluations(opts: {
 
   let evaluated = 0, failed = 0, deferredRows = 0, finished = 0;
   let offset = baseOffset;
-  let evidence: { sources: RouteSources; outcomes: readonly RouterOutcome[]; quality: readonly ControllerQualityReceipt[] } | null = null;
+  let evidence: {
+    sources: RouteSources; outcomes: readonly RouterOutcome[]; quality: readonly ControllerQualityReceipt[];
+    policies: readonly ShadowPolicyName[]; weightTable: ReadonlyMap<string, number> | null;
+  } | null = null;
   let evidenceFailed = false;
   const validRemaining = (from: number): number => {
     let n = 0;
@@ -243,21 +268,46 @@ export async function syncRouteShadowEvaluations(opts: {
     if (evidence === null) {
       try {
         const [sources, outcomes, quality] = await Promise.all([sourcesFn(runsDir), outcomesFn(runsDir), qualityFn(runsDir)]);
-        evidence = { sources, outcomes, quality };
+        // The tune-weights evidence read is best-effort beside the
+        // required three: a failed or empty weights journal means no
+        // proposals to replay, so only class-failure-avoidance records
+        // that run — it must never defer the shared evaluation.
+        let weightRead: TuneWeightTableRead | null = null;
+        try { weightRead = await weightsFn(runsDir); } catch { weightRead = null; }
+        const weightTable = weightRead !== null && weightRead.state === 'read' && weightRead.weights.size > 0
+          ? weightRead.weights : null;
+        evidence = {
+          sources, outcomes, quality, weightTable,
+          policies: weightTable === null
+            ? [DEFAULT_SHADOW_POLICY]
+            : [DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY],
+        };
       } catch {
         evidenceFailed = true;
         deferredRows = validRemaining(i);
         break;
       }
     }
-    try {
-      const shadow: ShadowPolicyRecord = evaluate(entry.row.request, evidence.sources, { lane: entry.row.live?.lane ?? null }, evidence.outcomes, {
-        nowMs: opts.nowMs ?? Date.now(), qualityReceipts: evidence.quality,
-      });
-      await record(runsDir, shadow);
-      evaluated += 1;
-    } catch {
-      failed += 1;
+    // A request row is atomic across its policy set: it starts only when
+    // every policy's record fits the per-run cap, so the watermark never
+    // passes a half-evaluated row. The effective cap floors at the policy
+    // count so a tiny maxEvals cannot stall the journal forever.
+    const rowCap = Math.max(maxEvals, evidence.policies.length);
+    if (evaluated + failed + evidence.policies.length > rowCap) {
+      deferredRows = validRemaining(i);
+      break;
+    }
+    for (const policy of evidence.policies) {
+      try {
+        const shadow: ShadowPolicyRecord = evaluate(entry.row.request, evidence.sources, { lane: entry.row.live?.lane ?? null }, evidence.outcomes, {
+          nowMs: opts.nowMs ?? Date.now(), qualityReceipts: evidence.quality, policy,
+          ...(policy === TUNE_WEIGHTS_SHADOW_POLICY && evidence.weightTable !== null ? { weights: evidence.weightTable } : {}),
+        });
+        await record(runsDir, shadow);
+        evaluated += 1;
+      } catch {
+        failed += 1;
+      }
     }
     offset = entry.end;
     finished += 1;

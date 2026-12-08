@@ -93,6 +93,7 @@ import { routeIdSchema } from '../routing/decision-schema.js';
 import { readLedgerTail, readRouterOutcomes } from '../router/outcomes.js';
 import { readTypedDecisions } from '../router/typed-decisions.js';
 import {
+  DEFAULT_SHADOW_POLICY,
   isShadowPolicyName,
   SHADOW_POLICY_LEDGER_LIMIT,
   SHADOW_POLICY_LEDGER_RELATIVE,
@@ -198,7 +199,9 @@ const isLane = (value: unknown): value is string => typeof value === 'string' &&
 
 /**
  * Pure: fold one journal tail into supply metrics — how much
- * prospective shadow-policy evidence the window actually holds. Rows
+ * prospective class-failure-avoidance shadow-policy evidence the window
+ * actually holds (the feed's documented scope; other registered
+ * policies' valid rows are skipped uncountered). Rows
  * outside the window, malformed JSON, wrong schema/advisory/dispatched
  * envelope, unknown policy names, bad routeId shapes, unsupported
  * support_status values and unparseable `at` stamps are skipped;
@@ -252,6 +255,13 @@ export function foldShadowSupplyJournal(text: string, nowMs: number, windowMs: n
       continue;
     }
     if (atMs < since || atMs > until) continue;
+    // This feed watches the class-failure-avoidance promotion channel —
+    // the policy whose matched-evidence supply the item text describes.
+    // Other registered policies' records (tune-weights and kin) accrue
+    // under the same shared request→sync chain, so a channel failure
+    // still starves this feed through the default policy's own rows;
+    // their per-policy supply is the shadow report's --policy view.
+    if (policy !== DEFAULT_SHADOW_POLICY) continue;
     fold.records += 1;
     if (support === 'supported') {
       fold.supported += 1;

@@ -121,6 +121,27 @@ describe('foldShadowJournal', () => {
     expect(cell?.pending).toHaveLength(3);
     expect(fold.cells.get('lexicon\u0000feature')?.disagreements).toBe(1);
   });
+
+  it('scopes cells to the class-failure-avoidance policy — other registered policies never mix in', () => {
+    const rows = [
+      // A valid tune-weights disagreement on the same (repo, task_class)
+      // must not join the class-failure-avoidance cell: the feed's item
+      // text and investigation guidance name that policy's pick only.
+      ...disagreeSeries(2, 2, { job: 'RQ-TW1', policy: 'tune-weights' }),
+      shadowRow(iso(0), { job: 'RQ-C1' }),
+    ].join('\n');
+    const fold = foldShadowJournal(rows, NOW_MS, SHADOW_ROUTE_WINDOW_MS);
+    // Only the class-failure-avoidance row counts as in-scope evidence.
+    expect(fold.records).toBe(1);
+    expect(fold.cells.get('phantom\u0000bug-fix')?.disagreements).toBe(1);
+    // A journal of only tune-weights rows yields no cells at all.
+    const onlyTw = foldShadowJournal(
+      disagreeSeries(2, 2, { job: 'RQ-TW2', policy: 'tune-weights' }).join('\n'),
+      NOW_MS, SHADOW_ROUTE_WINDOW_MS,
+    );
+    expect(onlyTw.records).toBe(0);
+    expect(onlyTw.cells.size).toBe(0);
+  });
 });
 
 describe('shadowRouteCells', () => {

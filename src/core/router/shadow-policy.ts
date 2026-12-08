@@ -11,16 +11,19 @@ export const SHADOW_POLICY_LEDGER_RELATIVE = join('metrics', 'route.shadow.jsonl
 export const SHADOW_POLICY_RECORD_SCHEMA = 'route.shadow.v1' as const;
 export const SHADOW_POLICY_REPORT_SCHEMA = 'route.shadow-report.v1' as const;
 export const SHADOW_POLICY_LEDGER_LIMIT = 8 * 1024 * 1024;
-const DEFAULT_SHADOW_POLICY = 'class-failure-avoidance' as const;
+export const DEFAULT_SHADOW_POLICY = 'class-failure-avoidance' as const;
+export const TUNE_WEIGHTS_SHADOW_POLICY = 'tune-weights' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
+/** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
+const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = 'class-failure-avoidance';
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -69,6 +72,16 @@ export interface ShadowPolicyReport {
 
 export function isShadowPolicyName(value: string): value is ShadowPolicyName {
   return SHADOW_POLICIES.has(value);
+}
+
+/**
+ * The evidence key the tune-weights policy joins router.weights.v1 rows
+ * on — the market work class and lane the proposal names, serialized so
+ * the reader (tune-weight-ledger.ts) and this evaluator can never drift
+ * on the pair's shape.
+ */
+export function tuneWeightEvidenceKey(workClass: string, lane: string): string {
+  return JSON.stringify([workClass, lane]);
 }
 
 function classifyOutcome(o: Pick<RouterOutcome, 'merged' | 'reverted'>): { outcome: 'good' | 'failure' | null; reward: number | null } {
@@ -120,6 +133,8 @@ export function evaluateShadowPolicy(
   opts: {
     policy?: ShadowPolicyName; nowMs?: number; minSupport?: number;
     qualityReceipts?: readonly ControllerQualityReceipt[]; behaviorPropensities?: Record<string, number> | null;
+    /** tune-weights evidence: tuneWeightEvidenceKey(work_class, lane) -> recorded multiplier. Read only under that policy. */
+    weights?: ReadonlyMap<string, number>;
   } = {},
 ): ShadowPolicyRecord {
   const policy = opts.policy ?? DEFAULT_SHADOW_POLICY;
@@ -155,6 +170,39 @@ export function evaluateShadowPolicy(
       supported: resolved >= minSupport, controller_quality_score: qualityByLane.get(lane) ?? null,
     };
   });
+  if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
+    // tune-weights ranks the same eligible candidates by the
+    // router.weights.v1 multiplier router tune --apply last recorded for
+    // (work_class, lane); a lane with no recorded proposal scores the
+    // 1.0 pool-rate prior, so unproposed lanes are never auto-preferred
+    // or auto-penalized. Live keeps the pick on ties, so a disagreement
+    // means a recorded proposal strictly outranked the live lane's own
+    // weight evidence. 'supported' requires at least one eligible lane
+    // carrying a recorded proposal for this work class — anything less
+    // is the same honest-absence verdict the failure-avoidance policy
+    // returns, never a guessed pick.
+    const weights = opts.weights;
+    const evidenced = weights !== undefined && eligible.some(c => weights.has(tuneWeightEvidenceKey(workClass, c.lane)));
+    if (!evidenced) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_weight_evidence'], lane_stats: laneStats };
+    }
+    const score = (lane: string): number => weights!.get(tuneWeightEvidenceKey(workClass, lane)) ?? TUNE_WEIGHT_NEUTRAL;
+    let bestScore = Number.NEGATIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of eligible) {
+      const s = score(c.lane);
+      if (s > bestScore) { bestScore = s; winners.length = 0; winners.push(c.lane); }
+      else if (s === bestScore) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['tune_weight_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_weight_tie'] : ['live_weight_best'],
+      lane_stats: laneStats,
+    };
+  }
   const liveCandidate = eligible.find(c => c.lane === liveDecision.lane);
   const liveStats = laneStats.find(s => s.lane === liveDecision.lane);
   if (!liveCandidate || !liveStats || !liveStats.supported || liveStats.failure_rate === null) {

@@ -174,7 +174,7 @@ async function routeShadow(args: string[]): Promise<number> {
   if (!seen.has('--json') || (mode === 'eval' && !values.has('--input'))) { console.error(JSON.stringify({ error: SHADOW_USAGE })); return 2; }
   const root = resolve(defaultRunsDir(values.get('--root')));
   try {
-    const { buildShadowPolicyReport, evaluateShadowPolicy, isShadowPolicyName, recordShadowPolicyDecision } = await import('../core/router/shadow-policy.js');
+    const { buildShadowPolicyReport, evaluateShadowPolicy, isShadowPolicyName, recordShadowPolicyDecision, TUNE_WEIGHTS_SHADOW_POLICY } = await import('../core/router/shadow-policy.js');
     const rawPolicy = values.get('--policy');
     if (rawPolicy !== undefined && !isShadowPolicyName(rawPolicy)) { console.error(JSON.stringify({ error: 'Unknown shadow policy' })); return 2; }
     const policy = rawPolicy && isShadowPolicyName(rawPolicy) ? rawPolicy : undefined;
@@ -199,7 +199,15 @@ async function routeShadow(args: string[]): Promise<number> {
       return 0;
     }
     const [outcomesRead, qualityRead] = await Promise.all([readRouterOutcomes({ runsDir: root }), readControllerQuality({ runsDir: root })]);
-    const shadow = evaluateShadowPolicy(request.data, sources, live, outcomesRead.outcomes, { ...(policy ? { policy } : {}), qualityReceipts: qualityRead.receipts });
+    // tune-weights replays the router.weights.v1 proposal journal; any
+    // other policy ignores it, so the read only runs when asked for.
+    const weightRead = policy === TUNE_WEIGHTS_SHADOW_POLICY
+      ? await (await import('../core/router/tune-weight-ledger.js')).readTuneWeightTable(root)
+      : null;
+    const shadow = evaluateShadowPolicy(request.data, sources, live, outcomesRead.outcomes, {
+      ...(policy ? { policy } : {}), qualityReceipts: qualityRead.receipts,
+      ...(weightRead !== null && weightRead.state === 'read' ? { weights: weightRead.weights } : {}),
+    });
     if (seen.has('--record')) await recordShadowPolicyDecision(root, shadow);
     console.log(JSON.stringify({ schema: 'route.shadow-eval.v1', advisory: true, dispatched: false, recorded: seen.has('--record'), live, shadow }));
     return 0;
