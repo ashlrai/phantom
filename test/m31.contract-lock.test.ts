@@ -165,6 +165,7 @@ describe('native MCP tool surface lock', () => {
       'ashlr_comms_slack_map:read',
       'ashlr_comms_slack_replies:read',
       'ashlr_comms_slack_status:read',
+      'ashlr_comms_slack_trace:read',
       'ashlr_comms_status:read',
       'ashlr_comms_teammate_latency:read',
       'ashlr_comms_thread:read',
