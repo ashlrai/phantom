@@ -629,6 +629,13 @@ evidence, the same listWorkBoard read phm fleet work-board and
 fleet_work_board serve — the fleet's open session-handoff checkpoints —
 the same listSessionHandoffs read phm checkpoint handoff list and
 fleet_session_handoffs serve, work awaiting resume or failover — the
+fleet's unsettled subagent records — the held child plans phm subagent
+spawn --apply persists under ~/.ashlr/subagents, the same
+readSubagentStoreSource scan the unified inbox's subagents source and
+agents bus status's subagents probe serve, listing only planned/held/
+running records newest-first with each row's parent session label, tier,
+lane, model, state, reason codes and write scope —
+the
 advisory fleet coordination ledger's pending surface addressed to or
 owed by the agent (live messages, assignment proposals and unpublished
 RESULT intents — the same readFleetCoordinationPending read phm fleet

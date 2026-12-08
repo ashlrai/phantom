@@ -6243,7 +6243,7 @@ function subagentStoreDir(dir: string | undefined): string {
  * in `truncated`. Records come back oldest first by `created_at`, the same
  * order `readSubagentRecords` sorts.
  */
-function readSubagentStoreSource(options: { dir?: string }): SubagentStoreRead {
+export function readSubagentStoreSource(options: { dir?: string }): SubagentStoreRead {
   const empty = { records: [] as SubagentStoreRecord[], truncated: false, unreadable: 0 };
   const dir = subagentStoreDir(options.dir);
   let stat;
@@ -6302,7 +6302,7 @@ function readSubagentStoreSource(options: { dir?: string }): SubagentStoreRead {
  * the scoped-dispatch path, `running` awaits its result record.
  * `completed`/`failed` are settled outcomes and `refused` a settled
  * refusal — none is pending work. */
-const SUBAGENT_UNSETTLED_STATES: ReadonlySet<string> = new Set(['planned', 'held', 'running']);
+export const SUBAGENT_UNSETTLED_STATES: ReadonlySet<string> = new Set(['planned', 'held', 'running']);
 
 /**
  * Unsettled subagent records — the held child plans `phm subagent spawn
