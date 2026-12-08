@@ -717,6 +717,28 @@ loopback verdict — records `local_unhealthy` on that lane exactly as the
 dispatcher's per-destination gate does, replacing `invalid_capability_advertisement`
 (the lane keeps one `unavailable` code, last writer wins); a missing or
 non-boolean reading stays unknown and blocks nothing.
+The derived view also replays dispatchd's per-job empty-retry lane blocks.
+`metrics/jobs.jsonl` folds each job's latest claim/finish — a newer claim
+invalidates older finish evidence — and an `empty` finish inside 24 hours
+whose `capability_failure` or `failure_reason` names a typed provider or
+sandbox failure blocks that attempt's lane for the same task
+(`task_hash`) or prompt (`prompt_hash`) until superseded; the identity
+binds through the repo clone's `refs/remotes/origin/HEAD` under
+`~/Projects/ashlrai` and the row's own prompt cell, and a finish row with
+no typed reason can still gain `empty_capability_gh_unavailable` from a
+fresh `<job>.log` tail whose mtime agrees with the finish. On a blocked
+included-cost lane the row records the specific reason
+(`provider_rate_limit`, `provider_authentication`, and the rest of the
+typed set); `provider_authentication` additionally raises
+`auth_failed_or_zero_quota`, and any live block closes every non-included
+lane as `empty_retry_requires_included_capacity` — like the other
+destination gates it never overwrites an earlier `unavailable` verdict,
+so the recovery, Devin-scope and local gates still win when they apply.
+The fold consumes the same bounded jobs-ledger tail the claims fold
+uses; off the dispatchd host, without a readable ledger, or when a repo's
+`origin/HEAD` does not resolve the gate stays unmodelled and rows score
+exactly like before. `phm fleet lane-starve`, `phm fleet launchable` and
+`phm fleet autopilot` feed the same evidence into their market replays.
 Ready rows are validated exactly like the dispatcher's
 `work_market.requirements`: a malformed job id, tier or requirements spec —
 including a spec-less row whose `queue/router-queue.md` `(attrs)` envelope

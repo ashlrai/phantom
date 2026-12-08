@@ -133,7 +133,7 @@ market's hint resolves to — requirements `preferred_lane`, else the lane
 column — while an explicit `null` or empty lane cell is lane-open shared
 supply reported once as `openRows`, and a row the market would reject is
 dead work, never counted; rows in other ready.tsv dialects keep the
-tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?)`
+tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?)`
 (`src/core/fleet/unfed-market.ts`) is the shared per-line verdict behind
 `parseReadyMarketRows`: `null` when the line is not a dispatcher market row,
 `'invalid'` when the market would reject it, else the resolved row whose
@@ -147,11 +147,29 @@ carries dispatchd's candidate-gate verdicts (`ReadyAdmission`, keyed by
 queue/prompts/ prefix and the prompt file itself that the dispatcher probes
 before requirements() — so a rejected pair is `'invalid'` here exactly
 like dispatchd's `bad` count; absent keeps the gate unmodelled.
+`retryBlocks` optionally carries dispatchd's per-job empty-retry lane
+blocks (`ReadyRetryBlocks`, keyed by job id to a lane -> failure-reason
+map) onto each row's `retryBlocks` field — null both when the caller
+supplied no evidence and when the job has no live blocks, which
+`derivedRowCodes` reads identically; absent keeps the gate unmodelled.
 `readReadyAdmission(root, ready, routerQueue?, options?)`
 (`src/core/fleet/ready-admission.ts`) computes those verdicts from the live
 filesystem and returns `undefined` off the dispatchd host (no
 ~/Projects/ashlrai checkout root) or without ready text, which every
-consumer reads as unmodelled. `findStarvedLanes` returns
+consumer reads as unmodelled. `readReadyRetryBlocks(root, ready,
+routerQueue, jobsText, options?)` (`src/core/fleet/empty-retry.ts`) computes
+the retry blocks the same way dispatchd's `empty_retry_blocks` does —
+latest claim/finish per job from the jobs ledger, an `empty` finish inside
+24 hours with a typed provider/sandbox failure reason blocking its lane
+for a matching `task_hash`/`prompt_hash` identity bound through the repo
+clone's `refs/remotes/origin/HEAD` and the row's own prompt cell, plus the
+`<job>.log` tail backfill that stamps `empty_capability_gh_unavailable` —
+and returns `undefined` under the same unmodelled conditions (no ready
+text or jobs ledger, or no ~/Projects/ashlrai checkout root); a repo whose
+`origin/HEAD` does not resolve contributes no blocks, matching
+dispatchd's fail-open identity. Its `io` seams (`isDirectory`,
+`readPrompt`, `statFile`, `readTail`, `gitBase`) keep the whole read
+hermetic. `findStarvedLanes` returns
 `{ lanes, openRows, openFiller, openReal }`, and its lanes plus the
 `fleet.lane-starve.v1` CLI report expose `ready`, `filler`, and `real` as
 nullable counts and `open_rows` split into `open_filler`/`open_real` (report:
@@ -161,7 +179,7 @@ snapshot yields numeric zeroes.
 The optional `market` argument carries the dispatcher's market inputs
 (`slots`, `models`, `budget`, `adaptive`, `hold`, `routerQueue`,
 `batchSessions`, `claudeRecoveries`, `resourceLive`, `promptTexts`,
-`admission`, `nowMs` —
+`admission`, `retryBlocks`, `nowMs` —
 the same `UnfedMarketInputs` shape `phm fleet unfed` reads); `nowMs` defaults
 to `now` so adaptive.json freshness is judged against the same instant. The
 three gate inputs replay dispatchd's post-`lane_view` per-destination
@@ -2755,7 +2773,10 @@ adaptive.json, HOLD, router-queue.md, the envelope-less rows' prompt bodies
 under queue/prompts/ with the runs-root <job>.prompt fallback, the
 candidate-gate verdicts `readReadyAdmission` probes — the repo clone under
 ~/Projects/ashlrai, the prompt realpath under the literal queue/prompts/
-prefix and the prompt file — plus the
+prefix and the prompt file — the empty-retry blocks
+`readReadyRetryBlocks` folds from the bounded metrics/jobs.jsonl tail,
+each row's own prompt cell, the same origin/HEAD probes and the recent
+empty attempts' <job>.log tails, plus the
 per-job gate files
 bin/batch-sessions.json, queue/claude-recoveries.json and
 state/resource-live.json); when slots.json parses, a derived
@@ -8289,7 +8310,8 @@ no additional hold evidence. The `fleet.autopilot.v1` report shape is unchanged.
 models.json, queue/budget-overrides.json, queue/adaptive.json, HOLD,
 queue/router-queue.md, bin/batch-sessions.json, queue/claude-recoveries.json,
 state/resource-live.json, the candidate-gate verdicts `readReadyAdmission`
-probes) plus the deduped runnable ready rows — whenever
+probes, the empty-retry blocks `readReadyRetryBlocks` folds from the
+metrics/jobs.jsonl tail) plus the deduped runnable ready rows — whenever
 queue/ready.tsv reads healthy. Each lane row then carries `launchable`: the
 count of its hinted ready rows the shared work market would not reject there
 (`derivedRowCodes` returns only `deferred_after_selection`), or null when the

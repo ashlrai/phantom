@@ -162,6 +162,12 @@ export interface UnfedMarketInputs {
    * filesystem; absent or null keeps the gate unmodelled and those rows
    * count as waiting exactly like before. */
   admission?: ReadyAdmission | null;
+  /** dispatchd's per-job empty-retry lane blocks — the lane -> failure
+   * reason map empty_retry_blocks derives from metrics/jobs.jsonl for this
+   * job's claim identity — keyed by job id with only blocked jobs present.
+   * readReadyRetryBlocks computes them; absent or null keeps the gate
+   * unmodelled and rows count exactly like before. */
+  retryBlocks?: ReadonlyMap<string, ReadonlyMap<string, string>> | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, and status.json's last_tick freshness is judged against it. */
   nowMs?: number;
 }
@@ -199,6 +205,12 @@ export interface ReadyMarketRow extends ReadyMarketFields {
    * matching line" and "no size<= declaration" alike. Null only when the
    * caller supplied no prompt text for the row — the size stays unmodelled. */
   sizeHint: number | null;
+  /** dispatchd's per-job `retry_blocks`: the lanes this job's latest empty
+   * attempt blocks, lane -> failure reason. Null when the caller supplied
+   * no evidence (unmodelled) or the job has no live blocks — both read the
+   * same in derivedRowCodes, which needs only the lane lookup and the
+   * map's non-emptiness for `empty_retry_requires_included_capacity`. */
+  retryBlocks?: ReadonlyMap<string, string> | null;
 }
 
 const parseJson = (text: string | null | undefined): unknown => {
@@ -400,6 +412,7 @@ export function readySpecCell(cell: string | undefined): Record<string, unknown>
 export function readyMarketLine(
   line: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
   admission?: ReadyAdmission | null,
+  retryBlocks?: ReadonlyMap<string, ReadonlyMap<string, string>> | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -448,7 +461,10 @@ export function readyMarketLine(
     const promptText = promptTexts?.get(job);
     if (promptText !== undefined) sizeHint = promptSizeHint(job, promptText);
   }
-  return { ...row, id: job, prompt: cols[4]!, tier, repoCell: cols[1] ?? '', sizeHint };
+  return {
+    ...row, id: job, prompt: cols[4]!, tier, repoCell: cols[1] ?? '', sizeHint,
+    retryBlocks: retryBlocks?.get(job) ?? null,
+  };
 }
 
 /**
@@ -461,15 +477,18 @@ export function readyMarketLine(
  * feeds spec.repo — repo_unserved is scored by the real repo, not dropped.
  * `admission` carries dispatchd's candidate-gate verdicts through to
  * readyMarketLine; absent keeps the filesystem legs unmodelled.
+ * `retryBlocks` carries dispatchd's per-job empty-retry lane blocks through
+ * the same way (readReadyRetryBlocks); absent keeps that gate unmodelled.
  */
 export function parseReadyMarketRows(
   readyTsv: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
   admission?: ReadyAdmission | null,
+  retryBlocks?: ReadonlyMap<string, ReadonlyMap<string, string>> | null,
 ): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue, promptTexts, admission);
+    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }
@@ -810,19 +829,37 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
     reasons.push('cost_class_exceeded');
   }
   if (v.held) reasons.push('held');
-  if (v.authFailed) reasons.push('auth_failed_or_zero_quota');
+  // dispatchd sets view.auth_failed unconditionally when this job's
+  // retry_blocks name the lane provider_authentication — it is not gated
+  // on the lane already being unavailable.
+  if (v.authFailed || row.retryBlocks?.get(lane) === 'provider_authentication') {
+    reasons.push('auth_failed_or_zero_quota');
+  }
   if (v.quota !== null && v.quota <= 0) reasons.push('quota_exhausted');
   if (v.backoff) reasons.push('provider_backoff');
   if (v.running >= v.target) reasons.push('saturated');
   // dispatchd keeps one `unavailable` verdict per lane, last writer wins, in
   // this order: lane_view's invalid_capability_advertisement, the metered-API
-  // opt-in gate, the recovery-lane exclusion, the Devin scope gate, then the
-  // local-executor gates (omlx loopback health, codex-local scope). Each later
-  // writer replaces the earlier code — never both.
+  // opt-in gate, the per-job empty-retry gate (guarded — it never overwrites
+  // an earlier verdict), the recovery-lane exclusion, the Devin scope gate,
+  // then the local-executor gates (omlx loopback health, codex-local scope).
+  // Each later writer replaces the earlier code — never both.
   let unavailable: string | null = null;
   if (v.capabilities === null) unavailable = 'invalid_capability_advertisement';
   if (METERED_API_LANES.has(lane) && v.costClass === 'metered' && row.maxCostClass !== 'metered') {
     unavailable = 'metered_api_opt_in_required';
+  }
+  // dispatchd's empty-retry gate writes only while the lane is still
+  // available: this job's own block names its reason, then any live block
+  // on a non-included lane collapses to empty_retry_requires_included_capacity
+  // — an included lane keeps the specific reason (or stays open when the
+  // block names another lane).
+  if (unavailable === null && row.retryBlocks != null) {
+    const blocked = row.retryBlocks.get(lane);
+    if (blocked !== undefined) unavailable = blocked;
+    if (row.retryBlocks.size > 0 && v.costClass !== 'included') {
+      unavailable = 'empty_retry_requires_included_capacity';
+    }
   }
   if (v.gates.recoveryChildren.has(row.id)
       && (lane === 'claude' || lane === 'claude-api' || v.costClass === 'metered')) {
