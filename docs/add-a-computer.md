@@ -555,7 +555,14 @@ transient hold correctly keeps the caps, so this liveness leg is the one
 nothing) and `recovery` (the command that
 restores routing — the profile-restoring rejoin for an expired session,
 `beat --watch` for a stale heartbeat — absent on a routing-live node)),
-`installedClis`, `localLanes`/`localLaneInit` (the
+`installedClis`, `capsHint` (the `--caps` value that keeps this machine's
+current advertisement while adding the `installedClis` — the joined
+nodes' advertised lanes minus the plan-owned local-model caps the join
+re-derives, or the lanes a bare join auto-detects when the registry
+proves no joined node, unioned with `installedClis` and sorted; emitted
+only beside a non-empty `installedClis` and a reportable registry, so an
+absent field means no community CLI is installed or the keep-set could
+not be named), `localLanes`/`localLaneInit` (the
 local-model lane state — the sign-in-free compute path a bare join
 merges omlx caps from: `localLaneInit` names `phm node lanes --init`
 on a supported machine with no local-lanes.json yet, and

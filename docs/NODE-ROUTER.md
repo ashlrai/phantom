@@ -1339,7 +1339,17 @@ No public broker is deployed, so the command is a plan, not a service:
   the same file-presence list the join reply names — so a contributor
   previews what compute the machine could offer before the mutating join.
   File presence only: installed is never signed in, and the list is `[]`
-  when no community CLI resolves at the checked install paths. `status` also
+  when no community CLI resolves at the checked install paths. Beside a
+  non-empty `installedClis`, `status` also reports `capsHint`: the
+  `--caps` value that keeps this machine's current advertisement while
+  adding those CLIs — the joined nodes' advertised lanes minus the
+  plan-owned local-model caps the join re-derives, or the lanes a bare
+  join auto-detects when the registry proves no joined node, unioned
+  with `installedClis` and sorted — the same field name and meaning the
+  join reply's `capsHint` carries, so a `--caps` paste cannot silently
+  drop a lane the way naming only the CLIs would. The field is absent
+  when no community CLI is installed or the registry cannot be reported
+  (`localNodes` null — the keep-set stays unknown, never guessed). `status` also
   reports `runtime`: this machine's Node.js verdict — `{version, supported}`
   where `supported` is the same stable `>=22.15.0` floor package.json's
   engines declares and `phm node join` refuses below, so an all-green

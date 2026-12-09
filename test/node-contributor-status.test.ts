@@ -67,7 +67,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeCheckoutTree, probeForkRemote, probeGhFork, probeGitRepo, probeGitSigning, probeGithubApi, probeGithubGit, probeNpm, probeNpmRegistry, probeOriginSync, probePnpm, probePushAuth, probeUpstreamRemote, type ContributorDeps } from '../src/cli/node-contributor.js';
 import { checkoutElsewhereCandidates, probeCheckoutElsewhere } from '../src/core/fleet/supply.js';
-import { contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorGitSigningVerdict, contributorGitVersion, contributorOriginSync, contributorPnpmVersion, contributorPushTransport, contributorUpstreamRemote, PNPM_WORKTREE_PIN, type ContributorGitSigningRead } from '../src/core/drive/nodes/contributor.js';
+import { contributorCapsHint, contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorGitSigningVerdict, contributorGitVersion, contributorOriginSync, contributorPnpmVersion, contributorPushTransport, contributorUpstreamRemote, PNPM_WORKTREE_PIN, type ContributorGitSigningRead } from '../src/core/drive/nodes/contributor.js';
 import { PNPM_VERSION } from '../scripts/worktree-install.mjs';
 import type { LocalLaneProbeDeps } from '../src/core/drive/nodes/local-model-caps.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
@@ -461,6 +461,74 @@ describe('phm node contributor status reads the local registry', () => {
     expect(out).toMatchObject({ verb: 'status', installedClis: ['cursor', 'devin'] });
   });
 
+  it('reports capsHint — the --caps value keeping auto-detected lanes plus the installed CLIs — on a never-joined machine', async () => {
+    // localNodes reads [] (hermetic HOME, no nodes.json), so the keep-set is
+    // what a bare join auto-detects: the ghAuth 'ok' default contributes 'gh'
+    // and providerSignIn's empty map contributes no provider lanes — the
+    // same union the join reply's capsHint prints, under the same field name.
+    const { code, out } = await statusJson({
+      installedClis: () => ['cursor', 'devin'],
+      providerSignIn: () => ({ codex: 'ok', claude: 'signed-out' }),
+    });
+    expect(code).toBe(0);
+    // 'codex' is the only 'ok' provider; 'claude' reads signed-out and 'gh'
+    // rides the ghAuth 'ok' default — sorted union, CLIs included.
+    expect(out['capsHint']).toBe('codex,cursor,devin,gh');
+  });
+
+  it('keeps a joined node\'s advertised lanes — plan caps excluded — in capsHint', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'gh', 'omlx', 'pack:codex-file', 'phm-3.30.42'] });
+    const { out } = await statusJson({ installedClis: () => ['cursor'] });
+    // 'omlx' is plan-owned (join re-derives it from local-lanes.json) and
+    // 'phm-3.30.42' is the version marker lanes already filters — the hint
+    // carries exactly the operator-chosen caps plus the installed CLI.
+    expect(out['capsHint']).toBe('build,cursor,gh,pack:codex-file');
+  });
+
+  it('omits capsHint when the registry cannot be reported — the keep-set stays unknown', async () => {
+    const { out } = await statusJson({
+      installedClis: () => ['cursor'],
+      localNodes: async () => null,
+    });
+    expect(out).not.toHaveProperty('capsHint');
+  });
+
+  it('omits capsHint when no community CLI is installed — there is nothing to add', async () => {
+    const { out } = await statusJson({ installedClis: () => [] });
+    expect(out).not.toHaveProperty('capsHint');
+  });
+
+  describe('contributorCapsHint', () => {
+    const node = (lanes: string[]) => ({
+      nodeId: 'n', owners: ['mason'], lanes, session: 1,
+      sessionLive: true, routingLive: true, openJobs: 0, running: 0,
+    });
+
+    it('unions every joined node\'s lanes minus plan caps, deduped and sorted, with the installed CLIs', () => {
+      expect(contributorCapsHint(
+        [node(['build', 'gh', 'omlx-work']), node(['gh', 'aider', 'omlx'])],
+        { codex: 'ok' }, 'ok', ['cursor', 'aider'],
+      )).toBe('aider,build,cursor,gh');
+    });
+
+    it('auto-detects the bare-join lanes only when the registry proves no joined node', () => {
+      // providerSignIn 'ok' providers and an 'ok' gh verdict are exactly the
+      // lanes joinSignInLanes would advertise — 'signed-out'/'unknown'/
+      // 'absent' contribute nothing, matching the join's own filter.
+      expect(contributorCapsHint([], { codex: 'ok', claude: 'signed-out' }, 'ok', ['devin']))
+        .toBe('codex,devin,gh');
+      expect(contributorCapsHint([], { codex: 'unknown', claude: 'absent' }, 'missing', ['devin']))
+        .toBe('devin');
+    });
+
+    it('answers undefined for an unreportable registry or an empty installed-CLI list', () => {
+      expect(contributorCapsHint(null, { codex: 'ok' }, 'ok', ['devin'])).toBeUndefined();
+      expect(contributorCapsHint([], { codex: 'ok' }, 'ok', [])).toBeUndefined();
+      expect(contributorCapsHint([node(['build'])], undefined, undefined, ['devin'])).toBe('build,devin');
+    });
+  });
+
   it('defaults installedClis to the installedAgentClis probe over cliBinaryDeps', async () => {
     // executable:false fails every allowlisted-path presence check, so the
     // community-CLI probe finds nothing — a positive "none installed", not
@@ -479,10 +547,28 @@ describe('phm node contributor status reads the local registry', () => {
     expect(body).toContain('aider, cursor');
     expect(body).toContain('--caps');
     expect(body).toContain('not signed in');
-    // The clause spells the community-CLI --caps value the way the join
-    // reply's capsHint does, and warns that --caps replaces the whole set —
-    // status cannot union the sign-in lanes it never probed.
-    expect(body).toContain('--caps aider,cursor');
+    // The clause spells the full --caps value — the join reply's capsHint
+    // union of auto-detected lanes and installed CLIs — so a paste cannot
+    // silently drop a lane the way naming only the CLIs would. With no
+    // joined node the keep-set is what a bare join auto-detects: ghAuth's
+    // 'ok' default contributes 'gh', the empty providerSignIn map none.
+    expect(body).toContain('join with `--caps aider,cursor,gh`');
+    expect(body).toContain('replaces auto-detection');
+  });
+
+  it('prints the re-join capsHint — the joined node\'s lanes plus the CLIs — in text mode', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'gh'] });
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { installedClis: () => ['aider'], gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    // The keep-set is the node's advertised lanes, so the suggested --caps
+    // carries build,gh plus the installed CLI — 're-join', not 'join', and
+    // the whole-set warning names what --caps replaces.
+    expect(body).toContain('re-join with `--caps aider,build,gh`');
     expect(body).toContain('replaces the whole set');
   });
 
@@ -5282,6 +5368,10 @@ describe('phm node contributor status --json verdict coverage in the contributor
       git: () => ({ verdict: 'ok', version: { version: '2.39.3', supportsSwitch: true } }),
       pnpm: () => ({ verdict: 'ok', version: { version: '10.28.2', pinned: '10.28.2', supported: true } }),
       checkout: async () => ({ present: true, root: '/work/phantom' }),
+      // capsHint emits only beside a non-empty installedClis — the real
+      // file-presence probe finds whatever the host happens to have, so the
+      // fixture stubs one CLI to keep the emitted field set deterministic.
+      installedClis: () => ['cursor'],
     });
     expect(code).toBe(0);
     // schemaVersion/command wrap the answer; the rest of the non-verdict
@@ -5291,7 +5381,7 @@ describe('phm node contributor status --json verdict coverage in the contributor
     const envelope = new Set(['schemaVersion', 'command', 'verb', 'enrolled', 'broker', 'repo', 'repoUrl', 'plan', 'workDiscovery', 'readiness', 'guide', 'guideUrl', 'today']);
     const verdicts = Object.keys(out).filter((key) => !envelope.has(key)).sort();
     expect(verdicts).toEqual([
-      'blockers', 'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
+      'blockers', 'capsHint', 'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
       'git', 'gitIdentity', 'gitRepo', 'gitSigning', 'gitVersion', 'githubApi', 'githubGit',
       'installedClis', 'localNodes', 'memory', 'nextStep', 'npm', 'npmRegistry',
       'originSync', 'phm', 'pnpm', 'pnpmVersion', 'providerSignIn', 'pushAuth', 'runtime', 'tree', 'upstreamRemote',
