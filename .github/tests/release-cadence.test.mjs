@@ -42,7 +42,12 @@ function fixture(overrides = {}) {
     assert.ok(path.startsWith('repos/ashlrai/phantom'));
     const key = path.slice('repos/ashlrai/phantom'.length);
     assert.ok(Object.hasOwn(data, key), `unexpected read ${key}`);
-    return data[key];
+    const val = data[key];
+    if (key.startsWith('/compare/') && val && typeof val === 'object' && !Object.hasOwn(val, 'commits')
+      && val.status === 'ahead' && Number.isSafeInteger(val.ahead_by) && val.ahead_by <= 250) {
+      return { ...val, commits: Array.from({ length: val.ahead_by }, () => ({ commit: { message: 'fix: work' } })) };
+    }
+    return val;
   };
   return { read, run, data, input: { repository: 'ashlrai/phantom', now, read } };
 }
@@ -1055,19 +1060,22 @@ test('live-shaped no-tag supersession: untagged 3.30.137 stays blocked unless ex
   }).input);
   assert.deepEqual(twoUntagged, { due: false, reason: 'current-version-awaits-tag' });
 
-  // Undersize compare even when ahead_by <= 250 must paginate and fail closed if incomplete
-  const undersizeSmall = await planReleaseCadence(fixture({
-    ...liveBase,
-    [`/compare/${tagged}...${revision}`]: {
-      status: 'ahead', ahead_by: 5,
-      commits: [{ commit: { message: 'fix: only one returned' } }],
-    },
-    [`/compare/${tagged}...${revision}?per_page=100&page=1`]: {
-      status: 'ahead', ahead_by: 5,
-      commits: [{ commit: { message: 'fix: only one returned' } }],
-    },
-  }).input);
-  assert.deepEqual(undersizeSmall, { due: false, reason: 'release-nomination-incomplete' });
+  // Undersize, missing (undefined), and null commits even when ahead_by <= 250 must fail closed
+  for (const shape of [
+    { status: 'ahead', ahead_by: 5, commits: [{ commit: { message: 'fix: only one returned' } }] },
+    { status: 'ahead', ahead_by: 5, commits: undefined },
+    { status: 'ahead', ahead_by: 5, commits: null },
+  ]) {
+    const incompleteSmall = await planReleaseCadence(fixture({
+      ...liveBase,
+      [`/compare/${tagged}...${revision}`]: shape,
+      [`/compare/${tagged}...${revision}?per_page=100&page=1`]: {
+        status: 'ahead', ahead_by: 5,
+        commits: shape.commits,
+      },
+    }).input);
+    assert.deepEqual(incompleteSmall, { due: false, reason: 'release-nomination-incomplete' });
+  }
 });
 
 test('moving master retries when a new commit changes Release-As without changing version files', async () => {

@@ -300,10 +300,7 @@ const COMPARE_MAX_PAGES = 10;
 
 async function readCompareCommits(read, base, fromSha, toSha, compare) {
   const aheadBy = compare.ahead_by;
-  if (!Array.isArray(compare.commits)) {
-    return aheadBy <= 250 ? { complete: true, commits: [] } : { complete: false, commits: [] };
-  }
-  if (compare.commits.length >= aheadBy) {
+  if (Array.isArray(compare.commits) && compare.commits.length >= aheadBy) {
     return { complete: true, commits: compare.commits };
   }
   const collected = [];
