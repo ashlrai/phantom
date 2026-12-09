@@ -1910,7 +1910,15 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
   const nodes = localNodes.map(n => {
     const session = `session ${n.session} ${n.sessionLive ? (n.routingLive ? 'live' : 'live (heartbeat stale)') : 'expired'}`;
     const held = typeof n.held === 'string' ? `, held ${n.held}` : '';
-    const slots = n.slots === 0 ? ', slots 0' : '';
+    // The admission bound `phm node status` prints as slots=: a live session's
+    // effective slots (the join/rejoin --slots capped by the latest capacity
+    // sample — 0 under a measured hold), an expired session's durable
+    // slotsBound (the --slots a rejoin restores — the effective slots is
+    // stale measured state once the session dies). Both absent is legacy
+    // unbounded routing, not a measured zero, so the clause stays silent
+    // rather than printing a bound that does not exist.
+    const bound = n.sessionLive ? n.slots ?? n.slotsBound : n.slotsBound;
+    const slots = bound === undefined ? '' : `, slots ${bound}`;
     const open = n.openJobs > 0 ? `, ${n.openJobs} open ${n.openJobs === 1 ? 'job' : 'jobs'} in scope` : '';
     // The fenced complement of open: work in this node's scopes it cannot
     // take — the same breakdown an empty pull reports — so "0 open jobs"

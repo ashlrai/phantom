@@ -360,6 +360,38 @@ describe('node contributor verbs while the broker is absent', () => {
     expect(out).toContain('session 2 expired — the compute path');
   });
 
+  it('status text reports the advertised slot bound a live or expired session carries', async () => {
+    const { log } = capture();
+    const nodes: ContributorLocalNode[] = [
+      // A live session's bound is its effective slots — the join/rejoin
+      // --slots a capacity sample may have capped. Positive bounds used to
+      // print nothing, so "slots 4" read the same as legacy unbounded; the
+      // clause now names it like `phm node status`'s slots=.
+      { nodeId: 'bounded-live', owners: ['mason'], lanes: ['build'], session: 3,
+        sessionLive: true, routingLive: true, openJobs: 0, running: 0, slots: 4 },
+      // An expired session's effective slots is stale measured state; the
+      // bound a rejoin restores is the durable slotsBound, so that is what
+      // the clause prints — matching node status's expired slots= reading.
+      { nodeId: 'bounded-expired', owners: ['mason'], lanes: ['build'], session: 2,
+        sessionLive: false, routingLive: false, openJobs: 0, running: 0,
+        slots: 0, slotsBound: 4 },
+      // Neither field is legacy unbounded routing, not a measured zero —
+      // the clause stays silent rather than printing a bound that is absent.
+      { nodeId: 'unbounded-box', owners: ['mason'], lanes: ['build'], session: 5,
+        sessionLive: true, routingLive: true, openJobs: 0, running: 0 },
+    ];
+    expect(await cmdNodeContributor(['status'], { localNodes: async () => nodes })).toBe(0);
+    const out = log.mock.calls.map(([line]) => line).join('\n');
+    expect(out).toContain('bounded-live');
+    expect(out).toContain('session 3 live, slots 4');
+    expect(out).toContain('bounded-expired');
+    expect(out).toContain('session 2 expired, slots 4');
+    expect(out).toContain('unbounded-box');
+    // unbounded-box earns no slots clause — its live session runs straight
+    // into the sentence's own tail, the same all-clear slots-absent reads.
+    expect(out).toContain('session 5 live — the compute path');
+  });
+
   it('status text names the fenced work an openJobs of zero cannot tell from an empty queue', async () => {
     const { log } = capture();
     const nodes: ContributorLocalNode[] = [
