@@ -275,7 +275,7 @@ export function run(command, args, signal) {
 function runQuiet(command, args) {
   return new Promise((done) => {
     let log = '';
-    const child = spawn(command, args, { env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { env: runEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', (chunk) => { log += chunk; });
     child.stderr.on('data', (chunk) => { log += chunk; });
     child.on('error', (error) => done({ code: 1, log: `${log}\nspawn error: ${error.message}` }));
