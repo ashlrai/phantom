@@ -5407,6 +5407,32 @@ describe('phm node contributor status blockers', () => {
     expect(out['nextStep']).toBe(blockers[0]!.fix);
   });
 
+  it('prints the same blocker order in text mode', async () => {
+    // The text clauses print each verdict's fix inline in field order and
+    // "Next:" names only the head — without the blockers clause a reader
+    // sees every fix yet not the sequence to run them in. The clause names
+    // the verdicts --json's `blockers` array carries, in the same
+    // fork-path order, so text and JSON consumers read one sequence. A
+    // single blocker needs no list — "Next:" already names it.
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], {
+        git: () => 'missing', npm: () => 'missing', ghAuth: () => 'missing',
+        gitIdentity: () => 'ok', gitSigning: () => 'ok', pnpm: () => 'ok',
+        npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok',
+        ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}),
+        checkout: async () => null, phmPublished: () => null,
+        gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok',
+        forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current',
+        disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }),
+      })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const out = lines.join('\n');
+    expect(out).toContain('Blocking, in fix order: git, npm, ghAuth');
+    expect(out).toContain('\nNext: Install git');
+  });
+
   it('omits non-blocking verdicts — unknown and advisory misses never block', async () => {
     // 'unknown' is a check that could not run, not a defect; pnpm 'missing'
     // is advisory (an optional worktree tool only the pnpm install path

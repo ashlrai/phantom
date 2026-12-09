@@ -4,7 +4,7 @@ import { statfsSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorAutoCapsHint, contributorBlockers, contributorCapsHint, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalLaneEndpoint, contributorLocalLaneStaleness, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorPnpmVersion, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorPnpmVersion, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorTreeVerdict, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorAutoCapsHint, contributorBlockers, contributorCapsHint, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalLaneEndpoint, contributorLocalLaneStaleness, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorPnpmVersion, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorBlocker, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorPnpmVersion, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorTreeVerdict, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import type { HostHeadroom } from '../core/run/host-headroom.js';
 import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
@@ -2536,6 +2536,19 @@ function nextStepLine(nextStep: string | null | undefined): string {
   return ` Next: ${nextStep}`;
 }
 
+/** status's blocker-order clause: `blockers` is nextStep's full ordered set —
+ *  every reported verdict that blocks the documented path, in the order the
+ *  fork pull-request flow hits them — but the text clauses above print each
+ *  verdict's fix inline in field order, so a reader sees every fix yet not
+ *  the sequence to run them in. Names the verdicts (the same field names
+ *  --json's blockers carry) in fix order. A single blocker needs no list —
+ *  nextStep already names it — and an empty or unreported set prints
+ *  nothing, the same silence nextStep's null reads. */
+function blockersLine(blockers: readonly ContributorBlocker[] | undefined): string {
+  if (blockers === undefined || blockers.length <= 1) return '';
+  return ` Blocking, in fix order: ${blockers.map(b => b.verdict).join(', ')}.`;
+}
+
 /** leave's local-registry clause: "stop contributing" is the question leave
  *  answers, and a bare "nothing to revoke" would leave a still-live local
  *  node unmentioned — the contributor fleet and the standalone registry are
@@ -3234,7 +3247,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     forkLine(fork), providerSignInLine(providerSignIn),
     checkoutLine(checkout), gitRepoLine(gitRepo, checkout), treeLine(tree, checkout), upstreamRemoteLine(upstreamRemote),
     forkRemoteLine(forkRemote), pushAuthLine(pushAuth), originSyncLine(originSync),
-    memoryLine(memory), diskLine(disk), nextStepLine(nextStep),
+    memoryLine(memory), diskLine(disk), blockersLine(blockers), nextStepLine(nextStep),
   ].map(clause => clause.trim()).filter(clause => clause.length > 0).concat(JOIN_POINTERS).join('\n'));
   }
   else console.log([`Nothing to revoke: no contributor session exists and the public broker is not deployed.${leaveLocalNodesClause(localNodes ?? null)}`, ...JOIN_POINTERS].join('\n'));
