@@ -2383,4 +2383,125 @@ describe(
     }
   });
 
+
+  it('preserves explicit resource scope and unknown engine fallback without mutating configuration', async () => {
+    const monitor = await import('../src/core/fabric/resource-monitor.js');
+    const cfg = withFoundry({ allowedBackends: ['claude', 'opencode'], local: { maxConcurrent: 3 } });
+    const before = structuredClone(cfg);
+    const observedAt = new Date().toISOString();
+    const probe = vi.spyOn(monitor, 'getResourceSnapshot').mockResolvedValueOnce({
+      generatedAt: observedAt,
+      backends: [{
+        backend: 'claude', availability: 'exhausted', usedPct: 100, cap: 100,
+        capUnit: 'requests', capWindow: '5h', resetsAt: null, costPerMTokenOut: 0,
+        p50LatencyMs: null, snapshotAt: observedAt, reason: 'fixture exhausted subscription',
+        backoffUntilMs: null,
+      }],
+    }).mockResolvedValueOnce({
+      generatedAt: observedAt,
+      backends: [{
+        backend: 'claude', availability: 'unknown', usedPct: null, cap: null,
+        capUnit: null, capWindow: null, resetsAt: null, costPerMTokenOut: 0,
+        p50LatencyMs: null, snapshotAt: observedAt, reason: 'fixture later observation unavailable',
+        backoffUntilMs: null,
+      }],
+    });
+    try {
+      const status = await buildFleetStatus(cfg);
+      expect(probe).toHaveBeenCalledTimes(2);
+      expect(probe).toHaveBeenNthCalledWith(1, before);
+      expect(probe).toHaveBeenNthCalledWith(2, before);
+      expect(cfg).toEqual(before);
+      expect(status.backends.map((row) => row.backend)).toEqual(['claude', 'opencode']);
+      expect(status.backends[0]?.resource).toMatchObject({
+        availability: 'exhausted', usedPct: 100, snapshotAt: observedAt,
+      });
+      expect(status.backends[1]?.resource).toMatchObject({
+        availability: 'not-sensed', usedPct: null,
+        reason: 'no resource sensor reported this allowed backend',
+      });
+      expect(status.autonomyDirection?.resources).toEqual({
+        posture: 'unknown', constrained: 0, depleted: 0,
+      });
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it('does not sense ambient resources when the displayed backend list is empty', async () => {
+    const monitor = await import('../src/core/fabric/resource-monitor.js');
+    const cfg = withFoundry({ allowedBackends: [] });
+    const before = structuredClone(cfg);
+    const probe = vi.spyOn(monitor, 'getResourceSnapshot').mockRejectedValue(new Error('unexpected resource probe'));
+    try {
+      const status = await buildFleetStatus(cfg);
+      expect(probe).not.toHaveBeenCalled();
+      expect(status.backends).toEqual([]);
+      expect(status.autonomyDirection?.resources).toEqual({
+        posture: 'unknown', constrained: 0, depleted: 0,
+      });
+      expect(cfg).toEqual(before);
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it('retains unknown resource projection when the scoped snapshot rejects', async () => {
+    const monitor = await import('../src/core/fabric/resource-monitor.js');
+    const cfg = baseConfig();
+    const before = structuredClone(cfg);
+    const probe = vi.spyOn(monitor, 'getResourceSnapshot').mockRejectedValue(new Error('fixture unavailable'));
+    try {
+      const status = await buildFleetStatus(cfg);
+      expect(probe).toHaveBeenCalledTimes(2);
+      expect(probe).toHaveBeenNthCalledWith(1, {
+        ...before, foundry: { allowedBackends: ['builtin'] },
+      });
+      expect(probe).toHaveBeenNthCalledWith(2, {
+        ...before, foundry: { allowedBackends: ['builtin'] },
+      });
+      expect(status.backends[0]?.resource).toMatchObject({
+        availability: 'not-sensed', usedPct: null, reason: 'resource snapshot unavailable',
+      });
+      expect(status.autonomyDirection).toBeUndefined();
+      expect(cfg).toEqual(before);
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it('reflects allowedBackends — defaults to [builtin] when no foundry', async () => {
+    const cfg = baseConfig();
+    const s = await buildFleetStatus(cfg);
+    expect(s.backends.map((b) => b.backend)).toEqual(['builtin']);
+    const builtin = s.backends.find((b) => b.backend === 'builtin')!;
+    expect(builtin.dispatchesRecent).toBe(0);
+    // No limit configured => unlimited.
+    expect(builtin.quota).toBe('unlimited');
+  });
+
+  it("includes 'claude' with quota 'unlimited' when allowed but no limit set", async () => {
+    const cfg = withFoundry({ allowedBackends: ['builtin', 'claude'] });
+    const s = await buildFleetStatus(cfg);
+    const names = s.backends.map((b) => b.backend);
+    expect(names).toContain('claude');
+    const claude = s.backends.find((b) => b.backend === 'claude')!;
+    expect(claude.quota).toBe('unlimited');
+    expect(claude.dispatchesRecent).toBe(0);
+  });
+
+  it('includes resource availability for allowed local backends', async () => {
+    const cfg = withFoundry({ allowedBackends: ['builtin', 'local-coder'] });
+    const s = await buildFleetStatus(cfg);
+    const builtin = s.backends.find((b) => b.backend === 'builtin')!;
+    const localCoder = s.backends.find((b) => b.backend === 'local-coder')!;
+
+    expect(builtin.resource?.availability).toBe('open');
+    expect(builtin.resource?.reason).toMatch(/always available/i);
+    expect(['open', 'near', 'unreachable']).toContain(localCoder.resource?.availability);
+    expect(localCoder.resource?.availability).not.toBe('not-sensed');
+    expect(localCoder.resource?.cap).toBe(1);
+    expect(localCoder.resource?.capUnit).toBe('concurrent');
+  });
+
 });

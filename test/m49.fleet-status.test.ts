@@ -2446,7 +2446,14 @@ describe('skill corpus readiness projection', () => {
   it('quarantines conflicting latest signed revisions as a degraded corpus', async () => {
     const isolatedHome = mkdtempSync(join(tmpdir(), 'ashlr-m49-skill-conflict-'));
     try {
-      await withTemporaryEnv({ ASHLR_HOME: join(isolatedHome, '.ashlr') }, async () => {
+      if (process.platform === 'win32') ensurePrivateAshlrDir(isolatedHome);
+      await withTemporaryEnv(
+        {
+          ASHLR_HOME: join(isolatedHome, '.ashlr'),
+          HOME: isolatedHome,
+          USERPROFILE: isolatedHome,
+        },
+        async () => {
         const makeCard = (name: string) => attestSkillCard(sanitizeSkillCard({
           schemaVersion: 1,
           skillId: 'skill.conflicting-latest',
