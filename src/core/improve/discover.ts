@@ -4641,6 +4641,7 @@ import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 import { telemetryCaptureBacklogItems } from './telemetry-capture-backlog.js';
 import { metricsProducerPassBacklogItems } from './metrics-producer-pass-backlog.js';
 import { telemetrySyncPassBacklogItems } from './telemetry-sync-pass-backlog.js';
+import { promptEvalBacklogItems } from './prompt-eval-pass-backlog.js';
 import { telemetryFieldBacklogItems } from './telemetry-field-backlog.js';
 import { toolCalledBacklogItems } from './tool-called-backlog.js';
 import { decisionBacklogItems } from './decision-backlog.js';
@@ -9684,6 +9685,38 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items emit only for the fleet's own repository since the journal
   // describes this install's machinery.
   await feed('telemetrySyncPassBacklogItems', () => telemetrySyncPassBacklogItems({ repo }));
+
+  // Prompt-arm eval pass journal
+  // (<runs>/metrics/improve-prompt-eval.jsonl): the daemon's
+  // prompt-eval-sync off-tick job — syncPromptArmEval on the
+  // self-improvement cadence, folding stamped trajectory records
+  // into a prompt-arm router-eval.v1 dataset, replaying
+  // PROMPT_AB_DEFAULT_SPEC and merging measured verdicts into the
+  // promotions registry dispatchPromptVariant routes on — ended in
+  // a {state, considered, emitted, skipped, datasetJobs,
+  // measuredClasses, unmeasuredClasses, promoted, held, write}
+  // result the tick wrapper computed then dropped except for the
+  // ok/error bit, and 'empty' passes settled 'skipped': corrupt
+  // stamps, spec drift and a never-measuring eval all looked
+  // identical to a designed quiet window while the registry
+  // silently preserved whatever it already held.
+  // appendPromptEvalPass now journals every completed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that reported or
+  // threw a failure; a signal cell ('stamp-invalid',
+  // 'stamp-spec-drift', 'eval-unmeasured', 'pass-error') emits only
+  // at the recurring bars of three adverse rows across two distinct
+  // UTC days inside the window AND only while the signal's last
+  // sighting sits inside the 24-hour recency bound with no clean
+  // pass after it — a recovered condition never queues a session.
+  // There is deliberately no stall item: the pass launches only
+  // while self-improvement is armed on the off-tick cadence, so
+  // silence is a designed absence this fold cannot distinguish from
+  // a dead daemon. A missing journal reads as empty while an
+  // unreadable one emits the degraded-source item alone, and items
+  // emit only for the fleet's own repository since the journal
+  // describes this install's machinery.
+  await feed('promptEvalBacklogItems', () => promptEvalBacklogItems({ repo }));
 
   // Agent tool-call telemetry (same $ASHLR_HOME/metrics/events.jsonl
   // journal): the tool.called kind records one row per attempted tool
