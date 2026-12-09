@@ -273,6 +273,67 @@ describe('fleet launchable', () => {
       { lane: 'codex-local', free: 1, launchable: 1, scored: 1, blocked: {}, openSupply: 0 },
     ] });
   });
+  it('weighs live .diskguard marks against the published disk gate in the measured replay', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    mkdirSync(join(queue, 'run'), { recursive: true });
+    // dispatchd's disk reuse-only gate deferred RQ-HELD before market
+    // selection; the mark persists until the job launches.
+    writeFileSync(join(queue, 'run', 'RQ-HELD.diskguard'), '');
+    writeFileSync(join(queue, 'slots.json'), '{}');
+    writeFileSync(join(queue, 'ready.tsv'), [
+      row('RQ-HELD', 'claude', prompt), row('RQ-FREE', 'claude', prompt),
+    ].join('\n'));
+    // A published disk_free_gb below the reuse-only threshold keeps the mark
+    // live: RQ-HELD is disk-held — not launchable — and records the observed
+    // disk_guarded verdict instead of deferred_after_selection.
+    status({ claude: { target: 2, running: 0 } }, { admission: { disk_free_gb: 10 } });
+    expect(await cmdFleetLaunchable(['--json'])).toBe(1);
+    expect(report().lanes[0]).toMatchObject({
+      lane: 'claude', free: 2, launchable: 1, scored: 2,
+      blocked: { disk_guarded: 1 }, openSupply: 0,
+    });
+    // A published reading at/above the threshold leaves the mark stale: the
+    // row counts as ordinary launchable supply again.
+    status({ claude: { target: 2, running: 0 } }, { admission: { disk_free_gb: 100000 } });
+    expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+    expect(report().lanes[0]).toMatchObject({ launchable: 2, blocked: {} });
+  });
+  it('does not count disk-held rows as launchable or lane-open supply', async () => {
+    const statusJson = () => JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(),
+      lanes: { claude: { running: 0, target: 3 } },
+    });
+    const base = {
+      readyTsv: [
+        row('RQ-HELD', 'claude', '/p/held.md'), row('RQ-FREE', 'claude', '/p/free.md'),
+        row('RQ-OPENHELD', '', '/p/openheld.md'), row('RQ-OPENFREE', '', '/p/openfree.md'),
+      ].join('\n'),
+      market: { slots: '{}' },
+      diskGuarded: new Set(['RQ-HELD', 'RQ-OPENHELD']),
+    };
+    const opts = { promptExists: () => true };
+    // A live reuse-only verdict holds both marks: the hinted row is
+    // disk-held (disk_guarded, not launchable) and the lane-open row is
+    // excluded from openSupply — it cannot start on any lane.
+    const live = await planLaunchable(
+      { statusJson: statusJson(), ...base, diskGate: { freeGb: 10, reuseOnlyBelowGb: 100, reuseOnly: true } }, opts);
+    expect(live.lanes[0]).toMatchObject({
+      lane: 'claude', launchable: 1, scored: 2,
+      blocked: { disk_guarded: 1 }, openSupply: 1,
+    });
+    // A recovered volume leaves the marks stale: both rows count again.
+    const stale = await planLaunchable(
+      { statusJson: statusJson(), ...base, diskGate: { freeGb: 200, reuseOnlyBelowGb: 100, reuseOnly: false } }, opts);
+    expect(stale.lanes[0]).toMatchObject({ launchable: 2, blocked: {}, openSupply: 2 });
+    // An unmeasured gate keeps marks as evidence — dispatchd's fail-closed
+    // read — so the live verdict above still applies.
+    const unmeasured = await planLaunchable(
+      { statusJson: statusJson(), ...base, diskGate: { freeGb: null, reuseOnlyBelowGb: null, reuseOnly: null } }, opts);
+    expect(unmeasured.lanes[0]).toMatchObject({
+      launchable: 1, blocked: { disk_guarded: 1 }, openSupply: 1,
+    });
+  });
   it('applies the operator HOLD file before the next status tick', async () => {
     const prompt = join(root, 'prompt.md');
     writeFileSync(prompt, 'task');

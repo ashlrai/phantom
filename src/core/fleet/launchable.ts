@@ -37,9 +37,21 @@
  * knows the one market rule measurement cannot change: the local lanes
  * (`codex-local`, `omlx`) run explicitly hinted jobs only, so lane-open
  * rows never count toward them.
+ *
+ * dispatchd's disk reuse-only gate is a pre-market fence the market replay
+ * cannot see: inside the measured replay a job carrying a live
+ * `queue/run/<job>.diskguard` mark was deferred before market selection and
+ * cannot start on any lane, so a surviving row whose mark is live never
+ * counts as `launchable`/`openSupply` and records the observed
+ * `disk_guarded` verdict in `blocked` — the same masking `phm fleet unfed`
+ * applies. A mark on a recovered volume is a stale leftover and its row
+ * counts normally again; an unmeasured gate keeps marks as evidence,
+ * matching dispatchd's fail-closed disk read.
  */
 import { dispatcherAdmissionHeadroom, laneLaunchTarget } from './lane-launch-target.js';
 import { FILLER_ID } from './lane-starve.js';
+import { diskGateFromPublished, publishedDiskFreeGb, type RunsDiskGate } from './disk-gate.js';
+import { DRAIN_IN_FLIGHT, FIX_MAIN_IN_FLIGHT } from './ready-target-inflight.js';
 import {
   admissionLocalGates, derivedRowCodes, LOCAL_LANES, marketContext, marketLaneView,
   parseReadyMarketRows, type ReadyMarketRow, type UnfedMarketInputs,
@@ -61,7 +73,9 @@ export interface LaunchableLane {
   /**
    * Work-market reason codes over this lane's surviving hinted rows the
    * market rejected — why they do not count as launchable; null when the
-   * market was not measured.
+   * market was not measured. A row dispatchd's disk reuse-only gate holds
+   * before market selection records the observed `disk_guarded` verdict
+   * instead of the post-selection deferral codes it would otherwise carry.
    */
   blocked: Record<string, number> | null;
   /** Surviving hinted rows the market evaluated on this lane; null when unmeasured. */
@@ -111,6 +125,24 @@ export interface LaunchableInputs {
    * market per lane; absent or unparsable keeps the prompt-filtered counts.
    */
   market?: UnfedMarketInputs | null;
+  /**
+   * Job ids carrying dispatchd's `.diskguard` mark under `queue/run/` — the
+   * disk reuse-only gate's pre-market deferral (`diskGuardedJobIds` over a
+   * directory listing). When the market is measured, a surviving row whose
+   * mark is live cannot start on any lane: it never counts as `launchable`
+   * or `openSupply`, and its post-selection deferral codes record the
+   * observed `disk_guarded` verdict instead — the same masking `phm fleet
+   * unfed` applies. Null/undefined leaves the mark evidence unweighed.
+   */
+  diskGuarded?: ReadonlySet<string> | null;
+  /**
+   * The live runs-volume reading behind `diskGuarded` (see `RunsDiskGate`).
+   * status.json's published `admission.disk_free_gb` sample is preferred
+   * when it carries one — the frozen figure dispatchd's reuse-only verdict
+   * derives from — with this live read as the fallback. An unmeasured gate
+   * keeps marks as evidence, matching dispatchd's fail-closed disk read.
+   */
+  diskGate?: RunsDiskGate | null;
 }
 
 export interface LaunchableOptions {
@@ -150,6 +182,15 @@ function dropDeferIds(skippedEmpty: string | null | undefined): ReadonlySet<stri
 const ELIGIBLE = 'deferred_after_selection';
 
 /**
+ * The post-selection deferral verdicts dispatchd's `.diskguard` mark
+ * precedes — the same set `phm fleet unfed` masks to `disk_guarded`: the
+ * disk reuse-only check sits before the market and before the
+ * fix_main/drain same-target waits in the launch fill, so a live mark
+ * rewrites any of them to the observed disk verdict.
+ */
+const DISK_DEFER_CODES: ReadonlySet<string> = new Set([ELIGIBLE, FIX_MAIN_IN_FLIGHT, DRAIN_IN_FLIGHT]);
+
+/**
  * The launchable supply plan. Throws on an unreadable status snapshot —
  * the CLI reports that as its exit-2 failure; every other input degrades
  * to fewer counted rows, never to invented supply.
@@ -174,6 +215,16 @@ export async function planLaunchable(
       ...market, nowMs: market.nowMs ?? nowMs, routerQueue: inputs.routerQueue ?? market.routerQueue,
       ...admissionLocalGates(data.admission, data.last_tick),
     });
+  // dispatchd writes a job's queue/run/<job>.diskguard mark when its disk
+  // reuse-only gate defers the job before market selection and clears it on
+  // launch; the mark persists after the volume recovers, so a carried mark
+  // is live deferral evidence only while the reuse-only verdict still
+  // holds — status.json's published disk_free_gb sample when it carries one
+  // (the frozen figure dispatchd's verdict derives from), else the caller's
+  // live read. An unmeasured gate keeps marks as evidence, the same
+  // fail-closed read dispatchd applies when its own statvfs fails.
+  const diskGate = diskGateFromPublished(publishedDiskFreeGb(data.admission)) ?? inputs.diskGate ?? null;
+  const marksLive = diskGate?.reuseOnly !== false;
   const lanes = new Map<string, LaunchableLane>();
   const statusHeld = new Map<string, boolean>();
   const laneHealthy = new Map<string, boolean>();
@@ -235,15 +286,31 @@ export async function planLaunchable(
       let launchable = 0;
       for (const row of rows) {
         const codes = derivedRowCodes(row, entry.lane, view);
+        // dispatchd consults the disk reuse-only mark before the market, so
+        // a live-marked row cannot start on any lane: it is not launchable
+        // here even when the market would pass it, and the post-selection
+        // deferral codes it would otherwise record become the observed disk
+        // verdict — the same masking `phm fleet unfed` applies.
+        const guarded = marksLive && inputs.diskGuarded != null && inputs.diskGuarded.has(row.id);
         // `deferred_after_selection` alone means the market passed the row —
         // it waits on deferral, batch or tick order, not on a rejection.
-        if (codes.length === 1 && codes[0] === ELIGIBLE) { launchable++; continue; }
-        for (const code of codes) blocked[code] = (blocked[code] ?? 0) + 1;
+        if (!guarded && codes.length === 1 && codes[0] === ELIGIBLE) { launchable++; continue; }
+        let masked = false;
+        for (const code of codes) {
+          const effective = guarded && DISK_DEFER_CODES.has(code) ? 'disk_guarded' : code;
+          if (effective !== code) masked = true;
+          blocked[effective] = (blocked[effective] ?? 0) + 1;
+        }
+        // The mark is observed evidence independent of the market replay: a
+        // guarded row this lane would reject anyway still records it —
+        // unless a masked verdict already counted the mark once.
+        if (guarded && !masked) blocked['disk_guarded'] = (blocked['disk_guarded'] ?? 0) + 1;
       }
       let openSupply = 0;
       for (const row of open) {
         const codes = derivedRowCodes(row, entry.lane, view);
-        if (codes.length === 1 && codes[0] === ELIGIBLE) openSupply++;
+        const guarded = marksLive && inputs.diskGuarded != null && inputs.diskGuarded.has(row.id);
+        if (!guarded && codes.length === 1 && codes[0] === ELIGIBLE) openSupply++;
       }
       entry.launchable = launchable;
       entry.blocked = blocked;
