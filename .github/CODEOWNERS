@@ -1312,6 +1312,7 @@
 /test/m487.daemon-state-quarantine.test.ts @masonwyatt23
 /test/m49.fleet-status-part2.test.ts @masonwyatt23
 /test/m49.fleet-status-part3.test.ts @masonwyatt23
+/test/m49.fleet-status-part4.test.ts @masonwyatt23
 /test/m49.fleet-status.test.ts @masonwyatt23
 /test/m490.daemon-state-recovery-cli.test.ts @masonwyatt23
 /test/m492.mission-outcome-room.test.ts @masonwyatt23
