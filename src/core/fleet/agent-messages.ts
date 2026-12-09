@@ -8,7 +8,7 @@
 import { scrubSecrets } from '../util/scrub.js';
 import { busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, busBodyThread, parseClaimKey, PROVIDERS,
   WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
-import { busBodyInReplyToMatch, busBodyJobId, busBodySummary, busInboxJobMarker, jobAnnotationFromFeed, labelIdentityOf,
+import { busBodyInReplyToMatch, busBodyJobId, busBodySummary, busInboxJobMarker, busReceiptHoldEvidence, jobAnnotationFromFeed, labelIdentityOf,
   type BusEnvelopeLookupJob } from '../agents/bus-unified.js';
 import { readBusWorkFeed, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, resolveAgent, BUS_CLIS, type AgentIdentityKeyFor } from '../agents/bus-identity.js';
@@ -44,6 +44,18 @@ export interface AgentMessage {
    * different id than the citation.
    */
   jobState?: BusEnvelopeLookupJob;
+  /**
+   * Present only on claimable-work (`kind:'work'`/`task`) and
+   * `worker-handoff` bodies — the same live hold evidence `agents bus
+   * inbox`, `agents bus show` and `agents bus channel read` report: whether
+   * a taken message-id claim or a live coordination hold provably covers
+   * this exact receipt. `held` is true/false only when both hold stores were
+   * read; a store that cannot be read reports `held: null` (unknown), never
+   * free. Absent on every other body kind.
+   */
+  held?: boolean | null;
+  /** The registered owner of the live hold when `held` is true; null otherwise. */
+  holder?: string | null;
 }
 export interface AgentMessages {
   schema: 'agent-messages.v1';
@@ -167,10 +179,14 @@ function threadKey(body: Body | null, jobId: string | null): string | null {
  * (`jobId` on `work.post`, `work.status`, `work.result` or `wake`, or
  * `taskId` on a `worker-handoff`);
  * without it — the map and conversations projections, which carry no feed
- * read — `jobState` stays absent rather than guessed.
+ * read — `jobState` stays absent rather than guessed. `holds` is the
+ * `busReceiptHoldEvidence` map keyed by envelope id; without it the
+ * claimable/handoff rows carry no `held`/`holder` rather than a guessed
+ * hold state.
  */
 export function projectAgentMessages(rows: readonly BusInboxReceipt[],
-  jobStateOf?: (jobId: string) => BusEnvelopeLookupJob): AgentMessage[] {
+  jobStateOf?: (jobId: string) => BusEnvelopeLookupJob,
+  holds?: ReadonlyMap<string, { held: boolean | null; holder: string | null }>): AgentMessage[] {
   const byId = new Map(rows.map(row => [row.envelope.id, row]));
   const conversations = new Map<string, string>();
   const vendors = new Map<string, string>();
@@ -205,6 +221,7 @@ export function projectAgentMessages(rows: readonly BusInboxReceipt[],
     const jobId = jobIdOf(body, jobByClaim);
     const feedJobId = jobStateOf === undefined ? undefined : busBodyJobId(envelope.body);
     const jobState = feedJobId === undefined || jobStateOf === undefined ? undefined : jobStateOf(feedJobId);
+    const hold = holds?.get(envelope.id);
     // work.* operations keep their terse field formats; every other kind the
     // bus knows summarizes through the same one-line composer the inbox frame
     // uses, so `phm messages`, conversations and the map never show a bare
@@ -219,6 +236,7 @@ export function projectAgentMessages(rows: readonly BusInboxReceipt[],
       kind: classify(envelope, body), summary: summary || 'No text.', conversation: oneLine(conversationOf(row)),
       ...related(body, raw ?? '', jobId),
       ...(jobState === undefined ? {} : { jobState }),
+      ...(hold === undefined ? {} : { held: hold.held, holder: hold.holder }),
     };
   }).reverse();
 }
@@ -389,7 +407,14 @@ export function matchAgentMessages(rows: readonly BusInboxReceipt[], query: Agen
       return annotation;
     };
   }
-  return filterAgentMessages(projectAgentMessages(addressed, jobStateOf), query, identityOf, refKeyFor);
+  // Live hold evidence rides the same `annotateJobs` gate as `jobState`:
+  // the projections that ask for full live annotations (the CLI, API, MCP
+  // and pane reads behind `readAgentMessages`) get the `held`/`holder`
+  // fields every sibling bus read reports on claimable/handoff bodies, while
+  // the lightweight map/conversations/pairs projections that pass false pay
+  // no hold-store read and carry no guessed hold state.
+  const holds = annotateJobs ? busReceiptHoldEvidence(addressed, options) : undefined;
+  return filterAgentMessages(projectAgentMessages(addressed, jobStateOf, holds), query, identityOf, refKeyFor);
 }
 
 /**
@@ -595,8 +620,9 @@ export function formatAgentMessagesText(result: AgentMessages): string {
   const lines = result.messages.map(m => {
     const who = (a: AgentRef) => `${a.name} (${a.lane ?? 'lane unknown'})`;
     const link = [m.job, m.pr].filter(Boolean).join(' ');
+    const held = m.held === undefined ? '' : ` held=${m.held === null ? 'unknown' : m.held ? 'yes' : 'no'}${m.holder ? ` holder=${m.holder}` : ''}`;
     const job = m.jobState === undefined ? '' : ` ${busInboxJobMarker(m.jobState)}`;
-    return `${m.ts.slice(0, 19).replace('T', ' ')}  ${m.priority} ${m.kind.padEnd(7)} ${who(m.from)} → ${who(m.to)}: ${m.summary}${link ? `  [${link}]` : ''}${job}`;
+    return `${m.ts.slice(0, 19).replace('T', ' ')}  ${m.priority} ${m.kind.padEnd(7)} ${who(m.from)} → ${who(m.to)}: ${m.summary}${link ? `  [${link}]` : ''}${held}${job}`;
   });
   const head = result.messages.length === 0 ? 'No agent messages.' : `${result.messages.length} of ${result.matched} messages, newest first.`;
   const tail = result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : [];
