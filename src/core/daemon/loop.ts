@@ -5139,7 +5139,19 @@ export async function tick(
       launchOffTickJob('scorecard-snapshot', async signal => {
         if (signal.aborted) return;
         const { snapshotScorecardIfDue } = await import('../fleet/scorecard.js');
-        snapshotScorecardIfDue();
+        const result = snapshotScorecardIfDue();
+        // 'fresh' (both windows already inside the 24h interval) and
+        // 'unsupported' (win32 withholds persistence by design) are
+        // designed absences; 'append-failed'/'error' mean a due snapshot
+        // did not land — the { wrote }-only result used to record ok for
+        // all of them, so a refused append looked like a healthy pass.
+        const state = result.state === 'wrote' ? 'ok'
+          : result.state === 'fresh' || result.state === 'unsupported' ? 'skipped'
+          : result.state;
+        const detail = result.state === 'append-failed' && result.failedWindows !== undefined
+          ? `scorecard-snapshot: append-failed (${result.failedWindows.join(', ')})`
+          : `scorecard-snapshot: ${result.state}`;
+        return settleOffTickSyncState('scorecard-snapshot', state, detail);
       }, { deadlineMs: TICK_PHASE_SCORECARD_SNAPSHOT_MS, parentSignal: opts.signal, log: phaseLog });
       // Learned-weight replay producer: fold the same outcome ledgers into a
       // router-eval.v1 dataset, replay the weight proposals' table and the

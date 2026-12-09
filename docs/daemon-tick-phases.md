@@ -327,7 +327,13 @@ freshness depended on someone viewing the console; the daemon cadence
 makes it independent. The snapshot self-throttles to one append per 24h
 against the persisted journal, so most launches are a bounded history
 read; it is best-effort, never throws, and writes only under
-`~/.ashlr`.
+`~/.ashlr`. The sync reports why a pass ended — `wrote`, `fresh` (both
+windows already inside the interval), `unsupported` (win32 withholds
+persistence), `append-failed` (a due append returned false, with the
+failed window(s)) or `error` — and the job settles it like the sibling
+syncs: `wrote` records ok, `fresh`/`unsupported` record skipped, and a
+refused or thrown pass records degraded with the state as `lastError`,
+so a dead persistence path no longer reads as a healthy `ok`.
 An `eval-prs-export` off-tick job refreshes
 `<runs>/metrics/eval-prs.json` — the gh-shaped merged-PR export
 dispatchd's eval-report probe feeds `phm fleet eval-report --prs` and,
