@@ -616,6 +616,7 @@
 /test/helpers/h1-fixture.ts @masonwyatt23
 /test/helpers/h2-faults.ts @masonwyatt23
 /test/helpers/leader-310b-fakes.ts @masonwyatt23
+/test/helpers/m49-fleet-status-fixtures.ts @masonwyatt23
 /test/helpers/policy-child-bundle.ts @masonwyatt23
 /test/helpers/preparation-workflow-manager-fixture.ts @masonwyatt23
 /test/helpers/process-liveness.ts @masonwyatt23
@@ -1348,6 +1349,9 @@
 /test/m48.automerge-pass.test.ts @masonwyatt23
 /test/m48.fleet-supervisor.test.ts @masonwyatt23
 /test/m487.daemon-state-quarantine.test.ts @masonwyatt23
+/test/m49.fleet-status-part2.test.ts @masonwyatt23
+/test/m49.fleet-status-part3.test.ts @masonwyatt23
+/test/m49.fleet-status-part4.test.ts @masonwyatt23
 /test/m49.fleet-status.test.ts @masonwyatt23
 /test/m490.daemon-state-recovery-cli.test.ts @masonwyatt23
 /test/m492.mission-outcome-room.test.ts @masonwyatt23

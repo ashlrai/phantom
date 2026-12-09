@@ -1,4 +1,5 @@
 /** Pure authoring tests: real capture codec/projection, inert storage and artifact snapshots. */
+import { join, resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ImmutablePrivateRecordStoreConfig } from '../src/core/util/immutable-private-record-store.js';
 import type { PreparationCaptureRecord } from '../src/core/universe/preparation-measurement-capture-store.js';
@@ -14,7 +15,7 @@ import { calibratePreparationMeasurements, parsePreparationMeasurementCalibratio
 import { compareCapturedPreparationMeasurement } from '../src/core/universe/preparation-measurement-candidate-comparison.js';
 
 const TARGET = 'src/core/resources/engineering-preparation.ts';
-const root = '/private/calibration'; const directory = `${root}/universes/baseline`;
+const root = resolve('/private/calibration'); const directory = join(root, 'universes', 'baseline');
 const request: PreparationMeasurementCalibrationRequest = { root, universeId: 'baseline', captureIds: ['first', 'second', 'third'], expectedSourceDigest: digest('baseline source') };
 let rows: PreparationCaptureRecord[];
 function report() {
@@ -59,14 +60,14 @@ function parse(value: unknown) { return parsePreparationMeasurementCalibration(J
 beforeEach(() => {
   vi.clearAllMocks(); rows = [];
   for (const [index, captureId] of request.captureIds.entries()) {
-    const git = { path: '/Library/Developer/CommandLineTools/usr/bin/git', digest: 'a'.repeat(64) };
+    const git = { path: resolve('/Library/Developer/CommandLineTools/usr/bin/git'), digest: 'a'.repeat(64) };
     const intent: PreparationMeasurementCaptureIntent = { schemaVersion: 1, captureId, universeId: 'baseline',
       startedAt: `2026-09-12T00:00:0${index}.000Z`, deadlineAt: `2026-09-12T00:00:0${index + 1}.000Z`, timeoutMs: 1000,
-      manifestDigest: 'b'.repeat(64), comparatorDigest: 'c'.repeat(64), artifact: { path: `${directory}/seed`, digest: artifact().digest, revision: 'd'.repeat(40) },
+      manifestDigest: 'b'.repeat(64), comparatorDigest: 'c'.repeat(64), artifact: { path: join(directory, 'seed'), digest: artifact().digest, revision: 'd'.repeat(40) },
       evaluator: { id: 'preparation-measurement-v1', digest: 'e'.repeat(64), executableDigest: 'f'.repeat(64),
-        command: ['/private/node', '--experimental-vm-modules', '--no-warnings',
-          '/private/installed/preparation-verification.mjs', '/private/installed/preparation-bridge.mjs'],
-        files: PREPARATION_CALIBRATION_IMPLEMENTATION_FILES.map(name => ({ name, path: `/private/installed/${name}`, digest: 'a'.repeat(64) })),
+        command: [resolve('/private/node'), '--experimental-vm-modules', '--no-warnings',
+          resolve('/private/installed/preparation-verification.mjs'), resolve('/private/installed/preparation-bridge.mjs')],
+        files: PREPARATION_CALIBRATION_IMPLEMENTATION_FILES.map(name => ({ name, path: resolve('/private/installed', name), digest: 'a'.repeat(64) })),
         tools: [git], git } };
     const stdout = JSON.stringify(report()) + '\n';
     rows.push({ id: `${captureId}.intent`, kind: 'intent', intent, receipt: null },
@@ -119,16 +120,18 @@ describe('read-only preparation calibration authoring', () => {
   it('creates a deterministic 15-region descriptor from three unique successful attempts with identical report bytes', () => {
     const value = author();
     expect(value).toMatchObject({ scope: 'diagnostic-only', totalProcesses: 22, baseline: { artifactDigest: artifact().digest,
-      source: { path: TARGET, sha256: request.expectedSourceDigest } }, workload: { node: { path: '/private/node', sha256: 'f'.repeat(64) } } });
+      source: { path: TARGET, sha256: request.expectedSourceDigest } }, workload: { node: { path: resolve('/private/node'), sha256: 'f'.repeat(64) } } });
     expect(value.scenarios).toHaveLength(15); expect(value.provenance).toHaveLength(3);
     expect(new Set(value.provenance.map(row => row.reportDigest)).size).toBe(1);
     expect(new Set(value.provenance.map(row => row.intentDigest)).size).toBe(3);
-    expect(value.baseline.files).toHaveLength(2); expect(JSON.stringify(value)).not.toContain('/private/installed');
-    expect(JSON.stringify(value)).not.toContain(root); expect(value).not.toHaveProperty('score');
+    expect(value.baseline.files).toHaveLength(2);
+    expect(JSON.stringify(value)).not.toContain(JSON.stringify(resolve('/private/installed')).slice(1, -1));
+    expect(JSON.stringify(value)).not.toContain(JSON.stringify(root).slice(1, -1));
+    expect(value).not.toHaveProperty('score');
     expect(value).not.toHaveProperty('accepted'); expect(parse(value)).toEqual(value);
     expect(calibratePreparationMeasurements({ ...request, captureIds: ['third', 'first', 'second'] })).toEqual(value);
     expect(author()).toEqual(value); expect(io.write).not.toHaveBeenCalled();
-    expect(io.snapshot).toHaveBeenCalledWith(`${directory}/seed`);
+    expect(io.snapshot).toHaveBeenCalledWith(join(directory, 'seed'));
   });
   it.each([['first', 'first', 'third'], ['first', 'second'], ['first', 'second', 'third', 'fourth'], ['first', 'second', 'missing']].map(ids => ({ ids })))('refuses repeated, missing or incorrectly bounded capture IDs $ids', ({ ids }) => {
     expect(() => calibratePreparationMeasurements({ ...request, captureIds: ids as PreparationMeasurementCalibrationRequest['captureIds'] })).toThrow();
@@ -153,8 +156,8 @@ describe('read-only preparation calibration authoring', () => {
       if (kind === 'extra') command.push('--extra');
       if (kind === 'vm-flag') command[1] = '--no-addons';
       if (kind === 'warning-flag') command[2] = '--trace-warnings';
-      if (kind === 'entry') command[3] = '/private/other/preparation-verification.mjs';
-      if (kind === 'bridge') command[4] = '/private/other/preparation-bridge.mjs';
+      if (kind === 'entry') command[3] = resolve('/private/other/preparation-verification.mjs');
+      if (kind === 'bridge') command[4] = resolve('/private/other/preparation-bridge.mjs');
     }
     refresh(); expect(author).toThrow('Preparation measurement calibration unavailable or invalid');
     expect(io.write).not.toHaveBeenCalled();
