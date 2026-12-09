@@ -47,7 +47,7 @@ vi.mock('../src/core/improve/measure-sync.js', () => ({ syncImproveMeasurements:
 const betScoring = vi.hoisted(() => ({
   syncBetScoring: vi.fn(async () => ({
     intact: true, bets: 0, launched: 0, ignored: 0, decisions: 0, appended: 0, kept: 0, killed: 0, hold: 0,
-    reason: 'no-launched-bets' as const,
+    reason: 'no-launched-bets' as string,
   })),
 }));
 vi.mock('../src/core/metrics/bets-score-sync.js', () => ({ syncBetScoring: betScoring.syncBetScoring }));
@@ -274,6 +274,61 @@ describe('cadence', () => {
     await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
     expect(ciMetricsSync.syncCiMetrics).not.toHaveBeenCalled();
     Object.assign(stop, { kill: false, paused: false });
+  });
+
+  it('journals every scheduled-sync pass to the runs-dir pass journal', async () => {
+    core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    const journalPath = path.join(home, '.ashlr-runs', 'metrics', 'improve-scheduled-syncs.jsonl');
+    const rows = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const bySync = new Map(rows.map((r) => [r['sync'], r]));
+    expect([...bySync.keys()].sort()).toEqual(['bets-score', 'ci-metrics', 'loop-report']);
+    for (const row of bySync.values()) {
+      expect(row['v']).toBe(1);
+      expect(row['state']).toBe('ok');
+      expect(row['signals']).toEqual([]);
+      expect(row['intact']).toBe(true);
+    }
+  });
+
+  it('journals degraded and thrown scheduled syncs without blocking the pass', async () => {
+    core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
+    betScoring.syncBetScoring.mockResolvedValueOnce({
+      intact: false, bets: 1, launched: 1, ignored: 0, decisions: 0, appended: 0, kept: 0, killed: 0, hold: 0,
+      reason: 'ledger-unavailable',
+    });
+    loopReport.syncLoopReport.mockRejectedValueOnce(new Error('loop boom'));
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    expect(betScoring.syncBetScoring).toHaveBeenCalledTimes(1);
+    expect(loopReport.syncLoopReport).toHaveBeenCalledTimes(1);
+    const journalPath = path.join(home, '.ashlr-runs', 'metrics', 'improve-scheduled-syncs.jsonl');
+    const rows = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const bets = rows.find((r) => r['sync'] === 'bets-score');
+    expect(bets).toMatchObject({ state: 'degraded', signals: ['gate-unreadable'], intact: false });
+    expect(String(bets!['detail'])).toContain('ledger-unavailable');
+    const loop = rows.find((r) => r['sync'] === 'loop-report');
+    expect(loop).toMatchObject({ state: 'error', signals: ['pass-error'], intact: null });
+    expect(String(loop!['detail'])).toContain('loop boom');
+    // The ci-metrics job still journals its own healthy pass.
+    const ci = rows.find((r) => r['sync'] === 'ci-metrics');
+    expect(ci).toMatchObject({ state: 'ok', signals: [] });
+  });
+
+  it('a failing scheduled sync still journals its pass-error row', async () => {
+    core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
+    ciMetricsSync.syncCiMetrics.mockRejectedValueOnce(new Error('ci sweep boom'));
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    const journalPath = path.join(home, '.ashlr-runs', 'metrics', 'improve-scheduled-syncs.jsonl');
+    const rows = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const ci = rows.find((r) => r['sync'] === 'ci-metrics');
+    expect(ci).toMatchObject({ state: 'error', signals: ['pass-error'], intact: null });
+    expect(String(ci!['detail'])).toContain('ci sweep boom');
   });
 
   it('syncs backlog PRs into the outcome ledger before the launch pick', async () => {
