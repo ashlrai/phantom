@@ -142,6 +142,8 @@ describe('ashlr_agent_bus_show read', () => {
 
     const lookup = payload(await callNativeTool(NAME, { id: 'm-work' }));
     expect(lookup['status']).toBe('ok');
+    // The body's declared claim scope reports verbatim beside the feed state.
+    expect(lookup['claimKeys']).toEqual(['path:ashlrai/phantom:docs/**']);
     // The feed citation resolves to the live feed's own state.
     const job = lookup['job'] as { jobId: string; feed: string };
     expect(job.jobId).toBe('RQ-SHOW');

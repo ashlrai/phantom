@@ -2062,22 +2062,28 @@ describe('envelope lookup by id', () => {
     expect(acquireCoordination({ root: options.root, origin: 'resource', key: 'repo:ashlrai/phantom',
       owner: 'nova', leaseMs: 60_000, leaseUntil: options.clock.now + 60_000, sourceId: 'show-hold',
       now: options.clock.now, started: new Date(options.clock.now).toISOString() }).status).toBe('acquired');
-    // The post citation resolves to the job's live state in one read.
+    // The post citation resolves to the job's live state in one read, and the
+    // body's declared claim scope reports verbatim beside it.
     expect(readBusEnvelopeById('show-post', options)).toMatchObject({ status: 'ok',
+      claimKeys: ['repo:ashlrai/phantom'],
       job: { jobId: 'RQ-SHOW-1', feed: 'ok',
         job: { id: 'RQ-SHOW-1', status: 'queued', owner: 'agent:atlas', postId: 'show-post', statusId: null,
           heldKeys: ['repo:ashlrai/phantom'], freeKeys: [], claimable: false } } });
     expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-SHOW-1', status: 'running', id: 'show-st' }, options))
       .toMatchObject({ status: 'posted' });
-    // The status citation resolves to the same job, now running.
-    expect(readBusEnvelopeById('show-st', options)).toMatchObject({ status: 'ok',
+    // The status citation resolves to the same job, now running; a work.status
+    // body declares no claim key, so the field stays absent rather than [].
+    const statusLookup = readBusEnvelopeById('show-st', options);
+    expect(statusLookup).toMatchObject({ status: 'ok',
       job: { jobId: 'RQ-SHOW-1', feed: 'ok',
         job: { id: 'RQ-SHOW-1', status: 'running', postId: 'show-post', statusId: 'show-st' } } });
+    if (statusLookup.status === 'ok') expect(statusLookup).not.toHaveProperty('claimKeys');
     // Non-work bodies carry no job annotation at all.
     await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'plain', id: 'show-dm' }, options);
     const dm = readBusEnvelopeById('show-dm', options);
     if (dm.status !== 'ok') throw new Error('missing dm');
     expect(dm).not.toHaveProperty('job');
+    expect(dm).not.toHaveProperty('claimKeys');
   });
 
   it('reports an orphaned status as feed-ok with no live job and a poisoned feed as refused', async () => {
@@ -2253,15 +2259,29 @@ describe('inbox work-feed citations', () => {
     };
     post('res-result', { kind: 'work.result', jobId: 'RQ-RES-1', claimKey: 'repo:ashlrai/phantom',
       queueId: `peer-work-${'a'.repeat(32)}`, receiptId: `pw-${'b'.repeat(32)}`, outcome: 'complete' });
+    post('res-claim', { kind: 'work.claim', op: 'acquire', jobId: 'RQ-RES-1', claimKey: 'repo:ashlrai/phantom',
+      owner: 'agent:nova', leaseMs: 60_000 });
     post('res-wake', { kind: 'wake', target: 'agent:nova', reason: 'job finished', jobId: 'RQ-RES-1' });
     post('res-wake-bare', { kind: 'wake', target: 'agent:nova', reason: 'no job cited' });
     // show resolves the same live feed job behind a result receipt and a wake —
-    // the result's own outcome never masquerades as feed state.
+    // the result's own outcome never masquerades as feed state. Bodies
+    // declaring a claim key report it verbatim; a wake declares none.
     for (const id of ['res-result', 'res-wake']) {
       expect(readBusEnvelopeById(id, options)).toMatchObject({ status: 'ok',
         job: { jobId: 'RQ-RES-1', feed: 'ok',
           job: { id: 'RQ-RES-1', status: 'queued', postId: 'res-post' } } });
     }
+    expect(readBusEnvelopeById('res-result', options)).toMatchObject({ status: 'ok',
+      claimKeys: ['repo:ashlrai/phantom'] });
+    // A work.claim body is no feed citation — no job annotation — but its own
+    // claimKey still reports verbatim.
+    const claimLookup = readBusEnvelopeById('res-claim', options);
+    if (claimLookup.status !== 'ok') throw new Error('missing claim receipt');
+    expect(claimLookup).toMatchObject({ claimKeys: ['repo:ashlrai/phantom'] });
+    expect(claimLookup).not.toHaveProperty('job');
+    const wakeLookup = readBusEnvelopeById('res-wake', options);
+    if (wakeLookup.status !== 'ok') throw new Error('missing wake');
+    expect(wakeLookup).not.toHaveProperty('claimKeys');
     // A wake that cites no jobId annotates nothing.
     const bare = readBusEnvelopeById('res-wake-bare', options);
     if (bare.status !== 'ok') throw new Error('missing wake');
