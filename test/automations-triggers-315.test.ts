@@ -15,7 +15,7 @@ import {
   type AutomationInput,
 } from '../src/core/automations/index.js';
 import { buildIssueSearchQuery, parseGhInclude, pollIssues, pollRedBranch } from '../src/core/automations/github.js';
-import { fakeClock, fakeGh, fakeLanes, ghParams, isolateAshlrHome } from './helpers/automations-fakes.js';
+import { fakeClock, fakeGh, fakeLanes, ghParams, isolateAshlrHome, policyFor } from './helpers/automations-fakes.js';
 
 const issue = (n: number, updated: string, extra: Record<string, unknown> = {}) => ({
   number: n,
@@ -232,5 +232,111 @@ describe('ticks: polling cadence, schedules and dedupe', () => {
     await runAutomationsTick(deps);
     expect(lanes.cloudCalls).toHaveLength(2);
     expect(lanes.cloudCalls[1]!.title).toMatch(/cccccc/);
+  });
+});
+
+describe('poll error streaks', () => {
+  let restore: () => void;
+  beforeEach(() => { restore = isolateAshlrHome(); });
+  afterEach(() => restore());
+
+  const input = (over: Partial<AutomationInput> = {}): AutomationInput => ({
+    name: 'Labelled',
+    enabled: true,
+    trigger: { kind: 'github-issues', labels: ['ashlr'], query: null, includePrs: false, pollMinutes: 15 },
+    lane: 'fleet',
+    playbookId: null,
+    repos: ['acme/app'],
+    instructions: 'Fix it.',
+    maxConcurrent: 5,
+    maxPerDay: 20,
+    queueDepth: 10,
+    spendCapUsd: 0,
+    dedupeKey: null,
+    triage: null,
+    ...over,
+  });
+
+  it('counts consecutive failed polls, keeps the streak start, and resets on a clean poll', async () => {
+    const clock = fakeClock(new Date('2026-09-27T12:00:00Z'));
+    const lanes = fakeLanes();
+    let failing = true;
+    const { gh } = fakeGh(() => (failing ? { fail: 'HTTP 404: Not Found' } : { status: 200, body: [] }));
+    await createAutomation(input());
+    const deps = { ...lanes.deps, gh, now: clock.now, decider: null };
+    const cursor = async () => (await readAutomationState()).cursors['au_labelled']!;
+
+    await runAutomationsTick(deps);
+    expect(await cursor()).toMatchObject({ pollErrorStreak: 1, pollErrorSince: '2026-09-27T12:00:00.000Z' });
+    expect((await cursor()).lastError).toContain('acme/app');
+
+    clock.advance(16 * 60_000);
+    await runAutomationsTick(deps);
+    expect(await cursor()).toMatchObject({ pollErrorStreak: 2, pollErrorSince: '2026-09-27T12:00:00.000Z' });
+
+    failing = false;
+    clock.advance(16 * 60_000);
+    await runAutomationsTick(deps);
+    expect(await cursor()).toMatchObject({ lastError: null, pollErrorStreak: 0, pollErrorSince: null });
+  });
+
+  it('a failing watch probe counts once per probe, never on the scheduling passes', async () => {
+    const clock = fakeClock(new Date('2026-09-27T12:00:00Z'));
+    const lanes = fakeLanes();
+    const { gh, calls } = fakeGh(() => ({ fail: 'probe exploded' }));
+    await createAutomation(input({
+      name: 'Watch',
+      trigger: {
+        kind: 'watch',
+        rrule: 'FREQ=HOURLY;BYMINUTE=30',
+        command: ['gh', 'pr', 'view', '1', '--repo', 'acme/app', '--json', 'state,number'],
+        condition: { path: '$.state', equals: 'OPEN' },
+        repeat: true,
+      },
+      repos: ['acme/app'],
+    }));
+    const deps = { ...lanes.deps, gh, now: clock.now, decider: null };
+    const cursor = async () => (await readAutomationState()).cursors['au_watch']!;
+
+    // First sight only schedules the probe — no check ran, no streak.
+    await runAutomationsTick(deps);
+    expect(await cursor()).toMatchObject({ pollErrorStreak: 0, pollErrorSince: null, lastError: null });
+    expect(calls).toHaveLength(0);
+
+    clock.set(new Date('2026-09-27T12:30:00Z'));
+    await runAutomationsTick(deps);
+    expect(await cursor()).toMatchObject({ pollErrorStreak: 1, pollErrorSince: '2026-09-27T12:30:00.000Z' });
+    expect((await cursor()).lastError).toContain('Watch probe failed');
+
+    clock.set(new Date('2026-09-27T13:30:00Z'));
+    await runAutomationsTick(deps);
+    expect(await cursor()).toMatchObject({ pollErrorStreak: 2, pollErrorSince: '2026-09-27T12:30:00.000Z' });
+  });
+
+  it('a schedule firing into an empty grant counts the failure per occurrence', async () => {
+    const clock = fakeClock(new Date(2026, 8, 27, 1, 30));
+    const lanes = fakeLanes();
+    lanes.set.policy(policyFor([]));
+    const { gh } = fakeGh(() => ({ fail: 'no gh in a schedule' }));
+    await createAutomation(input({
+      name: 'Nightly',
+      trigger: { kind: 'schedule', rrule: 'FREQ=HOURLY;BYMINUTE=0' },
+      repos: ['*'],
+    }));
+    const deps = { ...lanes.deps, gh, now: clock.now, decider: null };
+    const cursor = async () => (await readAutomationState()).cursors['au_nightly']!;
+
+    // First sight schedules the first occurrence — nothing fired, no streak.
+    await runAutomationsTick(deps);
+    expect(await cursor()).toMatchObject({ pollErrorStreak: 0, pollErrorSince: null });
+
+    clock.set(new Date(2026, 8, 27, 2, 0, 30));
+    await runAutomationsTick(deps);
+    expect(await cursor()).toMatchObject({ pollErrorStreak: 1, pollErrorSince: new Date(2026, 8, 27, 2, 0, 30).toISOString() });
+    expect((await cursor()).lastError).toContain('No repos to run on');
+
+    clock.set(new Date(2026, 8, 27, 3, 0, 30));
+    await runAutomationsTick(deps);
+    expect((await cursor()).pollErrorStreak).toBe(2);
   });
 });
