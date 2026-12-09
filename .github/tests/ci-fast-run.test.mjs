@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  failedTestFiles,
+  firstFailureLocation,
+  tapFailureSummary,
+} from '../scripts/ci-fast-run.mjs';
+
+test('failedTestFiles parses Windows and POSIX node:test TAP failures without counting passing tests', () => {
+  const tap = [
+    'TAP version 13',
+    'ok 1 - passing test',
+    '  ---',
+    "  location: 'D:\\\\a\\\\phantom\\\\phantom\\\\test\\\\passing.test.mjs:10:1'",
+    '  ...',
+    'not ok 2 - windows failure',
+    '  ---',
+    "  location: 'D:\\\\a\\\\phantom\\\\phantom\\\\test\\\\deletion-sweep.test.mjs:27:1'",
+    "  error: 'EPERM: operation not permitted'",
+    '  ...',
+    'not ok 3 - workflow test failure',
+    '  ---',
+    "  location: '/home/runner/work/phantom/phantom/.github/tests/release-train.test.mjs:140:5'",
+    "  error: 'spawnSync git ENOENT'",
+    '  ...',
+    'ok 4 - later pass',
+    '  ---',
+    "  location: 'D:\\\\a\\\\phantom\\\\phantom\\\\test\\\\other-pass.test.mjs:5:1'",
+    '  ...',
+    '1..4',
+  ].join('\r\n');
+
+  assert.deepEqual(failedTestFiles(tap), [
+    '.github/tests/release-train.test.mjs',
+    'test/deletion-sweep.test.mjs',
+  ]);
+  assert.deepEqual(firstFailureLocation(tap), {
+    file: 'test/deletion-sweep.test.mjs',
+    line: '27',
+    message: "error: 'EPERM: operation not permitted'",
+  });
+});
+
+test('tapFailureSummary preserves early TAP failures hidden before a passing tail', () => {
+  const lines = [
+    'not ok 1 - early windows failure',
+    '  ---',
+    "  location: 'D:\\\\a\\\\phantom\\\\phantom\\\\test\\\\early-win.test.mjs:42:3'",
+    "  error: 'expected true, got false'",
+    '  ...',
+  ];
+  for (let i = 2; i <= 250; i += 1) {
+    lines.push(`ok ${i} - passing test ${i}`);
+  }
+  const summary = tapFailureSummary(lines.join('\n'));
+  assert.match(summary, /not ok 1 - early windows failure/);
+  assert.match(summary, /early-win\.test\.mjs:42:3/);
+  assert.match(summary, /expected true, got false/);
+  assert.doesNotMatch(summary, /ok 250/);
+});
+
+test('failedTestFiles preserves Vitest FAIL line parsing', () => {
+  const vitest = ' FAIL  unit  test/bot-seats.test.ts > cites a node-job handoff\n';
+  assert.deepEqual(failedTestFiles(vitest), ['test/bot-seats.test.ts']);
+});
