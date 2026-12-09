@@ -100,6 +100,9 @@ describe('racingOutcomeBacklogItems', () => {
     expect(items[0]!.prompt).toContain('foundry.modelRacing.enabled');
     expect(items[0]!.prompt).toContain('~/.ashlr/racing/');
     expect(items[0]!.prompt).toContain('raceTask');
+    expect(items[0]!.prompt).toContain('model-race');
+    expect(items[0]!.prompt).toContain('syncModelRaceSample');
+    expect(items[0]!.prompt).toContain('no-candidates');
     expect(items[0]!.prompt).toContain('no-change');
 
     // Flag on, journal dir present but only malformed lines: still zero parseable records.
@@ -129,6 +132,7 @@ describe('racingOutcomeBacklogItems', () => {
     expect(items[0]!.prompt).toContain(`${RACING_OUTCOME_MIN_RACES} race(s)`);
     expect(items[0]!.prompt).toContain("'tie'");
     expect(items[0]!.prompt).toContain('tie task');
+    expect(items[0]!.prompt).toContain('judgeClient');
     expect(items[0]!.prompt).toContain('no-change');
     expect(validBacklogItem(items[0]!)).not.toBeNull();
   });
