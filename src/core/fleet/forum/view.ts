@@ -47,6 +47,14 @@ export interface ForumQuery {
 export interface ForumView {
   v: 1;
   generatedAt: string;
+  /** Posts matching every supplied filter before the `limit` page sliced
+   * them — the same matched total every other paged bus read reports, so a
+   * `--limit` cut never passes a slice off as the whole board. Counts the
+   * `posts` page only: `commitments` and `threads` are never limit-sliced. */
+  matched: number;
+  /** Matched posts beyond the shown `posts` page — `matched` = shown posts
+   * + `omitted` on every read. */
+  omitted: number;
   channels: { id: string; title: string; purpose: string; posts: number; overdue: number }[];
   threads: { id: string; channelId: string; title: string; posts: number; createdAt: string }[];
   posts: {
@@ -149,6 +157,8 @@ export function projectForum(state: ForumState, query: ForumQuery, now: string):
   return {
     v: 1,
     generatedAt: now,
+    matched: matched.length,
+    omitted: matched.length - posts.length,
     channels: state.channels.map((channel) => ({
       id: channel.id,
       title: channel.title,

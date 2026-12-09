@@ -9,6 +9,7 @@ import {
   BUS_INBOX_FRAME_MAX, COMMS_DRAFTS_FRAME_BEGIN, COMMS_DRAFTS_FRAME_END,
   COMMS_INBOX_FRAME_BEGIN, COMMS_INBOX_FRAME_END,
   COMMS_REQUESTS_FRAME_BEGIN, COMMS_REQUESTS_FRAME_END,
+  FORUM_FRAME_BEGIN, FORUM_FRAME_END,
   JOB_LOG_FRAME_BEGIN, JOB_LOG_FRAME_END,
   LEADER_BOARD_FRAME_BEGIN, LEADER_BOARD_FRAME_END,
   MASON_INBOX_FRAME_BEGIN, MASON_INBOX_FRAME_END,
@@ -25,7 +26,7 @@ import {
   TRAIL_FRAME_BEGIN, TRAIL_FRAME_END,
   frameAgentChat, frameAgentMesh, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
   frameBusStatus, frameCommsBusRead, frameCommsDrafts, frameCommsInbox, frameCommsRequests, frameFleetClaimDrift, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
-  frameFleetNeedsTriage, frameFleetWorkBoard, frameJobLog, frameLeaderInbox, frameMasonInboxRead, frameNeedsYouList,
+  frameFleetNeedsTriage, frameFleetWorkBoard, frameForumCommitments, frameForumView, frameJobLog, frameLeaderInbox, frameMasonInboxRead, frameNeedsYouList,
   frameOutboundDraft, frameOutboundDraftList,
   frameOwnerThread, framePeerMail, framePhantomBot,
   framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan,
@@ -36,6 +37,7 @@ import type { Draft as OutboundDraft } from '../src/core/cos/drafts.js';
 import type { BotSeatsRoster, SeatHandoff, SeatHandoffPlanEntry, SeatHandoffsApplySeat } from '../src/core/bots/seats.js';
 import type { PhantomBot } from '../src/core/agents/phantom-bot.js';
 import type { TrailClaimView } from '../src/core/stigmergy.js';
+import type { ForumView } from '../src/core/fleet/forum/view.js';
 import type { AgentCheckpoint } from '../src/core/agent-checkpoint.js';
 import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
 
@@ -316,6 +318,53 @@ describe('bus frame UTF-8 byte budget', () => {
     expect(lines.at(-1)).toBe(end);
     expect(lines[1]).toContain('測試🚀');
     expect(lines.at(-2)).toContain(`(${200 - (lines.length - 3)} more `);
+  });
+
+  /** One forum post — only the fields the frame renders need real values. */
+  function forumPost(i: number, text: string): ForumView['posts'][number] {
+    return { id: `p-${i}`, threadId: 't-0', channelId: 'goals', parentId: null,
+      authorId: 'codex', authorKind: 'agent', kind: 'note', body: text,
+      createdAt: '2026-01-01T00:00:00.000Z', threadTitle: text,
+      payload: { kind: 'note' }, mentions: [] };
+  }
+
+  // Both forum frames open with a static coverage head (posts=/commitments=),
+  // so the shared lines[1]-carries-text assertion cannot see them; these
+  // checks keep the same byte bound, marker pair and honest omission count.
+  it('bounds the forum-view frame as sent, with an accurate omission count', () => {
+    const text = '測試🚀'.repeat(250);
+    const view: ForumView = {
+      v: 1, generatedAt: '2026-01-01T00:00:00.000Z', matched: 199, omitted: 0,
+      channels: ['goals', 'incidents', 'reviews', 'releases', 'growth'].map(id => ({
+        id, title: text, purpose: text, posts: 199, overdue: 0 })),
+      threads: [{ id: 't-0', channelId: 'goals', title: text, posts: 199,
+        createdAt: '2026-01-01T00:00:00.000Z' }],
+      posts: Array.from({ length: 199 }, (_, i) => forumPost(i, text)),
+      commitments: [],
+    };
+    const frame = frameForumView('codex', view);
+    const lines = frame.split('\n');
+    expect(Buffer.byteLength(frame)).toBeLessThanOrEqual(BUS_INBOX_FRAME_MAX);
+    expect(lines[0]).toBe(FORUM_FRAME_BEGIN);
+    expect(lines.at(-1)).toBe(FORUM_FRAME_END);
+    expect(lines.slice(1).join('\n')).toContain('測試🚀');
+    expect(lines[1]).toContain('matched=199');
+    expect(lines.at(-2)).toContain('more forum lines not shown');
+  });
+
+  it('bounds the forum-commitments frame as sent, with an accurate omission count', () => {
+    const text = '測試🚀'.repeat(250);
+    const commitments: ForumView['commitments'] = Array.from({ length: 199 }, (_, i) => ({
+      id: `p-${i}`, owner: text, deadline: '2026-01-01T00:00:00.000Z',
+      status: 'open', summary: text, channelId: 'goals' }));
+    const frame = frameForumCommitments('codex', commitments);
+    const lines = frame.split('\n');
+    expect(Buffer.byteLength(frame)).toBeLessThanOrEqual(BUS_INBOX_FRAME_MAX);
+    expect(lines[0]).toBe(FORUM_FRAME_BEGIN);
+    expect(lines.at(-1)).toBe(FORUM_FRAME_END);
+    expect(lines.slice(1).join('\n')).toContain('測試🚀');
+    expect(lines[1]).toBe('commitments=199');
+    expect(lines.at(-2)).toContain('more forum lines not shown');
   });
 
   it('counts both markers, separators and the real footer after scrubbing', () => {
