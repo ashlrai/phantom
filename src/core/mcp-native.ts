@@ -27,7 +27,7 @@ import { homedir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import type { AshlrConfig, NativeToolDef, NativeToolSafety, ProposalStatus } from './types.js';
 import { loadConfig } from './config.js';
-import { collectAgentRoster, parseRosterViewOptions, selectAgentRoster } from './fleet/agent-roster.js';
+import { collectAgentRoster, parseRosterViewOptions, selectAgentRoster, ROSTER_SOURCES } from './fleet/agent-roster.js';
 import { PROACTIVE_PROFILE_INPUT_SCHEMA, PROACTIVE_PROFILE_PATCH_SCHEMA } from './proactive/schema.js';
 import { listChannelRegistry } from './agents/channel-registry.js';
 import { coordinationSummary } from './agents/claim-store.js';
@@ -583,6 +583,7 @@ const TOOLS: NativeToolImpl[] = [
     inputSchema: { type: 'object', properties: {
       principal: { type: 'string', pattern: '^(local|own_[a-f0-9]{32})$' },
       allOwners: { type: 'boolean' },
+      provider: { type: 'string', enum: [...ROSTER_SOURCES] },
     }, additionalProperties: false },
     safety: 'read',
     handler: async args => selectAgentRoster(await collectAgentRoster(), parseRosterViewOptions(args) ?? {}),
