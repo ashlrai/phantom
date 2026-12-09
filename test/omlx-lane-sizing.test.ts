@@ -115,6 +115,21 @@ describe('RAM-aware lane sizing', () => {
     expect(p.backoff).toBe('no-fitting-model');
     expect(p.rejected.length).toBe(OMLX_MODEL_CANDIDATES.length);
   });
+
+  it('names the pinned model when the pin alone misses the envelope', () => {
+    // The 14B needs ~10.2 GiB against the 8 GB node's 4 GiB envelope, but the
+    // 4B pick fits it — so the held reason must name the configured model and
+    // its requirement. "no candidate fits" would read as a hopeless machine
+    // when unpinning is the actual fix.
+    const p = plan(8, 60, 0, open({ model: 'qwen2.5-coder-14b-instruct-4bit' }));
+    expect(p.backoff).toBe('no-fitting-model');
+    expect(p.backoffReason).toContain("configured model 'qwen2.5-coder-14b-instruct-4bit'");
+    expect(p.backoffReason).toContain('envelope');
+    expect(p.backoffReason).not.toBe('no candidate fits the memory envelope');
+    // Every other candidate was excluded by the pin, not measured against the
+    // envelope — the rejected rows still say so.
+    expect(p.rejected.find(r => r.id === 'qwen3-4b-instruct-2507-4bit')?.reason).toBe('not the configured model');
+  });
 });
 
 describe('swap and pressure backoff', () => {
