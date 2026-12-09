@@ -65,6 +65,23 @@ describe('status/list unverified advertised caps', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
+  it('carries the consequence and fix on the clause, like signed-out-caps does', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      expect(await cmdNodeFleet('join', ['--node', 'a', '--owner', 'acme', '--caps', 'aider', '--json'],
+        { store, phmVersion: version, cliBinaryDeps: none })).toBe(0);
+      lines.length = 0;
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'],
+        { store, phmVersion: version, cliBinaryDeps: none })).toBe(0);
+      // A bare `unverified-caps=aider` flag left a contributor guessing what
+      // breaks and how to fix it; the clause now names both, matching the
+      // join reply's wording and signed-out-caps' inline-fix convention.
+      expect(nodeLine(lines.at(-1)!, 'a')).toContain(
+        'unverified-caps=aider — no agent CLI found on this machine; jobs requiring these caps fail until the CLI is installed (or rejoin without the cap)');
+    } finally { vi.restoreAllMocks(); }
+  });
+
   it('re-checks live: a cap installed after join stops flagging, one removed starts', async () => {
     const lines = capture();
     try {
