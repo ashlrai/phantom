@@ -5406,6 +5406,767 @@ describe(
     expect(stalledDrainAction).toBeUndefined();
   });
 
+
+  it('keeps disabled auto-merge with pending proposals merge-blocked and inspection-only', async () => {
+    const repo = join(harness.getTmpHome(), 'repo');
+    writeBacklogSnapshot(
+      harness.getTmpHome(),
+      repo,
+      [makeBacklogItem(repo, 'repo:goal:queued-behind-proposals', 'Queued behind pending proposals', 8)],
+      new Date().toISOString(),
+    );
+    writeRunningDaemon(harness.getTmpHome(), [], new Date().toISOString());
+    const cfg = withFoundry({
+      autoMerge: {
+        enabled: false,
+        trustBasis: 'verification',
+        maxRisk: 'low',
+      },
+    });
+    createSignedProposal(cfg, {
+      title: 'Pending while auto-merge is intentionally disabled',
+      diff: docsDiff('inspect only'),
+      verifyResult: { passed: true, source: 'manual' },
+    });
+
+    const status = await buildFleetStatus(cfg);
+    const inspection = status.nextActions?.find((action) => action.id === 'inspect-pending-proposals');
+
+    expect(status.autonomyEffectiveness).toMatchObject({
+      phase: 'merge-blocked',
+      canAutoMergeNow: false,
+      bottleneck: 'merge-gate',
+      counts: { pendingProposals: 1, backlogItems: 1, eligibleBacklogItems: 1 },
+    });
+    expect(status.autonomyEffectiveness?.summary).toContain('auto-merge disabled');
+    expect(inspection).toMatchObject({
+      priority: 'high',
+      commands: [
+        { argv: ['ashlr', 'inbox', '--json'], safety: 'read-only' },
+        { argv: ['ashlr', 'fleet', 'status', '--json'], safety: 'read-only' },
+      ],
+    });
+    expect(status.nextActions?.map((action) => action.id)).not.toContain('enable-auto-merge');
+    expect(status.autonomousShipReadiness).toMatchObject({
+      topBlocker: { id: 'auto-merge-disabled' },
+      primaryAction: { id: 'inspect-pending-proposals' },
+    });
+    expect(status.autonomousShipReadiness?.primaryAction?.id).not.toBe('build-backlog');
+    expect(status.missionBrief?.action).toMatchObject({ id: 'inspect-pending-proposals' });
+  });
+
+  it('includes read-only auto-merge readiness for pending proposals', { timeout: process.platform === 'win32' ? 90_000 : 15_000 }, async () => {
+    const cfg = withFoundry({
+      autoMerge: {
+        enabled: true,
+        trustBasis: 'verification',
+        maxRisk: 'low',
+      },
+    });
+
+    createSignedProposal(cfg, {
+      title: 'Ready docs change',
+      diff: docsDiff('ready'),
+      verifyResult: { passed: true, source: 'manual' },
+    });
+    createSignedProposal(cfg, {
+      title: 'Needs verify docs change',
+      diff: docsDiff('needs verify'),
+    });
+    createSignedProposal(cfg, {
+      title: 'Failed verify docs change',
+      diff: docsDiff('failed verify'),
+      verifyResult: { passed: false, failed: ['npm test'], source: 'auto-merge-preflight' },
+    });
+    createProposal(
+      {
+        repo: resolve('/tmp/repo'),
+        origin: 'agent',
+        kind: 'patch',
+        title: 'Unsigned docs change',
+        summary: 'missing provenance',
+        diff: docsDiff('unsigned'),
+        engineModel: 'codex:gpt-5.5',
+        engineTier: 'frontier',
+      },
+      cfg,
+    );
+
+    const s = await buildFleetStatus(cfg);
+
+    expect(s.autoMergeReadiness).toMatchObject({
+      enabled: true,
+      trustBasis: 'verification',
+      pending: 4,
+      preflightReady: 1,
+      authorityReady: 0,
+      authorityBlocked: 1,
+      needsVerification: 1,
+      knownVerificationFailed: 1,
+      blocked: 2,
+    });
+    expect(s.autoMergeReadiness?.byReason).toMatchObject({
+      'known verification failure: npm test': 1,
+      'provenance check failed: missing diffHash': 1,
+    });
+    expect(s.autoMergeReadiness?.recentBlockers.map((b) => b.title)).toEqual([
+      'Unsigned docs change',
+      'Failed verify docs change',
+    ]);
+    expect(s.autonomyEffectiveness).toMatchObject({
+      phase: 'control-blocked',
+      canAutoMergeNow: false,
+      bottleneck: 'control',
+      counts: {
+        pendingProposals: 4,
+        preflightReady: 1,
+        needsVerification: 1,
+        blocked: 2,
+      },
+    });
+    const actionIds = s.nextActions?.map((a) => a.id) ?? [];
+    expect(actionIds).toContain('inspect-daemon-activation');
+    expect(actionIds).not.toContain('start-daemon');
+    expect(actionIds).not.toContain('drain-ready-auto-merges');
+    expect(actionIds).not.toContain('verify-pending-proposals');
+    expect(actionIds).not.toContain('repair-verification-failures');
+  });
+
+  it('does not present cheap verification preflight as merge-ready without judge authority', async () => {
+    writeRunningDaemon(harness.getTmpHome());
+    const cfg = withFoundry({
+      autoMerge: {
+        enabled: true,
+        trustBasis: 'verification',
+        maxRisk: 'low',
+      },
+    });
+    createSignedProposal(cfg, {
+      title: 'Ready docs change',
+      diff: docsDiff('ready'),
+      verifyResult: { passed: true, source: 'manual' },
+    });
+
+    const s = await buildFleetStatus(cfg);
+
+    expect(s.autonomyEffectiveness).toMatchObject({
+      phase: 'merge-blocked',
+      canAutoMergeNow: false,
+      bottleneck: 'merge-gate',
+      counts: {
+        pendingProposals: 1,
+        preflightReady: 1,
+        authorityReady: 0,
+      },
+    });
+    expect(s.autoMergeReadiness).toMatchObject({
+      preflightReady: 1,
+      authorityReady: 0,
+      authorityBlocked: 1,
+    });
+    expect(s.nextActions?.map((action) => action.id)).not.toContain('drain-ready-auto-merges');
+  });
+
+  it('marks autonomous ship readiness ready when fresh control, queue, and merge evidence agree', async () => {
+    const repo = join(harness.getTmpHome(), 'repo');
+    writeBacklogSnapshot(harness.getTmpHome(), repo, [], new Date().toISOString());
+    writeRunningDaemon(harness.getTmpHome(), [], new Date().toISOString());
+    expect(writeDaemonActivity({
+      instanceId: '123e4567-e89b-42d3-a456-426614174000',
+      daemonStartedAt: '2026-07-03T00:00:00.000Z',
+      phase: 'idle',
+    })).toBe(true);
+    const cfg = withFoundry({
+      autoMerge: {
+        enabled: true,
+        trustBasis: 'verification',
+        maxRisk: 'low',
+      },
+    });
+    const proposal = createSignedProposal(cfg, {
+      title: 'Ready docs change',
+      diff: docsDiff('ready ship readiness'),
+      verifyResult: { passed: true, source: 'manual' },
+    });
+    recordFrontierShipDecision(proposal);
+
+    const s = await buildFleetStatus(cfg);
+    const queueSource = s.autonomousShipReadiness?.sources.find((source) => source.id === 'queue');
+
+    expect(s.autonomousShipReadiness).toMatchObject({
+      verdict: 'ready',
+      confidence: 'high',
+      topBlocker: null,
+      freshness: { overall: 'fresh' },
+      sourceSummary: {
+        healthy: 7,
+        degraded: 0,
+        blocked: 0,
+        unavailable: 0,
+        unknown: 0,
+      },
+    });
+    expect(queueSource?.sourceQuality).toMatchObject({
+      badge: 'healthy-zero',
+      empty: true,
+      sourcePresent: true,
+    });
+    expect(s.queue.repos?.registry).toBeUndefined();
+    expect(s.autonomousShipReadiness?.sourceQualitySummary?.['healthy-zero']).toBeGreaterThan(0);
+    expect(s.autonomousShipReadiness?.sources.find((source) => source.id === 'lane-locks')).toMatchObject({
+      status: 'healthy',
+      sourceQuality: { badge: 'healthy-zero', empty: true },
+    });
+    expect(s.autonomousShipReadiness?.evidenceMatrix).toMatchObject({
+      version: 1,
+      state: 'cold-start',
+      summary: {
+        eligible: 1,
+        'cold-start': 1,
+        withheld: 0,
+        observational: 4,
+        'not-applicable': 2,
+      },
+    });
+    expect(s.autonomousShipReadiness?.evidenceMatrix?.sources.map((source) => source.id)).toEqual([
+      'autonomy-packs', 'decisions', 'judge-traces', 'agent-actions', 'dispatch-production', 'dispatch-manifests', 'best-of-n',
+      'post-merge',
+    ]);
+    expect(s.autonomousShipReadiness?.primaryAction).toMatchObject({
+      id: 'drain-ready-auto-merges',
+    });
+    const mergeDrainAction = s.nextActions?.find(
+      (action) => action.id === 'drain-ready-auto-merges',
+    );
+    expect(mergeDrainAction?.commands).toEqual([
+      expect.objectContaining({
+        argv: ['ashlr', 'inbox', '--json'],
+        safety: 'read-only',
+      }),
+      expect.objectContaining({
+        argv: ['ashlr', 'fleet', 'status', '--json'],
+        safety: 'read-only',
+      }),
+    ]);
+    expect(s.nextActions?.flatMap((action) => action.commands ?? []).some((command) =>
+      command.argv.join(' ') === 'ashlr daemon start --once'
+    )).toBe(false);
+    expect(s.missionBrief).toMatchObject({
+      directive: 'Drain ready auto-merges',
+      confidence: 'high',
+      blocker: null,
+      action: { id: 'drain-ready-auto-merges' },
+      evidence: {
+        readinessVerdict: 'ready',
+        effectivenessPhase: 'merge-ready',
+        preflightReady: 1,
+      },
+    });
+  });
+
+  it('blocks ship readiness when recent applied work lacks verification', { timeout: process.platform === 'win32' ? 90_000 : 15_000 }, async () => {
+    const repo = join(harness.getTmpHome(), 'repo');
+    writeBacklogSnapshot(harness.getTmpHome(), repo, [], new Date().toISOString());
+    writeRunningDaemon(harness.getTmpHome(), [], new Date().toISOString());
+    const cfg = withFoundry({
+      autoMerge: { enabled: true, trustBasis: 'verification', maxRisk: 'low' },
+    });
+    const ready = createSignedProposal(cfg, {
+      title: 'Ready docs change',
+      diff: docsDiff('ready alongside unverified work'),
+      verifyResult: { passed: true, source: 'manual' },
+    });
+    recordFrontierShipDecision(ready);
+    const unverified = createProposal({
+      repo,
+      origin: 'agent',
+      kind: 'patch',
+      title: 'Applied without verification',
+      summary: 'must remain visible to readiness',
+      diff: docsDiff('unverified applied work'),
+    }, cfg);
+    setStatus(unverified.id, 'applied');
+
+    const status = await buildFleetStatus(cfg);
+
+    expect(status.laneLocks?.unverifiedApplied).toBe(1);
+    expect(status.autonomousShipReadiness).toMatchObject({
+      verdict: 'blocked',
+      topBlocker: {
+        id: 'unverified-applied-work',
+        severity: 'high',
+        source: 'lane-locks',
+      },
+    });
+    expect(status.autonomousShipReadiness?.sources.find((source) => source.id === 'lane-locks')).toMatchObject({
+      status: 'blocked',
+      detail: '1 applied proposal(s) lack verification',
+    });
+  });
+
+  it('fails fleet status closed when the enrollment registry is malformed', { timeout: process.platform === 'win32' ? 90_000 : 15_000 }, async () => {
+    const ashlrDir = join(harness.getTmpHome(), '.ashlr');
+    const repo = join(harness.getTmpHome(), 'repo');
+    mkdirSync(ashlrDir, { recursive: true });
+    mkdirSync(repo, { recursive: true });
+    const cached = makeBacklogItem(repo, 'repo:goal:withheld', 'Withheld cached work');
+    const queued: WorkItem = {
+      ...makeBacklogItem(repo, 'repo:self:withheld', 'FAIL src/withheld.test.ts: expected true', 8, 'self'),
+      detail: 'Self-heal: test is RED.\nFAIL src/withheld.test.ts: expected true to be false.',
+      tags: ['self-heal', 'test'],
+      ts: new Date().toISOString(),
+    };
+    writeFileSync(join(ashlrDir, 'enrollment.json'), '{', 'utf8');
+    writeFileSync(
+      join(ashlrDir, 'backlog.json'),
+      JSON.stringify({ generatedAt: new Date().toISOString(), repos: [repo], items: [cached] }),
+      'utf8',
+    );
+    writeFileSync(join(ashlrDir, 'self-heal-queue.json'), JSON.stringify([queued]), 'utf8');
+    const cfg = withFoundry({
+      autoMerge: {
+        enabled: true,
+        trustBasis: 'verification',
+        maxRisk: 'low',
+      },
+    });
+    const mergeReady = createSignedProposal(cfg, {
+      title: 'Ready proposal withheld by enrollment authority',
+      diff: docsDiff('withheld ready proposal'),
+      verifyResult: { passed: true, source: 'manual' },
+    });
+    recordFrontierShipDecision(mergeReady);
+    const awaitingHost = createSignedProposal(cfg, {
+      title: 'Host handoff withheld by enrollment authority',
+      diff: docsDiff('withheld host handoff'),
+      verifyResult: { passed: true, source: 'manual' },
+    });
+    setStatus(awaitingHost.id, 'awaiting-host-merge');
+
+    expect(loadQueuedAutonomyItemsDetailed()).toMatchObject({
+      sourceState: 'complete',
+      items: [expect.objectContaining({ id: queued.id })],
+    });
+
+    const status = await buildFleetStatus(cfg);
+    const queueSource = status.autonomousShipReadiness?.sources.find((source) => source.id === 'queue');
+    const laneSource = status.autonomousShipReadiness?.sources.find((source) => source.id === 'lane-locks');
+
+    expect(status.queue.repos).toMatchObject({
+      enrolled: 0,
+      existing: 0,
+      withBacklog: 0,
+      silent: 0,
+      registry: {
+        state: 'degraded',
+        reason: expect.any(String),
+      },
+    });
+    expect(status.queue).toMatchObject({ backlogItems: 0, eligibleBacklogItems: 0 });
+    expect(status.queue.next).toBeUndefined();
+    expect(queueSource).toMatchObject({
+      status: 'degraded',
+      freshness: 'fresh',
+      sourceQuality: {
+        badge: 'degraded-source',
+        empty: true,
+        sourcePresent: true,
+      },
+    });
+    expect(laneSource).toMatchObject({
+      status: 'degraded',
+      sourceQuality: { badge: 'degraded-source', sourcePresent: true },
+    });
+    expect(status.laneLocks?.sourceQuality?.sources.queue).toMatchObject({
+      sourceState: 'degraded',
+      complete: false,
+      reasons: ['queue-incomplete', 'queue-unavailable'],
+    });
+    expect(status.laneLocks?.sourceQuality?.sources.enrollment).toMatchObject({
+      sourceState: 'degraded',
+      complete: false,
+      reasons: ['enrollment-degraded'],
+    });
+    const laneCli = formatFleetStatus(status);
+    expect(laneCli).toContain('observed active');
+    expect(laneCli).toContain('observed stale');
+    expect(laneCli).toContain('observed handoff');
+    expect(laneCli).toContain('observed unverified');
+    expect(status.autonomousShipReadiness).toMatchObject({
+      verdict: 'blocked',
+      topBlocker: {
+        id: 'enrollment-registry-degraded',
+        source: 'queue',
+        severity: 'high',
+      },
+      primaryAction: { id: 'repair-enrollment-registry' },
+    });
+    expect(status.autonomyEffectiveness).toMatchObject({
+      phase: 'control-blocked',
+      canAutoMergeNow: false,
+      bottleneck: 'control',
+      counts: {
+        pendingProposals: 1,
+        awaitingHostMerge: 1,
+        preflightReady: 0,
+        authorityReady: 0,
+      },
+    });
+    expect(status.autoMergeReadiness).toMatchObject({
+      pending: 1,
+      preflightReady: 0,
+      authorityReady: 0,
+      branchAuthorityReady: 0,
+      remoteMainAuthorityReady: 0,
+      authorityBlocked: 1,
+      blocked: 1,
+    });
+    expect(status.nextActions).toEqual([
+      expect.objectContaining({
+        id: 'repair-enrollment-registry',
+        commands: expect.arrayContaining([
+          expect.objectContaining({
+            argv: ['ashlr', 'enroll', 'list', '--json'],
+            safety: 'read-only',
+          }),
+        ]),
+      }),
+    ]);
+    expect(status.nextActions?.flatMap((action) => action.commands).every((command) =>
+      command.safety === 'read-only'
+    )).toBe(true);
+    expect(status.nextActions?.map((action) => action.id)).not.toEqual(expect.arrayContaining([
+      'start-daemon',
+      'reconcile-host-prs',
+      'drain-ready-auto-merges',
+      'verify-pending-proposals',
+      'build-backlog',
+    ]));
+    expect(status.missionBrief).toMatchObject({
+      directive: 'Repair enrollment authority',
+      blocker: { id: 'enrollment-registry-degraded' },
+      action: { id: 'repair-enrollment-registry' },
+      whyNow: expect.stringContaining('Enrollment authority could not be proven'),
+    });
+    expect(readFileSync(join(ashlrDir, 'enrollment.json'), 'utf8')).toBe('{');
+  });
+
+  it('fails ship readiness closed when verification authority evidence is degraded', async () => {
+    const repo = join(harness.getTmpHome(), 'repo');
+    writeBacklogSnapshot(harness.getTmpHome(), repo, [], new Date().toISOString());
+    writeRunningDaemon(harness.getTmpHome(), [], new Date().toISOString());
+    const cfg = withFoundry({
+      autoMerge: { enabled: true, trustBasis: 'verification', maxRisk: 'low' },
+    });
+    createSignedProposal(cfg, {
+      title: 'Ready despite unavailable decision cache',
+      diff: docsDiff('evidence matrix'),
+      verifyResult: { passed: true, source: 'manual' },
+    });
+    const decisions = join(process.env.ASHLR_HOME!, 'decisions');
+    mkdirSync(decisions, { recursive: true, mode: 0o700 });
+    writeFileSync(join(decisions, `${new Date().toISOString().slice(0, 10)}.jsonl`), 'not-json\n', { mode: 0o600 });
+
+    const status = await buildFleetStatus(cfg);
+    const decisionEvidence = status.autonomousShipReadiness?.evidenceMatrix?.sources
+      .find((source) => source.id === 'decisions');
+    const action = status.nextActions?.find((candidate) => candidate.id === 'inspect-learning-evidence');
+
+    expect(status.autonomousShipReadiness).toMatchObject({
+      verdict: 'blocked',
+      topBlocker: { id: 'merge-authority-incomplete' },
+      evidenceMatrix: {
+        state: 'degraded',
+        summary: { withheld: 1, observational: 4 },
+      },
+    });
+    expect(status.autoMergeReadiness).toMatchObject({
+      preflightReady: 1,
+      authorityReady: 0,
+      authorityBlocked: 1,
+      authorityByReason: {
+        'decisions ledger source is degraded or incomplete': 1,
+      },
+    });
+    expect(decisionEvidence).toMatchObject({
+      category: 'evidence',
+      evidenceRole: 'merge-gate',
+      eligibility: 'withheld',
+      applicability: 'required',
+      actionSynthesis: 'observational-only',
+      status: 'degraded',
+      detail: expect.stringContaining('ashlr fleet evidence doctor decisions --json (read-only)'),
+      evidenceQuality: { complete: false, invalidRows: 1 },
+      sourceQuality: { badge: 'degraded-source' },
+    });
+    expect(action).toBeUndefined();
+    expect(status.nextActions).not.toContainEqual(expect.objectContaining({ id: 'inspect-learning-evidence' }));
+    expect(status.autonomousShipReadiness?.primaryAction).not.toMatchObject({ id: 'drain-ready-auto-merges' });
+    expect(status.nextActions?.map((candidate) => candidate.id)).not.toContain('drain-ready-auto-merges');
+  });
+
+  it('preserves detached promotion evidence while a degraded unsigned decisions gate blocks merge authority', async () => {
+    const repo = join(harness.getTmpHome(), 'combined-detached-learning-repo');
+    const observedAt = new Date().toISOString();
+    writeBacklogSnapshot(harness.getTmpHome(), repo, [], observedAt);
+    writeRunningDaemon(harness.getTmpHome(), [], observedAt);
+    const cfg = withFoundry({
+      autoMerge: { enabled: true, trustBasis: 'verification', maxRisk: 'low' },
+    });
+    createSignedProposal(cfg, {
+      title: 'Ready proposal blocked by degraded decision gate',
+      diff: docsDiff('combined detached and learning evidence'),
+      verifyResult: { passed: true, source: 'manual' },
+    });
+    const decisions = join(process.env.ASHLR_HOME!, 'decisions');
+    mkdirSync(decisions, { recursive: true, mode: 0o700 });
+    writeFileSync(join(decisions, `${observedAt.slice(0, 10)}.jsonl`), 'not-json\n', { mode: 0o600 });
+
+    const base = await buildFleetStatus(cfg);
+    const evidenceQuality = {
+      sourceState: 'healthy' as const,
+      sourcePresent: true,
+      complete: true,
+      stopReasons: [],
+      filesRead: 1,
+      bytesRead: 256,
+      rowsScanned: 1,
+      invalidRows: 0,
+      unreadableFiles: 0,
+    };
+    const combined: FleetStatus = {
+      ...base,
+      detachedPostMergeVerificationSource: evidenceQuality,
+      detachedPostMergeDenominatorSource: evidenceQuality,
+      detachedPostMergeWorkTicketSource: evidenceQuality,
+      detachedPostMergeVerificationReadiness: {
+        version: 1,
+        authority: 'observation-only',
+        policyEligible: false,
+        mergePermitted: false,
+        rollbackPermitted: false,
+        deployPermitted: false,
+        state: 'conclusive',
+        latestObservedAt: observedAt,
+        passRate: 1,
+        denominator: {
+          candidateSetDigest: 'a'.repeat(64),
+          eligibleCandidates: 1,
+          observedCandidates: 1,
+          conclusiveCandidates: 1,
+          unobservedCandidates: 0,
+          pass: 1,
+          fail: 0,
+          unknown: 0,
+          queuedCandidates: 1,
+        },
+        summary: {
+          cohorts: 1,
+          denominatorCompleteCohorts: 1,
+          conclusiveCompleteCohorts: 1,
+          expectedMembers: 1,
+          observedMembers: 1,
+          pass: 1,
+          fail: 0,
+          unknown: 0,
+        },
+      },
+    };
+    combined.autoMergeCanaryPromotionReadiness = buildAutoMergeCanaryPromotionReadiness(
+      combined,
+      cfg,
+      {
+        sourceState: 'missing',
+        sourcePresent: false,
+        complete: true,
+        status: 'inactive',
+        active: false,
+        state: null,
+      } as Parameters<typeof buildAutoMergeCanaryPromotionReadiness>[2],
+      Date.parse(observedAt),
+    );
+
+    expect(combined.detachedPostMergeVerificationReadiness).toMatchObject({
+      authority: 'observation-only',
+      policyEligible: false,
+      state: 'conclusive',
+      denominator: {
+        eligibleCandidates: 1,
+        observedCandidates: 1,
+        conclusiveCandidates: 1,
+        queuedCandidates: 1,
+        pass: 1,
+      },
+    });
+    expect(combined.detachedPostMergeWorkTicketSource).toMatchObject({
+      sourceState: 'healthy', complete: true, rowsScanned: 1,
+    });
+    expect(combined.autoMergeCanaryPromotionReadiness?.blockers.map((blocker) => blocker.code))
+      .not.toEqual(expect.arrayContaining([
+        'post-merge-source-unhealthy',
+        'post-merge-cohort-insufficient',
+        'post-merge-adverse-observed',
+      ]));
+    expect(combined.routingLearningAuthority).toMatchObject({
+      state: 'inactive', operationalSteering: false,
+    });
+    expect(combined.learningMetrics).toMatchObject({ state: 'withheld' });
+    expect(combined.autonomousShipReadiness).toMatchObject({
+      verdict: 'blocked',
+      topBlocker: { id: 'merge-authority-incomplete' },
+      evidenceMatrix: { state: 'degraded', summary: { withheld: 1 } },
+    });
+    expect(combined.autoMergeReadiness).toMatchObject({
+      preflightReady: 1,
+      authorityReady: 0,
+      authorityBlocked: 1,
+    });
+    expect(combined.autonomousShipReadiness?.evidenceMatrix?.sources.find(
+      (source) => source.id === 'decisions',
+    )).toMatchObject({
+      evidenceRole: 'merge-gate',
+      applicability: 'required',
+      eligibility: 'withheld',
+      actionSynthesis: 'observational-only',
+      status: 'degraded',
+    });
+    expect(combined.nextActions?.map((action) => action.id)).not.toContain('inspect-learning-evidence');
+    expect(combined.nextActions?.map((action) => action.id)).not.toContain('drain-ready-auto-merges');
+  });
+
+  it('does not synthesize actions from observational decision evidence over backlog work', async () => {
+    const repo = join(harness.getTmpHome(), 'repo');
+    mkdirSync(repo, { recursive: true });
+    writeBacklogSnapshot(harness.getTmpHome(), repo, [makeBacklogItem(repo, 'repo:goal:evidence-order', 'Ship useful work', 5)], new Date().toISOString());
+    writeRunningDaemon(harness.getTmpHome(), [], new Date().toISOString());
+    const decisions = join(process.env.ASHLR_HOME!, 'decisions');
+    mkdirSync(decisions, { recursive: true, mode: 0o700 });
+    writeFileSync(join(decisions, `${new Date().toISOString().slice(0, 10)}.jsonl`), 'not-json\n', { mode: 0o600 });
+
+    const status = await buildFleetStatus(withFoundry({
+      autoMerge: { enabled: true, trustBasis: 'verification', maxRisk: 'low' },
+    }));
+    expect(status.nextActions?.map((action) => action.id)).toContain('build-backlog');
+    expect(status.nextActions?.map((action) => action.id)).not.toContain('inspect-learning-evidence');
+    expect(status.autonomousShipReadiness?.primaryAction).toMatchObject({ id: 'build-backlog' });
+    expect(status.missionBrief?.directive).toBe('Build the highest-value backlog proposal');
+  });
+
+  it('uses a live daemon heartbeat as fresh readiness evidence while a tick is in progress', async () => {
+    await withFakeNow(new Date('2026-07-03T00:01:00.000Z'), async () => {
+      writeRunningDaemon(harness.getTmpHome(), [], '2026-07-02T23:55:00.000Z');
+      writeDaemonLock(harness.getTmpHome(), '2026-07-03T00:01:00.000Z');
+      expect(writeDaemonActivity({
+        instanceId: '123e4567-e89b-42d3-a456-426614174001',
+        daemonStartedAt: '2026-07-03T00:00:00.000Z',
+        phase: 'tick',
+      })).toBe(true);
+
+      const s = await buildFleetStatus(baseConfig());
+      const daemonSource = s.autonomousShipReadiness?.sources.find((source) => source.id === 'daemon');
+
+      expect(s.daemon).toMatchObject({
+        running: true,
+        startedAt: '2026-07-03T00:00:00.000Z',
+        lastTickAt: '2026-07-02T23:55:00.000Z',
+        lockHeartbeatAt: '2026-07-03T00:01:00.000Z',
+        tickInProgress: true,
+        activity: {
+          sourceState: 'healthy',
+          phase: 'tick',
+          ownerMatches: true,
+        },
+      });
+      expect(daemonSource).toMatchObject({
+        status: 'healthy',
+        freshness: 'fresh',
+        observedAt: '2026-07-03T00:01:00.000Z',
+        detail: 'daemon running; last tick 2026-07-02T23:55:00.000Z',
+        sourceQuality: {
+          badge: 'healthy-source',
+          sourcePresent: true,
+        },
+      });
+    });
+  });
+
+  it('does not infer tick progress or change readiness from missing activity evidence', async () => {
+    await withFakeNow(new Date('2026-07-03T00:01:00.000Z'), async () => {
+      writeRunningDaemon(harness.getTmpHome(), [], '2026-07-02T23:55:00.000Z');
+      writeDaemonLock(harness.getTmpHome(), '2026-07-03T00:01:00.000Z');
+
+      const status = await buildFleetStatus(baseConfig());
+      const daemonSource = status.autonomousShipReadiness?.sources.find((source) => source.id === 'daemon');
+
+      expect(status.daemon.tickInProgress).toBeUndefined();
+      expect(status.daemon.activity).toMatchObject({
+        sourceState: 'missing',
+        phase: null,
+        ownerMatches: false,
+      });
+      expect(daemonSource).toMatchObject({
+        status: 'healthy',
+        freshness: 'fresh',
+        detail: 'daemon running; last tick 2026-07-02T23:55:00.000Z',
+        sourceQuality: { badge: 'healthy-source', sourcePresent: true },
+      });
+    });
+  });
+
+  it('keeps forged owner activity outside readiness, actions, and learning authority', async () => {
+    await withFakeNow(new Date('2026-07-03T00:01:00.000Z'), async () => {
+      writeRunningDaemon(harness.getTmpHome(), [], '2026-07-02T23:55:00.000Z');
+      writeDaemonLock(harness.getTmpHome(), '2026-07-03T00:01:00.000Z');
+      const baseline = await buildFleetStatus(baseConfig());
+
+      expect(writeDaemonActivity({
+        instanceId: '123e4567-e89b-42d3-a456-426614174003',
+        daemonStartedAt: '2026-07-02T00:00:00.000Z',
+        phase: 'tick',
+      })).toBe(true);
+      const forged = await buildFleetStatus(baseConfig());
+
+      expect(forged.daemon.activity).toMatchObject({ sourceState: 'healthy', ownerMatches: false });
+      expect(forged.daemon.tickInProgress).toBeUndefined();
+      const readinessAuthority = (value: FleetStatus) => ({
+        verdict: value.autonomousShipReadiness?.verdict,
+        confidence: value.autonomousShipReadiness?.confidence,
+        topBlocker: value.autonomousShipReadiness?.topBlocker,
+        primaryAction: value.autonomousShipReadiness?.primaryAction,
+        daemonSource: value.autonomousShipReadiness?.sources.find((source) => source.id === 'daemon'),
+      });
+      expect(readinessAuthority(forged)).toEqual(readinessAuthority(baseline));
+      expect(forged.missionBrief).toEqual(baseline.missionBrief);
+      expect(forged.nextActions).toEqual(baseline.nextActions);
+      expect(forged.learning).toEqual(baseline.learning);
+    });
+  });
+
+  it('reports explicit post-tick child activity without calling it an active tick', async () => {
+    await withFakeNow(new Date('2026-07-03T00:01:00.000Z'), async () => {
+      writeRunningDaemon(harness.getTmpHome(), [], '2026-07-03T00:00:30.000Z');
+      writeDaemonLock(harness.getTmpHome(), '2026-07-03T00:01:00.000Z');
+      expect(writeDaemonActivity({
+        instanceId: '123e4567-e89b-42d3-a456-426614174002',
+        daemonStartedAt: '2026-07-03T00:00:00.000Z',
+        phase: 'post-tick',
+        activeChildren: 2,
+      })).toBe(true);
+
+      const status = await buildFleetStatus(baseConfig());
+      const daemonSource = status.autonomousShipReadiness?.sources.find((source) => source.id === 'daemon');
+      expect(status.daemon.tickInProgress).toBeUndefined();
+      expect(status.daemon.childActivity).toBe(true);
+      expect(status.daemon.activity).toMatchObject({
+        sourceState: 'healthy', phase: 'post-tick', activeChildren: 2, ownerMatches: true,
+      });
+      expect(daemonSource).toMatchObject({
+        status: 'healthy',
+        detail: 'daemon running; last tick 2026-07-03T00:00:30.000Z',
+      });
+    });
+  });
+
 });
 
 // ---------------------------------------------------------------------------
