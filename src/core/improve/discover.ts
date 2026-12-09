@@ -9284,21 +9284,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // $ASHLR_HOME/metrics/events.jsonl journal): recordEvent's closed kind
   // vocabulary was designed for auto-ingest — session lifecycle, usage,
   // tool.called and the pr.* lifecycle/rating kinds. Producers have
-  // since landed for every kind but pr.rated — the daemon's
-  // session-telemetry-sync, tool-telemetry-sync, pr-telemetry-sync and
-  // outside-pr-telemetry-sync off-tick jobs fold jobs.jsonl, the
-  // outside-PR outcomes journal and the Verse session event logs into
-  // session.*, usage, tool.called and pr.opened/pr.merged/pr.reverted,
-  // and `phm decide` writes decision rows — while gradeBatch has no
-  // caller for pr.rated. A designed
+  // since landed for every kind — the daemon's
+  // session-telemetry-sync, tool-telemetry-sync, pr-telemetry-sync,
+  // outside-pr-telemetry-sync and pr-rating-sync off-tick jobs fold
+  // jobs.jsonl, the outside-PR outcomes journal, the Verse session
+  // event logs and unjudged pr.merged rows into
+  // session.*, usage, tool.called and pr.opened/pr.merged/pr.reverted/
+  // pr.rated, and `phm decide` writes decision rows while `phm metrics
+  // rate` rates on demand — while a designed
   // family at zero rows is indistinguishable in the journal whether
-  // its auto-ingest was never wired or a wired producer stopped
-  // producing, and telemetryQualityBacklogItems folds only the pr.*
+  // its wired producer stopped producing or its source is legitimately
+  // empty, and telemetryQualityBacklogItems folds only the pr.*
   // rows that arrive (telemetryCaptureBacklogItems below). The feed
   // tallies contract-valid events per kind family inside the retained
   // tail and emits one item naming the families with zero recorded
-  // rows, with per-family guidance distinguishing a silent wired
-  // producer from a never-wired kind; rows count only under
+  // rows, with per-family guidance naming each family's wired producer
+  // and what a zero-row family means; rows count only under
   // recordEvent's own validInput contract (the same
   // parseTelemetryQualityText the sibling feed uses), the item needs at
   // least TELEMETRY_CAPTURE_MIN_ROWS contract-valid rows before absent

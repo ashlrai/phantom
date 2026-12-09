@@ -91,6 +91,7 @@ describe('telemetryCaptureBacklogItems', () => {
     expect(item.prompt).toContain('recordEvent');
     expect(item.prompt).toContain('phm decide');
     expect(item.prompt).toContain('gradeBatch');
+    expect(item.prompt).toContain('pr-rating-sync');
     expect(item.prompt).toContain('auto-ingest');
     expect(item.prompt).toContain('no-change');
     expect(item.prompt).toContain('telemetryQualityBacklogItems');
@@ -150,10 +151,14 @@ describe('telemetryCaptureBacklogItems', () => {
     expect(prompt).toContain('pr-lifecycle.ts');
     expect(prompt).toContain('outside-pr-lifecycle.ts');
     expect(prompt).toContain('tool-lifecycle.ts');
-    // And the kind still manual or producer-less — pr.rated alone now
-    // that both lifecycle syncs emit pr.opened.
-    expect(prompt).toContain('gradeBatch caller');
-    expect(prompt).toContain('pr.rated waits on a gradeBatch');
+    // Every designed family now names its wired producer — pr.rated's is
+    // the pr-rating-sync off-tick job feeding gradeBatch, not a missing
+    // caller.
+    expect(prompt).toContain('pr-rating-sync');
+    expect(prompt).toContain('rateMergedPrs');
+    expect(prompt).toContain('phm metrics rate');
+    expect(prompt).not.toContain('gradeBatch caller');
+    expect(prompt).not.toContain('does not exist yet');
     expect(prompt).not.toContain('publish receipts carry no open timestamp');
     // One guidance bullet per absent family — all five here.
     expect(prompt.match(/^- /gm)).toHaveLength(5);
