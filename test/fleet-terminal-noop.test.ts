@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   foldTerminalLedger, isLandJob, landSources, readReadyTerminalNoops, terminalNoopRecords, terminalTarget,
@@ -216,6 +219,36 @@ describe('readReadyTerminalNoops', () => {
     expect(blind?.get('RQ-FIXUP-phantom-42')).toBe('target_pr_merged');
     expect(blind?.has('RQ-LAND-phantom-9')).toBe(false);
     expect(noops?.size).toBe(3);
+  });
+
+  it('retains a leading UTF-8 BOM when reading prompt files on disk to match dispatchd rd()', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'phantom-terminal-bom-'));
+    try {
+      await mkdir(join(dir, 'queue', 'prompts'), { recursive: true });
+      const promptPath = join(dir, 'queue', 'prompts', 'RQ-LAND-phantom-9.md');
+      // The task line is the file's first line, so the BOM prefixes it:
+      // rd() keeps '\uFEFF', land_sources' startswith(job + ' (') finds no task
+      // line, and dispatchd records no terminal verdict for the row.
+      const body = 'RQ-LAND-phantom-9 (P1): land phantom#11): x\n';
+      await writeFile(promptPath, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(body, 'utf8')]));
+      const readyLine = `RQ-LAND-phantom-9\tphantom\tclaude\twork\t${promptPath}\n`;
+      const bomJobs = [
+        line({ event: 'outcome', state: 'MERGED', job: 'RQ-OTHER', repo: 'phantom', url: PULL + '9', ts: '2026-11-26T11:00:00+00:00' }),
+        line({ event: 'outcome', state: 'MERGED', job: 'RQ-OTHER2', repo: 'phantom', url: PULL + '11', ts: '2026-11-26T11:00:00+00:00' }),
+      ].join('\n');
+      // No io seam: the default probe must read the BOM'd file like rd() does —
+      // the BOM'd first line is not the job's task line, so no verdict.
+      const noops = await readReadyTerminalNoops(readyLine, null, bomJobs, NOW_MS);
+      expect(noops?.has('RQ-LAND-phantom-9')).toBe(false);
+      // The same body without the BOM does parse: both source PRs read MERGED.
+      const cleanPath = join(dir, 'queue', 'prompts', 'RQ-LAND-phantom-9-clean.md');
+      await writeFile(cleanPath, body);
+      const cleanReady = `RQ-LAND-phantom-9\tphantom\tclaude\twork\t${cleanPath}\n`;
+      const clean = await readReadyTerminalNoops(cleanReady, null, bomJobs, NOW_MS);
+      expect(clean?.get('RQ-LAND-phantom-9')).toBe('source_prs_terminal');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

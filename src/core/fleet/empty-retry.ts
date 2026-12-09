@@ -222,13 +222,15 @@ async function probeStatFile(path: string): Promise<{ mtimeMs: number; size: num
 }
 
 /** rd() semantics: dispatchd reads the prompt in text mode — strict decode,
+ * UTF-8 BOM retained (matching Python's open(..., encoding='utf-8')),
  * universal newlines (\r\n and \r collapse to \n), whole file, no bound —
  * and '' on any failure. The newline translation matters: the ledger's
  * prompt_hash was computed over the translated text, so hashing raw bytes
- * would never match a CRLF prompt. */
+ * would never match a CRLF prompt; the BOM matters the same way — rd()
+ * keeps the leading \uFEFF and so must this read. */
 async function probeReadPrompt(path: string): Promise<string> {
   try {
-    const decoder = new TextDecoder('utf-8', { fatal: true });
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
     return decoder.decode(await readFile(path)).replace(/\r\n?/g, '\n');
   } catch {
     return '';

@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   claimedRequestHashes, DUPLICATE_REQUEST, readReadyDuplicateRequests, requestHash,
@@ -213,6 +216,33 @@ describe('readReadyDuplicateRequests', () => {
       io: { readPrompt: async (path: string) => { seen.push(path); return ''; } },
     });
     expect(seen).toEqual(['/runs/queue/prompts/RQ-T-1.md', '/runs/queue/prompts/RQ-T-2.md', '/runs/queue/prompts/RQ-T-3.md']);
+  });
+
+  it('retains a leading UTF-8 BOM when hashing prompt files on disk to match dispatchd rd()', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'phantom-dup-bom-'));
+    try {
+      await mkdir(join(dir, 'queue', 'prompts'), { recursive: true });
+      const promptPath = join(dir, 'queue', 'prompts', 'RQ-BOM-1.md');
+      const body = 'Job RQ-BOM-1 (pool claude, tier work, repo phantom). Task from the Ashlr router queue, verbatim:\n\n'
+        + 'RQ-BOM-1 (P1, size<=40): Fix the bug in src/foo.ts carefully\n';
+      await writeFile(promptPath, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(body, 'utf8')]));
+      const readyLine = `RQ-BOM-1\tphantom\tclaude\twork\t${promptPath}\n`;
+      // Python's open(..., encoding='utf-8').read() retains '\uFEFF' in the hashed text.
+      const bomHash = requestHash('RQ-BOM-1', 'phantom', `\uFEFF${body}`)!;
+      const noBomHash = requestHash('RQ-BOM-1', 'phantom', body)!;
+      expect(bomHash).not.toBe(noBomHash);
+      const ledger = (hash: string) => [
+        line({ event: 'claim', job: 'RQ-OWNER', launch_dedupe: true, request_hashes: [hash] }),
+        line({ event: 'launch', job: 'RQ-OWNER' }),
+      ].join('\n');
+      // No io seam: the default probe must read the BOM'd file like rd() does.
+      const dup = await readReadyDuplicateRequests(readyLine, null, ledger(bomHash));
+      expect(dup?.get('RQ-BOM-1')).toBe('RQ-OWNER');
+      const mismatched = await readReadyDuplicateRequests(readyLine, null, ledger(noBomHash));
+      expect(mismatched?.has('RQ-BOM-1')).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 
