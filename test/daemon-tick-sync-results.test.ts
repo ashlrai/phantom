@@ -9,6 +9,7 @@ import { modelRacePassJournalPath } from '../src/core/improve/model-race-pass-jo
 import { reflectionPassJournalPath } from '../src/core/improve/reflection-pass-journal.js';
 import { judgePlaybookPassJournalPath } from '../src/core/improve/judge-playbook-pass-journal.js';
 import { retroSweepPassJournalPath } from '../src/core/improve/retro-sweep-pass-journal.js';
+import { routeShadowEvalPassJournalPath } from '../src/core/improve/route-shadow-eval-pass-journal.js';
 
 const healthyReflection = () => ({
   report: { swarmsAnalyzed: 4, swarmsDone: 3, swarmsFailed: 1, successRate: 0.75, totalCostUsd: 1.5 }, reportPath: '/learn/reports/1.json',
@@ -169,6 +170,12 @@ it('keeps a healthy reported state settling ok', async () => {
   expect(await settled('prompt-eval-sync')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('experiment-stamp')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('route-shadow-eval-sync')).toMatchObject({ lastStatus: 'ok' });
+  // ...and the completed pass journaled its heartbeat row — the pass
+  // verdict is recorded evidence, not silence.
+  const routeShadowJournal = routeShadowEvalPassJournalPath();
+  expect(existsSync(routeShadowJournal)).toBe(true);
+  const routeShadowRows = (await readFile(routeShadowJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(routeShadowRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
   expect(await settled('retro-sweep-sync')).toMatchObject({ lastStatus: 'ok' });
   // ...and the completed pass journaled its heartbeat row — the pass
   // verdict is recorded evidence, not silence.
@@ -222,6 +229,10 @@ it('records degraded when the remaining syncs report failure states', async () =
   expect(await settled('weight-replay-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'weight-replay-sync: jobs ledger unreadable' });
   expect(await settled('prompt-eval-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'prompt-eval-sync: error' });
   expect(await settled('route-shadow-eval-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'route-shadow-eval-sync: deferred' });
+  // ...and the journaled pass row carries the evidence-deferred signal.
+  const routeShadowJournal = routeShadowEvalPassJournalPath();
+  const routeShadowRows = (await readFile(routeShadowJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(routeShadowRows.at(-1)).toMatchObject({ state: 'degraded', signals: ['evidence-deferred'] });
   expect(await settled('retro-sweep-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'retro-sweep-sync: error' });
   // ...and the journaled pass row carries the pass-error signal.
   const retroJournal = retroSweepPassJournalPath();
