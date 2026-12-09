@@ -143,7 +143,7 @@ describe('codexAccountHomes', () => {
 
   it('defaults to ~/.codex-2 without env', () => {
     const homes = codexAccountHomes({}, '/home/tester');
-    expect(homes.map((h) => h.home)).toEqual([resolve('/home/tester', '.codex-2')]);
+    expect(homes.map((h) => h.home)).toEqual([join('/home/tester', '.codex-2')]);
   });
 
   it('does not attribute the former CMP home to personal when the configured homes match', () => {
