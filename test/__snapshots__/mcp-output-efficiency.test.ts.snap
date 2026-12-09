@@ -2845,6 +2845,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "job": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
         "since": {
           "description": "<description>",
           "type": "string",

@@ -31,7 +31,11 @@
  * (what Mason sent) or outbound (the leader's replies). `contains`
  * keeps only items whose clipped display text carries the needle as a
  * case-insensitive substring — the same `--contains` rule the thread
- * CLI and every comms read apply.
+ * CLI and every comms read apply. `job` keeps only items whose
+ * `job_ids` citation set names that job — the order-trace links the
+ * merged item already reports — under the same printable-label rule
+ * every bus read's `job` argument shares, so "everything Mason asked
+ * that routed to job X" is one filtered read.
  *
  * The result is the `phantom.mason.thread.v1` view plus MCP metadata:
  * `as_of` the read clock, `since`/`before` echoing the resolved window,
@@ -47,7 +51,7 @@
  * `fixedOwnerRunsDir`/`fixedOwnerConfigDir` resolve the real account
  * home and cannot be retargeted by HOME or ASHLR_* variables, the same
  * roots the native gateway's owner-thread tools and the CLI read — so
- * every key outside `since`/`before`/`channel`/`direction`/`contains`,
+ * every key outside `since`/`before`/`channel`/`direction`/`contains`/`job`,
  * caller root, path, cwd or environment override is refused before the
  * read runs. Read-only: the projection merges existing reads, writes
  * nothing and sends nothing; message text is the stored scrubbed intake
@@ -63,10 +67,10 @@ import {
   fixedOwnerConfigDir, fixedOwnerRunsDir, loadOwnerThreadSettings,
 } from './owner-channel.js';
 import { OWNER_THREAD_CONTAINS_MAX, type OwnerThreadOptions } from './owner-thread.js';
-import { MASON_THREAD_CHANNEL, readMasonThread } from './mason-thread.js';
+import { MASON_THREAD_CHANNEL, MASON_THREAD_JOB, readMasonThread } from './mason-thread.js';
 import type { MasonThread } from './mason-thread-model.js';
 
-const MASON_THREAD_KEYS = new Set(['since', 'before', 'channel', 'direction', 'contains']);
+const MASON_THREAD_KEYS = new Set(['since', 'before', 'channel', 'direction', 'contains', 'job']);
 
 /** The same default window `phm mason thread` and the Verse API apply. */
 export const COMMS_MASON_THREAD_DEFAULT_SINCE = '1d';
@@ -82,12 +86,14 @@ export interface CommsMasonThreadArgs {
   direction?: 'inbound' | 'outbound';
   /** Case-insensitive substring over the item's clipped display text. */
   contains?: string;
+  /** Keep only items whose `job_ids` citation set names this job id. */
+  job?: string;
 }
 
 /**
  * Runtime argument validation: low-level SDK servers never check the
  * tools/list schema, so the server re-validates on every call. Only the
- * five view dimensions are accepted; any other key — including caller
+ * six view dimensions are accepted; any other key — including caller
  * dir, root, cwd, path, config, send, post or frame options — is an
  * argument error rejected before any store read. `since` takes the same
  * 15m/2h/1d/epoch-ms/ISO grammar `phm mason thread --since` parses and
@@ -117,12 +123,15 @@ export function parseCommsMasonThreadArgs(
   if (args.contains !== undefined &&
       (typeof args.contains !== 'string' || args.contains.trim() === '' ||
         args.contains.length > OWNER_THREAD_CONTAINS_MAX)) return null;
+  if (args.job !== undefined &&
+      (typeof args.job !== 'string' || !MASON_THREAD_JOB.test(args.job))) return null;
   return {
     sinceMs,
     ...(beforeMs === undefined ? {} : { beforeMs }),
     ...(args.channel === undefined ? {} : { channel: args.channel as string }),
     ...(args.direction === undefined ? {} : { direction: args.direction as 'inbound' | 'outbound' }),
     ...(args.contains === undefined ? {} : { contains: args.contains as string }),
+    ...(args.job === undefined ? {} : { job: args.job as string }),
   };
 }
 
@@ -184,6 +193,7 @@ export async function readCommsMasonThread(
       ...(args.channel === undefined ? {} : { channel: args.channel }),
       ...(args.direction === undefined ? {} : { direction: args.direction }),
       ...(args.contains === undefined ? {} : { contains: args.contains }),
+      ...(args.job === undefined ? {} : { job: args.job }),
     });
     return { ...meta, ...view };
   } catch {

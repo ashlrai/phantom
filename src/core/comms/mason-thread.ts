@@ -25,6 +25,8 @@ import { scrubSecrets } from '../util/scrub.js';
 const TEXT_MAX = 500;
 /** Channel token the thread's `channel` filter accepts: the same lowercase label grammar every inbox `[src:]`/`[also:]` tag and owner channel satisfies, so a channel that can appear in the data can always be asked for. */
 export const MASON_THREAD_CHANNEL = /^[a-z0-9._-]{1,32}$/;
+/** The `job` slice's value rule — the same printable-label grammar every bus read's `--job` shares (1-128 chars, no whitespace edges or control bytes). */
+export const MASON_THREAD_JOB = /^[\x21-\x7e]{1,128}$/;
 /** Least to most settled; the thread shows the furthest one any source proves. */
 const RANK: readonly WorkItemState[] = ['RECEIVED', 'ASSIGNED', 'RUNNING', 'BLOCKED', 'VERIFIED'];
 
@@ -54,6 +56,15 @@ export interface MasonThreadOptions {
    * read applies. Bounded by `OWNER_THREAD_CONTAINS_MAX`.
    */
   contains?: string;
+  /**
+   * Keep only items whose `job_ids` citation set names this job — the
+   * order-trace links the merged item already reports, matched exactly
+   * under the shared printable-label rule (`MASON_THREAD_JOB`). An item
+   * carrying no job link never matches, so "everything Mason asked that
+   * routed to job X" is one filtered read across every channel instead of
+   * a page-through of `job_ids` on the whole thread.
+   */
+  job?: string;
   now: number;
   /** Seam for tests; default reads the real order trace. */
   trace?: (runsDir: string, now: number) => Promise<OrderTraceV1>;
@@ -195,7 +206,8 @@ export async function readMasonThread(opts: MasonThreadOptions): Promise<MasonTh
   const slice = items.filter(item =>
     (opts.channel === undefined || item.channel === opts.channel || item.also_on.includes(opts.channel)) &&
     (dir === undefined || item.dir === dir) &&
-    (needle === undefined || needle === '' || item.text.toLowerCase().replace(/\s+/g, ' ').includes(needle)));
+    (needle === undefined || needle === '' || item.text.toLowerCase().replace(/\s+/g, ' ').includes(needle)) &&
+    (opts.job === undefined || item.job_ids.includes(opts.job)));
   return { schema: MASON_THREAD_SCHEMA, as_of: nowIso, since: new Date(opts.sinceMs).toISOString(),
     ...(opts.beforeMs === undefined ? {} : { before: new Date(opts.beforeMs).toISOString() }), items: slice, gaps };
 }

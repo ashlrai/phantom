@@ -41,7 +41,7 @@ view slice, off the one shared adapter `fleet_owner_history` re-exports),
 `ashlr_comms_mason_thread` (read; the merged cross-channel thread
 `phm mason thread` prints — Mason's requests deduplicated across every
 channel with each item's reply state — narrowed by `since`/`before`/
-`channel`/`direction`/`contains`, off the one shared adapter
+`channel`/`direction`/`contains`/`job`, off the one shared adapter
 `fleet_mason_thread` re-exports),
 `ashlr_comms_leader_thread` (read; the merged Leader↔Mason conversation
 `phm leader thread` prints — inbox, outbox and plan-log journals joined

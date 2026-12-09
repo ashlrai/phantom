@@ -86,6 +86,7 @@ describe('ashlr_comms_mason_thread registration', () => {
         channel: { type: 'string', pattern: '^[a-z0-9._-]{1,32}$' },
         direction: { enum: ['inbound', 'outbound'] },
         contains: { type: 'string', minLength: 1, maxLength: 512 },
+        job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' },
       },
     });
     expect((tool!.inputSchema as { required?: string[] }).required ?? []).toEqual([]);
@@ -107,6 +108,7 @@ describe('ashlr_comms_mason_thread argument gates', () => {
       { channel: 'Bad Channel' }, { channel: 'has space' }, { channel: 'x'.repeat(33) }, { channel: 5 }, { channel: null },
       { direction: 'sideways' }, { direction: 1 }, { direction: null },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 }, { contains: null },
+      { job: '' }, { job: 'has space' }, { job: 'x'.repeat(129) }, { job: 5 }, { job: null },
     ]) {
       const result = await callNativeTool(NAME, args);
       expect(result.isError, JSON.stringify(args)).toBe(true);
@@ -156,7 +158,7 @@ describe('ashlr_comms_mason_thread read', () => {
     writeFileSync(join(leader, 'MASON-INBOX.md'), inboxLine);
     await g.inbound('imessage', 'mcp-key-dir', 'please answer this', NOW - 200_000);
     await sendOwnerReply({ text: 'Answering now.', idempotencyKey: 'reply-mcp' }, g.owner);
-    const view = async (extra: { beforeMs?: number; channel?: string; direction?: 'inbound' | 'outbound'; contains?: string } = {}) => {
+    const view = async (extra: { beforeMs?: number; channel?: string; direction?: 'inbound' | 'outbound'; contains?: string; job?: string } = {}) => {
       const result = await g.read({ sinceMs: NOW - 86_400_000, ...extra });
       if ('status' in result) throw new Error('expected the thread view, got unavailable');
       return result;
@@ -168,6 +170,9 @@ describe('ashlr_comms_mason_thread read', () => {
     expect((await view({ channel: 'slack' })).items.map(i => i.channel)).toEqual(['telegram']);
     expect((await view({ direction: 'outbound' })).items.map(i => i.dir)).toEqual(['out']);
     expect((await view({ contains: 'LOGIN page' })).items.map(i => i.text)).toEqual(['Fix the login page']);
+    // --job keeps only items whose order-trace job_ids cite it.
+    expect((await view({ job: 'RQ-ONE' })).items.map(i => i.text)).toEqual(['Fix the login page']);
+    expect((await view({ job: 'RQ-MISSING' })).items).toEqual([]);
     // The reply stamped at NOW falls outside the [since, before) ceiling.
     const beforeMs = NOW - 150_000;
     const bounded = await view({ beforeMs });
@@ -198,9 +203,11 @@ describe('ashlr_comms_mason_thread shared adapter', () => {
     expect(parseCommsMasonThreadArgs({ channel: 'telegram' }, now)).toEqual({ sinceMs: now - 86_400_000, channel: 'telegram' });
     expect(parseCommsMasonThreadArgs({ direction: 'inbound' }, now)).toEqual({ sinceMs: now - 86_400_000, direction: 'inbound' });
     expect(parseCommsMasonThreadArgs({ contains: 'deploy fix' }, now)).toEqual({ sinceMs: now - 86_400_000, contains: 'deploy fix' });
+    expect(parseCommsMasonThreadArgs({ job: 'RQ-ONE' }, now)).toEqual({ sinceMs: now - 86_400_000, job: 'RQ-ONE' });
     for (const bad of [
       { channel: 'Bad Channel' }, { channel: 'x'.repeat(33) }, { direction: 'sideways' },
       { since: 'bogus' }, { before: 'bogus' }, { contains: '' }, { contains: 'x'.repeat(513) },
+      { job: '' }, { job: 'has space' }, { job: 'x'.repeat(129) }, { job: 5 }, { job: null },
       { root: '/tmp/fake' }, { runsDir: '/tmp/x' }, { owner: {} }, { trace: () => {} }, { extra: 1 },
     ]) expect(parseCommsMasonThreadArgs(bad, now)).toBeNull();
     expect(COMMS_MASON_THREAD_DEFAULT_SINCE).toBe('1d');
