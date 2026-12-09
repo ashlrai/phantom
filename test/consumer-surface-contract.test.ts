@@ -113,5 +113,8 @@ describe('consumer surface contract CLI options and strict exit code', () => {
     expect(() => parseContractCliArgs(['--version', 'v4.0.0'])).toThrow(/Invalid --version/);
     expect(() => parseContractCliArgs(['--version', '4.0'])).toThrow(/Invalid --version/);
     expect(() => parseContractCliArgs(['--bogus'])).toThrow(/Unknown argument/);
+    expect(() => parseContractCliArgs(['--out'])).toThrow(/Missing value for --out/);
+    expect(() => parseContractCliArgs(['--out', '--strict'])).toThrow(/Missing value for --out/);
+    expect(() => parseContractCliArgs(['--out', '--version', '4.0.0'])).toThrow(/Missing value for --out/);
   });
 });
