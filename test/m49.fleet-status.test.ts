@@ -1352,9 +1352,15 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     writeFileSync(join(fleetDir, 'cutoff-observation-scheduler.json'), 'broken\n', { mode: 0o600 });
 
     const degraded = await buildFleetStatus(cfg);
+    const win = process.platform === 'win32';
     expect(degraded.cutoffCheckpoints).toMatchObject({
-      state: 'degraded', freshness: 'unknown', complete: false,
-      captureScheduler: { sourceState: 'degraded', state: 'degraded' },
+      state: win ? 'unsupported' : 'degraded',
+      freshness: win ? 'unsupported' : 'unknown',
+      complete: false,
+      captureScheduler: {
+        sourceState: win ? 'unsupported' : 'degraded',
+        state: win ? 'unsupported' : 'degraded',
+      },
       cutoffAuthority: false, denominatorComplete: false, policyEligible: false,
     });
     const authorityProjection = (status: typeof missing) => JSON.parse(JSON.stringify({
