@@ -704,6 +704,12 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
     const { autoDiscover } = await import('../improve/discover.js');
     const found = await autoDiscover();
     if (found.added) try { log(`cloud backlog: ${found.added} new item(s) discovered`); } catch { /* never throws */ }
+    // autoDiscover never throws — a degraded pass (feed errors, or the
+    // pass-level catch's own failure) arrives as found.errors, which the
+    // pass journal already records; surface the count on the tick log
+    // like the sibling syncs' degraded lines so an operator tailing the
+    // scheduler sees discovery is not fully healthy.
+    if (found.errors.length > 0) try { log(`cloud improve: discovery pass recorded ${found.errors.length} error(s)`) } catch { /* never throws */ }
     // Register unclosed backlog PRs into the outcome ledger before the launch
     // pick, so measured leverage (cloud/backlog.ts areaLeverage) keeps
     // ranking on fresh evidence instead of starving until someone runs

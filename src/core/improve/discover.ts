@@ -10681,7 +10681,18 @@ export async function autoDiscover(deps: AutoDiscoverDeps = {}): Promise<{ ran: 
     } catch { /* observability only */ }
     return { ran: true, added, errors: res.errors };
   } catch (err) {
-    return { ran: false, added: 0, errors: [err instanceof Error ? err.message : String(err)] };
+    const message = err instanceof Error ? err.message : String(err);
+    // Journal the failed pass too: until now a pass-level throw returned
+    // errors[] to the scheduler and vanished — no row meant the errors
+    // feed saw nothing and only the cadence feed's ~12h stall eventually
+    // fired, with no record of what failed. `added` stays null: how many
+    // items appendUserBacklogItems wrote before the throw is unknowable.
+    // Best-effort like the success-path append; a journal problem never
+    // blocks the error return.
+    try {
+      appendDiscoveryPass([`autoDiscover: ${message}`], null);
+    } catch { /* observability only */ }
+    return { ran: false, added: 0, errors: [message] };
   }
 }
 

@@ -11,7 +11,12 @@
  * that runs unattended, so a feed that started throwing went silent
  * forever — its items simply stopped being added while discovery kept
  * reporting success. `phm improve discover` printed the same errors as
- * warnings, but nobody runs it on a schedule.
+ * warnings, but nobody runs it on a schedule. The same was true one
+ * level up: a pass-level throw (the budget read, the hasNext probe,
+ * discoverBacklog itself or the backlog append) returned errors[] to the
+ * scheduler with no journal row at all, so the failure surfaced only as
+ * the cadence feed's ambiguous stall; autoDiscover now journals those
+ * passes under the 'autoDiscover' source with added:null.
  *
  * appendDiscoveryPass (src/core/improve/discovery-pass-journal.ts) now
  * appends one bounded {v:1, at, added, errors[]} row per pass that ran
@@ -302,7 +307,7 @@ export function discoveryErrorsCells(fold: DiscoveryErrorsFold): DiscoveryErrors
 // Item builders
 // ---------------------------------------------------------------------------
 
-const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-discovery.jsonl — appendDiscoveryPass in src/core/improve/discovery-pass-journal.ts writes one {v:1, at, added, errors[]} row per unattended discovery pass autoDiscover (src/core/improve/discover.ts) runs on the cloud scheduler\'s improve job; each errors[] entry is \'<source>: <message>\' from a discoverBacklog feed() isolation catch (the source is the feed function name, e.g. fleetLearningBacklogItems → src/core/improve/<name>-backlog.ts), a GitHub poll (\'default branch checks\', \'issues\') or the PHM_HOT_PATCH_LOG read. Until this feed the scheduler read only the pass\'s added count and dropped errors entirely — only `phm improve discover` printed them — so a feed that started throwing went silent forever while its items stopped being added.';
+const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-discovery.jsonl — appendDiscoveryPass in src/core/improve/discovery-pass-journal.ts writes one {v:1, at, added, errors[]} row per unattended discovery pass autoDiscover (src/core/improve/discover.ts) runs on the cloud scheduler\'s improve job, including passes whose own catch path threw (source \'autoDiscover\', added:null); each errors[] entry is \'<source>: <message>\' from a discoverBacklog feed() isolation catch (the source is the feed function name, e.g. fleetLearningBacklogItems → src/core/improve/<name>-backlog.ts), a GitHub poll (\'default branch checks\', \'issues\'), the PHM_HOT_PATCH_LOG read or the pass-level catch. Until this feed the scheduler read only the pass\'s added count and dropped errors entirely — only `phm improve discover` printed them — so a feed that started throwing went silent forever while its items stopped being added.';
 
 const NO_CHANGE = 'If the window has rolled forward the failures were a transient burst that has since stopped (a rotated journal, a GitHub outage, a pinned ops file mid-deploy), the source already recovers on retry, or the failing feed was retired — report no-change and name the evidence.';
 
@@ -322,6 +327,9 @@ function sourceKindText(source: string): string {
   }
   if (source.startsWith('Could not read the hot-patch log')) {
     return 'the PHM_HOT_PATCH_LOG read inside autoDiscover (src/core/improve/hot-patch.ts)';
+  }
+  if (source === 'autoDiscover') {
+    return 'the autoDiscover pass itself (src/core/improve/discover.ts) — the pass-level catch journals one row when the budget read, the hasNext probe, discoverBacklog or appendUserBacklogItems throws before a pass row can land';
   }
   return 'a recorded discovery error source';
 }

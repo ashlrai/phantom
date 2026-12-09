@@ -448,6 +448,19 @@ describe('cadence', () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining('cloud improve failed (pick boom)'));
   });
 
+  it('logs the discovery pass error count the pass journal records', async () => {
+    core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
+    discover.autoDiscover.mockResolvedValueOnce({ ran: true, added: 0, errors: ['fleetLearningBacklogItems: boom', 'issues: gh 502'] });
+    const log = vi.fn();
+    startCloudScheduler({}, { log });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    expect(log).toHaveBeenCalledWith('cloud improve: discovery pass recorded 2 error(s)');
+    // A clean pass logs nothing about discovery.
+    log.mockClear();
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_EVERY_MS);
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('discovery pass recorded'));
+  });
+
   it('a failing outcome sync never blocks the launch, and Stop holds it too', async () => {
     core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
     outcomes.syncCloudBacklogOutcomes.mockImplementation(() => { throw new Error('boom'); });
