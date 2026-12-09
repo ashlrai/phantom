@@ -769,7 +769,9 @@
 /test/improve-lane-capacity-backlog.test.ts @masonwyatt23
 /test/improve-lane-idle-backlog.test.ts @masonwyatt23
 /test/improve-lane-target-changes-backlog.test.ts @masonwyatt23
+/test/improve-launch-backlog.test.ts @masonwyatt23
 /test/improve-launch-cost-backlog.test.ts @masonwyatt23
+/test/improve-launch-pass-journal.test.ts @masonwyatt23
 /test/improve-launch-pressure-backlog.test.ts @masonwyatt23
 /test/improve-launch-retry-backlog.test.ts @masonwyatt23
 /test/improve-launch-verdict-backlog.test.ts @masonwyatt23

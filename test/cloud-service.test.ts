@@ -322,7 +322,7 @@ describe('runSelfImprove', () => {
     const h = selfHarness();
     const res = await runSelfImprove({ auto: true }, h.deps);
     expect(res.launched).toEqual([]);
-    expect(res.skipped).toEqual([{ itemId: firstBuiltin[0]!.id, reason: 'Self-improvement is turned off.' }]);
+    expect(res.skipped).toEqual([{ itemId: firstBuiltin[0]!.id, reason: 'Self-improvement is turned off.', failure: 'budget', satisfied: false }]);
     expect(listCloudTasks()).toEqual([]);
   });
 
@@ -361,7 +361,7 @@ describe('runSelfImprove', () => {
       doneCheck: async (item, repo) => { checked.push(`${item.id}@${repo}`); return item.id === 'done-1' ? 'satisfied' : 'open'; },
     }).deps);
     expect(res.launched.map((t) => t.backlogItemId)).toEqual([...p1, 'open-1']);
-    expect(res.skipped).toEqual([{ itemId: 'done-1', reason: 'Already satisfied on the default branch.' }]);
+    expect(res.skipped).toEqual([{ itemId: 'done-1', reason: 'Already satisfied on the default branch.', failure: null, satisfied: true }]);
     expect(checked).toEqual(['done-1@ashlrai/phantom', 'open-1@ashlrai/phantom']);
   });
 
@@ -369,7 +369,7 @@ describe('runSelfImprove', () => {
     padBacklog();
     const res = await runSelfImprove({ auto: false, count: 5 }, selfHarness().deps);
     expect(res.launched).toHaveLength(4);
-    expect(res.skipped).toEqual([{ itemId: backlogOrder()[4]!, reason: '4 of 4 cloud sessions are already running.' }]);
+    expect(res.skipped).toEqual([{ itemId: backlogOrder()[4]!, reason: '4 of 4 cloud sessions are already running.', failure: 'budget', satisfied: false }]);
   });
 
   it('auto: stops at the daily self-improvement cap', async () => {
@@ -377,7 +377,7 @@ describe('runSelfImprove', () => {
     padBacklog();
     const res = await runSelfImprove({ auto: true, count: 4 }, selfHarness().deps);
     expect(res.launched).toHaveLength(2);
-    expect(res.skipped).toEqual([{ itemId: backlogOrder()[2]!, reason: '2 of 2 self-improvement launches used today.' }]);
+    expect(res.skipped).toEqual([{ itemId: backlogOrder()[2]!, reason: '2 of 2 self-improvement launches used today.', failure: 'budget', satisfied: false }]);
   });
 
   it('stops the batch at the first failed launch instead of burning through the backlog', async () => {
