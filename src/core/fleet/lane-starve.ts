@@ -229,7 +229,7 @@ export function findStarvedLanes(
     // verdict first and fall back to the tolerant lane-column read only when
     // the line is not a dispatcher row at all.
     if (first !== '' && !KNOWN_STATUSES.has(status)) {
-      const marketRow = readyMarketLine(line, routerQueue, market?.promptTexts, market?.admission, market?.retryBlocks, market?.emptySkips, market?.deadJobs, market?.worktrees, market?.activeAttempts, market?.duplicateRequests, market?.repoPauses, market?.recoveryWaits, market?.terminalNoops, market?.precheckSkips, market?.launchHolds, market?.parks, market?.recuts, market?.targetWaits);
+      const marketRow = readyMarketLine(line, routerQueue, market?.promptTexts, market?.admission, market?.retryBlocks, market?.emptySkips, market?.deadJobs, market?.worktrees, market?.activeAttempts, market?.duplicateRequests, market?.repoPauses, market?.recoveryWaits, market?.terminalNoops, market?.precheckSkips, market?.launchHolds, market?.parks, market?.recuts, market?.targetWaits, market?.inflight);
       if (marketRow === 'invalid') continue;
       if (marketRow !== null) {
         attribute(marketRow.id, marketRow.hint, marketRow);
