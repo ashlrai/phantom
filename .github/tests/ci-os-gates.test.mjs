@@ -59,7 +59,7 @@ test('docs and unrelated source skip the OS legs; scripts, manifests, workflows,
 test('changing the install smoke runner selects the cross-platform install jobs', () => {
   const filter = readFileSync(new URL('../path-filters/phantom.yml', import.meta.url), 'utf8');
   const installBlock = /^xplat_install:\r?\n((?:^[ \t]+.*\r?\n|^\r?\n)*)/m.exec(filter)?.[1];
-  assert.match(installBlock ?? '', /^  - \.github\/scripts\/ci-install-smoke\.mjs\r?$/m);
+  assert.match(installBlock ?? '', /^ {2}- \.github\/scripts\/ci-install-smoke\.mjs\r?$/m);
 });
 
 test('an OS gate passes on success or a path-gate skip and fails on failure or cancellation', () => {
@@ -68,6 +68,49 @@ test('an OS gate passes on success or a path-gate skip and fails on failure or c
   assert.equal(osGateDecision({ fast: { result: 'cancelled' } }).ok, false);
   assert.equal(osGateDecision({ fast: { result: 'missing' } }).ok, false);
   assert.equal(osGateDecision({}).ok, false);
+});
+
+test('an OS gate with required Windows shards fails closed on missing, skipped, failed, or cancelled shards', () => {
+  const required = ['fast-windows-1', 'fast-windows-2'];
+  assert.equal(
+    osGateDecision(
+      {
+        'fast-windows-1': { result: 'success' },
+        'fast-windows-2': { result: 'success' },
+        'install-smoke-windows': { result: 'skipped' },
+      },
+      required,
+    ).ok,
+    true,
+  );
+  assert.equal(
+    osGateDecision(
+      { 'fast-windows-1': { result: 'success' } },
+      required,
+    ).ok,
+    false,
+  );
+  assert.equal(
+    osGateDecision(
+      { 'fast-windows-1': { result: 'success' }, 'fast-windows-2': { result: 'skipped' } },
+      required,
+    ).ok,
+    false,
+  );
+  assert.equal(
+    osGateDecision(
+      { 'fast-windows-1': { result: 'success' }, 'fast-windows-2': { result: 'failure' } },
+      required,
+    ).ok,
+    false,
+  );
+  assert.equal(
+    osGateDecision(
+      { 'fast-windows-1': { result: 'cancelled' }, 'fast-windows-2': { result: 'success' } },
+      required,
+    ).ok,
+    false,
+  );
 });
 
 test('hosted OS typecheck uses the Linux fast gate commands', () => {

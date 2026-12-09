@@ -381,7 +381,7 @@ describe('M30 CI workflow', () => {
     }
     for (const id of osReporters) expect(runners(jobs[id]!), id).toEqual(['ubuntu-latest']);
     for (const event of fastEvents) {
-      for (const id of ['fast-windows', 'fast-macos']) {
+      for (const id of ['fast-windows-1', 'fast-windows-2', 'fast-macos']) {
         expect(evaluateIf(jobs[id]!.if, event, 'full', '', 'false', 'false', 'false'), `${id} skipped when the diff is not OS-sensitive`).toBe(false);
         expect(evaluateIf(jobs[id]!.if, event, 'full', '', 'false', 'false', 'true'), `${id} runs when the diff is OS-sensitive`).toBe(true);
       }
@@ -391,8 +391,10 @@ describe('M30 CI workflow', () => {
       }
     }
     // Classification cannot serialize or suppress the longest fast job.
-    expect(evaluateIf(jobs['fast-windows']!.if, 'workflow_dispatch', 'full')).toBe(false);
-    expect(evaluateIf(jobs['fast-windows']!.if, 'workflow_dispatch', 'full', '', 'false', 'false', 'false', false, 'false', true)).toBe(true);
+    for (const id of ['fast-windows-1', 'fast-windows-2']) {
+      expect(evaluateIf(jobs[id]!.if, 'workflow_dispatch', 'full')).toBe(false);
+      expect(evaluateIf(jobs[id]!.if, 'workflow_dispatch', 'full', '', 'false', 'false', 'false', false, 'false', true)).toBe(true);
+    }
     expect(evaluateIf(jobs['fast-macos']!.if, 'workflow_dispatch', 'full', '', 'false', 'false', 'false', false, 'false', true)).toBe(false);
     expect(jobs.quick!.needs).toBeUndefined();
     // The required gate and typecheck report for every PR and merge queue lane.
@@ -454,11 +456,13 @@ describe('M30 CI workflow', () => {
     expect(paths.stdout.trim().split(/\r?\n/)).toEqual(WINDOWS_FAST_TESTS);
     const workflow = parse(ciYml);
     expect(workflow.on.workflow_dispatch.inputs.windows_fast).toMatchObject({ type: 'boolean', default: false });
-    const steps = workflow.jobs['fast-windows'].steps;
-    expect(steps.find((step: { name: string }) => step.name === 'Run Windows regression suites')).toMatchObject({
-      if: "github.event_name == 'workflow_dispatch'",
-      run: expect.stringContaining('node scripts/test-ci.mjs "${windows_tests[@]}"'),
-    });
+    for (const [jobId, shardLabel] of [['fast-windows-1', '1/2'], ['fast-windows-2', '2/2']] as const) {
+      const steps = workflow.jobs[jobId].steps;
+      expect(steps.find((step: { name: string }) => step.name === `Run Windows regression suites (shard ${shardLabel})`)).toMatchObject({
+        if: "github.event_name == 'workflow_dispatch'",
+        run: expect.stringContaining('node scripts/test-ci.mjs "${windows_tests[@]}"'),
+      });
+    }
   });
 
   it('qualifies the tag full job set on the six-hour schedule with the documented Mac and service delta', () => {
@@ -489,7 +493,7 @@ describe('M30 CI workflow', () => {
     expect(receipt.permissions).toBeUndefined();
     expect(receipt.needs.slice().sort()).toEqual(Object.keys(jobs).filter(id =>
       !['master-full', 'fixup-queue', 'release-suites', 'release-gate-autotag',
-        'fast-windows', 'fast-macos', 'install-smoke-linux', 'install-smoke-windows', 'install-smoke-macos',
+        'fast-windows-1', 'fast-windows-2', 'fast-macos', 'install-smoke-linux', 'install-smoke-windows', 'install-smoke-macos',
         'gate-linux', 'gate-windows', 'gate-macos', 'security-gate'].includes(id)).sort());
     expect(runs('master-full', 'schedule', 'refs/heads/master')).toBe(true);
     expect(runs('master-full', 'schedule', 'refs/heads/master', '0,30 * * * *')).toBe(false);
@@ -1257,15 +1261,16 @@ echo pending=true; exit 2
       if (matrix?.shard) return matrix.shard.map((shard) => job.name.replace('${{ matrix.shard }}', String(shard)));
       return [job.name];
     });
-    expect(names).toHaveLength(39);
-    expect(new Set(names).size).toBe(39);
+    expect(names).toHaveLength(40);
+    expect(new Set(names).size).toBe(40);
     expect(names).toContain('Gate (linux)');
     expect(names).toContain('Gate (windows)');
     expect(names).toContain('Gate (macos)');
     expect(names).toContain('install smoke (linux)');
     expect(names).toContain('install smoke (windows)');
     expect(names).toContain('install smoke (macos)');
-    expect(names).toContain('Fast gate (windows)');
+    expect(names).toContain('Fast gate (windows 1/2)');
+    expect(names).toContain('Fast gate (windows 2/2)');
     expect(names).toContain('Fast gate (macos)');
     expect(names).toContain('Release suites (build + signing path)');
     expect(names).toContain('Dispatch Auto-tag for green release-gate SHA');
