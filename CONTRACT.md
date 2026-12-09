@@ -7355,6 +7355,12 @@ match, never an error and never a widened one.
 
 `src/core/agents/bus-identity.ts`: `stableAgentId(handle): string` (`agt_` + 20 hex),
 `agentAddress(handle)`, `resolveAgent(registry, ref)`, `agentLabels(identity)`,
+`agentIdentityRunsOnProvider(identity, provider)` (the `phm agents bus id
+list --provider` read predicate: true when any runtime the identity recorded
+runs on the provider — the whole card stays, never a narrowed runtime list —
+so an identity that ran on several providers answers under each; seat
+participants match on their own `provider` field and registry channels stay
+unfiltered context),
 `agentIdentityKeys(options?)`, `agentAddressMatcher(identityOf, label)`,
 `agentRefAddressMatcher(ref, registry, identityOf?)` (the read-filter
 predicate every caller-supplied agent ref shares — `inbox`/`channel read`

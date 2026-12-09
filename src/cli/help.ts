@@ -491,10 +491,10 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     jsonShape: '{schemaVersion, providers[], wakeKinds[], bodyKinds[], workStatuses[], claimKeyForms[], claimLeaseMs:{min,max}, claimsGrantExecutionAuthority:false}',
   },
   {
-    usage: 'ashlr agents bus id register|list|show [<handle|ref>] [--cli <cli>] [--model <m>] [--alias <label>] [--root <abs>] [--json]',
+    usage: 'ashlr agents bus id register|list|show [<handle|ref>] [--cli <cli>] [--provider <p>] [--model <m>] [--alias <label>] [--root <abs>] [--json]',
     description: 'Stable agent identity registry beside the local bus store: one agt_ id per handle across providers and models. id show resolves one ref — or PHM_AGENT_ID — to its identity card, channels and agent: address. Identities are routing names, never authentication.',
     safety: 'append',
-    jsonShape: '{status:created|updated|unchanged, identity:{id, handle, aliases[], runtimes[]}} | {status:ok, identities[], channels[]} | {status:ok, ref, self, identity, channels[], address, cli?} | {status:unknown|invalid|unavailable|unset, reason}',
+    jsonShape: '{status:created|updated|unchanged, identity:{id, handle, aliases[], runtimes[]}} | {status:ok, identities[], channels[], participants[], provider?} | {status:ok, ref, self, identity, channels[], address, cli?} | {status:unknown|invalid|unavailable|unset, reason}',
   },
   {
     usage: 'ashlr agents bus dm|handoff|channel <create|join|leave|post> ... [--priority P0..P3] [--wake|--no-wake] [--root <abs>] [--json]',
