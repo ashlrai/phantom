@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { projectBusWorkFeed } from '../src/core/agents/bus-work-feed.js';
-import { busWorkFeedExchangeMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, busWorkJobDivergedResult, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView,
+import { busWorkFeedExchangeMatcher, busWorkFeedHolderMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, busWorkJobDivergedResult, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView,
   sliceBusWorkFeedView, type BusWorkFeedClaims, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../src/core/agents/bus-work-feed-read.js';
 import { createAgentChannel, registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { workFeedSchema, type Participant, WORK_STATUSES } from '../src/core/agents/bus-v2-schema.js';
@@ -912,6 +912,81 @@ describe('work-feed view filters', () => {
         writeFileSync(join(bad, 'agent-identities', 'registry.json'), '{invalid', { mode: 0o600 });
         expect(shown('atlas', bad)).toEqual(['alias', 'caseenv', 'handle', 'other']);
         expect(shown('agent:atlas', bad)).toEqual(['alias', 'caseenv', 'other']);
+      } finally { rmSync(bad, { recursive: true, force: true }); }
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('matches --holder over the claims join hold owners under the same identity-label rule', () => {
+    const root = mkdtempSync(join(tmpdir(), 'bus-feed-holder-'));
+    try {
+      expect(registerAgentIdentity({ handle: 'atlas', aliases: ['a-cloud'] }, { root }).status).toBe('created');
+      expect(registerAgentIdentity({ handle: 'nova' }, { root }).status).toBe('created');
+      const jobs = [
+        viewJob({ id: 'held-handle', owner: 'agent:nova', updatedAt: 400 }),
+        viewJob({ id: 'held-alias', owner: 'agent:nova', updatedAt: 300 }),
+        viewJob({ id: 'held-mixed', owner: 'agent:nova', updatedAt: 200 }),
+        viewJob({ id: 'free', owner: 'agent:nova', updatedAt: 100 }),
+      ];
+      const claims: BusWorkFeedClaims = { source: 'available', truncated: false, holds: [
+        { jobId: 'held-handle', claimKey: 'repo:ashlrai/phantom', owner: 'agent:atlas', leaseUntil: 500,
+          origin: 'resource', sourceId: 'work:x' },
+        { jobId: 'held-alias', claimKey: 'repo:ashlrai/phantom', owner: 'a-cloud', leaseUntil: 500,
+          origin: 'resource', sourceId: 'work:y' },
+        // One matching hold is enough: 'held-mixed' also carries a nova hold.
+        { jobId: 'held-mixed', claimKey: 'repo:ashlrai/phantom', owner: 'atlas', leaseUntil: 500,
+          origin: 'resource', sourceId: 'work:z' },
+        { jobId: 'held-mixed', claimKey: 'queue:q', owner: 'agent:nova', leaseUntil: 500,
+          origin: 'queue', sourceId: 'work:w' },
+        // A hold on a job the feed does not list never fabricates a match.
+        { jobId: 'ghost', claimKey: 'repo:ashlrai/phantom', owner: 'agent:atlas', leaseUntil: 500,
+          origin: 'resource', sourceId: 'work:g' },
+      ] };
+      const result = okResult(jobs, claims);
+      const shown = (holder: string, at: string = root): string[] => {
+        const view = projectBusWorkFeedView(result, { holderMatch: busWorkFeedHolderMatcher(holder, { root: at }) });
+        if (view.status !== 'ok') throw new Error('expected an ok view');
+        return view.jobs.map(job => job.id).sort();
+      };
+      // atlas and every spelling of her identity hold all three jobs — the
+      // hold rows' recorded owner labels resolve through the registry.
+      for (const ref of ['atlas', 'a-cloud', 'agent:atlas']) {
+        expect(shown(ref)).toEqual(['held-alias', 'held-handle', 'held-mixed']);
+      }
+      // nova holds only 'held-mixed' — her other holds sit on jobs she does
+      // not hold, and 'free' carries no hold at all.
+      expect(shown('nova')).toEqual(['held-mixed']);
+      expect(shown('ghost')).toEqual([]);
+      // Holds regroup under the shown jobs only.
+      const atlasView = projectBusWorkFeedView(result, { holderMatch: busWorkFeedHolderMatcher('atlas', { root }) });
+      expect(atlasView.status === 'ok' && atlasView.claims?.holds.map(hold => hold.jobId).sort())
+        .toEqual(['held-alias', 'held-handle', 'held-mixed', 'held-mixed']);
+      // The filter composes with the other dimensions like every feed filter.
+      const composed = projectBusWorkFeedView(result, {
+        holderMatch: busWorkFeedHolderMatcher('atlas', { root }), status: 'done' });
+      expect(ids(composed)).toEqual([]);
+      const composedHit = projectBusWorkFeedView(result, {
+        holderMatch: busWorkFeedHolderMatcher('nova', { root }), status: 'queued' });
+      expect(ids(composedHit)).toEqual(['held-mixed']);
+      // A read without the claims join decides over an empty hold set —
+      // honest empty, never a guessed holder.
+      expect(ids(projectBusWorkFeedView(okResult(jobs), { holderMatch: busWorkFeedHolderMatcher('atlas', { root }) }))).toEqual([]);
+      // An unavailable hold table is equally honest: claims.source says so
+      // and no job lists.
+      const unavailable = okResult(jobs, { source: 'unavailable', truncated: false, holds: [] });
+      expect(ids(projectBusWorkFeedView(unavailable, { holderMatch: busWorkFeedHolderMatcher('atlas', { root }) }))).toEqual([]);
+      // An unresolvable ref or unreadable registry keeps exact-label
+      // matching — 'Atlas' names no registered label, so only a hold row
+      // literally owned 'Atlas' would match; none does.
+      expect(shown('Atlas')).toEqual([]);
+      const bad = mkdtempSync(join(tmpdir(), 'bus-feed-holder-bad-'));
+      try {
+        mkdirSync(join(bad, 'agent-identities'), { mode: 0o700 });
+        writeFileSync(join(bad, 'agent-identities', 'registry.json'), '{invalid', { mode: 0o600 });
+        // Exact-label fallback: 'atlas' finds only the hold literally owned
+        // 'atlas' (held-mixed); 'agent:atlas' finds only the hold literally
+        // owned 'agent:atlas' (held-handle) — never the alias rows.
+        expect(shown('atlas', bad)).toEqual(['held-mixed']);
+        expect(shown('agent:atlas', bad)).toEqual(['held-handle']);
       } finally { rmSync(bad, { recursive: true, force: true }); }
     } finally { rmSync(root, { recursive: true, force: true }); }
   });

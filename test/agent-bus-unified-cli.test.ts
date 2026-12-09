@@ -2075,6 +2075,19 @@ describe('phm agents bus (unified)', () => {
     expect((await run(['work', 'feed', '--claims'])).json.claims.holds)
       .toEqual([expect.objectContaining({ jobId: 'RQ-FEED', claimKey: 'repo:ashlrai/phantom', owner: 'atlas' })]);
 
+    // --holder keeps only jobs one agent holds a live claim on — the
+    // holder-side counterpart of --owner decided over the claims join's
+    // bounded hold set, implied like --claimable/--open.
+    expect((await run(['work', 'feed', '--holder', 'atlas'])).json)
+      .toMatchObject({ status: 'ok', jobs: [{ id: 'RQ-FEED' }],
+        claims: { source: 'available' } });
+    expect((await run(['work', 'feed', '--holder', 'agent:atlas'])).json.jobs
+      .map((job: { id: string }) => job.id)).toEqual(['RQ-FEED']);
+    expect((await run(['work', 'feed', '--holder', 'ghost'])).json)
+      .toMatchObject({ status: 'ok', jobs: [] });
+    expect((await run(['work', 'feed', '--holder', 'atlas', '--status', 'done'])).json.jobs).toEqual([]);
+    expect(await run(['work', 'feed', '--holder', 'bad owner'])).toMatchObject({ code: 2 });
+
     // --jobs is the reverse join: the claim names the feed job it blocks,
     // with the retained post/status receipt citations behind it.
     const withJobs = await run(['claim', 'list', '--jobs']);

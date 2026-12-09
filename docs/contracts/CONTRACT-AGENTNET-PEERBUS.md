@@ -140,14 +140,14 @@ work-feed`, `phm agents bus work feed`, `GET /api/verse/agent-bus/work-feed`
 and `fleet_work_feed` share: `--claims`, `--open`, `--claimable`,
 `--diverged`, `--status`,
 `--job`, `--repo`, `--provider`, `--tier`, `--to`, `--with`, `--owner`,
-`--exclude-owner`, `--channel`, `--topic`, `--result`, `--id`, `--since`,
+`--exclude-owner`, `--holder`, `--channel`, `--topic`, `--result`, `--id`, `--since`,
 `--before`, `--contains` and `--limit`,
 alongside the read-filter names it shares (`--to`, `--since`, `--before`,
 `--contains`, `--id`, `--job`, `--result`). The parsed query applies the
 `projectBusWorkFeedView` filters and the `sliceBusWorkFeedView` page bound to
 the same `readBusWorkFeed` projection, so a peer's filtered feed can never
 disagree with the local surfaces about what a value means; the claims join
-rides `--claims`/`--open`/`--claimable` exactly like the other readers.
+rides `--claims`/`--open`/`--claimable`/`--holder` exactly like the other readers.
 `peers mesh` takes no query — passing one throws — `peers read` and every
 other verb refuse the feed-only flags, and the read-only peer-inbox filters
 (`--from`, `--exclude-from`, `--kind`, `--body-kind`, `--priority`,

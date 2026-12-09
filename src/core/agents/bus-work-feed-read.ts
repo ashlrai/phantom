@@ -395,6 +395,18 @@ export function busWorkFeedOwnerMatcher(owner: string, options: { root?: string 
 }
 
 /**
+ * Claim-holder matcher for the feed `--holder`/`holder` filter — the same
+ * identity-label contract `busWorkFeedOwnerMatcher` applies to announcers,
+ * decided over each live hold's recorded `owner` label instead of the job's:
+ * a handle, `agent:<handle>`, stable id or alias matches every label of that
+ * identity, and an unresolvable ref or unreadable registry keeps
+ * exact-label matching, so unknown identity state never widens the filter.
+ */
+export function busWorkFeedHolderMatcher(holder: string, options: { root?: string } = {}): (owner: string) => boolean {
+  return feedLabelMatcher(holder, options);
+}
+
+/**
  * The feed `--to` filter's addressed-to-agent matcher under the pending-work
  * rule every other addressed surface shares — `bus next`, the `work mine`
  * digest's jobs/next/handoffs/wakes/inbox sections and `agents bus inbox`:
@@ -511,6 +523,20 @@ export interface BusWorkFeedViewFilters {
    */
   excludeOwnerMatch?: (owner: string) => boolean;
   /**
+   * Claim-holder predicate over each live hold's recorded `owner` label —
+   * the `busWorkFeedHolderMatcher` the feed `--holder`/`holder` filter builds,
+   * the holder-side counterpart of `ownerMatch`: a job lists only when at
+   * least one live hold on its declared claim keys names an owner label this
+   * predicate accepts, so "which announced jobs is this agent or seat holding"
+   * is one filtered read under the same identity-label rule `--owner` applies
+   * to announcers. The match reads the claims join's bounded hold set — a
+   * read without it, or one whose hold scan truncated, lists only the holds
+   * it provably saw and never a fabricated holder; `claims.source`/
+   * `claims.truncated` report the same coverage the `--claims` join already
+   * carries, so a partial hold window never passes a subset off as the whole.
+   */
+  holderMatch?: (owner: string) => boolean;
+  /**
    * Keep only jobs whose descriptive text carries the needle as a
    * case-insensitive substring — the announcement title, the newest status
    * detail, the declared dispatch scope/acceptance and the newest
@@ -621,9 +647,10 @@ export function busWorkFeedJobCitesEnvelope(job: BusWorkFeedJob, id: string): bo
 
 /**
  * Client-side `--status`/`--job`/`--repo`/`--provider`/`--priority`/`--tier`/`--claimable`/`--since`/`--before`/
- * `--to`/`--with`/`--owner`/`--exclude-owner`/`--contains`/`--channel`/`--topic`/`--result`/`--diverged`/`--id`/`--key` filters and newest-first ordering shared by
+ * `--to`/`--with`/`--owner`/`--exclude-owner`/`--holder`/`--contains`/`--channel`/`--topic`/`--result`/`--diverged`/`--id`/`--key` filters and newest-first ordering shared by
  * the feed CLIs;
- * the matchers are the `busWorkFeedPendingToMatcher`/`busWorkFeedOwnerMatcher`
+ * the matchers are the `busWorkFeedPendingToMatcher`/`busWorkFeedOwnerMatcher`/
+ * `busWorkFeedHolderMatcher`
  * predicates. `since` keeps jobs whose `updatedAt` — the newest status
  * receipt time, or the announcement's while no status has moved the job —
  * reaches the cutoff, so "which jobs moved lately" is one filtered read
@@ -637,6 +664,9 @@ export function busWorkFeedJobCitesEnvelope(job: BusWorkFeedJob, id: string): bo
  * claimable, and a read without the claims join has no field to match, so it
  * answers an honest empty view. `--open` keeps queued/rescheduled candidates
  * with declared keys; only complete holds can exclude a fully held job.
+ * `--holder` keeps only jobs carrying a live hold whose recorded owner label
+ * satisfies the holder predicate — the claims-join counterpart of
+ * `--owner`/`--exclude-owner`, decided over the same bounded hold set.
  * Non-ok results pass through untouched;
  * nothing is fabricated for a refused or unavailable read.
  */
@@ -648,6 +678,14 @@ export function projectBusWorkFeedView(result: BusWorkFeedReadResult, filters: B
   // needle is the empty substring and narrows nothing.
   const containsNeedle = filters.contains === undefined ? undefined
     : filters.contains.toLowerCase().replace(/\s+/g, ' ').trim();
+  // A holder filter narrows to the jobs carrying at least one live hold whose
+  // recorded owner label satisfies the predicate — decided once over the same
+  // bounded claims join `--claims`/`--claimable` consume. A read without the
+  // join (or one whose hold scan found nothing) yields the empty set, so the
+  // filter answers an honest empty view rather than matching every job.
+  const holderJobs = filters.holderMatch === undefined ? undefined
+    : new Set((result.claims?.holds ?? [])
+        .filter(hold => filters.holderMatch!(hold.owner)).map(hold => hold.jobId));
   const jobs = result.jobs
     .filter(job => (filters.status === undefined || job.status === filters.status)
       && (filters.jobId === undefined || job.id === filters.jobId)
@@ -664,6 +702,7 @@ export function projectBusWorkFeedView(result: BusWorkFeedReadResult, filters: B
         : filters.toMatch === undefined || filters.toMatch(job.to, job.owner))
       && (filters.ownerMatch === undefined || filters.ownerMatch(job.owner))
       && (filters.excludeOwnerMatch === undefined || !filters.excludeOwnerMatch(job.owner))
+      && (holderJobs === undefined || holderJobs.has(job.id))
       && (filters.channel === undefined || job.to.startsWith(`group:${filters.channel}:`))
       && (filters.topic === undefined || groupAddressTopicOf(job.to) === filters.topic)
       && (filters.result === undefined || job.result?.outcome === filters.result)
