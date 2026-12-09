@@ -4891,7 +4891,11 @@ export async function tick(
     // capped per day and deduped by taskId inside the sync — so the
     // distillation journal (~/.ashlr/racing/) accumulates real evidence
     // instead of staying empty. Independent of selfImprove: the flag is its
-    // own opt-in. launchOffTickJob keeps it single-flight.
+    // own opt-in. launchOffTickJob keeps it single-flight. The sync's skip
+    // reasons are the only diagnostic an enabled-but-empty journal leaves —
+    // surface them in the off-tick history like the sibling syncs do, so a
+    // racing-outcome backlog item can name the recorded cause instead of
+    // guessing at missing machinery.
     if (
       offTickMaintenance && !stopRequested() &&
       liveCfg.foundry?.modelRacing?.enabled === true &&
@@ -4899,7 +4903,10 @@ export async function tick(
     ) {
       launchOffTickJob('model-race', async signal => {
         const { syncModelRaceSample } = await import('../fleet/model-race-sync.js');
-        await syncModelRaceSample(liveCfg, { signal });
+        const result = await syncModelRaceSample(liveCfg, { signal });
+        if (result.raced) return;
+        if (result.reason === 'race-error') throw new Error(`model-race sync failed: ${result.reason}`);
+        return skipTickPhase(result.reason);
       }, { deadlineMs: TICK_PHASE_MODEL_RACE_MS, parentSignal: opts.signal, log: phaseLog });
     }
     if (

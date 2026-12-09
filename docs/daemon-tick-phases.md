@@ -396,6 +396,24 @@ rather than double up, attempts the self-gated nightly retro every pass, and
 honors the same `ASHLR_RETRO_SWEEP_TIMER` kill switch and test-runner
 default. It is best-effort, never throws, and writes only under
 `~/.ashlr/learn/`.
+A `model-race` off-tick job runs on every 20th resident tick while
+`foundry.modelRacing.enabled` is set — its own opt-in, independent of the
+`selfImprove` cadence — and calls `syncModelRaceSample`
+(`src/core/fleet/model-race-sync.ts`), which picks one eligible queued
+autonomy item and runs it through both the local and frontier engines via
+`raceTask` (`src/core/fleet/model-racing.ts`), persisting the
+secret-scrubbed race record to `~/.ashlr/racing/<date>.jsonl`. The sync is
+bounded (six races per UTC day, thirty minutes between races, per-taskId
+dedup, both engines probed and a frontier judge resolved before any
+spend) and never throws: every gate it cannot pass comes back as a skip
+reason. The job surfaces that outcome in the off-tick history — a raced
+pass settles `ok`, a designed skip (`journal-incomplete`, `daily-cap`,
+`min-interval`, `no-candidates`, `engine-unavailable:<engine>`,
+`no-judge`, `aborted`) settles `skipped` with the reason in `lastError`,
+and `race-error` settles `degraded` — so an enabled-but-empty journal's
+standing cause is recorded on the `model-race` phase's `offTick` fields
+rather than guessed. It is best-effort, never throws, and writes only the
+racing journal.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -487,6 +505,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `judge-playbook-sync` | 1 min       | `TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS`; resident off-tick judge-trace → playbook lesson feed, acePlaybook-gated |
 | `scorecard-snapshot` | 2 min          | `TICK_PHASE_SCORECARD_SNAPSHOT_MS`; resident off-tick fleet scorecard → scorecard-history journal feed |
 | `eval-prs-export` | 2 min          | `TICK_PHASE_EVAL_PRS_EXPORT_MS`; interval-gated resident off-tick gh → metrics/eval-prs.json feed |
+| `model-race`     | 30 min           | `TICK_PHASE_MODEL_RACE_MS`; every-20th-tick resident off-tick sampled local-vs-frontier race, modelRacing-gated |
 | `learn-propose`   | 1 min            | `TICK_PHASE_LEARN_PROPOSE_MS`; resident off-tick jobs-ledger → harness-hypothesis feed |
 | `judge-lessons`  | 1 min            | `TICK_PHASE_JUDGE_LESSONS_MS`; resident off-tick judge-trace → ACE judge-playbook lesson feed (acePlaybook only) |
 | `experiment-stamp` | 1 min       | `TICK_PHASE_EXPERIMENT_STAMP_MS`; resident off-tick live-exposure → router-queue.md arm-label writer |

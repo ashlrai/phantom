@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AshlrConfig, DaemonTick } from '../src/core/types.js';
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
 
-const mocks = vi.hoisted(() => ({ heal: vi.fn(), ancillary: vi.fn(), reflection: vi.fn(), backlog: vi.fn(), dispatch: vi.fn(), merge: vi.fn(), bridge: vi.fn(), scorecard: vi.fn(() => ({ wrote: false })), proposeSync: vi.fn(async () => ({ state: 'ok', jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0 })), prRatingSync: vi.fn(async () => ({ state: 'ok', scanned: 0, rated: 0, skipped: 0, written: 0 })) }));
+const mocks = vi.hoisted(() => ({ heal: vi.fn(), ancillary: vi.fn(), reflection: vi.fn(), backlog: vi.fn(), dispatch: vi.fn(), merge: vi.fn(), bridge: vi.fn(), scorecard: vi.fn(() => ({ wrote: false })), proposeSync: vi.fn(async () => ({ state: 'ok', jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0 })), prRatingSync: vi.fn(async () => ({ state: 'ok', scanned: 0, rated: 0, skipped: 0, written: 0 })), modelRaceSync: vi.fn(async (): Promise<{ raced: boolean; reason: string; taskId?: string; winner?: 'local' | 'frontier' | 'tie'; localScore?: number; frontierScore?: number; scoreDelta?: number }> => ({ raced: false, reason: 'no-candidates' })) }));
 vi.mock('node:child_process', async original => {
   const actual = await original<typeof import('node:child_process')>();
   return { ...actual, spawn: (...args: Parameters<typeof actual.spawn>) =>
@@ -28,6 +28,9 @@ vi.mock('../src/core/learn/propose-sync.js', () => ({ syncHarnessProposals: mock
 // Wholesale mock: keeps the pr-rating-sync off-tick job deterministic — the
 // real syncPrRating scans repos and ledgers past the off-tick settle window.
 vi.mock('../src/core/metrics/pr-rating-sync.js', () => ({ syncPrRating: mocks.prRatingSync }));
+// Wholesale mock: keeps the model-race off-tick job deterministic — the real
+// syncModelRaceSample reads autonomy queues and resolves engines/judges.
+vi.mock('../src/core/fleet/model-race-sync.js', () => ({ syncModelRaceSample: mocks.modelRaceSync }));
 vi.mock('../src/core/portfolio/backlog.js', () => ({ buildBacklog: mocks.backlog }));
 vi.mock('../src/core/swarm/runner.js', () => ({ runSwarm: mocks.dispatch }));
 vi.mock('../src/core/fleet/automerge-pass.js', () => ({ runAutoMergePass: mocks.merge }));
@@ -219,3 +222,31 @@ it.each(['empty', 'missing', 'throws'])('handles %s self-heal results conservati
   const [afterHeal] = mocks.backlog.mock.calls[1]!;
   expect(afterHeal.invalidate).toEqual({ repos: kind === 'empty' ? [] : initial.repos, scanners: ['queued-autonomy'] });
 });
+
+it('settles the model-race off-tick job with its recorded outcome', async () => {
+  const racingCfg = () => makeCfg({ foundry: { counterfactual: false, outcomeWatcher: false, selfImprove: false, modelRacing: { enabled: true } } as AshlrConfig['foundry'] });
+  const modelRaceJob = () => offTickJobsSnapshot().find((job) => job.name === 'model-race');
+
+  // A designed skip lands in the off-tick history with its reason — the only
+  // diagnostic an enabled-but-empty racing journal leaves.
+  mocks.modelRaceSync.mockResolvedValue({ raced: false, reason: 'no-candidates' });
+  clearCadence();
+  await tick(racingCfg(), { dryRun: false, offTickMaintenance: true });
+  await vi.waitFor(() => expect(modelRaceJob()).toMatchObject({ running: false, lastStatus: 'skipped', lastError: 'no-candidates' }));
+  expect(mocks.modelRaceSync).toHaveBeenCalledTimes(1);
+
+  // A raced pass settles ok with no error.
+  mocks.modelRaceSync.mockResolvedValue({ raced: true, reason: 'raced', taskId: 'task-1', winner: 'frontier', localScore: 1, frontierScore: 3, scoreDelta: 2 });
+  clearCadence();
+  await tick(racingCfg(), { dryRun: false, offTickMaintenance: true });
+  await vi.waitFor(() => expect(modelRaceJob()).toMatchObject({ running: false, lastStatus: 'ok' }));
+  expect(modelRaceJob()?.lastError).toBeUndefined();
+
+  // A race error settles degraded rather than masquerading as a designed skip.
+  mocks.modelRaceSync.mockResolvedValue({ raced: false, reason: 'race-error' });
+  clearCadence();
+  await tick(racingCfg(), { dryRun: false, offTickMaintenance: true });
+  await vi.waitFor(() => expect(modelRaceJob()).toMatchObject({ running: false, lastStatus: 'degraded' }));
+  expect(modelRaceJob()?.lastError).toContain('race-error');
+  expect(mocks.modelRaceSync).toHaveBeenCalledTimes(3);
+}, 30_000);
