@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -9,7 +9,8 @@ const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach(root => rmSync(root, { recursive: true, force: true })));
 
 function workspace(): string {
-  const root = mkdtempSync(join(tmpdir(), 'bus-restart-recipe-'));
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'bus-restart-recipe-'));
+  if (process.platform !== 'win32') chmodSync(root, 0o700);
   roots.push(root);
   return root;
 }
