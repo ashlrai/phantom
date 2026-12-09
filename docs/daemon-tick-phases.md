@@ -663,6 +663,41 @@ never creates a verdict-free registry (an existing file is what activates
 mid-experiment A/B bucketing). The write dedups on decision content, so an
 unchanged evidence window rewrites nothing. It is best-effort, never
 throws, and writes only the promotions registry.
+A `route-shadow-eval-sync` off-tick job on the same `selfImprove` cadence
+replays the `route.shadow-request.v1` rows `phm route decide` appends per
+dispatchd-typed-route sample — the production request stream — past its
+`metrics/route.shadow-eval.json` byte-offset watermark through
+`evaluateShadowPolicy` on fresh route sources, router outcomes and
+controller-quality receipts, appending the advisory `route.shadow.v1`
+records (`dispatched:false`) the shadow report, `phm route explain`'s
+`shadow_comparison`, the router-tune cohort shadow block and the shadow
+backlogs read
+(`src/core/router/shadow-request-sync.ts`). Every registered policy the
+run's evidence supports evaluates each request —
+`class-failure-avoidance` always, `tune-weights` whenever the
+`router.weights.v1` journal retains a class-scoped proposal — capped per
+run, abortable, and deferred rather than guessed when the evidence reads
+fail; the watermark never passes a row still awaiting evaluation. It is
+best-effort, never throws, and writes only the shadow ledger and watermark
+under the runs dir. Every completed pass also journals one bounded row to
+`metrics/improve-route-shadow-eval-sync.jsonl`
+(`src/core/improve/route-shadow-eval-pass-journal.ts`) — healthy and
+designed-absence passes included, so the journal doubles as the pass's
+heartbeat — carrying the request-journal read state and the
+seen/invalid/evaluated/failed/deferred tallies; a pass that threw before
+reporting journals a `pass-error` row. Recurring adverse rows
+(`pass-error`, `src-requests-<state>` for an unreadable or non-file
+request journal — 'missing' is the designed absence on an install whose
+dispatchd never sampled a ready row, `evidence-deferred` when the
+sources/outcomes/quality bundle read failed with valid rows pending,
+`invalid-rows` for request rows failing the producer contract,
+`rows-failed` for valid rows whose evaluate/record calls threw — a
+'still read' pass that settled ok while `route.shadow.jsonl` starved —
+and `deferred-rows` for valid rows left past the per-run cap) fold into
+`improve discover` through `route-shadow-eval-pass-backlog.ts` at the
+sibling feeds' recurring bars. There is no stall item: the job launches
+only while self-improvement is armed on the cadence, so silence is a
+designed absence.
 A `retro-sweep-sync` off-tick job on the same `selfImprove` cadence runs the
 retro sweep and the nightly retro (`src/core/learn/retro/sweep-sync.ts`) —
 the producers whose only schedulers were the Verse console's hourly timer and

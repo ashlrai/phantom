@@ -910,6 +910,8 @@
 /test/improve-reward-backlog.test.ts @masonwyatt23
 /test/improve-route-explain-backlog.test.ts @masonwyatt23
 /test/improve-route-journal-backlog.test.ts @masonwyatt23
+/test/improve-route-shadow-eval-pass-backlog.test.ts @masonwyatt23
+/test/improve-route-shadow-eval-pass-journal.test.ts @masonwyatt23
 /test/improve-route-shadow-starvation-backlog.test.ts @masonwyatt23
 /test/improve-router-queue-backlog.test.ts @masonwyatt23
 /test/improve-router-weights-backlog.test.ts @masonwyatt23
