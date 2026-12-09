@@ -11,6 +11,7 @@
  */
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { desktopUpdateInterlockPresent } from '../desktop/update-interlock.js';
 import { readTail, runsRoot } from '../metrics/loop-collect.js';
 import { readFleetResourcePlan } from '../usage/resource-live/fleet-plan.js';
 import { readRunsDiskGate } from './disk-gate.js';
@@ -296,6 +297,13 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     current = currentUnfed(status, ready, {
       slots, models, budget, adaptive, hold, routerQueue,
       batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits, nowMs,
+      // dispatchd's desktop_update_interlock.held(H) — the one market skip
+      // status.json cannot record. The sentinel is dispatchd-host state
+      // like the disk-gate reading: probed at report time, and only ever
+      // consulted to name an admission_stopped verdict that arrived with
+      // no recorded reason, so a held-then-released interlock can never
+      // relabel a stop the tick did explain.
+      desktopInterlock: desktopUpdateInterlockPresent(),
     },
       runEntries === null ? null : diskGuardedJobIds(runEntries), diskGate);
   } catch (error) {

@@ -445,8 +445,8 @@ and publishes it as `unfed_capacity` in `queue/status.json`: per lane `running`,
 `blocked`, a count per reason code saying why those rows did not run there
 (`missing_capability`, `data_class_exceeded`, `provider_backoff`,
 `global_admission`, `deferred_after_selection`, `not_evaluated`, and the other
-decision codes; `admission_stopped` when the load gate, a pause or the disk
-guard stopped the whole tick). Held, full and zero-target lanes are never
+decision codes; `admission_stopped` when the load gate, a pause, the disk
+guard or the desktop-update interlock stopped the whole tick). Held, full and zero-target lanes are never
 unfed. When at least one lane is unfed the same record is appended to
 `metrics/work-market.jsonl` as an `unfed_capacity` event, one row per tick. It
 holds counts and codes only: no job ids, task text or credentials.
@@ -1170,17 +1170,25 @@ their declared values. On an admission-stopped tick the dispatcher
 counts every JID+tier-valid row by its raw lane column instead, and the
 derived report follows that. Independently of `source`, `fleetStop` names the
 tick's fleet-wide stop in the dispatcher's own codes — `admission_stopped`
-when the PAUSE file, disk guard or load gate kept the market from running,
-`global_admission` when the launch budget or fleet cap was spent — or `null`
+when the PAUSE file, disk guard, load gate or desktop-update interlock kept
+the market from running, `global_admission` when the launch budget or fleet
+cap was spent — or `null`
 when no stop is recorded. `fleetStopWhy` names the recorded reason when
 status.json kept one: the PAUSE file's parsed reasons, the admission gate's
 reasons, the joined admission reason, or the cap/launch-budget comparison;
-it stays null when the stop kept no readable detail. The verdict comes from
+it stays null when the stop kept no readable detail — except that the
+desktop-update interlock is the one market skip status.json cannot record
+(dispatchd's `desktop_update_interlock.held(H)` reads only the
+`~/.ashlr/DESKTOP_UPDATE_STOP` sentinel), so an `admission_stopped` verdict
+that arrives with no recorded reason reports `desktop update interlock held`
+when the sentinel reads held at report time, and stays unexplained when it
+does not. The verdict comes from
 status.json's `paused`
 and `admission` fields even when no lanes have blocked rows. Published
 `blocked` codes provide fallback evidence. An `admission_stopped` code from
 either source outranks `global_admission` from the other. When the published
-codes raise the status verdict this way, `fleetStopWhy` is null, because
+codes raise the status verdict this way, `fleetStopWhy` is null unless the
+interlock sentinel supplies the missing reason, because
 status.json recorded the reason for a different stop. Derived per-lane reasons use
 the fleet-wide stop when one is recorded. Each resource's `feedable` counts
 the waiting-elsewhere rows the lane does not reject — its
