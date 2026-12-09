@@ -8337,4 +8337,40 @@ describe('bus work mine peerDispatch section', () => {
       { ...options, job: 'RQ-ALPHA', since: PEER_AT + 86_400_000, priority: 'P0' as const });
     expect(composed).toMatchObject({ status: 'ok', matched: 1 });
   });
+
+  it('keeps only receipts whose jobId a feed job the key provably blocks', async () => {
+    const options = setup(PEER_AT);
+    // The announcer needs a runtime provider for the feed projection to
+    // resolve; the agent denoting the callsigns stays 'atlas'.
+    expect(registerAgentIdentity({ handle: 'atlas',
+      runtime: { cli: 'claude', provider: 'claude', model: 'opus' } }, options).status).toBe('created');
+    writeBindings([liveBinding()]);
+    writeJournal(options, [
+      receipt({ jobId: 'RQ-KEY-1', receiptId: receiptId('a'), queueId: queueId('a'),
+        claimKey: `queue:${queueId('a')}`, outcome: 'admitted', at: PEER_AT }),
+      receipt({ jobId: 'RQ-OTHER-1', receiptId: receiptId('c'), queueId: queueId('c'),
+        claimKey: `queue:${queueId('c')}`, outcome: 'failed', reason: 'repo-denied',
+        at: PEER_AT - 1_000 }),
+    ]);
+    // Announce the first receipt's job with a claim key overlapping the
+    // query; the second job is never announced, so its jobId cites no
+    // provable scope — the same citation join the unified inbox's
+    // peer-dispatch items and the agentSessions section apply.
+    const announced = await announceWork({ from: 'atlas', jobId: 'RQ-KEY-1', title: 'Keyed peer job',
+      repo: 'a/b', claimKeys: ['queue:RQ-KEY-1'], id: 'post-RQ-KEY-1' }, options);
+    expect(announced.status).toBe('posted');
+
+    const keyed = readBusWorkMinePeerDispatch('atlas', { ...options, key: 'queue:RQ-KEY-1' });
+    expect(keyed).toMatchObject({ status: 'ok', matched: 1 });
+    if (keyed.status !== 'ok') throw new Error('unreachable');
+    expect(keyed.items.map(item => item.jobId)).toEqual(['RQ-KEY-1']);
+
+    // A key nothing declares is an honest empty match, and the filter
+    // still composes with the receipt-provable dims.
+    const none = readBusWorkMinePeerDispatch('atlas', { ...options, key: 'queue:RQ-NOPE' });
+    expect(none).toMatchObject({ status: 'ok', matched: 0 });
+    const composed = readBusWorkMinePeerDispatch('atlas',
+      { ...options, key: 'queue:RQ-KEY-1', result: 'admitted' });
+    expect(composed).toMatchObject({ status: 'ok', matched: 1 });
+  });
 });
