@@ -334,3 +334,27 @@ it('retires candidates whose PR closed with an unresolved suite', async () => {
   const stateDoc = JSON.parse(await readFile(statePath(root), 'utf8')) as { jobs: Record<string, { dead: boolean }> };
   expect(stateDoc.jobs[JOB]?.dead).toBe(true);
 });
+
+it('reports bounded error text on failed appends and unexpected throws', async () => {
+  // A throwing gh runner reaches the catch-all: the pass reports
+  // state:'error' with the failure text the pass journal records.
+  const root = await fixture([publishRow()]);
+  const threw = await syncCiBoundaries({
+    runsDir: root,
+    gh: async () => { throw new Error('gh exploded'); },
+    now: () => NOW,
+  });
+  expect(threw.state).toBe('error');
+  expect(threw.error).toContain('gh exploded');
+
+  // A failed ledger append reports failAppend's own bounded text:
+  // ledgerText injects the readable scan while the real ledger path
+  // is a directory appendLedgerLine cannot open.
+  const appendRoot = await fixture([]);
+  await mkdir(join(appendRoot, 'metrics', 'jobs.jsonl'), { recursive: true });
+  const { gh } = ghSpy({ [`${REPO}#42`]: prView([checkRun()]) });
+  const appendFailed = await syncCiBoundaries({
+    runsDir: appendRoot, gh, ledgerText: `${publishRow()}\n`, now: () => NOW,
+  });
+  expect(appendFailed).toMatchObject({ state: 'error', error: 'jobs ledger append failed', ghReads: 1 });
+});
