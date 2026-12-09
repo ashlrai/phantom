@@ -10,34 +10,33 @@
  * into the per-agent shipped-PR quality the metrics-quality signal
  * measures.
  *
- * The vocabulary was designed for auto-ingest (docs/metrics.md's Phase-2
- * roadmap: session lifecycle from run/session stores, usage and tool
+ * The vocabulary was designed for auto-ingest (docs/architecture/metrics.md's
+ * Phase-2 roadmap: session lifecycle from run/session stores, usage and tool
  * events from agent runs, pr.* rows from merge/CI/revert evidence), and
- * producers have since landed for most of it: the daemon's
- * session-telemetry-sync, pr-telemetry-sync, outside-pr-telemetry-sync and
- * tool-telemetry-sync off-tick jobs fold jobs.jsonl, the outside-PR
- * outcomes journal and the Verse session event logs into
- * session.started/ended, usage, pr.opened, pr.merged, pr.reverted and
- * tool.called rows (src/core/metrics/session-lifecycle.ts,
- * pr-lifecycle.ts, outside-pr-lifecycle.ts, tool-lifecycle.ts), and
- * `phm decide` writes decision rows. What remains manual or
- * producer-less: gradeBatch (src/core/metrics/raters.ts) still has no
- * caller for pr.rated. The coverage question outlived the
- * dead channel: a designed family at zero rows looks identical in the
- * journal whether its auto-ingest was never wired or a wired producer
- * stopped producing — the syncs are best-effort off-tick jobs — and
- * every reader that folds only the rows that DO arrive stays blind to
- * both cases.
+ * producers have since landed for all of it: the daemon's
+ * session-telemetry-sync, pr-telemetry-sync, outside-pr-telemetry-sync,
+ * tool-telemetry-sync and pr-rating-sync off-tick jobs fold jobs.jsonl,
+ * the outside-PR outcomes journal, the Verse session event logs and
+ * unjudged pr.merged rows into session.started/ended, usage,
+ * pr.opened, pr.merged, pr.reverted, tool.called and pr.rated rows
+ * (src/core/metrics/session-lifecycle.ts, pr-lifecycle.ts,
+ * outside-pr-lifecycle.ts, tool-lifecycle.ts, pr-rating-sync.ts →
+ * pr-rating.ts → raters.ts), `phm decide` writes decision rows, and
+ * `phm metrics rate` rates on demand. The coverage question outlived
+ * the dead channel: a designed family at zero rows looks identical in
+ * the journal whether its wired producer stopped producing — the
+ * syncs are best-effort off-tick jobs — or its source journal is
+ * legitimately empty, and every reader that folds only the rows that
+ * DO arrive stays blind to both cases.
  *
  * telemetryCaptureBacklogItems carries that coverage gap into
  * discoverBacklog: it tallies the contract-valid events in the retained
  * journal tail per kind family and emits one item naming the families
  * with zero recorded rows — session lifecycle, usage accounting, tool
  * telemetry, PR lifecycle and PR ratings — with per-family guidance
- * distinguishing "producer exists but is not producing" from "no
- * producer was ever wired", so the missing or stalled auto-ingest
- * becomes scheduled self-improvement work instead of a schema detail
- * nobody reads.
+ * naming each family's wired producer and what its silence means, so
+ * the missing or stalled auto-ingest becomes scheduled self-improvement
+ * work instead of a schema detail nobody reads.
  *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. The journal is read once through readLedgerTail's bounded
@@ -81,8 +80,8 @@
  *  - Every emitted prompt keeps the evidence framing: the measured kind
  *    tally is quoted only as recorded, first/last-seen bounds are not
  *    claimed (the tail carries no per-kind window), a truncated tail is
- *    named, and the brief names the journal, the writer, the absent
- *    producers and the usual no-change escape.
+ *    named, and the brief names the journal, the writer, each absent
+ *    family's producer and the usual no-change escape.
  */
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -102,8 +101,9 @@ const MAX_TITLE_CHARS = 200;
 const FLEET_REPO_NAME = 'phantom';
 
 /**
- * The designed auto-ingest families, grouped the way the metrics.md
- * Phase-2 roadmap and the kind vocabulary describe them. `decision` is
+ * The designed auto-ingest families, grouped the way the
+ * docs/architecture/metrics.md Phase-2 roadmap and the kind vocabulary
+ * describe them. `decision` is
  * deliberately absent: it is the one kind with an in-tree producer
  * (`phm decide`), so its rows are the liveness evidence, never a gap.
  */
@@ -131,7 +131,7 @@ const KIND_FAMILIES: ReadonlyArray<{ name: string; kinds: readonly string[]; gui
   {
     name: 'PR ratings',
     kinds: ['pr.rated'],
-    guidance: 'pr.rated needs a gradeBatch caller — the raters and sampled() gate in src/core/metrics/raters.ts are wired but nothing invokes them; add a caller-driven rating run with bounded fetches and honest skips, or document ratings as manual-only',
+    guidance: 'pr.rated is emitted by the daemon pr-rating-sync off-tick job (src/core/metrics/pr-rating-sync.ts running metrics/pr-rating.ts\'s rateMergedPrs through gradeBatch in src/core/metrics/raters.ts — router-auto llm-judge rater, deterministic sampled() gate, 5 gh fetches per run) and the caller-driven `phm metrics rate` — zero rows mean the sync is not running, its producer-missing skip fired, no unjudged pr.merged rows exist yet, or every fetch/rating was dropped; check the tick phase and the producer\'s own fetchFailed/dropped counts before writing a new producer',
   },
 ];
 
@@ -175,11 +175,11 @@ function capturePrompt(
   return [
     `Phantom's agent-quality telemetry journal keeps recording contract-valid events, but whole designed kind families have never arrived — ${validRows} retained row(s) carry only ${kindList}, while ${absentFamilies.length} family/families (${familyList}) recorded zero rows.`,
     '',
-    `The evidence is ${journalLabel} — the append-only telemetry journal recordEvent (src/core/metrics/telemetry.ts) writes one v1 row per session/usage/tool/decision/pr event under $ASHLR_HOME/metrics (ashlrHome()'s resolution: $ASHLR_HOME when absolute, else ~/.ashlr). Its closed kind vocabulary was designed for auto-ingest, and most of it is now wired: the daemon's session-telemetry-sync off-tick job folds jobs.jsonl launch/finish/launch_failed rows into session.started/session.ended/usage (src/core/metrics/session-lifecycle.ts — launch_failed receipts close their attempt as an abandoned session.ended on the stamp delta), pr-telemetry-sync and outside-pr-telemetry-sync fold the jobs ledger and the outside-PR outcomes journal into pr.opened (publish/open receipts and journaled createdAt stamps), pr.merged and pr.reverted (src/core/metrics/pr-lifecycle.ts, src/core/metrics/outside-pr-lifecycle.ts), and \`phm decide\` writes decision rows (src/core/decide/options.ts), while tool-telemetry-sync folds the Verse session event logs into tool.called (src/core/metrics/tool-lifecycle.ts). What remains manual or producer-less: pr.rated waits on a gradeBatch (src/core/metrics/raters.ts) caller that does not exist yet. telemetryQualityBacklogItems folds the pr.* rows that arrive for quality scoring; this feed exists because a designed family at zero rows is indistinguishable in the journal whether its auto-ingest producer was never wired or a wired one stopped producing.${noteText}`,
+    `The evidence is ${journalLabel} — the append-only telemetry journal recordEvent (src/core/metrics/telemetry.ts) writes one v1 row per session/usage/tool/decision/pr event under $ASHLR_HOME/metrics (ashlrHome()'s resolution: $ASHLR_HOME when absolute, else ~/.ashlr). Its closed kind vocabulary was designed for auto-ingest, and all of it is now wired: the daemon's session-telemetry-sync off-tick job folds jobs.jsonl launch/finish/launch_failed rows into session.started/session.ended/usage (src/core/metrics/session-lifecycle.ts — launch_failed receipts close their attempt as an abandoned session.ended on the stamp delta), pr-telemetry-sync and outside-pr-telemetry-sync fold the jobs ledger and the outside-PR outcomes journal into pr.opened (publish/open receipts and journaled createdAt stamps), pr.merged and pr.reverted (src/core/metrics/pr-lifecycle.ts, src/core/metrics/outside-pr-lifecycle.ts), and \`phm decide\` writes decision rows (src/core/decide/options.ts), while tool-telemetry-sync folds the Verse session event logs into tool.called (src/core/metrics/tool-lifecycle.ts), and pr-rating-sync folds unjudged pr.merged rows into sampled pr.rated rows through gradeBatch (src/core/metrics/pr-rating-sync.ts → pr-rating.ts → raters.ts — \`phm metrics rate\` is the caller-driven surface). Every designed family now has a wired producer, so a zero-row family means its producer is not producing — the sync is not running, the source journal is empty, or every candidate dropped — never that no producer exists. telemetryQualityBacklogItems folds the pr.* rows that arrive for quality scoring; this feed exists because a designed family at zero rows is indistinguishable in the journal whether its wired producer stopped producing or its source is legitimately empty.${noteText}`,
     '',
     `For each absent family, first decide which case it is — a wired kind at zero rows points at the daemon sync tick or an empty source journal, not new code:\n${guidance}`,
     '',
-    `When the absent family genuinely has no producer, wire one or retire the kind: emit recordEvent rows with honest agent/model/repo attribution and 'unknown' where attribution is absent, never fabricated — the bounded journal folds behind the session/pr telemetry syncs are the established pattern. If a family is intentionally manual-only or produced outside recordEvent by design, document that in docs/metrics.md instead; if telemetry recording is simply unused on this install the journal may legitimately stay decision-only — but ${validRows} recorded rows say the write path is live while the designed kinds are not. ${NO_CHANGE}`,
+    `When the absent family genuinely has no producer, wire one or retire the kind: emit recordEvent rows with honest agent/model/repo attribution and 'unknown' where attribution is absent, never fabricated — the bounded journal folds behind the session/pr telemetry syncs are the established pattern. If a family is intentionally manual-only or produced outside recordEvent by design, document that in docs/architecture/metrics.md instead; if telemetry recording is simply unused on this install the journal may legitimately stay decision-only — but ${validRows} recorded rows say the write path is live while the designed kinds are not. ${NO_CHANGE}`,
   ].join('\n');
 }
 
@@ -193,7 +193,7 @@ function captureItem(
   repo: string,
 ): CloudBacklogItem {
   const title = absentFamilies.length === KIND_FAMILIES.length
-    ? 'Agent-quality telemetry records no runtime kinds — auto-ingest producers were never wired'
+    ? 'Agent-quality telemetry records no runtime kinds — wired auto-ingest producers recorded nothing'
     : `Agent-quality telemetry missing producers for ${absentFamilies.length} event kind ${absentFamilies.length === 1 ? 'family' : 'families'}`;
   return {
     id: `telemetry-capture-${sha(absentFamilies.join('|'))}`,

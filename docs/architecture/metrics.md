@@ -258,8 +258,9 @@ paired result in the scanned window have unknown `ok` and emit nothing,
 and tool arguments and outputs never leave the log — only the name,
 verdict and duration are recorded. First-write-wins dedup on the emitted
 content keeps the fold idempotent. `pr.rated` rows come from the
-caller-driven `phm metrics rate` verb described below — every other
-designed kind now has a wired producer.
+caller-driven `phm metrics rate` verb and the daemon's `pr-rating-sync`
+off-tick job described below — every designed kind now has a wired
+producer.
 
 Consumers fold the same journal into work: `tool.called` rows feed the
 `toolCalledBacklogItems` improvement-backlog fold
