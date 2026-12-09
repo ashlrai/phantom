@@ -33,6 +33,17 @@ It groups overlapping PRs once and returns at most eight example heads, without
 logs, excerpts, or free-form text. It is not a queue entry, authorization, or a
 command to run a model.
 
+Every completed analysis also appends one bounded row to
+`metrics/improve-ci-baseline.jsonl` under the runs dir (`$ASHLR_RUNS_DIR` else
+`~/.ashlr-runs`): the group/freshness/master tallies, per-group `bg-<slug>`
+and per-class `shadow-<class>` signal keys, and the `--queue`/`--apply` counts
+(null when the flag was not passed). The journal is the analysis's durable
+memory — `phm improve discover` folds signals that recur across days into
+backlog items, so a master failure group or repair-shadow prediction that
+keeps appearing becomes work instead of being re-derived from scratch. The
+append is best-effort: a journal write failure never changes the command's
+result.
+
 Latest workflow runs are checked against the current head and full checkout SHA in job logs.
 Master evidence queries GitHub Actions by both branch and current commit SHA,
 so a newer run on another branch at the same commit cannot replace a master run.
