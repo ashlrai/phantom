@@ -229,7 +229,9 @@ describe('session controls', () => {
     h.engine.setControlDefaults!({ seatId: 'claude-a', effort: 'max' });
     const id = create();
     expect(h.engine.getSession(id)!.controls).toEqual({ effort: 'max', permissionMode: 'plan' });
-    expect(statSync(join(h.root, 'control-defaults.json')).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') {
+      expect(statSync(join(h.root, 'control-defaults.json')).mode & 0o777).toBe(0o600);
+    }
     // Grok takes plan but not "max".
     const grok = create('grok');
     expect(h.engine.getSession(grok)!.controls).toEqual({ permissionMode: 'plan' });

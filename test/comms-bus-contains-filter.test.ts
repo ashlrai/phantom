@@ -125,7 +125,10 @@ it('accepts --contains=<text> inline, including flag-looking needles', async () 
 });
 
 it('binds --contains into checkpoint filter identity', async () => {
-  const { dir, options } = setup();
+  const { options } = setup();
+  // Checkpoint parent must be a private directory under the trust anchor (the
+  // worker HOME), since os.tmpdir() is outside it on macOS/Windows.
+  const dir = mkdtempSync(join(process.env['HOME']!, 'bus-contains-ck-')); roots.push(dir);
   post(options, 'k-a', { kind: 'note', text: 'alpha one' });
   const checkpoint = join(dir, 'checkpoint.json');
   const state = () => JSON.parse(readFileSync(checkpoint, 'utf8')) as { filters: string };

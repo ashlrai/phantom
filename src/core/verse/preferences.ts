@@ -330,6 +330,14 @@ export function readPrivateFileCapped(
 ): { text: string; bytes: number; mtimeMs: number; truncated: boolean } | null {
   const noFollow = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0;
   const nonBlock = typeof fsConstants.O_NONBLOCK === 'number' ? fsConstants.O_NONBLOCK : 0;
+  if (noFollow === 0) {
+    try {
+      const lstat = lstatSync(path);
+      if (lstat.isSymbolicLink() || !lstat.isFile()) return null;
+    } catch {
+      return null;
+    }
+  }
   let fd: number;
   try {
     fd = openSync(path, fsConstants.O_RDONLY | noFollow | nonBlock);
@@ -373,6 +381,14 @@ export function readPrivateFileTailCapped(
 ): { text: string; bytes: number; mtimeMs: number; truncated: boolean } | null {
   const noFollow = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0;
   const nonBlock = typeof fsConstants.O_NONBLOCK === 'number' ? fsConstants.O_NONBLOCK : 0;
+  if (noFollow === 0) {
+    try {
+      const lstat = lstatSync(path);
+      if (lstat.isSymbolicLink() || !lstat.isFile()) return null;
+    } catch {
+      return null;
+    }
+  }
   let fd: number;
   try {
     fd = openSync(path, fsConstants.O_RDONLY | noFollow | nonBlock);
