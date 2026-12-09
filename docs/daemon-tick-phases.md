@@ -531,6 +531,19 @@ failed window(s)) or `error` — and the job settles it like the sibling
 syncs: `wrote` records ok, `fresh`/`unsupported` record skipped, and a
 refused or thrown pass records degraded with the state as `lastError`,
 so a dead persistence path no longer reads as a healthy `ok`.
+`appendScorecardSnapshotPass`
+(`src/core/improve/scorecard-snapshot-pass-journal.ts`) also journals
+every completed pass — healthy passes and designed absences included,
+so the journal doubles as the pass's heartbeat — as one bounded
+`{v:1, at, state, signals[], detail}` row per pass to
+`<runs>/metrics/improve-scorecard-snapshot.jsonl`, plus `pass-error`
+rows for passes that reported or threw a failure; a signal cell
+(`append-failed`, `pass-error`) folds through
+`scorecard-snapshot-pass-backlog.ts` into `improve discover` at the
+sibling recurring bars — three adverse rows across two UTC days, still
+seen inside the last day, no clean pass since. There is no stall item:
+the job launches on every resident tick while off-tick maintenance is
+enabled, so silence is a designed absence.
 An `eval-prs-export` off-tick job refreshes
 `<runs>/metrics/eval-prs.json` — the gh-shaped merged-PR export
 dispatchd's eval-report probe feeds `phm fleet eval-report --prs` and,

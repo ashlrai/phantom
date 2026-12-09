@@ -922,6 +922,8 @@
 /test/improve-scheduled-sync-backlog.test.ts @masonwyatt23
 /test/improve-scheduled-sync-pass-journal.test.ts @masonwyatt23
 /test/improve-scorecard-history-backlog.test.ts @masonwyatt23
+/test/improve-scorecard-snapshot-pass-backlog.test.ts @masonwyatt23
+/test/improve-scorecard-snapshot-pass-journal.test.ts @masonwyatt23
 /test/improve-scorecard-source-backlog.test.ts @masonwyatt23
 /test/improve-scorecard-trend-backlog.test.ts @masonwyatt23
 /test/improve-seat-decision-backlog.test.ts @masonwyatt23
