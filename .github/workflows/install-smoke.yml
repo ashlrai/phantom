@@ -158,17 +158,21 @@ jobs:
               throw "Child pwsh failed with unexpected diagnostic (exit=$($proc.ExitCode)); stdout/stderr:`n$negOut"
             }
           } finally {
-            # Restore and verify current runner SID ownership so the positive install
-            # exercises normal non-elevated ownership without weakening Tier-1 checks.
-            $posAcl = Get-Acl -LiteralPath $ashlrDir
-            $posAcl.SetOwner($currentUser)
-            $posAcl.SetAccessRuleProtection($true, $false)
-            $posAcl.SetAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
-              $currentUser, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-            Set-Acl -LiteralPath $ashlrDir -AclObject $posAcl
-            $restoredOwner = (Get-Acl -LiteralPath $ashlrDir).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
-            if ($restoredOwner -ne $currentUser.Value) {
-              throw "Failed to restore runner ownership on ${ashlrDir}: actual=$restoredOwner expected=$($currentUser.Value)"
+            # Restore and verify current runner SID ownership on .ashlr and the
+            # daemon service/lock subdirectories so elevated runneradmin does not
+            # create them with BUILTIN\Administrators owner during positive install.
+            foreach ($dir in @($ashlrDir, (Join-Path $ashlrDir 'locks'), (Join-Path $ashlrDir 'services'))) {
+              New-Item -ItemType Directory -Force -Path $dir | Out-Null
+              $posAcl = Get-Acl -LiteralPath $dir
+              $posAcl.SetOwner($currentUser)
+              $posAcl.SetAccessRuleProtection($true, $false)
+              $posAcl.SetAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+                $currentUser, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+              Set-Acl -LiteralPath $dir -AclObject $posAcl
+              $restoredOwner = (Get-Acl -LiteralPath $dir).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+              if ($restoredOwner -ne $currentUser.Value) {
+                throw "Failed to restore runner ownership on ${dir}: actual=$restoredOwner expected=$($currentUser.Value)"
+              }
             }
           }
           & ./scripts/install.ps1
