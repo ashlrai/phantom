@@ -14,7 +14,7 @@
  * claim keys, narrowed by the same `job` exact-id, `status`
  * WORK_STATUSES-member, `provider` PROVIDERS-member, `repo`
  * owner/name-slug, `key` claim-key-overlap, `owner`/`excludeOwner`
- * identity-label, `since`/`before` updatedAt window, `contains` row-text
+ * identity-label, `holder` claim-holder, `since`/`before` updatedAt window, `contains` row-text
  * search and `limit` honest page the CLI flags apply, with `source`
  * keeping a missing table verified-empty and an unreadable one
  * `unavailable` — never an invented empty registry. `claims` joins the
@@ -74,7 +74,7 @@ const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 /** The printable routing-label bound feed job ids share — 1–128 chars. */
 const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_STATUSES_KEYS = new Set(['job', 'owner', 'excludeOwner', 'status', 'provider', 'repo', 'key', 'since', 'before', 'contains', 'claims', 'open', 'claimable', 'limit']);
+const WORK_STATUSES_KEYS = new Set(['job', 'owner', 'excludeOwner', 'holder', 'status', 'provider', 'repo', 'key', 'since', 'before', 'contains', 'claims', 'open', 'claimable', 'limit']);
 
 export interface AgentBusWorkStatusesArgs {
   /** Keep only the row recorded for this exact job id. */
@@ -83,6 +83,8 @@ export interface AgentBusWorkStatusesArgs {
   owner?: string;
   /** Drop rows whose announcer owner matches this routing ref — the same identity-label resolution `owner` applies, inverted; composes with `owner`. */
   excludeOwner?: string;
+  /** Keep only rows carrying a live coordination hold whose recorded owner matches this routing ref — the same identity-label resolution `owner` applies over the claims join's hold set, the `work feed --holder`/`phm agents bus work statuses --holder` match; implies the claims join. */
+  holder?: string;
   /** Keep only rows whose recorded status is this `WORK_STATUSES` member. */
   status?: string;
   /** Keep only rows whose recorded provider is this `PROVIDERS` member — the same closed enum and exact match `work feed`'s provider filter and `phm agents bus work statuses --provider` apply. */
@@ -110,8 +112,8 @@ export interface AgentBusWorkStatusesArgs {
 /**
  * Runtime argument validation: low-level SDK servers never check the
  * tools/list schema, so the server re-validates on every call. `job`
- * takes the printable routing-label bound feed job ids share, `owner`
- * and `excludeOwner` the claim store's printable-label bound, `status`
+ * takes the printable routing-label bound feed job ids share, `owner`,
+ * `excludeOwner` and `holder` the claim store's printable-label bound, `status`
  * the WORK_STATUSES enum, `repo` the same `owner/name` slug grammar the
  * work feed's `repo` filter shares — normalized through
  * `busWorkFeedRepoKey` — `key` the same v2 claim-key grammar `claim list
@@ -143,6 +145,11 @@ export function parseAgentBusWorkStatusesArgs(args: Record<string, unknown>): Ag
   if (excludeOwner !== undefined) {
     if (typeof excludeOwner !== 'string' || !CLAIM_OWNER.test(excludeOwner)) return null;
     parsed.excludeOwner = excludeOwner;
+  }
+  const holder = args.holder;
+  if (holder !== undefined) {
+    if (typeof holder !== 'string' || !CLAIM_OWNER.test(holder)) return null;
+    parsed.holder = holder;
   }
   const status = args.status;
   if (status !== undefined) {
@@ -244,6 +251,7 @@ export async function readAgentBusWorkStatuses(
     ...(args.job === undefined ? {} : { job: args.job }),
     ...(args.owner === undefined ? {} : { owner: args.owner }),
     ...(args.excludeOwner === undefined ? {} : { excludeOwner: args.excludeOwner }),
+    ...(args.holder === undefined ? {} : { holder: args.holder }),
     ...(args.status === undefined ? {} : { status: args.status }),
     ...(args.provider === undefined ? {} : { provider: args.provider }),
     ...(args.repo === undefined ? {} : { repo: args.repo }),

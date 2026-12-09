@@ -73,6 +73,7 @@ interface StatusesPage {
   omitted?: number;
   owner?: { ref: string; identity: string | null; registry: string };
   excludeOwner?: { ref: string; identity: string | null; registry: string };
+  holder?: { ref: string; identity: string | null; registry: string };
   schemaVersion: number;
   snapshotKind: string;
   authority: string;
@@ -104,6 +105,7 @@ describe('ashlr_agent_bus_work_statuses registration', () => {
       type: 'object', required: [], additionalProperties: false,
       properties: {
         job: { type: 'string' }, owner: { type: 'string' }, excludeOwner: { type: 'string' },
+        holder: { type: 'string' },
         status: { type: 'string' }, provider: { type: 'string' }, repo: { type: 'string' },
         key: { type: 'string' },
         since: { type: 'string' }, before: { type: 'string' },
@@ -119,6 +121,7 @@ describe('ashlr_agent_bus_work_statuses argument gates', () => {
       { job: 'has space' }, { job: '' }, { job: 5 }, { job: null },
       { owner: 'has space' }, { owner: '' }, { owner: 5 }, { owner: null },
       { excludeOwner: 'has space' }, { excludeOwner: '' }, { excludeOwner: 5 }, { excludeOwner: null },
+      { holder: 'has space' }, { holder: '' }, { holder: 5 }, { holder: null },
       { status: 'bogus' }, { status: 'RUNNING' }, { status: 1 }, { status: null },
       { provider: 'bogus' }, { provider: 'Devin' }, { provider: 5 }, { provider: null },
       { repo: 'not a slug' }, { repo: 'has space/x' }, { repo: 5 }, { repo: null },
@@ -280,6 +283,29 @@ describe('ashlr_agent_bus_work_statuses read', () => {
     const plain = await read({ claims: false });
     expect(plain).not.toHaveProperty('claims');
     expect(plain.statuses.every(row => !('claimable' in row))).toBe(true);
+  });
+
+  it('filters by holder over the implied claims join and reports the resolution', async () => {
+    record('RQ-OPEN', { status: 'queued', claimKeys: ['repo:fake/repo'], updatedAt: NOW });
+    record('RQ-DONE', { status: 'done', claimKeys: ['repo:fake/repo'], updatedAt: NOW - 10_000 });
+    record('RQ-FREE', { status: 'queued', claimKeys: ['queue:RQ-FREE'], updatedAt: NOW - 20_000 });
+    const claim = { root: fleetRoot, origin: 'resource' as const, key: 'repo:fake/repo', owner: 'fake-holder',
+      leaseMs: 60_000, leaseUntil: NOW + 60_000, sourceId: 'work:fake-claim', now: NOW };
+    expect(acquireCoordination(claim).status).toBe('acquired');
+
+    // holder implies the claims join — the feed's holder answer on the
+    // durable registry: only rows the holder's live lease blocks list.
+    const page = await read({ holder: 'fake-holder' });
+    expect(page.holder).toMatchObject({ ref: 'fake-holder', identity: null, registry: 'missing' });
+    expect(page['claims']).toMatchObject({ source: 'available', truncated: false });
+    expect(page.statuses.map(row => row.jobId)).toEqual(['RQ-OPEN', 'RQ-DONE']);
+    const holds = (page['claims'] as { holds: { jobId: string; owner: string }[] }).holds;
+    expect(holds).toHaveLength(2);
+    expect(holds.every(hold => hold.owner === 'fake-holder')).toBe(true);
+    // A holder nothing leases is an honest empty page; the filter composes.
+    expect((await read({ holder: 'nobody' })).statuses).toEqual([]);
+    expect((await read({ holder: 'fake-holder', status: 'done' })).statuses.map(row => row.jobId))
+      .toEqual(['RQ-DONE']);
   });
 
   it('keeps unavailable honest — a damaged registry never reads as an empty list', async () => {
