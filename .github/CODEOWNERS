@@ -732,6 +732,8 @@
 /test/improve-feedback-submissions-backlog.test.ts @masonwyatt23
 /test/improve-flash-refused-backlog.test.ts @masonwyatt23
 /test/improve-fleet-ctl-violation-backlog.test.ts @masonwyatt23
+/test/improve-fleet-evidence-pass-backlog.test.ts @masonwyatt23
+/test/improve-fleet-evidence-pass-journal.test.ts @masonwyatt23
 /test/improve-fleet-gap-backlog.test.ts @masonwyatt23
 /test/improve-fleet-hop-spool-backlog.test.ts @masonwyatt23
 /test/improve-friction-flag-backlog.test.ts @masonwyatt23

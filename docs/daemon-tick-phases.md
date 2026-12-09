@@ -258,7 +258,29 @@ explicit non-empty finish clears marks for the model its `.base.meta`
 gone) prove ran, in finish order so a later success ends only older marks.
 It is best-effort, never throws, writes only under the runs dir, and skips
 the pass entirely when the caps ledger is unreadable rather than risking
-dropped marks.
+dropped marks. Both `empty-tag-sync` and `model-cap-sync` journal every
+completed pass to `metrics/improve-<job>.jsonl` under the runs dir
+(`src/core/improve/fleet-evidence-pass-journal.ts`) — healthy passes
+included, so each journal doubles as its pass's heartbeat — carrying
+the jobs ledger's read state, the secondary ledger's read state
+(`tagsState` for empty-tags.jsonl, `capsState` for model-caps.json) and
+the fold/write tallies, plus a `pass-error` row for a pass that reported
+or threw a failure (`EmptyTagSyncResult`/`ModelCapSyncResult` now carry
+the bounded error text). Both syncs gate their WHOLE pass on that
+secondary ledger — an unreadable or non-file empty-tags.jsonl stops all
+tag and dupcheck-outcome recording rather than risk duplicate evidence,
+and an unreadable model-caps.json stops all cap refresh rather than risk
+dropping live marks — while the result's state stays 'read' and the
+phase records ok, so a dark evidence pipeline now leaves recurring
+adverse rows (`pass-error`, `src-jobs-<state>`, `src-tags-<state>`,
+`src-caps-<state>`; 'missing' on either secondary ledger is a designed
+first-run absence and emits no signal) that
+`fleet-evidence-pass-backlog.ts` folds into `improve discover` — three
+adverse rows across two UTC days, still seen inside the last day, no
+clean pass from the same sync since — instead of looking identical to a
+healthy pass over a quiet window. There is no stall item: both jobs
+launch only while self-improvement is armed on the cadence, so silence
+is a designed absence.
 A `visit-sync` off-tick job on the
 same cadence folds the same jobs-ledger tail plus the live READY rows of
 `queue/router-queue.md` into the queue visit journal
