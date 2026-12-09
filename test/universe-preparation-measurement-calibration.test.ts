@@ -120,11 +120,11 @@ describe('read-only preparation calibration authoring', () => {
   it('creates a deterministic 15-region descriptor from three unique successful attempts with identical report bytes', () => {
     const value = author();
     expect(value).toMatchObject({ scope: 'diagnostic-only', totalProcesses: 22, baseline: { artifactDigest: artifact().digest,
-      source: { path: TARGET, sha256: request.expectedSourceDigest } }, workload: { node: { path: '/private/node', sha256: 'f'.repeat(64) } } });
+      source: { path: TARGET, sha256: request.expectedSourceDigest } }, workload: { node: { path: resolve('/private/node'), sha256: 'f'.repeat(64) } } });
     expect(value.scenarios).toHaveLength(15); expect(value.provenance).toHaveLength(3);
     expect(new Set(value.provenance.map(row => row.reportDigest)).size).toBe(1);
     expect(new Set(value.provenance.map(row => row.intentDigest)).size).toBe(3);
-    expect(value.baseline.files).toHaveLength(2); expect(JSON.stringify(value)).not.toContain('/private/installed');
+    expect(value.baseline.files).toHaveLength(2); expect(JSON.stringify(value)).not.toContain(resolve('/private/installed'));
     expect(JSON.stringify(value)).not.toContain(root); expect(value).not.toHaveProperty('score');
     expect(value).not.toHaveProperty('accepted'); expect(parse(value)).toEqual(value);
     expect(calibratePreparationMeasurements({ ...request, captureIds: ['third', 'first', 'second'] })).toEqual(value);
@@ -154,8 +154,8 @@ describe('read-only preparation calibration authoring', () => {
       if (kind === 'extra') command.push('--extra');
       if (kind === 'vm-flag') command[1] = '--no-addons';
       if (kind === 'warning-flag') command[2] = '--trace-warnings';
-      if (kind === 'entry') command[3] = '/private/other/preparation-verification.mjs';
-      if (kind === 'bridge') command[4] = '/private/other/preparation-bridge.mjs';
+      if (kind === 'entry') command[3] = resolve('/private/other/preparation-verification.mjs');
+      if (kind === 'bridge') command[4] = resolve('/private/other/preparation-bridge.mjs');
     }
     refresh(); expect(author).toThrow('Preparation measurement calibration unavailable or invalid');
     expect(io.write).not.toHaveBeenCalled();
