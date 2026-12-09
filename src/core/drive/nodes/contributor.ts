@@ -176,7 +176,7 @@ export function contributorPlan(): ContributorPlan {
     ],
     verbs: {
       join: 'Enroll this machine\'s node key into a public-only scope. Not deployed: exits 1 today.',
-      status: 'Show this principal\'s own scope, limits and liveness. Not deployed: reports enrolled:false.',
+      status: 'Show this principal\'s own scope, limits and liveness once enrolled. Not deployed: reports enrolled:false plus this machine\'s contributor-readiness verdicts — the readiness check that runs today.',
       leave: 'Retire the local session and drop its leases. Not deployed: reports left:false.',
     },
     today: [
