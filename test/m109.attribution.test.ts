@@ -71,9 +71,9 @@ function seedProposal(id: string, fields: object): void {
     'utf8',
   );
   if (process.platform === 'win32') {
-    assurePrivateStoragePath(ashlrDir, 'directory', 'secure-new', { anchorPath: tmpHome });
-    assurePrivateStoragePath(dir, 'directory', 'secure-new', { anchorPath: ashlrDir });
-    assurePrivateStoragePath(filePath, 'file', 'secure-new', { anchorPath: ashlrDir });
+    expect(assurePrivateStoragePath(ashlrDir, 'directory', 'secure-new', { anchorPath: ashlrDir, timeoutMs: 30_000 }).ok).toBe(true);
+    expect(assurePrivateStoragePath(dir, 'directory', 'secure-new', { anchorPath: ashlrDir, timeoutMs: 30_000 }).ok).toBe(true);
+    expect(assurePrivateStoragePath(filePath, 'file', 'secure-new', { anchorPath: ashlrDir, timeoutMs: 30_000 }).ok).toBe(true);
   }
 }
 
