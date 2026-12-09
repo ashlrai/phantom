@@ -54,13 +54,24 @@ export function firstFailureLocation(log) {
   let lineNo = '';
   let inTapFailure = false;
   let firstTapError = false;
+  let tapErrorIndent = -1;
+  let tapErrorLines = [];
+  const flushTapError = () => {
+    if (tapErrorLines.length > 0) {
+      message = tapErrorLines.join(' | ').slice(0, 300);
+      firstTapError = true;
+      tapErrorLines = [];
+    }
+    tapErrorIndent = -1;
+  };
   for (const raw of lines) {
     const line = normalizeSlashes(raw);
-    if (!file && !firstTapError) {
+    if (!file && !firstTapError && tapErrorIndent < 0) {
       if (/^\s*(?:FAIL|×|✗)\s+\S/.test(line)) message = line.trim().slice(0, 300);
       if (/AssertionError:/.test(line)) message = line.trim().slice(0, 300);
     }
     if (/^\s*not ok\s+\d+\s*-?\s*(.+)/.test(line)) {
+      flushTapError();
       if (file && lineNo) return { file, line: lineNo, message };
       inTapFailure = true;
       if (message === 'affected test failed') {
@@ -69,14 +80,31 @@ export function firstFailureLocation(log) {
       continue;
     }
     if (/^\s*(?:ok\s+\d+\b|1\.\.\d+)/.test(line)) {
+      flushTapError();
       if (inTapFailure && file && lineNo) return { file, line: lineNo, message };
       inTapFailure = false;
       continue;
     }
     if (inTapFailure) {
-      if (/^\s*error:\s*(.+)/.test(line) && !firstTapError) {
-        message = line.trim().slice(0, 300);
-        firstTapError = true;
+      if (tapErrorIndent >= 0) {
+        const indent = raw.match(/^(\s*)/)[1].length;
+        if (raw.trim() === '' || indent > tapErrorIndent) {
+          const text = raw.trim();
+          if (text && tapErrorLines.length < 4) tapErrorLines.push(text);
+          continue;
+        }
+        flushTapError();
+      }
+      const errMatch = /^(\s*)error:\s*(.*)$/.exec(raw);
+      if (errMatch && !firstTapError) {
+        const val = errMatch[2].trim();
+        if (/^[|>][+-]?$/.test(val)) {
+          tapErrorIndent = errMatch[1].length;
+          tapErrorLines = [];
+        } else if (val) {
+          message = raw.trim().slice(0, 300);
+          firstTapError = true;
+        }
       } else if (/^\s*location:\s*/.test(line)) {
         const loc = TEST_FILE_AT.exec(line);
         if (loc && loc[2] && !file) {
@@ -84,6 +112,7 @@ export function firstFailureLocation(log) {
           lineNo = loc[2];
         }
       } else if (/^\s*\.\.\.\s*$/.test(line)) {
+        flushTapError();
         if (file && lineNo) return { file, line: lineNo, message };
         inTapFailure = false;
       }
@@ -96,6 +125,7 @@ export function firstFailureLocation(log) {
       lineNo = at[2];
     }
   }
+  flushTapError();
   if (!file || !lineNo) return null;
   return { file, line: lineNo, message };
 }
@@ -103,21 +133,44 @@ export function firstFailureLocation(log) {
 export function tapFailureSummary(log) {
   const out = [];
   let inTapFailure = false;
+  let blockIndent = -1;
+  let blockLines = 0;
   for (const raw of stripVTControlCharacters(log).split(/\r?\n/)) {
     if (/^\s*not ok\s+\d+\b/.test(raw)) {
       inTapFailure = true;
+      blockIndent = -1;
+      blockLines = 0;
       out.push(raw.trimEnd());
       continue;
     }
     if (/^\s*(?:ok\s+\d+\b|1\.\.\d+)/.test(raw)) {
       inTapFailure = false;
+      blockIndent = -1;
       continue;
     }
     if (inTapFailure) {
-      if (/^\s*(?:location|error|code|failureType|actual|expected):/.test(raw)) {
+      if (blockIndent >= 0) {
+        const indent = raw.match(/^(\s*)/)[1].length;
+        if (raw.trim() === '' || indent > blockIndent) {
+          if (raw.trim() && blockLines < 6) {
+            out.push(raw.trimEnd());
+            blockLines += 1;
+          }
+          continue;
+        }
+        blockIndent = -1;
+        blockLines = 0;
+      }
+      const keyMatch = /^(\s*)(location|error|code|failureType|actual|expected):\s*(.*)$/.exec(raw);
+      if (keyMatch) {
         out.push(raw.trimEnd());
+        if (keyMatch[2] === 'error' && /^[|>][+-]?$/.test(keyMatch[3].trim())) {
+          blockIndent = keyMatch[1].length;
+          blockLines = 0;
+        }
       } else if (/^\s*\.\.\.\s*$/.test(raw)) {
         inTapFailure = false;
+        blockIndent = -1;
       }
     }
   }

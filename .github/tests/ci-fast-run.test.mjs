@@ -64,3 +64,28 @@ test('failedTestFiles preserves Vitest FAIL line parsing', () => {
   const vitest = ' FAIL  unit  test/bot-seats.test.ts > cites a node-job handoff\n';
   assert.deepEqual(failedTestFiles(vitest), ['test/bot-seats.test.ts']);
 });
+
+test('firstFailureLocation and tapFailureSummary preserve bounded multiline TAP error: |- blocks', () => {
+  const tap = [
+    'TAP version 13',
+    'not ok 1 - multiline windows assertion',
+    '  ---',
+    "  location: 'D:\\\\a\\\\phantom\\\\phantom\\\\test\\\\multiline-win.test.mjs:88:5'",
+    '  error: |-',
+    '    Expected values to be strictly equal:',
+    '    true !== false',
+    "  code: 'ERR_ASSERTION'",
+    '  ...',
+    '1..1',
+  ].join('\r\n');
+
+  assert.deepEqual(firstFailureLocation(tap), {
+    file: 'test/multiline-win.test.mjs',
+    line: '88',
+    message: 'Expected values to be strictly equal: | true !== false',
+  });
+  const summary = tapFailureSummary(tap);
+  assert.match(summary, /error: \|-/);
+  assert.match(summary, /Expected values to be strictly equal:/);
+  assert.match(summary, /true !== false/);
+});
