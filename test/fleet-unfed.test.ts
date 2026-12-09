@@ -2693,6 +2693,54 @@ describe('derived market reasons', () => {
     }
   });
 
+  it('weighs carried marks against dispatchd\'s published disk_free_gb when status.json carries it', () => {
+    // dispatchd froze disk_free_gb at process start and publishes it on the
+    // admission block — the figure its reuse-only verdict derives from.
+    // The live reading can disagree with that frozen verdict in both
+    // directions; the published sample is the evidence the marks answer to.
+    const status = (freeGb: number) => JSON.stringify({
+      lanes: MLANES, admission: { disk_free_gb: freeGb },
+    });
+    // Published low while the live volume reads recovered: dispatchd still
+    // defers — the marks are live and the rows record disk_guarded.
+    const liveMarks = currentUnfed(status(40), READY2, { slots: SLOTS },
+      new Set(['RQ-F1', 'RQ-F2']),
+      { freeGb: 250, reuseOnlyBelowGb: 100, reuseOnly: false });
+    expect(liveMarks.resources.find(r => r.lane === 'codex-personal')!.blocked).toEqual({
+      disk_guarded: 2, local_execution_required: 1, missing_capability: 1,
+    });
+    expect(liveMarks.resources.find(r => r.lane === 'codex-personal')!.feedable).toBe(0);
+    expect(liveMarks).toMatchObject({
+      diskGuardedRows: 2, feedableSlots: 0,
+      diskGate: { freeGb: 40, reuseOnlyBelowGb: 100, reuseOnly: true },
+    });
+    // Published high while the live volume reads low: dispatchd is not
+    // disk-gating — the marks are stale leftovers and the rows feedable.
+    const staleMarks = currentUnfed(status(250), READY2, { slots: SLOTS },
+      new Set(['RQ-F1', 'RQ-F2']),
+      { freeGb: 40, reuseOnlyBelowGb: 100, reuseOnly: true });
+    expect(staleMarks.resources.find(r => r.lane === 'codex-personal')!.blocked).toEqual({
+      deferred_after_selection: 2, local_execution_required: 1, missing_capability: 1,
+    });
+    expect(staleMarks.resources.find(r => r.lane === 'codex-personal')!.feedable).toBe(2);
+    expect(staleMarks.resources.every(r => !('disk_guarded' in r.blocked))).toBe(true);
+    expect(staleMarks).toMatchObject({
+      diskGuardedRows: 2, feedableSlots: 2,
+      diskGate: { freeGb: 250, reuseOnlyBelowGb: 100, reuseOnly: false },
+    });
+  });
+
+  it('falls back to the live disk reading when the admission block carries no usable disk_free_gb', () => {
+    const liveGate = { freeGb: 250, reuseOnlyBelowGb: 100, reuseOnly: false as const };
+    for (const admission of [{}, { disk_free_gb: 'lots' }, 'not-a-record', null]) {
+      const report = currentUnfed(JSON.stringify({ lanes: MLANES, admission }), READY2, { slots: SLOTS },
+        new Set(['RQ-F1', 'RQ-F2']), liveGate);
+      expect(report.resources.find(r => r.lane === 'codex-personal')!.feedable).toBe(2);
+      expect(report.resources.every(r => !('disk_guarded' in r.blocked))).toBe(true);
+      expect(report.diskGate).toEqual(liveGate);
+    }
+  });
+
   it('drops the disk-guarded qualifier when every carried mark is stale', () => {
     // cursor rejects every waiting row, so feedableSlots is 0 either way;
     // only live marks earn the "or disk-guarded" qualifier on the unfed line.
@@ -2786,6 +2834,43 @@ describe('derived market reasons', () => {
     expect(report.diskGate).toEqual({ freeGb: 250, reuseOnlyBelowGb: 300, reuseOnly: true });
     const cp = report.resources.find((r: any) => r.lane === 'codex-personal');
     expect(cp.blocked).toMatchObject({ disk_guarded: 1 });
+  });
+
+  it('weighs marks against dispatchd\'s published disk_free_gb over the live seam', async () => {
+    // dispatchd froze its disk_free_gb at process start and republishes it
+    // on every admission block — the figure its reuse-only verdict derives
+    // from. The live statvfs seam reads the recovered volume, but the
+    // daemon's frozen verdict still holds the marks.
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: MLANES,
+      admission: { disk_free_gb: 40 },
+    }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), READY2);
+    writeFileSync(join(dir, 'queue', 'slots.json'), SLOTS);
+    mkdirSync(join(dir, 'queue', 'run'));
+    writeFileSync(join(dir, 'queue', 'run', 'RQ-F1.diskguard'), '');
+    writeFileSync(join(dir, 'queue', 'run', 'RQ-F3.diskguard'), '');
+    writeFileSync(join(dir, 'DISKGUARD_TEST'), '');
+    process.env.DISKGUARD_FREE_GB = '250';
+    const report = JSON.parse((await run()).lines[0]!);
+    // The published sample — not the live 250 GB read — is the gate verdict.
+    expect(report.diskGate).toEqual({ freeGb: 40, reuseOnlyBelowGb: 100, reuseOnly: true });
+    const cp = report.resources.find((r: any) => r.lane === 'codex-personal');
+    expect(cp.blocked).toMatchObject({ disk_guarded: 2, deferred_after_selection: 1 });
+    expect(cp.feedable).toBe(1);
+    // The mirror case: a published high figure over a live-low seam leaves
+    // the marks stale even though the volume reads below threshold now.
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: MLANES,
+      admission: { disk_free_gb: 5000 },
+    }));
+    process.env.DISKGUARD_FREE_GB = '50';
+    const stale = JSON.parse((await run()).lines[0]!);
+    expect(stale.diskGate).toEqual({ freeGb: 5000, reuseOnlyBelowGb: 100, reuseOnly: false });
+    expect(stale.resources.find((r: any) => r.lane === 'codex-personal').blocked).toEqual({
+      deferred_after_selection: 2, local_execution_required: 1, missing_capability: 1,
+    });
+    expect(stale.resources.find((r: any) => r.lane === 'codex-personal').feedable).toBe(2);
   });
 
   it('keeps diskGuardedRows unknown through the CLI when queue/run cannot be listed', async () => {
