@@ -1883,21 +1883,25 @@
  *     record and carries no repository column;
  *   - the route shadow journal's recurring adverse divergence: the
  *     advisory route.shadow.v1 records `phm route shadow eval
- *     --record` appends to metrics/route.shadow.jsonl under the fleet
- *     runs directory — each carrying the live router's pick, the
- *     class-failure-avoidance policy's pick, the support verdict and
- *     the per-lane outcome stats it ranked on
- *     (shadowRouteBacklogItems below). Until now the journal's only
- *     readers were `phm route shadow report` and the shadow_comparison
- *     inside `phm route explain` — reports someone had to run — so a
- *     (repo, task_class, work_class) cell where the two routers kept disagreeing
- *     and the live lane's resolved picks kept failing never became
- *     work. A cell emits only at the recurring bars of supported
- *     disagreements across distinct UTC days inside the 7-day window
- *     with resolved live failures at the adverse bar, truncated tails
- *     are stated as lower bounds, and only the fleet's own repository
- *     inherits the items since the journal describes this install's
- *     routing;
+ *     --record` and the daemon's route-shadow-eval-sync off-tick job
+ *     append to metrics/route.shadow.jsonl under the fleet runs
+ *     directory — each carrying the live router's pick, the named
+ *     policy's pick, the support verdict and the per-lane outcome
+ *     stats it ranked on (shadowRouteBacklogItems below). Until now
+ *     the journal's only readers were `phm route shadow report` and
+ *     the shadow_comparison inside `phm route explain` — reports
+ *     someone had to run — so a (policy, repo, task_class,
+ *     work_class) cell where a registered shadow policy kept
+ *     disagreeing with live and the live lane's resolved picks kept
+ *     failing never became work; tune-weights' replay of the
+ *     recorded `phm router tune --apply` weight proposals was
+ *     visible only through `phm route shadow report --policy
+ *     tune-weights`, a report someone had to run. A cell emits only
+ *     at the recurring bars of supported disagreements across
+ *     distinct UTC days inside the 7-day window with resolved live
+ *     failures at the adverse bar, truncated tails are stated as
+ *     lower bounds, and only the fleet's own repository inherits
+ *     the items since the journal describes this install's routing;
  *   - the community feedback pipeline's recurring adverse submission
  *     classes: the {at, job, source, ref, kind} admission rows
  *     recordFeedbackQueued appends to feedback/feedback-queued.jsonl

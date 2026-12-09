@@ -4661,7 +4661,11 @@ class-scoped proposal — the journal's first consumer — and
 by hand. Every consumer that documents one policy scopes to it:
 `phm route shadow report --policy <name>` filters, `phm route explain`'s
 `shadow_comparison` and the router-tune cohort `shadow` block read only
-`class-failure-avoidance` records, and the shadow-route and
-shadow-starvation backlog feeds watch that policy's promotion channel —
-other policies' records accrue for the per-policy report rather than
-mixing into evidence that names a different policy.
+`class-failure-avoidance` records, and the shadow-starvation backlog
+feed watches that policy's promotion channel. The shadow-route backlog
+feed is the exception: it folds every registered policy into its own
+(policy, repo, task_class, work_class) cells, so a tune-weights
+disagreement — a recorded weight proposal strictly outranking live's
+own weight evidence where live keeps failing — emits its own item
+naming the replay, never blending into the class-failure-avoidance
+cell on the same request shape.

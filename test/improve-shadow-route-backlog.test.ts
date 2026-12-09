@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -67,6 +68,15 @@ function outcomeRows(jobs: Record<string, 'fail' | 'good' | 'open'>): string[] {
   return rows;
 }
 
+/** One fold cell by identity fields — the Map key's separator shape is an implementation detail. */
+const cellAt = (
+  fold: ReturnType<typeof foldShadowJournal>,
+  repo: string,
+  taskClass: string,
+  workClass: string | null = null,
+  policy = 'class-failure-avoidance',
+) => [...fold.cells.values()].find((c) => c.policy === policy && c.repo === repo && c.task_class === taskClass && c.work_class === workClass);
+
 describe('foldShadowJournal', () => {
   it('keeps only in-window route.shadow.v1 records of the producer contract', () => {
     const rows = [
@@ -113,34 +123,38 @@ describe('foldShadowJournal', () => {
     ].join('\n');
     const fold = foldShadowJournal(rows, NOW_MS, SHADOW_ROUTE_WINDOW_MS);
     expect(fold.records).toBe(7);
-    const cell = fold.cells.get('phantom\u0000bug-fix');
+    const cell = cellAt(fold, 'phantom', 'bug-fix');
     // A1, A2 (stored disagreed:false but live!==shadow recomputes true) and
     // the job-less record count; A3's live===shadow, the insufficient_support
     // echo and the no_candidates null never do.
     expect(cell?.disagreements).toBe(3);
     expect(cell?.pending).toHaveLength(3);
-    expect(fold.cells.get('lexicon\u0000feature')?.disagreements).toBe(1);
+    expect(cellAt(fold, 'lexicon', 'feature')?.disagreements).toBe(1);
   });
 
-  it('scopes cells to the class-failure-avoidance policy — other registered policies never mix in', () => {
+  it('scopes cells per policy — tune-weights and class-failure-avoidance never blend', () => {
     const rows = [
       // A valid tune-weights disagreement on the same (repo, task_class)
-      // must not join the class-failure-avoidance cell: the feed's item
-      // text and investigation guidance name that policy's pick only.
+      // lands in its own cell: the feed's item text names that policy's
+      // pick only.
       ...disagreeSeries(2, 2, { job: 'RQ-TW1', policy: 'tune-weights' }),
       shadowRow(iso(0), { job: 'RQ-C1' }),
     ].join('\n');
     const fold = foldShadowJournal(rows, NOW_MS, SHADOW_ROUTE_WINDOW_MS);
-    // Only the class-failure-avoidance row counts as in-scope evidence.
-    expect(fold.records).toBe(1);
-    expect(fold.cells.get('phantom\u0000bug-fix')?.disagreements).toBe(1);
-    // A journal of only tune-weights rows yields no cells at all.
+    // Every registered policy's valid in-window row counts as evidence.
+    expect(fold.records).toBe(5);
+    // Two cells on the same request shape — one per policy.
+    expect(fold.cells.size).toBe(2);
+    expect(cellAt(fold, 'phantom', 'bug-fix', null, 'class-failure-avoidance')?.disagreements).toBe(1);
+    expect(cellAt(fold, 'phantom', 'bug-fix', null, 'tune-weights')?.disagreements).toBe(4);
+    // A journal of only tune-weights rows still yields its own cell.
     const onlyTw = foldShadowJournal(
       disagreeSeries(2, 2, { job: 'RQ-TW2', policy: 'tune-weights' }).join('\n'),
       NOW_MS, SHADOW_ROUTE_WINDOW_MS,
     );
-    expect(onlyTw.records).toBe(0);
-    expect(onlyTw.cells.size).toBe(0);
+    expect(onlyTw.records).toBe(4);
+    expect(onlyTw.cells.size).toBe(1);
+    expect(cellAt(onlyTw, 'phantom', 'bug-fix', null, 'tune-weights')?.disagreements).toBe(4);
   });
 });
 
@@ -178,12 +192,12 @@ describe('shadowRouteCells', () => {
   it('emits only at the disagreement, day and adverse-failure bars', () => {
     // Below the disagreement bar.
     const few = foldShadowJournal(disagreeSeries(2, 1).join('\n'), NOW_MS, SHADOW_ROUTE_WINDOW_MS);
-    expect(few.cells.get('phantom\u0000bug-fix')!.disagreements).toBeLessThan(SHADOW_ROUTE_MIN_DISAGREEMENTS);
+    expect(cellAt(few, 'phantom', 'bug-fix')!.disagreements).toBeLessThan(SHADOW_ROUTE_MIN_DISAGREEMENTS);
     expect(shadowRouteCells(few, outcomes({}))).toEqual([]);
 
     // One day only — a burst, not a pattern.
     const oneDay = foldShadowJournal(disagreeSeries(1, SHADOW_ROUTE_MIN_DISAGREEMENTS + 2).join('\n'), NOW_MS, SHADOW_ROUTE_WINDOW_MS);
-    expect(oneDay.cells.get('phantom\u0000bug-fix')!.days.size).toBe(1);
+    expect(cellAt(oneDay, 'phantom', 'bug-fix')!.days.size).toBe(1);
     expect(shadowRouteCells(oneDay, outcomes({}))).toEqual([]);
 
     // Recurring divergence but no resolved failures: quiet.
@@ -200,7 +214,7 @@ describe('shadowRouteCells', () => {
     // Every record joins the same outcome per job, so resolved=12, failures=6, goods=6 → exactly half → emits.
     const emitted = shadowRouteCells(thinFailures, oneFailure);
     expect(emitted).toHaveLength(1);
-    expect(emitted[0]).toMatchObject({ repo: 'phantom', task_class: 'bug-fix', disagreements: 12, resolved: 12, failures: 6, goods: 6, unresolved: 0 });
+    expect(emitted[0]).toMatchObject({ policy: 'class-failure-avoidance', repo: 'phantom', task_class: 'bug-fix', disagreements: 12, resolved: 12, failures: 6, goods: 6, unresolved: 0 });
 
     const minority = outcomes({ 'RQ-F1': { merged: false, reverted: null }, 'RQ-F2': { merged: true, reverted: null }, 'RQ-F3': { merged: true, reverted: null } });
     const threeJobs = foldShadowJournal(
@@ -221,7 +235,7 @@ describe('shadowRouteCells', () => {
       shadowRow(iso(2 * HOUR), { job: 'RQ-G6', repo: 'otherrepo' }),
     ].join('\n');
     const fold = foldShadowJournal(rows, NOW_MS, SHADOW_ROUTE_WINDOW_MS);
-    const cell = fold.cells.get('phantom\u0000bug-fix')!;
+    const cell = cellAt(fold, 'phantom', 'bug-fix')!;
     // G1×4 + G2×2 + G3×2 + G4 + G5 = 10 supported disagreements over 2 days;
     // the otherrepo row lands in its own below-bar cell.
     expect(cell.disagreements).toBe(10);
@@ -363,5 +377,46 @@ describe('shadowRouteBacklogItems', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('emits tune-weights divergence as its own item naming the policy and its mechanism', async () => {
+    const shadow = [
+      ...disagreeSeries(3, 2, { job: 'RQ-TW1', policy: 'tune-weights' }),
+      ...disagreeSeries(3, 2, { job: 'RQ-TW2', policy: 'tune-weights' }),
+    ];
+    const dir = await runsDir('runs-tw', shadow, outcomeRows({ 'RQ-TW1': 'fail', 'RQ-TW2': 'fail' }));
+    const items = await shadowRouteBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'route-shadow' });
+    expect(item.id).toMatch(/^shadow-route-[0-9a-f]{16}$/);
+    expect(item.title).toContain('tune-weights');
+    expect(item.prompt).toContain('tune-weights shadow policy');
+    expect(item.prompt).toContain('weight proposals');
+    expect(item.prompt).toContain('router-weights.jsonl');
+    expect(item.prompt).toContain('counterfactual');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('emits same-shape divergence of both policies as separate items with distinct stable ids', async () => {
+    const shadow = [
+      ...disagreeSeries(3, 2, { job: 'RQ-M1' }),
+      ...disagreeSeries(3, 2, { job: 'RQ-M2', policy: 'tune-weights' }),
+    ];
+    const dir = await runsDir('runs-mixed', shadow, outcomeRows({ 'RQ-M1': 'fail', 'RQ-M2': 'fail' }));
+    const items = await shadowRouteBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
+    expect(items).toHaveLength(2);
+    expect(new Set(items.map((i) => i.id)).size).toBe(2);
+    const cfa = items.find((i) => i.title.includes('where shadow policy disagrees'));
+    const tw = items.find((i) => i.title.includes('tune-weights'));
+    expect(cfa).toBeDefined();
+    expect(tw).toBeDefined();
+    expect(cfa!.prompt).toContain('class-failure-avoidance shadow policy');
+    expect(tw!.prompt).toContain('tune-weights shadow policy');
+    // The class-failure-avoidance identity is the pre-policy one — items
+    // queued before per-policy folding keep their ids.
+    const sha = (v: string) => createHash('sha256').update(v).digest('hex').slice(0, 16);
+    expect(cfa!.id).toBe(`shadow-route-${sha('phantom:bug-fix')}`);
   });
 });
