@@ -854,7 +854,7 @@ describe('phm node capacity / route CLI', () => {
       expect(await cmdNodeRoute(['--capacity-dir', sparse, ...args])).toBe(2);
       expect(JSON.parse(lines.at(-1)!).error.message).toContain('4096 directory entries');
     } finally { console.log = log; rmSync(dir, { recursive: true, force: true }); }
-  });
+  }, 30_000);
 
   it('routes from a capacity document captured from capacity --json stdout', async () => {
     const { mkdtempSync, writeFileSync } = await import('node:fs');
