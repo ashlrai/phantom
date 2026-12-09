@@ -380,6 +380,33 @@ describe('phm bus inbox read filters', () => {
     expect(ids((await json(['inbox', '--to', 'fleet', '--result', 'admitted'])).value)).toEqual([]);
   });
 
+  it('keeps only mail whose body declares a claim key overlapping --key', async () => {
+    bus.send(envelope({ id: 'post-repo', body: { kind: 'work.post', jobId: 'j1', claimKeys: ['repo:ashlrai/phantom'] } }));
+    bus.send(envelope({ id: 'post-path', body: { kind: 'work.post', jobId: 'j2', claimKeys: ['path:ashlrai/phantom:src/core/**'] } }));
+    bus.send(envelope({ id: 'claim-queue', body: { kind: 'work.claim', claimKey: 'queue:deploy-fleet' } }));
+    bus.send(envelope({ id: 'release-pr', body: { kind: 'work.release', claimKey: 'pr:ashlrai/phantom#42' } }));
+    bus.send(envelope({ id: 'result-other', body: { kind: 'work.result', claimKey: 'repo:other/repo', outcome: 'complete' } }));
+    bus.send(envelope({ id: 'note', body: { kind: 'note', text: 'no keys here' } }));
+    bus.send(envelope({ id: 'kindless', body: { text: 'plain mail' } }));
+    // A repo: query keeps the repo claim and every path claim in that repo —
+    // the same claimKeysOverlap verdict every other bus read's --key shares.
+    expect(ids((await json(['inbox', '--to', 'fleet', '--key', 'repo:ashlrai/phantom'])).value).sort())
+      .toEqual(['post-path', 'post-repo']);
+    // A path: query keeps declared path globs it intersects AND the repo
+    // claim covering that repo; queue/pr/other-repo keys and keyless bodies
+    // never match.
+    expect(ids((await json(['inbox', '--to', 'fleet', '--key', 'path:ashlrai/phantom:src/core/bus.ts'])).value).sort())
+      .toEqual(['post-path', 'post-repo']);
+    expect(ids((await json(['inbox', '--to', 'fleet', '--key', 'queue:deploy-fleet'])).value)).toEqual(['claim-queue']);
+    expect(ids((await json(['inbox', '--to', 'fleet', '--key', 'pr:ashlrai/phantom#42'])).value)).toEqual(['release-pr']);
+    expect(ids((await json(['inbox', '--to', 'fleet', '--key', 'repo:other/repo'])).value)).toEqual(['result-other']);
+    expect(ids((await json(['inbox', '--to', 'fleet', '--key', 'repo:missing/repo'])).value)).toEqual([]);
+    // --key ANDs with the other filters and --matched counts the filtered set.
+    expect(ids((await json(['inbox', '--to', 'fleet', '--key', 'repo:ashlrai/phantom', '--priority', 'P0'])).value)).toEqual([]);
+    const matched = await json(['inbox', '--to', 'fleet', '--key', 'repo:ashlrai/phantom', '--matched']);
+    expect(matched.value.matched).toBe(2);
+  });
+
   it('ANDs every supplied filter and keeps hasMore honest about the filtered set', async () => {
     bus.send(envelope({ id: 'hit', from: 'alice', priority: 'P0', body: { kind: 'note', thread: 'job:RQ-9', text: 'needle here' } }));
     bus.send(envelope({ id: 'miss-priority', from: 'alice', priority: 'P2', body: { kind: 'note', thread: 'job:RQ-9', text: 'needle here' } }));
@@ -470,6 +497,15 @@ describe('phm bus inbox read filters', () => {
       ['inbox', '--to', 'fleet', '--kind='],
       ['inbox', '--to', 'fleet', '--result', 'bogus'],
       ['inbox', '--to', 'fleet', '--result', 'Failed'],
+      ['inbox', '--to', 'fleet', '--key', 'bogus'],
+      ['inbox', '--to', 'fleet', '--key', 'repo:'],
+      ['inbox', '--to', 'fleet', '--key', 'path:ashlrai/phantom:/abs'],
+      ['inbox', '--to', 'fleet', '--key', 'path:ashlrai/phantom:../x'],
+      ['inbox', '--to', 'fleet', '--key', 'pr:ashlrai/phantom#0'],
+      ['inbox', '--to', 'fleet', '--key='],
+      ['inbox', '--to', 'fleet', '--key'],
+      ['send', '--from', 'a', '--to', 'b', '--body', '{}', '--key', 'repo:a/b'],
+      ['ack', 'a', '--to', 'fleet', '--key', 'repo:a/b'],
       ['inbox', '--to', 'fleet', '--frame', 'bogus'],
       ['inbox', '--to', 'fleet', '--frame='],
       ['inbox', '--to', 'fleet', '--matched', '--matched'],

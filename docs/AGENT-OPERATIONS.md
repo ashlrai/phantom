@@ -471,7 +471,17 @@ protocol-v1 kind — task, result, review, status or question — the same
 filter apply, so a body with no protocol object never matches and a value
 outside the vocabulary is invalid. `--result` keeps only `work.result` bodies
 reporting that outcome — the same `WORK_RESULT_OUTCOMES` vocabulary the
-work feed's `--result` filter validates. `hasMore` reports truncation of
+work feed's `--result` filter validates. `--key` keeps only mail whose body
+declares a claim key overlapping that v2 claim key — the same
+`busBodyClaimKeyMatch`/`claimKeysOverlap` verdict `agents bus inbox --key`,
+`comms bus read --key`, `work statuses --key`, `claim list --key`,
+`phm bus recent --key` and the work feed's `--key` apply: a `work.post`
+body's `claimKeys` entry or a `work.claim`/`work.release`/`work.result`
+body's own `claimKey` matches, every other body kind and a body declaring
+no key never does, and the value takes the `parseClaimKey` grammar — wider
+than the printable-label bound a `path:` glob needs — so a value it
+rejects is a usage error, never a widened or emptied page. `hasMore`
+reports truncation of
 the filtered set. `--matched` adds `matched`, the true pending total across
 the whole filtered set — the same count `agents bus inbox --matched` and
 `channel read --matched` report, so a truncated page still answers how much

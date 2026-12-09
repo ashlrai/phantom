@@ -6171,8 +6171,10 @@ inbox`/`channel read` apply; `phm bus inbox --matched` passes it through) —
 and `phm bus inbox` composes the shared bus read filters
 (`--from`/`--exclude-from` sender matching, `--priority`, `--job`,
 `--channel`, `--topic`, the `[since, before)` acceptance-time window,
-`--contains`, `--in-reply-to`, `--thread`, `--id`, `--body-kind` and
-`--result`) into that one
+`--contains`, `--in-reply-to`, `--thread`, `--id`, `--body-kind`,
+`--result` and `--key` — the same `busBodyClaimKeyMatch`/`claimKeysOverlap`
+verdict every other bus read's `key` filter applies, a `parseClaimKey`
+rejection a usage error) into that one
 predicate, so the legacy mailbox read answers the same filter grammar every
 other bus read shares. Labels are the
 resolved identity's `agentLabels` set, or the literal ref alone when no
