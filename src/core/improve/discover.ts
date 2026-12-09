@@ -4489,6 +4489,7 @@ import { telemetrySpanBacklogItems } from './telemetry-span-backlog.js';
 import { coordinationBacklogItems } from './coordination-backlog.js';
 import { diskSweepBacklogItems } from './disk-sweep-backlog.js';
 import { outcomeLedgerBacklogItems } from './outcome-ledger-backlog.js';
+import { outcomeSyncBacklogItems } from './outcome-sync-backlog.js';
 import { resetReleaseBacklogItems } from './reset-release-backlog.js';
 import { nodesOffloadBacklogItems } from './nodes-offload-backlog.js';
 import { nodeBridgeBacklogItems } from './node-bridge-backlog.js';
@@ -8076,6 +8077,33 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository since the machinery axes carry no
   // target-repo dimension.
   await feed('outcomeLedgerBacklogItems', () => outcomeLedgerBacklogItems({ repo }));
+
+  // Scheduled outcome-ledger sync pass journal
+  // (<runs>/metrics/improve-outcome-syncs.jsonl): the three syncs that
+  // keep improve/outcomes.jsonl fed on the cloud scheduler's hourly
+  // cadence — backlog-PR registration and post-merge observation inside
+  // the improve job, metric measurement inside the measure job — are
+  // total functions whose degraded states the scheduler computed then
+  // discarded (only happy-path counts were logged). A sync whose
+  // ledger read broke, whose stores went unreadable or whose appends
+  // kept failing looked identical to a healthy pass with nothing new
+  // to record, and a sync whose job stopped ticking left no trace at
+  // all — the outcome ledger starved while every consumer read
+  // 'missing' or a stale prefix. appendOutcomeSyncPass journals every
+  // completed pass (healthy rows included, so the journal doubles as
+  // each sync's heartbeat) plus 'pass-error' rows for thrown passes;
+  // a (sync, signal) cell emits only at the recurring bars of three
+  // adverse rows across two distinct UTC days inside the window AND
+  // only while the signal's last sighting sits inside the 24-hour
+  // recency bound with no clean pass after it — a recovered
+  // condition never queues a session — a per-sync stall emits when
+  // the newest row outlives the
+  // six-hour bound (gated on self-improvement enabled and no
+  // unattended hold — deliberate silence is expected, not a stall), a
+  // missing journal reads as empty while an unreadable one emits the
+  // degraded-source item alone, and items emit only for the fleet's
+  // own repository since the machinery is this install's scheduler.
+  await feed('outcomeSyncBacklogItems', () => outcomeSyncBacklogItems({ repo }));
 
   // Lane-capacity audit journal (<runs>/queue/lane-target-changes.log):
   // the guarded slots.json writers' append-only audit trail —

@@ -683,6 +683,31 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   measurement stalls, and rows emit only for the fleet's own
   repository since the verbs and scheduler sync are this repo's
   machinery —
+  and the scheduled outcome-sync passes' own degraded states and
+  stalls, the per-pass rows `appendRegistrationSyncPass` /
+  `appendObservationSyncPass` / `appendMeasurementSyncPass` /
+  `appendOutcomeSyncPassError` in
+  `src/core/improve/outcome-sync-pass-journal.ts` append to
+  `metrics/improve-outcome-syncs.jsonl` under the runs dir for every
+  completed pass of the three hourly outcome-ledger syncs —
+  registration and observation inside the improve job,
+  measurement inside the measure job (otherwise only happy-path
+  counts reached the scheduler log, so a sync whose ledger read
+  broke, whose stores went unreadable, whose appends kept failing
+  or whose job stopped ticking looked identical to a healthy pass
+  with nothing new to record, and the ledger starved while every
+  consumer read 'missing' or a stale prefix). A (sync, signal)
+  cell becomes an item at three adverse rows across two distinct
+  UTC days inside the 7-day window AND only while the signal's
+  last sighting sits inside the 24-hour recency bound with no
+  clean pass after it — a recovered condition never queues a
+  session — a per-sync stall item emits
+  when the newest row outlives the six-hour bound and only while
+  self-improvement is enabled with no unattended hold (deliberate
+  silence is expected, not a stall), a missing journal reads as
+  empty while an unreadable one emits the degraded-source item
+  alone, and items emit only for the fleet's own repository since
+  the machinery is this install's scheduler —
   and the typed-routing decision journal's recurring unavailability
   and degradation, the per-tick `route.explain.v1` rows dispatchd's
   observe_typed_route appends to `metrics/route.explain.jsonl` after

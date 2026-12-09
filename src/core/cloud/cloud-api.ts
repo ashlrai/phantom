@@ -90,6 +90,12 @@ import {
   type CloudLaunchRequest,
   type CloudTaskV1,
 } from './types.js';
+import {
+  appendMeasurementSyncPass,
+  appendObservationSyncPass,
+  appendOutcomeSyncPassError,
+  appendRegistrationSyncPass,
+} from '../improve/outcome-sync-pass-journal.js';
 
 // ---------------------------------------------------------------------------
 // Input validation (pure, exported for tests)
@@ -662,23 +668,32 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
     // pick, so measured leverage (cloud/backlog.ts areaLeverage) keeps
     // ranking on fresh evidence instead of starving until someone runs
     // `phm improve sync-backlog` by hand. Best-effort: a sync failure never
-    // blocks the launch, and a second pass appends nothing.
+    // blocks the launch, and a second pass appends nothing. Every completed
+    // pass journals one row to metrics/improve-outcome-syncs.jsonl so
+    // outcome-sync-backlog folds recurring adverse signals and stalls.
     try {
       const { syncCloudBacklogOutcomes } = await import('../improve/backlog-sync.js');
       const synced = syncCloudBacklogOutcomes();
+      try { appendRegistrationSyncPass(synced); } catch { /* journal best-effort */ }
       if (synced.registered > 0) try { log(`cloud improve: registered ${synced.registered} backlog PR(s) into the outcome ledger`); } catch { /* never throws */ }
-    } catch { /* never throws */ }
+    } catch (err) {
+      try { appendOutcomeSyncPassError('registration', errorText(err)); } catch { /* journal best-effort */ }
+    }
     // Record post-merge observations (merged/reverted) into the same ledger
     // from evidence that needs no checkout — merged task outcomes and the
     // revert-outcomes journal — so standing reverts discount the proposals
     // that caused them without anyone running `phm improve observe` by hand.
     // Best-effort like the registration pass above; a second run appends
-    // nothing on unchanged evidence.
+    // nothing on unchanged evidence, and every completed pass journals one
+    // row to the same outcome-sync pass journal.
     try {
       const { syncCloudOutcomeObservations } = await import('../improve/observe-sync.js');
       const observed = syncCloudOutcomeObservations();
+      try { appendObservationSyncPass(observed); } catch { /* journal best-effort */ }
       if (observed.appended > 0) try { log(`cloud improve: recorded ${observed.appended} outcome observation(s)`) } catch { /* never throws */ }
-    } catch { /* never throws */ }
+    } catch (err) {
+      try { appendOutcomeSyncPassError('observation', errorText(err)); } catch { /* journal best-effort */ }
+    }
     return improveGuarded({ count: 1, auto: true });
   });
   // Measure registered proposals' declared metrics on the fleet mirrors and
@@ -688,16 +703,19 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
   // cadence: a slow `npm ci` inside measureAt must never delay the launch
   // pick, and Stop/Pause hold it exactly like the improve job because it
   // runs agent-written code. Best-effort: a failure is logged once per
-  // distinct error and the next tick retries.
+  // distinct error and the next tick retries; every completed pass also
+  // journals one row to metrics/improve-outcome-syncs.jsonl.
   const measure = deps.measure ?? (async () => {
     const held = await unattendedHold();
     if (held) { try { log(`cloud measure skipped: ${held}`); } catch { /* never throws */ } return null; }
     try {
       const { syncImproveMeasurements } = await import('../improve/measure-sync.js');
       const res = await syncImproveMeasurements();
+      try { appendMeasurementSyncPass(res); } catch { /* journal best-effort */ }
       if (res.measured > 0) try { log(`cloud measure: ${res.appended} measurement(s) for ${res.measured} proposal(s)`) } catch { /* never throws */ }
       return res;
     } catch (err) {
+      try { appendOutcomeSyncPassError('measurement', errorText(err)); } catch { /* journal best-effort */ }
       try { log(`cloud measure failed (${errorText(err)})`) } catch { /* never throws */ }
       return null;
     }
