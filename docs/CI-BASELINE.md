@@ -16,7 +16,11 @@ evidence, unknown reasons, and proposed update-branch commands.
 An additive `repairShadow` object is a deterministic advisory sample for offline
 repair-routing evaluation. Its first supported class, `refresh-generated-docs`,
 covers the exact generated-doc assertions on Phantom across four surfaces
-(`cli-docs`, `cli-reference`, `codemap` and `versioned-docs`). It needs verified master
+(`cli-docs`, `cli-reference`, `codemap` and `versioned-docs`); a second class,
+`refresh-generated-adapters`, covers the two `capabilities/generated` freshness
+assertions in `test/caps-registry.test.ts` as the `caps-adapters` surface (the
+repair there is `phm caps generate`, not a docs regen). Each class emits its own
+candidate when both drift at once. A candidate needs verified master
 failure and at least two unaffected PRs on distinct exact heads per assertion.
 It groups overlapping PRs once and returns at most eight example heads, without
 logs, excerpts, or free-form text. It is not a queue entry, authorization, or a
