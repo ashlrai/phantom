@@ -106,6 +106,17 @@ narrows, never fabricates: a ref matching nothing returns the view with
 an empty `seats` list and the same `handoffsSkipped` the unfiltered read
 reports.
 
+`phm bots seats --key <claimKey>` keeps only seats holding at least one
+live claim whose key overlaps the value under the shared `claimKeysOverlap`
+verdict every bus read's `--key` applies (`repo:`, `path:`, `queue:` and
+`pr:` keys) — "which seats hold work touching this repo, path, queue or
+pull request" in one roster read, the same overlap `claim list --key`,
+`work statuses --key` and the seat-handoff plan's `key` filter share. The
+filter selects seats, never narrows a seat's own claims, in-flight jobs,
+handoffs, quota evidence or lifecycle state, and composes with `--seat`;
+a key no seat's claims touch returns the view with an empty `seats` list
+and the same `handoffsSkipped`.
+
 `phm bots handoffs` is the fleet-wide dry-run: one read reports every roster
 seat's projected state, whether `planSeatHandoff`/`applySeatHandoff` would
 accept it (`eligible`), and the pending handoff records it would journal —
