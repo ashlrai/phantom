@@ -4713,6 +4713,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[\\x21-\\x7e]{1,256}$",
           "type": "string",
         },
+        "holder": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,256}$",
+          "type": "string",
+        },
         "job": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,128}$",
@@ -5284,6 +5289,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "type": "boolean",
         },
         "excludeOwner": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "holder": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
@@ -6414,6 +6424,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
+        "inReplyTo": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
         "job": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,128}$",
@@ -6450,8 +6465,23 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "result": {
+          "description": "<description>",
+          "enum": [
+            "reserved",
+            "admitted",
+            "complete",
+            "failed",
+          ],
+          "type": "string",
+        },
         "since": {
           "description": "<description>",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
         "to": {
@@ -7195,6 +7225,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "maxLength": 512,
           "minLength": 1,
           "type": "string",
+        },
+        "eligible": {
+          "description": "<description>",
+          "type": "boolean",
         },
         "job": {
           "description": "<description>",

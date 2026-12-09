@@ -159,8 +159,9 @@ first failure, so one command drains the whole roster and a re-run resumes
 where a partial apply stopped. The isolated fleet
 MCP server serves the same plan as `fleet_seat_handoffs` — the
 `phm bots handoffs` dry-run filters (`seat`, `state`, `pending`,
-`job`, `key`, `contains`) as its only optional arguments, server-owned roots,
-`apply` always false — and the native `phm mcp` gateway serves the
+`eligible`, `job`, `key`, `contains`) as its only optional arguments,
+server-owned roots, `apply` always false — and the native `phm mcp`
+gateway serves the
 identical read as `ashlr_agent_bus_seat_handoffs`, both running the one
 shared adapter in `src/core/agents/bus-seat-handoffs-mcp.ts` which the
 `src/mcp/fleet-seat-handoffs.ts` shim re-exports for the fleet surface —
