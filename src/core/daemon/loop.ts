@@ -4923,8 +4923,20 @@ export async function tick(
       state.ticks.length % 20 === 0
     ) {
       launchOffTickJob('model-race', async signal => {
-        const { syncModelRaceSample } = await import('../fleet/model-race-sync.js');
-        await syncModelRaceSample(liveCfg, { signal });
+        const { syncModelRaceSample, isModelRaceDesignedAbsence } = await import('../fleet/model-race-sync.js');
+        const result = await syncModelRaceSample(liveCfg, { signal });
+        if (signal.aborted) return skipTickPhase('model-race: aborted');
+        // syncModelRaceSample never throws — every outcome rides `reason`,
+        // and discarding it recorded 'ok' on every pass: a wedged racing
+        // journal ('journal-incomplete') or a throwing race runner
+        // ('race-error') looked healthy forever. A raced pass is ok,
+        // designed gate absences skip, and every other reason degrades so
+        // recurring breakage reaches the tick-health backlog feed.
+        if (result.raced) return;
+        if (isModelRaceDesignedAbsence(result.reason)) {
+          return skipTickPhase(`model-race: ${result.reason}`);
+        }
+        throw new Error(`model-race: ${result.reason}`);
       }, { deadlineMs: TICK_PHASE_MODEL_RACE_MS, parentSignal: opts.signal, log: phaseLog });
     }
     if (
