@@ -494,8 +494,22 @@ preserve prior promoted and held rows rather than retiring a winner on
 evidence that never measured it, and a first run that measures nothing
 never creates a verdict-free registry (an existing file is what activates
 mid-experiment A/B bucketing). The write dedups on decision content, so an
-unchanged evidence window rewrites nothing. It is best-effort, never
-throws, and writes only the promotions registry.
+unchanged evidence window rewrites nothing. Every completed pass also
+journals one bounded row to `metrics/improve-prompt-eval.jsonl`
+(`src/core/improve/prompt-eval-pass-journal.ts`) — healthy passes included,
+so the journal doubles as the pass's heartbeat — carrying the fold's
+considered/emitted tallies, the per-reason skip counts, the eval's
+measured/unmeasured class counts and the registry write decision; a dark
+evidence pipeline (corrupt `promptVariant` stamps, stamps naming classes
+the shipped spec cannot represent, an eval that measures zero classes over
+a real dataset, a reported failure) now leaves recurring adverse rows that
+`prompt-eval-pass-backlog.ts` folds into `improve discover` instead of
+looking identical to a healthy quiet window — 'empty' passes settle
+'skipped' either way, and before the journal every skip tally was
+dropped. There is no stall item: the job launches only while
+self-improvement is armed on the cadence, so silence is a designed
+absence. It is best-effort, never throws, and writes only the promotions
+registry plus the runs-dir pass journal.
 A `retro-sweep-sync` off-tick job on the same `selfImprove` cadence runs the
 retro sweep and the nightly retro (`src/core/learn/retro/sweep-sync.ts`) —
 the producers whose only schedulers were the Verse console's hourly timer and

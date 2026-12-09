@@ -849,6 +849,8 @@
 /test/improve-process-snapshot-backlog.test.ts @masonwyatt23
 /test/improve-producer-maintenance-backlog.test.ts @masonwyatt23
 /test/improve-promote-redteam.test.ts @masonwyatt23
+/test/improve-prompt-eval-pass-backlog.test.ts @masonwyatt23
+/test/improve-prompt-eval-pass-journal.test.ts @masonwyatt23
 /test/improve-prompt-variant-backlog.test.ts @masonwyatt23
 /test/improve-proof-outcome-backlog.test.ts @masonwyatt23
 /test/improve-proposal-cost.test.ts @masonwyatt23
