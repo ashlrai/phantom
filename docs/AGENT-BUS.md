@@ -1560,6 +1560,15 @@ no live job with the id — an orphaned status whose announcement expired),
 or `unavailable`/`retryable`/`invalid` when it cannot be read; the envelope
 lookup itself still succeeds either way, and an open job's `claimable`
 degrades to `null` — never free — when hold coverage is unknown.
+A body that declares claim keys additionally reports `claimKeys` — the
+`work.post` `claimKeys` entries or the `work.claim`/`work.release`/
+`work.result` `claimKey` read verbatim and unvalidated through
+`busBodyClaimKeys`, the same extraction every `--key` filter and the
+claim-key overlap verdicts judge — present only when the body declares at
+least one key and absent on every other body kind, so the envelope's
+declared claim scope sits beside the live held/job evidence without a
+feed read. The text render prints it as `keys=<key>,<key>` after the job
+line.
 A claim-holder `wh-…` hint id — the id `wakes` and `work mine` print for
 those rows — resolves the same way `wakes` annotates it: through the wake
 queue's retained row and the live terminal `work.status` receipts that

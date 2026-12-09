@@ -7843,7 +7843,13 @@ orphaned citation — `{jobId, feed:'refused', reason, receipt?}` when the
 projection refuses, or `{jobId, feed:'unavailable'|'retryable'|'invalid'}`
 when it cannot be read; the lookup still succeeds either way and an open
 job's `claimable` stays the same tri-state `work feed --claims` reports.
-A claim-holder `wh-…` wake-hint id that names no live envelope resolves
+A body that declares claim keys also reports `claimKeys` — the `work.post`
+`claimKeys` entries or the `work.claim`/`work.release`/`work.result`
+`claimKey` read verbatim and unvalidated through `busBodyClaimKeys`, the
+same extraction every claim-key filter judges — present only when the body
+declares at least one key, absent on every other body kind, so the
+envelope's declared claim scope is visible beside the live held/job
+evidence without a feed read. A claim-holder `wh-…` wake-hint id that names no live envelope resolves
 through the wake queue and the live terminal `work.status` receipts that
 could have generated it — the same re-derivation `wakes` annotates — to
 the citing receipt, returned with a `wakeHint` citation (`to` holder

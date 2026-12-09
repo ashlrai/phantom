@@ -740,6 +740,40 @@ describe('phm agents bus (unified)', () => {
     expect(text.join('\n')).toContain('find me');
   });
 
+  it('reports the claim keys a resolved body declares on show', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+    // A work.post body's claimKeys and a work.claim body's claimKey report
+    // verbatim; a keyless body leaves the field absent, never an empty list.
+    expect(appendBusInbox({ id: 'ck-post', from: 'agent:atlas', to: 'agent:nova', priority: 'P2', ttl: 60_000,
+      body: { kind: 'work.post', jobId: 'RQ-CK-1', title: 'Scoped', repo: 'ashlrai/phantom',
+        claimKeys: ['repo:ashlrai/phantom', 'path:ashlrai/phantom:src/**'] } as BusEnvelope['body'] },
+      { root }).status).toBe('posted');
+    expect(appendBusInbox({ id: 'ck-claim', from: 'agent:nova', to: 'agent:atlas', priority: 'P2', ttl: 60_000,
+      body: { kind: 'work.claim', op: 'acquire', claimKey: 'repo:ashlrai/phantom', owner: 'agent:nova',
+        leaseMs: 60_000 } as BusEnvelope['body'] }, { root }).status).toBe('posted');
+
+    const post = await run(['show', 'ck-post']);
+    expect(post.code).toBe(0);
+    expect(post.json).toMatchObject({ status: 'ok', claimKeys: ['repo:ashlrai/phantom', 'path:ashlrai/phantom:src/**'] });
+    const claim = await run(['show', 'ck-claim']);
+    expect(claim.code).toBe(0);
+    expect(claim.json).toMatchObject({ status: 'ok', claimKeys: ['repo:ashlrai/phantom'] });
+    const dm = await run(['dm', '--from', 'atlas', '--to', 'nova', '--text', 'no keys', '--id', 'ck-dm']);
+    expect(dm.json).toMatchObject({ status: 'posted' });
+    const shown = await run(['show', 'ck-dm']);
+    expect(shown.code).toBe(0);
+    expect(shown.json).not.toHaveProperty('claimKeys');
+
+    // The human render prints the declared keys as one keys= line.
+    const text: string[] = [];
+    expect(await runAgentsBusUnified(['show', 'ck-post', '--root', root], t => text.push(t), () => {}, {})).toBe(0);
+    expect(text.join('\n')).toContain('keys=repo:ashlrai/phantom,path:ashlrai/phantom:src/**');
+    const keyless: string[] = [];
+    expect(await runAgentsBusUnified(['show', 'ck-dm', '--root', root], t => keyless.push(t), () => {}, {})).toBe(0);
+    expect(keyless.join('\n')).not.toContain('keys=');
+  });
+
   it('prints the shared body summary — never raw body JSON — on show, thread and work next', async () => {
     expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
     expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });

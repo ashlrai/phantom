@@ -35,7 +35,7 @@ import { scrubSecrets } from '../util/scrub.js';
 import { localWriteGate } from './send-gate.js';
 import { coordinationRowBlocks, listCoordination } from './claim-store.js';
 import { claimHolderWakeId, recordWorkStatusCoordination, signalWorkClaimHolders, WORK_TERMINAL_STATUSES } from './bus-work-status-effects.js';
-import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, busBodyThread, contextBodySchema,
+import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyClaimKeyMatch, busBodyClaimKeys, busBodyKind, busBodyResultOutcome, busBodyThread, contextBodySchema,
   noteBodySchema, parseClaimKey, wakeBodySchema, workPostBodySchema, workStatusBodySchema,
   type Participant, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
 import { readBusWorkFeed, runtimeProvider, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
@@ -3072,6 +3072,16 @@ export type BusEnvelopeLookup =
       /** Owner label of the blocking claim when held and known; null otherwise. */
       holder?: string | null;
       /**
+       * The claim keys the resolved body declares — a `work.post` body's
+       * `claimKeys` entries or a `work.claim`/`work.release`/`work.result`
+       * body's own `claimKey`, read verbatim and unvalidated through
+       * `busBodyClaimKeys` exactly as every claim-key filter judges them.
+       * Present only when the body declares at least one key; absent on
+       * every other body kind and on a body declaring none — unknown stays
+       * out, never an empty list passed off as a verdict.
+       */
+      claimKeys?: string[];
+      /**
        * Present only when `id` named a claim-holder wake hint (`wh-…`)
        * rather than an envelope id: `message` then carries the live
        * terminal `work.status` receipt the hint cites
@@ -3356,7 +3366,9 @@ function findBusEnvelopeById(id: string, options: UnifiedBusOptions): BusEnvelop
     const hold = envelopeHold({ id: row.envelope.id, cursor: row.cursor, receivedAt: row.receivedAt,
       envelope }, options);
     const job = envelopeWorkJob(envelope.body, options);
-    return { status: 'ok', id, message, skipped: scan.skipped, ...(hold ?? {}), ...(job === undefined ? {} : { job }) };
+    const claimKeys = busBodyClaimKeys(envelope.body);
+    return { status: 'ok', id, message, skipped: scan.skipped, ...(hold ?? {}), ...(job === undefined ? {} : { job }),
+      ...(claimKeys.length === 0 ? {} : { claimKeys }) };
   }
   return { status: 'not-found', id, skipped: scan.skipped };
 }
@@ -3408,7 +3420,12 @@ function findClaimHolderWakeHint(id: string, options: UnifiedBusOptions): BusEnv
  * through `taskId`) additionally reports `job` — the live work-feed state
  * of the job it cites, with claim coverage, or the feed's own refusal /
  * unavailable state when the projection cannot answer; the lookup still
- * succeeds either way. Envelope ids are
+ * succeeds either way. A body that declares claim keys additionally
+ * reports `claimKeys` — the `work.post` `claimKeys` entries or the
+ * `work.claim`/`work.release`/`work.result` `claimKey` read verbatim
+ * through `busBodyClaimKeys`, so the envelope's declared claim scope sits
+ * beside the live held/job evidence without a feed read; absent on bodies
+ * declaring none. Envelope ids are
  * caller-chosen printable tokens, so a real receipt always wins over hint
  * interpretation; only a proven miss on a `wh-…` shape falls through.
  */

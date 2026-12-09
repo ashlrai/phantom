@@ -1979,6 +1979,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         ...(result.wakeHint === undefined ? [] : [`  via claim-holder wake hint ${result.id}` +
           ` to=${result.wakeHint.to} job=${result.wakeHint.jobId} status=${result.wakeHint.status}`]),
         ...(result.job === undefined ? [] : [showJobLine(result.job)]),
+        ...(result.claimKeys === undefined ? [] : [`  keys=${result.claimKeys.join(',')}`]),
         ...((result.skipped ?? 0) > 0 ? [`  Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : []),
       ];
       const framed = frame === undefined ? undefined : frameBusShow(frame as BusCli, lines);
