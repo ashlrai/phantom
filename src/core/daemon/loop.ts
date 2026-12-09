@@ -5292,6 +5292,20 @@ export async function tick(
     if (meteredUsdExhaustedForMaintenance || proposalOnlyActivation || opts.dryRun || stopRequested() || ancillaryMaintenanceRan) return;
     ancillaryMaintenanceRan = true;
 
+    // Each stage isolates its own failure so one throw never starves the
+    // rest, but the catches used to end at console.warn: a stage that threw
+    // every pass left the 'ancillary' phase recording ok, and the
+    // tick-health backlog feed — which reads the persisted phase ledger,
+    // never the log — saw a healthy producer. Collect the failures and
+    // settle the phase degraded at the end, naming each stage, the same
+    // way ci-rerun and reflection aggregate their per-unit failures.
+    const ancillaryFailures: string[] = [];
+    const noteAncillaryFailure = (stage: string, err: unknown): void => {
+      const detail = String(err instanceof Error ? err.message : err)
+        .replace(/\s+/g, ' ').trim().slice(0, 160);
+      ancillaryFailures.push(`${stage}: ${detail === '' ? 'unknown error' : detail}`);
+    };
+
     const budget = createAncillaryObservationBudget({
       signal,
       onSkip: (stage, reason) => {
@@ -5309,7 +5323,7 @@ export async function tick(
       ) {
         await budget.run('counterfactual-replay', async (controls) => {
           state.counterfactualReplayPending = false;
-          try { await runCounterfactualReplay(liveCfg, controls); } catch (err) { console.warn('[ashlr] daemon:tick runCounterfactualReplay failed:', (err as Error)?.message ?? err); }
+          try { await runCounterfactualReplay(liveCfg, controls); } catch (err) { noteAncillaryFailure('counterfactual-replay', err); console.warn('[ashlr] daemon:tick runCounterfactualReplay failed:', (err as Error)?.message ?? err); }
         });
       }
 
@@ -5322,6 +5336,7 @@ export async function tick(
             const { scanRealWorldOutcomes } = await import('../fleet/outcome-watcher.js');
             await scanRealWorldOutcomes(liveCfg, { enrolledRepos: enrolled, ...controls });
           } catch (err) {
+            noteAncillaryFailure('outcome-watcher', err);
             console.warn('[ashlr] daemon:tick outcomeWatcher failed:', (err as Error)?.message ?? err);
           }
         });
@@ -5344,6 +5359,7 @@ export async function tick(
               );
             }
           } catch (err) {
+            noteAncillaryFailure('rejection-learning', err);
             console.warn('[ashlr] daemon:tick sweepRejectionLearning failed:', (err as Error)?.message ?? err);
           }
         });
@@ -5367,6 +5383,7 @@ export async function tick(
           );
         }
       } catch (err) {
+        noteAncillaryFailure('post-merge-credit', err);
         console.warn('[ashlr] daemon:tick sweepPostMergeCreditReleases failed:', (err as Error)?.message ?? err);
       }
     }
@@ -5522,10 +5539,14 @@ export async function tick(
             { enrolledRepos: enrollmentRepos, expectedCursor: attemptedExpectedCursor },
           );
         }
+        noteAncillaryFailure('regression-sentinel', err);
         console.warn('[ashlr] daemon:tick regressionSentinel failed:', (err as Error)?.message ?? err);
       } finally {
         releaseOutwardMutationFence(regressionAuthority);
       }
+    }
+    if (ancillaryFailures.length > 0) {
+      throw new Error(`ancillary stages failed: ${ancillaryFailures.join('; ')}`);
     }
   };
   /**

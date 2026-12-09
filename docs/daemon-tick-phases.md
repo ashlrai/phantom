@@ -491,7 +491,10 @@ eligible work retries next tick. Cancellation is cooperative: synchronous metada
 an in-progress atomic write must finish, never detach while holding authority.
 Credit release, reflection scheduling and regression/bisect/revert are outside
 this sub-budget and unchanged; the whole ancillary phase is not a 60-second
-hard bound.
+hard bound. A stage that throws is still isolated — the remaining stages run —
+but the failure is named (`<stage>: <error>`) and the `ancillary` phase settles
+`degraded` at the end of the pass, so a producer that breaks every tick reaches
+the tick-health backlog instead of dying in `console.warn`.
 
 ## Tick outcomes
 
