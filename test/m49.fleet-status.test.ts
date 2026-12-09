@@ -340,6 +340,9 @@ function canonicalDispatchFixture(event: DispatchProductionEvent): DispatchProdu
 function recordDispatchProduction(
   input: DispatchProductionEvent | readonly DispatchProductionEvent[],
 ): ReturnType<typeof recordDispatchProductionRaw> {
+  if (process.platform === 'win32' && process.env.HOME) {
+    ensurePrivateAshlrDir(process.env.HOME);
+  }
   return recordDispatchProductionRaw(
     Array.isArray(input)
       ? input.map(canonicalDispatchFixture)
@@ -422,6 +425,9 @@ function makeBacklogItem(
 }
 
 function makeTrustedDiagnosticResliceItem(repo: string, hash = 'abcdef123456', score = 9): WorkItem {
+  if (process.platform === 'win32' && process.env.HOME) {
+    ensurePrivateAshlrDir(process.env.HOME);
+  }
   const parent: DispatchProductionEvent = {
     schemaVersion: 1,
     ts: '2026-07-03T00:00:00.000Z',
@@ -2785,14 +2791,14 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
   it('retains an active retry with no configured editing alternative without advertising it as eligible', async () => {
     const repo = join(tmpHome, 'repo');
     const retry = makeTrustedProposalRepairItem(repo, 'repo:proposal-repair:dddddddddddd');
+    writeBacklogSnapshot(tmpHome, repo, [retry]);
+    writeRunningDaemon(tmpHome);
     recordGeneratedRepairLifecycle(retry, {
       kind: 'empty-diff',
       attemptId: 'attempt-12345678-1234-4123-8123-123456789abc',
       backend: 'local-coder',
       tier: 'mid',
     });
-    writeBacklogSnapshot(tmpHome, repo, [retry]);
-    writeRunningDaemon(tmpHome);
 
     const status = await buildFleetStatus(withFoundry({
       autoMerge: { enabled: true, trustBasis: 'verification' },
