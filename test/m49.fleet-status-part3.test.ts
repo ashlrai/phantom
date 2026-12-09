@@ -204,10 +204,17 @@ describe(
         ).toEqual({ ok: false, reason: 'wrong-owner' });
         const status = await buildFleetStatus(baseConfig());
         expect(status.autonomy).toMatchObject({
+          evidencePacks: 1,
           authorityState: 'degraded',
-          sourceQuality: { sourceState: 'degraded', complete: false },
+          protocols: { sealedV3: 0, legacy: 1 },
+          sourceQuality: {
+            sourceState: 'degraded',
+            complete: false,
+            filesRead: 1,
+            unreadableFiles: 1,
+          },
         });
-        expect(status.autonomy?.recent.map((row) => row.proposalId)).not.toContain('prop-wrong-owner');
+        expect(status.autonomy?.recent.map((row) => row.proposalId)).toEqual(['prop-trusted-writer']);
       });
     },
   );
