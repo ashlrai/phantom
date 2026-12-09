@@ -206,4 +206,33 @@ describe('phm improve CLI', () => {
     expect(await cmdImprove(['measure', '0123456789'])).toBe(2);
     expect(await cmdImprove(['bogus'])).toBe(2);
   });
+
+  it('normalizes proposal kinds and skips content the ledger already carries', async () => {
+    process.env.ASHLR_HOME = dir;
+    const file = join(dir, 'p-kind.json');
+    const proposal = { title: 'Faster gate', kind: 'CI Fix', predictedDelta: 0.1,
+      source: { kind: 'model', engine: 'claude', model: 'claude-opus-5-5' }, metric,
+      pr: { repository: 'acme/p', number: 9 } };
+    fs.writeFileSync(file, JSON.stringify(proposal));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    // 'CI Fix' is a display label, not a ledger kind: kindOf is the contract
+    // recordProposal and backlog-sync already apply, so it lands as 'ci-fix'
+    // in the same leverage bucket instead of dying on the ledger's NAME check.
+    expect(await cmdImprove(['register', file])).toBe(0);
+    const ledgerPath = join(dir, 'improve', 'outcomes.jsonl');
+    const first = readLedger(ledgerPath).records;
+    expect(first.filter((r) => r.type === 'registered')).toHaveLength(1);
+    expect(first.find((r) => r.type === 'registered')).toMatchObject({ proposalKind: 'ci-fix' });
+    // A byte-identical re-run appends nothing — the same dedupe
+    // recordProposal/backlog-sync apply; the PR row dedupes on its exact
+    // (repository, number) pair so a changed file still updates the proposal.
+    expect(await cmdImprove(['register', file])).toBe(0);
+    expect(readLedger(ledgerPath).records).toHaveLength(first.length);
+    fs.writeFileSync(file, JSON.stringify({ ...proposal, predictedDelta: 0.2 }));
+    expect(await cmdImprove(['register', file])).toBe(0);
+    const after = readLedger(ledgerPath).records;
+    expect(after.filter((r) => r.type === 'registered')).toHaveLength(2);
+    expect(after.filter((r) => r.type === 'pr')).toHaveLength(1);
+    expect(log).toHaveBeenCalled();
+  });
 });
