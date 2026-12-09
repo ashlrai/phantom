@@ -226,7 +226,16 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
         return 0;
       }
       configurePool(config);
-      emit({ schemaVersion: 1, configured: true, role, approvalSteps: [sshApprovalStep(config.primary), sshApprovalStep(config.backup)] });
+      // `pool --role` accepts only primary|backup — the two witness hosts —
+      // and writes this Mac's pool identity without enrolling it as a work
+      // node. The documented next step on both hosts is the foreground watch
+      // heartbeat (docs/AGENT-NETWORK.md); without it the pool has a config
+      // but no witness, so `next` names the command the way the join reply
+      // names its runner. `command` keeps the envelope every sibling emit
+      // carries.
+      emit({ schemaVersion: 1, command: verb, configured: true, role,
+        approvalSteps: [sshApprovalStep(config.primary), sshApprovalStep(config.backup)],
+        next: 'phm node watch --json' });
       return 0;
     }
     if (verb === 'replica') {
