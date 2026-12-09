@@ -9,8 +9,8 @@
  *   2. formatFleetStatus (src/cli/fleet.ts) — the pure no-color formatter.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -914,12 +914,36 @@ describe(
   });
 
   let tmpHome: string;
+  let sharedWinHome: string | undefined;
   let prevHome: string | undefined;
   let prevUserProfile: string | undefined;
   let prevAshlrHome: string | undefined;
 
+  function cleanDirContents(dir: string, keep?: Set<string>): void {
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir)) {
+      if (keep?.has(entry)) continue;
+      try {
+        rmSync(join(dir, entry), { recursive: true, force: true });
+      } catch {
+        // best-effort
+      }
+    }
+  }
+
   beforeEach(() => {
-    tmpHome = realpathSync.native(mkdtempSync(join(tmpdir(), 'ashlr-m49-')));
+    if (process.platform === 'win32') {
+      if (!sharedWinHome || !existsSync(sharedWinHome)) {
+        sharedWinHome = realpathSync.native(mkdtempSync(join(tmpdir(), 'ashlr-m49-')));
+      } else {
+        cleanDirContents(sharedWinHome, new Set(['.ashlr']));
+        cleanDirContents(join(sharedWinHome, '.ashlr'));
+      }
+      tmpHome = sharedWinHome;
+      ensurePrivateAshlrDir(tmpHome);
+    } else {
+      tmpHome = realpathSync.native(mkdtempSync(join(tmpdir(), 'ashlr-m49-')));
+    }
     prevHome = process.env.HOME;
     prevUserProfile = process.env.USERPROFILE;
     prevAshlrHome = process.env.ASHLR_HOME;
@@ -942,10 +966,23 @@ describe(
     else process.env.USERPROFILE = prevUserProfile;
     if (prevAshlrHome === undefined) delete process.env.ASHLR_HOME;
     else process.env.ASHLR_HOME = prevAshlrHome;
-    try {
-      rmSync(tmpHome, { recursive: true, force: true });
-    } catch {
-      // best-effort
+    if (process.platform !== 'win32') {
+      try {
+        rmSync(tmpHome, { recursive: true, force: true });
+      } catch {
+        // best-effort
+      }
+    }
+  });
+
+  afterAll(() => {
+    if (sharedWinHome) {
+      try {
+        rmSync(sharedWinHome, { recursive: true, force: true });
+      } catch {
+        // best-effort
+      }
+      sharedWinHome = undefined;
     }
   });
 
@@ -4405,6 +4442,9 @@ describe(
 
   it('keeps complete Best-of-N evidence observational when candidate racing is enabled', async () => {
     const now = new Date().toISOString();
+    if (process.platform === 'win32') {
+      mkdirSync(join(ensurePrivateAshlrDir(tmpHome), 'best-of-n'), { recursive: true, mode: 0o700 });
+    }
     recordBestOfN({
       ts: now,
       source: 'todo',
