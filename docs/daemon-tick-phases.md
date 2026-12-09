@@ -304,6 +304,27 @@ same cadence folds the same jobs-ledger tail plus the live READY rows of
 --apply` appends by hand, now automatic, so `phm queue stats` and
 `/api/queue/stats` stay fed; it is best-effort, never throws, dedups
 against the journal and skips the append when the journal is unreadable.
+Every completed pass also journals one bounded row to
+`metrics/improve-visit-sync.jsonl`
+(`src/core/improve/visit-sync-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying the
+jobs ledger's read state (the result's own `state`), the live queue
+file's, the visit journal's dedup read state and the merge-events
+tail's, plus the fold and append tallies; a dark evidence pipeline (a
+missing or unreadable jobs ledger, a degraded `router-queue.md`, a
+visit-journal dedup read that skips the whole append while the phase
+records ok, a degraded merge-events tail, invalid derived visits) or a
+reported failure now leaves recurring adverse rows
+(`pass-error`, `src-jobs-<state>`, `src-queue-<state>`,
+`src-journal-unreadable`, `src-mergeevents-<state>`, `invalid-rows`)
+that `visit-sync-pass-backlog.ts` folds into `improve discover` —
+three adverse rows across two UTC days, still seen inside the last day,
+no clean pass since — instead of looking identical to a healthy pass
+over a quiet window. Designed absences emit no signal: a missing queue
+file or merge-events ledger on an install that never produced them, a
+truncated tail, and dedup tallies. There is no stall item: the job
+launches only while self-improvement is armed on the cadence, so
+silence is a designed absence.
 A `telemetry-sync` off-tick job on the
 same cadence folds the same jobs-ledger tail into the agent-quality
 telemetry journal (`src/core/metrics/telemetry-feed.ts`) — the

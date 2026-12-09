@@ -975,6 +975,8 @@
 /test/improve-usage-live-alerts-backlog.test.ts @masonwyatt23
 /test/improve-usage-readings-backlog.test.ts @masonwyatt23
 /test/improve-vision-playbook-backlog.test.ts @masonwyatt23
+/test/improve-visit-sync-pass-backlog.test.ts @masonwyatt23
+/test/improve-visit-sync-pass-journal.test.ts @masonwyatt23
 /test/improve-wb-action-audit-backlog.test.ts @masonwyatt23
 /test/improve-weight-replay-backlog.test.ts @masonwyatt23
 /test/improve-weight-replay-pass-backlog.test.ts @masonwyatt23
