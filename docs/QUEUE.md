@@ -490,10 +490,14 @@ the `queue/run/<job>.diskguard` mark names the gate, the same evidence
 gate is live, and the report totals the carried marks as `diskGuardedRows`
 (null when `queue/run` cannot be listed). The gate writes a mark only while
 it is active but leaves it in place after the volume recovers until the job
-launches, so a carried mark counts as live evidence only while the runs
-volume still reads below the reuse-only threshold: the report's `diskGate`
-carries the measured `freeGb`, `reuseOnlyBelowGb` and `reuseOnly` verdict
-(the same `statvfs`/`DISK_REUSE_ONLY_GB` read dispatchd applies), and on a
+launches, so a carried mark counts as live evidence only while the volume
+still reads below the reuse-only threshold: the report's `diskGate`
+carries the `freeGb`, `reuseOnlyBelowGb` and `reuseOnly` verdict —
+dispatchd's own published `admission.disk_free_gb` sample when
+status.json carries it (the frozen figure its `disk_reuse_only` verdict
+derives from, since the daemon's verdict stays frozen while the volume
+moves), else the same live `statvfs`/`DISK_REUSE_ONLY_GB` read dispatchd
+applies — and on a
 recovered volume the marks are stale leftovers that record ordinary market
 codes and can count as feedable. An unmeasured volume keeps marks as
 evidence rather than guessing. An unfed lane
@@ -1792,13 +1796,16 @@ market-evaluated ready rows carry the dispatcher's `.diskguard` mark in
 `queue/run/`: dispatchd writes `<job>.diskguard` when its disk reuse-only
 gate defers a non-reuse job before market selection, and removes it when
 the job launches, so a waiting row that still carries the mark was
-deferred by the disk gate — live evidence only while the runs volume still
+deferred by the disk gate — live evidence only while the volume still
 reads below the reuse-only threshold. The report totals the
 marks across every market-evaluated row — lane-open supply included — as
-`disk_guarded_rows`, and carries the measured runs-volume reading behind
-them as `disk_gate` (`free_gb`, `reuse_only_below_gb`, `reuse_only` — the
-same `statvfs`/`DISK_REUSE_ONLY_GB` verdict `phm fleet unfed` reports as
-`diskGate`; null fields when the volume cannot be measured, null when no
+`disk_guarded_rows`, and carries the runs-volume reading behind
+them as `disk_gate` (`free_gb`, `reuse_only_below_gb`, `reuse_only` —
+dispatchd's own published `admission.disk_free_gb` sample when
+status.json carries it, the frozen figure its verdict derives from, else
+the same live `statvfs`/`DISK_REUSE_ONLY_GB` verdict `phm fleet unfed`
+reports as `diskGate`; null fields when the volume cannot be measured,
+null when no
 reading is supplied). On a recovered volume the marks are stale leftovers,
 not a live block, and the text output says so; an unmeasured volume keeps
 marks as evidence. The text output adds a per-lane `disk-guarded N`

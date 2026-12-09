@@ -8,11 +8,16 @@
  * launches, so a carried mark is live evidence only while the volume still
  * reads below the reuse-only threshold.
  *
- * `reuseOnly` is that live verdict at read time; `freeGb` and
- * `reuseOnlyBelowGb` carry the measurement it was computed from. All three
- * stay null when the volume could not be measured — an unmeasured gate
- * keeps marks as evidence, the same fail-closed read dispatchd applies to
- * its own statvfs.
+ * dispatchd publishes that frozen sample as `disk_free_gb` on every
+ * status.json admission block — the figure its `disk_reuse_only` verdict
+ * derives from, unchanged until the daemon restarts while the volume
+ * moves. `publishedDiskFreeGb`/`diskGateFromPublished`/`publishedDiskGate`
+ * weigh marks against that published reading; `readRunsDiskGate` measures
+ * the volume live for callers with no status snapshot. `reuseOnly` is the
+ * verdict at read time; `freeGb` and `reuseOnlyBelowGb` carry the
+ * measurement it was computed from. All three stay null when the volume
+ * could not be measured — an unmeasured gate keeps marks as evidence, the
+ * same fail-closed read dispatchd applies to its own statvfs.
  */
 import { existsSync } from 'node:fs';
 import { statfs } from 'node:fs/promises';
@@ -96,6 +101,45 @@ export async function readRunsDiskGate(root: string): Promise<RunsDiskGate> {
   if (freeGb === null) return { freeGb: null, reuseOnlyBelowGb: null, reuseOnly: null };
   const reuseOnlyBelowGb_ = reuseOnlyBelowGb();
   return { freeGb, reuseOnlyBelowGb: reuseOnlyBelowGb_, reuseOnly: freeGb < reuseOnlyBelowGb_ };
+}
+
+/**
+ * `admission.disk_free_gb` from a parsed status.json — dispatchd's
+ * runs-volume sample frozen at process start, the figure its
+ * `disk_reuse_only` verdict (and every `.diskguard` mark) derives from.
+ * Null when the block is absent or the figure is missing or non-finite:
+ * callers then fall back to the live read.
+ */
+export function publishedDiskFreeGb(admission: unknown): number | null {
+  if (admission === null || typeof admission !== 'object' || Array.isArray(admission)) return null;
+  const freeGb = (admission as Record<string, unknown>).disk_free_gb;
+  return typeof freeGb === 'number' && Number.isFinite(freeGb) ? freeGb : null;
+}
+
+/**
+ * The reuse-only verdict for dispatchd's own published `disk_free_gb` —
+ * the same `freeGb < DISK_REUSE_ONLY_GB` comparison dispatchd froze at
+ * process start, with the threshold this process's env supplies
+ * (dispatchd does not publish its threshold; the env/default read is the
+ * same approximation the live path already makes). Null for a missing or
+ * non-finite figure so the caller falls back to the live read.
+ */
+export function diskGateFromPublished(freeGb: number | null): RunsDiskGate | null {
+  if (freeGb === null || !Number.isFinite(freeGb)) return null;
+  const reuseOnlyBelowGb_ = reuseOnlyBelowGb();
+  return { freeGb, reuseOnlyBelowGb: reuseOnlyBelowGb_, reuseOnly: freeGb < reuseOnlyBelowGb_ };
+}
+
+/**
+ * `publishedDiskFreeGb` + `diskGateFromPublished` over raw status.json
+ * text — for callers holding the document as a string. Null on
+ * unparseable JSON or a missing/non-finite figure.
+ */
+export function publishedDiskGate(statusJson: string): RunsDiskGate | null {
+  let data: unknown;
+  try { data = JSON.parse(statusJson); } catch { return null; }
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return null;
+  return diskGateFromPublished(publishedDiskFreeGb((data as Record<string, unknown>).admission));
 }
 
 /** The measured disk reading for the stale-marks footer; empty when the gate kept no finite numbers. */
