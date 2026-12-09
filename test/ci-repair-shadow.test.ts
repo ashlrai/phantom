@@ -9,6 +9,8 @@ const HEAD = 'a'.repeat(40);
 const CLI_DOCS = 'test/cli-docs-drift.test.ts > docs/cli.md drift guard > committed doc matches fresh `phm --help` output byte-for-byte';
 const CLI = 'test/cli-reference-drift.test.ts > generated CLI reference > matches every current registry row byte-for-byte';
 const DOCS = 'test/docs-sync.test.ts > committed generated docs stay in sync > reports no drift across every local surface of the real checkout';
+const CODEMAP_SRC = 'test/codemap-drift.test.ts > source code map > tracks src directories';
+const CODEMAP_CORE = 'test/codemap-drift.test.ts > source code map > tracks src/core directories';
 const makeRun = (pr: number, head = pr.toString(16).padStart(40, '0'), runId = pr) => ({ pr, head, runId });
 const makeGroup = (testId = CLI, prs = [12, 2]): Group => ({
   testId, classification: 'shared-baseline', master: 'fail',
@@ -50,6 +52,26 @@ describe('CI repair shadow projection', () => {
     expect(candidate.surfaces).toEqual(['cli-docs']);
     const all = projectCiRepairShadow(makeReport(makeGroup(CLI_DOCS), makeGroup(CLI), makeGroup(DOCS))).candidates[0]!;
     expect(all.surfaces).toEqual(['cli-docs', 'cli-reference', 'versioned-docs']);
+  });
+
+  it('covers both codemap inventory assertions as one codemap surface', () => {
+    const ids = parseBaselineFailures([
+      `FAIL  |unit| ${CODEMAP_SRC}`,
+      'AssertionError: sanitized excerpt',
+      `FAIL  |unit| ${CODEMAP_CORE}`,
+      'AssertionError: sanitized excerpt',
+    ].join('\n')).map(failure => failure.testId);
+    expect(ids).toEqual([CODEMAP_SRC, CODEMAP_CORE]);
+
+    const candidate = projectCiRepairShadow(makeReport(makeGroup(CODEMAP_SRC), makeGroup(CODEMAP_CORE, [7, 3]))).candidates[0]!;
+    expect(candidate.repairClass).toBe('refresh-generated-docs');
+    expect(candidate.surfaces).toEqual(['codemap']);
+    expect(candidate.affectedPrs).toBe(4);
+
+    const all = projectCiRepairShadow(makeReport(
+      makeGroup(CLI_DOCS), makeGroup(CLI), makeGroup(CODEMAP_SRC), makeGroup(DOCS),
+    )).candidates[0]!;
+    expect(all.surfaces).toEqual(['cli-docs', 'cli-reference', 'codemap', 'versioned-docs']);
   });
 
   it('never projects unrecognized, protected, PR-caused, or unconfirmed failures', () => {

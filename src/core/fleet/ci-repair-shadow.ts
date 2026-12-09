@@ -9,13 +9,15 @@ type BaselineReport = Awaited<ReturnType<typeof analyzeCiBaseline>>;
 type Evidence = Pick<BaselineReport['groups'][number],
   'testId' | 'classification' | 'master' | 'unaffectedPrs' | 'runs'>;
 type Input = Pick<BaselineReport, 'repo' | 'master'> & { groups: readonly Evidence[] };
-type Surface = 'cli-docs' | 'cli-reference' | 'versioned-docs';
+type Surface = 'cli-docs' | 'cli-reference' | 'codemap' | 'versioned-docs';
 
 const SHA = /^[a-f0-9]{40}$/;
 const MAX_EXAMPLES = 8;
 const surfaces = new Map<string, Surface>([
   ['test/cli-docs-drift.test.ts > docs/cli.md drift guard > committed doc matches fresh `phm --help` output byte-for-byte', 'cli-docs'],
   ['test/cli-reference-drift.test.ts > generated CLI reference > matches every current registry row byte-for-byte', 'cli-reference'],
+  ['test/codemap-drift.test.ts > source code map > tracks src directories', 'codemap'],
+  ['test/codemap-drift.test.ts > source code map > tracks src/core directories', 'codemap'],
   ['test/docs-sync.test.ts > committed generated docs stay in sync > reports no drift across every local surface of the real checkout', 'versioned-docs'],
 ]);
 
