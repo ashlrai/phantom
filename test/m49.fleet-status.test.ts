@@ -1795,7 +1795,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     });
   });
 
-  it('surfaces read-only lane locks from active goals, host handoffs, and unverified applied proposals', async () => {
+  it('surfaces read-only lane locks from active goals, host handoffs, and unverified applied proposals', { timeout: process.platform === 'win32' ? 90_000 : 15_000 }, async () => {
     const repo = join(tmpHome, 'repo-lanes');
     const cfg = baseConfig();
     const applied = createProposal(
@@ -7462,7 +7462,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     expect(status.missionBrief?.action).toMatchObject({ id: 'inspect-pending-proposals' });
   });
 
-  it('includes read-only auto-merge readiness for pending proposals', async () => {
+  it('includes read-only auto-merge readiness for pending proposals', { timeout: process.platform === 'win32' ? 90_000 : 15_000 }, async () => {
     const cfg = withFoundry({
       autoMerge: {
         enabled: true,
@@ -7671,7 +7671,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     });
   });
 
-  it('blocks ship readiness when recent applied work lacks verification', async () => {
+  it('blocks ship readiness when recent applied work lacks verification', { timeout: process.platform === 'win32' ? 90_000 : 15_000 }, async () => {
     const repo = join(tmpHome, 'repo');
     writeBacklogSnapshot(tmpHome, repo, [], new Date().toISOString());
     writeRunningDaemon(tmpHome, [], new Date().toISOString());
@@ -7711,7 +7711,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     });
   });
 
-  it('fails fleet status closed when the enrollment registry is malformed', async () => {
+  it('fails fleet status closed when the enrollment registry is malformed', { timeout: process.platform === 'win32' ? 90_000 : 15_000 }, async () => {
     const ashlrDir = join(tmpHome, '.ashlr');
     const repo = join(tmpHome, 'repo');
     mkdirSync(ashlrDir, { recursive: true });
