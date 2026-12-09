@@ -833,6 +833,8 @@
 /test/improve-outcome-ledger-backlog.test.ts @masonwyatt23
 /test/improve-outcome-sync-backlog.test.ts @masonwyatt23
 /test/improve-outcome-sync-pass-journal.test.ts @masonwyatt23
+/test/improve-outcome-watcher-pass-backlog.test.ts @masonwyatt23
+/test/improve-outcome-watcher-pass-journal.test.ts @masonwyatt23
 /test/improve-outcomes-reconcile-backlog.test.ts @masonwyatt23
 /test/improve-outcomes.test.ts @masonwyatt23
 /test/improve-outside-pr-agent-backlog.test.ts @masonwyatt23

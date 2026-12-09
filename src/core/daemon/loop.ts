@@ -5778,13 +5778,30 @@ export async function tick(
       // enumeration is incomplete.
       if (!stopRequested() && (liveCfg.foundry as Record<string, unknown>)?.['outcomeWatcher'] !== false) {
         await budget.run('outcome-watcher', async (controls) => {
+          let result;
           try {
             const { scanRealWorldOutcomes } = await import('../fleet/outcome-watcher.js');
-            await scanRealWorldOutcomes(liveCfg, { enrolledRepos: enrolled, ...controls });
+            result = await scanRealWorldOutcomes(liveCfg, { enrolledRepos: enrolled, ...controls });
           } catch (err) {
+            try {
+              const { appendOutcomeWatcherPassError } = await import('../improve/outcome-watcher-pass-journal.js');
+              appendOutcomeWatcherPassError(err instanceof Error ? err.message : String(err));
+            } catch { /* pass journal is observability only */ }
             noteAncillaryFailure('outcome-watcher', err);
             console.warn('[ashlr] daemon:tick outcomeWatcher failed:', (err as Error)?.message ?? err);
+            return;
           }
+          // A throttled pass is the designed 6h cadence and an interrupted
+          // one is the shared ancillary budget's own skip — the tick phase
+          // ledger already records both; only a pass that actually scanned
+          // journals a row (the writer re-checks both designed absences).
+          // The whole inspection stays inside the observability-only guard:
+          // a result the journal cannot read must never stall the stage.
+          try {
+            if (result.throttled || result.skippedReason !== undefined) return;
+            const { appendOutcomeWatcherPass } = await import('../improve/outcome-watcher-pass-journal.js');
+            appendOutcomeWatcherPass(result);
+          } catch { /* pass journal is observability only */ }
         });
       }
 
