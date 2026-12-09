@@ -1969,7 +1969,7 @@ invalid clock still answers `unavailable`, never an invented feed.
 `phm fleet work-feed` accepts the same flags.
 
 `phm agents bus work statuses [--job <id>] [--owner <agent>]
-[--exclude-owner <agent>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>]
+[--exclude-owner <agent>] [--holder <agent>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>]
 [--provider <p>] [--repo <owner/name>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
 [--contains <text>] [--claims] [--open] [--claimable] [--limit <1-512>] [--frame <cli>]` reads the durable
 per-job status registry back — the coordination `statuses` table every
@@ -1999,6 +1999,17 @@ well-formed key nothing overlaps is an honest empty match), and
 the same label rule `claim list` applies — a ref matching every label of
 one identity, an unresolvable ref or unreadable registry falling back to
 the exact owner label, with the resolution reported on the summary line.
+`--holder` keeps only rows carrying at least one live coordination hold
+whose recorded owner label resolves to that agent under the same
+identity-label rule — the `work feed --holder` answer applied to the
+durable registry, so "which feed-forgotten jobs is this seat holding" is
+one filtered read after the feed's retained receipts roll off. It reads
+each hold's recorded `owner` label, never the row's announcer, implies
+the claims join like `--open`/`--claimable`, decides over the same
+bounded hold set the join emits — a truncated scan lists only the holds
+it provably saw and `claims.truncated` reports the cut, never a
+fabricated holder — and reports the resolution as `holder=<ref>
+identity=<id|label> registry=<state>` on the summary line.
 `--since`/`--before` bound `updatedAt` as the same `[since, before)`
 window every bus read applies, and `--contains` searches the rendered
 row fields — job id, owner, provider, repo, status and each claim key —
@@ -2031,7 +2042,7 @@ honest —
 unknown, never an invented empty registry. `fleet_work_statuses` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_statuses` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkStatuses` projection
-off one shared parser — `job`/`owner`/`excludeOwner`/`status`/`provider`/
+off one shared parser — `job`/`owner`/`excludeOwner`/`holder`/`status`/`provider`/
 `repo`/`key`/`since`/`before`/`contains`/`claims`/`open`/`claimable`/`limit` the same filters under
 the same
 validation — so an MCP-connected agent answers "what status did job X

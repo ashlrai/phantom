@@ -57,13 +57,13 @@ describe('fleet_work_statuses argument parsing', () => {
 
   it('maps every shared registry filter onto the list options', () => {
     expect(parseFleetWorkStatusesArgs({
-      job: 'RQ-9', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'blocked',
+      job: 'RQ-9', owner: 'agent:worker', excludeOwner: 'agent:other', holder: 'agent:seat', status: 'blocked',
       provider: 'claude',
       repo: 'AshlrAI/Phantom', key: 'repo:ashlrai/phantom',
       since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
       contains: 'worker', limit: 25, claims: true,
     })).toEqual({
-      job: 'RQ-9', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'blocked',
+      job: 'RQ-9', owner: 'agent:worker', excludeOwner: 'agent:other', holder: 'agent:seat', status: 'blocked',
       provider: 'claude',
       repo: 'ashlrai/phantom', key: 'repo:ashlrai/phantom',
       since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
@@ -85,6 +85,7 @@ describe('fleet_work_statuses argument parsing', () => {
       { job: 'has space' }, { job: '' }, { job: 5 }, { job: null },
       { owner: 'has space' }, { owner: '' }, { owner: 5 }, { owner: null },
       { excludeOwner: 'has space' }, { excludeOwner: '' }, { excludeOwner: 5 }, { excludeOwner: null },
+      { holder: 'has space' }, { holder: '' }, { holder: 5 }, { holder: null },
       { status: 'bogus' }, { status: 'RUNNING' }, { status: 1 }, { status: null },
       { provider: 'bogus' }, { provider: 'Devin' }, { provider: 5 }, { provider: null },
       { repo: 'not a slug' }, { repo: 'has space/x' }, { repo: 5 }, { repo: null },
@@ -119,7 +120,7 @@ describe('fleet_work_statuses reader', () => {
       });
     };
     const result = await readFleetWorkStatuses(
-      { job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'running',
+      { job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', holder: 'agent:seat', status: 'running',
         provider: 'devin',
         repo: 'ashlrai/phantom', key: 'repo:ashlrai/phantom',
         since: 1_700_000_000_000, before: 1_900_000_000_000,
@@ -127,7 +128,7 @@ describe('fleet_work_statuses reader', () => {
       { list },
     );
     expect(seen).toEqual([{
-      job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'running',
+      job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', holder: 'agent:seat', status: 'running',
       provider: 'devin',
       repo: 'ashlrai/phantom', claimKey: 'repo:ashlrai/phantom',
       since: 1_700_000_000_000, before: 1_900_000_000_000,
@@ -174,6 +175,7 @@ describe('fleet_work_statuses MCP tool', () => {
         job: { type: 'string' },
         owner: { type: 'string' },
         excludeOwner: { type: 'string' },
+        holder: { type: 'string' },
         status: { type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled', 'blocked', 'done', 'failed', 'terminated'] },
         provider: { type: 'string', enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'] },
         repo: { type: 'string' },
@@ -191,7 +193,8 @@ describe('fleet_work_statuses MCP tool', () => {
   it.each([
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }], [{ now: 5 }],
     [{ job: 'has space' }], [{ job: 5 }], [{ owner: 'has space' }], [{ owner: 5 }],
-    [{ excludeOwner: 'has space' }], [{ status: 'bogus' }], [{ status: 'RUNNING' }], [{ status: 1 }],
+    [{ excludeOwner: 'has space' }], [{ holder: 'has space' }], [{ holder: 5 }], [{ holder: null }],
+    [{ status: 'bogus' }], [{ status: 'RUNNING' }], [{ status: 1 }],
     [{ provider: 'bogus' }], [{ provider: 'Devin' }], [{ provider: 5 }],
     [{ repo: 'not a slug' }], [{ repo: 'has space/x' }], [{ repo: 5 }],
     [{ key: 'not a key' }], [{ key: 'repo:bad' }], [{ key: 5 }],
@@ -216,13 +219,13 @@ describe('fleet_work_statuses MCP tool', () => {
     const workStatuses = vi.fn(async () => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), workStatuses });
     const { parsed } = await callWorkStatuses(client, {
-      job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'running',
+      job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', holder: 'agent:seat', status: 'running',
       repo: 'AshlrAI/Phantom', key: 'repo:ashlrai/phantom',
       since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
       contains: 'worker', limit: 7, claims: true,
     });
     expect(workStatuses).toHaveBeenCalledWith({
-      job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', status: 'running',
+      job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', holder: 'agent:seat', status: 'running',
       repo: 'ashlrai/phantom', key: 'repo:ashlrai/phantom',
       since: 1_800_000_000_000,
       before: Date.parse('2026-06-01T00:00:00.000Z'), contains: 'worker', limit: 7, claims: true,

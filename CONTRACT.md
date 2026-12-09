@@ -5558,7 +5558,7 @@ absent `limit` returns the whole filtered list exactly as before.
 `phm agents bus claim list [--key] [--owner] [--exclude-owner] [--origin] [--contains] [--since] [--before] [--job] [--jobs] [--diverged] [--limit]`
 prints it.
 `listBusWorkStatuses(BusWorkStatusesOptions)` (`root?`, `now?`, `job?`,
-`owner?`, `excludeOwner?`, `status?`, `provider?`, `repo?`, `claimKey?`,
+`owner?`, `excludeOwner?`, `holder?`, `status?`, `provider?`, `repo?`, `claimKey?`,
 `since?`, `before?`, `contains?`, `claims?`, `open?`, `claimable?`,
 `limit?`) is the read-side
 companion over the
@@ -5591,7 +5591,20 @@ same label rule `listBusClaims` applies — a ref matching every label of
 one identity, an unresolvable ref or unreadable registry falling back to
 the exact owner label — and the result's `owner`/`excludeOwner` fields
 (`ref`, resolved `identity` or null, `registry` state) report which mode
-applied. A set `contains` keeps rows whose rendered fields — `jobId`,
+applied. A set `holder` resolves under the same identity-label rule but
+applies post-join over the claims hold set — the `work feed --holder`
+answer on the durable registry: a row lists only when at least one live
+hold on its declared claim keys records an owner label the ref matches,
+so "which feed-forgotten jobs is this agent or seat holding" is one
+filtered read after the feed's retained receipts roll off. `holder`
+implies the claims join exactly like `open`/`claimable` (the hold verdict
+needs live holds), decides over the same bounded hold set the join emits
+— a `BUS_WORK_HOLDS_MAX`-truncated scan lists only the holds it provably
+saw and `claims.truncated` reports the cut, never a fabricated holder —
+reads each hold's recorded `owner` label rather than the row's announcer
+so it composes with `owner`/`excludeOwner` as include-then-exclude, and
+the result's `holder` field reports the resolution in the same
+`{ref, identity, registry}` shape. A set `contains` keeps rows whose rendered fields — `jobId`,
 `owner`, `provider`, `repo`, `status` and each `claimKeys` entry — carry
 the needle under the shared `busReadContains`/`busReadContainsMatch` rule,
 so a match is always visible in the row it selects; every field is
@@ -5628,7 +5641,8 @@ page), the same honest-truncation pair `claim list --limit` reports;
 `matched`/`omitted` are present only when `limit` was given.
 `BUS_WORK_STATUSES_LIMIT_MAX` exports that bound.
 `phm agents bus work statuses [--job] [--owner] [--exclude-owner]
-[--status] [--provider] [--repo] [--key] [--since] [--before] [--contains]
+[--holder] [--status] [--provider] [--repo] [--key] [--since] [--before]
+[--contains]
 [--claims] [--open] [--claimable] [--limit] [--frame
 <cli>]` prints it — one line per row (`jobId status=… owner=… provider=…
 repo=… updated=<iso> keys=… [claimable=yes|no|unknown]`) plus `held …`
