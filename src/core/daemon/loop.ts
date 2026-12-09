@@ -4392,8 +4392,13 @@ export async function tick(
       });
       return stillOwnsTick() ? result : null;
     } catch (err) {
+      // runPhase bounds the rethrow: the tick still continues, but a thrown
+      // failure settles 'auto-merge' degraded on the phase ledger so
+      // tick-health-backlog folds recurring breakage into work — the warn
+      // line alone reached no reader. runAutoMergePass's "never throws"
+      // contract does not cover its unguarded standing-merge-pass import.
       console.warn('[ashlr] daemon:tick runAutoMergePass failed:', (err as Error)?.message ?? err);
-      return null;
+      throw err;
     } finally {
       releaseLocalStoreLock(fence);
       // This is observational only: never overwrite a newer tick/phase or
@@ -4733,9 +4738,14 @@ export async function tick(
         selfHealMaintenanceResult = await runSelfHealCycle(liveCfg, healOpts);
       }
     } catch (err) {
-      // Best-effort — self-heal must never crash the tick.
+      // Best-effort — runPhase bounds the rethrow so self-heal still cannot
+      // crash the tick, but a thrown failure settles 'self-heal' degraded on
+      // the phase ledger (tick-health-backlog folds recurring non-clean
+      // phases into work); the warn line alone reached no reader. The stage
+      // observation still settles 'failed' in finally.
       observationOutcome = 'failed';
       console.warn('[ashlr] daemon:tick runSelfHealCycle failed:', (err as Error)?.message ?? err);
+      throw err;
     } finally {
       settleObservation(observationOutcome);
     }
@@ -4821,9 +4831,13 @@ export async function tick(
       // only adds queue entries, so a completed zero-enqueue cycle needs none.
       return enqueued > 0;
     } catch (err) {
+      // runPhase bounds the rethrow: the tick still continues, but a thrown
+      // failure settles 'invent' degraded on the phase ledger so recurring
+      // breakage reaches tick-health-backlog; the warn line alone reached no
+      // reader. The stage observation still settles 'failed' in finally.
       observationOutcome = 'failed';
       console.warn('[ashlr] daemon:tick runInventCycle failed:', (err as Error)?.message ?? err);
-      return false;
+      throw err;
     } finally {
       settleObservation(observationOutcome, enqueued === undefined ? undefined : { backlogItems: enqueued });
     }
@@ -5718,10 +5732,16 @@ export async function tick(
       diagnosticResliceParentsMissing = resolution.missing;
       return applyTickConstraints(filterGeneratedRepairDispatch(resolution.dispatchable));
     } catch (err) {
-      // buildBacklog never throws by contract; extra guard
+      // buildBacklog never throws by contract; this guard covers the rest of
+      // the refresh (outcome reconciliation, prompt materialization,
+      // diagnostic resolution). runPhase bounds the rethrow: the tick still
+      // continues with an empty backlog, but 'backlog-refresh' settles
+      // degraded on the phase ledger so recurring failures reach
+      // tick-health-backlog instead of only this warn line and the 'failed'
+      // stage observation.
       observationOutcome = 'failed';
       console.warn('[ashlr] daemon:tick buildBacklog guard caught:', (err as Error)?.message ?? err);
-      return [];
+      throw err;
     } finally {
       settleObservation(observationOutcome);
     }

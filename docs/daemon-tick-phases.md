@@ -95,6 +95,19 @@ the tuning/hypothesis derivation threw (`tuning` absent); an aborted pass
 settles `skipped`. Discarding the result used to record every cycle `ok`,
 so a dead learn-write-back pipeline looked healthy on the ledger.
 
+The on-tick maintenance wrappers — `auto-merge`, `self-heal`, `invent` and
+`backlog-refresh` — settle a thrown callee the same way. Each catch still
+logs its `console.warn` line and settles its stage observation `failed`,
+then rethrows so `runTickPhase` records the phase `degraded` rather than
+`ok`. Every call site runs inside `runPhase`, so the tick itself still
+continues and the caller sees exactly what the old swallow returned — a
+`null` merge result, an empty backlog, no post-heal refill — but the phase
+ledger now carries the failure for the tick-health backlog to fold into
+work. This matters for `runAutoMergePass` in particular: its "never
+throws" contract does not cover the unguarded dynamic
+`standing-merge-pass` import, so a module-load or standing-pass failure
+used to record `ok` on every tick it hit.
+
 Resident non-dry-run ticks keep self-heal and ancillary maintenance in-tick.
 Self-heal holds the outward mutation fence while verifying repositories, and
 its post-heal backlog refresh runs before selection. Ancillary's regression
