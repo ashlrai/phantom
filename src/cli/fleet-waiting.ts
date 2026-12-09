@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { defaultRunsDir } from '../core/fleet/landed-closes-read.js';
-import { isPrecheckSkipRow } from '../core/fleet/jobs-ledger-dialect.js';
+import { ledgerEventName } from '../core/fleet/empty-cause.js';
+import { isPrecheckSkipRow, ledgerJobId } from '../core/fleet/jobs-ledger-dialect.js';
 
 export interface FleetWaitingRow {
   id: string;
@@ -109,9 +110,13 @@ function explainFleetWaitingStamps(queue: string, jobs: string, first: ReadonlyM
   for (const line of metricLines.slice(-3000)) {
     try {
       const row = JSON.parse(line) as Record<string, unknown>;
-      if (row.event === 'launch' || isPrecheckSkipRow(row)) {
-        const id = row.job ?? row.job_id ?? row.jobId;
-        if (typeof id === 'string') started.add(id);
+      // Read the launch across the jobs-ledger dialect (event|type|kind,
+      // job|job_id|jobId|id) the way every sibling ledger reader does, so a
+      // launch spelled in an alternate dialect still retires the READY row
+      // instead of leaving a started job reported as waiting.
+      if (ledgerEventName(row) === 'launch' || isPrecheckSkipRow(row)) {
+        const id = ledgerJobId(row);
+        if (id !== null) started.add(id);
       }
     } catch { /* Partial or malformed ledger rows provide no evidence. */ }
   }

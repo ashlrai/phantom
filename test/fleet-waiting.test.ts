@@ -48,6 +48,21 @@ describe('fleet waiting', () => {
       JSON.stringify({ event: 'launch', jobId: 'RQ-C-RETRY' }), JSON.stringify({ event: 'finish', job: 'RQ-D' })].join('\n');
     expect(explainFleetWaiting(queue, jobs, '', now).map(row => row.id)).toEqual(['RQ-C', 'RQ-D']);
   });
+  it('retires READY rows for launches spelled in the alternate ledger dialect', () => {
+    // jobs.jsonl is written by several producers in several dialects: the
+    // event name may sit under type|kind and the job id under id, and a
+    // non-string job field must fall through to the next id key. A launch
+    // recorded any of those ways still means the job is not waiting.
+    const queue = ['RQ-A', 'RQ-B', 'RQ-C', 'RQ-D', 'RQ-E'].map(id => ready(id)).join('\n');
+    const jobs = [
+      JSON.stringify({ type: 'launch', id: 'RQ-A' }),
+      JSON.stringify({ kind: 'launch', jobId: 'RQ-B' }),
+      JSON.stringify({ event: 'launch', job: 7, job_id: 'RQ-C' }),
+      JSON.stringify({ event: 'launch', job: '', jobId: 'RQ-D' }),
+      JSON.stringify({ event: 'finish', id: 'RQ-E' }),
+    ].join('\n');
+    expect(explainFleetWaiting(queue, jobs, '', now).map(row => row.id)).toEqual(['RQ-E']);
+  });
   it('drops ids declined under the live skipped_empty+code spelling but keeps empty-gate declines waiting', () => {
     const queue = ['RQ-A', 'RQ-B', 'RQ-C'].map(id => ready(id)).join('\n');
     const jobs = [
