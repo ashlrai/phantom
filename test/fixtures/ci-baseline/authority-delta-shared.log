@@ -1,0 +1,53 @@
+##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+with:
+  fetch-depth: 0
+  persist-credentials: false
+  ref: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+##[endgroup]
+##[group]Run actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+with:
+  node-version: "22"
+##[endgroup]
+##[group]Run set -euo pipefail
+set -euo pipefail
+build_one() {
+  local dir="$1"
+  npm ci --ignore-scripts --no-audit --no-fund
+  npx tsc -p tsconfig.json
+  node scripts/authority-surface.mjs --out "$dir"
+}
+git worktree add --detach "$RUNNER_TEMP/surface-base" "$BASE_SHA"
+build_one "$RUNNER_TEMP/head-surface.json"
+(
+  cd "$RUNNER_TEMP/surface-base"
+  build_one "$RUNNER_TEMP/base-surface.json"
+)
+node scripts/authority-surface-delta.mjs "$RUNNER_TEMP/base-surface.json" "$RUNNER_TEMP/head-surface.json"
+shell: /usr/bin/bash -e {0}
+env:
+  BASE_SHA: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  HEAD_SHA: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+##[endgroup]
+npm warn deprecated inflight@1.0.6: This module is not supported
+npm error code ERESOLVE
+npm error ERESOLVE unable to resolve dependency tree
+npm error
+npm error While resolving: phantom@3.30.71
+npm error Found: @types/node@22.10.0
+npm error node_modules/@types/node
+npm error   dev @types/node@"^22.10.0" from the root project
+npm error
+npm error Could not resolve dependency:
+npm error peer @types/node@"*" from tsx@4.19.2
+npm error node_modules/tsx
+npm error   tsx@"^4.19.2" from the root project
+npm error
+npm error Fix the upstream dependency conflict, or retry
+npm error this command with --force or --legacy-peer-deps
+npm error to accept an incorrect (and potentially broken) dependency resolution.
+npm error
+npm error
+npm error For a full report see:
+npm error /home/runner/.npm/_logs/2026-01-01T00_00_00_000Z-eresolve-report.txt
+npm error A complete log of this run can be found in: /home/runner/.npm/_logs/2026-01-01T00_00_00_000Z-debug-0.log
+##[error]Process completed with exit code 1.

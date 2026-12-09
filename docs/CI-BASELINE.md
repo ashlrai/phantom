@@ -880,6 +880,36 @@ PR runs resolve to the event merge commit and can never prove head
 evidence; the parser's reach is master evidence, where a red
 pool-bridge verdict used to mark `masterKnown` false and queue no fix.
 
+The authority-surface-delta workflow gets the same step attribution.
+`.github/workflows/authority-surface-delta.yml` runs on every
+`pull_request` with checkout pinned to the pull request head SHA, so
+its job log is head-verifiable PR evidence. Its one build step is
+heterogeneous bash -- `set -euo pipefail`, a `build_one()` function
+running `npm ci`, `npx tsc` and `node scripts/authority-surface.mjs`
+twice (head, then a `git worktree add` base) and the closing `node
+scripts/authority-surface-delta.mjs` comparison -- so no
+every-line-is-X step qualification can claim it, and a failure that is
+not a tsc diagnostic or an `authority-surface: <error>` line (the npm
+ci resolves, the worktree add, the delta script's own usage or parse
+errors, a shell error) left the run's only evidence as the bare
+step-failure marker: every open PR read freshness-`unknown` with no
+master fix queued. The analyzer qualifies the step when its echoed
+script invokes the delta script -- a repository-unique signature no
+other workflow prints -- and emits once under
+`.github/workflows/authority-surface-delta.yml > (authority-delta)` on
+the runner's exit-code marker unless a shape an earlier parser owns
+appears in the step's own output: tsc diagnostics keep their
+`(typecheck)` groups, `authority-surface: <error>` lines keep their
+`(build)` group under `scripts/authority-surface.mjs`, and vitest/TAP
+failure shapes suppress like the helper gates. The excerpt prefers the
+step's `npm error` lines, then its last few non-empty lines, then the
+marker itself. The closed input list names the workflow step, both
+scripts it drives and the manifest/toolchain inputs `npm ci` and `tsc`
+read. Because the workflow is `pull_request`-only these groups are PR
+evidence -- `shared-baseline`, `pr-caused` or `unknown`, never
+`probable-flake` -- and a singleton unaffected observation stays
+`unknown` rather than guessing.
+
 ci.yml's own native broker gate gets per-step-kind attribution. The
 `native-macos-broker-foundation` job runs the desktop broker's Rust
 checks on macos-latest only off `pull_request`, `push` and
