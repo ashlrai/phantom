@@ -314,8 +314,9 @@ export interface UnfedReport {
   statusFresh: boolean | null;
   /**
    * The fleet-wide stop in effect this tick, in the dispatcher's own codes:
-   * `admission_stopped` when the launch gate (pause, disk hard stop or a
-   * tripped load gate) kept the market from running, `global_admission` when
+   * `admission_stopped` when the launch gate (pause, disk hard stop, a
+   * tripped load gate or the desktop-update interlock) kept the market
+   * from running, `global_admission` when
    * the per-tick launch budget or fleet-wide cap was spent. Read from
    * status.json's own admission verdict, with published blocked codes as
    * fallback evidence. Null when no stop is recorded.
@@ -326,8 +327,13 @@ export interface UnfedReport {
    * it kept them: the PAUSE file's parsed reasons (the same parse
    * pause-state.ts applies), the admission gate's reasons, the joined
    * `admission.reason`, or the cap/launch-budget comparison — bounded plain
-   * text assembled only from status.json's own fields. Null when no stop
-   * was recorded or the stop kept no readable detail.
+   * text assembled only from status.json's own fields — plus, when an
+   * `admission_stopped` verdict arrives with no recorded reason and the
+   * caller probed dispatchd's desktop-update interlock sentinel as held,
+   * `desktop update interlock held` (the one market skip status.json
+   * cannot record). Null when no stop was recorded, the stop kept no
+   * readable detail and no sentinel evidence applies, or the sentinel was
+   * absent, released or unprobed.
    */
   fleetStopWhy: string | null;
   /** Ready rows still waiting (market-evaluated rows; see invalidRows). */
@@ -709,6 +715,9 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
   const laneStop = publishedFleetStop(resources);
   const fleetStop = stop === 'admission_stopped' || laneStop === 'admission_stopped'
     ? 'admission_stopped' : stop ?? laneStop;
+  // status.json's reason describes its own verdict. When published codes
+  // raised the verdict past it, that text would name the wrong stop.
+  const recordedWhy = fleetStop === null || (stop !== null && stop !== fleetStop) ? null : stopWhy(data);
   return {
     schema: FLEET_UNFED_SCHEMA,
     readOnly: true,
@@ -717,9 +726,15 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
     statusAsOf,
     statusFresh,
     fleetStop,
-    // status.json's reason describes its own verdict. When published codes
-    // raised the verdict past it, that text would name the wrong stop.
-    fleetStopWhy: fleetStop === null || (stop !== null && stop !== fleetStop) ? null : stopWhy(data),
+    // dispatchd's desktop_update_interlock.held(H) skips the whole launch
+    // fill without touching status.json's pause/gate/cap fields — the one
+    // market stop the tick cannot explain itself, so an admission_stopped
+    // verdict that arrived with no recorded reason names the held sentinel
+    // when the caller probed it. A released, absent or unprobed sentinel
+    // leaves the stop unexplained rather than guessed.
+    fleetStopWhy: recordedWhy
+      ?? (fleetStop === 'admission_stopped' && market?.desktopInterlock === true
+        ? 'desktop update interlock held' : null),
     waiting,
     invalidRows: strict?.invalid ?? null,
     diskGuardedRows: diskGuarded == null || hints === null ? null

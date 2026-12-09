@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { cmdFleetUnfed } from '../src/cli/fleet-unfed.js';
@@ -3260,6 +3260,77 @@ describe('fleet stop verdicts', () => {
       decisionOutcomes: foldDecisionOutcomes('', '', 0, 24), rejections: foldRouteRejections('', 0, 24),
       reroutes: foldReroutes('', 0, 24) };
     expect(renderUnfed(full).join('\n')).toContain('Fleet admission stopped (pause, disk guard or load gate)');
+  });
+
+  it('names the desktop update interlock when published codes stop the market unexplained', () => {
+    const status = JSON.stringify({
+      lanes: STOP_LANES,
+      unfed_capacity: {
+        waiting: 2,
+        lanes: {
+          a: { waiting_elsewhere: 2, blocked: { admission_stopped: 2 } },
+          b: { waiting_elsewhere: 0, blocked: {} },
+        },
+      },
+    });
+    // dispatchd's held(H) sentinel is the only market skip status.json
+    // cannot record, so a held probe names the unexplained stop.
+    expect(currentUnfed(status, TWO_WAITING, { desktopInterlock: true }))
+      .toMatchObject({ fleetStop: 'admission_stopped', fleetStopWhy: 'desktop update interlock held' });
+    // A released or unprobed sentinel leaves the stop unexplained, never guessed.
+    expect(currentUnfed(status, TWO_WAITING, { desktopInterlock: false }))
+      .toMatchObject({ fleetStop: 'admission_stopped', fleetStopWhy: null });
+    expect(currentUnfed(status, TWO_WAITING))
+      .toMatchObject({ fleetStop: 'admission_stopped', fleetStopWhy: null });
+  });
+
+  it('keeps recorded stop reasons ahead of the interlock and never labels a spent budget', () => {
+    const published = (blocked: Record<string, number>) => ({
+      waiting: 2,
+      lanes: { a: { waiting_elsewhere: 2, blocked }, b: { waiting_elsewhere: 0, blocked: {} } },
+    });
+    const paused = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      paused: 'maintenance window',
+      unfed_capacity: published({ admission_stopped: 2 }),
+    }), TWO_WAITING, { desktopInterlock: true });
+    expect(paused).toMatchObject({ fleetStop: 'admission_stopped', fleetStopWhy: 'pause file: maintenance window' });
+    const spent = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      admission: { running: 2, cap: 2, reason: 'at_cap running 2 >= cap 2' },
+      unfed_capacity: published({ global_admission: 2 }),
+    }), TWO_WAITING, { desktopInterlock: true });
+    expect(spent).toMatchObject({ fleetStop: 'global_admission', fleetStopWhy: 'at_cap running 2 >= cap 2' });
+  });
+
+  it('reads the held sentinel end to end through the shared unfed read', async () => {
+    // dispatchd's held(H) sentinel is ~/.ashlr/DESKTOP_UPDATE_STOP on the
+    // dispatchd host; the worker home's .ashlr stands in for it here.
+    const sentinel = join(homedir(), '.ashlr', 'DESKTOP_UPDATE_STOP');
+    mkdirSync(dirname(sentinel), { recursive: true });
+    writeFileSync(sentinel, '{}');
+    try {
+      writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+        schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: STOP_LANES,
+        unfed_capacity: {
+          waiting: 2,
+          lanes: {
+            a: { waiting_elsewhere: 2, blocked: { admission_stopped: 2 } },
+            b: { waiting_elsewhere: 0, blocked: {} },
+          },
+        },
+      }));
+      writeFileSync(join(dir, 'queue', 'ready.tsv'), TWO_WAITING);
+      const text = await run([]);
+      expect(text.code).toBe(1);
+      expect(text.lines.join('\n')).toContain('Fleet admission stopped (desktop update interlock held)');
+      const { code, lines } = await run();
+      const report = JSON.parse(lines.at(-1)!);
+      expect(report).toMatchObject({ fleetStop: 'admission_stopped', fleetStopWhy: 'desktop update interlock held' });
+      expect(code).toBe(1);
+    } finally {
+      rmSync(sentinel, { force: true });
+    }
   });
 
   it('bounds fleet-stop reason text to one plain line', () => {

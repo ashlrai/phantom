@@ -3388,7 +3388,14 @@ reason the stop fired, assembled only from status.json's own fields: the
 same-tick admission block's `gate_reason`/`reason`, or — when the
 dispatcher kept no reason string — the running/cap and launched/claim_limit
 comparisons; it is bounded plain text and stays null when the stop carried
-no readable detail or no stop was recorded. Every report carries `statusAsOf` (status.json's `last_tick`
+no readable detail or no stop was recorded. The one market skip status.json
+cannot record is dispatchd's desktop-update interlock
+(`desktop_update_interlock.held(H)` on `~/.ashlr/DESKTOP_UPDATE_STOP`), so an
+`admission_stopped` verdict that arrives with no recorded reason reports
+`desktop update interlock held` when the caller probed the sentinel as held
+(`UnfedMarketInputs.desktopInterlock`, which `readUnfedReport` fills from
+`desktopUpdateInterlockPresent()`); an absent, released or unprobed sentinel
+leaves the reason null rather than guessed. Every report carries `statusAsOf` (status.json's `last_tick`
 as ISO-8601, or null) and `statusFresh` (boolean, or null when no evaluation
 clock was supplied): fresh requires a `dispatchd.status.v1` schema, a
 parseable non-future `last_tick`, and an age within the same two-minute
