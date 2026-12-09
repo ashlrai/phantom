@@ -495,6 +495,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'teammate-texts': () => import('./fleet-teammate-texts.js'),
   'teammates': () => import('./fleet-teammates.js'),
   'telegram-pulse': () => import('./fleet-telegram-pulse.js'),
+  'test-restock': () => import('./fleet-test-restock.js'),
   'thread-run': () => import('./fleet-thread-run.js'),
   'tick-gaps': () => import('./fleet-tick-gaps.js'),
   'tick-profile': () => import('./fleet-tick-profile.js'),

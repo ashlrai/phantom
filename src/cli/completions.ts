@@ -203,7 +203,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     'running', 'runtime', 'runtime-identity', 'self-tick', 'slack-trace', 'starved', 'status-api',
     'stranded', 'stray-slots', 'stray-stop', 'stuck',
     'stuck-fixes', 'stuck-prs', 'superseded', 'superseded-close', 'surface-owner', 'sync',
-    'tailnet-peers', 'teammate-latency', 'teammate-texts', 'teammates', 'trim', 'usage-history', 'waste',
+    'tailnet-peers', 'teammate-latency', 'teammate-texts', 'teammates', 'test-restock', 'trim', 'usage-history', 'waste',
     'work-board', 'work-feed', 'work-result', 'workers', 'worklog', 'worktree-stale', 'wt-audit',
     'yield', 'graph', 'release-backlog', 'verbs',
   ],
