@@ -8,7 +8,7 @@
  */
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const openedPaths = vi.hoisted(() => ({ paths: [] as string[] }));
@@ -138,12 +138,12 @@ describe('codexAccountHomes', () => {
   it('maps the personal home and ignores the former CMP home', () => {
     const homes = codexAccountHomes(env('/h'), '/h');
     expect(homes.map((h) => h.accountId)).toEqual(['codex-personal']);
-    expect(homes[0]!.home).toBe(join('/h', '.codex-2'));
+    expect(homes[0]!.home).toBe(resolve('/h', '.codex-2'));
   });
 
   it('defaults to ~/.codex-2 without env', () => {
     const homes = codexAccountHomes({}, '/home/tester');
-    expect(homes.map((h) => h.home)).toEqual([join('/home/tester', '.codex-2')]);
+    expect(homes.map((h) => h.home)).toEqual([resolve('/home/tester', '.codex-2')]);
   });
 
   it('does not attribute the former CMP home to personal when the configured homes match', () => {
