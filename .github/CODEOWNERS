@@ -1659,6 +1659,7 @@
 /test/router-cost-outcomes.test.ts @masonwyatt23
 /test/router-cover-outcomes.test.ts @masonwyatt23
 /test/router-cross-review-outcomes.test.ts @masonwyatt23
+/test/router-cross-review-reason-outcomes.test.ts @masonwyatt23
 /test/router-current-claude-models.test.ts @masonwyatt23
 /test/router-decision-reader-recovery-646s.test.ts @masonwyatt23
 /test/router-defer-outcomes.test.ts @masonwyatt23

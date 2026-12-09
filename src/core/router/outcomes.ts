@@ -1369,9 +1369,12 @@ export interface RouterOutcome {
    * the review record's verdict in the producer's closed vocabulary —
    * `approve`/`reject` are the independent reviewer's recorded verdicts,
    * `failed`/`skipped` the recorded non-verdicts (the reviewer could not
-   * run, or the change escalated before a model was asked) — and `at`
+   * run, or the change escalated before a model was asked) — `at`
    * the review record's own timestamp for staleness judgment (`null`
-   * when the row's `at` was not a parseable timestamp). The newest
+   * when the row's `at` was not a parseable timestamp), and `reasons`
+   * the reviewer's recorded reason codes in the producer's closed
+   * vocabulary (`null` when the row carried no recognizable list —
+   * unrecorded, never guessed). The newest
    * recorded review for the PR stands if it can be placed at or before
    * the standing merge or close when that verdict is dated. Only
    * `kind:'review'` rows supply a verdict. Null when the cross-review
@@ -4816,6 +4819,43 @@ const CROSS_REVIEW_VERDICTS: ReadonlySet<string> = new Set(['approve', 'reject',
 /** The cross-review ledger's schema version — a local copy of CROSS_REVIEW_SCHEMA_VERSION. */
 const CROSS_REVIEW_SCHEMA = 1;
 const CROSS_REVIEW_HEAD_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+/**
+ * The review record's closed reason-code vocabulary — a local copy of
+ * the producer's REVIEW_REASON_CODES (src/core/fleet/cross-review.ts),
+ * kept local for the same reason the verdict vocabulary is: importing
+ * the fleet module would grow this file's authority closure with
+ * merge-authority machinery for twelve string literals.
+ */
+const CROSS_REVIEW_REASONS: ReadonlySet<string> = new Set([
+  'correct-and-scoped', 'tests-adequate', 'incorrect-logic', 'missing-tests',
+  'weakens-tests', 'weakens-security', 'out-of-scope', 'incomplete',
+  'unsafe-side-effects', 'suspicious-instructions', 'unreadable-diff', 'other',
+]);
+/** Defensive cap on a review row's recorded reason list — the vocabulary holds twelve codes. */
+const CROSS_REVIEW_MAX_REASONS = 16;
+
+/**
+ * A review row's `reasons` under the producer's closed vocabulary:
+ * entries deduplicated in recorded order and capped; a recorded empty
+ * list stays `[]` (the producer's failed/skipped rows carry none), a
+ * missing, non-array or all-unrecognizable list reads as unrecorded
+ * (`null`) — the same distinction market_reasons and lane_hint_blocked_by
+ * keep, here bounded by the closed code set rather than a shape regex.
+ */
+const crossReviewReasons = (v: unknown): string[] | null => {
+  if (!Array.isArray(v)) return null;
+  if (v.length === 0) return [];
+  const collected: string[] = [];
+  const seen = new Set<string>();
+  for (const code of v) {
+    if (collected.length >= CROSS_REVIEW_MAX_REASONS) break;
+    if (typeof code === 'string' && CROSS_REVIEW_REASONS.has(code) && !seen.has(code)) {
+      seen.add(code);
+      collected.push(code);
+    }
+  }
+  return collected.length === 0 ? null : collected;
+};
 
 /**
  * The per-PR cross-model review evidence one outcome's `cross_review`
@@ -4833,6 +4873,17 @@ export interface CrossReviewEvidence {
    * the row's `at` was not a parseable timestamp.
    */
   at: string | null;
+  /**
+   * The review record's `reasons` — the reviewer's recorded reason
+   * codes in the producer's closed vocabulary, deduplicated in
+   * recorded order. `approve`/`reject` verdicts carry the codes the
+   * reviewer gave; `failed`/`skipped` rows record an empty list. Null
+   * when the row carried no recognizable reason list — unrecorded,
+   * never a guessed set. The codes name why the reviewer decided as
+   * it did (`incorrect-logic`, `missing-tests`, …); they are evidence
+   * for outcome tallies, never free text.
+   */
+  reasons: string[] | null;
 }
 
 /**
@@ -4887,7 +4938,11 @@ function crossReviewReceipts(text: string, asOfMs: number): Map<string, CrossRev
     const key = `${repo.toLowerCase()}#${pr}`;
     const receipts = byPr.get(key) ?? [];
     receipts.push({
-      evidence: { outcome: outcome as CrossReviewVerdict, at: timestamp === -Infinity ? null : at },
+      evidence: {
+        outcome: outcome as CrossReviewVerdict,
+        at: timestamp === -Infinity ? null : at,
+        reasons: crossReviewReasons(row['reasons']),
+      },
       timestamp,
       head,
     });

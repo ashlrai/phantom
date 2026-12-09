@@ -803,10 +803,10 @@ describe('phm router outcomes', () => {
   it('tallies the recorded cross-model review verdicts into the cross_reviews block', async () => {
     const report = buildRouterOutcomesReport(read({
       outcomes: [
-        outcome('R1', { cross_review: { outcome: 'approve', at: '2026-11-21T00:00:00Z' }, merged: true, reverted: false, empty: true }),
-        outcome('R2', { cross_review: { outcome: 'approve', at: null }, merged: true, reverted: true, empty: null }),
-        outcome('R3', { cross_review: { outcome: 'reject', at: '2026-11-21T00:00:00Z' }, merged: false, empty: null }),
-        outcome('R4', { cross_review: { outcome: 'skipped', at: '2026-11-21T00:00:00Z' }, merged: null, empty: null }),
+        outcome('R1', { cross_review: { outcome: 'approve', at: '2026-11-21T00:00:00Z', reasons: ['correct-and-scoped'] }, merged: true, reverted: false, empty: true }),
+        outcome('R2', { cross_review: { outcome: 'approve', at: null, reasons: null }, merged: true, reverted: true, empty: null }),
+        outcome('R3', { cross_review: { outcome: 'reject', at: '2026-11-21T00:00:00Z', reasons: ['missing-tests', 'incorrect-logic'] }, merged: false, empty: null }),
+        outcome('R4', { cross_review: { outcome: 'skipped', at: '2026-11-21T00:00:00Z', reasons: [] }, merged: null, empty: null }),
         // No recorded verdict joins no cell.
         outcome('S1', { cross_review: null }),
       ],
@@ -838,6 +838,37 @@ describe('phm router outcomes', () => {
     expect(lines).toContain('cross_review=approve jobs=2 resolved=2 held=1 reverted=1 merge_rate=0.5 ci_first_pass=1 (2 known) cost_usd_mean=1.5 wall_s_mean=600 empty=1 (1 known) at_known=1');
     expect(lines).toContain('cross_review=reject jobs=1 resolved=1 held=0 reverted=0 merge_rate=0 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown at_known=1');
     expect(lines).toContain('cross_review=skipped jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown at_known=1');
+    // The reason-code block tallies each recorded (verdict, code) pair:
+    // R1's approval code, R3's two rejection codes; R2's unrecorded
+    // list and R4's recorded empty list join no cell.
+    expect(report.cross_review_reasons).toEqual([
+      {
+        verdict: 'approve', code: 'correct-and-scoped', jobs: 1,
+        resolved: 1, held: 1, reverted: 0, merge_rate: 1,
+        ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 1, empty: 1, empty_rate: 1,
+        at_known: 1,
+      },
+      {
+        verdict: 'reject', code: 'incorrect-logic', jobs: 1,
+        resolved: 1, held: 0, reverted: 0, merge_rate: 0,
+        ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 0, empty: 0, empty_rate: null,
+        at_known: 1,
+      },
+      {
+        verdict: 'reject', code: 'missing-tests', jobs: 1,
+        resolved: 1, held: 0, reverted: 0, merge_rate: 0,
+        ci_first_pass_known: 1, ci_first_pass_rate: 1,
+        cost_known: 1, cost_usd_mean: 1.5, wall_known: 1, wall_s_mean: 600,
+        empty_known: 0, empty: 0, empty_rate: null,
+        at_known: 1,
+      },
+    ]);
+    expect(lines).toContain('cross_review=approve cross_review_reason=correct-and-scoped jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=1 (1 known) at_known=1');
+    expect(lines).toContain('cross_review=reject cross_review_reason=incorrect-logic jobs=1 resolved=1 held=0 reverted=0 merge_rate=0 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown at_known=1');
     // The verdict cells render after the other tally blocks and before the outcome rows.
     const blockIdx = lines.findIndex(l => l.startsWith('cross_review='));
     const outcomeIdx = lines.findIndex(l => l.startsWith('S1 '));

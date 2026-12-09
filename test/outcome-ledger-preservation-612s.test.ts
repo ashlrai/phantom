@@ -2591,8 +2591,8 @@ describe('router outcome merge-events join', () => {
       mergeEvent(77, 'checks_passed'),
     ].map(row => JSON.stringify(row)).join('\n'));
     const crossReviews = new Map<string, CrossReviewEvidence>([
-      ['ashlrai/phantom#42', { outcome: 'reject', at: '2026-11-21T00:00:00Z' }],
-      ['ashlrai/phantom#77', { outcome: 'approve', at: '2026-11-21T00:00:00Z' }],
+      ['ashlrai/phantom#42', { outcome: 'reject', at: '2026-11-21T00:00:00Z', reasons: null }],
+      ['ashlrai/phantom#77', { outcome: 'approve', at: '2026-11-21T00:00:00Z', reasons: null }],
     ]);
     const { outcomes } = foldRouterOutcomes(rows.map(row => JSON.stringify(row)).join('\n'), { mergeEvents, crossReviews });
     const expectedKey = `ashlrai/phantom#${expectedPr}`;
@@ -3083,14 +3083,16 @@ describe('router outcome cross-review join', () => {
       // The qualifying rows for PR 7 — repo case canonicalizes to the
       // prKey pullRequestKey produces, and the newest recorded review wins.
       JSON.stringify(crossReview(7, 'reject', { repo: 'AshlrAI/Phantom', at: '2026-11-21T01:00:00Z' })),
-      JSON.stringify(crossReview(7, 'approve', { at: '2026-11-21T02:00:00Z' })),
+      // Reasons join deduplicated in recorded order under the closed
+      // vocabulary — the off-vocabulary entry drops, the repeat dedupes.
+      JSON.stringify(crossReview(7, 'approve', { at: '2026-11-21T02:00:00Z', reasons: ['correct-and-scoped', 'not-a-code', 'correct-and-scoped'] })),
       // An unparseable `at` keeps the verdict but nulls the timestamp.
       JSON.stringify(crossReview(8, 'failed', { at: 'not a time' })),
       // A PR no outcome claims joins nothing — the map never creates outcomes.
       JSON.stringify(crossReview(99, 'approve')),
     ].join('\n'));
-    expect(reviews.get('ashlrai/phantom#7')).toEqual({ outcome: 'approve', at: '2026-11-21T02:00:00Z' } satisfies CrossReviewEvidence);
-    expect(reviews.get('ashlrai/phantom#8')).toEqual({ outcome: 'failed', at: null });
+    expect(reviews.get('ashlrai/phantom#7')).toEqual({ outcome: 'approve', at: '2026-11-21T02:00:00Z', reasons: ['correct-and-scoped'] } satisfies CrossReviewEvidence);
+    expect(reviews.get('ashlrai/phantom#8')).toEqual({ outcome: 'failed', at: null, reasons: [] });
     expect(reviews.size).toBe(3);
   });
 
@@ -3111,9 +3113,9 @@ describe('router outcome cross-review join', () => {
       crossReview(9, 'reject', { at: newer }),
       crossReview(9, 'approve', { at: later }),
     ].map(row => JSON.stringify(row)).join('\n'));
-    expect(reviews.get('ashlrai/phantom#7')).toEqual({ outcome: 'approve', at: newer });
+    expect(reviews.get('ashlrai/phantom#7')).toEqual({ outcome: 'approve', at: newer, reasons: [] });
     expect(reviews.has('ashlrai/phantom#8')).toBe(false);
-    expect(reviews.get('ashlrai/phantom#9')).toEqual({ outcome: 'approve', at: later });
+    expect(reviews.get('ashlrai/phantom#9')).toEqual({ outcome: 'approve', at: later, reasons: [] });
   });
 
   it.each([false, true])('withholds reviews tied across different heads (reverse: %s)', (reverse) => {
@@ -3135,8 +3137,8 @@ describe('router outcome cross-review join', () => {
     if (reverse) rows.reverse();
     const reviews = foldCrossReviews(rows.map(row => JSON.stringify(row)).join('\n'));
     expect(reviews.has('ashlrai/phantom#7')).toBe(false);
-    expect(reviews.get('ashlrai/phantom#8')).toEqual({ outcome: 'reject', at: later });
-    expect(reviews.get('ashlrai/phantom#9')).toEqual({ outcome: 'approve', at });
+    expect(reviews.get('ashlrai/phantom#8')).toEqual({ outcome: 'reject', at: later, reasons: [] });
+    expect(reviews.get('ashlrai/phantom#9')).toEqual({ outcome: 'approve', at, reasons: [] });
   });
 
   it('foldCrossReviewDecisions keeps only kind:decision rows under the schema with a bounded action and codes', () => {
@@ -3212,8 +3214,8 @@ describe('router outcome cross-review join', () => {
 
   it('joins cross_review through each job\'s newest unambiguous canonical PR claim only', () => {
     const reviews = new Map<string, CrossReviewEvidence>([
-      ['ashlrai/phantom#42', { outcome: 'reject', at: '2026-11-21T00:00:00Z' }],
-      ['ashlrai/phantom#77', { outcome: 'approve', at: '2026-11-22T00:00:00Z' }],
+      ['ashlrai/phantom#42', { outcome: 'reject', at: '2026-11-21T00:00:00Z', reasons: null }],
+      ['ashlrai/phantom#77', { outcome: 'approve', at: '2026-11-22T00:00:00Z', reasons: null }],
     ]);
     const fold = foldRouterOutcomes([
       // J1 claims PR 42 unambiguously -> joins.
@@ -3230,8 +3232,8 @@ describe('router outcome cross-review join', () => {
       '{"job":"J6","phase":"MERGED","pr_url":"https://github.com/ashlrai/phantom/pull/99"}',
     ].join('\n'), { crossReviews: reviews });
     const byId = new Map(fold.outcomes.map(o => [o.job_id, o]));
-    expect(byId.get('J1')?.cross_review).toEqual({ outcome: 'reject', at: '2026-11-21T00:00:00Z' });
-    expect(byId.get('J5')?.cross_review).toEqual({ outcome: 'approve', at: '2026-11-22T00:00:00Z' });
+    expect(byId.get('J1')?.cross_review).toEqual({ outcome: 'reject', at: '2026-11-21T00:00:00Z', reasons: null });
+    expect(byId.get('J5')?.cross_review).toEqual({ outcome: 'approve', at: '2026-11-22T00:00:00Z', reasons: null });
     for (const id of ['J2', 'J3', 'J4', 'J6']) {
       expect(byId.get(id)?.cross_review).toBeNull();
     }
@@ -3257,8 +3259,8 @@ describe('router outcome cross-review join', () => {
     const result = await readRouterOutcomes({ runsDir: root, ashlarDir: ashlar });
     expect(result).toMatchObject({ state: 'read', cross_review_state: 'read', cross_review_truncated: false });
     const byId = new Map(result.outcomes.map(o => [o.job_id, o]));
-    expect(byId.get('J1')?.cross_review).toEqual({ outcome: 'approve', at: '2026-11-21T00:00:00.000Z' });
-    expect(byId.get('J2')?.cross_review).toEqual({ outcome: 'reject', at: '2026-11-21T00:00:00.000Z' });
+    expect(byId.get('J1')?.cross_review).toEqual({ outcome: 'approve', at: '2026-11-21T00:00:00.000Z', reasons: [] });
+    expect(byId.get('J2')?.cross_review).toEqual({ outcome: 'reject', at: '2026-11-21T00:00:00.000Z', reasons: [] });
     // No claim, no join — unknown stays null, never a guessed review.
     expect(byId.get('J3')?.cross_review).toBeNull();
     expect(result.outcomes.map(o => o.job_id)).toEqual(['J1', 'J2', 'J3']);

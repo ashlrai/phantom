@@ -1317,7 +1317,7 @@ verdict: `foldCrossReviewOutcomes`
 (`src/core/router/cross-review-outcomes.ts`) tallies every
 retained-window outcome per recorded verdict — an outcome joins
 the cell its `cross_review.outcome` names, once, since the
-standing `{outcome, at}` evidence comes from a single newest
+standing `{outcome, at, reasons}` evidence comes from a single newest
 recognized `kind:'review'` row joined through the job's standing
 PR claim — reporting jobs, resolved, held and reverted merges,
 the held-merge rate, CI first-pass rate, mean `cost_usd` and
@@ -1359,6 +1359,51 @@ partition the cohort. Cells sort by jobs descending then verdict
 and cap at 8; the block covers the whole retained window, not
 just the `--limit` page, and stays empty when no retained
 outcome's standing PR claim carried a recorded review verdict.
+The report's `cross_review_reasons` block is the same rollup one
+dimension deeper — the reviewer's recorded WHY against realized
+outcomes: `foldCrossReviewReasonOutcomes`
+(`src/core/router/cross-review-reason-outcomes.ts`) tallies every
+retained-window outcome per distinct (verdict, reason code) pair —
+an outcome joins a cell for each distinct code its standing
+review's `reasons` list carries, so cells overlap by design, the
+same rule `market_reasons` keeps — reporting jobs, resolved,
+held and reverted merges, the held-merge rate, CI first-pass
+rate, mean `cost_usd` and mean `wall_s` figures, the recorded
+empty-finish verdict and `at_known`. The codes are the newest
+`kind:'review'` row's `reasons` in the producer's closed
+vocabulary — `correct-and-scoped`/`tests-adequate` on approvals,
+the rejection findings (`incorrect-logic`, `missing-tests`,
+`weakens-tests`, `weakens-security`, `out-of-scope`, `incomplete`,
+`unsafe-side-effects`, `suspicious-instructions`,
+`unreadable-diff`, `other`) — joined on `cross_review.reasons`
+under the same latest-review and conflict-withholding rules the
+verdict follows. This is the review-why verdict no other surface
+shows: the per-verdict `cross_reviews` block scores the verdict
+alone, the weight fold counts verdicts only as per-(work_class,
+lane) group evidence, and the xreview backlog folds the raw
+ledger rows into recurrence items without joining realized
+outcomes — so which recorded codes precede held merges and
+first-pass CI, which precede work that never resolves or still
+finishes empty, and whether a `reject` citing `unreadable-diff`
+carries the same outcome profile as one citing `out-of-scope`,
+had no aggregate answer. The pair describes the standing PR's
+newest recorded review, not the job's final state — a job
+reviewed `reject` citing `missing-tests` that later added them
+and merged still tallies under (reject, missing-tests), so
+`merge_rate` is the cited-reason cohort's realized yield —
+correlation, never a causal claim that the code caused the
+outcome. A recorded empty list (`[]`, what `failed`/`skipped`
+rows carry) and outcomes whose review evidence stayed
+unrecorded (`cross_review` null, or `reasons` null — an unread
+tail, a conflicting newest timestamp, a row with no recognizable
+list) join no cell: the untallied remainder is the
+no-recorded-reason cohort, never guessed onto a code. Cells
+sort by jobs descending then verdict then code and cap at 64 —
+the closed vocabulary bounds the honest cells at forty-eight
+pairs, the cap only guards a pathological ledger or future
+vocabulary growth; the block covers the whole retained window,
+not just the `--limit` page, and stays empty when no retained
+outcome's standing review recorded a usable reason list.
 The report's `market_reasons` block is the same rollup for the
 work market's own routing verdict:
 `foldMarketReasonOutcomes` (`src/core/router/market-reason-outcomes.ts`)
@@ -3611,8 +3656,10 @@ reviews leave the newer verdict in place. If verdicts disagree at the latest tim
 withheld until a later dated review resolves it. If every receipt for a PR
 is undated, the last appended verdict stands with a null timestamp.
 Decision rows, wrong-schema rows, malformed rows and foreign kinds
-are skipped, never counted, and the reviewer's pool/family, reasons
-and semantic detail stay audit-side rather than joining. The join
+are skipped, never counted, and the reviewer's pool/family and
+semantic detail stay audit-side rather than joining — the recorded
+`reasons` codes do join, bounded to the producer's closed
+vocabulary. The join
 resolves each outcome's `cross_review` through the same PR identity as
 `merge_queue`. Cross-review rows never create outcomes. For a dated standing merge or close,
 the join selects the latest dated review at or before the verdict. Reviews
