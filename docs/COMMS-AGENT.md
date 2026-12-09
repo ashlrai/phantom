@@ -284,10 +284,10 @@ tool serves it yet.
 MCP tools: `ashlr_comms_agent_status`, `ashlr_comms_agent_drafts`,
 `ashlr_comms_agent_inbox`, `ashlr_comms_agent_runs`,
 `ashlr_comms_agent_run`, and `ashlr_comms_agent_intake`. The isolated
-fleet server serves the status, pending-inbox and run-journal reads as
-`fleet_comms_agent_status`, `fleet_comms_agent_inbox` and
-`fleet_comms_agent_runs`; `run` and `intake` stay native-gateway
-mutations.
+fleet server serves the status, pending-inbox, run-journal and reply-draft
+reads as `fleet_comms_agent_status`, `fleet_comms_agent_inbox`,
+`fleet_comms_agent_runs` and `fleet_comms_agent_drafts`; `run` and
+`intake` stay native-gateway mutations.
 
 The inbox, archive, send log, owner-thread notices and run journal live under
 `~/.ashlr-runs/comms-agent/`
