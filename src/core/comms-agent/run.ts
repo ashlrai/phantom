@@ -827,9 +827,10 @@ export async function commsInbox(
 
 /**
  * The one argument rule every MCP surface applies to the comms-agent
- * `drafts` and `inbox` reads: `ashlr_comms_agent_drafts` /
- * `ashlr_comms_agent_inbox` on the native gateway and
- * `fleet_comms_agent_drafts` / `fleet_comms_agent_inbox` on the isolated
+ * `drafts`, `inbox` and `runs` reads: `ashlr_comms_agent_drafts` /
+ * `ashlr_comms_agent_inbox` / `ashlr_comms_agent_runs` on the native gateway and
+ * `fleet_comms_agent_drafts` / `fleet_comms_agent_inbox` /
+ * `fleet_comms_agent_runs` on the isolated
  * fleet server all parse caller arguments through these functions, so a
  * value one surface accepts can never mean something different — or be
  * refused — on another, and the fleet server's parse-to-null contract and
@@ -987,6 +988,24 @@ export interface CommsRunsResult {
   /** Newest first — the journal's own append order reversed, so `runs[0]`
    * is the same record `status.lastRun` reports. */
   runs: CommsRunSummary[];
+}
+
+const COMMS_AGENT_RUNS_ARG_KEYS: ReadonlySet<string> = new Set(['since', 'before', 'limit']);
+
+/** Parse `ashlr_comms_agent_runs` / `fleet_comms_agent_runs` arguments into the `commsRuns` filter — the same shared rule the drafts and inbox reads keep. */
+export function parseCommsAgentRunsArgs(args: Record<string, unknown>): CommsAgentArgsParse<CommsRunsFilter> {
+  if (Object.keys(args).some(key => !COMMS_AGENT_RUNS_ARG_KEYS.has(key))) {
+    return { ok: false, error: 'unknown argument.' };
+  }
+  const limit = args.limit;
+  if (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > COMMS_RUNS_LIMIT_MAX)) {
+    return { ok: false, error: `limit must be an integer between 1 and ${COMMS_RUNS_LIMIT_MAX}.` };
+  }
+  const filter: CommsRunsFilter = {};
+  if (limit !== undefined) filter.limit = limit;
+  const windowError = commsAgentWindow(args, filter);
+  if (windowError !== null) return { ok: false, error: windowError };
+  return { ok: true, filter };
 }
 
 /**
