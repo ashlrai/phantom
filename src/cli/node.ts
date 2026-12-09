@@ -197,8 +197,16 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
       ...(laneReport.joins.length > 0 ? { joins: laneReport.joins } : {}) };
     if (args.includes('--json')) { console.log(JSON.stringify(out)); return init?.status === 'error' ? 1 : 0; }
     if (init) {
+      // --init writes only the enable file; whether this machine serves lane
+      // caps is the plan's call, printed on the caps line below. Claiming the
+      // planner picks model and slots unconditionally would contradict that
+      // line on a platform oMLX cannot run on or a host whose RAM/headroom
+      // holds the lane, so the pick is named only when the plan made one.
+      const picked = probe.plan.caps.length > 0;
       console.log(init.status === 'written'
-        ? `init: wrote ${init.path} — local lanes enabled; the planner picks model and slots from this machine.`
+        ? `init: wrote ${init.path} — local lanes enabled${picked
+            ? '; the planner picks model and slots from this machine.'
+            : '; the plan below reports what this machine serves.'}`
         : init.status === 'exists'
           ? `init: ${init.path} already exists — left unchanged.`
           : `init: could not write ${init.path}: ${init.error}`);

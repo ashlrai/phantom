@@ -516,6 +516,41 @@ describe('phm node lanes --init writes the starter local-lanes.json', () => {
     }
   });
 
+  it('cmdNode lanes --init text claims the planner pick only when the plan serves caps', async () => {
+    // --init writes the enable file either way; the "planner picks model and
+    // slots" claim is only true when the plan actually advertises caps. On a
+    // platform oMLX cannot run on the very next caps line reads held, so the
+    // init line must not contradict it. Each run gets its own config path —
+    // --init never overwrites, so a shared path would read 'exists' the
+    // second time.
+    const run = async (laneDeps: LocalLaneProbeDeps) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNode(['lanes', '--init'], { localLanes: laneDeps })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines;
+    };
+    // Apple Silicon with headroom: the plan picks a model and slots, so the
+    // init line keeps the pick wording.
+    const pickedPath = join(dir, 'picked.json');
+    const picked = await run(deps({ headroom: headroom(), configPath: pickedPath }));
+    const pickedInit = picked.find(l => l.startsWith('init: wrote'));
+    expect(pickedInit).toContain('the planner picks model and slots');
+    // Linux: oMLX cannot run, the plan holds — the init line reports the
+    // enable write and defers the outcome to the plan lines below it.
+    const heldPath = join(dir, 'held.json');
+    const held = await run(deps({ headroom: headroom(), platform: 'linux', arch: 'x64', configPath: heldPath }));
+    const heldInit = held.find(l => l.startsWith('init: wrote'));
+    expect(heldInit).toContain('local lanes enabled');
+    expect(heldInit).not.toContain('the planner picks model and slots');
+    expect(heldInit).toContain('the plan below reports what this machine serves');
+    expect(held.join('\n')).toContain('held: oMLX lanes run on Apple Silicon macOS only');
+    // The file was still written on the unsupported platform — init's job is
+    // the enable file, and the plan honestly reports the hold.
+    expect(readLocalLaneConfig(heldPath).config).toEqual({ enabled: true });
+  });
+
   it('cmdNode lanes --init on an existing config reports exists and still exits 0', async () => {
     const prior = process.env['ASHLR_HOME'];
     process.env['ASHLR_HOME'] = dir;
