@@ -5366,6 +5366,22 @@ describe('phm node contributor status blockers', () => {
     expect(out['blockers']).toEqual([]);
   });
 
+  it('names the env-identity alternative in the gitIdentity fix', async () => {
+    // The verdict counts GIT_AUTHOR_*/GIT_COMMITTER_* per ident role, and
+    // text mode's clause plus CONTRIBUTE-WITH-AN-AGENT.md already name the
+    // export as the fix for an agent that may not write global git config —
+    // the --json blocker must carry the same alternative or a parsing
+    // consumer only ever sees the global-config spelling.
+    const { out } = await statusJson({ gitIdentity: () => 'missing' });
+    const blocker = (out['blockers'] as { verdict: string; fix: string }[])
+      .find((b) => b.verdict === 'gitIdentity');
+    expect(blocker).toBeDefined();
+    expect(blocker!.fix).toContain('git config --global user.name');
+    for (const key of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']) {
+      expect(blocker!.fix).toContain(key);
+    }
+  });
+
   it('reports checkout-scoped blockers only when a checkout resolved', async () => {
     // deps 'missing' rides checkout.deps — it blocks only beside a present
     // checkout root, exactly as nextStep gates it; an absent or unresolved
