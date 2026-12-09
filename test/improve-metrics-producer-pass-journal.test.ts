@@ -8,6 +8,7 @@ import {
   appendPrTelemetrySyncPass,
   appendRewardSyncPass,
   appendSessionTelemetrySyncPass,
+  appendToolTelemetrySyncPass,
   metricsProducerPassJournalPath,
   metricsProducerPassJournalRelative,
   METRICS_PRODUCER_NAMES,
@@ -17,6 +18,7 @@ import type { RewardFeedResult } from '../src/core/metrics/reward-feed.js';
 import type { PrLifecycleSyncResult } from '../src/core/metrics/pr-lifecycle.js';
 import type { SessionLifecycleSyncResult } from '../src/core/metrics/session-lifecycle.js';
 import type { OutsidePrLifecycleSyncResult } from '../src/core/metrics/outside-pr-lifecycle.js';
+import type { ToolTelemetrySyncResult } from '../src/core/metrics/tool-lifecycle.js';
 
 let dir = '';
 
@@ -94,6 +96,26 @@ function outsidePass(over: Partial<OutsidePrLifecycleSyncResult> = {}): OutsideP
     recorded: 4,
     invalid: 0,
     path: '/ashlr/metrics/events.jsonl',
+    ...over,
+  };
+}
+
+function toolPass(over: Partial<ToolTelemetrySyncResult> = {}): ToolTelemetrySyncResult {
+  return {
+    state: 'read',
+    verseDir: '/ashlr/verse',
+    sessions: 3,
+    filesScanned: 5,
+    filesTruncated: 1,
+    uses: 40,
+    results: 38,
+    unpaired: 2,
+    invalidResults: 0,
+    candidates: 36,
+    recorded: 30,
+    skippedRecorded: 6,
+    invalid: 0,
+    capped: 0,
     ...over,
   };
 }
@@ -247,6 +269,63 @@ describe('appendOutsidePrTelemetrySyncPass', () => {
   });
 });
 
+describe('appendToolTelemetrySyncPass', () => {
+  it('journals a healthy pass as an ok heartbeat row with fold and write tallies', async () => {
+    appendToolTelemetrySyncPass(toolPass(), { runsDir: dir });
+    const [row] = await rowsFor('tool-telemetry-sync');
+    expect(row).toMatchObject({ state: 'ok', signals: [] });
+    expect(row!['detail']).toContain('sessions=3');
+    expect(row!['detail']).toContain('filesScanned=5');
+    expect(row!['detail']).toContain('uses=40');
+    expect(row!['detail']).toContain('recorded=30');
+    expect(row!['detail']).toContain('capped=0');
+    expect(row!['detail']).toContain('src=verseSessions:read');
+  });
+
+  it('treats a missing sessions dir as a designed absence', async () => {
+    appendToolTelemetrySyncPass(toolPass({
+      state: 'missing', sessions: 0, filesScanned: 0, filesTruncated: 0,
+      uses: 0, results: 0, unpaired: 0, invalidResults: 0,
+      candidates: 0, recorded: 0, skippedRecorded: 0, invalid: 0, capped: 0,
+    }), { runsDir: dir });
+    const [row] = await rowsFor('tool-telemetry-sync');
+    expect(row).toMatchObject({ state: 'ok', signals: [] });
+    expect(row!['detail']).toContain('verseSessions:missing');
+  });
+
+  it('signals unreadable and not-dir sessions dirs but never missing', async () => {
+    appendToolTelemetrySyncPass(toolPass({ state: 'unreadable' }), { runsDir: dir });
+    let [row] = await rowsFor('tool-telemetry-sync');
+    expect(row).toMatchObject({ state: 'degraded', signals: ['src-verseSessions-unreadable'] });
+
+    await rm(metricsProducerPassJournalPath('tool-telemetry-sync', dir));
+    appendToolTelemetrySyncPass(toolPass({ state: 'not-dir' }), { runsDir: dir });
+    [row] = await rowsFor('tool-telemetry-sync');
+    expect(row).toMatchObject({ state: 'degraded', signals: ['src-verseSessions-not-dir'] });
+  });
+
+  it('signals telemetry-unreadable and error as pass-error without zeroed tallies', async () => {
+    appendToolTelemetrySyncPass(toolPass({ state: 'telemetry-unreadable' }), { runsDir: dir });
+    let [row] = await rowsFor('tool-telemetry-sync');
+    expect(row).toMatchObject({ state: 'error', signals: ['pass-error'] });
+    expect(row!['detail']).toBe('error=producer sync failed');
+
+    await rm(metricsProducerPassJournalPath('tool-telemetry-sync', dir));
+    appendToolTelemetrySyncPass(toolPass({ state: 'error' }), { runsDir: dir });
+    [row] = await rowsFor('tool-telemetry-sync');
+    expect(row).toMatchObject({ state: 'error', signals: ['pass-error'] });
+  });
+
+  it('signals recordEvent refusals while bounded-loss tallies stay detail-only', async () => {
+    appendToolTelemetrySyncPass(toolPass({ invalid: 3, unpaired: 9, invalidResults: 2, capped: 4 }), { runsDir: dir });
+    const [row] = await rowsFor('tool-telemetry-sync');
+    expect(row!['signals']).toEqual(['invalid-rows']);
+    expect(row!['detail']).toContain('unpaired=9');
+    expect(row!['detail']).toContain('invalidResults=2');
+    expect(row!['detail']).toContain('capped=4');
+  });
+});
+
 describe('appendMetricsProducerPassError', () => {
   it('journals a thrown pass as an error row under the named producer', async () => {
     appendMetricsProducerPassError('session-telemetry-sync', 'module blew up: nope', {
@@ -266,7 +345,7 @@ describe('appendMetricsProducerPassError', () => {
 describe('journal paths', () => {
   it('derives one improve-<job>.jsonl per producer under runsDir/metrics', () => {
     expect(METRICS_PRODUCER_NAMES).toEqual([
-      'reward-sync', 'pr-telemetry-sync', 'session-telemetry-sync', 'outside-pr-telemetry-sync',
+      'reward-sync', 'pr-telemetry-sync', 'session-telemetry-sync', 'outside-pr-telemetry-sync', 'tool-telemetry-sync',
     ]);
     for (const name of METRICS_PRODUCER_NAMES) {
       expect(metricsProducerPassJournalRelative(name)).toBe(join('metrics', `improve-${name}.jsonl`));

@@ -9582,9 +9582,10 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
 
   // Outcome-evidence producer passes (same runs dir, one journal per
   // job): the daemon's reward-sync, pr-telemetry-sync,
-  // session-telemetry-sync and outside-pr-telemetry-sync off-tick jobs
-  // fold jobs.jsonl, api-spend, work-market and the outside-PR outcomes
-  // journal into reward-signals.jsonl and events.jsonl — and until
+  // session-telemetry-sync, outside-pr-telemetry-sync and
+  // tool-telemetry-sync off-tick jobs fold jobs.jsonl, api-spend,
+  // work-market, the outside-PR outcomes journal and the Verse session
+  // event logs into reward-signals.jsonl and events.jsonl — and until
   // appendMetricsProducerPass journaled each pass the tick wrapper kept
   // only the ok/error bit, so a dark evidence pipeline, a dead
   // telemetry-journal dedup read, recordEvent refusals at the write

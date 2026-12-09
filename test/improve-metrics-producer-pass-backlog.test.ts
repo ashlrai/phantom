@@ -150,6 +150,23 @@ describe('metricsProducerPassBacklogItems', () => {
     expect(ignored.prompt).toContain('outside-PR outcomes journal');
   });
 
+  it('emits a tool-telemetry-sync item for recurring verse-sessions and write-boundary signals', async () => {
+    await writeJournal('tool-telemetry-sync', [
+      ...signalSeries('src-verseSessions-unreadable', { rows: 3, days: 2 }),
+      ...signalSeries('invalid-rows', { rows: 3, days: 2, newestAgeMs: 2 * HOUR }),
+    ]);
+    const items = await metricsProducerPassBacklogItems(base());
+    expect(items).toHaveLength(2);
+    expect(items.every((i) => i.area === 'tool-telemetry-sync')).toBe(true);
+    const sessions = items.find((i) => i.prompt.includes("keeps recording 'src-verseSessions-unreadable'"))!;
+    expect(sessions.prompt).toContain('improve-tool-telemetry-sync.jsonl');
+    expect(sessions.prompt).toContain('Verse session logs');
+    expect(sessions.prompt).toContain('tool.called');
+    const invalid = items.find((i) => i.prompt.includes("keeps recording 'invalid-rows'"))!;
+    expect(invalid.prompt).toContain('recordEvent');
+    expect(invalid.title).toContain('Tool-call telemetry fold');
+  });
+
   it('keeps producers independent — one clean pass never masks another\'s recurring signal', async () => {
     // reward-sync recovered: adverse rows superseded by a newer clean pass.
     await writeJournal('reward-sync', [
