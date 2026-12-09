@@ -22,6 +22,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { assurePrivateStoragePath } from '../src/core/util/private-storage.js';
 
 // ---------------------------------------------------------------------------
 // Helpers — seed daemon state + proposals into a tmp HOME (mirrors m89)
@@ -50,10 +51,12 @@ function seedDaemonState(ticks: object[]): void {
 }
 
 function seedProposal(id: string, fields: object): void {
-  const dir = join(tmpHome, '.ashlr', 'inbox');
+  const ashlrDir = join(tmpHome, '.ashlr');
+  const dir = join(ashlrDir, 'inbox');
+  const filePath = join(dir, `${id}.json`);
   mkdirSync(dir, { recursive: true });
   writeFileSync(
-    join(dir, `${id}.json`),
+    filePath,
     JSON.stringify({
       id,
       origin: 'daemon',
@@ -67,6 +70,11 @@ function seedProposal(id: string, fields: object): void {
     }),
     'utf8',
   );
+  if (process.platform === 'win32') {
+    expect(assurePrivateStoragePath(ashlrDir, 'directory', 'secure-new', { anchorPath: ashlrDir, timeoutMs: 30_000 }).ok).toBe(true);
+    expect(assurePrivateStoragePath(dir, 'directory', 'secure-new', { anchorPath: ashlrDir, timeoutMs: 30_000 }).ok).toBe(true);
+    expect(assurePrivateStoragePath(filePath, 'file', 'secure-new', { anchorPath: ashlrDir, timeoutMs: 30_000 }).ok).toBe(true);
+  }
 }
 
 beforeEach(() => {
