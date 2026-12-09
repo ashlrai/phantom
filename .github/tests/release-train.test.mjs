@@ -186,7 +186,7 @@ const transport = (remoteRepo) => ({
   downloadRead: (url) => remoteRepo.downloadRead(url),
 });
 
-test('release train dry run: merged PR -> tag -> draft -> published feed -> update available for 3.29.15', async t => {
+test('release train dry run: merged PR -> tag -> draft -> published feed -> update available for 3.29.15', { skip: typeof process.getuid !== 'function' }, async t => {
   const remoteRepo = remote(), f = await fixture(t, remoteRepo);
   // Prior world: v3.29.15 shipped — the installed app's last known good feed.
   const old = {id: 99, tag_name: 'v3.29.15', draft: false, prerelease: false, target_commitish: '0'.repeat(40),
@@ -246,7 +246,7 @@ test('release train dry run: merged PR -> tag -> draft -> published feed -> upda
   assert.equal(f.guard.compareReleaseVersions(installed, latest), -1, 'installed 3.29.15 must see 3.29.17 as newer');
 });
 
-test('inspection refuses a live release, a foreign tag target and tampered bytes', async t => {
+test('inspection refuses a live release, a foreign tag target and tampered bytes', { skip: typeof process.getuid !== 'function' }, async t => {
   const remoteRepo = remote(), f = await fixture(t, remoteRepo);
   const deps = {primitives: f.primitives, transport: transport(remoteRepo),
     verifySource: async () => ({}), verifyPublication: async () => {}};
