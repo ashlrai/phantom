@@ -116,6 +116,7 @@ import {
   writeGoalRecords,
   ensurePrivateAshlrDir,
   ensurePrivateFleetDir,
+  ensurePrivateSubdir,
   writeEnrollmentFixture,
   writeBacklogSnapshot,
   createSignedProposal,
@@ -1418,9 +1419,14 @@ describe(
   });
 
   it('counts the complete bounded evidence corpus instead of truncating totals at the recent display limit', async () => {
-    const evidenceDir = join(harness.getTmpHome(), '.ashlr', 'evidence');
+    const evidenceDir = process.platform === 'win32'
+      ? ensurePrivateSubdir(harness.getTmpHome(), 'evidence')
+      : join(harness.getTmpHome(), '.ashlr', 'evidence');
     mkdirSync(evidenceDir, { recursive: true, mode: 0o700 });
-    for (let index = 0; index < 205; index++) {
+    // Each file runs 6 Windows PowerShell ACL inspections (~2.7s/file); 12 > 8
+    // exercises the same display-limit truncation contract within the 8m CI cap.
+    const corpusCount = process.platform === 'win32' ? 12 : 205;
+    for (let index = 0; index < corpusCount; index++) {
       const id = `prop-corpus-${String(index).padStart(3, '0')}`;
       const pack = makeEvidencePack(id, `2026-07-02T00:${String(index % 60).padStart(2, '0')}:00.000Z`);
       writeFileSync(join(evidenceDir, `${id}.json`), `${JSON.stringify(pack, null, 2)}\n`, { mode: 0o600 });
@@ -1428,10 +1434,10 @@ describe(
 
     const status = await buildFleetStatus(baseConfig());
     expect(status.autonomy).toMatchObject({
-      evidencePacks: 205,
+      evidencePacks: corpusCount,
       authorityState: 'ready',
-      protocols: { sealedV3: 0, legacy: 205 },
-      sourceQuality: { sourceState: 'healthy', complete: true, filesRead: 205 },
+      protocols: { sealedV3: 0, legacy: corpusCount },
+      sourceQuality: { sourceState: 'healthy', complete: true, filesRead: corpusCount },
     });
     expect(status.autonomy?.recent).toHaveLength(8);
   });
@@ -1451,7 +1457,9 @@ describe(
       engineTier: 'frontier',
     });
     expect(proposal.status).toBe('pending');
-    const evidenceDir = join(harness.getTmpHome(), '.ashlr', 'evidence');
+    const evidenceDir = process.platform === 'win32'
+      ? ensurePrivateSubdir(harness.getTmpHome(), 'evidence')
+      : join(harness.getTmpHome(), '.ashlr', 'evidence');
     mkdirSync(evidenceDir, { recursive: true, mode: 0o700 });
     writeFileSync(join(evidenceDir, 'corrupt.json'), '{not-json\n', { mode: 0o600 });
 

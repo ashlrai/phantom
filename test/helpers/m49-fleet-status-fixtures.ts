@@ -666,18 +666,22 @@ export function ensurePrivateAshlrDir(home: string): string {
 
 let winEnrollmentFixtureActive = false;
 
-export function ensurePrivateFleetDir(home: string): string {
-  const fleetDir = join(ensurePrivateAshlrDir(home), 'fleet');
-  if (!existsSync(fleetDir)) {
-    mkdirSync(fleetDir, { recursive: true, mode: 0o700 });
+export function ensurePrivateSubdir(home: string, name: string): string {
+  const dir = join(ensurePrivateAshlrDir(home), name);
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
   if (process.platform === 'win32') {
-    const assurance = assurePrivateStoragePath(fleetDir, 'directory', 'secure-created', {
+    const assurance = assurePrivateStoragePath(dir, 'directory', 'secure-created', {
       anchorPath: home,
     });
     expect(assurance.ok, assurance.reason).toBe(true);
   }
-  return fleetDir;
+  return dir;
+}
+
+export function ensurePrivateFleetDir(home: string): string {
+  return ensurePrivateSubdir(home, 'fleet');
 }
 
 export function writeEnrollmentFixture(home: string, repos: string[]): void {
