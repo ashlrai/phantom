@@ -25,6 +25,17 @@ export const WINDOWS_FAST_TESTS = Object.freeze([
   'test/pool-pace-stops.test.ts',
 ]);
 
+// Narrow OS-dependent source and regression suites (symlinks/O_NOFOLLOW,
+// POSIX mode bits, macOS/Windows HOME trust-anchor paths) that require native
+// Windows and macOS fast-gate coverage when modified.
+const OS_SENSITIVE_FILES = Object.freeze([
+  'src/core/fleet/pace-stops.ts',
+  'src/core/verse/preferences.ts',
+  'test/comms-bus-contains-filter.test.ts',
+  'test/improve-claim-notice-state-backlog.test.ts',
+  'test/verse-composer-engine-310.test.ts',
+]);
+
 export function pathIsOsSensitive(file) {
   const name = String(file).replace(/\\/g, '/');
   return SCRIPT.test(name)
@@ -34,7 +45,7 @@ export function pathIsOsSensitive(file) {
     || BIN.test(name)
     || PATH_CODE.test(name)
     || OS_TREE.test(name)
-    || name === 'src/core/fleet/pace-stops.ts'
+    || OS_SENSITIVE_FILES.includes(name)
     || WINDOWS_FAST_TESTS.includes(name);
 }
 
