@@ -49,6 +49,7 @@ test('docs and unrelated source skip the OS legs; scripts, manifests, workflows,
   assert.equal(pathIsOsSensitive('test/pool-pace-stops.test.ts'), true);
   assert.equal(pathIsOsSensitive('package-lock.json'), true);
   assert.equal(pathIsOsSensitive('.github/workflows/ci.yml'), true);
+  assert.equal(pathIsOsSensitive('.github/tests/release-train.test.mjs'), true);
   assert.equal(pathIsOsSensitive('bin/ashlr'), true);
   assert.equal(pathIsOsSensitive('src/core/files/path-join.ts'), true);
   assert.equal(pathIsOsSensitive('desktop/src-tauri/Cargo.toml'), true);
