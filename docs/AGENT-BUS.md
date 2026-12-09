@@ -566,7 +566,19 @@ the CLI this process detected (`self: true`, `cli`). A well-formed ref that
 names no identity is `unknown`, a non-label ref `invalid`, an unreadable
 registry `unavailable` and a missing `PHM_AGENT_ID` on the self path `unset` —
 unknown identity state is reported, never guessed, and the read writes
-nothing. `--frame <cli>` on the registry reads prints the same lines as one
+nothing. `phm agents bus id list` is the whole-roster read of the same join —
+every registered identity card beside the registry channels and the
+bot-seat participant projection — and `--provider <p>` narrows it to one
+provider (`grokbot`, `openai-dot`, `codex-cmp`, `codex-personal`, `devin`,
+`cursor-cloud`, `claude`, `glm`, `stacksync` or `local`): an identity stays
+when any runtime it recorded runs on that provider — the whole card, never
+a narrowed runtime list — a seat participant stays when its own `provider`
+equals it, and the registry channels pass through unfiltered because channel
+definitions carry no provider, the same registry-context rule `work mine`'s
+channels section follows under `--job`/`--contains`. A provider nothing runs
+on is an honest empty roster rather than an error, a malformed value is a
+usage error before the store is read, and the JSON result echoes the applied
+`provider` beside the filtered `identities` and `participants`. `--frame <cli>` on the registry reads prints the same lines as one
 bounded block marked untrusted: `id list` and `id show` under BEGIN/END
 UNTRUSTED AGENT BUS IDENTITIES markers — handles, `agt_` ids, aliases,
 display names, runtime strings, member channels and the seat-participant
