@@ -470,6 +470,21 @@ describe('resident CI reruns', () => {
     expect((await runCiRerunMaintenance(opts)).repos['org/repo']?.errors).toEqual(['analysis unavailable']);
     expect(gh).not.toHaveBeenCalled();
   });
+  it('marks only the repo whose pass threw with a scrubbed passError', async () => {
+    const { opts, report } = setup();
+    opts.repos.push('org/other');
+    opts.analyzer = async (repo) => {
+      if (repo === 'org/repo') throw new Error('analysis unavailable ghp_secretvalue123456');
+      return { ...report, repo: 'org/other', groups: [] };
+    };
+    const status = await runCiRerunMaintenance(opts);
+    // errors keeps the raw message for status.json readers; passError is the
+    // scrubbed, capped marker the daemon's off-tick settle degrades on.
+    expect(status.repos['org/repo']?.errors).toEqual(['analysis unavailable ghp_secretvalue123456']);
+    expect(status.repos['org/repo']?.passError).toBe('analysis unavailable [REDACTED]');
+    expect(status.repos['org/other']?.passError).toBeUndefined();
+    expect(readCiRerunStatus(opts.statusPath)?.repos['org/repo']?.passError).toBe('analysis unavailable [REDACTED]');
+  });
   it('stamps the failing test on attempt rows and queues a recurring flake after three heads', async () => {
     const { opts, report } = setup();
     const heads = ['a'.repeat(40), 'c'.repeat(40), 'd'.repeat(40)];

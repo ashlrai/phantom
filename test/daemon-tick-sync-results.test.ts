@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   routeShadowSync: vi.fn(async () => ({ state: 'read' })),
   retroSweepSync: vi.fn(async () => ({ state: 'swept' })),
   evalPrsExport: vi.fn(async (): Promise<{ state: string; detail?: string }> => ({ state: 'written' })),
+  ciRerun: vi.fn(async (): Promise<{ lastRunAt: string; status: string; repos: Record<string, { passError?: string }> }> => ({ lastRunAt: '2026-01-01T00:00:00.000Z', status: 'ok', repos: {} })),
 }));
 vi.mock('../src/core/daemon/activation-permit.js', () => ({ consumeDaemonActivationPermit: () => ({ authorized: true, required: false, reason: 'test-authorized' }), isDaemonActivationCapability: () => true }));
 vi.mock('../src/core/fleet/self-heal.js', () => ({ runSelfHealCycle: mocks.heal, runSelfHealCycleForRepos: mocks.heal, queueSelfHealItem: () => true, pruneQueuedSelfHealItems: () => ({ scanned: 0, removed: 0, failed: false }) }));
@@ -49,6 +50,7 @@ vi.mock('../src/core/improve/experiment-stamp.js', async (importOriginal) => ({ 
 vi.mock('../src/core/router/shadow-request-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/router/shadow-request-sync.js')>()), syncRouteShadowEvaluations: mocks.routeShadowSync }));
 vi.mock('../src/core/learn/retro/sweep-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/learn/retro/sweep-sync.js')>()), runRetroSweepSync: mocks.retroSweepSync }));
 vi.mock('../src/core/fleet/eval-prs-export.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/fleet/eval-prs-export.js')>()), exportEvalPrs: mocks.evalPrsExport }));
+vi.mock('../src/core/fleet/ci-rerun.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/fleet/ci-rerun.js')>()), runCiRerunMaintenance: mocks.ciRerun }));
 import { tick } from '../src/core/daemon/loop.js';
 import { loadDaemonState, saveDaemonState } from '../src/core/daemon/state.js';
 import { cancelOffTickJobs, offTickJobsSnapshot, resetOffTickJobsForTests } from '../src/core/daemon/off-tick-jobs.js';
@@ -81,6 +83,7 @@ beforeEach(() => {
   mocks.routeShadowSync.mockResolvedValue({ state: 'read' });
   mocks.retroSweepSync.mockResolvedValue({ state: 'swept' });
   mocks.evalPrsExport.mockResolvedValue({ state: 'written' });
+  mocks.ciRerun.mockResolvedValue({ lastRunAt: '2026-01-01T00:00:00.000Z', status: 'ok', repos: {} });
 });
 afterEach(async () => {
   await cancelOffTickJobs(1000);
@@ -221,4 +224,43 @@ it('settles judge-playbook-sync designed absences and failures under acePlaybook
   const second = await tickAcePlaybook();
   expect(second.reason).toBe('ok');
   expect(await settled('judge-playbook-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'judge-playbook-sync: degraded' });
+}, 20_000);
+
+const tickCiRerun = async (): Promise<DaemonTick> => {
+  const ciCfg = makeCfg({
+    foundry: { counterfactual: false, outcomeWatcher: false, selfImprove: true } as AshlrConfig['foundry'],
+    ciRerun: { enabled: true, repos: ['org/repo', 'org/other'], intervalMinutes: 1 },
+  });
+  const result = await tick(ciCfg, { dryRun: false, offTickMaintenance: true });
+  return { ...result, phases: tickPhasesSnapshot() };
+};
+
+it('settles ci-rerun degraded when a repo pass reports passError', async () => {
+  clearCadence();
+  // report.errors stays context — only passError, set when the repo's whole
+  // pass threw, degrades the run. A clean sibling repo does not mask it.
+  mocks.ciRerun.mockResolvedValue({
+    lastRunAt: '2026-01-01T00:00:00.000Z', status: 'ok',
+    repos: {
+      'org/repo': { passError: 'analysis unavailable' },
+      'org/other': {},
+    },
+  });
+  const result = await tickCiRerun();
+  expect(result.reason).toBe('ok');
+  expect(await settled('ci-rerun')).toMatchObject({
+    lastStatus: 'degraded',
+    lastError: 'ci-rerun: org/repo: analysis unavailable',
+  });
+}, 20_000);
+
+it('keeps a clean ci-rerun pass settling ok', async () => {
+  clearCadence();
+  mocks.ciRerun.mockResolvedValue({
+    lastRunAt: '2026-01-01T00:00:00.000Z', status: 'ok',
+    repos: { 'org/repo': {}, 'org/other': {} },
+  });
+  const result = await tickCiRerun();
+  expect(result.reason).toBe('ok');
+  expect(await settled('ci-rerun')).toMatchObject({ lastStatus: 'ok' });
 }, 20_000);

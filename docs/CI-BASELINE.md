@@ -1424,9 +1424,16 @@ call totals.
 `ci-reruns/status.json` contains the last
 maintenance time, per-repository counts (including `recurringFlakes` detected,
 `flakeFixesQueued` appended, `verdictsPending` and `verdictsResolved`), errors
-and queue-blocked reason;
+and queue-blocked reason. A repository whose whole pass threw also records
+`passError` — the scrubbed, capped error — while `errors` mixes that message
+with the analyzer's own partial-input markers (`open PRs unreadable`,
+`PR list capped at 100`), which never fail the pass;
 `phm daemon status --json` exposes it as `ciReruns` (null before the first run).
 Cancellation stops further GitHub calls and records status `aborted`.
+The off-tick job settles `skipped` on an aborted pass and `degraded` naming
+each `passError` repository, so a repo whose analyzer or maintenance keeps
+failing reaches the tick-health backlog feed instead of recording `ok` on
+every pass — the journal feed only sees rows a completed pass wrote.
 
 Master pass evidence is also withheld when a
 checkout-verified master job fails without a parseable failure identity.
