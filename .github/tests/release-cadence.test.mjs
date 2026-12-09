@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
-import { cadenceMinutes, nextPatch, planReleaseCadence, planReleaseCadenceWhenAvailable, createPublicMetadataReader, peeledCommit, GREEN_EVIDENCE_MAX_AHEAD, CADENCE_MAX_ATTEMPTS } from '../scripts/release-cadence.mjs';
+import { cadenceMinutes, expectedReleaseVersion, nextMajor, nextPatch, planReleaseCadence, planReleaseCadenceWhenAvailable, createPublicMetadataReader, peeledCommit, GREEN_EVIDENCE_MAX_AHEAD, CADENCE_MAX_ATTEMPTS } from '../scripts/release-cadence.mjs';
 import { peelReleaseTag } from '../scripts/peel-release-tag.mjs';
 import { reconcileTaggedReleasePrs } from '../scripts/release-pr-labels.mjs';
 import { checkReleasePrBudget } from '../scripts/release-pr-budget.mjs';
@@ -954,4 +954,38 @@ test('external auto-tag clears only backed merged release PR pending labels', as
   await assert.rejects(reconcileTaggedReleasePrs({ repository: repo.full_name, write,
     read: async path => path.endsWith('/pulls/7') ? { ...(await read(path)), base: { ref: 'other', repo } } : read(path) }));
   assert.equal(calls.length, 0, 'foreign base must refuse before writes');
+});
+
+test('expectedReleaseVersion keeps default nextPatch and admits only exact next canonical major', async () => {
+  assert.equal(nextMajor('3.30.137'), '4.0.0');
+  assert.equal(expectedReleaseVersion('3.30.137', []), '3.30.138');
+  assert.equal(expectedReleaseVersion('3.30.137', [{ commit: { message: 'feat: ordinary work' } }]), '3.30.138');
+  assert.equal(expectedReleaseVersion('3.30.137', [{ commit: { message: 'chore(release): nominate 4.0\n\nRelease-As: 4.0.0' } }]), '4.0.0');
+  assert.equal(expectedReleaseVersion('3.30.137', [{ commit: { message: 'chore: v prefix\n\nRelease-As: v4.0.0' } }]), '4.0.0');
+  // Arbitrary, skipped-major, minor, downgrade, malformed, or overridden values stay fail-closed on nextPatch
+  for (const bad of ['5.0.0', '4.1.0', '3.31.0', '2.0.0', '4.0', '4.0.0-rc.1', 'latest']) {
+    assert.equal(expectedReleaseVersion('3.30.137', [{ commit: { message: `chore: bad\n\nRelease-As: ${bad}` } }]), '3.30.138', `must reject ${bad}`);
+  }
+  assert.equal(expectedReleaseVersion('3.30.137', [
+    { commit: { message: 'chore: nominate\n\nRelease-As: 4.0.0' } },
+    { commit: { message: 'chore: bad override\n\nRelease-As: 5.0.0' } },
+  ]), '3.30.138');
+
+  const majorPlan = await planReleaseCadence(fixture({
+    [`/compare/${tagged}...${revision}`]: {
+      status: 'ahead', ahead_by: 1,
+      commits: [{ commit: { message: 'chore(release): nominate 4.0\n\nRelease-As: 4.0.0' } }],
+    },
+  }).input);
+  assert.equal(majorPlan.due, true);
+  assert.equal(majorPlan.version, '4.0.0');
+
+  const rejectedPlan = await planReleaseCadence(fixture({
+    [`/compare/${tagged}...${revision}`]: {
+      status: 'ahead', ahead_by: 1,
+      commits: [{ commit: { message: 'chore(release): arbitrary\n\nRelease-As: 5.0.0' } }],
+    },
+  }).input);
+  assert.equal(rejectedPlan.due, true);
+  assert.equal(rejectedPlan.version, '3.30.2');
 });

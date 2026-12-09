@@ -30,6 +30,31 @@ export function nextPatch(version) {
   assert.ok(parts.every(Number.isSafeInteger) && parts[2] < Number.MAX_SAFE_INTEGER, 'version overflow');
   return `${parts[0]}.${parts[1]}.${parts[2] + 1}`;
 }
+export function nextMajor(version) {
+  assert.match(version ?? '', VERSION, 'invalid source version');
+  const parts = version.split('.').map(Number);
+  assert.ok(parts.every(Number.isSafeInteger) && parts[0] < Number.MAX_SAFE_INTEGER, 'version overflow');
+  return `${parts[0] + 1}.0.0`;
+}
+// Release-please honors a `Release-As: <x.y.z>` commit trailer, but the
+// release train only admits either the default next patch or the exact next
+// canonical major (`<major+1>.0.0`). Any arbitrary, skipped, minor, malformed
+// or downgraded Release-As value falls back to nextPatch so release-please.yml's
+// exact-version check fails closed on the mismatch.
+const RELEASE_AS_TRAILER = /^\s*Release-As:\s*v?([^\s]+)\s*$/gim;
+export function expectedReleaseVersion(currentVersion, commits = []) {
+  const patch = nextPatch(currentVersion);
+  const major = nextMajor(currentVersion);
+  let nominated = null;
+  for (const entry of commits) {
+    const message = typeof entry === 'string' ? entry : entry?.commit?.message;
+    if (typeof message !== 'string') continue;
+    for (const match of message.matchAll(RELEASE_AS_TRAILER)) {
+      nominated = match[1];
+    }
+  }
+  return nominated === major ? major : patch;
+}
 export function cadenceMinutes(raw = '30') {
   assert.match(raw, /^[1-9]\d*$/, 'invalid release cadence');
   const minutes = Number(raw);
@@ -284,7 +309,7 @@ async function planAtLiveTip({ base, repository, minutes, now, read, requiredNam
   ]);
   const pkg = content(pkgResponse);
   assert.equal(pkg.name, '@ashlr/phantom');
-  const version = nextPatch(pkg.version);
+  let version = nextPatch(pkg.version);
   const manifest = content(manifestResponse);
   assert.equal(manifest['.'], pkg.version, 'source and release-please manifest differ');
   // A merged bump owes its own tag first. Never create endless version-only
@@ -308,6 +333,7 @@ async function planAtLiveTip({ base, repository, minutes, now, read, requiredNam
   ]);
   assert.equal(compare.status, 'ahead', 'current version tag is not an ancestor of master');
   assert.ok(Number.isSafeInteger(compare.ahead_by) && compare.ahead_by > 0);
+  version = expectedReleaseVersion(pkg.version, Array.isArray(compare.commits) ? compare.commits : []);
   const taggedAt = Date.parse(tagged.commit?.committer?.date);
   assert.ok(Number.isFinite(taggedAt) && taggedAt <= now, 'invalid tagged commit timestamp');
   if (now - taggedAt < minutes * 60_000) return { due: false, reason: 'cadence-not-due' };
