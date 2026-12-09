@@ -24,16 +24,25 @@
  *     writing a misleading registry. Every skip tally (ineligible, noStamp,
  *     invalidStamp, unknownClass, armNotInSpec, duplicate) is returned in the
  *     result — unknown stays named, never averaged away.
- *   - MEASURED VERDICTS ONLY. This is the honesty crux the manual --promote
- *     path never had to face. Trajectory-folded lines carry no counterfactual
- *     `arms` table, so each arm replay resolves 'unobserved' for every job
- *     dispatched under a different arm: with the shipped two-arm classes the
- *     unobserved share is structurally ~50%, always over the gate's
- *     maxUnobservedShare, so a live cohort can only ever produce
- *     'thin-coverage'/'insufficient-data' verdicts — the gate literally
- *     cannot measure prompt arms on this evidence shape today.
- *     mergePromotions replaces every covered class wholesale, so applying it
- *     to the raw eval would (a) retire incumbent promotions on evidence
+ *   - MEASURED VERDICTS ONLY, ON THE EVIDENCE THE FOLD CARRIES.
+ *     Trajectory-folded lines carry no counterfactual `arms` table, so
+ *     counterfactual replay resolves every cross-arm decision
+ *     'unobserved' — with the shipped two-arm classes the unobserved
+ *     share is structurally ~50%, always over the gate's
+ *     maxUnobservedShare. The fold DOES stamp each line's recorded arm
+ *     (`chosen`), class (`prompt_class_id`) and assignment mode
+ *     (`prompt_arm_mode`), and the live A/B bucket is deterministic on
+ *     the job id — so the per-arm recorded populations are randomized
+ *     cohorts. When the parsed dataset carries no `arms` table at all,
+ *     the sync therefore evaluates through
+ *     evaluatePromptExperimentCohort (src/core/eval/prompt-ab.ts): the
+ *     same gate applied to the realized per-arm outcomes of 'ab'-stamped
+ *     lines. 'promoted'-mode lines are post-promotion traffic, not
+ *     randomized evidence, and never enter the comparison. A dataset
+ *     with ANY frozen `arms` table still replays counterfactually —
+ *     mixed evidence keeps the stronger measurement.
+ *     mergePromotions replaces every covered class wholesale, so applying
+ *     it to the raw eval would (a) retire incumbent promotions on evidence
  *     that never measured them and (b) write 'thin-coverage' held rows that
  *     suppress assignPromptVariant's mid-experiment A/B bucketing through
  *     isHeldClass — freezing the very live cohorts the eval needs. The
@@ -45,9 +54,7 @@
  *     promoted/held rows untouched and contributes nothing new — absence of
  *     evidence is not evidence against, and an unmeasured class stays
  *     mid-experiment so stamping continues. `classes` still reports every
- *     class the experiment covered. When the evidence shape changes
- *     (counterfactual arms in the fold, a spec the gate can measure),
- *     measured verdicts flow through the same path with no further wiring.
+ *     class the experiment covered.
  *   - NEVER CREATE A VERDICT-FREE REGISTRY. dispatchPromptVariant treats an
  *     absent promotions.json as "the eval loop has never run" and keeps
  *     every job on the incumbent prompt; an existing file — even with empty
@@ -78,6 +85,7 @@ import {
 } from './prompt-arm-dataset.js';
 import {
   evaluatePromptExperiment,
+  evaluatePromptExperimentCohort,
   promotionsRegistry,
   type PromptAbReport,
 } from './prompt-ab.js';
@@ -154,6 +162,7 @@ function promotionFingerprintRecord(p: PromptPromotionRecord): Record<string, un
     liftPoints: p.liftPoints,
     costPerMergedPrBefore: p.costPerMergedPrBefore,
     costPerMergedPrAfter: p.costPerMergedPrAfter,
+    evidence: p.evidence,
   };
 }
 
@@ -289,7 +298,13 @@ export async function syncPromptArmEval(opts: PromptEvalSyncOptions = {}): Promi
     // on; a fold bug reports 'error', never a misleading registry write.
     const text = promptArmDatasetText(computation, new Date(nowMs));
     const dataset = parseRouterEvalDataset(text);
-    const report = evaluatePromptExperiment(dataset, spec, { now: new Date(nowMs).toISOString() });
+    // Evidence-shape selection: a dataset carrying any frozen `arms`
+    // table measures counterfactually; a trajectory fold never emits one,
+    // so its stamped recorded arms are measured as cohorts instead.
+    const hasCounterfactuals = dataset.jobs.some((j) => j.arms !== undefined);
+    const report = hasCounterfactuals
+      ? evaluatePromptExperiment(dataset, spec, { now: new Date(nowMs).toISOString() })
+      : evaluatePromptExperimentCohort(dataset, spec, { now: new Date(nowMs).toISOString() });
     const next = promotionsRegistry(report);
 
     const loadRegistry = opts.loadRegistry ?? (() => loadPromptPromotions(store));

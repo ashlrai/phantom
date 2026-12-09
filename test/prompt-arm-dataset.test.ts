@@ -56,6 +56,7 @@ describe('trajectoryPromptArmDatasetJobs', () => {
       chosen: 'prompt:adaptive',
       outcome: 'merged',
       prompt_class_id: 'docs',
+      prompt_arm_mode: 'ab',
       costUsd: 1.25,
       tokens: 1500,
       wallTimeMs: 60000,
@@ -198,6 +199,7 @@ describe('trajectoryPromptArmDatasetJobs', () => {
       candidates: ['prompt:plain', 'prompt:adaptive'],
       chosen: 'prompt:plain',
       prompt_class_id: 'tests',
+      prompt_arm_mode: 'promoted',
     });
   });
 });

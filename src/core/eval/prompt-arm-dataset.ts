@@ -34,6 +34,12 @@
  *                 classification the eval groups by, carried on the line
  *                 because trajectory records are metadata-only and never
  *                 retain the task text the spec's matchers would need.
+ *   - prompt_arm_mode = the recorded assignment mode
+ *                 (routeSnapshot.promptVariant.mode): 'ab' marks the
+ *                 deterministic mid-experiment bucket — the randomized
+ *                 evidence a cohort comparison may use — while
+ *                 'promoted' marks post-promotion traffic that ran the
+ *                 winner on every job and is not arm-randomized evidence.
  *   - outcome   = the record's terminalOutcome mapped onto the dataset
  *                 vocabulary (below); realizedOutcome (reverted/regressed/
  *                 followed-up) is post-merge evidence and never rewrites
@@ -195,6 +201,7 @@ export function trajectoryPromptArmDatasetJobs(
       chosen: stamp.arm,
       outcome,
       prompt_class_id: stamp.classId,
+      prompt_arm_mode: stamp.mode,
     };
     if (record.startedAt !== '') line.at = record.startedAt;
     if (typeof record.repo === 'string' && record.repo !== '') line.repo = record.repo;

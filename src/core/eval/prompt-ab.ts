@@ -13,6 +13,27 @@
  * the recorded arm or a frozen counterfactual row; unobserved decisions are
  * counted, not estimated. "Before" numbers are the control variant replayed
  * over the same cohort as the challenger, not a different dataset.
+ *
+ * Two evidence shapes feed the same gate:
+ *
+ *   - evaluatePromptExperiment — counterfactual replay. Each variant is
+ *     replayed as "always pick this arm" over the frozen set; decisions
+ *     that differ from the recorded arm resolve through the line's frozen
+ *     `arms` table or count 'unobserved'. This is the strongest evidence —
+ *     the same jobs measured under every arm — but it needs the frozen
+ *     counterfactual surface only hand-built or benchmark datasets carry.
+ *   - evaluatePromptExperimentCohort — recorded-arm (between-subjects)
+ *     comparison. Trajectory-folded datasets carry no `arms` table, so the
+ *     replay can never measure them; but their lines DO record which arm
+ *     each job actually ran (`chosen`) and how it ended. The live A/B
+ *     bucketing is deterministic on the job id, so the per-arm recorded
+ *     populations are randomized cohorts — the standard shape a real A/B
+ *     test analyzes. The cohort evaluator partitions each class's
+ *     'ab'-stamped lines by recorded arm and applies the SAME gate
+ *     (minimum resolved per arm, bounded unresolved coverage, disjoint
+ *     Wilson intervals, cost guardrail) to the realized per-arm outcomes.
+ *     'promoted'-stamped lines are excluded: post-promotion traffic ran
+ *     the winner on every job and is not arm-randomized evidence.
  */
 
 import {
@@ -21,17 +42,23 @@ import {
   formatEvalMinutes,
   formatEvalPct,
   formatEvalUsd,
+  outcomeMetricReports,
   policyJobView,
   type MetricReport,
+  type OutcomeMetricItem,
   type PolicyJobView,
   type RouterEvalDataset,
+  type RouterEvalJob,
+  type RouterOutcome,
   type RouterPolicy,
+  type TerminalOutcome,
 } from './router-eval.js';
-import type { PromptPromotionRecord, PromptPromotionsRegistry } from './prompt-promotions.js';
+import type { PromptPromotionEvidence, PromptPromotionRecord, PromptPromotionsRegistry } from './prompt-promotions.js';
 import {
   classifyPromptJob,
   promptGate,
   type PromotionGateSpec,
+  type PromptClassSpec,
   type PromptExperimentSpec,
 } from './prompt-variants.js';
 
@@ -94,6 +121,8 @@ export interface PromptClassReport {
 
 export interface PromptAbReport {
   schemaVersion: 1;
+  /** Which evidence shape produced these verdicts — stamped onto promotion records. */
+  evidence: PromptPromotionEvidence;
   experimentId: string;
   generatedAt: string;
   dataset: { id?: string; sha256: string; jobs: number };
@@ -164,6 +193,78 @@ function datasetJobClassId(job: RouterEvalDataset['jobs'][number], spec: PromptE
   return classifyPromptJob(policyJobView(job), spec);
 }
 
+/** Evaluate one challenger arm against the control under the gate. */
+function challengerResult(control: PromptArmEval, evaluation: PromptArmEval, gate: PromotionGateSpec): PromptChallengerResult {
+  const verdict = gateVerdict(control, evaluation, gate);
+  const liftPoints = control.mergeRate.value !== null && evaluation.mergeRate.value !== null
+    ? evaluation.mergeRate.value - control.mergeRate.value
+    : null;
+  return { eval: evaluation, verdict, liftPoints };
+}
+
+/**
+ * The shared tail of both evaluators: pick the winning challenger, build
+ * its promotion record (stamped with the evidence shape that measured
+ * it), and assemble the class report.
+ */
+function finishClass(
+  cls: PromptClassSpec,
+  spec: PromptExperimentSpec,
+  jobs: number,
+  control: PromptArmEval,
+  challengers: PromptChallengerResult[],
+  dataset: RouterEvalDataset,
+  decidedAt: string,
+  evidence: PromptPromotionEvidence,
+): { report: PromptClassReport; promotion: PromptPromotionRecord | null } {
+  const winners = challengers.filter((c) => c.verdict === 'promoted');
+  winners.sort((a, b) => (b.eval.mergeRate.value ?? 0) - (a.eval.mergeRate.value ?? 0));
+  const winner = winners[0]?.eval.arm ?? null;
+  let promotion: PromptPromotionRecord | null = null;
+  if (winner !== null) {
+    const w = winners[0]!;
+    promotion = {
+      classId: cls.id,
+      experimentId: spec.id,
+      variant: winner,
+      control: cls.control,
+      before: { value: control.mergeRate.value, ci95: control.mergeRate.ci95, n: control.resolved },
+      after: { value: w.eval.mergeRate.value, ci95: w.eval.mergeRate.ci95, n: w.eval.resolved },
+      liftPoints: w.liftPoints ?? 0,
+      costPerMergedPrBefore: control.costPerMergedPrUsd.value,
+      costPerMergedPrAfter: w.eval.costPerMergedPrUsd.value,
+      decidedAt,
+      datasetSha256: dataset.sha256,
+      evidence,
+    };
+  }
+  return { report: { classId: cls.id, jobs, control, challengers, winner }, promotion };
+}
+
+function experimentReport(
+  spec: PromptExperimentSpec,
+  dataset: RouterEvalDataset,
+  decidedAt: string,
+  evidence: PromptPromotionEvidence,
+  classes: PromptClassReport[],
+  promotions: PromptPromotionRecord[],
+): PromptAbReport {
+  return {
+    schemaVersion: 1,
+    evidence,
+    experimentId: spec.id,
+    generatedAt: decidedAt,
+    dataset: {
+      ...(dataset.meta.id !== undefined ? { id: dataset.meta.id } : {}),
+      sha256: dataset.sha256,
+      jobs: dataset.jobs.length,
+    },
+    gate: promptGate(spec),
+    classes,
+    promotions,
+  };
+}
+
 /**
  * Replay the experiment: group the dataset into classes, evaluate the control
  * and every challenger over each cohort, and gate each pairing. Deterministic
@@ -182,50 +283,103 @@ export function evaluatePromptExperiment(
   for (const cls of spec.classes) {
     const cohort = dataset.jobs.filter((j) => datasetJobClassId(j, spec) === cls.id);
     const control = armEval(dataset, cohort, cls.control);
-    const challengers: PromptChallengerResult[] = cls.challengers.map((arm) => {
-      const evaluation = armEval(dataset, cohort, arm);
-      const verdict = gateVerdict(control, evaluation, gate);
-      const liftPoints = control.mergeRate.value !== null && evaluation.mergeRate.value !== null
-        ? evaluation.mergeRate.value - control.mergeRate.value
-        : null;
-      return { eval: evaluation, verdict, liftPoints };
-    });
-
-    const winners = challengers.filter((c) => c.verdict === 'promoted');
-    winners.sort((a, b) => (b.eval.mergeRate.value ?? 0) - (a.eval.mergeRate.value ?? 0));
-    const winner = winners[0]?.eval.arm ?? null;
-    if (winner !== null) {
-      const w = winners[0]!;
-      promotions.push({
-        classId: cls.id,
-        experimentId: spec.id,
-        variant: winner,
-        control: cls.control,
-        before: { value: control.mergeRate.value, ci95: control.mergeRate.ci95, n: control.resolved },
-        after: { value: w.eval.mergeRate.value, ci95: w.eval.mergeRate.ci95, n: w.eval.resolved },
-        liftPoints: w.liftPoints ?? 0,
-        costPerMergedPrBefore: control.costPerMergedPrUsd.value,
-        costPerMergedPrAfter: w.eval.costPerMergedPrUsd.value,
-        decidedAt,
-        datasetSha256: dataset.sha256,
-      });
-    }
-    classes.push({ classId: cls.id, jobs: cohort.length, control, challengers, winner });
+    const challengers = cls.challengers.map((arm) => challengerResult(control, armEval(dataset, cohort, arm), gate));
+    const { report, promotion } = finishClass(cls, spec, cohort.length, control, challengers, dataset, decidedAt, 'counterfactual');
+    if (promotion !== null) promotions.push(promotion);
+    classes.push(report);
   }
 
-  return {
-    schemaVersion: 1,
-    experimentId: spec.id,
-    generatedAt: decidedAt,
-    dataset: {
-      ...(dataset.meta.id !== undefined ? { id: dataset.meta.id } : {}),
-      sha256: dataset.sha256,
-      jobs: dataset.jobs.length,
-    },
-    gate,
-    classes,
-    promotions,
-  };
+  return experimentReport(spec, dataset, decidedAt, 'counterfactual', classes, promotions);
+}
+
+/**
+ * The recorded-arm (between-subjects) evaluator — the only measurement a
+ * trajectory-folded dataset supports. Lines carry `chosen` (the arm that
+ * actually ran) and a terminal `outcome`, but no counterfactual `arms`
+ * table, so replaying "always pick arm X" resolves every cross-arm
+ * decision 'unobserved' and the gate can never fire. The live A/B
+ * bucketing is deterministic on the job id, though, so the jobs recorded
+ * under each arm ARE randomized cohorts: partition each class's
+ * 'ab'-stamped lines by recorded arm and compare the realized per-arm
+ * outcomes under the same gate.
+ *
+ * Evidence rules, stricter than replay on purpose:
+ *  - Only `prompt_arm_mode === 'ab'` lines count. 'ab' is the
+ *    deterministic mid-experiment bucket — the experiment's assignment
+ *    mechanism. 'promoted' lines ran the recorded winner on every job
+ *    (post-promotion traffic, not randomized evidence) and unstamped
+ *    lines carry no assignment provenance; neither enters a
+ *    between-subjects comparison.
+ *  - Only spec arms count: a recorded arm outside [control,
+ *    ...challengers] cannot be represented honestly and is skipped.
+ *  - Per-arm PromptArmEval fields keep their replay meanings where they
+ *    map: cohort = jobs decided under the arm, resolved = terminal
+ *    outcomes among them, merged = merged among them. `unobserved`
+ *    counts the arm's still-pending jobs — the cohort analogue of
+ *    replay's unresolved decisions — and `held` is always 0 (a stamped
+ *    line always names a chosen arm).
+ *  - The gate is identical: minimum resolved per arm, bounded
+ *    unresolved coverage, non-overlapping Wilson 95% intervals on the
+ *    independent per-arm merge rates (conservative for two-proportion
+ *    comparisons), and the cost-per-merge guardrail.
+ */
+export function evaluatePromptExperimentCohort(
+  dataset: RouterEvalDataset,
+  spec: PromptExperimentSpec,
+  opts: { now?: string; resamples?: number; seed?: number } = {},
+): PromptAbReport {
+  const gate = promptGate(spec);
+  const decidedAt = opts.now ?? new Date().toISOString();
+  const classes: PromptClassReport[] = [];
+  const promotions: PromptPromotionRecord[] = [];
+
+  for (const cls of spec.classes) {
+    const arms = [cls.control, ...cls.challengers];
+    const byArm = new Map<string, RouterEvalJob[]>();
+    for (const job of dataset.jobs) {
+      if (datasetJobClassId(job, spec) !== cls.id) continue;
+      if (job.prompt_arm_mode !== 'ab' || typeof job.chosen !== 'string' || !arms.includes(job.chosen)) continue;
+      const list = byArm.get(job.chosen) ?? [];
+      list.push(job);
+      byArm.set(job.chosen, list);
+    }
+    const evalArm = (arm: string): PromptArmEval => {
+      const items = byArm.get(arm) ?? [];
+      const measures: OutcomeMetricItem[] = items.map((j) => ({
+        outcome: terminalOutcome(j.outcome),
+        costUsd: j.costUsd,
+        tokens: j.tokens,
+        wallTimeMs: j.wallTimeMs,
+      }));
+      const metrics = outcomeMetricReports(measures, { resamples: opts.resamples, seed: opts.seed });
+      const resolved = measures.filter((m) => m.outcome !== undefined);
+      return {
+        arm,
+        cohort: items.length,
+        resolved: resolved.length,
+        merged: resolved.filter((m) => m.outcome === 'merged').length,
+        unobserved: items.filter((j) => j.outcome === 'pending').length,
+        held: items.filter((j) => j.outcome === 'held').length,
+        mergeRate: metrics.mergeRate,
+        costPerMergedPrUsd: metrics.costPerMergedPrUsd,
+        tokensPerMergedPr: metrics.tokensPerMergedPr,
+        wallTimeMsMean: metrics.wallTimeMsMean,
+      };
+    };
+    const control = evalArm(cls.control);
+    const challengers = cls.challengers.map((arm) => challengerResult(control, evalArm(arm), gate));
+    const jobs = [...byArm.values()].reduce((n, list) => n + list.length, 0);
+    const { report, promotion } = finishClass(cls, spec, jobs, control, challengers, dataset, decidedAt, 'cohort');
+    if (promotion !== null) promotions.push(promotion);
+    classes.push(report);
+  }
+
+  return experimentReport(spec, dataset, decidedAt, 'cohort', classes, promotions);
+}
+
+/** Terminal dataset outcomes only; 'pending'/'held' stay unresolved. */
+function terminalOutcome(outcome: RouterOutcome): TerminalOutcome | undefined {
+  return outcome === 'merged' || outcome === 'closed' || outcome === 'failed' ? outcome : undefined;
 }
 
 /** Fold a report into the registry shape the store and dashboard consume. */
@@ -263,6 +417,11 @@ const VERDICT_LABEL: Record<PromotionVerdict, string> = {
   'cost-regression': 'held — cost regression',
 };
 
+const EVIDENCE_LABEL: Record<PromptPromotionEvidence, string> = {
+  counterfactual: 'counterfactual replay — frozen per-arm outcomes',
+  cohort: "recorded-arm cohorts — realized outcomes on 'ab'-stamped live traffic (between-subjects)",
+};
+
 /** Human-readable before/after dashboard for the experiment. */
 export function formatPromptAbMarkdown(report: PromptAbReport): string {
   const g = report.gate;
@@ -270,6 +429,7 @@ export function formatPromptAbMarkdown(report: PromptAbReport): string {
     '# Prompt A/B report',
     '',
     `- Experiment: ${report.experimentId} — dataset ${report.dataset.id ?? 'unnamed'} (${report.dataset.jobs} frozen lines, sha256 \`${report.dataset.sha256.slice(0, 12)}\`)`,
+    `- Evidence: ${EVIDENCE_LABEL[report.evidence]}`,
     `- Gate: ≥${g.minResolvedPerArm} resolved per arm, ≤${formatEvalPct(g.maxUnobservedShare)} unobserved, disjoint Wilson 95% intervals, cost-per-merge regression ≤${formatEvalPct(g.costRegressionTolerance)}`,
     '',
   ];
@@ -286,7 +446,10 @@ export function formatPromptAbMarkdown(report: PromptAbReport): string {
     lines.push('');
     for (const c of cls.challengers) {
       const lift = c.liftPoints === null ? 'unknown lift' : `${pts(c.liftPoints)} vs control`;
-      lines.push(`- ${c.eval.arm}: **${VERDICT_LABEL[c.verdict]}** (${lift})`);
+      const label = c.verdict === 'thin-coverage' && report.evidence === 'cohort'
+        ? 'held — thin resolved coverage'
+        : VERDICT_LABEL[c.verdict];
+      lines.push(`- ${c.eval.arm}: **${label}** (${lift})`);
     }
     lines.push('');
   }
@@ -300,7 +463,9 @@ export function formatPromptAbMarkdown(report: PromptAbReport): string {
     lines.push('');
   }
   lines.push(
-    'Merge-rate intervals are Wilson score; cost/wall intervals are seeded bootstrap. Only counterfactually-covered decisions are observed — the gate refuses promotion on thin coverage.',
+    report.evidence === 'cohort'
+      ? "Merge-rate intervals are Wilson score over each arm's recorded cohort; cost/wall intervals are seeded bootstrap. Cohort verdicts compare the realized outcomes of jobs each arm actually ran — deterministic A/B buckets, between-subjects rather than counterfactual — and the gate refuses promotion on thin, unresolved or insignificant cohorts."
+      : 'Merge-rate intervals are Wilson score; cost/wall intervals are seeded bootstrap. Only counterfactually-covered decisions are observed — the gate refuses promotion on thin coverage.',
     '',
   );
   return lines.join('\n');
