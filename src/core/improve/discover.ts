@@ -231,7 +231,14 @@
  *     fleet's memory posture — or guard constants that never match the
  *     measured operating point — becomes work instead of sitting in
  *     `phm fleet vitals`' swapout_rate section, a report someone had
- *     to run;
+ *     to run; the pass journal beside it
+ *     (swapoutSyncPassBacklogItems below) carries the same job's
+ *     per-pass outcomes — a missing or degraded memstat producer
+ *     file, a hollow sample document, an unreadable dedup ledger
+ *     refusing every append, a stalled sample timestamp or a reported
+ *     failure recurring across days — so a producer that keeps
+ *     recording ok while the ledger starves becomes work instead of
+ *     looking identical to a healthy quiet pass;
  *   - the host disk sample files' recurring freeze-line evidence: the
  *     {at, free_gb} rows the self-tick appends to
  *     queue/host-disk-samples.json and the contrib sampler keeps in
@@ -4406,6 +4413,7 @@ import { ciMetricsBacklogItems } from './ci-metrics-backlog.js';
 import { lostLaunchBacklogItems } from './lost-launch-backlog.js';
 import { claudeRecoveryBacklogItems } from './claude-recovery-backlog.js';
 import { memoryBacklogItems } from './memory-backlog.js';
+import { swapoutSyncPassBacklogItems } from './swapout-pass-backlog.js';
 import { diskBacklogItems } from './disk-backlog.js';
 import { controllerBacklogItems } from './controller-backlog.js';
 import { skillOutcomeBacklogItems } from './skill-outcome-backlog.js';
@@ -5209,6 +5217,37 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the writer's own row validation; an item emits only at the recurring
   // bar inside the window and only for the fleet's own repository.
   await feed('memoryBacklogItems', () => memoryBacklogItems({ repo }));
+
+  // Swapout producer pass journal
+  // (<runs>/metrics/improve-swapout-sync.jsonl): the daemon's
+  // swapout-sync off-tick job — syncSwapoutSamples on every resident
+  // tick, folding the bridge's latest memstat.json sample into the
+  // swapout-rate ledger — ended in a {state, memstatState,
+  // ledgerState, sampledAt, appended, duplicate} result the tick
+  // wrapper reduced to the ok/degraded/skipped verdict, and a
+  // reported 'error' carried no failure text at all: a missing or
+  // degraded memstat producer file, a hollow sample document, an
+  // unreadable dedup ledger refusing every append, or a stalled
+  // sample timestamp recording 'ok' on duplicates forever looked
+  // identical to a healthy pass folding the bridge's cadence.
+  // appendSwapoutPass now journals every completed pass — healthy
+  // passes included, so the journal doubles as the pass's heartbeat —
+  // plus 'pass-error' rows for passes that reported or threw a
+  // failure; a signal cell (a dark producer's 'src-memstat-<state>'
+  // or 'memstat-no-measurement', a blocked ledger's 'src-ledger-<state>'
+  // or 'ledger-blocked', 'sample-stale', 'pass-error') emits only
+  // at the recurring bars of three adverse rows across two distinct
+  // UTC days inside the window AND only while the signal's last
+  // sighting sits inside the 24-hour recency bound with no clean
+  // pass after it — a recovered condition never queues a session.
+  // There is deliberately no stall item: the pass launches on every
+  // resident tick while off-tick maintenance is enabled, so silence
+  // is a designed absence this fold cannot distinguish from a
+  // stopped daemon. A missing journal reads as empty while an
+  // unreadable one emits the degraded-source item alone, and items
+  // emit only for the fleet's own repository since the machinery is
+  // this install's daemon.
+  await feed('swapoutSyncPassBacklogItems', () => swapoutSyncPassBacklogItems({ repo }));
 
   // Host disk samples: the self-tick's per-5-minute free-disk readings
   // and the contrib sampler's history, folded through the same
