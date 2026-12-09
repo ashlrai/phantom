@@ -454,6 +454,22 @@ write is atomic under `metrics/`. A failed, incomplete, over-cap, or
 cancelled pass leaves the previous complete export in place.
 `phm fleet eval-prs-export` runs the same producer by hand
 (dry-run default, `--apply` writes).
+Every completed pass also journals one bounded row to
+`metrics/improve-eval-prs-export.jsonl`
+(`src/core/improve/eval-prs-export-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the report's state, apply flag, per-repo read tally and
+rows/fetchedRows/droppedRows/bytes tallies; a pass that reported or
+threw an error journals a `pass-error` row, and a degraded report
+carries `export-degraded` while a zero-row export over clean reads
+carries `empty-export`
+(`src/core/improve/eval-prs-export-pass-backlog.ts` folds the
+recurring adverse signals into `improve discover`). Before the
+journal the tick wrapper kept only the ok/degraded/skipped verdict,
+so a dark export lane looked identical to a healthy pass over a quiet
+window. There is no stall item: the job launches on its own
+wall-clock interval while off-tick maintenance is enabled, so
+silence is a designed absence.
 A `learn-propose` off-tick job on the same `selfImprove` cadence runs the
 `phm learn propose` dry-run fold — the last 7 days of `metrics/jobs.jsonl`,
 the dispatch event log, the reaper's termination journals, the merge

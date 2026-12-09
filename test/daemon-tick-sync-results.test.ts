@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AshlrConfig, DaemonTick } from '../src/core/types.js';
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
 import { metricsProducerPassJournalPath } from '../src/core/improve/metrics-producer-pass-journal.js';
+import { evalPrsExportPassJournalPath } from '../src/core/improve/eval-prs-export-pass-journal.js';
 
 const healthyReflection = () => ({
   report: {}, reportPath: '/learn/reports/1.json',
@@ -166,6 +167,12 @@ it('keeps a healthy reported state settling ok', async () => {
   expect(await settled('route-shadow-eval-sync')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('retro-sweep-sync')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('eval-prs-export')).toMatchObject({ lastStatus: 'ok' });
+  // ...but the completed pass still journaled its heartbeat row — the
+  // pass verdict is recorded evidence, not silence.
+  const evalPrsJournal = evalPrsExportPassJournalPath();
+  expect(existsSync(evalPrsJournal)).toBe(true);
+  const evalPrsRows = (await readFile(evalPrsJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(evalPrsRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
   expect(await settled('learn-propose')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('reflection')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('scorecard-snapshot')).toMatchObject({ lastStatus: 'ok' });
@@ -202,6 +209,10 @@ it('records degraded when the remaining syncs report failure states', async () =
   expect(await settled('experiment-stamp')).toMatchObject({ lastStatus: 'degraded', lastError: 'experiment-stamp: journal=corrupt queue=not-read jobs=not-read' });
   // 'degraded'/'error' export reports are failures, not designed absences.
   expect(await settled('eval-prs-export')).toMatchObject({ lastStatus: 'degraded', lastError: 'one or more repo reads failed' });
+  // ...and the journaled pass row carries the export-degraded signal.
+  const evalPrsJournal = evalPrsExportPassJournalPath();
+  const evalPrsRows = (await readFile(evalPrsJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(evalPrsRows.at(-1)).toMatchObject({ state: 'degraded', signals: ['export-degraded'] });
   // A due snapshot whose append was refused degrades, naming the window.
   expect(await settled('scorecard-snapshot')).toMatchObject({ lastStatus: 'degraded', lastError: 'scorecard-snapshot: append-failed (30d)' });
 }, 20_000);
