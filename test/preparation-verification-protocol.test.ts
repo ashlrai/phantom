@@ -36,7 +36,9 @@ describe.runIf(process.platform !== 'win32')('private preparation verification m
     const value = { schemaVersion: 1, id: 1, value: { text: 'fixture', list: [null, true, 0, -2.5], empty: {} } };
     protocol.publishMessage(file, value);
     expect(protocol.readMessage(file)).toEqual(value);
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    }
     expect(fs.statSync(file).nlink).toBe(1);
     expect(inventory()).toEqual(['message.json']);
   });

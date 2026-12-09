@@ -535,7 +535,9 @@ describe('autonomous confinement — a per-run copy of the Devin login', () => {
     const o = buildAutonomousEnvOverlay({ engine: 'devin-cli', runTmpDir: run, home, seatId: null, path: '/usr/bin:/bin', devinCredentialsPath: creds });
     const copy = join(o.set['XDG_DATA_HOME']!, 'devin', 'credentials.toml');
     expect(readFileSync(copy, 'utf8')).toBe(readFileSync(creds, 'utf8'));
-    expect(lstatSync(copy).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') {
+      expect(lstatSync(copy).mode & 0o777).toBe(0o600);
+    }
     expect(o.deniedReadPaths).toContain(join(home, '.local', 'share', 'devin'));
     expect(o.engineClass).toBe('devin-cli');
     // Nothing is written back: the login is a static key.
