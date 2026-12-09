@@ -846,18 +846,24 @@ export interface BusWorkMineOptions {
    * "unknown stays out" rule the feed-dependent sections follow — a
    * session recording no turn or a job the feed does not project never
    * matches; `peers` keeps admitted peer mail whose body declares an overlapping
-   * key. `board` deliveries, `channels` memberships, `sendGate`'s gate
-   * verdict, `busMirror`'s mirror-lag verdict, `forum` posts,
-   * `peerDispatch` receipts, `subagents`
+   * key; `peerDispatch` keeps receipts and `forum` keeps commitments
+   * whose cited `jobId`/`reassignedJobId` names a feed job the key
+   * provably blocks — the same `busWorkFeedJobIdsBlockedByKey` join the
+   * `agentSessions` section runs, resolved over the shared feed read so
+   * a feed that cannot complete leaves every cited job unproven under
+   * `key`. `board` deliveries, `channels` memberships, `sendGate`'s gate
+   * verdict, `busMirror`'s mirror-lag verdict, `subagents`
    * records, `orgOutbox` events and `coordination` ledger records carry
    * no claim-key citation their projections can prove — `board`,
    * `channels`, `sendGate` and `busMirror` stay unfiltered like they do
    * under `priority`/`channel` (a board
    * delivery's underlying envelope is not exposed to the digest, and the
    * verdict sections are fleet context, not per-item records), while
-   * `forum`, `peerDispatch`, `subagents`, `orgOutbox` and
+   * `subagents`, `orgOutbox` and
    * `coordination` come back honestly empty the same way they do under
-   * `job` — a record of those kinds provably names no claim scope.
+   * `job` — a record of those kinds provably names no claim scope, and
+   * forum's job-less kinds (proposals, review-requests, mentions) drop
+   * under `key` for the same reason.
    * `claimDrift` forwards the value to `readClaimStoreDrift`'s `key`
    * join — drift rows match only through a retained receipt whose body
    * declares an overlapping key, an unproven join reporting the

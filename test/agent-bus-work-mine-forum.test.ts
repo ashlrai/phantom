@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
+import { announceWork } from '../src/core/agents/bus-unified.js';
 import { busWorkMineForumFromPosts, readBusWorkMineForum } from '../src/core/agents/bus-work-mine-forum.js';
 import { readBusWorkMineWithSeats } from '../src/core/agents/bus-work-mine-seats.js';
 import { readBusWorkMine, type BusWorkMineOptions } from '../src/core/agents/bus-work-mine.js';
@@ -161,6 +162,25 @@ describe('busWorkMineForumFromPosts', () => {
     expect(capped.status === 'ok' && capped.matched).toBe(55);
     expect(capped.status === 'ok' && capped.items.length).toBe(50);
     expect(capped.status === 'ok' && capped.truncated).toBe(true);
+  });
+
+  it('keeps only commitments whose cited job ids the resolved key set blocks', () => {
+    const posts = [
+      commitment({ jobId: 'RQ-KEY-1' }, { id: 'p-key' }),
+      commitment({ reassignedJobId: 'RQ-KEY-1' }, { id: 'p-reassigned' }),
+      commitment({ jobId: 'RQ-OTHER' }, { id: 'p-other' }),
+      commitment({}, { id: 'p-plain' }),
+      proposal({}, { id: 'p-prop', authorId: 'devin' }),
+    ];
+    // Without the resolved feed set a --key read stays honestly empty —
+    // the pure cut has no store read to prove a job's claim scope.
+    const unresolved = busWorkMineForumFromPosts(posts, denotesDevin, { key: 'repo:a/b' });
+    expect(unresolved.status === 'ok' && unresolved.matched).toBe(0);
+    // With the feed-blocked job ids injected, only commitments citing one
+    // survive; the job-less proposal never matches.
+    const resolved = busWorkMineForumFromPosts(posts, denotesDevin,
+      { key: 'repo:a/b', keyJobIds: new Set(['RQ-KEY-1']) });
+    expect(resolved.status === 'ok' && resolved.items.map(i => i.postId)).toEqual(['p-key', 'p-reassigned']);
   });
 });
 
@@ -367,6 +387,43 @@ describe('readBusWorkMineForum', () => {
     // never an item and never a second count from the review-request or
     // mention scans.
     expect(result.skipped).toBe(4);
+  });
+
+  it('keeps only commitments whose cited job a feed job the key provably blocks', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    // Announce two feed jobs: one whose claimKeys overlap the query key
+    // and one that does not. The announcer needs a runtime provider.
+    expect(registerAgentIdentity({ handle: 'lead',
+      runtime: { cli: 'claude', provider: 'claude', model: 'opus' } }, options).status).toBe('created');
+    expect((await announceWork({ from: 'lead', jobId: 'RQ-KEY-1', title: 'Keyed job', repo: 'a/b',
+      claimKeys: ['repo:a/b'], id: 'post-key' }, options)).status).toBe('posted');
+    expect((await announceWork({ from: 'lead', jobId: 'RQ-OTHER-1', title: 'Other job', repo: 'c/d',
+      claimKeys: ['repo:c/d'], id: 'post-other' }, options)).status).toBe('posted');
+    const root = writeForum(scratch('bus-work-mine-forum-key-'), [
+      commitment({ owner: 'atlas', jobId: 'RQ-KEY-1' }, { id: 'p-key' }),
+      commitment({ owner: 'atlas', jobId: 'RQ-OTHER-1' }, { id: 'p-other-job' }),
+      commitment({ owner: 'atlas', reassignedJobId: 'RQ-KEY-1' }, { id: 'p-reassigned' }),
+      commitment({ owner: 'atlas', jobId: 'RQ-UNANNOUNCED' }, { id: 'p-unannounced' }),
+      commitment({ owner: 'atlas' }, { id: 'p-plain' }),
+      proposal({}, { id: 'p-prop', authorId: 'atlas' }),
+      reviewRequest({ reviewer: 'atlas' }, { id: 'p-rr', authorId: 'devin', threadId: 'th-rr' }),
+      post({ id: 'p-men', authorId: 'devin', threadId: 'th-men', body: '@atlas ping', payload: { kind: 'note' } }),
+    ]);
+    const result = await readBusWorkMineForum('atlas', { ...options, forum: { root }, key: 'repo:a/b' });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    // p-key cites the blocked job and p-reassigned cites it through
+    // reassignedJobId; p-other-job's feed job declares repo:c/d (no
+    // overlap); p-unannounced and p-plain cite no provable scope; the
+    // proposal, review-request and mention carry no job citation at all.
+    expect(result.items.map(item => item.postId)).toEqual(['p-key', 'p-reassigned']);
+    expect(result.matched).toBe(2);
+
+    // A key no feed job declares is an honest empty match, never a
+    // widened slice.
+    const none = await readBusWorkMineForum('atlas', { ...options, forum: { root }, key: 'repo:z/z' });
+    expect(none.status === 'ok' && none.matched).toBe(0);
   });
 });
 
