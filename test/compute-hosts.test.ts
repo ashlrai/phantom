@@ -42,3 +42,19 @@ it('keeps same-shape Macs with different boot times apart and counts held worker
   expect(hosts.map(h => h.nodeIds)).toEqual([['x'], ['y']]);
   expect(hosts[0]).toMatchObject({ heldWorkers: 1, liveSlots: 0 });
 });
+
+it('counts unplaced only for missing host-stats evidence, never the grouped-out self node', () => {
+  const boot = NOW - 1_000_000;
+  const { hosts, totals } = summarizeHosts([
+    // The @local: self entry carries host-stats but is never grouped into a
+    // host rollup — it is this computer, not a pool worker. It must not read
+    // as unplaced: unplacedNodes reports nodes with no usable telemetry.
+    node('@local:this-mac', 16, 10, boot),
+    node('w1', 16, 10, boot),
+    node('ghost', 16, 10, boot, { stats: null }),
+    // Stats present but no computable boot time: cannot prove same-host, so it stays unplaced.
+    node('noboot', 16, 10, boot, { stats: { sampledAtMs: NOW, uptimeSeconds: Number.NaN, load: [0, 0, 0], ramTotal: 16 * GIB, ramUsed: GIB, diskFree: null, cores: [] } }),
+  ]);
+  expect(hosts.map(h => h.id)).toEqual(['w1']);
+  expect(totals).toMatchObject({ unplacedNodes: 2 });
+});

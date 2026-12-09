@@ -69,10 +69,17 @@ export function summarizeHosts(nodes: ComputeNode[]): { hosts: ComputeHost[]; to
       liveWorkers: live.length, liveSlots, heldWorkers: live.filter(n => n.slots === 0).length,
       claims: g.reduce((sum, n) => sum + n.jobs.length, 0), ramSlots, oversubscribed: liveSlots === null ? null : liveSlots > ramSlots };
   }).sort((a, b) => a.id < b.id ? -1 : 1);
+  // unplacedNodes counts only nodes that lack usable host-stats evidence —
+  // no stats record or no computable boot time — the same evidence `placed`
+  // requires. A node excluded from grouping for another reason (the `@local:`
+  // self entry, which is this computer rather than a pool worker to roll up)
+  // is not "unplaced": it carries telemetry, it is simply not grouped, and
+  // counting it here would report missing evidence that does not exist.
+  const unplacedNodes = nodes.filter(n => !Number.isFinite(bootOf(n))).length;
   const unknownSlots = hosts.some(h => h.liveSlots === null);
   return { hosts, totals: {
     hosts: hosts.length, liveWorkers: hosts.reduce((s, h) => s + h.liveWorkers, 0),
     liveSlots: unknownSlots ? null : hosts.reduce((s, h) => s + h.liveSlots!, 0), ramSlots: hosts.reduce((s, h) => s + h.ramSlots, 0),
-    claims: hosts.reduce((s, h) => s + h.claims, 0), unplacedNodes: nodes.length - placed.length,
+    claims: hosts.reduce((s, h) => s + h.claims, 0), unplacedNodes,
     oversubscribedHosts: hosts.filter(h => h.oversubscribed === true).length } };
 }
