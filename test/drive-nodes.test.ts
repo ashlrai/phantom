@@ -1794,7 +1794,10 @@ describe('join dropped-profile report', () => {
       // An enabled 16 GB arm64 plan advertises omlx + omlx-work; the join merges
       // them exactly like a real `phm node join` on a configured Mac.
       const localLanes = { configPath, totalBytes: () => 16 * 1024 ** 3, platform: 'darwin', arch: 'arm64',
-        headroom: () => ({ freePercent: 60, swapGb: 0, pressureLevel: 1 as const }) };
+        headroom: () => ({ freePercent: 60, swapGb: 0, pressureLevel: 1 as const }),
+        // The cli seam keeps a proven-down endpoint's fix deterministic —
+        // no real `omlx --version` spawn on whatever host runs the suite.
+        cli: { executable: () => false } };
       const deps = { store, now: () => now, phmVersion: () => '9.9.9', localLanes };
       writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: true }));
       await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'build,mango', '--json'], deps);

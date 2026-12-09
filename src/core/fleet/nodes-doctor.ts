@@ -39,7 +39,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { binaryCandidates, COMMUNITY_CLI_CANDIDATES, executableFile } from '../drive/nodes/provider-binary.js';
 import { isLocalModelCap } from '../local-runtime/omlx/models.js';
-import { probeOmlxEndpoint, type OmlxEndpointDeps } from '../drive/nodes/local-model-caps.js';
+import { omlxEndpointFix, probeOmlxEndpoint, type OmlxEndpointDeps } from '../drive/nodes/local-model-caps.js';
 import { UNKNOWN } from './runtime-identity.js';
 import { capServesLane, poolJoinCommand, readNodesRegistry, readNodesView, registryDiskFree, type NodeRow, type NodesViewDeps } from './nodes-view.js';
 
@@ -384,11 +384,16 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
     // 'local-model ok' row still cannot serve its advertised caps while
     // nothing listens on the loopback endpoint, so the proven-down read
     // earns its own fix line — `omlx serve` is the whole remedy, the same
-    // one `phm node lanes` and the join reply name. Only this computer is
-    // ever probed (omlxEndpoint above), and only the proven 'down' verdict
-    // marks: 'up' serves, 'unknown' is a check that could not complete.
+    // one `phm node lanes` and the join reply name, unless the lane probe
+    // already proved the `omlx` CLI itself absent: then the serve step
+    // cannot run at all and the fix is the commissioning install first —
+    // the same omlxEndpointFix wording every other surface prints. Only
+    // this computer is ever probed (omlxEndpoint above), and only the
+    // proven 'down' verdict marks: 'up' serves, 'unknown' is a check that
+    // could not complete.
     if (row.isSelf && omlxEndpoint === 'down') {
-      note(gaps, `${row.name}: local-model is advertised but no oMLX server answered — the advertised caps cannot serve jobs until \`omlx serve\` runs (docs/OMLX-SMALL-MACS.md).`);
+      const localModel = lanes.find(c => c.lane === 'local-model');
+      note(gaps, `${row.name}: local-model is advertised but no oMLX server answered — the advertised caps cannot serve jobs ${omlxEndpointFix(localModel?.status === 'not-installed' ? 'missing' : undefined)} (docs/OMLX-SMALL-MACS.md).`);
     }
     // gh is a capability, not a lane CLI: its verdict lives on the node record
     // (`auth`), stamped by the join that advertised gh and refreshed by

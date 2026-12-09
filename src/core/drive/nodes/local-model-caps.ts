@@ -5,12 +5,14 @@
  * node advertises at `phm node join` / `phm node worker` time. Swap and memory
  * pressure back the lane off: advertised caps always reflect the last probe.
  */
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { totalmem } from 'node:os';
-import { dirname, join } from 'node:path';
+import { homedir, totalmem } from 'node:os';
+import { dirname, isAbsolute, join } from 'node:path';
 import { ashlrHome, ashlrHomePath } from '../../cloud/store.js';
 import { endpointPermitted } from '../../policy/local-only.js';
 import { readMacHostHeadroom, type HostHeadroom } from '../../run/host-headroom.js';
+import { binaryCandidates, executableFile, type ProviderBinaryDeps } from './provider-binary.js';
 import {
   isLocalModelCap, LANE_MAX_SLOTS, OMLX_MODEL_CATALOG, planOmlxLocalLanes,
   type OmlxLaneConfig, type OmlxLanePlan,
@@ -107,6 +109,10 @@ export interface LocalLaneProbeDeps {
   /** Test seam for the endpoint check `phm node lanes` runs when the plan
    * advertises caps; defaults to a real loopback GET of the oMLX /v1/models. */
   endpoint?: OmlxEndpointDeps;
+  /** Test seam for the oMLX CLI check a proven-down endpoint's fix reads;
+   * consulted only when the endpoint probe returns 'down' — the one verdict
+   * whose remedy it refines — never by the plan or the caps probe. */
+  cli?: OmlxCliDeps;
 }
 
 /** The node's lane plan as it stands right now: config, RAM class and live headroom. */
@@ -195,7 +201,7 @@ export function localLaneJoinReport(probe: LocalLaneProbe | null): LocalLaneJoin
  * can never describe the same lane state in two vocabularies. */
 export type LocalLaneReplyReport =
   | { state: 'invalid'; error: string; fix: string }
-  | { state: 'advertised'; model: string | null; slots: number; caps: string[]; endpoint: OmlxEndpointState }
+  | { state: 'advertised'; model: string | null; slots: number; caps: string[]; endpoint: OmlxEndpointState; cli?: OmlxCliState }
   | { state: 'held'; reason: string };
 
 /** Project a lane probe's diagnostics into the reply's `localLanes` object:
@@ -210,10 +216,11 @@ export function localLaneReportObject(
   configError: string | null,
   report: LocalLaneJoinReport | null,
   endpoint: OmlxEndpointState = 'unknown',
+  cli?: OmlxCliState,
 ): LocalLaneReplyReport | undefined {
   if (configError !== null) return { state: 'invalid', error: configError, fix: 'Run: phm node lanes' };
   if (report === null) return undefined;
-  return report.state === 'advertised' ? { ...report, endpoint } : report;
+  return report.state === 'advertised' ? { ...report, endpoint, ...(cli === undefined ? {} : { cli }) } : report;
 }
 
 /** The `localLanes`/`localLaneInit` pair a reply reports about this
@@ -234,17 +241,21 @@ export interface LocalLaneReply {
  * failure, never a reply failure). A null probe — the plan read itself
  * failed — reports nothing, the same never-throw contract
  * probeLocalLanePlan keeps. */
-export async function localLaneReply(probe: LocalLaneProbe | null, endpointDeps: OmlxEndpointDeps = {}): Promise<LocalLaneReply> {
+export async function localLaneReply(probe: LocalLaneProbe | null, endpointDeps: OmlxEndpointDeps = {}, cliDeps: OmlxCliDeps = {}): Promise<LocalLaneReply> {
   if (probe === null) return {};
   const reply: LocalLaneReply = {};
   const init = localLaneInitCommand(probe);
   if (init !== null) reply.localLaneInit = init;
   const report = localLaneJoinReport(probe);
   let endpoint: OmlxEndpointState | undefined;
+  let cli: OmlxCliState | undefined;
   if (report?.state === 'advertised') {
     try { endpoint = await probeOmlxEndpoint(endpointDeps); } catch { /* annotation only */ }
+    // The CLI verdict refines only the proven-down remedy — 'up' serves and
+    // 'unknown' is never a verdict — so the spawn is paid only there.
+    if (endpoint === 'down') { try { cli = probeOmlxCli(cliDeps); } catch { /* annotation only */ } }
   }
-  const lanes = localLaneReportObject(probe.configError, report, endpoint);
+  const lanes = localLaneReportObject(probe.configError, report, endpoint, cli);
   if (lanes !== undefined) reply.localLanes = lanes;
   return reply;
 }
@@ -323,4 +334,54 @@ export async function probeOmlxEndpoint(deps: OmlxEndpointDeps = {}): Promise<Om
     return typeof body === 'object' && body !== null && Array.isArray((body as { data?: unknown }).data)
       ? 'up' : 'unknown';
   } catch { return 'unknown'; }
+}
+
+/** What the oMLX CLI check could prove on this machine — the binary `omlx
+ * serve` runs from. 'installed' a candidate answered `--version` 0, the same
+ * proof the node doctor's local-model lane requires; 'missing' the completed
+ * search found no executable at the shared install paths or the
+ * commissioning venv; 'unknown' an executable exists but none answered
+ * `--version` — installed yet unverifiable, never a verdict either way. */
+export type OmlxCliState = 'installed' | 'missing' | 'unknown';
+export interface OmlxCliDeps extends ProviderBinaryDeps {
+  /** Test seam for the `--version` probe; defaults to spawnSync. */
+  run?: typeof spawnSync;
+}
+
+/** Whether the `omlx` CLI resolves on this machine — the same presence rule
+ * the node doctor's local-model lane pays: binaryCandidates' allowlist plus
+ * the commissioning venv docs/OMLX-SMALL-MACS.md installs into
+ * (~/.local/share/ashlr/omlx-venv/bin, outside the shared allowlist), file
+ * presence first, then `--version` on each candidate in order. 'missing' is
+ * the completed search with no executable — the state that changes an
+ * endpoint-'down' fix from "run `omlx serve`" to "install oMLX first",
+ * since the serve step cannot run without the CLI. Consulted only by
+ * surfaces already reporting a proven-down endpoint; the plan, the caps
+ * probe and every 'up'/'unknown' read never pay it. */
+export function probeOmlxCli(deps: OmlxCliDeps = {}): OmlxCliState {
+  const home = deps.home ?? homedir();
+  const executable = deps.executable ?? executableFile;
+  const venv = isAbsolute(home) ? [join(home, '.local', 'share', 'ashlr', 'omlx-venv', 'bin', 'omlx')] : [];
+  const present = [...binaryCandidates('omlx', deps), ...venv].filter(executable);
+  if (present.length === 0) return 'missing';
+  const run = deps.run ?? spawnSync;
+  for (const bin of present) {
+    try {
+      const r = run(bin, ['--version'], { timeout: 5_000, stdio: 'ignore', shell: false,
+        env: { PATH: process.env['PATH'], HOME: home } });
+      if (r.error === undefined && r.status === 0) return 'installed';
+    } catch { /* a candidate that cannot spawn proves nothing — try the next */ }
+  }
+  return 'unknown';
+}
+
+/** The gate a proven-down oMLX endpoint names: 'missing' upgrades the fix to
+ * install-then-serve — `omlx serve` cannot run without the CLI the
+ * commissioning doc installs — while 'installed', 'unknown' or an unprobed
+ * read keeps the serve remedy (a check that could not complete never
+ * invents an install demand). One wording for every surface so the lanes
+ * command, the join reply, contributor status, node status and the doctor
+ * never disagree. */
+export function omlxEndpointFix(cli: OmlxCliState | undefined): string {
+  return cli === 'missing' ? 'until the `omlx` CLI is installed and `omlx serve` runs' : 'until `omlx serve` runs';
 }

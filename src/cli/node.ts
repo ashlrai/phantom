@@ -167,7 +167,7 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
       return 2;
     }
     const doInit = count('--init') === 1;
-    const { initLocalLaneConfig, localLaneInitHint, localLanePlan, localLaneConfigPath, probeOmlxEndpoint, OMLX_ENDPOINT_URL } = await import('../core/drive/nodes/local-model-caps.js');
+    const { initLocalLaneConfig, localLaneInitHint, localLanePlan, localLaneConfigPath, probeOmlxCli, probeOmlxEndpoint, omlxEndpointFix, OMLX_ENDPOINT_URL } = await import('../core/drive/nodes/local-model-caps.js');
     const { localLaneNodeReports } = await import('./node-fleet.js');
     const laneDeps = deps.localLanes;
     // --init writes the starter config first, then the same probe reports the
@@ -182,6 +182,12 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
     // could prove: the advertised caps are unbacked capacity until `omlx
     // serve` answers, and this command is where that gap becomes visible.
     const endpoint = probe.plan.caps.length > 0 ? await probeOmlxEndpoint(laneDeps?.endpoint) : null;
+    // A proven-down endpoint's fix depends on whether the `omlx` CLI itself
+    // resolves: absent, `omlx serve` cannot be the whole remedy — the
+    // commissioning install has to run first. Probed only on 'down', the one
+    // verdict whose wording it refines; a failed check marks nothing.
+    let cli: ReturnType<typeof probeOmlxCli> | undefined;
+    if (endpoint === 'down') { try { cli = probeOmlxCli(laneDeps?.cli); } catch { /* annotation only */ } }
     // Caps are join-time state: a node that joined before local-lanes.json
     // changed keeps stale lane caps until it re-joins — and a watch-held
     // session never re-derives them — so the plan alone cannot say whether
@@ -192,7 +198,7 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
     const laneReport = await localLaneNodeReports(probe.plan, deps);
     const laneNodes = laneReport.nodes;
     const out: Record<string, unknown> = { schemaVersion: 1, command: 'lanes', configPath, ...(init ? { init } : {}),
-      ...(endpoint === null ? {} : { endpoint }), ...probe,
+      ...(endpoint === null ? {} : { endpoint, ...(cli === undefined ? {} : { cli }) }), ...probe,
       ...(laneNodes.length > 0 ? { nodes: laneNodes } : {}),
       ...(laneReport.joins.length > 0 ? { joins: laneReport.joins } : {}) };
     if (args.includes('--json')) { console.log(JSON.stringify(out)); return init?.status === 'error' ? 1 : 0; }
@@ -221,7 +227,7 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
       console.log(endpoint === 'up'
         ? `endpoint: oMLX answered on ${host}`
         : endpoint === 'down'
-          ? `endpoint: no oMLX server answered on ${host} — the advertised omlx caps cannot serve jobs until \`omlx serve\` runs (docs/OMLX-SMALL-MACS.md)`
+          ? `endpoint: no oMLX server answered on ${host} — the advertised omlx caps cannot serve jobs ${omlxEndpointFix(cli)} (docs/OMLX-SMALL-MACS.md)`
           : `endpoint: unknown — the ${host} check did not complete; the advertised omlx caps stay unverified until \`omlx serve\` answers (docs/OMLX-SMALL-MACS.md)`);
     }
     for (const r of p.rejected) console.log(`  rejected ${r.id}: ${r.reason}`);

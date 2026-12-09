@@ -119,7 +119,12 @@ same check the commissioning curl below runs) and an `endpoint` verdict —
 `up` when an OpenAI models list comes back, `down` only on a refused
 connection, `unknown` for anything else (a timeout or a non-catalog 200 proves
 nothing either way). `down` means the advertised caps cannot serve a job until
-`omlx serve` is running; it changes nothing join advertises, it just stops the
+`omlx serve` is running — or until the `omlx` CLI is installed and `omlx
+serve` runs when the same read's `cli` verdict proves the binary absent
+(`--json` carries `cli` beside `endpoint` only on `down`, the one verdict
+whose fix it refines: `omlx serve` cannot run without the CLI the
+commissioning install below provides); it changes nothing join advertises,
+it just stops the
 plan from reading as verified capacity. `--json` carries the same verdict as
 `endpoint`. The read surfaces re-probe it too, because caps are join-time
 state while the server is machine state: `phm node status`/`list` tag a live
@@ -128,13 +133,15 @@ caps meet a refused endpoint (the plan can stay current — or hold the caps
 transiently — and the dead server still marks), `phm node contributor
 status` carries the same verdict per node as `localLaneEndpoint: "down"`,
 `phm nodes` tags this computer's row `omlx endpoint down`, and `phm nodes
-doctor` prints the `omlx serve` fix line — each paid once per read, only
+doctor` prints the `omlx serve` fix line — upgraded to the `omlx` CLI
+install first when the lane probe already proved the binary absent — each
+paid once per read, only
 when a node actually advertises a local-model cap, and only on the proven
 `down`: `up`, `unknown` and an unrun probe mark nothing. Peers are never
 probed — their endpoint is loopback on their own machine. The standalone
 join reply runs the same probe when its plan
 advertises caps and reports it under `localLanes` (`state:"advertised"` with
-`model`, `slots`, `caps` and `endpoint`; `state:"held"` with the back-off
+`model`, `slots`, `caps`, `endpoint` and — on `down` only — `cli`; `state:"held"` with the back-off
 reason when an enabled config cannot serve; `state:"invalid"` for a malformed
 file). `phm node contributor status --json` reports the same
 `localLanes`/`localLaneInit` pair — plus the `phm node lanes --init` hint on a

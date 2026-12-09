@@ -12,7 +12,7 @@ import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import { probeGhAuth, probeGhAuthScopes, probeGhScopes, type GhAuthScopesReport, type GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
-import type { LocalLaneProbeDeps, LocalLaneReply } from '../core/drive/nodes/local-model-caps.js';
+import type { LocalLaneProbeDeps, LocalLaneReply, OmlxCliState } from '../core/drive/nodes/local-model-caps.js';
 
 export const CONTRIBUTOR_USAGE = `Usage: phm node contributor [join|status|leave] [--json]
 
@@ -2034,11 +2034,14 @@ function installedClisLine(installedClis: readonly string[] | undefined, capsHin
  *  configured file in the join reply's own vocabulary — 'invalid' the
  *  parse error and its `phm node lanes` fix, 'advertised' the picked
  *  model/slots/caps plus the endpoint verdict (`down` means the advertised
- *  caps cannot serve jobs until `omlx serve` runs), 'held' the plan's
- *  backoff reason. The two never coexist and an unsupported or
- *  unconfigured-unsupported machine reports neither, so the clause drops
- *  out rather than claim a check that found nothing. */
-function localLaneLine(laneReply: LocalLaneReply | undefined): string {
+ *  caps cannot serve jobs until the endpoint's own fix runs — `omlx serve`,
+ *  or the commissioning install first when the `omlx` CLI is absent),
+ *  'held' the plan's backoff reason. The two never coexist and an
+ *  unsupported or unconfigured-unsupported machine reports neither, so the
+ *  clause drops out rather than claim a check that found nothing.
+ *  `endpointFix` is omlxEndpointFix — passed in because the lane module
+ *  stays a lazy import on this surface. */
+function localLaneLine(laneReply: LocalLaneReply | undefined, endpointFix: (cli: OmlxCliState | undefined) => string): string {
   const init = laneReply?.localLaneInit;
   if (init !== undefined) {
     return ` This machine can also serve local model lanes with no provider sign-in — \`${init}\` writes the starter config (docs/OMLX-SMALL-MACS.md).`;
@@ -2056,7 +2059,7 @@ function localLaneLine(laneReply: LocalLaneReply | undefined): string {
   const endpoint = lanes.endpoint === 'up'
     ? 'oMLX answered on this machine — the advertised caps can serve jobs.'
     : lanes.endpoint === 'down'
-      ? 'No oMLX server answered on this machine — the advertised caps cannot serve jobs until `omlx serve` runs (docs/OMLX-SMALL-MACS.md).'
+      ? `No oMLX server answered on this machine — the advertised caps cannot serve jobs ${endpointFix(lanes.cli)} (docs/OMLX-SMALL-MACS.md).`
       : 'The oMLX endpoint check did not complete — the advertised caps stay unverified until `omlx serve` answers (docs/OMLX-SMALL-MACS.md).';
   return ` Local model lanes advertised: ${caps}${picked ? ` — ${picked}` : ''}. ${endpoint}`;
 }
@@ -2677,7 +2680,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
         // describe different plans. A null probe (the plan read itself
         // failed) reports nothing for either.
         return {
-          reply: await localLaneReply(probe, deps.localLanes?.endpoint),
+          reply: await localLaneReply(probe, deps.localLanes?.endpoint, deps.localLanes?.cli),
           plan: probe === null ? null : { caps: probe.plan.caps, backoff: probe.plan.backoff },
         };
       })()
@@ -3209,9 +3212,14 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // Status text prints one verdict clause per line — the plan's own layout —
   // so a first-run reader scans the readiness report instead of parsing one
   // paragraph; empty clauses drop out and the pointer footer closes it.
-  else if (v === 'status') console.log([
+  else if (v === 'status') {
+    // omlxEndpointFix words the proven-down endpoint's remedy — the lane
+    // module is already loaded by the probe above, so this import is a
+    // cache hit, not a new load on the status path.
+    const { omlxEndpointFix } = await import('../core/drive/nodes/local-model-caps.js');
+    console.log([
     'No contributor enrollment: the public broker is not deployed (enrolled:false).',
-    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), installedClisLine(installedClis, capsHint, autoCapsHint, (localNodesFinal?.length ?? 0) > 0), localLaneLine(laneReply),
+    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), installedClisLine(installedClis, capsHint, autoCapsHint, (localNodesFinal?.length ?? 0) > 0), localLaneLine(laneReply, omlxEndpointFix),
     gitLine(git ?? 'unknown', gitVersion), gitIdentityLine(gitIdentity ?? 'unknown'), gitSigningLine(gitSigning ?? 'unknown'),
     npmLine(npm), pnpmLine(pnpm, pnpmVersion), npmRegistryLine(npmRegistry),
     githubGitLine(githubGit), githubApiLine(githubApi), ghAuthLine(ghAuth ?? 'unknown'), ghScopesLine(ghScopes),
@@ -3220,6 +3228,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     forkRemoteLine(forkRemote), pushAuthLine(pushAuth), originSyncLine(originSync),
     memoryLine(memory), diskLine(disk), nextStepLine(nextStep),
   ].map(clause => clause.trim()).filter(clause => clause.length > 0).concat(JOIN_POINTERS).join('\n'));
+  }
   else console.log([`Nothing to revoke: no contributor session exists and the public broker is not deployed.${leaveLocalNodesClause(localNodes ?? null)}`, ...JOIN_POINTERS].join('\n'));
   return 0;
 }

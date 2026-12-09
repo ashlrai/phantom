@@ -146,8 +146,11 @@ command that enables them (absent once the file exists — enabled, disabled
 or malformed — and on platforms oMLX cannot run on). With the file present
 the join reply reports the lane's outcome under `localLanes`: `invalid` for
 a malformed file, `advertised` (model, slots, caps and the oMLX endpoint
-verdict — `down` means the caps cannot serve jobs until `omlx serve` runs)
-when the plan merges caps, and `held` with the plan's reason when an enabled
+verdict — `down` means the caps cannot serve jobs until `omlx serve` runs,
+or until the `omlx` CLI is installed and `omlx serve` runs when the same
+read's `cli` verdict proves the binary absent; `cli` rides the reply only
+on `down`, the one verdict whose fix it refines) when the plan merges caps,
+and `held` with the plan's reason when an enabled
 config backs off. The mirror check runs on an explicit `--caps`: every advertised cap
 that names a known agent CLI (`codex`, `claude` or a community harness) — or
 a provider-suffixed pack cap such as `pack:codex-file`, which runs that
@@ -1713,7 +1716,9 @@ No public broker is deployed, so the command is a plan, not a service:
   sees whether the machine could serve local models. `advertised` means the
   plan produces omlx caps (`model`, `slots` and `caps` named, plus
   `endpoint` — the same loopback check join pays, so `down` means no
-  `omlx serve` is listening and the caps cannot serve jobs yet); `held`
+  `omlx serve` is listening and the caps cannot serve jobs yet — and `cli`,
+  the oMLX binary verdict the proven-down fix reads: `missing` upgrades it
+  to install-then-serve); `held`
   means the file enables lanes but the plan backs off, carrying the plan's
   own reason; `available` means no config exists on a supported machine
   and `init` names `phm node lanes --init`, the one command that writes the

@@ -2203,11 +2203,15 @@ describe('local-model lane state on contributor status', () => {
   /** The lane deps `phm node lanes`/`join` take, pinned to a scratch config
    *  path and a 16 GB Apple-Silicon plan — the same fixture shape
    *  node-local-lanes.test.ts uses, so a state asserted here is the state
-   *  those surfaces would report on the same machine. */
+   *  those surfaces would report on the same machine. The cli seam finds
+   *  no executable at any candidate path, so a proven-down endpoint's fix
+   *  deterministically names the commissioning install, never this host's
+   *  real omlx. */
   const laneDeps = (over: Partial<LocalLaneProbeDeps> = {}): LocalLaneProbeDeps => ({
     configPath: join(dir, 'local-lanes.json'), totalBytes: () => 16 * GiB,
     platform: 'darwin', arch: 'arm64', headroom: okHeadroom,
-    endpoint: { fetch: refusedFetch() as unknown as typeof fetch }, ...over,
+    endpoint: { fetch: refusedFetch() as unknown as typeof fetch },
+    cli: { executable: () => false }, ...over,
   });
   const enableLanes = () => writeFileSync(join(dir, 'local-lanes.json'), JSON.stringify({ schemaVersion: 1, enabled: true }));
 
@@ -2254,10 +2258,12 @@ describe('local-model lane state on contributor status', () => {
     expect(out['localLaneInit']).toBeUndefined();
   });
 
-  it('reports localLanes advertised — model, slots, caps — with the endpoint verdict', async () => {
+  it('reports localLanes advertised — model, slots, caps — with the endpoint and cli verdicts', async () => {
     // The deps() endpoint stub refuses the way an absent oMLX server does:
     // advertised caps that cannot serve jobs yet read 'down', never 'up' —
-    // the same honesty check `phm node lanes` and the join reply run.
+    // the same honesty check `phm node lanes` and the join reply run. The
+    // cli stub finds no `omlx` executable, so the reply carries 'missing' —
+    // the verdict the install-first fix reads.
     enableLanes();
     const { out } = await statusJson({ localLanes: laneDeps() });
     expect(out['localLanes']).toEqual({
@@ -2266,6 +2272,7 @@ describe('local-model lane state on contributor status', () => {
       slots: 2,
       caps: ['omlx', 'omlx-work'],
       endpoint: 'down',
+      cli: 'missing',
     });
     expect(out['localLaneInit']).toBeUndefined();
   });
@@ -2347,12 +2354,13 @@ describe('local-model lane state on contributor status', () => {
     // sign-in-free path in plain words.
     expect(await text({ localLanes: laneDeps() })).toContain('local model lanes with no provider sign-in');
     expect(await text({ localLanes: laneDeps() })).toContain('phm node lanes --init');
-    // Advertised with a refused endpoint: the clause names the caps and
-    // the `omlx serve` fix, never reads them as verified capacity.
+    // Advertised with a refused endpoint and no `omlx` CLI: the clause
+    // names the caps and the install-first fix, never reads them as
+    // verified capacity.
     enableLanes();
     const advertised = await text({ localLanes: laneDeps() });
     expect(advertised).toContain('Local model lanes advertised: omlx, omlx-work');
-    expect(advertised).toContain('omlx serve');
+    expect(advertised).toContain('until the `omlx` CLI is installed and `omlx serve` runs');
     // Held and invalid name their reasons; a disabled config and an
     // unsupported platform print no lane clause at all.
     writeFileSync(join(dir, 'local-lanes.json'), 'not json');
