@@ -649,14 +649,29 @@ function writeGoalRecords(home: string, goals: Goal[]): void {
   }
 }
 
+const securedAshlrDirs = new Set<string>();
+
 function ensurePrivateAshlrDir(home: string): string {
   const ashlrDir = join(home, '.ashlr');
   if (!existsSync(ashlrDir)) {
     mkdirSync(ashlrDir, { recursive: true, mode: 0o700 });
+  }
+  if (!securedAshlrDirs.has(ashlrDir)) {
     const assurance = assurePrivateStoragePath(ashlrDir, 'directory', 'secure-created', { anchorPath: home });
     expect(assurance.ok, assurance.reason).toBe(true);
+    securedAshlrDirs.add(ashlrDir);
   }
   return ashlrDir;
+}
+
+function writeEnrollmentFixture(home: string, repos: string[]): void {
+  const ashlrDir = ensurePrivateAshlrDir(home);
+  const path = join(ashlrDir, 'enrollment.json');
+  writeFileSync(path, JSON.stringify({ repos }), 'utf8');
+  if (process.platform === 'win32') {
+    const assurance = assurePrivateStoragePath(path, 'file', 'secure-created', { anchorPath: ashlrDir });
+    expect(assurance.ok, assurance.reason).toBe(true);
+  }
 }
 
 function writeBacklogSnapshot(
@@ -667,7 +682,7 @@ function writeBacklogSnapshot(
 ): void {
   const ashlrDir = ensurePrivateAshlrDir(home);
   mkdirSync(repo, { recursive: true });
-  writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+  writeEnrollmentFixture(home, [repo]);
   writeFileSync(
     join(ashlrDir, 'backlog.json'),
     JSON.stringify({
@@ -1617,7 +1632,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     const repo = join(tmpHome, 'repo');
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     const item = {
       id: 'repo:goal:one',
       repo,
@@ -2202,7 +2217,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
     writeFileSync(join(repo, 'Makefile'), 'build:\n\t@true\n', 'utf8');
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeFileSync(
       join(ashlrDir, 'backlog.json'),
       JSON.stringify({ generatedAt: '2026-07-03T00:00:00.000Z', repos: [repo], items: [] }),
@@ -2264,7 +2279,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     const observedAt = new Date().toISOString();
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeFileSync(join(ashlrDir, 'backlog.json'), JSON.stringify({
       generatedAt: observedAt,
       repos: [repo],
@@ -2314,7 +2329,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     const observedAt = new Date().toISOString();
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     const validAbsent = {
       schemaVersion: 1,
       observedAt,
@@ -2347,7 +2362,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     const repo = join(tmpHome, 'all-malformed-evidence-repo');
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeFileSync(join(ashlrDir, 'backlog.json'), JSON.stringify({
       generatedAt: new Date().toISOString(),
       repos: [repo],
@@ -2400,11 +2415,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     git(contractRepo, ['config', 'user.name', 'Status Test']);
     git(contractRepo, ['add', 'ashlr.verify.json']);
     git(contractRepo, ['commit', '-m', 'add verifier contract']);
-    writeFileSync(
-      join(ashlrDir, 'enrollment.json'),
-      JSON.stringify({ repos: [inferredRepo, contractRepo] }),
-      'utf8',
-    );
+    writeEnrollmentFixture(tmpHome, [inferredRepo, contractRepo]);
     writeFileSync(
       join(ashlrDir, 'backlog.json'),
       JSON.stringify({ generatedAt: '2026-07-03T00:00:00.000Z', repos: [inferredRepo, contractRepo], items: [] }),
@@ -2447,7 +2458,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
       mode: 'replace-detected',
       commands: [{ id: 'merge-test', kind: 'test', cmd: ['npm', 'test'], required: true, profiles: ['merge'] }],
     }), 'utf8');
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeFileSync(
       join(ashlrDir, 'backlog.json'),
       JSON.stringify({ generatedAt: '2026-07-03T00:00:00.000Z', repos: [repo], items: [] }),
@@ -3155,7 +3166,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
       },
     };
     writeRunningDaemon(tmpHome, [staleTick, recentTick]);
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeFileSync(
       join(ashlrDir, 'backlog.json'),
       JSON.stringify({
@@ -4438,7 +4449,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     const staleFixtureRepo = join(tmpHome, 'deleted-fixture');
     mkdirSync(repo, { recursive: true });
     mkdirSync(join(tmpHome, '.ashlr'), { recursive: true });
-    writeFileSync(join(tmpHome, '.ashlr', 'enrollment.json'), JSON.stringify({ repos: [repo, staleFixtureRepo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo, staleFixtureRepo]);
     const genomeDir = join(tmpHome, '.ashlr', 'genome');
     mkdirSync(genomeDir, { recursive: true });
     writeFileSync(
@@ -4559,11 +4570,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     const repo = join(tmpHome, 'privacy-repo');
     mkdirSync(repo, { recursive: true });
     mkdirSync(join(tmpHome, '.ashlr'), { recursive: true });
-    writeFileSync(
-      join(tmpHome, '.ashlr', 'enrollment.json'),
-      JSON.stringify({ repos: [repo] }),
-      'utf8',
-    );
+    writeEnrollmentFixture(tmpHome, [repo]);
     recordAgentAction({
       schemaVersion: 1,
       ts: new Date().toISOString(),
@@ -5078,7 +5085,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     const repo = join(tmpHome, 'repo-a');
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeRunningDaemon(tmpHome, [], now);
     recordAgentAction({
       schemaVersion: 1,
@@ -5120,7 +5127,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     const repo = join(tmpHome, 'repo-a');
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeRunningDaemon(tmpHome, [], now);
     writeFileSync(
       join(ashlrDir, 'self-heal-queue.json'),
@@ -5178,7 +5185,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     const repo = join(tmpHome, 'repo-a');
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeRunningDaemon(tmpHome, [
       {
         ts: now,
@@ -5403,7 +5410,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
     writeRunningDaemon(tmpHome);
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeFileSync(
       join(ashlrDir, 'backlog.json'),
       JSON.stringify({
@@ -5531,7 +5538,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
     writeRunningDaemon(tmpHome);
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeFileSync(
       join(ashlrDir, 'backlog.json'),
       JSON.stringify({
@@ -5611,7 +5618,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
     writeRunningDaemon(tmpHome, [], now);
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeFileSync(
       join(ashlrDir, 'backlog.json'),
       JSON.stringify({
@@ -5706,7 +5713,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
     writeRunningDaemon(tmpHome, [], now);
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeBacklogSnapshot(tmpHome, repo, [
       makeTrustedCaptureRepairItem(
         repo,
@@ -5799,7 +5806,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
     writeRunningDaemon(tmpHome, [], now);
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeBacklogSnapshot(tmpHome, repo, [repair, fresh], now);
     recordOutcome(generatedRepairCooldownKey(repair), 'empty', now);
     const baseEvent: DispatchProductionEvent = {
@@ -5856,7 +5863,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
     writeRunningDaemon(tmpHome, [], now);
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeBacklogSnapshot(tmpHome, repo, [repair, fresh], now);
     seedHealthyRepairRecoveryEvents(repo, now);
     const localFailure: DispatchProductionEvent = {
@@ -5912,7 +5919,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
     writeRunningDaemon(tmpHome, [], now);
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeBacklogSnapshot(tmpHome, repo, [repair, fresh], now);
     recordOutcome(generatedRepairCooldownKey(repair), 'dispatch-blocked', new Date(Date.now() - 6 * 60 * 1000).toISOString());
 
@@ -5932,7 +5939,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
     writeRunningDaemon(tmpHome, [], now);
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeBacklogSnapshot(tmpHome, repo, [repair, fresh], now);
     seedHealthyRepairRecoveryEvents(repo, now);
     recordOutcome(generatedRepairCooldownKey(repair), 'judged-decline', new Date(Date.now() - 31 * 60 * 1000).toISOString());
@@ -5955,7 +5962,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
     writeRunningDaemon(tmpHome, [], now);
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeFileSync(
       join(ashlrDir, 'backlog.json'),
       JSON.stringify({
@@ -6070,7 +6077,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
     writeRunningDaemon(tmpHome, [], now);
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeBacklogSnapshot(tmpHome, repo, [reslice, fresh], now);
     recordOutcome(generatedRepairCooldownKey(reslice), 'empty', now);
     const baseEvent: DispatchProductionEvent = {
@@ -6124,7 +6131,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
     writeRunningDaemon(tmpHome, [], now);
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeFileSync(
       join(ashlrDir, 'backlog.json'),
       JSON.stringify({
@@ -6272,7 +6279,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
     writeRunningDaemon(tmpHome);
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeFileSync(
       join(ashlrDir, 'backlog.json'),
       JSON.stringify({
@@ -6359,7 +6366,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
     writeRunningDaemon(tmpHome);
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeFileSync(
       join(ashlrDir, 'backlog.json'),
       JSON.stringify({
@@ -6438,7 +6445,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     const repo = join(tmpHome, 'repo');
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     const baseEvent: DispatchProductionEvent = {
       schemaVersion: 1,
       ts: settledLearningTimestamp(),
@@ -6504,7 +6511,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
     writeRunningDaemon(tmpHome);
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeFileSync(
       join(ashlrDir, 'backlog.json'),
       JSON.stringify({
@@ -6602,7 +6609,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     const repo = join(tmpHome, 'repo');
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     writeFileSync(
       join(ashlrDir, 'backlog.json'),
       JSON.stringify({
@@ -6665,7 +6672,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     const repo = join(tmpHome, 'repo');
     mkdirSync(ashlrDir, { recursive: true });
     mkdirSync(repo, { recursive: true });
-    writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
+    writeEnrollmentFixture(tmpHome, [repo]);
     const queued = {
       id: 'repo:self-heal:one',
       repo,
@@ -8793,7 +8800,7 @@ it('selects each remote target before fleetwide observation and retains a later 
   const now = new Date().toISOString();
   writeBacklogSnapshot(tmpHome, first, [], now);
   mkdirSync(second, { recursive: true });
-  writeFileSync(join(tmpHome, '.ashlr', 'enrollment.json'), JSON.stringify({ repos: [first, second] }));
+  writeEnrollmentFixture(tmpHome, [first, second]);
   writeRunningDaemon(tmpHome, [], now);
   const config = withFoundry({ autoMerge: { enabled: true, trustBasis: 'evidence', maxRisk: 'low', pushToRemote: true,
     protectedRemotes: [first, second].map((_repo, index) => ({ nameWithOwner: `ashlrai/repo${index}`,
