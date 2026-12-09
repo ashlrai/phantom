@@ -12,7 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 
@@ -42,6 +42,7 @@ import { SharedStore } from '../src/core/fleet/shared-store.js';
 import { buildAutonomyEvidencePack, persistAutonomyEvidencePack } from '../src/core/autonomy/evidence-pack.js';
 import { evaluateAutonomyPolicy } from '../src/core/autonomy/policy.js';
 import { createProposal, setStatus } from '../src/core/inbox/store.js';
+import { assurePrivateStoragePath } from '../src/core/util/private-storage.js';
 import {
   hashDiff,
   signJudgeAttestation,
@@ -648,14 +649,23 @@ function writeGoalRecords(home: string, goals: Goal[]): void {
   }
 }
 
+function ensurePrivateAshlrDir(home: string): string {
+  const ashlrDir = join(home, '.ashlr');
+  if (!existsSync(ashlrDir)) {
+    mkdirSync(ashlrDir, { recursive: true, mode: 0o700 });
+    const assurance = assurePrivateStoragePath(ashlrDir, 'directory', 'secure-created', { anchorPath: home });
+    expect(assurance.ok, assurance.reason).toBe(true);
+  }
+  return ashlrDir;
+}
+
 function writeBacklogSnapshot(
   home: string,
   repo: string,
   items: WorkItem[],
   generatedAt = new Date().toISOString(),
 ): void {
-  const ashlrDir = join(home, '.ashlr');
-  mkdirSync(ashlrDir, { recursive: true });
+  const ashlrDir = ensurePrivateAshlrDir(home);
   mkdirSync(repo, { recursive: true });
   writeFileSync(join(ashlrDir, 'enrollment.json'), JSON.stringify({ repos: [repo] }), 'utf8');
   writeFileSync(
@@ -684,7 +694,7 @@ function createSignedProposal(
   const diffHash = hashDiff(opts.diff);
   return createProposal(
     {
-      repo: '/tmp/repo',
+      repo: resolve('/tmp/repo'),
       origin: 'agent',
       kind: 'patch',
       title: opts.title,
@@ -721,8 +731,7 @@ function recordFrontierShipDecision(proposal: Proposal): void {
 }
 
 function writeRunningDaemon(home: string, ticks: DaemonTick[] = [], lastTickAt = '2026-07-03T00:05:00.000Z'): void {
-  const ashlrDir = join(home, '.ashlr');
-  mkdirSync(ashlrDir, { recursive: true });
+  const ashlrDir = ensurePrivateAshlrDir(home);
   writeFileSync(
     join(ashlrDir, 'daemon.json'),
     JSON.stringify({
@@ -1246,7 +1255,6 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
 
   it('surfaces degraded proposal truth instead of presenting a healthy landed zero', async () => {
     const inbox = join(tmpHome, '.ashlr', 'inbox');
-    mkdirSync(inbox, { recursive: true });
     const observed = createProposal({
       repo: join(tmpHome, 'repo'),
       origin: 'agent',
@@ -1254,6 +1262,8 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
       title: 'Observed proposal from degraded source',
       summary: 'This row is visible but cannot establish complete proposal authority.',
     });
+    expect(observed.status).toBe('pending');
+    expect(existsSync(join(inbox, `${observed.id}.json`))).toBe(true);
     writeFileSync(join(inbox, 'broken.json'), '{not-json', 'utf8');
     writeRunningDaemon(tmpHome, [
       { ts: '2026-07-14T10:00:00.000Z', itemsConsidered: 0, proposalsCreated: 0, spentUsd: 0, reason: 'legacy', merged: 5 },
@@ -7464,7 +7474,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     });
     createProposal(
       {
-        repo: '/tmp/repo',
+        repo: resolve('/tmp/repo'),
         origin: 'agent',
         kind: 'patch',
         title: 'Unsigned docs change',

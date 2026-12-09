@@ -124,8 +124,10 @@ describe('read-only preparation calibration authoring', () => {
     expect(value.scenarios).toHaveLength(15); expect(value.provenance).toHaveLength(3);
     expect(new Set(value.provenance.map(row => row.reportDigest)).size).toBe(1);
     expect(new Set(value.provenance.map(row => row.intentDigest)).size).toBe(3);
-    expect(value.baseline.files).toHaveLength(2); expect(JSON.stringify(value)).not.toContain(resolve('/private/installed'));
-    expect(JSON.stringify(value)).not.toContain(root); expect(value).not.toHaveProperty('score');
+    expect(value.baseline.files).toHaveLength(2);
+    expect(JSON.stringify(value)).not.toContain(JSON.stringify(resolve('/private/installed')).slice(1, -1));
+    expect(JSON.stringify(value)).not.toContain(JSON.stringify(root).slice(1, -1));
+    expect(value).not.toHaveProperty('score');
     expect(value).not.toHaveProperty('accepted'); expect(parse(value)).toEqual(value);
     expect(calibratePreparationMeasurements({ ...request, captureIds: ['third', 'first', 'second'] })).toEqual(value);
     expect(author()).toEqual(value); expect(io.write).not.toHaveBeenCalled();
