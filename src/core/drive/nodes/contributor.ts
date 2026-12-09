@@ -1067,6 +1067,20 @@ function isUpstreamRemoteUrl(url: string, owner: string, repo: string): boolean 
     && parts.owner.toLowerCase() === owner.toLowerCase();
 }
 
+/** One parsed `git remote -v` line: `<name>\t<url> (<fetch|push>)` plus
+ *  git's optional promisor-filter annotation — a single ` [<filter>]`
+ *  suffix a partial clone (`git clone --filter=…`, the sparse-checkout
+ *  sample path) appends to its fetch lines. Without the group the
+ *  annotated line reads unparseable and every remote verdict degrades
+ *  to 'unknown' on exactly the clone shape the docs recommend. Returns
+ *  null on any other shape — a second bracketed suffix or
+ *  non-bracketed trailing text git never emits — so genuinely malformed
+ *  output still earns 'unknown', never a guessed verdict. */
+function remoteVEntry(line: string): { name: string; url: string; kind: 'fetch' | 'push' } | null {
+  const match = /^(.*?)\t(.*?) \((fetch|push)\)(?: \[[^\]\r\n]*\])?\r?$/.exec(line);
+  return match === null ? null : { name: match[1]!, url: match[2]!, kind: match[3] as 'fetch' | 'push' };
+}
+
 /** Project `git remote -v` output to status's fork-remote verdict.
  *  Pure — the CLI's probe supplies the stdout of a completed
  *  `git -C <root> remote -v`. Only `(push)` lines count: the push url —
@@ -1076,7 +1090,7 @@ function isUpstreamRemoteUrl(url: string, owner: string, repo: string): boolean 
  *  is the positive 'missing' (git ran and listed nothing); a fork-shaped
  *  push url proves 'ok' the moment it parses — later lines cannot
  *  un-prove a remote that was found — but a non-blank line that fails to
- *  parse as `<name>\t<url> (fetch|push)` before one does means the remote
+ *  parse as a `git remote -v` line before one does means the remote
  *  set cannot be fully accounted, honestly 'unknown' rather than a
  *  guessed 'missing'. The canonical owner/repo come from
  *  CONTRIBUTOR_REPO so a repo rename follows the constant. */
@@ -1085,10 +1099,10 @@ export function contributorForkRemote(remoteV: string): ContributorForkRemoteVer
   if (upstreamOwner === undefined || upstreamRepo === undefined) return 'unknown';
   for (const line of remoteV.split('\n')) {
     if (line.trim().length === 0) continue;
-    const match = /^(.*?)\t(.*?) \((fetch|push)\)\r?$/.exec(line);
-    if (match === null) return 'unknown';
-    if (match[3] !== 'push') continue;
-    if (isForkRemoteUrl(match[2]!, upstreamOwner, upstreamRepo)) return 'ok';
+    const entry = remoteVEntry(line);
+    if (entry === null) return 'unknown';
+    if (entry.kind !== 'push') continue;
+    if (isForkRemoteUrl(entry.url, upstreamOwner, upstreamRepo)) return 'ok';
   }
   // Every line parsed and none named a fork push target — upstream-only
   // remotes, unrelated remotes, fetch-only output and a remote-less
@@ -1113,10 +1127,10 @@ export function contributorForkPushUrl(remoteV: string): string | null {
   if (upstreamOwner === undefined || upstreamRepo === undefined) return null;
   for (const line of remoteV.split('\n')) {
     if (line.trim().length === 0) continue;
-    const match = /^(.*?)\t(.*?) \((fetch|push)\)\r?$/.exec(line);
-    if (match === null) return null;
-    if (match[3] !== 'push') continue;
-    if (isForkRemoteUrl(match[2]!, upstreamOwner, upstreamRepo)) return match[2]!;
+    const entry = remoteVEntry(line);
+    if (entry === null) return null;
+    if (entry.kind !== 'push') continue;
+    if (isForkRemoteUrl(entry.url, upstreamOwner, upstreamRepo)) return entry.url;
   }
   return null;
 }
@@ -1143,14 +1157,14 @@ export function contributorForkPushUrl(remoteV: string): string | null {
  *  (its canonical remote under another name still leaves `origin/master`
  *  the fork's), an unrelated or absent `origin`, and a remote-less
  *  checkout all land here; 'unknown' means the check itself could not
- *  complete — a non-blank line that fails to parse as
- *  `<name>\t<url> (fetch|push)` before a canonical origin fetch line
- *  proved 'ok', since the remote set cannot be fully accounted — never
- *  a verdict either way. Only `(fetch)` lines count: `remote.origin.url`
- *  is what `git fetch origin` reads, while a `(push)` line may carry a
- *  `pushurl` override pointing elsewhere — the set-url --push layout
- *  (fetch upstream, push fork through `origin`) reads 'ok' here exactly
- *  as it should. Url-shape evidence, not access proof: insteadOf
+ *  complete — a non-blank line that fails to parse as a `git remote -v`
+ *  line before a canonical origin fetch line proved 'ok', since the
+ *  remote set cannot be fully accounted — never a verdict either way.
+ *  Only `(fetch)` lines count: `remote.origin.url` is what `git fetch
+ *  origin` reads, while a `(push)` line may carry a `pushurl` override
+ *  pointing elsewhere — the set-url --push layout (fetch upstream,
+ *  push fork through `origin`) reads 'ok' here exactly as it should.
+ *  Url-shape evidence, not access proof: insteadOf
  *  rewrites and a renamed-on-GitHub canonical repo degrade honestly, and
  *  remote names and urls never leave the probe — only the verdict is
  *  reported. */
@@ -1165,9 +1179,9 @@ export type ContributorUpstreamRemoteVerdict = 'ok' | 'missing' | 'unknown';
  *  other remote name — the sibling repos' `upstream` layout — does not
  *  satisfy the check. A canonical origin fetch url proves 'ok' the
  *  moment it parses — later lines cannot un-prove it — while a
- *  non-blank line that fails to parse as
- *  `<name>\t<url> (fetch|push)` first means the remote set cannot be
- *  fully accounted, honestly 'unknown' rather than a guessed 'missing'.
+ *  non-blank line that fails to parse as a `git remote -v` line first
+ *  means the remote set cannot be fully accounted, honestly 'unknown'
+ *  rather than a guessed 'missing'.
  *  Every line parsed and none naming a canonical origin fetch target —
  *  fork-shaped or unrelated origin urls, canonical urls under other
  *  remote names, fetch-only or push-only output and a remote-less
@@ -1180,10 +1194,10 @@ export function contributorUpstreamRemote(remoteV: string): ContributorUpstreamR
   if (upstreamOwner === undefined || upstreamRepo === undefined) return 'unknown';
   for (const line of remoteV.split('\n')) {
     if (line.trim().length === 0) continue;
-    const match = /^(.*?)\t(.*?) \((fetch|push)\)\r?$/.exec(line);
-    if (match === null) return 'unknown';
-    if (match[1] !== 'origin' || match[3] !== 'fetch') continue;
-    if (isUpstreamRemoteUrl(match[2]!, upstreamOwner, upstreamRepo)) return 'ok';
+    const entry = remoteVEntry(line);
+    if (entry === null) return 'unknown';
+    if (entry.name !== 'origin' || entry.kind !== 'fetch') continue;
+    if (isUpstreamRemoteUrl(entry.url, upstreamOwner, upstreamRepo)) return 'ok';
   }
   // Every line parsed and none proved a canonical origin fetch target —
   // the remote-less checkout's empty output lands here too: git
