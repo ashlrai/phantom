@@ -82,7 +82,10 @@ describe('candidate version synchronization', () => {
     // The release sync also regenerated the markdown fresh: block and the
     // site/llms*.txt surface from the new release facts — the drift every
     // release commit used to leave for verify-changed's docs-sync gate.
-    expect(read(root, 'docs/QUICKSTART.md')).toContain('npm install -g @ashlr/phantom@3.28.0');
+    const quickstart = read(root, 'docs/QUICKSTART.md');
+    expect(quickstart).toContain('Source tree targets `3.28.0`');
+    expect(quickstart).toContain('npm install -g @ashlr/phantom@latest');
+    expect(quickstart).not.toContain('@ashlr/phantom@3.28.0');
     expect(read(root, 'site/llms-full.txt')).toContain('3.28.0');
     const notes = read(root, 'CHANGELOG.md');
     expect(notes.indexOf('## [Unreleased]')).toBeLessThan(notes.indexOf('## [3.28.0]'));
