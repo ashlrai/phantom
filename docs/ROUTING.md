@@ -2405,6 +2405,55 @@ whole retained window, not just the `--limit` page, renders
 one `lane_hint=` text line per cell before the outcome rows,
 and stays empty when no retained outcome's newest claim
 recorded a lane override.
+The report's `queue_reroutes` block is the same rollup for the
+Leader's recorded queue re-routes: `foldQueueRerouteOutcomes`
+(`src/core/router/queue-reroute-outcomes.ts`) tallies every
+retained-window outcome per recorded
+(`queue_reroute_from` → `queue_reroute_to`) pair — an outcome
+joins a cell when any `queue_reroute_*` field recorded a value,
+the receipt being atomic so a real join always carries the
+target half — reporting jobs, resolved, held and reverted
+merges, the held-merge rate, CI first-pass rate, mean `cost_usd`
+and mean `wall_s` figures, the recorded empty-finish verdict, a
+nested `reasons` tally of the cell's recorded reason codes
+(`resource_plan_under_target` behind every move plus
+`expiring_included_quota`/`expiring_reset_bank` naming the
+allowance deadline driving it) and three re-hint fidelity
+counts: `landed` when the standing claim lane equals the
+receipt's target, `diverged` on a different recorded lane, and
+`ran_from` when the job ran on the lane it was moved off — the
+subset of diverged that names the ignored hint specifically.
+The receipt is the Leader's `routeExpiringCapacity` pass
+(src/core/fleet/resource-queue-route.ts): on each live tick it
+rewrites under-target lanes' free ready.tsv slots toward the
+lane whose included quota or reset bank expires soonest and
+journals one `work-market.v1` `queue_reroute` row per moved
+row, which the outcome fold keeps newest-per-job under the
+same market-ledger health as the route_decision verdicts.
+This is queue-side intent recorded before dispatch — the
+market's own `route_decision` still evaluates the rewritten
+hint, so a later market pick, hysteresis release or lane
+change can legitimately diverge from the target — which is
+why the fidelity counts measure agreement, never a causal
+claim. `phm fleet unfed`'s `reroutes` field tallies the same
+receipts fleet-wide by reason and lane pair but joins no
+outcomes, and the improve queue-reroute backlog turns
+recurring receipts into queue items the same way — this block
+is the realized-yield verdict those surfaces cannot show:
+of the jobs re-hinted toward expiring quota, which recorded
+moves precede held merges and first-pass CI at what cost and
+wall, and whether jobs actually ran where the re-hint pointed.
+A job re-hinted twice tallies once under its newest receipt,
+so `merge_rate` is the rerouted cohort's realized yield —
+correlation, never a causal claim — and the untallied
+remainder is the never-rerouted cohort, never guessed onto a
+pair. Cells sort by jobs descending then the recorded pair
+with null halves first and cap at
+`QUEUE_REROUTE_OUTCOMES_MAX_CELLS` (128); the block covers the
+whole retained window, not just the `--limit` page, renders
+one `queue_reroute_from=` text line per cell before the
+outcome rows, and stays empty when no retained outcome
+recorded a queue re-route.
 The report's `failure_classes` block is the same rollup for the
 recorded failure classification: `foldFailureClassOutcomes`
 (`src/core/router/failure-class-outcomes.ts`) tallies every
