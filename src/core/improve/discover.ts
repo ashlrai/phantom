@@ -4664,6 +4664,7 @@ import { tunablesCountBacklogItems } from './tunables-count-backlog.js';
 import { inboxAckBacklogItems } from './inbox-ack-backlog.js';
 import { commsStoreBacklogItems } from './comms-store-backlog.js';
 import { routeShadowStarvationBacklogItems } from './route-shadow-starvation-backlog.js';
+import { routeShadowEvalPassBacklogItems } from './route-shadow-eval-pass-backlog.js';
 import { routeJournalBacklogItems } from './route-journal-backlog.js';
 import { laneCapacityBacklogItems } from './lane-capacity-backlog.js';
 import { diskGuardBacklogItems } from './disk-guard-backlog.js';
@@ -10256,6 +10257,41 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   await feed('inboxAckBacklogItems', () => inboxAckBacklogItems({ repo }));
   await feed('commsStoreBacklogItems', () => commsStoreBacklogItems({ repo }));
   await feed('routeShadowStarvationBacklogItems', () => routeShadowStarvationBacklogItems({ repo }));
+
+  // Route shadow-eval producer pass journal
+  // (<runs>/metrics/improve-route-shadow-eval.jsonl): the daemon's
+  // route-shadow-eval-sync off-tick job — syncRouteShadowEvaluations
+  // on the self-improvement cadence, folding the sampled
+  // route.shadow-request.v1 rows `phm route decide` appends past a
+  // byte-offset watermark into the advisory route.shadow.v1 records
+  // route-shadow-starvation-backlog and shadow-route-backlog read —
+  // ended in a {state, requests_seen, invalid_rows, evaluated,
+  // failed, deferred_rows, offset} result the tick wrapper reduced to
+  // the bare state word: per-policy evaluate/record throws ('failed')
+  // whose rows the watermark still passes — permanently skipped
+  // evidence while the pass reports 'read' — a request backlog
+  // outpacing the per-run cap or kept aborting ('deferred_rows'),
+  // malformed request lines failing the producer contract
+  // ('invalid_rows'), and state 'deferred' on a failed evidence read
+  // all looked identical to a healthy pass over a quiet window.
+  // appendRouteShadowEvalPass now journals every completed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that threw before
+  // reporting; a signal cell (a broken request journal's
+  // 'src-requests-<state>', 'eval-failures', 'evidence-deferred',
+  // 'deferred-rows', 'invalid-rows', 'pass-error') emits only at the
+  // recurring bars of three adverse rows across two distinct UTC days
+  // inside the window AND only while the signal's last sighting sits
+  // inside the 24-hour recency bound with no clean pass after it — a
+  // recovered condition never queues a session. There is deliberately
+  // no stall item: the pass launches only while self-improvement is
+  // armed on the off-tick cadence, so silence is a designed absence
+  // this fold cannot distinguish from a dead daemon. A missing journal
+  // reads as empty while an unreadable one emits the degraded-source
+  // item alone, and items emit only for the fleet's own repository
+  // since the journal describes this install's machinery.
+  await feed('routeShadowEvalPassBacklogItems', () => routeShadowEvalPassBacklogItems({ repo }));
+
   await feed('routeJournalBacklogItems', () => routeJournalBacklogItems({ repo }));
   await feed('laneCapacityBacklogItems', () => laneCapacityBacklogItems({ repo }));
 
