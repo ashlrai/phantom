@@ -36,6 +36,13 @@ export function nextMajor(version) {
   assert.ok(parts.every(Number.isSafeInteger) && parts[0] < Number.MAX_SAFE_INTEGER, 'version overflow');
   return `${parts[0] + 1}.0.0`;
 }
+export function previousPatch(version) {
+  assert.match(version ?? '', VERSION, 'invalid source version');
+  const parts = version.split('.').map(Number);
+  assert.ok(parts.every(Number.isSafeInteger), 'invalid source version');
+  if (parts[2] === 0) return null;
+  return `${parts[0]}.${parts[1]}.${parts[2] - 1}`;
+}
 // Release-please honors a `Release-As: <x.y.z>` commit trailer, but the
 // release train only admits either the default next patch or the exact next
 // canonical major (`<major+1>.0.0`). Any arbitrary, skipped, minor, malformed
@@ -313,10 +320,22 @@ async function planAtLiveTip({ base, repository, minutes, now, read, requiredNam
   const manifest = content(manifestResponse);
   assert.equal(manifest['.'], pkg.version, 'source and release-please manifest differ');
   // A merged bump owes its own tag first. Never create endless version-only
-  // successors while the previous candidate is still awaiting its first tag.
-  const tag = await read(`${base}/git/ref/tags/v${pkg.version}`);
-  if (tag === null) return { due: false, reason: 'current-version-awaits-tag' };
-  assert.equal(tag.ref, `refs/tags/v${pkg.version}`);
+  // successors while the previous candidate is still awaiting its first tag —
+  // except when an authorized exact next canonical major (`Release-As: <M+1>.0.0`)
+  // supersedes that single untagged patch against the verified preceding tag.
+  let tag = await read(`${base}/git/ref/tags/v${pkg.version}`);
+  let baselineVersion = pkg.version;
+  let supersededVersion = null;
+  if (tag === null) {
+    const prev = previousPatch(pkg.version);
+    if (prev === null) return { due: false, reason: 'current-version-awaits-tag' };
+    const prevTag = await read(`${base}/git/ref/tags/v${prev}`);
+    if (prevTag === null) return { due: false, reason: 'current-version-awaits-tag' };
+    tag = prevTag;
+    baselineVersion = prev;
+    supersededVersion = pkg.version;
+  }
+  assert.equal(tag.ref, `refs/tags/v${baselineVersion}`);
   const tagSha = await peeledCommit(read, base, tag.object);
   if (tagSha === tip) {
     // The tagged commit being the tip means no new work landed yet — unless
@@ -334,6 +353,9 @@ async function planAtLiveTip({ base, repository, minutes, now, read, requiredNam
   assert.equal(compare.status, 'ahead', 'current version tag is not an ancestor of master');
   assert.ok(Number.isSafeInteger(compare.ahead_by) && compare.ahead_by > 0);
   version = expectedReleaseVersion(pkg.version, Array.isArray(compare.commits) ? compare.commits : []);
+  if (supersededVersion !== null && version !== nextMajor(pkg.version)) {
+    return { due: false, reason: 'current-version-awaits-tag' };
+  }
   const taggedAt = Date.parse(tagged.commit?.committer?.date);
   assert.ok(Number.isFinite(taggedAt) && taggedAt <= now, 'invalid tagged commit timestamp');
   if (now - taggedAt < minutes * 60_000) return { due: false, reason: 'cadence-not-due' };
@@ -388,7 +410,7 @@ async function planAtLiveTip({ base, repository, minutes, now, read, requiredNam
   // bound. Only a snapshot that genuinely changed hands back to the caller.
   const live = (await read(`${base}/branches/master`)).commit?.sha;
   if (live === tip) {
-    return { due: true, reason: 'green-master-cadence-due', version, revision: tip, ciRunId: latest.id, ciRunAttempt: latest.run_attempt };
+    return { due: true, reason: 'green-master-cadence-due', version, revision: tip, ciRunId: latest.id, ciRunAttempt: latest.run_attempt , ...(supersededVersion ? { supersededVersion, baselineTag: `v${baselineVersion}` } : {}) };
   }
   if (!SHA.test(live ?? '')) return null;
   const move = await read(`${base}/compare/${tip}...${live}`);
@@ -406,7 +428,7 @@ async function planAtLiveTip({ base, repository, minutes, now, read, requiredNam
   const manifestLive = content(manifestLiveResponse);
   if (pkgLive?.name !== '@ashlr/phantom' || pkgLive.version !== pkg.version) return null;
   assert.equal(manifestLive?.['.'], pkgLive.version, 'source and release-please manifest differ');
-  return { due: true, reason: 'green-master-cadence-due', version, revision: live, ciRunId: latest.id, ciRunAttempt: latest.run_attempt };
+  return { due: true, reason: 'green-master-cadence-due', version, revision: live, ciRunId: latest.id, ciRunAttempt: latest.run_attempt , ...(supersededVersion ? { supersededVersion, baselineTag: `v${baselineVersion}` } : {}) };
 }
 
 export async function planReleaseCadence({ repository, minutes = 30, now = Date.now(), read, attempts = CADENCE_MAX_ATTEMPTS }) {
