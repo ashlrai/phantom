@@ -428,6 +428,10 @@ async function planAtLiveTip({ base, repository, minutes, now, read, requiredNam
   const manifestLive = content(manifestLiveResponse);
   if (pkgLive?.name !== '@ashlr/phantom' || pkgLive.version !== pkg.version) return null;
   assert.equal(manifestLive?.['.'], pkgLive.version, 'source and release-please manifest differ');
+  const movedCommits = Array.isArray(move.commits) ? move.commits : [];
+  if (expectedReleaseVersion(pkgLive.version, [...(compare.commits ?? []), ...movedCommits]) !== version) {
+    return null;
+  }
   return { due: true, reason: 'green-master-cadence-due', version, revision: live, ciRunId: latest.id, ciRunAttempt: latest.run_attempt , ...(supersededVersion ? { supersededVersion, baselineTag: `v${baselineVersion}` } : {}) };
 }
 

@@ -1055,3 +1055,53 @@ test('live-shaped no-tag supersession: untagged 3.30.137 stays blocked unless ex
   }).input);
   assert.deepEqual(twoUntagged, { due: false, reason: 'current-version-awaits-tag' });
 });
+
+test('moving master retries when a new commit changes Release-As without changing version files', async () => {
+  const first = '4444444444444444444444444444444444444444';
+  const second = '5555555555555555555555555555555555555555';
+  const b64 = value => ({ encoding: 'base64', content: Buffer.from(JSON.stringify(value)).toString('base64') });
+  const f = fixture({
+    '/contents/package.json?ref=4444444444444444444444444444444444444444': b64({ name: '@ashlr/phantom', version: '3.30.136' }),
+    '/contents/.release-please-manifest.json?ref=4444444444444444444444444444444444444444': b64({ '.': '3.30.136' }),
+    '/contents/package.json?ref=5555555555555555555555555555555555555555': b64({ name: '@ashlr/phantom', version: '3.30.136' }),
+    '/contents/.release-please-manifest.json?ref=5555555555555555555555555555555555555555': b64({ '.': '3.30.136' }),
+    '/git/ref/tags/v3.30.136': { ref: 'refs/tags/v3.30.136', object: { type: 'commit', sha: tagged } },
+    [`/compare/${tagged}...${first}`]: {
+      status: 'ahead',
+      ahead_by: 2,
+      commits: [{ commit: { message: 'fix: ordinary work' } }],
+    },
+    [`/compare/${first}...${second}`]: {
+      status: 'ahead',
+      ahead_by: 1,
+      commits: [{ commit: { message: 'chore(release): nominate Phantom 4.0.0\n\nRelease-As: 4.0.0' } }],
+    },
+    [`/compare/${tagged}...${second}`]: {
+      status: 'ahead',
+      ahead_by: 3,
+      commits: [
+        { commit: { message: 'fix: ordinary work' } },
+        { commit: { message: 'chore(release): nominate Phantom 4.0.0\n\nRelease-As: 4.0.0' } },
+      ],
+    },
+    [`/compare/${revision}...${first}`]: { status: 'ahead', ahead_by: 1 },
+    [`/compare/${revision}...${second}`]: { status: 'ahead', ahead_by: 2 },
+  });
+  let reads = 0;
+  const read = async path => {
+    if (path.endsWith('/branches/master')) {
+      reads += 1;
+      return { commit: { sha: reads === 1 ? first : second } };
+    }
+    return f.input.read(path);
+  };
+  const plan = await planReleaseCadence({ ...f.input, read });
+  assert.deepEqual(plan, {
+    due: true,
+    reason: 'green-master-cadence-due',
+    version: '4.0.0',
+    revision: second,
+    ciRunId: 123,
+    ciRunAttempt: 1,
+  });
+});
