@@ -461,6 +461,35 @@ describe('cadence', () => {
     expect(log).not.toHaveBeenCalledWith(expect.stringContaining('discovery pass recorded'));
   });
 
+  it('a thrown discovery pass journals its failure and never blocks the launch', async () => {
+    core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
+    outcomes.syncCloudBacklogOutcomes.mockReturnValue({ intact: true, reasons: [], registered: 1, appended: 2 });
+    discover.autoDiscover.mockRejectedValueOnce(new Error('discover boom'));
+    // The pass-failure path's first dynamic import of the real journal
+    // module loads it through vite-node — real fs I/O that fake-timer
+    // advancement never awaits — so warm the module cache before the tick.
+    await import('../src/core/improve/discovery-pass-journal.js');
+    const log = vi.fn();
+    startCloudScheduler({}, { log });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    // Discovery failing never stops the launch: the outcome syncs and the
+    // launch pick behind it still ran this tick.
+    expect(outcomes.syncCloudBacklogOutcomes).toHaveBeenCalledTimes(1);
+    expect(observations.syncCloudOutcomeObservations).toHaveBeenCalledTimes(1);
+    expect(core.runSelfImprove).toHaveBeenCalledWith({ count: 1, auto: true });
+    // The failed pass journaled under the 'autoDiscover' source the
+    // pass-level catch uses — added stays null, never zeroed.
+    const journalPath = path.join(home, '.ashlr-runs', 'metrics', 'improve-discovery.jsonl');
+    const rows = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const failed = rows.find((r) =>
+      Array.isArray(r['errors']) && (r['errors'] as string[]).some((e) => e.startsWith('autoDiscover:')));
+    expect(failed).toMatchObject({ v: 1, added: null });
+    expect((failed!['errors'] as string[])[0]).toContain('discover boom');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('discovery pass failed (discover boom)'));
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('cloud improve failed'));
+  });
+
   it('a failing outcome sync never blocks the launch, and Stop holds it too', async () => {
     core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
     outcomes.syncCloudBacklogOutcomes.mockImplementation(() => { throw new Error('boom'); });
