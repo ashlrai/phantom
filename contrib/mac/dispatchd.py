@@ -1717,6 +1717,30 @@ def observe_typed_route(gate, lane_slots, lane_running, ready_lines):
     request = {"task_class": "other", "repo": row[1], "tier_hint": row[3], "lane_candidates": LANES,
                "quota_state": {lane: "exhausted" if lane_slots[lane].get("held") or lane in hold else "available" for lane in LANES},
                "machine_state": {"admit": not (gate["tripped"] or pause), "running_by_lane": dict(lane_running)}}
+    # The sampled row's job id is the shadow chain's outcome join key:
+    # route.shadow-request.v1 keeps the request verbatim, the sync's
+    # route.shadow.v1 records inherit request.job, and every downstream
+    # fold (buildShadowPolicyReport's outcome join, the router-tune
+    # cohort shadow block, the shadow backlogs) resolves records by job
+    # id against readRouterOutcomes. Without it each production record
+    # is job:null — structurally unjoinable, the starvation
+    # route-shadow-starvation-backlog reports. Parked rows name no
+    # running job and an id outside the request schema's alphabet would
+    # fail the whole decide call, so both stay out; the same alphabet
+    # safe_id applies to the decision fields below. The row's declared
+    # work_class (spec column) groups outcomes the way the market's own
+    # route_decision rows record it; absent or off-vocabulary values
+    # leave the tier-derived default.
+    if (not row[0].startswith("PARKED-") and not row[2].startswith("PARKED-")
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", row[0])):
+        request["job"] = row[0]
+    if len(row) > 5:
+        try:
+            spec = json.loads(row[5])
+        except Exception:
+            spec = None
+        if isinstance(spec, dict) and spec.get("work_class") in ("bulk", "standard", "judgment"):
+            request["work_class"] = spec["work_class"]
     record = {"schema": "route.explain.v1", "event": "route.explain", "ts": NOW, "advisory": True}
     try:
         # Existing CLI owns schema checks, loopback-only transport, Jev budget and fallback.

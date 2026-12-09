@@ -4603,7 +4603,11 @@ outcomes and controller-quality receipts, and appends the same
 than guessed when the evidence reads fail. The recorded live lane is passed
 through as `live_lane`, so `live` in each record is what production
 actually chose while candidate ranking and outcome support reflect
-evaluation-time evidence.
+evaluation-time evidence. The probe request also carries the sampled
+ready row's job id as `job` (route-id-shaped, non-parked rows only) and
+its declared spec `work_class`, so the resulting `route.shadow.v1`
+records can join `readRouterOutcomes` by job id — a job-less request
+produces records that stay structurally unjoinable.
 
 A second registered policy, `tune-weights`, replays the recorded
 `router.weights.v1` proposals (`phm router tune --apply` →
