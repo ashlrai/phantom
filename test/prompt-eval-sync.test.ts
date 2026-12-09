@@ -1,15 +1,16 @@
 /**
  * prompt-eval-sync — the scheduled prompt-arm eval refresh.
  *
- * Covers the honesty partition the live fold forces: trajectory-folded
- * lines carry no counterfactual arms, so every challenger verdict is
- * unmeasured ('thin-coverage'/'insufficient-data') and the merge must
- * preserve prior promotions and held rows rather than retiring them on
- * evidence that never measured them. Measured-verdict paths are exercised
- * through mergePromptSyncRegistry on real evaluatePromptExperiment reports
- * built from counterfactual-bearing datasets. Also covers the fold→eval→
- * dedup→write pipeline, the never-create-a-verdict-free-registry rule, and
- * the never-throws state contract.
+ * Covers both evidence shapes the refresh now measures: trajectory-folded
+ * lines carry no counterfactual arms, so the sync evaluates their realized
+ * per-arm cohorts ('ab'-stamped records only) and thin cohorts stay
+ * unmeasured — the merge must preserve prior promotions and held rows
+ * rather than retiring them on evidence that never measured them. Measured
+ * counterfactual verdicts are exercised through mergePromptSyncRegistry on
+ * real evaluatePromptExperiment reports built from counterfactual-bearing
+ * datasets. Also covers the fold→eval→dedup→write pipeline, the
+ * never-create-a-verdict-free-registry rule, and the never-throws state
+ * contract.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -236,6 +237,32 @@ describe('syncPromptArmEval', () => {
     expect(result.promoted).toBe(0);
     expect(result.held).toBe(0);
     expect(saved).toHaveLength(0);
+  });
+
+  it('measures a decisive live cohort and writes the promotion as cohort evidence', async () => {
+    // plain is always rejected (dataset 'closed'), adaptive always merges —
+    // a decisive realized lift on the 'ab'-stamped live cohort
+    // (12 resolved per arm ≥ 8).
+    const records = Array.from({ length: 24 }, (_, i) => record({
+      id: `lift-${i}`,
+      routeSnapshot: {
+        promptVariant: {
+          arm: i % 2 === 0 ? 'prompt:plain' : 'prompt:adaptive',
+          classId: 'docs',
+          mode: 'ab',
+        },
+      },
+      terminalOutcome: i % 2 === 0 ? 'rejected' : 'merged',
+    }));
+    const { run, saved } = harness(records, null);
+    const result = await run();
+    expect(result.state).toBe('ok');
+    expect(result.measuredClasses).toBe(1);
+    expect(result.write).toBe('written');
+    expect(saved).toHaveLength(1);
+    const promo = saved[0]!.promoted.find((p) => p.classId === 'docs')!;
+    expect(promo.variant).toBe('prompt:adaptive');
+    expect(promo.evidence).toBe('cohort');
   });
 
   it('preserves an incumbent promotion through a thin live cohort', async () => {

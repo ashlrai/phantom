@@ -22,18 +22,21 @@ import {
   TEAMMATE_ROSTER_FRAME_BEGIN, TEAMMATE_ROSTER_FRAME_END,
   TEAMMATE_TEXTS_FRAME_BEGIN, TEAMMATE_TEXTS_FRAME_END,
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
+  TRAIL_FRAME_BEGIN, TRAIL_FRAME_END,
   frameAgentChat, frameAgentMesh, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
   frameBusStatus, frameCommsBusRead, frameCommsDrafts, frameCommsInbox, frameCommsRequests, frameFleetClaimDrift, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
   frameFleetNeedsTriage, frameFleetWorkBoard, frameJobLog, frameLeaderInbox, frameMasonInboxRead, frameNeedsYouList,
   frameOutboundDraft, frameOutboundDraftList,
   frameOwnerThread, framePeerMail, framePhantomBot,
   framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan,
-  frameSessionHandoff, frameTeammateTexts, frameWorklog,
+  frameSessionHandoff, frameTeammateTexts, frameTrailClaims, frameTrailResume, frameWorklog,
 } from '../src/core/agents/bus-cli-adapters.js';
 import type { AgentWakeRow, ChannelReadMessage, InboxMessage } from '../src/core/agents/bus-unified.js';
 import type { Draft as OutboundDraft } from '../src/core/cos/drafts.js';
 import type { BotSeatsRoster, SeatHandoff, SeatHandoffPlanEntry, SeatHandoffsApplySeat } from '../src/core/bots/seats.js';
 import type { PhantomBot } from '../src/core/agents/phantom-bot.js';
+import type { TrailClaimView } from '../src/core/stigmergy.js';
+import type { AgentCheckpoint } from '../src/core/agent-checkpoint.js';
 import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
 
 describe('bus frame UTF-8 byte budget', () => {
@@ -197,6 +200,20 @@ describe('bus frame UTF-8 byte budget', () => {
     ['bus-status', BUS_STATUS_FRAME_BEGIN, BUS_STATUS_FRAME_END,
       (text: string) => frameBusStatus('codex',
         Array(200).fill(`store available retained=1/1024 bytes=10/1048576 live=1 expired=0 ${text}`))],
+    // 199 marker rows plus the claims/state tail make the 200 rows the
+    // omission-count assertion below is written against — the same shape
+    // the comms-drafts case keeps.
+    ['trail-claims', TRAIL_FRAME_BEGIN, TRAIL_FRAME_END, (text: string) => frameTrailClaims('codex', {
+      status: 'ok', state: 'available', unreadable: 0, truncated: false,
+      asOf: '2026-01-01T00:00:00.000Z',
+      claims: Array.from({ length: 199 }, (_, i) => trailClaimView(i, text)),
+    })],
+    // One marker row, the checkpoint head and goal line, then 197 authored
+    // items across done/next/evidence/openQuestions — the whole 200-row
+    // frame the omission-count assertion is written against.
+    ['trail-resume', TRAIL_FRAME_BEGIN, TRAIL_FRAME_END, (text: string) => frameTrailResume('codex', {
+      status: 'ok', claim: trailClaimView(0, text), checkpoint: trailCheckpoint(text),
+    })],
   ] as const;
 
   function envelope(text: string): BusEnvelope {
@@ -236,6 +253,25 @@ describe('bus frame UTF-8 byte budget', () => {
     return { id: `d-${i.toString(16).padStart(16, '0')}`, status: 'pending', channel: 'email',
       to: 'reader@example.com', subject: `Draft ${i} ${text}`, body: body ?? text, source: `s${i}.eml`,
       digest: 'a'.repeat(64), createdAt: '2026-01-01T00:00:00.000Z' };
+  }
+
+  /** One trail marker — only the fields the frame renders need real values. */
+  function trailClaimView(i: number, text: string): TrailClaimView {
+    return { claimKey: `repo:example/project-${i}`, owner: `job-${i}`, jobId: `J-${i}`,
+      status: 'live', leaseMs: 600_000, leaseUntil: 1_800_000_000_000,
+      leaseRemainingMs: 300_000, heartbeatAt: 1_799_999_000_000, heartbeatAgeMs: 1_000,
+      note: text, worktree: `/abs/wt-${i}`, checkpoint: `/abs/ckpt-${i}.json`,
+      createdAt: 1_799_998_000_000, updatedAt: 1_799_999_000_000 };
+  }
+
+  /** One saved checkpoint whose 197 authored items make the resume frame's
+   * 200 rows with the claim row, checkpoint head and goal line. */
+  function trailCheckpoint(text: string): AgentCheckpoint {
+    return { version: 1, goal: text,
+      done: Array.from({ length: 49 }, () => text),
+      next: Array.from({ length: 49 }, () => text),
+      evidence: Array.from({ length: 50 }, () => text),
+      openQuestions: Array.from({ length: 49 }, () => text) };
   }
 
   /** The needs-triage frame opens with a static status/applied head, so the

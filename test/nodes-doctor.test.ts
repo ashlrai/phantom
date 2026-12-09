@@ -185,6 +185,32 @@ describe('readNodesDoctor', () => {
     expect(refusedFetch).toHaveBeenCalledTimes(1);
   });
 
+  it('a refused endpoint on a machine with no `omlx` CLI names the install before `omlx serve`', async () => {
+    // The lane probe already proved the `omlx` binary absent — the same
+    // verdict every other surface's cli check pays — so the endpoint fix
+    // cannot stop at `omlx serve`: the serve step has no CLI to run from.
+    // The gap line upgrades to install-then-serve, the wording `phm node
+    // lanes`, the join reply and contributor status print for the same
+    // machine state; an installed CLI keeps the serve-only remedy (the
+    // healthy() case above).
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [{ nodeId: 'home-mac', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['omlx'], slots: 1 }],
+        leader: null, jobs: [] } };
+    const refusedFetch = vi.fn(async () => {
+      throw Object.assign(new TypeError('fetch failed'),
+        { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8000'), { code: 'ECONNREFUSED' }) });
+    });
+    const report = await readNodesDoctor({ view: { ...deps([]), readRegistry: () => pool },
+      probe: fake({ 'home-mac': healthy({ 'local-model': { installed: false, signedIn: false } }) }),
+      omlxEndpoint: { fetch: refusedFetch as unknown as typeof fetch } });
+    const self = report.nodes.find(n => n.name === 'home-mac')!;
+    expect(self.gaps).toContain('home-mac: local-model is advertised but no oMLX server answered — the advertised caps cannot serve jobs until the `omlx` CLI is installed and `omlx serve` runs (docs/OMLX-SMALL-MACS.md).');
+    expect(self.gaps).toContain('home-mac: local-model is not installed. Install oMLX (docs/OMLX-SMALL-MACS.md) on that computer.');
+    expect(self.ready).toBe(false);
+  });
+
   it('a live oMLX endpoint clears the gap, and a computer advertising no local caps never pays the probe', async () => {
     const pool = (caps: string[]): NodesRegistry => ({ source: 'pool-witness', selfNode: 'home-mac',
       pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
@@ -549,6 +575,19 @@ describe('advertised-scope verdicts', () => {
     expect(self.ready).toBe(true);
   });
 
+  it('an advertised local-model lane with no oMLX binary names oMLX and its commissioning doc', async () => {
+    // home-mac advertises the omlx cap but the probe found no `omlx` binary:
+    // the fix names the software and its doc — "Install it" would not say
+    // what the lane needs. The endpoint answers so only the install gap fires.
+    const upFetch = async () => new Response(JSON.stringify({ data: [{ id: 'm' }] }), { status: 200 });
+    const report = await readNodesDoctor({ view: selfView(poolWithSelf(['omlx'])),
+      probe: fake({ 'home-mac': healthy({ 'local-model': { installed: false, signedIn: false } }) }),
+      omlxEndpoint: { fetch: upFetch as unknown as typeof fetch } });
+    const self = report.nodes[0]!;
+    expect(self.gaps).toContain('home-mac: local-model is not installed. Install oMLX (docs/OMLX-SMALL-MACS.md) on that computer.');
+    expect(self.gaps.filter(g => g.includes('oMLX server'))).toEqual([]);
+  });
+
   it('a community CLI the probe finds installed but the node never advertised gets a lane row and a --caps caveat', async () => {
     // home-mac joined advertising aider only; the probe also found goose
     // installed. The unadvertised lane is real capacity — listed honestly —
@@ -648,6 +687,26 @@ describe('localProbe lane verdicts', () => {
     const reply = localProbe(runFn(() => ({ status: 0 })), home);
     expect(reply.lanes['droid']).toMatchObject({ installed: true, signedIn: 'unknown' });
     expect(reply.lanes['droid']!.reason).toBeUndefined();
+  });
+
+  it('local-model is the oMLX lane: ollama or llama-server alone is not installed, the commissioning venv is', () => {
+    // The lane's caps are the oMLX family capServesLane maps to local-model —
+    // only `omlx`, the CLI `omlx serve` runs from, backs them, so an
+    // ollama/llama-server install must not read as this lane ready. The
+    // documented commissioning venv sits outside binaryCandidates' allowlist
+    // but is still a real install. homeOnly scopes presence to the scratch
+    // home so host binaries cannot leak a verdict.
+    const homeOnly = (path: string) => path.startsWith(home) && executableFile(path);
+    touch('ollama');
+    touch('llama-server');
+    let reply = localProbe(runFn(() => ({ status: 0 })), home, homeOnly);
+    expect(reply.lanes['local-model']).toMatchObject({ installed: false, signedIn: false });
+
+    const venvBin = join(home, '.local', 'share', 'ashlr', 'omlx-venv', 'bin');
+    mkdirSync(venvBin, { recursive: true });
+    writeFileSync(join(venvBin, 'omlx'), '#!/bin/sh\n', { mode: 0o755 });
+    reply = localProbe(runFn(() => ({ status: 0 })), home, homeOnly);
+    expect(reply.lanes['local-model']).toMatchObject({ installed: true, signedIn: true });
   });
 
   it('a community CLI path that is not an executable file is not installed', () => {

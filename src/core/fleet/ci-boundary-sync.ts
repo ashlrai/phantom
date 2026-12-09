@@ -396,6 +396,8 @@ export interface CiBoundarySyncResult {
   pending: number;
   /** Ledger lines that were not JSON objects. */
   malformed: number;
+  /** Bounded failure text when state is 'error'; absent otherwise. */
+  error?: string;
 }
 
 function result(over: Partial<CiBoundarySyncResult>): CiBoundarySyncResult {
@@ -435,6 +437,7 @@ function failAppend(
 ): CiBoundarySyncResult {
   return result({
     state: 'error',
+    error: 'jobs ledger append failed',
     ledgerState: ledger.state,
     ledgerTruncated: ledger.state === 'read' && ledger.truncated,
     stateFile,
@@ -654,7 +657,7 @@ export async function syncCiBoundaries(opts: CiBoundarySyncOptions = {}): Promis
       stateJobs: state.size,
       ...baseCounts(),
     });
-  } catch {
-    return result({ state: 'error' });
+  } catch (err) {
+    return result({ state: 'error', error: err instanceof Error ? err.message : String(err) });
   }
 }

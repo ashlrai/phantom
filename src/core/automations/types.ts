@@ -79,6 +79,11 @@ export type AutomationTrigger = WatchTrigger | GithubIssuesTrigger | CiRedTrigge
 /** `repos: ['*']` = every repo in the standing grant (resolved at firing time). */
 export const AUTOMATION_ALL_GRANT_REPOS = '*' as const;
 
+/** cursor.lastError when a `['*']` github trigger's grant lists no repos to poll — a fleet-wide grant state, not one automation's defect. */
+export const AUTOMATION_POLL_NO_REPOS_ERROR = 'No repos to check — the standing grant lists none.';
+/** cursor.lastError when a `['*']` schedule fires while the grant lists no repos — same fleet-wide state. */
+export const AUTOMATION_RUN_NO_REPOS_ERROR = 'No repos to run on — the standing grant lists none.';
+
 export interface AutomationV1 {
   v: typeof AUTOMATION_SCHEMA_VERSION;
   /** `au_<slug>` — stable, url/branch safe. */
@@ -316,6 +321,10 @@ export interface AutomationCursor {
   branches: Record<string, string>;
   /** Last poll error, plain sentence; null when the last poll worked. */
   lastError: string | null;
+  /** Consecutive trigger checks that ended with lastError set; 0 when the last check worked. */
+  pollErrorStreak: number;
+  /** ISO time the current error streak began; null when the last check worked. */
+  pollErrorSince: string | null;
 }
 
 export interface AutomationStateV1 {

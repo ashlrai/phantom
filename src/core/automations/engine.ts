@@ -52,7 +52,9 @@ import {
   AUTOMATION_ACTIVE_STATES,
   AUTOMATION_ALL_GRANT_REPOS,
   AUTOMATION_LIMITS,
+  AUTOMATION_POLL_NO_REPOS_ERROR,
   AUTOMATION_REPO_PATTERN,
+  AUTOMATION_RUN_NO_REPOS_ERROR,
   VERSE_AUTOMATIONS_PATH,
   formatLocalMinute,
   parseIsoDate,
@@ -260,6 +262,22 @@ interface Collected {
   sourceKind: AutomationSourceKind;
 }
 
+/**
+ * Fold one completed trigger check into the cursor's error streak. Call
+ * only where the check assigned lastError — paths that never polled (not
+ * due, first-sight scheduling, push triggers) leave the streak alone, and
+ * the improve feed's recurrence signal is exactly this count.
+ */
+function notePollOutcome(cursor: AutomationCursor, nowIso: string): void {
+  if (cursor.lastError === null) {
+    cursor.pollErrorStreak = 0;
+    cursor.pollErrorSince = null;
+    return;
+  }
+  cursor.pollErrorStreak += 1;
+  cursor.pollErrorSince ??= nowIso;
+}
+
 /** Read the trigger's source. `force` ignores the poll interval / schedule (a manual run). */
 async function collectEvents(automation: AutomationV1, cursorIn: AutomationCursor, ctx: Ctx, now: Date, force: boolean): Promise<Collected> {
   const cursor: AutomationCursor = JSON.parse(JSON.stringify(cursorIn)) as AutomationCursor;
@@ -289,7 +307,8 @@ async function collectEvents(automation: AutomationV1, cursorIn: AutomationCurso
         }
       }
       cursor.lastPolledAt = nowIso;
-      cursor.lastError = errors[0] ?? (repos.length === 0 ? 'No repos to check — the standing grant lists none.' : null);
+      cursor.lastError = errors[0] ?? (repos.length === 0 ? AUTOMATION_POLL_NO_REPOS_ERROR : null);
+      notePollOutcome(cursor, nowIso);
       return { events, cursor, sourceKind: t.kind };
     }
     case 'watch': {
@@ -318,12 +337,14 @@ async function collectEvents(automation: AutomationV1, cursorIn: AutomationCurso
             text: 'Notification draft for Mason: the watch condition matched. Review before sending on your channel. Probe output is withheld.', url: null, ref: nowIso });
         }
       } catch { cursor.lastError = 'Watch probe failed or returned invalid JSON; output withheld.'; }
+      notePollOutcome(cursor, nowIso);
       return { events, cursor, sourceKind: 'watch' };
     }
     case 'schedule': {
       const parsed = parseRrule(t.rrule);
       if (!parsed.ok) {
         cursor.lastError = parsed.error;
+        notePollOutcome(cursor, nowIso);
         return { events, cursor, sourceKind: 'schedule' };
       }
       let occurrence: string | null = null;
@@ -345,7 +366,8 @@ async function collectEvents(automation: AutomationV1, cursorIn: AutomationCurso
         for (const repo of repos) {
           events.push({ repo, vars: { occurrence }, title: `${automation.name} — ${repo} (${label})`, text: '', url: null, ref: occurrence });
         }
-        cursor.lastError = repos.length === 0 ? 'No repos to run on — the standing grant lists none.' : null;
+        cursor.lastError = repos.length === 0 ? AUTOMATION_RUN_NO_REPOS_ERROR : null;
+        notePollOutcome(cursor, nowIso);
       }
       cursor.lastPolledAt = nowIso;
       return { events, cursor, sourceKind };
@@ -725,7 +747,9 @@ async function tickOnce(deps: AutomationEngineDeps): Promise<AutomationsTickSumm
     try {
       collected = await collectEvents(automation, cursor, ctx, now, false);
     } catch {
-      collected = { events: [], cursor: { ...cursor, lastPolledAt: now.toISOString(), lastError: 'The trigger check failed; it will retry.' }, sourceKind: automation.trigger.kind };
+      const failed: AutomationCursor = { ...cursor, lastPolledAt: now.toISOString(), lastError: 'The trigger check failed; it will retry.' };
+      notePollOutcome(failed, now.toISOString());
+      collected = { events: [], cursor: failed, sourceKind: automation.trigger.kind };
     }
     summary.polled += 1;
     await mutateState(ctx, (s) => { s.cursors[automation.id] = collected.cursor; });

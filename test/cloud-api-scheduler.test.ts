@@ -47,7 +47,7 @@ vi.mock('../src/core/improve/measure-sync.js', () => ({ syncImproveMeasurements:
 const betScoring = vi.hoisted(() => ({
   syncBetScoring: vi.fn(async () => ({
     intact: true, bets: 0, launched: 0, ignored: 0, decisions: 0, appended: 0, kept: 0, killed: 0, hold: 0,
-    reason: 'no-launched-bets' as const,
+    reason: 'no-launched-bets' as string,
   })),
 }));
 vi.mock('../src/core/metrics/bets-score-sync.js', () => ({ syncBetScoring: betScoring.syncBetScoring }));
@@ -276,6 +276,61 @@ describe('cadence', () => {
     Object.assign(stop, { kill: false, paused: false });
   });
 
+  it('journals every scheduled-sync pass to the runs-dir pass journal', async () => {
+    core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    const journalPath = path.join(home, '.ashlr-runs', 'metrics', 'improve-scheduled-syncs.jsonl');
+    const rows = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const bySync = new Map(rows.map((r) => [r['sync'], r]));
+    expect([...bySync.keys()].sort()).toEqual(['bets-score', 'ci-metrics', 'loop-report']);
+    for (const row of bySync.values()) {
+      expect(row['v']).toBe(1);
+      expect(row['state']).toBe('ok');
+      expect(row['signals']).toEqual([]);
+      expect(row['intact']).toBe(true);
+    }
+  });
+
+  it('journals degraded and thrown scheduled syncs without blocking the pass', async () => {
+    core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
+    betScoring.syncBetScoring.mockResolvedValueOnce({
+      intact: false, bets: 1, launched: 1, ignored: 0, decisions: 0, appended: 0, kept: 0, killed: 0, hold: 0,
+      reason: 'ledger-unavailable',
+    });
+    loopReport.syncLoopReport.mockRejectedValueOnce(new Error('loop boom'));
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    expect(betScoring.syncBetScoring).toHaveBeenCalledTimes(1);
+    expect(loopReport.syncLoopReport).toHaveBeenCalledTimes(1);
+    const journalPath = path.join(home, '.ashlr-runs', 'metrics', 'improve-scheduled-syncs.jsonl');
+    const rows = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const bets = rows.find((r) => r['sync'] === 'bets-score');
+    expect(bets).toMatchObject({ state: 'degraded', signals: ['gate-unreadable'], intact: false });
+    expect(String(bets!['detail'])).toContain('ledger-unavailable');
+    const loop = rows.find((r) => r['sync'] === 'loop-report');
+    expect(loop).toMatchObject({ state: 'error', signals: ['pass-error'], intact: null });
+    expect(String(loop!['detail'])).toContain('loop boom');
+    // The ci-metrics job still journals its own healthy pass.
+    const ci = rows.find((r) => r['sync'] === 'ci-metrics');
+    expect(ci).toMatchObject({ state: 'ok', signals: [] });
+  });
+
+  it('a failing scheduled sync still journals its pass-error row', async () => {
+    core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
+    ciMetricsSync.syncCiMetrics.mockRejectedValueOnce(new Error('ci sweep boom'));
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    const journalPath = path.join(home, '.ashlr-runs', 'metrics', 'improve-scheduled-syncs.jsonl');
+    const rows = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const ci = rows.find((r) => r['sync'] === 'ci-metrics');
+    expect(ci).toMatchObject({ state: 'error', signals: ['pass-error'], intact: null });
+    expect(String(ci!['detail'])).toContain('ci sweep boom');
+  });
+
   it('syncs backlog PRs into the outcome ledger before the launch pick', async () => {
     core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
     outcomes.syncCloudBacklogOutcomes.mockReturnValue({ intact: true, reasons: [], registered: 2, appended: 4 });
@@ -300,6 +355,139 @@ describe('cadence', () => {
     expect(observations.syncCloudOutcomeObservations.mock.invocationCallOrder[0])
       .toBeLessThan(core.runSelfImprove.mock.invocationCallOrder[0]);
     expect(log).toHaveBeenCalledWith('cloud improve: registered 2 backlog PR(s) into the outcome ledger');
+  });
+
+  it('journals every outcome-ledger sync pass to the runs-dir pass journal', async () => {
+    core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    const journalPath = path.join(home, '.ashlr-runs', 'metrics', 'improve-outcome-syncs.jsonl');
+    const rows = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const bySync = new Map(rows.map((r) => [r['sync'], r]));
+    expect([...bySync.keys()].sort()).toEqual(['measurement', 'observation', 'registration']);
+    for (const row of bySync.values()) {
+      expect(row['v']).toBe(1);
+      expect(row['state']).toBe('ok');
+      expect(row['signals']).toEqual([]);
+    }
+  });
+
+  it('journals degraded and thrown outcome syncs without blocking the launch', async () => {
+    core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
+    outcomes.syncCloudBacklogOutcomes.mockReturnValue({ intact: false, reasons: ['digest mismatch'], registered: 0, appended: 0 });
+    observations.syncCloudOutcomeObservations.mockImplementation(() => { throw new Error('observe boom'); });
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    expect(core.runSelfImprove).toHaveBeenCalledWith({ count: 1, auto: true });
+    const journalPath = path.join(home, '.ashlr-runs', 'metrics', 'improve-outcome-syncs.jsonl');
+    const rows = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const registration = rows.find((r) => r['sync'] === 'registration');
+    expect(registration).toMatchObject({ state: 'degraded', signals: ['ledger-unreadable'], intact: false });
+    const observation = rows.find((r) => r['sync'] === 'observation');
+    expect(observation).toMatchObject({ state: 'error', signals: ['pass-error'], intact: null, appended: null });
+    expect(String(observation!['detail'])).toContain('observe boom');
+    // The measurement job still journals its own healthy pass.
+    const measurement = rows.find((r) => r['sync'] === 'measurement');
+    expect(measurement).toMatchObject({ state: 'ok', signals: [] });
+  });
+
+  it('journals every launch pick to the runs-dir pass journal', async () => {
+    core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    const journalPath = path.join(home, '.ashlr-runs', 'metrics', 'improve-launch-passes.jsonl');
+    const rows = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ v: 1, state: 'ok', signals: [], launched: 0, skipped: 0 });
+  });
+
+  it('journals designed refusals clean and adverse verdicts as signals', async () => {
+    core.runSelfImprove.mockResolvedValue({
+      launched: [],
+      skipped: [
+        { itemId: 'a', reason: 'Self-improvement is turned off.', failure: 'budget', satisfied: false },
+        { itemId: 'b', reason: 'Already satisfied on the default branch.', failure: null, satisfied: true },
+      ],
+    });
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    const journalPath = path.join(home, '.ashlr-runs', 'metrics', 'improve-launch-passes.jsonl');
+    const clean = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(clean[0]).toMatchObject({ state: 'ok', signals: [], launched: 0, skipped: 2 });
+    expect(String(clean[0]!['detail'])).toContain('budget=1');
+    expect(String(clean[0]!['detail'])).toContain('satisfied=1');
+
+    stopCloudScheduler();
+    core.runSelfImprove.mockResolvedValue({
+      launched: [],
+      skipped: [{ itemId: 'c', reason: "The Claude seat isn't set up on this computer.", failure: 'seat-unavailable', satisfied: false }],
+    });
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    const all = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const adverse = all[all.length - 1]!;
+    expect(adverse).toMatchObject({ state: 'degraded', signals: ['skip:seat-unavailable'], skipped: 1 });
+  });
+
+  it('a thrown launch pick still journals its pass-error row and the tick logs the failure', async () => {
+    core.runSelfImprove.mockRejectedValue(new Error('pick boom'));
+    const log = vi.fn();
+    startCloudScheduler({}, { log });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    const journalPath = path.join(home, '.ashlr-runs', 'metrics', 'improve-launch-passes.jsonl');
+    const rows = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const pick = rows.find((r) => r['state'] === 'error');
+    expect(pick).toMatchObject({ signals: ['pass-error'], launched: null, skipped: null });
+    expect(String(pick!['detail'])).toContain('pick boom');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('cloud improve failed (pick boom)'));
+  });
+
+  it('logs the discovery pass error count the pass journal records', async () => {
+    core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
+    discover.autoDiscover.mockResolvedValueOnce({ ran: true, added: 0, errors: ['fleetLearningBacklogItems: boom', 'issues: gh 502'] });
+    const log = vi.fn();
+    startCloudScheduler({}, { log });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    expect(log).toHaveBeenCalledWith('cloud improve: discovery pass recorded 2 error(s)');
+    // A clean pass logs nothing about discovery.
+    log.mockClear();
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_EVERY_MS);
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('discovery pass recorded'));
+  });
+
+  it('a thrown discovery pass journals its failure and never blocks the launch', async () => {
+    core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
+    outcomes.syncCloudBacklogOutcomes.mockReturnValue({ intact: true, reasons: [], registered: 1, appended: 2 });
+    discover.autoDiscover.mockRejectedValueOnce(new Error('discover boom'));
+    // The pass-failure path's first dynamic import of the real journal
+    // module loads it through vite-node — real fs I/O that fake-timer
+    // advancement never awaits — so warm the module cache before the tick.
+    await import('../src/core/improve/discovery-pass-journal.js');
+    const log = vi.fn();
+    startCloudScheduler({}, { log });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    // Discovery failing never stops the launch: the outcome syncs and the
+    // launch pick behind it still ran this tick.
+    expect(outcomes.syncCloudBacklogOutcomes).toHaveBeenCalledTimes(1);
+    expect(observations.syncCloudOutcomeObservations).toHaveBeenCalledTimes(1);
+    expect(core.runSelfImprove).toHaveBeenCalledWith({ count: 1, auto: true });
+    // The failed pass journaled under the 'autoDiscover' source the
+    // pass-level catch uses — added stays null, never zeroed.
+    const journalPath = path.join(home, '.ashlr-runs', 'metrics', 'improve-discovery.jsonl');
+    const rows = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const failed = rows.find((r) =>
+      Array.isArray(r['errors']) && (r['errors'] as string[]).some((e) => e.startsWith('autoDiscover:')));
+    expect(failed).toMatchObject({ v: 1, added: null });
+    expect((failed!['errors'] as string[])[0]).toContain('discover boom');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('discovery pass failed (discover boom)'));
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('cloud improve failed'));
   });
 
   it('a failing outcome sync never blocks the launch, and Stop holds it too', async () => {

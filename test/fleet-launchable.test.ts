@@ -53,7 +53,10 @@ describe('fleet launchable', () => {
       { lane: 'PARKEDx', free: 0, launchable: 0 },
     ] });
     status({ alpha: { target: 5, running: 1 } });
-    expect(await cmdFleetLaunchable(['--json'])).toBe(1);
+    // beta's lane is gone from the status set, so its hinted row reads as
+    // open-equivalent supply the market routes like lane-open work — it
+    // covers alpha's fourth free slot instead of vanishing.
+    expect(await cmdFleetLaunchable(['--json'])).toBe(0);
     rmSync(join(queue, 'FILLER_HOLD'));
     expect(await cmdFleetLaunchable(['--json'])).toBe(0);
     expect(report().lanes[0].launchable).toBe(4);
@@ -99,17 +102,19 @@ describe('fleet launchable', () => {
       ['RQ-OPEN1', 'work', 'alpha', 'work', prompt, spec({ preferred_lane: null })].join('\t'),
       // empty lane cell with no requirements is lane-open
       ['RQ-OPEN2', 'work', '', 'work', prompt].join('\t'),
-      // a hint to a lane the status does not list is neither supply nor open
+      // a hint to a lane the status does not list is open-equivalent supply:
+      // the market routes it like lane-open work under unknown_preference
       ['RQ-GHOST', 'work', 'alpha', 'work', prompt, spec({ preferred_lane: 'ghost' })].join('\t'),
       // specs the market rejects are dead work, never launchable
       ['RQ-BADC', 'work', 'alpha', 'work', prompt, spec({ preferred_lane: 'CLAUDE!' })].join('\t'),
       ['RQ-BADK', 'work', 'alpha', 'work', prompt, spec({ bogus: 1 })].join('\t'),
       ['RQ-BADJSON', 'work', 'alpha', 'work', prompt, 'not-json'].join('\t'),
     ].join('\n'));
-    // alpha: 2 free, 0 hinted; beta: 1 free, 1 hinted; 2 lane-open rows can
-    // fill either lane, so no lane is under-supplied.
+    // alpha: 2 free, 0 hinted; beta: 1 free, 1 hinted; 3 lane-open rows (two
+    // explicit plus the unknown-lane hint the market routes as open work)
+    // can fill either lane, so no lane is under-supplied.
     expect(await cmdFleetLaunchable(['--json'])).toBe(0);
-    expect(report()).toMatchObject({ openRows: 2, lanes: [
+    expect(report()).toMatchObject({ openRows: 3, lanes: [
       { lane: 'alpha', free: 2, launchable: 0 },
       { lane: 'beta', free: 1, launchable: 1 },
     ] });
@@ -271,6 +276,28 @@ describe('fleet launchable', () => {
     expect(report()).toMatchObject({ openRows: 1, lanes: [
       { lane: 'claude', free: 2, launchable: 1, scored: 1, blocked: {}, openSupply: 1 },
       { lane: 'codex-local', free: 1, launchable: 1, scored: 1, blocked: {}, openSupply: 0 },
+    ] });
+  });
+  it('counts a hint naming no status lane as open supply through the market', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    // claude's one free slot is covered by the unknown-hint row's open
+    // supply; codex-local runs full and takes no open work anyway.
+    status({ claude: { target: 1, running: 0 }, 'codex-local': { target: 1, running: 1 } });
+    writeFileSync(join(queue, 'slots.json'), '{}');
+    writeFileSync(join(queue, 'ready.tsv'), [
+      // The market routes an unknown-lane hint like open work
+      // (unknown_preference override, identical eligibility): shared supply.
+      ['RQ-GHOST', 'repo', 'claude', 'work', prompt, JSON.stringify({ preferred_lane: 'ghost' })].join('\t'),
+      // A local-execution hint whose lane is not running is dead supply on
+      // every lane (local_execution_required), never open work.
+      ['RQ-LOCALGHOST', 'repo', 'claude', 'work', prompt, JSON.stringify({ preferred_lane: 'omlx' })].join('\t'),
+    ].join('\n'));
+    mkdirSync(join(queue, 'prompts'), { recursive: true });
+    expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+    expect(report()).toMatchObject({ openRows: 1, lanes: [
+      { lane: 'claude', free: 1, launchable: 0, scored: 0, blocked: {}, openSupply: 1 },
+      { lane: 'codex-local', free: 0, launchable: 0, scored: 0, blocked: {}, openSupply: 0 },
     ] });
   });
   it('weighs live .diskguard marks against the published disk gate in the measured replay', async () => {

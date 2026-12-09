@@ -11,10 +11,11 @@ import { CHANNEL_IDS, type ChannelAdapter, type ChannelId, type DeliverResult } 
 import { getChannelAdapter, listChannelRegistry } from '../agents/channel-registry.js';
 import { readLocalSendPolicy } from '../agents/send-gate.js';
 import { createDraft } from '../cos/drafts.js';
+import { parseSince } from '../fleet/agent-messages.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { COMMS_AGENT_ROLE } from './role.js';
 import {
-  decideSend, readKillState, readPauseState,
+  COMMS_TRANSPORTS, decideSend, isCommsTransport, readKillState, readPauseState,
   type CommsTransport, type KillState, type LinkedInMode, type SendAttempt, type StandingApproval,
 } from './policy.js';
 import { routeCommsLane } from './route.js';
@@ -22,7 +23,7 @@ import {
   appendArchive, appendDraft, appendOwnerNotice, appendRunRecord, appendSendLog, listDrafts, readInbox, readOwnerApprovals, readOwnerNotices, readRunHistory, readRunJournal, readSendLog, writeInbox,
   type ApprovalsReason, type CommsDraft, type CommsRunRecord, type OwnerApprovals,
 } from './store.js';
-import { classifyMessage, triageInbox, type InboxMessage, type MailClass, type TriageSummary } from './triage.js';
+import { classifyMessage, MAIL_CLASSES, triageInbox, type InboxMessage, type MailClass, type TriageSummary } from './triage.js';
 
 export interface LinkedInConnector {
   mode: 'official-api' | 'sanctioned-connector';
@@ -824,6 +825,136 @@ export async function commsInbox(
   };
 }
 
+/**
+ * The one argument rule every MCP surface applies to the comms-agent
+ * `drafts`, `inbox` and `runs` reads: `ashlr_comms_agent_drafts` /
+ * `ashlr_comms_agent_inbox` / `ashlr_comms_agent_runs` on the native gateway and
+ * `fleet_comms_agent_drafts` / `fleet_comms_agent_inbox` /
+ * `fleet_comms_agent_runs` on the isolated
+ * fleet server all parse caller arguments through these functions, so a
+ * value one surface accepts can never mean something different — or be
+ * refused — on another, and the fleet server's parse-to-null contract and
+ * the native handler's throw contract are two renderings of the same
+ * verdict. `ok: false` carries the exact message the native handler threw
+ * before the rule moved here; the fleet adapter maps it to `null` and the
+ * server refuses the call before any store read runs. Keys outside the
+ * read's own argument set are refused outright — caller roots, paths,
+ * working directories and environment overrides are never arguments.
+ */
+export type CommsAgentArgsParse<T> = { ok: true; filter: T } | { ok: false; error: string };
+
+const COMMS_AGENT_DRAFTS_ARG_KEYS: ReadonlySet<string> = new Set([
+  'status', 'transport', 'to', 'contains', 'since', 'before', 'id', 'messageId', 'limit',
+]);
+const COMMS_AGENT_INBOX_ARG_KEYS: ReadonlySet<string> = new Set([
+  'transport', 'class', 'from', 'id', 'contains', 'since', 'before', 'limit',
+]);
+
+/**
+ * The shared `since`/`before` window rule both reads keep: each present
+ * bound must be a string `parseSince` resolves — 15m, 2h, 1d, epoch ms or
+ * an ISO time — landing on the filter as epoch ms. Returns the refusal
+ * message, or null once both bounds are applied.
+ */
+function commsAgentWindow(args: Record<string, unknown>, filter: { since?: number; before?: number }): string | null {
+  for (const key of ['since', 'before'] as const) {
+    const raw = args[key];
+    if (raw === undefined) continue;
+    if (typeof raw !== 'string') return `${key} must be 15m, 2h, 1d, epoch ms or an ISO time.`;
+    const resolved = parseSince(raw);
+    if (resolved === null) return `${key} must be 15m, 2h, 1d, epoch ms or an ISO time.`;
+    filter[key] = resolved;
+  }
+  return null;
+}
+
+/** Parse `ashlr_comms_agent_drafts` / `fleet_comms_agent_drafts` arguments into the `commsDrafts` filter. */
+export function parseCommsAgentDraftsArgs(args: Record<string, unknown>): CommsAgentArgsParse<CommsDraftsFilter> {
+  if (Object.keys(args).some(key => !COMMS_AGENT_DRAFTS_ARG_KEYS.has(key))) {
+    return { ok: false, error: 'unknown argument.' };
+  }
+  const transport = args.transport;
+  if (transport !== undefined && (typeof transport !== 'string' || !isCommsTransport(transport))) {
+    return { ok: false, error: `transport must be one of: ${COMMS_TRANSPORTS.join(', ')}.` };
+  }
+  const to = args.to;
+  if (to !== undefined && (typeof to !== 'string' || to.trim() === '' || to.length > COMMS_DRAFTS_TO_MAX)) {
+    return { ok: false, error: `to must be a non-empty recipient of at most ${COMMS_DRAFTS_TO_MAX} characters.` };
+  }
+  const contains = args.contains;
+  if (contains !== undefined && (typeof contains !== 'string' || contains.trim() === '' || contains.length > COMMS_DRAFTS_CONTAINS_MAX)) {
+    return { ok: false, error: `contains must be a non-empty needle of at most ${COMMS_DRAFTS_CONTAINS_MAX} characters.` };
+  }
+  const id = args.id;
+  if (id !== undefined && (typeof id !== 'string' || id.trim() === '' || id.length > 128)) {
+    return { ok: false, error: 'id must be a non-empty draft id of at most 128 characters.' };
+  }
+  const messageId = args.messageId;
+  if (messageId !== undefined && (typeof messageId !== 'string' || messageId.trim() === '' || messageId.length > 128)) {
+    return { ok: false, error: 'messageId must be a non-empty inbox message id of at most 128 characters.' };
+  }
+  const limit = args.limit;
+  if (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > COMMS_DRAFTS_LIMIT_MAX)) {
+    return { ok: false, error: `limit must be an integer between 1 and ${COMMS_DRAFTS_LIMIT_MAX}.` };
+  }
+  const status = args.status;
+  if (status !== undefined && (typeof status !== 'string' || !(COMMS_DRAFT_STATUSES as readonly string[]).includes(status))) {
+    return { ok: false, error: `status must be one of: ${COMMS_DRAFT_STATUSES.join(', ')}.` };
+  }
+  const filter: CommsDraftsFilter = {};
+  if (status !== undefined) filter.status = status as CommsDraftStatusFilter;
+  if (transport !== undefined) filter.transport = transport;
+  if (to !== undefined) filter.to = to.trim();
+  if (contains !== undefined) filter.contains = contains;
+  if (id !== undefined) filter.id = id.trim();
+  if (messageId !== undefined) filter.messageId = messageId.trim();
+  if (limit !== undefined) filter.limit = limit;
+  const windowError = commsAgentWindow(args, filter);
+  if (windowError !== null) return { ok: false, error: windowError };
+  return { ok: true, filter };
+}
+
+/** Parse `ashlr_comms_agent_inbox` / `fleet_comms_agent_inbox` arguments into the `commsInbox` filter. */
+export function parseCommsAgentInboxArgs(args: Record<string, unknown>): CommsAgentArgsParse<CommsInboxFilter> {
+  if (Object.keys(args).some(key => !COMMS_AGENT_INBOX_ARG_KEYS.has(key))) {
+    return { ok: false, error: 'unknown argument.' };
+  }
+  const transport = args.transport;
+  if (transport !== undefined && (typeof transport !== 'string' || !isCommsTransport(transport))) {
+    return { ok: false, error: 'transport must be a Comms transport.' };
+  }
+  const mailClass = args.class;
+  if (mailClass !== undefined && (typeof mailClass !== 'string' || !(MAIL_CLASSES as readonly string[]).includes(mailClass))) {
+    return { ok: false, error: `class must be one of: ${MAIL_CLASSES.join(', ')}.` };
+  }
+  const from = args.from;
+  if (from !== undefined && (typeof from !== 'string' || from.trim() === '' || from.length > COMMS_INBOX_FROM_MAX)) {
+    return { ok: false, error: `from must be a non-empty sender of at most ${COMMS_INBOX_FROM_MAX} characters.` };
+  }
+  const id = args.id;
+  if (id !== undefined && (typeof id !== 'string' || id.trim() === '' || id.length > 128)) {
+    return { ok: false, error: 'id must be a non-empty message id of at most 128 characters.' };
+  }
+  const contains = args.contains;
+  if (contains !== undefined && (typeof contains !== 'string' || contains.trim() === '' || contains.length > COMMS_DRAFTS_CONTAINS_MAX)) {
+    return { ok: false, error: 'contains must be a non-empty string.' };
+  }
+  const limit = args.limit;
+  if (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > COMMS_DRAFTS_LIMIT_MAX)) {
+    return { ok: false, error: `limit must be an integer between 1 and ${COMMS_DRAFTS_LIMIT_MAX}.` };
+  }
+  const filter: CommsInboxFilter = {};
+  if (transport !== undefined) filter.transport = transport;
+  if (mailClass !== undefined) filter.class = mailClass as MailClass;
+  if (from !== undefined) filter.from = from.trim();
+  if (id !== undefined) filter.id = id.trim();
+  if (contains !== undefined) filter.contains = contains;
+  if (limit !== undefined) filter.limit = limit;
+  const windowError = commsAgentWindow(args, filter);
+  if (windowError !== null) return { ok: false, error: windowError };
+  return { ok: true, filter };
+}
+
 /** Largest page `runs --limit` returns — the same cap the drafts and inbox
  * reads keep, since a run record carries a pass's full triage summaries. */
 export const COMMS_RUNS_LIMIT_MAX = COMMS_DRAFTS_LIMIT_MAX;
@@ -857,6 +988,24 @@ export interface CommsRunsResult {
   /** Newest first — the journal's own append order reversed, so `runs[0]`
    * is the same record `status.lastRun` reports. */
   runs: CommsRunSummary[];
+}
+
+const COMMS_AGENT_RUNS_ARG_KEYS: ReadonlySet<string> = new Set(['since', 'before', 'limit']);
+
+/** Parse `ashlr_comms_agent_runs` / `fleet_comms_agent_runs` arguments into the `commsRuns` filter — the same shared rule the drafts and inbox reads keep. */
+export function parseCommsAgentRunsArgs(args: Record<string, unknown>): CommsAgentArgsParse<CommsRunsFilter> {
+  if (Object.keys(args).some(key => !COMMS_AGENT_RUNS_ARG_KEYS.has(key))) {
+    return { ok: false, error: 'unknown argument.' };
+  }
+  const limit = args.limit;
+  if (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > COMMS_RUNS_LIMIT_MAX)) {
+    return { ok: false, error: `limit must be an integer between 1 and ${COMMS_RUNS_LIMIT_MAX}.` };
+  }
+  const filter: CommsRunsFilter = {};
+  if (limit !== undefined) filter.limit = limit;
+  const windowError = commsAgentWindow(args, filter);
+  if (windowError !== null) return { ok: false, error: windowError };
+  return { ok: true, filter };
 }
 
 /**
@@ -894,6 +1043,114 @@ export async function commsRuns(runsDir: string, filter: CommsRunsFilter = {}): 
     truncated: page.length < matched.length,
     skipped: store.skipped,
     runs: page.map(commsRunSummary),
+  };
+}
+
+/** Largest page `sends --limit` returns — the same cap every comms-agent
+ * read keeps. */
+export const COMMS_SENDS_LIMIT_MAX = COMMS_DRAFTS_LIMIT_MAX;
+
+/** One confirmed send as the `sends` read reports it: the send-log entry's
+ * own routing fields minus `credentialHandle`. The store keeps the `phm_*`
+ * secrets handle name so a later audit can name the credential, but no read
+ * surface prints it — the same contract `CommsRunSend` keeps by carrying no
+ * handle field — so a `phm comms-agent sends` page never emits a handle. */
+export interface CommsSendRecord {
+  at: string;
+  transport: CommsTransport;
+  recipient: string;
+  result: 'sent';
+}
+
+export interface CommsSendsFilter {
+  /** Narrow to one transport (`email`, `imessage`, `linkedin`, `bus`,
+   * `slack`, `telegram`, `handoff`). */
+  transport?: CommsTransport;
+  /** Keep only sends whose recipient strictly equals this value — the same
+   * exact-match rule `drafts --to` keeps, never a case-folded or substring
+   * match; `--contains` is the partial-recipient read. */
+  to?: string;
+  /** Keep only sends whose recipient carries the needle as a
+   * case-insensitive substring under the shared whitespace-collapsed
+   * `--contains` rule — the only free-text field a send record keeps, since
+   * the log stores routing metadata, never a body. */
+  contains?: string;
+  /** Keep only sends whose `at` stamp parses to at or after this epoch ms;
+   * `before` is the exclusive upper bound, composing into one
+   * [since, before) window on when the send completed — the same rule
+   * `runs --since`/`--before` keeps on the pass's `at`. A record whose `at`
+   * does not parse as a date proves no membership, so it drops out under
+   * either bound rather than guessing a time — unknown stays out, never
+   * counted as recent or old. */
+  since?: number;
+  before?: number;
+  /** Cap the returned page, newest first; `matched` still reports the true
+   * filtered total. */
+  limit?: number;
+}
+
+export interface CommsSendsResult {
+  ok: true;
+  schema: 'comms-agent.sends.v1';
+  /** The true filtered total before `limit` clipped the page — verified
+   * records only; `skipped` qualifies the coverage behind it. */
+  matched: number;
+  truncated: boolean;
+  /** Damaged send-log.jsonl rows the tolerant fold skipped while reading —
+   * the verified count, 0 on a clean or absent log, so a partial read never
+   * passes as the complete send history. */
+  skipped: number;
+  /** Newest first — the log's own append order reversed, so `sends[0]` is
+   * the most recent confirmed send, paralleling `runs[0]`'s newest pass. */
+  sends: CommsSendRecord[];
+}
+
+/**
+ * The send-log history read `status.sendsLogged` only ever answers the count
+ * of: every verified confirmed send, newest first, each projected without
+ * its `credentialHandle` — the delivery audit `runs[].sends[]` cannot give,
+ * since a run record keeps only per-pass outcome counts and reasons, not the
+ * flat per-send ledger of what actually went out, to whom, over which
+ * transport, when. `matched` is the filtered total before `limit` clips the
+ * page and `truncated` marks a clipped page — the same honest-truncation
+ * pair `commsRuns` reports. An absent log is a verified-empty read and an
+ * unreadable or malformed one throws like every other private store read —
+ * unknown stays an error, never an empty list. `skipped` counts the damaged
+ * `send-log.jsonl` rows the tolerant fold could not use, so a torn row that
+ * could be a confirmed send is named rather than silently absent.
+ */
+export async function commsSends(runsDir: string, filter: CommsSendsFilter = {}): Promise<CommsSendsResult> {
+  const store = await readSendLog(runsDir);
+  const to = filter.to?.trim();
+  const needle = commsContainsNeedle(filter.contains);
+  const hasWindow = filter.since !== undefined || filter.before !== undefined;
+  const matched = [...store.entries].reverse().filter(entry => {
+    if (filter.transport !== undefined && entry.transport !== filter.transport) return false;
+    if (to !== undefined && to !== '' && entry.recipient !== to) return false;
+    if (needle !== undefined
+        && !scrubSecrets(entry.recipient).toLowerCase().replace(/\s+/g, ' ').includes(needle)) return false;
+    if (hasWindow) {
+      const at = Date.parse(entry.at);
+      if (!Number.isFinite(at)
+          || (filter.since !== undefined && at < filter.since)
+          || (filter.before !== undefined && at >= filter.before)) return false;
+    }
+    return true;
+  });
+  const limit = filter.limit;
+  const page = limit === undefined ? matched : matched.slice(0, Math.max(0, limit));
+  return {
+    ok: true,
+    schema: 'comms-agent.sends.v1',
+    matched: matched.length,
+    truncated: page.length < matched.length,
+    skipped: store.skipped,
+    sends: page.map(entry => ({
+      at: entry.at,
+      transport: entry.transport,
+      recipient: entry.recipient,
+      result: entry.result,
+    })),
   };
 }
 

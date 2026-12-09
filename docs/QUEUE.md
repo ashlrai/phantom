@@ -660,6 +660,15 @@ null `from` for open work — with per-pair receipt and distinct-job
 counts. Rows that fail the writer's contract (missing
 `resource_plan_under_target` marker, no `expiring_*` code, malformed lane,
 deadline, count or timestamp fields) are skipped rather than guessed.
+Each re-hint also pins the moved row's `max_cost_class` to `included`, so
+the writer records the ceiling transition as `max_cost_class_before` /
+`max_cost_class_after` on the receipt (null `before` is the market's
+metered default); `costClassPinned` counts the receipts whose
+before-ceiling was metered-permitting — null or `metered` — and whose
+after-ceiling is `included`, the re-hints that revoked metered fallback.
+Receipts written before the pair existed carry neither field, so a window
+with no disclosing receipt reports `costClassPinned` as null — unknown,
+never a fabricated zero.
 The jobs and work-market journal readers retain the first line at a byte
 cutoff when it starts on a line boundary. When the cutoff lands inside a
 line, they discard its fragment, including when no newline follows it.
@@ -1270,7 +1279,12 @@ recorded with the capped target in `metrics/work-market.jsonl` as
 `work-market.v1` / `queue_reroute` with `resource_plan_under_target` and
 `expiring_included_quota` or `expiring_reset_bank`; these are not claim or
 route-decision events, so `phm fleet unfed` accounts for them in its own
-`reroutes` fold rather than in `overrides` or `claims`.
+`reroutes` fold rather than in `overrides` or `claims`. Each receipt also
+carries `max_cost_class_before` / `max_cost_class_after` — the row's
+declared cost ceiling before the rewrite (null when the spec leaves it
+undeclared, the market's metered default) and the `included` it is pinned
+to — so the journal records the whole spec mutation the re-hint applied,
+not only the lane move.
 
 ## Dispatch-neutral queue snapshot
 
@@ -1761,7 +1775,10 @@ spec-less row, wins over the lane column; an explicit `null` or empty lane
 cell is lane-open shared supply reported once as `open_rows`, split into
 `open_filler`/`open_real` under the same `FILLER_ID` rule each lane's
 `filler`/`real` split uses (`openRows`/`openFiller`/`openReal` in the core
-result, and `openRows` in `fleet.launchable.v1`), and a row the
+result, and `openRows` in `fleet.launchable.v1`), a hint naming no lane in
+the status set is open-equivalent supply the market routes under an
+`unknown_preference` override and counts the same way (an absent
+local-execution hint stays dead supply), and a row the
 market would reject is dead work, never counted. Rows in any other dialect
 keep the tolerant lane-column read. Each job contributes once, using its first
 valid ready row across all supported formats, including lane-open rows.
@@ -2365,17 +2382,30 @@ merged references is weaker supply than a verified-clean one — the work
 may already be partly or fully on master — so it ranks behind every clean
 candidate instead of dropping: when clean supply runs short the landed
 candidate still emits, last, and its READY line appends a verify-first
-note naming up to three of the merged PRs to check against.
+note naming up to three of the merged PRs to check against. The same
+walk's closed-unmerged half is reported separately as `unmergedRefs`: a
+pull request that referenced the issue, closed, and never merged is a
+completed attempt that landed nothing — for a still-open issue the work
+either arrived another way or the approach was rejected, so it is
+check-first evidence, never a landed-work verdict and never a demotion.
+A candidate carrying only closed-unmerged references keeps its tier, and
+its READY line appends a prior-attempt note naming up to three of the PRs
+to check before assuming untouched supply.
 `sources.timelines` reports that read (`ok` with the issue timelines read,
-`unknown` when none could be read — in which case `mergedRefs` stays empty
-rather than guessing nothing merged), the report's `mergedRefs` names every
-checked candidate found with merged references as `{issue, prs}` pairs —
-`truncated: true` when the walk hit its page bound, the found set a lower
-bound on what referenced the issue — and `mergedRefsUnknown` names the
-checked issues whose timeline did not complete, so an absent `mergedRefs`
-entry is an unrun check, never a verified-clean one. Text mode names the
-landed set once when the check finds merged references and the incomplete
-checks once, beside the in-flight skip notice.
+`unknown` when none could be read — in which case `mergedRefs` and
+`unmergedRefs` stay empty rather than guessing nothing referenced), the
+report's `mergedRefs` names every checked candidate found with merged
+references as `{issue, prs}` pairs — `truncated: true` when the walk hit
+its page bound, the found set a lower bound on what referenced the issue —
+`unmergedRefs` names every checked candidate found with closed-unmerged
+references in the same `{issue, prs}` shape under the same `truncated`
+rule, covering candidates the page bound kept off the list too, and
+`mergedRefsUnknown` names the checked issues whose timeline did not
+complete, so an absent `mergedRefs` or `unmergedRefs` entry is an unrun
+check, never a verified-clean one. Text mode names the landed set once
+when the check finds merged references, the prior-attempt set once when
+it finds closed-unmerged references, and the incomplete checks once,
+beside the in-flight skip notice.
 The same tracker vetting marks `--contributor` reports also vet the lane
 suggestions, here as a ranking verdict rather than a per-item caveat: an
 issue the tracker has assigned, whose conversation is locked, or that
@@ -2408,13 +2438,15 @@ the issue on merge instead of leaving completed work listed as open supply.
 The suggestion order is ranked before the bound: landed candidates —
 issue work the timeline check found a merged pull request referencing —
 trail every verified-clean candidate regardless of marks, tracker-flagged
-candidates trail both tiers, and within each of those three tiers a
+candidates trail both tiers, closed-unmerged attempts change no tier and
+only annotate the emitted line, and within each of those three tiers a
 candidate whose issue carries the maintainer's
 `good first issue` label — the small, well-scoped starter mark — is
 suggested ahead of the tier's other candidates, which keep scan order
 behind it, so bounded starter work is not crowded off the page by tracker
 rank and possibly-landed or tracker-flagged work never leads it; text mode names the landed
-ranking once when the check finds merged references, the flagged set
+ranking once when the check finds merged references, the prior-attempt
+set once when it finds closed-unmerged references, the flagged set
 once when any candidate carries vetting marks, and the starter
 ranking once when an emitted line in the leading tier carries the mark —
 a starter that only reached the landed or flagged tiers still counts
@@ -3021,7 +3053,9 @@ change and writes nothing, and `--json` (schema `queue.action.v1`):
 Every write holds `queue/ready.lock`, edits a fresh read of `queue/ready.tsv` and
 keeps the earlier text in `queue/ready.tsv.bak`. If the dispatcher was in the
 middle of a run and wrote the old queue back, the command says so and exits 1;
-run it again. The Queue pane in the desktop app uses the same calls through
+run it again. A `ready.tsv` past the parser's row bound is refused with
+`queue-too-large` — the command never rewrites a partial parse. The Queue
+pane in the desktop app uses the same calls through
 `GET` and `POST /api/verse/fleet/queue/order`.
 
 ## Batch session results

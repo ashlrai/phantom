@@ -60,4 +60,9 @@ CLI exit codes: 0 success, 1 refused or result missing, 2 invalid usage.
 Unsettled records (`planned`, `held`, `running`) also list fleet-wide in
 the unified comms inbox — `phm comms inbox --source subagents` — one warn
 item per record, since `list` needs a parent id and `result` one record id
-up front. See [the contract](../CONTRACT.md#cross-provider-subagents-subagentv1).
+up front. Both reads are also served on the MCP surfaces as the
+op-discriminated `fleet_subagent`/`ashlr_subagent` tools (`op: list` takes
+`parent`, `op: result` takes the record `id`), sharing the one
+`src/core/subagent/subagent-mcp.ts` adapter so the argument rules and
+projections can never diverge from the CLI. See
+[the contract](../CONTRACT.md#cross-provider-subagents-subagentv1).

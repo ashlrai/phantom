@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { open, readFile } from 'node:fs/promises';
+import { lstat, open, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
@@ -11,7 +11,10 @@ launch target (queue/slots.json target tightened by the controller's effective_t
 and idle slot-hours (launch target minus running, summed over tick gaps).
 Gaps over 15 minutes are skipped as dispatcher downtime. dispatchd.log is read as a bounded
 tail sized to the window; --json reports logTruncated/windowTruncated/coveredFrom when the
-tail cannot reach the window start. ASHLR_RUNS_DIR overrides the root.`;
+tail cannot reach the window start. ASHLR_RUNS_DIR overrides the root.
+Exit 2 on bad flags or when dispatchd.log cannot be read; the failure names the
+probed path — a fleet.idle-slots.v1 error envelope under --json, the same
+sentence in text.`;
 const MAX_GAP_MS = 15 * 60_000;
 
 /**
@@ -92,9 +95,16 @@ function parseTargets(raw: unknown): Map<string, number> {
   return out;
 }
 
+/** The runs root readFleetIdleSlots probes — opts.runsDir, then
+ * ASHLR_RUNS_DIR, then ~/.ashlr-runs — resolved once so a failure message
+ * names the exact dispatchd.log the read missed. */
+function runsRoot(opts: FleetIdleSlotsOptions): string {
+  return opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+}
+
 /** Read-only: never writes files. Returns null when dispatchd.log is unreadable. */
 export async function readFleetIdleSlots(opts: FleetIdleSlotsOptions = {}): Promise<FleetIdleSlots | null> {
-  const root = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const root = runsRoot(opts);
   const hours = opts.hours ?? 2;
   const now = opts.now ?? Date.now();
   const since = now - hours * 3_600_000;
@@ -153,6 +163,36 @@ export async function readFleetIdleSlots(opts: FleetIdleSlotsOptions = {}): Prom
     lanes, totalIdleSlotHours: known.length ? round(known.reduce((s, l) => s + l.idleSlotHours!, 0)) : null };
 }
 
+/**
+ * Why dispatchd.log could not be read, for the failure sentence — the same
+ * missing/unreadable split queueStatusFailureMessage draws for
+ * queue/status.json: ENOENT/ENOTDIR means no dispatcher has written a log at
+ * the probed path (the community first-run case), anything else means the
+ * path resolves but the read was refused. Best-effort: the bounded read
+ * already failed, so this stat only names which side of the split the path
+ * sits on now.
+ */
+async function dispatchdLogFailure(path: string): Promise<'missing' | 'unreadable'> {
+  try {
+    await lstat(path);
+    return 'unreadable';
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'unreadable';
+  }
+}
+
+/** The operator-facing sentence for a failed dispatchd.log read, naming the
+ * exact path probed — the same wording family the queue/status.json reports
+ * print, so the commands can never disagree about what "no fleet" means. */
+function idleSlotsFailureMessage(path: string, failure: 'missing' | 'unreadable'): string {
+  if (failure === 'missing') {
+    return `No dispatchd.log at ${path}: this machine has no fleet dispatcher log. `
+      + 'phm fleet idle-slots reads the local dispatcher\'s tick history — run it on a node running the fleet, or set ASHLR_RUNS_DIR to a runs root that has one.';
+  }
+  return `Cannot read dispatchd.log: ${path} exists but cannot be read.`;
+}
+
 export async function cmdFleetIdleSlots(args: string[], opts: FleetIdleSlotsOptions = {}): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
   let hours = 2, json = false, seenHours = false;
@@ -172,7 +212,17 @@ export async function cmdFleetIdleSlots(args: string[], opts: FleetIdleSlotsOpti
     console.error(usage); return 2;
   }
   const report = await readFleetIdleSlots({ ...opts, hours });
-  if (!report) { console.error('Unable to read dispatchd.log.'); return 1; }
+  if (!report) {
+    // The whole report is this one read, so its failure is classified and
+    // answered the way every sibling lane report answers a missing
+    // dispatcher read — the schema'd error envelope under --json, the same
+    // sentence in text, on stdout, exit 2 — instead of the content-free
+    // stderr line a first run dead-ends on.
+    const logPath = join(runsRoot(opts), 'dispatchd.log');
+    const error = idleSlotsFailureMessage(logPath, await dispatchdLogFailure(logPath));
+    console.log(json ? JSON.stringify({ schema: 'fleet.idle-slots.v1', readOnly: true, error }) : error);
+    return 2;
+  }
   if (json) { console.log(JSON.stringify(report)); return 0; }
   const cell = (n: number | null) => n === null ? 'unknown' : String(n);
   const note = report.windowTruncated

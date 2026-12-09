@@ -48,14 +48,22 @@ channel with each item's reply state — narrowed by `since`/`before`/
 oldest-first with each entry's sender side, channel and source —
 narrowed by `since`/`before`/`limit`/`from`/`channel`/`contains`,
 off the one shared adapter `fleet_leader_thread` re-exports),
+`ashlr_comms_leader_replies` (read; the ranked "what the leader last
+told Mason" digest `phm leader replies` prints — the newest-first
+replies merged from the plan-log tail and MASON-OUTBOX plus the dated
+plan-log entries with their stable `plan-` ids — narrowed by
+`limit`/`contains`/`since`/`before`, off the one shared adapter
+`fleet_leader_replies` re-exports),
 `fleet_comms_thread` on the isolated fleet
 server (the same read with `limit` plus the same eight filters),
 `fleet_owner_history` there too (the archived pages `fleet_comms_thread`
 cannot see, with `before`/`limit` plus the same view slice),
 `fleet_mason_thread` (the same merged cross-channel read
-`ashlr_comms_mason_thread` runs) and
+`ashlr_comms_mason_thread` runs),
 `fleet_leader_thread` (the same merged Leader conversation
-`ashlr_comms_leader_thread` runs). `ashlr_comms`
+`ashlr_comms_leader_thread` runs) and
+`fleet_leader_replies` (the same ranked replies digest
+`ashlr_comms_leader_replies` runs). `ashlr_comms`
 includes the same adapter rollup as `phm comms status --json`, and
 `fleet_comms_status` (the identical status read `ashlr_comms_status`
 runs)/`fleet_comms_inbox` serve the status and pending-item
@@ -420,6 +428,13 @@ projections before `--limit` slices them, and the JSON report then carries
 the observed window produced) and `omitted` (the rows the shown page left
 out) — so a capped filtered read never passes a slice off as the whole match
 set. `replies sync` writes, so it takes none of the filters.
+
+The same `leader.replies.v1` read is on both MCP surfaces —
+`ashlr_comms_leader_replies` on the native gateway and
+`fleet_leader_replies` on the isolated fleet server, off the one shared
+adapter — narrowed by `limit`/`contains`/`since`/`before` under the same
+rules; no caller file or path is accepted and `replies sync` stays a
+CLI-only write.
 
 Run `phm leader replies sync --json` to copy new dated **Reply for Mason**
 blocks from `~/.ashlr-runs/leader/PLAN-LOG.md` into the existing Leader thread.

@@ -13,10 +13,13 @@
  * schedule.
  *
  * appendDiscoveryPass writes one bounded {v:1, at, added, errors[]} row
- * per pass that ran discovery, to <runsDir>/metrics/improve-discovery.jsonl
- * — the same runs-dir journal layout every sibling feed reads. The file
- * is append-only evidence for discovery-errors-backlog.ts; a write
- * failure must never stall discovery, so callers wrap it best-effort.
+ * per pass — both the pass that ran discovery and, since the pass-level
+ * catch journals its own failure under the 'autoDiscover' source with
+ * added:null, the pass that threw before it could — to
+ * <runsDir>/metrics/improve-discovery.jsonl, the same runs-dir journal
+ * layout every sibling feed reads. The file is append-only evidence for
+ * discovery-errors-backlog.ts; a write failure must never stall
+ * discovery, so callers wrap it best-effort.
  */
 import { appendFileSync, closeSync, constants as fsConstants, mkdirSync, openSync } from 'node:fs';
 import { homedir } from 'node:os';

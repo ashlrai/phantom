@@ -113,7 +113,7 @@ describe('ashlr_agent_bus_work_feed argument gates', () => {
       { priority: 'P4' }, { priority: 'p0' }, { priority: '' }, { priority: 0 }, { priority: null },
       { result: 'bogus' }, { result: 'COMPLETE' },
       { job: 'has space' }, { job: '' }, { repo: 'no-slash' }, { repo: 'a/b/c' },
-      { to: 'has space' }, { owner: 5 }, { excludeOwner: 'has space' },
+      { to: 'has space' }, { owner: 5 }, { excludeOwner: 'has space' }, { holder: 'has space' }, { holder: 5 },
       { since: 'not-a-time' }, { before: 'not-a-time' }, { contains: '' }, { contains: '   ' },
       { channel: 'Bad Name' }, { topic: 'Has Space' }, { id: 'has space' },
       { key: 'bogus' }, { key: 'has space' }, { key: 'repo:no-slash' }, { key: 5 }, { key: null },

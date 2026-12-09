@@ -18,7 +18,9 @@
  * router-queue.md `(attrs)` envelope for a spec-less row — wins over the
  * lane column, an explicit `null` or empty lane cell is lane-open shared
  * supply reported once as `openRows` and split into `openFiller`/`openReal`
- * under the same FILLER_ID rule the per-lane counts use, and a row the
+ * under the same FILLER_ID rule the per-lane counts use, a hint naming no
+ * lane in the status set is open-equivalent supply the market routes under
+ * an `unknown_preference` override and counts the same way, and a row the
  * market would reject is dead work, never counted. Rows in any other dialect keep the tolerant
  * lane-column read: they are not dispatcher jobs the market governs.
  * Each job contributes supply once, using its first valid row.
@@ -26,7 +28,7 @@
 import { KNOWN_STATUSES } from './lane-console.js';
 import { dispatcherAdmissionHeadroom, laneLaunchTarget } from './lane-launch-target.js';
 import {
-  admissionLocalGates, derivedRowCodes, marketContext, marketLaneView, readyMarketLine,
+  admissionLocalGates, derivedRowCodes, marketContext, marketHintIsOpen, marketLaneView, readyMarketLine,
   type ReadyMarketRow, type UnfedMarketInputs,
 } from './unfed-market.js';
 
@@ -190,6 +192,14 @@ export function findStarvedLanes(
     ...market, nowMs: market.nowMs ?? now, routerQueue: routerQueue ?? market.routerQueue,
     ...admissionLocalGates(data.admission, data.last_tick),
   });
+  // The lanes this report counts supply for — status.json's set, which
+  // mirrors the dispatcher's view. A market-resolved hint naming none of
+  // them is open-equivalent supply (marketHintIsOpen): the market routes it
+  // like lane-open work under an unknown_preference override, so it joins
+  // openRows instead of matching no lane and vanishing. Tolerant-dialect
+  // rows keep their raw lane read — they are not dispatcher jobs the
+  // market routes.
+  const knownLanes = new Set(Object.keys(data.lanes));
   const split = new Map<string, { filler: number; real: number }>();
   const marketRows = new Map<string, ReadyMarketRow[]>();
   const diskCounts = new Map<string, number>();
@@ -200,6 +210,7 @@ export function findStarvedLanes(
   const attribute = (id: string, lane: string | null, row?: ReadyMarketRow): void => {
     if (countedJobs.has(id)) return;
     countedJobs.add(id);
+    if (row !== undefined && lane !== null && marketHintIsOpen(lane, knownLanes)) lane = null;
     // Only market-evaluated rows can carry the dispatcher's disk mark: the
     // diskguard check runs on dispatcher jobs before market selection, and
     // tolerant ready.tsv dialects are not dispatcher jobs at all.

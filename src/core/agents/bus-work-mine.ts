@@ -44,7 +44,12 @@
  * coordination source serve), the outbound send-gate verdict every bus
  * write verb passes through (`probeLocalWriteGate` — the same read
  * `agents bus status`'s `sendGate` section serves, so the digest and the
- * health probe never disagree on whether writes are being refused) and —
+ * health probe never disagree on whether writes are being refused), the
+ * dispatch→bus mirror's lag verdict (`probeBusMirrorLagSync` — the same
+ * `BusMirrorLagProbe` `agents bus status`'s `busMirror` section serves,
+ * so the digest, the health probe and the unified inbox's `bus-mirror`
+ * source never disagree on whether launches, publishes, lane holds,
+ * incidents and inbox arrivals are reaching the bus) and —
  * on the
  * async `readBusWorkMineWithSeats` read — the bot-seat handoff work
  * (`planSeatHandoffs`, the read `phm bots handoffs` and the unified inbox's
@@ -86,6 +91,7 @@ import { BUS_DEAD_LETTER_ADDRESS, busDeadLetterContainsText, busDeadLetterReport
 import { BUS_PROTOCOL_KEY, BUS_PRIORITIES, isClaimableWork,
   type BusPriority } from '../fleet/bus-envelope.js';
 import { inspectBusWorkClaims, type BusWorkClaimView } from '../fleet/bus-work-claims.js';
+import { probeBusMirrorLagSync, type BusMirrorLagProbe } from '../fleet/bus-mirror-dispatch.js';
 import { readClaimStoreDrift, type ClaimDriftRow, type ClaimDriftSource, type ClaimDriftState,
   type ClaimStoreDrift } from '../fleet/claim-store-drift.js';
 import { busReplyCitations, handoffAnswerScope, isWorkerHandoffBody, workerHandoffAnswered, type BusReplyCitation } from '../fleet/handoff-body.js';
@@ -189,14 +195,32 @@ export interface BusWorkMineOptions {
    * callers use, the same resolution `agents bus status`'s `subagents`
    * probe applies. */
   subagents?: { dir?: string };
+  /** Agent-session store overrides for the `agentSessions` section. `dir`
+   * defaults to the session store's own locator —
+   * `<ASHLR_HOME>/agent-sessions` via `sessionsDir()` — so the section
+   * reads the same `agent-session.v1` directories `phm sessions`,
+   * `agents bus status`'s `agentSessions` probe and the unified inbox's
+   * `agent-sessions` source serve; the digest's frozen `now` is not the
+   * records' clock (`updatedAt` stamps the last observed turn). The
+   * store is host-enrolled like the peer plane and is never relocated by
+   * the digest's `root` override — `dir` is the scratch-root seam tests
+   * and callers use, the same resolution the unified inbox's
+   * `agent-sessions` source applies. Consumed only by the async
+   * agent-sessions read like `forum`; the synchronous read never reads
+   * agent sessions regardless, so the option is a no-op there. */
+  agentSessions?: { dir?: string };
   /** Keep only work that names this job id — the same citation rule
    * `agents bus inbox --job` applies (`busBodyJobMatch`: feed `jobId`
    * bodies, worker-handoff `taskId`s, `job:<id>` thread buckets) joined
    * with the feed-id and board `itemId` identity citations each section
    * already makes. Claimable work receipts name no job citation, so `next`
-   * comes back empty under a job filter; a dead letter's original is a
-   * transport envelope whose protocol-v1 bus body names no job citation
-   * either, so `deadLetters` is honestly empty the same way; `sessions`
+   * comes back empty under a job filter; `deadLetters` keeps reports
+   * whose ORIGINAL retained body names the job under the same
+   * `busBodyJobMatch` join `dead-letters --job` applies — the v2 bus
+   * body the sink kept, which can carry a `work.post`/`status`/`result`
+   * or wake `jobId`, a `worker-handoff` `taskId` or a `job:<id>` thread
+   * label, a dropped payload or a body naming no job never matching;
+   * `sessions`
    * keeps only the open
    * checkpoint whose journal job id equals it; `coordination` ledger
    * records carry no job citation the digest could prove, so the section
@@ -209,7 +233,13 @@ export interface BusWorkMineOptions {
    * envelopes whose body the `busBodyJobMatch` rule accepts;
    * `peerDispatch` keeps journal receipts whose `jobId` equals it;
    * `trail` keeps expired markers whose agent-supplied `jobId` citation
-   * equals it — a marker naming none never matches; every
+   * equals it — a marker naming none never matches;
+   * `agentSessions` keeps rescheduling sessions whose last recorded turn
+   * names that queue `jobId` — a session with no recorded turn cites no
+   * job and never matches, the same rule the unified inbox's
+   * `agent-sessions` items follow; `channels`, `sendGate` and `busMirror`
+   * carry no job citation the digest could prove and stay whole like
+   * they do under every filter; every
    * section's count stays
    * the filtered total, never the unfiltered one. */
   job?: string;
@@ -227,13 +257,15 @@ export interface BusWorkMineOptions {
    * request
    * state/channel/missing-evidence/dependency facts, dead-letter
    * report
-   * facts, peer-mail summaries, peer-dispatch receipt id fields and
-   * trail marker note/worktree text) and
+   * facts, peer-mail summaries, peer-dispatch receipt id fields,
+   * trail marker note/worktree text and agent-session agent/environment
+   * labels, last-turn job id and queue status) and
    * never over ids,
    * claim keys as keys, statuses or routing labels, which keep their own
-   * filters. `channels` is registry context and `sendGate` the outbound
-   * gate verdict — neither is pending work — and both stay unfiltered
-   * like `channels` does under `job`. `coordination` matches the
+   * filters. `channels` is registry context, `sendGate` the outbound
+   * gate verdict and `busMirror` the dispatch→bus mirror-lag verdict —
+   * none is pending work — and all stay unfiltered like `channels` does
+   * under `job`. `coordination` matches the
    * ledger's scrubbed message bodies, proposal repo+task text and return
    * receipt bodies — never record ids or agent labels, which keep their
    * own fields. Every section's count stays the
@@ -255,11 +287,13 @@ export interface BusWorkMineOptions {
    * `at`, coordination ledger records on their own `at` stamp, forum
    * posts on their `createdAt` and expired trail markers on their
    * `leaseUntil` — the instant the claim stopped being held, the same
-   * pending-since the unified inbox reports. An item
+   * pending-since the unified inbox reports — and rescheduling agent
+   * sessions on their `updatedAt`, the last observed turn stamp. An item
    * whose store keeps no timestamp — a claim with `started:null`, a board
    * task — never matches, the same "unknown stays out" rule the unified
-   * inbox's `--since` applies; `channels` is registry context and
-   * `sendGate` the outbound gate verdict — both stay unfiltered like
+   * inbox's `--since` applies; `channels` is registry context, `sendGate`
+   * the outbound gate verdict and `busMirror` the dispatch→bus
+   * mirror-lag verdict — all stay unfiltered like
    * `channels` does under `job`/`contains` — `seats` stays
    * unfiltered because a pending handoff record's `createdAt` stamps the
    * plan read instant, not the held work's age, and `peerDispatch`
@@ -285,8 +319,9 @@ export interface BusWorkMineOptions {
    * receipt, work-board requests on the envelope's recorded `receivedAt`,
    * session checkpoints on the journal's
    * latest revision `at`, coordination ledger records on their own
-   * `at` stamp, forum posts on their `createdAt` and expired trail
-   * markers on their `leaseUntil`. An item stamped exactly at the
+   * `at` stamp, forum posts on their `createdAt`, expired trail
+   * markers on their `leaseUntil` and rescheduling agent sessions on
+   * their `updatedAt`. An item stamped exactly at the
    * cutoff never matches — the bound is exclusive — and an item whose
    * store keeps no timestamp never matches, the same "unknown stays out"
    * rule `since` applies. `inbox` and `wakes` delegate both bounds to their
@@ -294,8 +329,8 @@ export interface BusWorkMineOptions {
    * `readAgentWakes`' `filter.before` on the hint's queue time, each the
    * same exclusive `receivedAt < before`/`at < before` match every other
    * bus read's `--before` applies — so the cutoff reaches them like every
-   * other section; `channels`, `sendGate`, `seats` and `peerDispatch`
-   * stay unfiltered
+   * other section; `channels`, `sendGate`, `busMirror`, `seats` and
+   * `peerDispatch` stay unfiltered
    * like they do
    * under `since`, `coordination` bounds each ledger record's `at` stamp
    * on the same `[since, before)` window, and every section's count stays
@@ -318,8 +353,8 @@ export interface BusWorkMineOptions {
    * applies, so a job record synthesized without the retained announcement
    * names no provable band and never lists. The three thread sections,
    * `board`, `channels`,
-   * `sendGate`, `sessions`, `seats`, `forum`, `peerDispatch`, `trail`,
-   * `statuses` and `coordination`
+   * `sendGate`, `busMirror`, `sessions`, `seats`, `forum`, `peerDispatch`, `trail`,
+   * `agentSessions`, `statuses` and `coordination`
    * carry no per-item band in their projections and stay unfiltered, like
    * `channels` does under every filter, while `workBoard` keeps requests
    * whose envelope reports that band — the same `envelope.priority`
@@ -346,8 +381,8 @@ export interface BusWorkMineOptions {
    * `wakes` and `inbox` pass the
    * name to their own reads' channel filters (the wakes read's raw `to`
    * prefix and the inbox read's member-channel rule), and `board`,
-   * `channels`, `sendGate`, `sessions`, `seats`, `forum`, `peers`,
-   * `peerDispatch`, `trail` and
+   * `channels`, `sendGate`, `busMirror`, `sessions`, `seats`, `forum`, `peers`,
+   * `peerDispatch`, `trail`, `agentSessions` and
    * `coordination` carry no per-item
    * room in their
    * projections and
@@ -376,8 +411,9 @@ export interface BusWorkMineOptions {
    * blocked ones — is addressed to the topic, and `workBoard` keeps
    * requests whose `to` parses to it — a board item naming no provable
    * `to` never lists, the same "unknown stays out" rule `channel`
-   * applies. `board`, `channels`, `sendGate`, `sessions`, `seats`,
-   * `forum`, `peers`, `peerDispatch`, `trail` and
+   * applies. `board`, `channels`, `sendGate`, `busMirror`, `sessions`,
+   * `seats`,
+   * `forum`, `peers`, `peerDispatch`, `trail`, `agentSessions` and
    * `coordination` carry no per-item topic in their projections and stay
    * unfiltered, like they do under `channel`. `wakes` and `inbox`
    * delegate to reads that carry the same group-topic filter, so the
@@ -428,7 +464,7 @@ export interface BusWorkMineOptions {
    * handoff records, `forum` posts, `peers` mail and `peerDispatch`
    * receipts — whose endpoint fields are
    * peer callsigns and mapped topics, never registry agent identities —
-   * `sessions`, `channels` and `sendGate`
+   * `sessions`, `channels`, `sendGate`, `busMirror` and `agentSessions`
    * carry no per-record sender in their projections and stay unfiltered,
    * like they do under `priority`/`channel`. The value takes the same
    * printable-label bound every bus `--from` read validates; an
@@ -468,8 +504,8 @@ export interface BusWorkMineOptions {
    * fields and return `agent` labels, proposals and `peerDispatch`
    * receipts carrying no sender stay
    * listed — the same exact-label twin of its `from` rule.
-   * `sendGate`, `seats`, `forum`, `peers`, `peerDispatch`, `sessions`
-   * and `channels` stay
+   * `sendGate`, `busMirror`, `seats`, `forum`, `peers`, `peerDispatch`,
+   * `sessions`, `agentSessions` and `channels` stay
    * unfiltered like
    * they do under `from`. The value composes with `from` under the same
    * include-then-exclude order every bus read applies — a sender both
@@ -500,12 +536,15 @@ export interface BusWorkMineOptions {
    * `pw-…` receipt id equals it, `trail` keeps markers whose `claimKey`
    * equals the value — the claimKey is the trail item's own id evidence,
    * the `phm trail resume|claim` act handle this store's analog of an
-   * envelope wire id — while `board`
+   * envelope wire id — `agentSessions` keeps the rescheduling session
+   * whose `sesn_…` id equals it — the session id is the item's own id
+   * evidence, the `phm sessions resume|show` act handle this store's
+   * analog of an envelope wire id — while `board`
    * reports the shared `phm bus board pending` digest whole — that
    * projection's own filter grammar (job, contains, since, before,
    * sender) takes no envelope citation, so the section stays unfiltered,
    * the same rule `priority`/`channel` apply to it. `channels`,
-   * `sendGate`, `sessions`, `seats`, `forum`, `peerDispatch` and
+   * `sendGate`, `busMirror`, `sessions`, `seats`, `forum`, `peerDispatch` and
    * `coordination` carry no per-item
    * envelope and stay unfiltered, like they do under `priority`. The
    * value takes the same printable-label bound every bus `--id` read
@@ -526,15 +565,19 @@ export interface BusWorkMineOptions {
    * three thread sections pass the value to their own reads' in-reply-to
    * filters (the inbox read matches the envelope body, the wakes read
    * the resolved referent body, the conversations read any member
-   * message's citation), `deadLetters` and `workBoard` come back
-   * honestly empty — the dead-lettered mail is a transport envelope
-   * whose protocol-v1 bus body carries no `inReplyTo` field, and every
+   * message's citation), `deadLetters` keeps reports whose ORIGINAL
+   * retained body cites the value through its own `inReplyTo` field —
+   * the same `busBodyInReplyToMatch` join `dead-letters --in-reply-to`
+   * applies, a dropped payload or a body citing none never matching —
+   * and `workBoard` comes back
+   * honestly empty — every
    * board item is a request envelope that by definition cites no
    * in-reply-to — `peers` keep admitted envelopes whose body the
    * `busBodyInReplyToMatch` rule accepts — while feed jobs, announced
    * jobs, `board` rows,
-   * `channels`, `sendGate`, `sessions`, `seats`, `forum`, `peerDispatch`,
-   * `trail` and `coordination` carry no retained
+   * `channels`, `sendGate`, `busMirror`, `sessions`, `seats`, `forum`,
+   * `peerDispatch`,
+   * `trail`, `agentSessions` and `coordination` carry no retained
    * body citation in
    * their
    * projections — feed jobs are projections of `work.post`/`work.status`/
@@ -578,8 +621,9 @@ export interface BusWorkMineOptions {
    * `busBodyKind` rule accepts — the same own-field match the board
    * read's `--body-kind` applies inside its bounded scan — `peers`
    * keeps admitted envelopes whose body reports that kind — and `board`,
-   * `channels`, `sendGate`, `sessions`,
-   * `seats`, `forum`, `peerDispatch`, `trail` and
+   * `channels`, `sendGate`, `busMirror`, `sessions`, `seats`, `forum`,
+   * `peerDispatch`,
+   * `trail`, `agentSessions` and
    * `coordination` carry no
    * per-item
    * retained body in their projections — board post bodies are
@@ -614,9 +658,11 @@ export interface BusWorkMineOptions {
    * to the shared conversations read's own member-message result filter —
    * a thread survives when at least one member message is a `work.result`
    * receipt reporting that outcome, the same whole-thread member match
-   * `agents conversations --result` applies — `deadLetters` comes back
-   * honestly empty, a transport envelope's protocol-v1 bus body never
-   * being a `work.result`. `workBoard` keeps requests whose body is a
+   * `agents conversations --result` applies — `deadLetters` keeps
+   * reports whose ORIGINAL retained body is a `work.result` reporting
+   * it, the same `busBodyResultOutcome` join `dead-letters --result`
+   * applies, a dropped payload or a body that is no result receipt
+   * never matching. `workBoard` keeps requests whose body is a
    * `work.result` reporting it — the same `busBodyResultOutcome`
    * own-field match the board read's `--result` applies inside its
    * bounded scan, decided on the request envelope's body (the item's
@@ -625,8 +671,9 @@ export interface BusWorkMineOptions {
    * `peers` keeps admitted envelopes whose body is a `work.result`
    * reporting it, `peerDispatch` keeps receipts whose journaled
    * `outcome` reports it — while
-   * `board`, `channels`, `sendGate`, `sessions`,
-   * `seats`, `forum`, `trail` and `coordination`
+   * `board`, `channels`, `sendGate`, `busMirror`, `sessions`, `seats`,
+   * `forum`, `trail`,
+   * `agentSessions` and `coordination`
    * carry no per-item
    * result
    * evidence the digest can prove — board post bodies are
@@ -666,14 +713,16 @@ export interface BusWorkMineOptions {
    * label under the peer-aware `peerBodyThread` rule `phm agentnet peers
    * read --thread` applies — a `note`/`context` body's v2 `thread` or a
    * `peer.message` payload's `threadId`, so the section agrees with the
-   * peer read it complements — `deadLetters` comes back honestly empty — a transport
-   * envelope's protocol-v1 bus body declares no thread label. `jobs`/`announced` keep no per-item thread evidence — the
+   * peer read it complements — `deadLetters` keeps reports whose
+   * ORIGINAL retained body carries the label, the same `busBodyThread`
+   * join `dead-letters --thread` applies, a dropped payload or a body
+   * declaring no thread never matching. `jobs`/`announced` keep no per-item thread evidence — the
    * feed's citing receipts are strict `work.post`/`work.status`/
    * `work.result` bodies that carry no `thread` field — `board` post
    * bodies are `{threadId, text}` records whose `threadId` is the shared
    * board's own thread namespace, never a bus thread label — forum
    * thread ids are the board's own namespace the same way — and
-   * `channels`/`workBoard`/`sendGate`/`sessions`/`seats`/`forum`/`coordination`/`peerDispatch`/`trail` carry no
+   * `channels`/`workBoard`/`sendGate`/`busMirror`/`sessions`/`seats`/`forum`/`coordination`/`peerDispatch`/`trail`/`agentSessions` carry no
    * per-item thread
    * either — work-board request bodies keep no thread label the board
    * projection exposes — so
@@ -728,8 +777,9 @@ export interface BusWorkMineOptions {
    * while the section's tasks and thread rollups record no endpoints and
    * drop under the positive filter exactly like they do under `from`.
    * `sessions` checkpoints, `channels` memberships, `sendGate`'s gate
-   * verdict, `forum` posts, `peers` mail, `peerDispatch` receipts and
-   * `trail` markers —
+   * verdict, `busMirror`'s mirror-lag verdict, `forum` posts, `peers`
+   * mail, `peerDispatch` receipts,
+   * `trail` markers and `agentSessions` session records —
    * whose endpoint fields are peer
    * callsigns and mapped topics, never registry agent identities, and a
    * trail marker names an owner but no exchange `to` — and
@@ -787,13 +837,24 @@ export interface BusWorkMineOptions {
    * whose `bus-claim` work ref overlaps (`node-job` refs are job ids,
    * never claim keys, and never match); `trail` keeps expired markers
    * whose `claimKey` overlaps — the `phm trail list --key` verdict;
-   * `peers` keeps admitted peer mail whose body declares an overlapping
+   * `agentSessions` keeps rescheduling sessions whose last recorded
+   * turn's `jobId` names a feed job the key provably blocks — the same
+   * `busWorkFeedJobIdsBlockedByKey` join the unified inbox's
+   * `agent-sessions` items cite through their `jobIds`, resolved lazily
+   * over the digest's one shared feed read so a feed that cannot
+   * complete leaves every session unproven under `key`, the same
+   * "unknown stays out" rule the feed-dependent sections follow — a
+   * session recording no turn or a job the feed does not project never
+   * matches; `peers` keeps admitted peer mail whose body declares an overlapping
    * key. `board` deliveries, `channels` memberships, `sendGate`'s gate
-   * verdict, `forum` posts, `peerDispatch` receipts, `subagents`
+   * verdict, `busMirror`'s mirror-lag verdict, `forum` posts,
+   * `peerDispatch` receipts, `subagents`
    * records, `orgOutbox` events and `coordination` ledger records carry
-   * no claim-key citation their projections can prove — the first four
-   * stay unfiltered like they do under `priority`/`channel` (a board
-   * delivery's underlying envelope is not exposed to the digest), while
+   * no claim-key citation their projections can prove — `board`,
+   * `channels`, `sendGate` and `busMirror` stay unfiltered like they do
+   * under `priority`/`channel` (a board
+   * delivery's underlying envelope is not exposed to the digest, and the
+   * verdict sections are fleet context, not per-item records), while
    * `forum`, `peerDispatch`, `subagents`, `orgOutbox` and
    * `coordination` come back honestly empty the same way they do under
    * `job` — a record of those kinds provably names no claim scope.
@@ -1667,6 +1728,34 @@ export type BusWorkMineOrgOutbox =
       matched: number; events: BusWorkMineOrgOutboxEvent[]; truncated: boolean }
   | { status: 'unavailable'; reason: string };
 
+/**
+ * The dispatch→bus mirror's lag verdict — the same `BusMirrorLagProbe`
+ * `agents bus status`'s `busMirror` section serves through the shared
+ * `probeBusMirrorLagSync` read, so the digest, the health probe and the
+ * unified inbox's `bus-mirror` source can never disagree on whether
+ * launches, publishes, lane holds, incidents and inbox arrivals are
+ * reaching the bus. The mirror only runs inside the verse server's bus
+ * API and its run state is in-process — until this section existed, a
+ * stopped server, a crashed loop or a host that never armed it left
+ * recent dispatch events silently absent from every bus read the agent
+ * polls, with the lag visible only behind `agents bus status` or the
+ * unified inbox. `state` is 'ok' with `pending`/`stale` counts of feed
+ * events the persisted cursor has not covered inside the scanned window
+ * (`stale` the subset whose timestamp proves them older than the stale
+ * bound — the debt a live mirror would already have cleared), 'missing'
+ * on a verified feed with no complete dispatch events (real zeros —
+ * nothing to mirror, and the cursor was never evaluated) or
+ * 'unavailable' when the feed or its coverage cannot be proven (every
+ * count null, never a guessed 0). `cursor` reports the cursor file's own
+ * `present`/`missing`/`unreadable` state, `pendingSince` the oldest
+ * pending event's proven instant (null when none parses), and
+ * `omitted`/`windowed` the feed's coverage qualifiers (null when
+ * unobserved). Counts and cursor state only — never event text, job
+ * ids, envelope ids or bodies. Fleet-wide bus-health context like
+ * `sendGate`, not pending work: every filter leaves the section whole.
+ */
+export type BusWorkMineBusMirror = BusMirrorLagProbe;
+
 /** One open session-handoff checkpoint — a job whose latest checkpoint still awaits resume or failover. */
 export interface BusWorkMineSession {
   /** Job id the journal belongs to — the `phm checkpoint handoff show|resume --job` argument. */
@@ -1781,6 +1870,70 @@ export interface BusWorkMineSubagent {
 export type BusWorkMineSubagents =
   | { status: 'ok'; source: 'missing' | 'available'; matched: number;
       subagents: BusWorkMineSubagent[]; truncated: boolean; unreadable: number }
+  | { status: 'unavailable'; reason: string };
+
+/** One resumable agent session stuck in `rescheduling` — the pending-work class the unified inbox's `agent-sessions` source itemizes and `phm sessions resume` clears. */
+export interface BusWorkMineAgentSession {
+  /** `sesn_…` session id — the `phm sessions resume|show` argument. */
+  id: string;
+  /** Agent profile id + version the session runs. */
+  agentId: string;
+  agentVersion: number;
+  /** Environment id the session runs under. */
+  environmentId: string;
+  /** Latest turn number — 0 when the folded log records no turn (defensive; `rescheduling` implies at least one observed turn). */
+  turn: number;
+  /** Last recorded turn's queue job id — the `--job` citation and the `--key` feed join's seat; null when no turn is recorded. */
+  jobId: string | null;
+  /** Last observed queue status of that job — last-observed, never fresh, when `queueError` is set. */
+  queueStatus: string | null;
+  /** ISO session update time — the timestamp `since`/`before` bound. */
+  at: string;
+  /** True when the session's queue could not be read — its `status`, `jobId` and `queueStatus` are last observed, never fresh. */
+  queueError: boolean;
+}
+
+/**
+ * The fleet's resumable agent sessions — `agent-session.v1` directories
+ * whose folded status is `rescheduling`, meaning the last observed queue
+ * job sits BLOCKED awaiting `phm sessions resume <id>` — folded into the
+ * digest through the same `inspectAgentSessions` census
+ * `phm sessions list`, `agents bus status`'s `agentSessions` probe and
+ * the unified inbox's `agent-sessions` source serve, so a polling agent
+ * sees resumable session work beside feed jobs, seat handoffs and
+ * subagent plans instead of behind `phm sessions` or
+ * `phm comms inbox --source agent-sessions`. The slice is fleet-wide
+ * like `sessions`/`subagents`: a session names no bus identity the
+ * digest could scope to, so every rescheduling session lists and the
+ * row's own `agentId`/`environmentId` say who runs it. Only
+ * `rescheduling` is pending work — `idle`/`running` sessions are live
+ * and `terminated` is settled, so neither lists. `source` follows the
+ * store read: `missing` a verified-absent sessions directory,
+ * `available` the census; `unavailable` means the session set is
+ * unknown, never an empty list. `matched` is the filtered total of
+ * rescheduling sessions, `sessions` the newest
+ * `WORK_MINE_AGENT_SESSIONS_MAX` by `updatedAt` (id breaks ties) and
+ * `truncated` marks the row cap. `degraded` counts session logs that
+ * failed to fold plus sessions whose queue could not be read — each
+ * could hide a rescheduling verdict the digest cannot prove, so
+ * `matched` is a stated floor, never a proven total, while `degraded`
+ * is above zero (the same honesty the unified inbox's
+ * `agent-sessions` source keeps). `job`/`id` match the last turn's
+ * recorded `jobId` and the session's own `sesn_…` id, `contains`
+ * matches the row's scrubbed rendered fields, `since`/`before` bound
+ * `updatedAt` as the `[since, before)` window every bus read applies,
+ * and `key` keeps only sessions whose last turn's `jobId` names a feed
+ * job the claim key provably blocks — resolved lazily over a single
+ * feed read under the digest's frozen clock, so a feed that cannot
+ * complete leaves every session unproven under `key`. Every other filter leaves the
+ * section whole: a session record carries no envelope, band, room,
+ * sender, body kind, result or thread label the digest could prove,
+ * the same "unknown stays unfiltered" rule `sessions`/`channels`/
+ * `seats` follow.
+ */
+export type BusWorkMineAgentSessions =
+  | { status: 'ok'; source: 'missing' | 'available'; matched: number;
+      sessions: BusWorkMineAgentSession[]; truncated: boolean; degraded: number }
   | { status: 'unavailable'; reason: string };
 
 /** One live coordination-ledger message pending for the agent — a `post` addressed to its labels or `all`. */
@@ -2022,6 +2175,11 @@ export type BusWorkMineResult =
        * `readAgentPlane` replay is synchronous; `job`/`id`/`contains`/
        * `since`/`before` narrow it, every other filter leaves it whole. */
       orgOutbox: BusWorkMineOrgOutbox;
+      /** Dispatch→bus mirror lag verdict — fleet-wide bus-health context
+       * like `sendGate`, present on every read (sync or async) since the
+       * `readBusMirrorLagSync` probe is synchronous; every filter leaves
+       * it whole. */
+      busMirror: BusWorkMineBusMirror;
       /** Seat handoff digest — present only on the async
        * `readBusWorkMineWithSeats` read the CLI serves; the synchronous
        * `readBusWorkMine` leaves it absent rather than reporting a section
@@ -2046,7 +2204,14 @@ export type BusWorkMineResult =
        * surface (`phm trail resume|claim`, docs/STIGMERGY.md) — present
        * only on the async `readBusWorkMineWithSeats` read; the
        * synchronous `readBusWorkMine` leaves it absent the same way. */
-      trail?: import('./bus-work-mine-trail.js').BusWorkMineTrail }
+      trail?: import('./bus-work-mine-trail.js').BusWorkMineTrail;
+      /** Resumable agent-session digest — `agent-session.v1` sessions
+       * whose folded status is `rescheduling`, the pending-work class
+       * `phm sessions resume` clears and the unified inbox's
+       * `agent-sessions` source itemizes — present only on the async
+       * `readBusWorkMineWithSeats` read; the synchronous
+       * `readBusWorkMine` leaves it absent the same way. */
+      agentSessions?: BusWorkMineAgentSessions }
   | { status: 'invalid'; reason: string };
 
 /** Newest open jobs, newest wake hints and next inbox page a digest shows; totals stay honest via `open`/`matched`/`truncated`. */
@@ -3022,15 +3187,20 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
   // ORIGINAL `to` is still the recipient the failed mail carried, and a
   // report whose summary lacks it names no provable room or exchange
   // endpoint, staying out of `--channel`/`--topic`/`--with` the same way.
-  // The job, in-reply-to, result and thread filters provably empty the
-  // section: the dead-lettered mail is a transport envelope whose bus body
-  // is the protocol-v1 wrap, which carries no job citation, reply
-  // citation, `work.result` outcome or thread label — the same honest
-  // empty `next` reports under `--job`.
+  // The job, in-reply-to, result and thread filters read the same
+  // retained ORIGINAL envelope body the `--key` join uses — the v2 bus
+  // body the sink kept inside `payload.envelope.body` is the mail that
+  // provably never landed, so a `note`/`context` body's thread label or
+  // reply citation, a `work.result` body's outcome and every body kind's
+  // job citation all answer under the shared own-field rules
+  // `dead-letters` applies — a dropped payload or a body carrying no
+  // such field never matches, the same "unknown stays out" rule.
   const deadLetterFiltered = deadLetterCandidates.filter(candidate => {
     const report = candidate.report;
-    if (options.job !== undefined || options.inReplyTo !== undefined ||
-        options.result !== undefined || options.thread !== undefined) return false;
+    if (options.job !== undefined && !busBodyJobMatch(candidate.originalBody, options.job)) return false;
+    if (options.inReplyTo !== undefined && !busBodyInReplyToMatch(candidate.originalBody, options.inReplyTo)) return false;
+    if (options.result !== undefined && busBodyResultOutcome(candidate.originalBody) !== options.result) return false;
+    if (options.thread !== undefined && busBodyThread(candidate.originalBody) !== options.thread) return false;
     // The claim-key verdict reads the ORIGINAL envelope body the letter
     // retained — the same `busDeadLetterRetainedBody` join
     // `dead-letters --key` applies: a dropped payload or a keyless body
@@ -3539,7 +3709,8 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * to filter on — while a notice-debt record bounds its journaled
  * `createdAt` on the same window (a record carrying no stamp never
  * matches); a since-filtered handoff still sees its
- * answer in the shared reply scan, and `channels` and `sendGate` stay
+ * answer in the shared reply scan, and `channels`, `sendGate` and
+ * `busMirror` stay
  * unfiltered under all three filters. `options.before` applies the exclusive upper bound
  * every bus read's `--before` shares across the same sections on the same
  * per-store timestamps `since` keys on: claims match the lease's recorded
@@ -3559,7 +3730,8 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * `filter.before` on the hint's queue time — each the same exclusive
  * upper bound every other bus read's `--before` applies, so the cutoff
  * reaches them like every other section; forum bounds each post's
- * `createdAt` on the same window, and `channels` and `sendGate` stay
+ * `createdAt` on the same window, and `channels`, `sendGate` and
+ * `busMirror` stay
  * unfiltered under every filter as before — seats' pending handoffs
  * likewise keep no per-record recency while notice-debt records bound
  * their journaled `createdAt` strictly below the cutoff on the same
@@ -3581,7 +3753,7 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * message claims whose resolved leased envelope reports that band — a
  * claim naming no provable band never lists. Feed jobs, announced jobs,
  * the three thread sections, board rows, work-board items, channels,
- * sendGate, sessions, seats and forum
+ * sendGate, busMirror, sessions, seats and forum
  * carry no
  * per-item band and stay unfiltered. `options.channel` applies the room
  * rule every bus read's `--channel` shares across the sections whose items
@@ -3595,11 +3767,12 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * reads' channel filters (the wakes read's raw `to` prefix, the inbox
  * read's member-channel rule), and work-board requests keep those whose
  * `to` carries the prefix — a board item naming no provable `to` never
- * lists. `board`, `channels`, `sendGate`, `sessions`, `seats` and `forum`
+ * lists. `board`, `channels`, `sendGate`, `busMirror`, `sessions`, `seats` and `forum`
  * carry no
- * per-item room and stay unfiltered. `channels` is registry context and
- * `sendGate` the outbound gate verdict — neither is pending work — and
- * both stay unfiltered under any filter. `options.topic`
+ * per-item room and stay unfiltered. `channels` is registry context,
+ * `sendGate` the outbound gate verdict and `busMirror` the
+ * dispatch→bus mirror-lag verdict — none is pending work — and
+ * all stay unfiltered under any filter. `options.topic`
  * applies the shared group-topic rule every bus read's `--topic` shares —
  * the `groupAddressTopicOf` verdict on `group:<room>:<topic>` labels —
  * across the same address-carrying sections `channel` reaches, narrowed
@@ -3616,7 +3789,7 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * bounded queue-tail match (`matched` exact on a complete tail read, a
  * proven lower bound under `truncated`) while `inbox` reports the true
  * topic-filtered total its store-wide matched scan counts. `board`,
- * `channels`, `sendGate`, `sessions`, `seats`, `forum` and `coordination` carry no per-item topic and
+ * `channels`, `sendGate`, `busMirror`, `sessions`, `seats`, `forum` and `coordination` carry no per-item topic and
  * stay unfiltered. `options.thread`
  * applies the thread-label rule every bus read's `--thread` shares across
  * the sections whose items provably carry a declared conversation bucket:
@@ -3629,7 +3802,7 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * shared `readAgentConversations` query's `thread` (a thread survives on
  * any member message whose declared bucket equals it), and
  * wakes/inbox delegate to their own reads' thread filters. `jobs`,
- * `announced`, `board`, `channels`, `workBoard`, `sendGate`, `sessions`, `seats` and
+ * `announced`, `board`, `channels`, `workBoard`, `sendGate`, `busMirror`, `sessions`, `seats` and
  * `forum`
  * carry no
  * per-item thread
@@ -3661,7 +3834,7 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * the peer (every listed delivery's recipient is already an agent
  * label), and coordination pairs recorded ledger labels verbatim —
  * messages and return intents either direction, proposals honestly
- * empty. `sessions`, `channels`, `sendGate`, `forum` and `seats` carry no exchange
+ * empty. `sessions`, `channels`, `sendGate`, `busMirror`, `forum` and `seats` carry no exchange
  * endpoint
  * pair and stay unfiltered. Counts
  * stay filtered totals; a section that cannot prove the relation reports
@@ -4153,6 +4326,16 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   // orgOutbox probe and the unified inbox's org-outbox source read the
   // same store.
   const orgOutbox = orgOutboxSection(options, contains, sinceMs, beforeMs);
+  // The dispatch→bus mirror lag is fleet-wide bus-health context like
+  // `sendGate` — the same `probeBusMirrorLagSync` verdict `agents bus
+  // status`'s `busMirror` section serves, read under the same `runsRoot`
+  // the wakes and sessions sections resolve (`options.runsRoot`, else
+  // `ASHLR_RUNS_DIR`/`~/.ashlr-runs` through the read's own default) and
+  // the digest's frozen clock, so the digest, the health probe and the
+  // unified inbox's `bus-mirror` source read the same store. Not pending
+  // work, so every filter leaves it whole, the same rule `sendGate` and
+  // `channels` follow.
+  const busMirror = busMirrorSection(options, nowMs);
 
   return { status: 'ok', agent: who, asOf,
     ...(options.job === undefined ? {} : { job: options.job }),
@@ -4173,7 +4356,7 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     ...(options.key === undefined ? {} : { key: options.key }),
     claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies,
     threads, awaiting, blocked, wakes, inbox, mailbox, board,
-    workBoard, sessions, subagents, coordination, channels, sendGate, orgOutbox };
+    workBoard, sessions, subagents, coordination, channels, sendGate, orgOutbox, busMirror };
 }
 
 /**
@@ -4205,6 +4388,31 @@ function sendGateSection(): BusWorkMineSendGate {
       kill: { state: 'unknown', reason: 'uninspectable' },
       pause: { state: 'unknown', since: null, reason: 'could not be checked' } };
   }
+}
+
+/**
+ * The `busMirror` digest section: the dispatch→bus mirror's durable lag —
+ * the same `probeBusMirrorLagSync` verdict `agents bus status`'s
+ * `busMirror` section serves, so the digest and the health probe can
+ * never disagree on whether launches, publishes, lane holds, incidents
+ * and inbox arrivals are reaching the bus. The mirror only runs inside
+ * the verse server's bus API and its run state is in-process — until
+ * this section existed, a stopped server, a crashed loop or a host that
+ * never armed it left recent dispatch events silently absent from every
+ * bus read the agent polls, with the lag visible only behind
+ * `agents bus status` or the unified inbox. It resolves under the same
+ * `runsRoot` the wakes and sessions sections read (`options.runsRoot`,
+ * else `ASHLR_RUNS_DIR`/`~/.ashlr-runs` through the read's own default)
+ * and the digest's frozen clock — the same runs root and instant every
+ * other section shares. The verdict carries counts and the cursor's own
+ * state only — never event text, job ids, envelope ids or bodies.
+ * Fleet-wide bus-health context like `sendGate`, not pending work:
+ * every filter leaves the section whole. `probeBusMirrorLagSync` is
+ * total by contract; a throwing read still reports `unavailable` —
+ * never a guessed count.
+ */
+function busMirrorSection(options: BusWorkMineOptions, nowMs: number): BusWorkMineBusMirror {
+  return probeBusMirrorLagSync({ runsDir: options.runsRoot, now: () => nowMs });
 }
 
 /** The `--contains` haystack for one org-outbox event: its scrubbed
@@ -5229,6 +5437,13 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     }
   }
 
+  const busMirror = result.busMirror;
+  lines.push(`busMirror=${busMirror.state} pending=${busMirror.pending ?? 'unknown'} ` +
+    `stale=${busMirror.stale ?? 'unknown'} cursor=${busMirror.cursor ?? 'unknown'}` +
+    `${busMirror.pendingSince === null ? '' : ` since=${busMirror.pendingSince}`}` +
+    `${busMirror.omitted === null ? '' : ` omitted=${busMirror.omitted}`}` +
+    `${busMirror.windowed === null ? '' : ` windowed=${busMirror.windowed}`}`);
+
   const seats = result.seats;
   if (seats !== undefined) {
     if (seats.status !== 'ok') {
@@ -5335,6 +5550,25 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         if (item.worktree !== undefined) facts.push(`worktree=${mineField(item.worktree, 120)}`);
         if (item.note !== undefined) facts.push(`"${mineField(item.note, 120)}"`);
         lines.push(`  [trail ${item.claimKey}] ${facts.join(' ')}${job}`);
+      }
+    }
+  }
+
+  const agentSessions = result.agentSessions;
+  if (agentSessions !== undefined) {
+    if (agentSessions.status !== 'ok') {
+      lines.push(`agent-sessions=unknown ${agentSessions.status}` +
+        `${agentSessions.status === 'unavailable' ? `:${agentSessions.reason}` : ''}`);
+    } else {
+      lines.push(`agent-sessions=${agentSessions.matched} shown=${agentSessions.sessions.length}` +
+        `${agentSessions.truncated ? '+truncated' : ''} source=${agentSessions.source}` +
+        ` degraded=${agentSessions.degraded}`);
+      for (const session of agentSessions.sessions) {
+        const job = session.jobId === null ? '' : ` job=${session.jobId}`;
+        const queue = session.queueStatus === null ? '' : ` queue=${session.queueStatus}`;
+        lines.push(`  ${session.id} agent=${session.agentId} v${session.agentVersion} ` +
+          `env=${session.environmentId} turn=${session.turn}${job}${queue} at=${session.at}` +
+          `${session.queueError ? ' queue-unreadable' : ''}`);
       }
     }
   }

@@ -378,6 +378,102 @@ describe('refreshCloudTasks', () => {
   });
 });
 
+describe('refreshCloudTasks — onPass tallies', () => {
+  it('reports the store size, checked/updated and a clean sweep on a healthy pass', async () => {
+    const t = seed('aaaaaa', 'running');
+    seed('bbbbbb', 'merged');
+    seed('cccccc', 'failed', { sessionId: null, launchedAt: null });
+    const { gh } = fakeGh({ [t.branch]: ghPr(t, 'OPEN') });
+    const passes: unknown[] = [];
+    const res = await refreshCloudTasks({ gh, now: () => new Date(T0 + HOUR), onPass: (s) => passes.push(s) });
+    expect(res).toEqual({ checked: 1, updated: 1 });
+    expect(passes).toEqual([{
+      tasks: 3, checked: 1, updated: 1,
+      lookupsUnavailable: 0, unverified: 0, replaced: 0, writeFailed: 0,
+    }]);
+  });
+
+  it('counts each gh lookup failure class once per task', async () => {
+    const a = seed('aaaaaa', 'running');
+    const b = seed('bbbbbb', 'running');
+    const c = seed('cccccc', 'running');
+    const { gh } = fakeGh({
+      [a.branch]: new Error('spawn gh ENOENT'),
+      [b.branch]: { fail: true },
+      [c.branch]: 'not json',
+    });
+    const passes: Array<{ lookupsUnavailable: number }> = [];
+    await refreshCloudTasks({ gh, now: () => new Date(T0 + HOUR), onPass: (s) => passes.push(s) });
+    expect(passes).toHaveLength(1);
+    expect(passes[0]!.lookupsUnavailable).toBe(3);
+  });
+
+  it('counts ambiguous results and vanished pr-open deliveries as unverified', async () => {
+    const a = seed('aaaaaa', 'running');
+    const b = seed('bbbbbb', 'pr-open');
+    // a: two matching PRs — ambiguous. b: pr-open whose PR vanished from the list.
+    const exact = ghPrRecord(a, 'OPEN');
+    const { gh } = fakeGh({
+      [a.branch]: JSON.stringify([exact, { ...exact, number: 43, url: 'https://github.com/ashlrai/ashlr-hub/pull/43' }]),
+      [b.branch]: '[]',
+    });
+    const passes: Array<{ unverified: number; lookupsUnavailable: number }> = [];
+    await refreshCloudTasks({ gh, now: () => new Date(T0 + HOUR), onPass: (s) => passes.push(s) });
+    expect(passes[0]).toMatchObject({ unverified: 2, lookupsUnavailable: 0 });
+  });
+
+  it('counts a replaced delivery pin separately from unverified evidence', async () => {
+    const t = seed('aaaaaa', 'running');
+    // First pass pins PR 42; the next sees a DIFFERENT PR on the same branch.
+    const { gh: first } = fakeGh({ [t.branch]: ghPr(t, 'OPEN') });
+    await refreshCloudTasks({ gh: first, now: () => new Date(T0 + HOUR) });
+    const swapped = JSON.stringify([{ ...ghPrRecord(t, 'OPEN'), number: 43, url: 'https://github.com/ashlrai/ashlr-hub/pull/43' }]);
+    const passes: Array<{ replaced: number; unverified: number }> = [];
+    await refreshCloudTasks({
+      gh: async () => ({ ok: true, stdout: swapped, stderr: '' }),
+      now: () => new Date(T0 + 2 * HOUR),
+      onPass: (s) => passes.push(s),
+    });
+    expect(passes[0]).toMatchObject({ replaced: 1, unverified: 0 });
+  });
+
+  it('counts task commits that throw as writeFailed', async () => {
+    const t = seed('aaaaaa', 'running');
+    const { gh } = fakeGh({ [t.branch]: ghPr(t, 'OPEN') });
+    const tasksDir = path.join(home, '.ashlr', 'cloud', 'tasks');
+    fs.chmodSync(tasksDir, 0o555);
+    try {
+      const passes: Array<{ writeFailed: number; updated: number }> = [];
+      const res = await refreshCloudTasks({ gh, now: () => new Date(T0 + HOUR), onPass: (s) => passes.push(s) });
+      expect(res).toEqual({ checked: 1, updated: 0 });
+      expect(passes[0]).toMatchObject({ writeFailed: 1, updated: 0 });
+      // The failed write leaves the task as it was.
+      expect(readCloudTask(t.id)!.state).toBe('running');
+    } finally {
+      fs.chmodSync(tasksDir, 0o700);
+    }
+  });
+
+  it('reports an honest empty sweep on an empty store', async () => {
+    // listCloudTasks is total — a missing or unreadable tasks dir reads as
+    // [], so the pass completes and reports the zero tallies it measured.
+    const passes: unknown[] = [];
+    await refreshCloudTasks({ gh: fakeGh({}).gh, onPass: (s) => passes.push(s) });
+    expect(passes).toHaveLength(1);
+    expect(passes[0]).toMatchObject({ tasks: 0, checked: 0, updated: 0 });
+  });
+
+  it('swallows a throwing onPass — evidence never breaks the sweep', async () => {
+    seed('aaaaaa', 'running');
+    const { gh } = fakeGh({});
+    const res = await refreshCloudTasks({
+      gh, now: () => new Date(T0 + HOUR),
+      onPass: () => { throw new Error('journal exploded'); },
+    });
+    expect(res).toEqual({ checked: 1, updated: 0 });
+  });
+});
+
 describe('refreshCloudTasks — superseded tasks', () => {
   const FLEET_PR = 77;
   const fleetView = (state: 'OPEN' | 'MERGED' | 'CLOSED') => JSON.stringify({

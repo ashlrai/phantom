@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { filterSeatHandoffsPlan, planSeatHandoffs, seatHandoffFeedCitation, type QuotaEvidence, type SeatHandoffsFilter, type SeatOptions } from '../src/core/bots/seats.js';
+import { filterSeatHandoffsPlan, planSeatHandoffs, seatHandoffFeedCitation, type QuotaEvidence, type SeatHandoffsFilter, type SeatHandoffsPlan, type SeatOptions } from '../src/core/bots/seats.js';
 import { acquireCoordination, teamClaimKey } from '../src/core/agents/claim-store.js';
 import type { BusWorkFeedReadResult } from '../src/core/agents/bus-work-feed-read.js';
 import { runBotsCli } from '../src/cli/bots.js';
@@ -94,6 +94,59 @@ it('narrows by pending work and contains over held-work text', async () => {
   expect(seatIds(filterSeatHandoffsPlan(plan, { contains: 'o/r#20', state: 'idle' }))).toEqual([]);
 });
 
+it('narrows pending handoff records by claim-key overlap', async () => {
+  const { o } = await fixture();
+  const plan = await planSeatHandoffs(o);
+  // helper's two pending bus-claim refs are pr: claim keys; --key keeps only
+  // the records whose ref overlaps under the shared claimKeysOverlap verdict.
+  const byPr = filterSeatHandoffsPlan(plan, { key: 'pr:o/r#20' });
+  expect(byPr.seats).toHaveLength(1);
+  expect(byPr.seats[0]!.handoffs.map(h => h.work.ref)).toEqual(['pr:o/r#20']);
+  expect(byPr.filter).toEqual({ key: 'pr:o/r#20' });
+  // A key no record's work touches returns the honest empty plan — including
+  // a value no bus claim key parses, which claimKeysOverlap never matches.
+  expect(filterSeatHandoffsPlan(plan, { key: 'pr:o/r#99' }).seats).toEqual([]);
+  expect(filterSeatHandoffsPlan(plan, { key: 'queue:nope' }).seats).toEqual([]);
+  expect(filterSeatHandoffsPlan(plan, { key: 'not-a-key' }).seats).toEqual([]);
+  // --key composes with the seat/state predicates and the other record filters.
+  expect(seatIds(filterSeatHandoffsPlan(plan, { key: 'pr:o/r#20', seat: 'helper' }))).toEqual(['helper']);
+  expect(seatIds(filterSeatHandoffsPlan(plan, { key: 'pr:o/r#20', state: 'idle' }))).toEqual([]);
+  expect(seatIds(filterSeatHandoffsPlan(plan, { key: 'pr:o/r#20', contains: 'o/r#21' }))).toEqual([]);
+});
+
+it('matches node-job handoff refs through the feed jobs the key blocks', async () => {
+  const { o } = await fixture();
+  const plan = await planSeatHandoffs(o);
+  // A synthetic node-job record isolates the feed-citation half of --key:
+  // the record's ref is a job id, not a claim key, so only the caller's
+  // keyBlockedJobIds thunk can prove the overlap.
+  const nodePlan: SeatHandoffsPlan = {
+    schema: plan.schema, apply: false,
+    seats: [{
+      seatId: 'helper', participantId: 'helper', state: 'draining', eligible: true,
+      handoffs: [{
+        schema: 'phantom-bot-handoff.v1', handoffId: 'nh-1', seatId: 'helper',
+        work: { kind: 'node-job', ref: 'job-1' }, done: 'unknown', left: 'unknown',
+        branch: null, pr: null, createdAt: iso(),
+      }],
+    }],
+  };
+  const cited = filterSeatHandoffsPlan(nodePlan, { key: 'repo:o/r' }, undefined, () => ['job-1']);
+  expect(cited.seats).toHaveLength(1);
+  expect(cited.seats[0]!.handoffs.map(h => h.work.ref)).toEqual(['job-1']);
+  // No citation — or one naming other jobs — a node-job cites nothing provable.
+  expect(filterSeatHandoffsPlan(nodePlan, { key: 'repo:o/r' }).seats).toEqual([]);
+  expect(filterSeatHandoffsPlan(nodePlan, { key: 'repo:o/r' }, undefined, () => ['job-2']).seats).toEqual([]);
+  // The thunk runs lazily: bus-claim records decide on key text alone and
+  // never pay the feed citation.
+  let calls = 0;
+  const thunk = () => { calls++; return ['job-1']; };
+  filterSeatHandoffsPlan(plan, { key: 'pr:o/r#20' }, undefined, thunk);
+  expect(calls).toBe(0);
+  filterSeatHandoffsPlan(nodePlan, { key: 'repo:o/r' }, undefined, thunk);
+  expect(calls).toBeGreaterThan(0);
+});
+
 it('echoes the applied filter and treats an empty filter as the whole roster', async () => {
   const { o } = await fixture();
   const plan = await planSeatHandoffs(o);
@@ -130,20 +183,31 @@ it('CLI handoffs honors the read filters and refuses them under --apply', async 
   result = await run(['--pending', '--contains', 'o/r#21']);
   expect(result.body.seats).toHaveLength(1);
   expect(result.body.seats[0].handoffs.map((h: { work: { ref: string } }) => h.work.ref)).toEqual(['pr:o/r#21']);
+  // --key narrows records by claim-key overlap: helper's pr:o/r#20 record
+  // survives, pr:o/r#21 does not, and the applied filter echoes back.
+  result = await run(['--key', 'pr:o/r#20']);
+  expect(result.code).toBe(0);
+  expect(result.body.seats).toHaveLength(1);
+  expect(result.body.seats[0].handoffs.map((h: { work: { ref: string } }) => h.work.ref)).toEqual(['pr:o/r#20']);
+  expect(result.body.filter).toEqual({ key: 'pr:o/r#20' });
+  result = await run(['--key', 'pr:o/r#99']);
+  expect(result.code).toBe(0);
+  expect(result.body.seats).toEqual([]);
+  expect(result.body.filter).toEqual({ key: 'pr:o/r#99' });
   // No match is an honestly empty filtered view, not an error.
   result = await run(['--seat', 'missing']);
   expect(result.code).toBe(0);
   expect(result.body.seats).toEqual([]);
   expect(result.body.filter).toEqual({ seat: 'missing' });
   // Filters are read-only: they never combine with the fleet apply.
-  for (const args of [['--apply', '--seat', 'helper'], ['--apply', '--state', 'idle'], ['--apply', '--pending'], ['--apply', '--contains', 'x']]) {
+  for (const args of [['--apply', '--seat', 'helper'], ['--apply', '--state', 'idle'], ['--apply', '--pending'], ['--apply', '--contains', 'x'], ['--apply', '--key', 'pr:o/r#20']]) {
     result = await run(args);
     expect(result.code).toBe(1);
     expect(result.body.ok).toBe(false);
     expect(result.body.error).toContain('--apply');
   }
   // Invalid values and the contradictory pair fail before any store read.
-  for (const args of [['--state', 'bogus'], ['--eligible', '--ineligible'], ['--contains', ''], ['--contains', 'x'.repeat(513)]]) {
+  for (const args of [['--state', 'bogus'], ['--eligible', '--ineligible'], ['--contains', ''], ['--contains', 'x'.repeat(513)], ['--key', 'not-a-key'], ['--key', 'bogus:thing']]) {
     result = await run(args);
     expect(result.code).toBe(1);
     expect(result.body.ok).toBe(false);

@@ -140,6 +140,18 @@ describe('repeatable Mac enrollment', () => {
     expect(await cmdNodePool('pool', ['--role=backup', '--node=air', '--owner=mason', '--primary=primary-mac', '--backup=backup-mac', '--json'])).toBe(0);
     expect(deps.configure).toHaveBeenCalledWith(expect.objectContaining({ role: 'backup', node: 'air' }));
   });
+  it('names the witness watch as the next step after pool configure', async () => {
+    // `pool --role` only writes this Mac's pool identity — primary and backup
+    // still owe the SSH approvals and the foreground `phm node watch`
+    // heartbeat (docs/AGENT-NETWORK.md). The reply must carry the same
+    // `command` envelope every sibling emit has and name that next command,
+    // or a first-run operator is left holding a configured pool with no
+    // witness and no pointer to the step that starts one.
+    expect(await cmdNodePool('pool', ['--role', 'primary', '--node', 'air', '--owner', 'mason', '--primary', 'primary-mac', '--backup', 'backup-mac', '--json'])).toBe(0);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as Record<string, unknown>;
+    expect(out).toMatchObject({ command: 'pool', configured: true, role: 'primary', next: 'phm node watch --json' });
+    expect(out['approvalSteps']).toHaveLength(2);
+  });
   it('still refuses a repeated flag across spellings and a valued --json', async () => {
     const lastError = () => (JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as { error: { code: string; message: string } }).error;
     expect(await cmdNodePool('join', ['--owner', 'mason', '--owner=other', '--json'])).toBe(2);

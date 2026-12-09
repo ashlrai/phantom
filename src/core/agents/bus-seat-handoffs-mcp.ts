@@ -47,13 +47,18 @@
  * to shell out to `phm bots handoffs` or reach for the isolated fleet
  * server's `fleet_seat_handoffs`.
  *
- * `seat`, `state`, `pending`, `job` and `contains` are the only
- * arguments, all optional and conjunctive — the `SeatHandoffsPlanFilter`
- * fields `phm bots handoffs --seat|--state|--pending|--job|--contains`
- * share. `job` is the filter an MCP client could never reproduce
- * client-side: a `bus-claim` record matches only when the work feed
- * proves its claim key blocks that job, and that citation join runs
- * lazily inside the shared plan read. Every seat, fleet, runs and node
+ * `seat`, `state`, `pending`, `eligible`, `job`, `key` and `contains` are
+ * the only arguments, all optional and conjunctive — the
+ * `SeatHandoffsPlanFilter` fields `phm bots handoffs
+ * --seat|--state|--pending|--eligible|--ineligible|--job|--key|--contains`
+ * share (`eligible` is the JSON boolean the CLI's `--eligible`/
+ * `--ineligible` pair maps onto). `job` is the filter an MCP client could
+ * never reproduce client-side: a `bus-claim` record matches only when the
+ * work feed proves its claim key blocks that job, and that citation join
+ * runs lazily inside the shared plan read; `key` narrows records by the
+ * same overlap verdict `phm bots seats --key` applies — a `bus-claim` ref
+ * on `claimKeysOverlap` directly, a `node-job` ref through the feed jobs
+ * the key provably blocks. Every seat, fleet, runs and node
  * root stays server-owned, so unknown keys, caller roots, paths and
  * working directories are refused before the plan runs. Read-only: the
  * plan takes no writer lock and writes nothing — unlike `phm bots
@@ -72,6 +77,7 @@
  */
 import { BOT_ID_PATTERN } from './bot-templates.js';
 import { busReadContains } from './bus-unified.js';
+import { parseClaimKey } from './bus-v2-schema.js';
 import {
   readSeatHandoffsPlan,
   type SeatHandoffsPlan,
@@ -89,15 +95,19 @@ export interface AgentBusSeatHandoffsArgs {
   seat?: string;
   /** Keep only seats in this projected lifecycle state — the `--state` grammar; a selected entry still reports its honest eligible/handoffs. */
   state?: SeatState['state'];
-  /** Keep only seats still carrying pending handoff records — the `--pending` flag; false is the same as absent. */
+  /** Keep only seats still carrying pending handoff records — the `--pending` flag; false keeps only seats carrying none. */
   pending?: boolean;
+  /** Keep only seats with this eligibility verdict — true the seats apply would accept, false the seats it would refuse; the `--eligible`/`--ineligible` pair as one JSON boolean. */
+  eligible?: boolean;
   /** Keep only records whose held work is this job — a `node-job` ref equal to the id or a `bus-claim` key the work feed proves blocks it, the `--job` rule. */
   job?: string;
+  /** Keep only records whose held work provably overlaps this v2 claim key — a `bus-claim` ref on the shared `claimKeysOverlap` verdict, a `node-job` ref through the feed jobs the key blocks, the `--key` rule. */
+  key?: string;
   /** Keep only records whose scrubbed ref/branch/pr text carries this needle — the `--contains` rule, normalized by `busReadContains`. */
   contains?: string;
 }
 
-const SEAT_HANDOFFS_KEYS = new Set(['seat', 'state', 'pending', 'job', 'contains']);
+const SEAT_HANDOFFS_KEYS = new Set(['seat', 'state', 'pending', 'eligible', 'job', 'key', 'contains']);
 
 /**
  * Runtime argument validation: low-level SDK servers never check the
@@ -106,9 +116,12 @@ const SEAT_HANDOFFS_KEYS = new Set(['seat', 'state', 'pending', 'job', 'contains
  * directories and every other tool's arguments — are refused before the
  * store is touched. `seat` takes the seat-id grammar the roster schema
  * enforces, `state` one of the three projected lifecycle states,
- * `pending` a JSON boolean (`false` narrows nothing, the same as
- * absent), `job` the printable routing-label bound every bus `--job`
- * read validates and `contains` the bounded free-text needle
+ * `pending` and `eligible` JSON booleans (`pending` false keeps only
+ * seats carrying no records, `eligible` the `--eligible`/`--ineligible`
+ * verdict), `job` the printable routing-label bound every bus `--job`
+ * read validates, `key` a v2 claim key `parseClaimKey` accepts — the
+ * same grammar `phm bots handoffs --key` and `phm bots seats --key`
+ * enforce — and `contains` the bounded free-text needle
  * `busReadContains` normalizes.
  */
 export function parseAgentBusSeatHandoffsArgs(args: Record<string, unknown>): AgentBusSeatHandoffsArgs | null {
@@ -129,10 +142,20 @@ export function parseAgentBusSeatHandoffsArgs(args: Record<string, unknown>): Ag
     if (typeof pending !== 'boolean') return null;
     parsed.pending = pending;
   }
+  const eligible = args.eligible;
+  if (eligible !== undefined) {
+    if (typeof eligible !== 'boolean') return null;
+    parsed.eligible = eligible;
+  }
   const job = args.job;
   if (job !== undefined) {
     if (typeof job !== 'string' || !BUS_LABEL.test(job)) return null;
     parsed.job = job;
+  }
+  const key = args.key;
+  if (key !== undefined) {
+    if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
+    parsed.key = key;
   }
   const contains = busReadContains(args.contains);
   if (contains === null) return null;

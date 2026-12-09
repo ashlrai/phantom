@@ -216,6 +216,52 @@ describe('fleet resource plan', () => {
   });
 
   it.each([
+    ['unknown-lane hint', 'ghosted\tphantom\tghost\twork\tfixture.md'],
+    ['unknown-lane spec hint', 'ghosted\tphantom\t\twork\tfixture.md\t{"preferred_lane":"ghost"}'],
+  ])('credits %s as open supply in the advisory queue', async (_kind, ready) => {
+    const dir = await mkdtemp(join(tmpdir(), 'phantom-unfed-ghost-'));
+    try {
+      await mkdir(join(dir, 'queue'));
+      const snapshot = status();
+      const plan = buildFleetResourcePlan(live, [node], snapshot, ledger, now);
+      await writeFile(join(dir, 'queue/status.json'), JSON.stringify({
+        ...snapshot,
+        lanes: { agy: { ...snapshot.lanes['agy'], target: 2 } },
+        unfed_capacity: { waiting: 1, lanes: { agy: { waiting_elsewhere: 1 } } },
+      }));
+      await writeFile(join(dir, 'queue/ready.tsv'), ready);
+
+      // The market routes a hint naming no running lane like open work
+      // (unknown_preference override, identical eligibility), so the row is
+      // potential supply for agy's unfilled plan slot — never an invisible
+      // byLane bucket that would read the slot as genuinely unfed.
+      const report = await readUnfedReport({ runsDir: dir, now: () => now, readCapacity: async () => plan });
+      expect(report.resourcePlan).toContainEqual({ lane: 'agy', running: 1, target: 2, unfedSlots: 0 });
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it('keeps an absent local-lane hint out of open supply in the advisory queue', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'phantom-unfed-localghost-'));
+    try {
+      await mkdir(join(dir, 'queue'));
+      const snapshot = status();
+      const plan = buildFleetResourcePlan(live, [node], snapshot, ledger, now);
+      await writeFile(join(dir, 'queue/status.json'), JSON.stringify({
+        ...snapshot,
+        lanes: { agy: { ...snapshot.lanes['agy'], target: 2 } },
+        unfed_capacity: { waiting: 1, lanes: { agy: { waiting_elsewhere: 1 } } },
+      }));
+      // omlx is a local-execution lane absent from the status set: every
+      // lane rejects the row local_execution_required — dead supply, not
+      // open work — so agy's slot still reads unfed.
+      await writeFile(join(dir, 'queue/ready.tsv'), 'localghost\tphantom\tomlx\twork\tfixture.md');
+
+      const report = await readUnfedReport({ runsDir: dir, now: () => now, readCapacity: async () => plan });
+      expect(report.resourcePlan).toContainEqual({ lane: 'agy', running: 1, target: 2, unfedSlots: 1 });
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it.each([
     ['open-only', 'open\tphantom\t\twork\tfixture.md'],
     ['mixed', 'open\tphantom\t\twork\tfixture.md\nhinted\tphantom\tcodex-personal\twork\tfixture.md'],
   ])('keeps lane-open supply off local lanes in the %s advisory queue', async (_kind, ready) => {
@@ -311,7 +357,9 @@ describe('fleet resource plan', () => {
       const ineligible = row('cap', { needs: ['missing'] }) + row('private', { data_class: 'restricted' }) +
         row('alone', { exclusive: true }) + row('tier', {}, 'frontier') +
         row('PARKED-dep', {}) + row('retired', {}) + row('held', {});
-      const ready = '# original\n' + ineligible + row('first', spec) + row('second', spec);
+      // 'second' declares a metered ceiling so its receipt discloses the
+      // metered->included pin; 'first' leaves the ceiling undeclared.
+      const ready = '# original\n' + ineligible + row('first', spec) + row('second', { ...spec, max_cost_class: 'metered' });
       await writeFile(join(dir, 'queue/ready.tsv'), ready);
       await writeFile(join(dir, 'queue/RETIRED'), 'retired\n');
       await writeFile(join(dir, 'queue/router-queue.md'), '- HOLD-SECURITY held (tier=work): needs review\n');
@@ -379,8 +427,13 @@ describe('fleet resource plan', () => {
       await setTargets(10);
       const receipts = await routeExpiringCapacity(dir, plan, () => now, quiet);
       expect(receipts.map(r => [r.job, r.target_lane])).toEqual([['first', 'agy'], ['second', 'codex-personal']]);
+      // Each receipt binds the whole spec mutation: the lane move plus the
+      // cost-ceiling pin — 'first' had no declared ceiling (null, the
+      // market's metered default), 'second' declared 'metered'.
       expect(receipts[0]).toMatchObject({ schema: 'work-market.v1', event: 'queue_reroute', target: 2,
-        reason_codes: ['resource_plan_under_target', 'expiring_included_quota'], deadline_at: iso(now + hr) });
+        reason_codes: ['resource_plan_under_target', 'expiring_included_quota'], deadline_at: iso(now + hr),
+        max_cost_class_before: null, max_cost_class_after: 'included' });
+      expect(receipts[1]).toMatchObject({ max_cost_class_before: 'metered', max_cost_class_after: 'included' });
       expect(await readFile(join(dir, 'metrics/work-market.jsonl'), 'utf8')).toBe(receipts.map(r => JSON.stringify(r) + '\n').join(''));
       expect(await readFile(join(dir, 'queue/ready.tsv.bak'), 'utf8')).toBe(ready);
       const updated = await readFile(join(dir, 'queue/ready.tsv'), 'utf8');

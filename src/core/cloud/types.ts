@@ -402,7 +402,29 @@ export interface CloudImproveRequest {
 
 export interface CloudImproveResponse {
   launched: CloudTaskV1[];
-  skipped: Array<{ itemId: string; reason: string }>;
+  skipped: Array<{
+    itemId: string;
+    /** Plain sentence on why the item was not launched. */
+    reason: string;
+    /**
+     * The launch verdict's failure code, carried through from
+     * launchWithGate — 'budget' for a gate refusal, a seat/auth/remote
+     * code for a failed launch, null for an uncoded refusal (validation
+     * or playbook). Optional because the response crosses the Verse
+     * boundary: a server older than this field omits it, and readers
+     * must treat absent as uncoded rather than guess. The improve-launch
+     * pass journal classifies signals from this field; reason text is
+     * never parsed for it.
+     */
+    failure?: CloudLaunchFailureCode | null;
+    /**
+     * True when the item's doneWhen acceptance check already held on the
+     * default branch — a designed absence that never reached the launch
+     * gate, never a launch verdict. Optional for the same boundary
+     * reason as `failure`.
+     */
+    satisfied?: boolean;
+  }>;
 }
 
 // ---------------------------------------------------------------------------

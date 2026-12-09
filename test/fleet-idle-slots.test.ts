@@ -88,6 +88,38 @@ describe('fleet idle-slots', () => {
     }
     expect(err).toHaveBeenCalled();
   });
+  it('answers a missing dispatchd.log with the classified error — envelope under --json, sentence in text, exit 2', async () => {
+    // Every sibling lane report (unfed, starved, lane-share, lane-starve,
+    // launchable, lane-idle, idle-lanes, shed-plan) answers a missing
+    // dispatcher read this way; idle-slots used to print a content-free
+    // stderr line and exit 1, which --json consumers could not parse.
+    const runsDir = await mkdtemp(join(tmpdir(), 'idle-slots-'));
+    dirs.push(runsDir);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await cmdFleetIdleSlots(['--json'], { runsDir, now })).toBe(2);
+    const envelope = JSON.parse(log.mock.calls[0]![0] as string);
+    expect(envelope).toMatchObject({ schema: 'fleet.idle-slots.v1', readOnly: true });
+    expect(envelope.error).toContain(`No dispatchd.log at ${join(runsDir, 'dispatchd.log')}`);
+    expect(envelope.error).toContain('no fleet dispatcher log');
+    log.mockClear();
+    expect(await cmdFleetIdleSlots([], { runsDir, now })).toBe(2);
+    expect(log.mock.calls[0]![0]).toBe(envelope.error);
+    expect(err).not.toHaveBeenCalled();
+  });
+  it('classifies a dispatchd.log that exists but cannot be read', async () => {
+    // A directory at the log path: the bounded open succeeds but isFile()
+    // refuses it, and lstat still resolves — the "exists but cannot be read"
+    // side of the split, never the no-fleet sentence.
+    const runsDir = await fixture([tick('11:00:00', { work: 1 })]);
+    await rm(join(runsDir, 'dispatchd.log'));
+    await mkdir(join(runsDir, 'dispatchd.log'));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdFleetIdleSlots(['--json'], { runsDir, now })).toBe(2);
+    const envelope = JSON.parse(log.mock.calls[0]![0] as string);
+    expect(envelope).toMatchObject({ schema: 'fleet.idle-slots.v1', readOnly: true });
+    expect(envelope.error).toBe(`Cannot read dispatchd.log: ${join(runsDir, 'dispatchd.log')} exists but cannot be read.`);
+  });
   it('flags a capped log read and partial window coverage instead of hiding it', async () => {
     // dispatchd.log is append-only and never rotated; past the tail cap only the
     // newest bytes are read, so in-window ticks older than the tail are gone.

@@ -338,6 +338,17 @@ privacy settings; follow the `fixHint` yourself. Full Disk Access belongs to the
 app that launched `phm` (Terminal, iTerm, or the desktop app): enable it under
 System Settings > Privacy & Security > Full Disk Access, then restart that app.
 
+The same five-check report is served to agents on both MCP surfaces —
+`fleet_imessage_doctor` on the isolated fleet server and
+`ashlr_comms_imessage_doctor` on the native `phm mcp` gateway — off one shared
+`src/core/comms/imessage-doctor-mcp.ts` adapter, so the argument rule, the
+fixed-code checks, the coverage marker and the honest verdict can never
+diverge; over MCP the `responsible_binary` check reports the executable's
+basename rather than the absolute install path the CLI prints locally, the
+last-send evidence is pinned to `~/.ashlr-runs` so an `ASHLR_RUNS_DIR`
+override cannot retarget it, and the payload passes the shared public-JSON
+sanitize so home paths collapse to `~` before either wire.
+
 ## Leader replies by text
 
 iMessage is two-way. Texts from your own handle become `MASON-INBOX.md` lines

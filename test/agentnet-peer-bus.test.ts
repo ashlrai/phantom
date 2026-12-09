@@ -165,6 +165,14 @@ describe('team peer mesh', () => {
     expect(await cmdAgentnet(['peers', 'work-feed', '--exclude-owner', 'agent0', '--json'], options(), session())).toBe(0);
     expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ status: 'ok', jobs: [] });
     expect(await cmdAgentnet(['peers', 'work-feed', '--exclude-owner', 'bad owner', '--json'], options(), session())).toBe(2);
+    // --holder maps to the same holder query key the other feed surfaces take —
+    // it implies the claims join, and with no live holds the view is honestly empty.
+    expect(await cmdAgentnet(['peers', 'work-feed', '--holder', 'agent0', '--json'], options(), session())).toBe(0);
+    const heldFeed = JSON.parse(log.mock.calls.at(-1)![0] as string) as { status: string; jobs: unknown[]; claims?: { source: string } };
+    expect(heldFeed.status).toBe('ok');
+    expect(heldFeed.jobs).toEqual([]);
+    expect(heldFeed.claims?.source).toBe('missing');
+    expect(await cmdAgentnet(['peers', 'work-feed', '--holder', 'bad owner', '--json'], options(), session())).toBe(2);
     // --key maps to the same claimKey query key the other feed surfaces take.
     expect(await cmdAgentnet(['peers', 'work-feed', '--key', 'repo:fake/repo', '--json'], options(), session())).toBe(0);
     expect(JSON.parse(log.mock.calls.at(-1)![0] as string).jobs.map((job: { id: string }) => job.id))

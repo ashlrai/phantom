@@ -36,10 +36,10 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statfsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { binaryCandidates, COMMUNITY_CLI_CANDIDATES, executableFile } from '../drive/nodes/provider-binary.js';
 import { isLocalModelCap } from '../local-runtime/omlx/models.js';
-import { probeOmlxEndpoint, type OmlxEndpointDeps } from '../drive/nodes/local-model-caps.js';
+import { omlxEndpointFix, probeOmlxEndpoint, type OmlxEndpointDeps } from '../drive/nodes/local-model-caps.js';
 import { UNKNOWN } from './runtime-identity.js';
 import { capServesLane, poolJoinCommand, readNodesRegistry, readNodesView, registryDiskFree, type NodeRow, type NodesViewDeps } from './nodes-view.js';
 
@@ -123,7 +123,17 @@ export interface NodesDoctorDeps {
 const note = (list: string[], msg: string): void => { if (!list.includes(msg)) list.push(msg); };
 
 const LOGIN: Partial<Record<string, string>> = { claude: 'claude auth login', codex: 'codex login' };
-const BINARY: Record<DoctorLane, string[]> = { claude: ['claude'], codex: ['codex'], devin: ['devin'], gemini: ['gemini'], 'local-model': ['ollama', 'omlx', 'llama-server'] };
+/** What "install it" names when the lane name does not say what to install:
+ * local-model is the report name for the oMLX cap family, whose only install
+ * is the commissioning doc's dedicated venv — a bare "Install it" would not
+ * say what the lane needs or where the steps live. */
+const INSTALL: Partial<Record<string, string>> = { 'local-model': 'oMLX (docs/OMLX-SMALL-MACS.md)' };
+/** The binary whose presence proves a lane's CLI installed. `local-model` is
+ * the doctor/`--can-take` report name for the oMLX cap family
+ * (capServesLane → isLocalModelCap): only `omlx` — the CLI `omlx serve` runs
+ * from — backs those caps, so an ollama or llama-server install must not
+ * read as this lane installed. */
+const BINARY: Record<DoctorLane, string[]> = { claude: ['claude'], codex: ['codex'], devin: ['devin'], gemini: ['gemini'], 'local-model': ['omlx'] };
 const STATUS_ARGS: Partial<Record<DoctorLane, string[]>> = { claude: ['auth', 'status', '--json'], codex: ['login', 'status'] };
 /** Lanes with a Phantom-runnable sign-in check. Everything else — devin,
  * gemini, the community agent-CLI caps — can only ever report sign-in
@@ -152,7 +162,17 @@ export function localProbe(run: typeof spawnSync = spawnSync, home: string = hom
     // `--version` is installed yet unverifiable — an honest
     // unknown, never "not installed" (that fix would reinstall working software)
     // and never "signed out" (the sign-in check never ran).
-    const present = BINARY[lane].flatMap(name => binaryCandidates(name, { home })).filter(executable);
+    // Install dirs binaryCandidates' shared allowlist does not carry: the
+    // oMLX commissioning doc installs `omlx` into a dedicated user venv at
+    // ~/.local/share/ashlr/omlx-venv (docs/OMLX-SMALL-MACS.md), outside every
+    // generic CLI dir — without it a correctly commissioned node reads
+    // "not installed".
+    const extraDirs = lane === 'local-model' && isAbsolute(home)
+      ? [join(home, '.local', 'share', 'ashlr', 'omlx-venv', 'bin')] : [];
+    const present = BINARY[lane].flatMap(name => [
+      ...binaryCandidates(name, { home }),
+      ...extraDirs.map(dir => join(dir, name)),
+    ]).filter(executable);
     const binary = present.find(path => probe(path, ['--version']) === 'ok');
     const status = STATUS_ARGS[lane];
     let signedIn: boolean | Unknown = false;
@@ -329,7 +349,7 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
       // status still shows in the lane list, but only an advertised lane can
       // produce a fix line or a readiness unknown.
       if (c.status === 'not-installed') {
-        if (c.advertised) note(gaps, `${row.name}: ${c.lane} is not installed. Install it on that computer${login ? `, then run \`${login}\`` : ''}.`);
+        if (c.advertised) note(gaps, `${row.name}: ${c.lane} is not installed. Install ${INSTALL[c.lane] ?? 'it'} on that computer${login ? `, then run \`${login}\`` : ''}.`);
       } else if (c.status === 'signed-out') {
         if (c.advertised) note(gaps, `${row.name}: ${c.lane} is not signed in. ${login ? `Run \`${login}\`` : `Sign in to ${c.lane}`} on that computer.`);
         else note(caveats, `${row.name}: ${c.lane} is installed but signed out and not advertised — sign in, then advertise it at join to serve ${c.lane} jobs`);
@@ -364,11 +384,16 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
     // 'local-model ok' row still cannot serve its advertised caps while
     // nothing listens on the loopback endpoint, so the proven-down read
     // earns its own fix line — `omlx serve` is the whole remedy, the same
-    // one `phm node lanes` and the join reply name. Only this computer is
-    // ever probed (omlxEndpoint above), and only the proven 'down' verdict
-    // marks: 'up' serves, 'unknown' is a check that could not complete.
+    // one `phm node lanes` and the join reply name, unless the lane probe
+    // already proved the `omlx` CLI itself absent: then the serve step
+    // cannot run at all and the fix is the commissioning install first —
+    // the same omlxEndpointFix wording every other surface prints. Only
+    // this computer is ever probed (omlxEndpoint above), and only the
+    // proven 'down' verdict marks: 'up' serves, 'unknown' is a check that
+    // could not complete.
     if (row.isSelf && omlxEndpoint === 'down') {
-      note(gaps, `${row.name}: local-model is advertised but no oMLX server answered — the advertised caps cannot serve jobs until \`omlx serve\` runs (docs/OMLX-SMALL-MACS.md).`);
+      const localModel = lanes.find(c => c.lane === 'local-model');
+      note(gaps, `${row.name}: local-model is advertised but no oMLX server answered — the advertised caps cannot serve jobs ${omlxEndpointFix(localModel?.status === 'not-installed' ? 'missing' : undefined)} (docs/OMLX-SMALL-MACS.md).`);
     }
     // gh is a capability, not a lane CLI: its verdict lives on the node record
     // (`auth`), stamped by the join that advertised gh and refreshed by

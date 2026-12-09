@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
+import { acquireCoordination } from '../src/core/agents/claim-store.js';
 import { appendBusInbox, listBusInboxAfter, scanBusInbox } from '../src/core/fleet/bus-inbox.js';
+import { mutateBusWorkClaim } from '../src/core/fleet/bus-work-claims.js';
 import {
   formatAgentMessagesText, parseAgentMessagesQuery, parseSince, readAgentMessages,
 } from '../src/core/fleet/agent-messages.js';
@@ -211,6 +213,67 @@ describe('phm messages projection', () => {
       jobState: { jobId: 'RQ-HOFEED', feed: 'ok', job: { id: 'RQ-HOFEED', status: 'queued' } } });
     expect(byId.get('h3')).not.toHaveProperty('jobState');
     expect(formatAgentMessagesText(read(root))).toContain('job=RQ-HOFEED:queued');
+  });
+
+  it('annotates claimable work and worker handoffs with the same live held/holder evidence', () => {
+    const root = store();
+    // Real-time stamps: mutateBusWorkClaim reads Date.now() internally, so the
+    // claimable receipts must be dated at the wall clock for the acquire to
+    // see a live receipt.
+    const at = Date.now();
+    post(root, at, { id: 'm-free', from: 'agent:atlas', to: 'agent:nova', priority: 'P2',
+      body: { kind: 'work', text: 'pick this up' } });
+    post(root, at + 1, { id: 'm-taken', from: 'agent:atlas', to: 'agent:nova', priority: 'P2',
+      body: { kind: 'work', text: 'already claimed' } });
+    post(root, at + 2, { id: 'm-coord', from: 'agent:atlas', to: 'agent:nova', priority: 'P2',
+      body: { kind: 'work', text: 'coordination held' } });
+    post(root, at + 3, { id: 'm-ho', from: 'agent:atlas', to: 'agent:nova', priority: 'P2',
+      body: { kind: 'worker-handoff', taskId: 'RQ-M1', prompt: 'take over' } });
+    // A work.post is feed-cited, not claimable: no held evidence on it.
+    post(root, at + 4, { id: 'm-post', from: 'agent:atlas', to: 'agent:nova', priority: 'P2',
+      body: { kind: 'work.post', jobId: 'RQ-M2', title: 'job', repo: 'a/b',
+        claimKeys: ['repo:a/b'], provider: 'devin' } });
+    post(root, at + 5, { id: 'm-note', from: 'agent:atlas', to: 'agent:nova', priority: 'P2',
+      body: { kind: 'note', text: 'just chat' } });
+    // Free, message-id-claimed and coordination-held coverage in one page.
+    expect(mutateBusWorkClaim({ action: 'acquire', id: 'm-taken', owner: 'nova',
+      leaseMs: 120_000, root }).status).toBe('acquired');
+    expect(acquireCoordination({ root, origin: 'resource', key: 'queue:m-coord', owner: 'atlas',
+      leaseMs: 180_000, leaseUntil: at + 120_000, sourceId: 'm-coord-src',
+      now: at, started: new Date(at).toISOString() }).status).toBe('acquired');
+
+    const result = read(root, {}, at + 60_000);
+    const byId = new Map(result.messages.map(m => [m.id, m]));
+    expect(byId.get('m-free')).toMatchObject({ held: false, holder: null });
+    expect(byId.get('m-taken')).toMatchObject({ held: true, holder: 'nova' });
+    expect(byId.get('m-coord')).toMatchObject({ held: true, holder: 'atlas' });
+    expect(byId.get('m-ho')).toMatchObject({ held: false, holder: null });
+    expect(byId.get('m-post')).not.toHaveProperty('held');
+    expect(byId.get('m-post')).not.toHaveProperty('holder');
+    expect(byId.get('m-note')).not.toHaveProperty('held');
+    const text = formatAgentMessagesText(result);
+    expect(text).toMatch(/held=yes holder=nova/);
+    expect(text).toMatch(/held=yes holder=atlas/);
+    expect(text).toMatch(/held=no/);
+    // Non-claimable rows carry no held marker at all.
+    expect(text.match(/held=/g)?.length).toBe(4);
+  });
+
+  it('reports held unknown on claimable rows when a hold store cannot be read', () => {
+    const root = store();
+    const at = Date.now();
+    post(root, at, { id: 'u-work', from: 'agent:atlas', to: 'agent:nova', priority: 'P2',
+      body: { kind: 'work', text: 'fake work' } });
+    post(root, at + 1, { id: 'u-note', from: 'agent:atlas', to: 'agent:nova', priority: 'P2',
+      body: { kind: 'note', text: 'chat' } });
+    const claimsDir = join(root, 'bus-work-claims');
+    mkdirSync(claimsDir, { recursive: true });
+    const claimsFile = join(claimsDir, 'claims.json');
+    writeFileSync(claimsFile, 'not json');
+    chmodSync(claimsFile, 0o600);
+    const byId = new Map(read(root, {}, at + 60_000).messages.map(m => [m.id, m]));
+    expect(byId.get('u-work')).toMatchObject({ held: null, holder: null });
+    expect(byId.get('u-note')).not.toHaveProperty('held');
   });
 
   it('reports a poisoned feed as refused on every citation, never a guessed state', () => {

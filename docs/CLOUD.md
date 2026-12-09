@@ -683,6 +683,116 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   measurement stalls, and rows emit only for the fleet's own
   repository since the verbs and scheduler sync are this repo's
   machinery —
+  and the scheduled outcome-sync passes' own degraded states and
+  stalls, the per-pass rows `appendRegistrationSyncPass` /
+  `appendObservationSyncPass` / `appendMeasurementSyncPass` /
+  `appendOutcomeSyncPassError` in
+  `src/core/improve/outcome-sync-pass-journal.ts` append to
+  `metrics/improve-outcome-syncs.jsonl` under the runs dir for every
+  completed pass of the three hourly outcome-ledger syncs —
+  registration and observation inside the improve job,
+  measurement inside the measure job (otherwise only happy-path
+  counts reached the scheduler log, so a sync whose ledger read
+  broke, whose stores went unreadable, whose appends kept failing
+  or whose job stopped ticking looked identical to a healthy pass
+  with nothing new to record, and the ledger starved while every
+  consumer read 'missing' or a stale prefix). A (sync, signal)
+  cell becomes an item at three adverse rows across two distinct
+  UTC days inside the 7-day window AND only while the signal's
+  last sighting sits inside the 24-hour recency bound with no
+  clean pass after it — a recovered condition never queues a
+  session — a per-sync stall item emits
+  when the newest row outlives the six-hour bound and only while
+  self-improvement is enabled with no unattended hold (deliberate
+  silence is expected, not a stall), a missing journal reads as
+  empty while an unreadable one emits the degraded-source item
+  alone, and items emit only for the fleet's own repository since
+  the machinery is this install's scheduler —
+  and the scheduled sync passes' own degraded states and stalls,
+  the per-pass rows `appendBetScoreSyncPass` /
+  `appendLoopReportSyncPass` / `appendCiMetricsSyncPass` /
+  `appendScheduledSyncPassError` in
+  `src/core/improve/scheduled-sync-pass-journal.ts` append to
+  `metrics/improve-scheduled-syncs.jsonl` under the runs dir for
+  every completed pass of the scheduler's three standalone hourly
+  jobs — bet scoring (`syncBetScoring`), the self-awareness loop
+  report (`syncLoopReport`) and the CI-metrics refresh
+  (`syncCiMetrics`) (otherwise each pass's `{intact, reason?}`
+  result was computed and only logged once per distinct error, so
+  a sync whose gate read broke, whose refresh kept throwing or
+  whose writes kept failing looked identical to a healthy pass
+  with nothing new to record, and launched bets sat unscored while
+  the loop report and ci-metrics froze past their consumers'
+  staleness bounds). A (sync, signal) cell becomes an item at
+  three adverse rows across two distinct UTC days inside the
+  7-day window AND only while the signal's last sighting sits
+  inside the 24-hour recency bound with no clean pass after it —
+  a recovered condition never queues a session — a per-sync stall
+  item emits when the newest row outlives the six-hour bound and
+  only while no unattended hold is active (these jobs are the
+  fleet's metrics producers and run with self-improvement off,
+  so the budget gate does not apply; deliberate silence is
+  expected, not a stall), a missing journal reads as empty while
+  an unreadable one emits the degraded-source item alone, and
+  items emit only for the fleet's own repository since the
+  machinery is this install's scheduler —
+  and the improve launch pick's own degraded states and stalls,
+  the per-pick rows `appendImproveLaunchPass` /
+  `appendImproveLaunchPassError` in
+  `src/core/improve/improve-launch-pass-journal.ts` append to
+  `metrics/improve-launch-passes.jsonl` under the runs dir for
+  every completed pick of the scheduler's hourly improve job —
+  `runSelfImprove`'s `{launched, skipped}` result, the scheduled
+  producer that turns backlog items into cloud sessions (otherwise
+  the pick's result was returned to the tick wrapper and dropped,
+  so a pick that kept refusing every item — a missing or
+  signed-out seat, sessions disabled on the account, a provider
+  limit, a checkout that never prepares, launches that time out
+  or parse nothing, or an uncoded refusal — looked identical to a
+  healthy idle one, and a permanently-refused or starved lane left
+  no durable record). A signal cell becomes an item at three
+  adverse rows across two distinct UTC days inside the 7-day
+  window AND only while the signal's last sighting sits inside
+  the 24-hour recency bound with no clean pick after it — a
+  recovered condition never queues a session — a stall item emits
+  when the newest row outlives the six-hour bound and only while
+  no unattended hold is active (the improve job runs and journals
+  its pick even with self-improvement off — budget refusals and
+  satisfied skips are designed, never adverse; deliberate silence
+  is expected, not a stall), a missing journal reads as empty
+  while an unreadable one emits the degraded-source item alone,
+  and items emit only for the fleet's own repository since the
+  machinery is this install's scheduler —
+  and the cloud delivery refresh's own degraded states and stalls,
+  the per-pass rows `appendCloudRefreshPass` /
+  `appendCloudRefreshPassError` in
+  `src/core/improve/cloud-refresh-pass-journal.ts` append to
+  `metrics/improve-cloud-refresh.jsonl` under the runs dir for
+  every completed pass of the scheduler's ten-minute refresh job —
+  `refreshCloudTasks` in `src/core/cloud/tracker.ts`, the sweep
+  that asks GitHub whether each watched cloud task's branch produced
+  its PR (otherwise the pass's `{checked, updated}` result was
+  returned to the tick wrapper and dropped, and the tracker is a
+  total function that never throws, so a pass whose `gh pr list`
+  lookups kept failing, whose deliveries kept coming back ambiguous
+  or vanished, whose delivery pins kept being replaced by different
+  PRs, or whose task commits kept failing looked identical to a
+  healthy pass with nothing new to record, and the task store froze
+  while the tracker looked alive). The tallies come from
+  `CloudTrackerDeps.onPass`, which the tracker calls once per sweep
+  with the failure classes it counted at each site; a signal cell
+  becomes an item at three adverse rows across two distinct UTC
+  days inside the 7-day window AND only while the signal's last
+  sighting sits inside the 24-hour recency bound with no clean pass
+  after it — a recovered condition never queues a session — a stall
+  item emits when the newest row outlives the two-hour bound with
+  NO deliberate-silence gate (the refresh tick is bookkeeping — gh
+  reads and task-file writes — and runs under Stop/Pause by design,
+  so a live stall is always real evidence; the designed silences —
+  scheduler refusal, a down server — are named in the item text), a
+  missing journal reads as empty while an unreadable one emits the
+  degraded-source item alone, and items emit only for the fleet's
+  own repository since the machinery is this install's scheduler —
   and the typed-routing decision journal's recurring unavailability
   and degradation, the per-tick `route.explain.v1` rows dispatchd's
   observe_typed_route appends to `metrics/route.explain.jsonl` after

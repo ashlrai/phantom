@@ -13,10 +13,11 @@
 import { scanBusInbox } from '../fleet/bus-inbox.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
-import { busBodyJobMatch, busReadContains } from './bus-unified.js';
+import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains } from './bus-unified.js';
 import { busDeadLetterRetainedBody, BUS_DEAD_LETTER_ADDRESS, BUS_DEAD_LETTER_REASONS, busDeadLetterContainsText, busDeadLetterReason,
   busDeadLetterReport, busDeadLetterSummary, type BusDeadLetterReason, type BusDeadLetterReport } from './bus-dead-letter.js';
-import { busBodyClaimKeyMatch, parseClaimKey } from './bus-v2-schema.js';
+import { busBodyClaimKeyMatch, busBodyResultOutcome, busBodyThread, parseClaimKey, WORK_RESULT_OUTCOMES,
+  type WorkResultOutcome } from './bus-v2-schema.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 
 /** Letters one page returns at most — the same bound `agents bus inbox --limit` keeps. */
@@ -96,6 +97,40 @@ export interface BusDeadLettersOptions {
    * out, never a widened match. The value takes the `parseClaimKey`
    * grammar; anything else is an invalid read. */
   key?: string;
+  /** Keep only letters whose retained ORIGINAL envelope body carries this
+   * v2 thread label under the same kind-scoped `busBodyThread` own-field
+   * match every bus read's `--thread` applies — a `note`/`context` body's
+   * `thread` field; every other body kind and a note declaring none never
+   * matches. The verdict reads the original body the letter retained
+   * (`payload.envelope.body`, kept only when the payload fit the wire
+   * bound): a `payloadDropped` letter, a report that kept no envelope or
+   * a body declaring no thread never matches — unknown stays out, never
+   * a widened match. The value takes the same printable-label bound
+   * every bus `--thread` validates; anything else is an invalid read. */
+  thread?: string;
+  /** Keep only letters whose retained ORIGINAL envelope body cites this
+   * envelope id through its own `inReplyTo` field — the same
+   * own-property exact match `busBodyInReplyToMatch` gives every bus
+   * read's `--in-reply-to`, never the `replyTo` alias or a substring.
+   * The verdict reads the original body the letter retained
+   * (`payload.envelope.body`, kept only when the payload fit the wire
+   * bound): a `payloadDropped` letter, a report that kept no envelope or
+   * a body citing no `inReplyTo` never matches — unknown stays out,
+   * never a widened match. The value takes the same printable-label
+   * bound every bus `--in-reply-to` validates; anything else is an
+   * invalid read. */
+  inReplyTo?: string;
+  /** Keep only letters whose retained ORIGINAL envelope body is a
+   * `work.result` reporting this outcome — the same kind-scoped
+   * `busBodyResultOutcome` own-field match every bus read's `--result`
+   * applies, so every other body kind and a `work.result` carrying no
+   * outcome never matches. The verdict reads the original body the
+   * letter retained (`payload.envelope.body`, kept only when the payload
+   * fit the wire bound): a `payloadDropped` letter, a report that kept
+   * no envelope or a non-result body never matches — unknown stays out,
+   * never a widened match. The value takes the `WORK_RESULT_OUTCOMES`
+   * vocabulary; anything else is an invalid read. */
+  result?: WorkResultOutcome;
   /** Cap the returned `letters`; `matched` still reports the filtered total
    * and `omitted` the filtered rows beyond the shown page. */
   limit?: number;
@@ -228,6 +263,24 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
       !/^[\x21-\x7e]{1,128}$/.test(options.job))) {
     return invalid('--job takes a printable job id (1-128 chars).');
   }
+  // `thread` and `inReplyTo` take the same printable-label bound every
+  // bus `--thread`/`--in-reply-to` read validates — a malformed value is
+  // an invalid read rather than an empty page. `result` takes the
+  // WORK_RESULT_OUTCOMES vocabulary the work feed's `--result`
+  // validates — the same split the CLI's usage error and the core read's
+  // invalid result keep.
+  if (options.thread !== undefined && (typeof options.thread !== 'string' ||
+      !/^[\x21-\x7e]{1,128}$/.test(options.thread))) {
+    return invalid('--thread takes a printable thread label (1-128 chars).');
+  }
+  if (options.inReplyTo !== undefined && (typeof options.inReplyTo !== 'string' ||
+      !/^[\x21-\x7e]{1,128}$/.test(options.inReplyTo))) {
+    return invalid('--in-reply-to takes a printable envelope id (1-128 chars).');
+  }
+  if (options.result !== undefined &&
+      !(WORK_RESULT_OUTCOMES as readonly string[]).includes(options.result)) {
+    return invalid(`--result must be one of ${WORK_RESULT_OUTCOMES.join(', ')}.`);
+  }
 
   // One tolerant snapshot scan replaces the strict page walk: it keeps every
   // live retained receipt in cursor order, skips and counts damaged rows,
@@ -328,9 +381,15 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
     // or a keyless body can never match, so unknown stays out. `job`
     // reads the same retained body under the shared `busBodyJobMatch`
     // citation rule — a dropped payload or a body naming no job never
-    // matches either.
+    // matches either — and `thread`, `inReplyTo` and `result` read it
+    // under the same own-field rules every bus read's filters apply: a
+    // `note`/`context` body's thread label or reply citation, a
+    // `work.result` body's outcome, every other body kind never matching.
     if (options.key !== undefined && !busBodyClaimKeyMatch(candidate.originalBody, options.key)) return false;
     if (options.job !== undefined && !busBodyJobMatch(candidate.originalBody, options.job)) return false;
+    if (options.thread !== undefined && busBodyThread(candidate.originalBody) !== options.thread) return false;
+    if (options.inReplyTo !== undefined && !busBodyInReplyToMatch(candidate.originalBody, options.inReplyTo)) return false;
+    if (options.result !== undefined && busBodyResultOutcome(candidate.originalBody) !== options.result) return false;
     return true;
   });
   // The same claim order `work mine`'s deadLetters section lists: priority

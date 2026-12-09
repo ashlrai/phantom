@@ -18,6 +18,8 @@ computer's sanitized hostname — the same id a bare join advertises; --node
 overrides it. A hostname that cannot form a node id is refused instead of
 writing a document route would reject. --out writes the document atomically (mode 0600,
 creating missing parent directories); the previous document (default: --out) supplies swap growth and learned footprints.
+An explicit --previous that cannot be read or is not a capacity document is refused by
+name like route's file flags; an unusable --out default is only recorded in basis.notes.
 route scores (node, provider, model) per job from capacity documents, a cost/latency file
 and lane outcomes, and reports the fleet-wide runnable sessions per harness
 (fleet_runnable). --capacity-dir reads every *.json file in a directory as one
@@ -159,6 +161,29 @@ async function readCapacityDir(flag: string, dir: string, remaining: number): Pr
   return docs;
 }
 
+/** The implicit previous document at the --out path. Absent is a normal first
+ * run; anything else unusable is a named problem the caller records in
+ * basis.notes — never silently treated as "no previous sample". */
+type PreviousRead =
+  | { kind: 'doc'; doc: NodeCapacityDoc }
+  | { kind: 'absent' }
+  | { kind: 'problem'; reason: string };
+
+async function readPreviousDoc(path: string): Promise<PreviousRead> {
+  let raw: unknown;
+  try {
+    raw = await readJsonFile(path);
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { kind: 'absent' };
+    if (error instanceof SyntaxError) return { kind: 'problem', reason: 'not valid JSON' };
+    if (typeof code === 'string') return { kind: 'problem', reason: fsReason(code) };
+    return { kind: 'problem', reason: error instanceof Error ? error.message : 'unreadable' };
+  }
+  const doc = parseNodeCapacityDoc(raw);
+  return doc === null ? { kind: 'problem', reason: `not a ${NODE_CAPACITY_SCHEMA} document` } : { kind: 'doc', doc };
+}
+
 /** Atomic replace in the target's own directory; never follows a symlink at the target.
  * Missing parent directories are created (mode 0700) so the documented
  * `~/.ashlr-runs/metrics/` path works on a fresh install — only fleet
@@ -218,9 +243,33 @@ export async function cmdNodeCapacity(args: string[], deps: { measure?: typeof m
   const node = flagValues(args, '--node')[0];
   if (node !== undefined && !NODE_DOC_ID.test(node)) return fail(json, 'capacity', 'invalid --node id');
   const out = flagValues(args, '--out')[0];
-  const previousPath = flagValues(args, '--previous')[0] ?? out;
+  // --previous names the document swap growth and learned footprints are
+  // measured against. An explicit file is an operator assertion that it
+  // exists and parses — refused by name like route's --capacity/--costs,
+  // never silently dropped. The implicit default (--out) is enrichment: a
+  // missing file is a normal first run, and an unusable one lands in
+  // basis.notes rather than failing the measurement a scheduled writer runs.
+  const explicitPrevious = flagValues(args, '--previous')[0];
   let previous: NodeCapacityDoc | null = null;
-  if (previousPath) previous = parseNodeCapacityDoc(await readJsonFile(previousPath).catch(() => null));
+  let previousNote: string | null = null;
+  if (explicitPrevious !== undefined) {
+    let raw: unknown;
+    try {
+      raw = await readRouteFile('--previous', explicitPrevious);
+    } catch (error) {
+      return fail(json, 'capacity', error instanceof Error ? error.message : 'unreadable --previous');
+    }
+    previous = parseNodeCapacityDoc(raw);
+    if (previous === null) {
+      return fail(json, 'capacity', `--previous ${explicitPrevious} is not a ${NODE_CAPACITY_SCHEMA} document`);
+    }
+  } else if (out !== undefined) {
+    const read = await readPreviousDoc(out);
+    if (read.kind === 'doc') previous = read.doc;
+    else if (read.kind === 'problem') {
+      previousNote = `previous document at ${out} could not be used (${read.reason}); swap growth and learned footprints report fresh`;
+    }
+  }
   let doc: NodeCapacityDoc;
   try {
     const snapshot = await (deps.measure ?? measureNode)(node ? { node } : {});
@@ -228,6 +277,7 @@ export async function cmdNodeCapacity(args: string[], deps: { measure?: typeof m
   } catch (error) {
     return fail(json, 'capacity', error instanceof Error ? error.message : 'capacity measurement failed', 1, 'error');
   }
+  if (previousNote !== null) doc.basis.notes.push(previousNote);
   // A hostname that cannot form a node id (leading non-alphanumeric, empty)
   // still yields a snapshot. Refuse the way join does, before --out, rather
   // than writing a document `phm node route` rejects as malformed. An explicit

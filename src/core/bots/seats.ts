@@ -617,6 +617,17 @@ export interface SeatHandoffsPlanFilter {
    * claim key citing nothing provable stays out of the match.
    */
   job?: string;
+  /**
+   * Keep only records whose held work provably overlaps this v2 claim key —
+   * the same `claimKeysOverlap` verdict `seats --key`, `claim list --key`
+   * and the work feed's `--key` apply. A `bus-claim` ref is itself a claim
+   * key and matches on key overlap directly (a `team:`/`board:`-shaped ref
+   * parses to no bus claim key and never matches); a `node-job` ref matches
+   * when the announced feed job's declared claim keys overlap — the caller's
+   * `keyBlockedJobIds` citation, absent which a node-job cites nothing and
+   * stays out. A key no record's work touches returns an empty plan.
+   */
+  key?: string;
   /** Keep only records whose held-work text carries this substring (raw text; normalized here). */
   contains?: string;
 }
@@ -627,21 +638,35 @@ export type SeatHandoffsFilter = SeatHandoffsPlanFilter;
 /**
  * One seat-handoff record's verdict under the record-level filters — a
  * pending plan record or a journaled notice-debt record, both carrying the
- * `work` a `--job`/`--contains` filter decides on. `job`
+ * `work` a `--job`/`--contains`/`--key` filter decides on. `job`
  * matches a `node-job` ref by equality or a `bus-claim` ref through the
  * caller's claim-key citation — absent `blockedJobIds` a bus-claim cites
  * nothing and never matches, the same "unproven stays out" rule every
- * other `--job` read follows. `needle` is the pre-normalized contains
+ * other `--job` read follows. `key` matches a `bus-claim` ref on the
+ * shared `claimKeysOverlap` verdict — the ref is itself a claim key — and
+ * a `node-job` ref through the caller's `keyBlockedJobIds` citation of
+ * the feed jobs the key provably blocks, absent which a node-job cites
+ * nothing and never matches; the thunk runs lazily, only when a
+ * `node-job` record is evaluated, so a bus-claim-only plan pays no feed
+ * read. `needle` is the pre-normalized contains
  * needle; undefined or empty matches every record. Exported so
  * `work mine`'s seats section narrows its own plan slice through the same
  * verdict `filterSeatHandoffsPlan` applies — the two surfaces can never
- * disagree on which pending record a `--job`/`--contains` filter keeps.
+ * disagree on which pending record a `--job`/`--contains`/`--key` filter
+ * keeps.
  */
 export function seatHandoffRecordMatch(handoff: SeatHandoffMatchable, job: string | undefined,
-  needle: string | undefined, blockedJobIds?: (claimKey: string) => readonly string[]): boolean {
+  needle: string | undefined, blockedJobIds?: (claimKey: string) => readonly string[],
+  key?: string, keyBlockedJobIds?: () => readonly string[]): boolean {
   if (job !== undefined && !(handoff.work.kind === 'node-job' && handoff.work.ref === job) &&
       !(handoff.work.kind === 'bus-claim' && blockedJobIds?.(handoff.work.ref).includes(job) === true)) {
     return false;
+  }
+  if (key !== undefined) {
+    const overlaps = handoff.work.kind === 'bus-claim'
+      ? claimKeysOverlap(key, handoff.work.ref)
+      : keyBlockedJobIds?.().includes(handoff.work.ref) === true;
+    if (!overlaps) return false;
   }
   return needle === undefined || needle === '' || seatHandoffContainsMatch(handoff, needle);
 }
@@ -650,24 +675,28 @@ export function seatHandoffRecordMatch(handoff: SeatHandoffMatchable, job: strin
  * Narrow a `planSeatHandoffs` result without re-reading the stores: `seat`,
  * `state` and `pending` select whole roster entries — a selected entry keeps
  * its honest `eligible`/`handoffs` fields, so `--state active` still shows
- * the active seats apply would refuse. `job` and `contains` narrow each
+ * the active seats apply would refuse. `job`, `key` and `contains` narrow each
  * entry's pending records and drop entries left with none, the same totals
  * rule `work mine`'s seats section applies — filters narrow shown rows,
  * never fabricate them, and the plan's `apply:false`/`schema` pass through
  * untouched. `blockedJobIds` is the caller's claim-key to announced-feed-job
- * citation, consulted lazily per bus-claim ref exactly like the digest's.
+ * citation, consulted lazily per bus-claim ref exactly like the digest's;
+ * `keyBlockedJobIds` is the same lazy join inverted for the `key` filter —
+ * the feed job ids the filter's claim key provably blocks, consulted only
+ * when a `node-job` record is evaluated.
  */
 export function filterSeatHandoffsPlan(plan: SeatHandoffsPlan, filter: SeatHandoffsPlanFilter = {},
-  blockedJobIds?: (claimKey: string) => readonly string[]): SeatHandoffsPlan {
+  blockedJobIds?: (claimKey: string) => readonly string[],
+  keyBlockedJobIds?: () => readonly string[]): SeatHandoffsPlan {
   const needle = filter.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
-  const recordFilter = filter.job !== undefined || (needle !== undefined && needle !== '');
+  const recordFilter = filter.job !== undefined || filter.key !== undefined || (needle !== undefined && needle !== '');
   const seats = plan.seats.flatMap(entry => {
     if (filter.seat !== undefined && entry.seatId !== filter.seat && entry.participantId !== filter.seat) return [];
     if (filter.state !== undefined && entry.state !== filter.state) return [];
     if (filter.eligible !== undefined && entry.eligible !== filter.eligible) return [];
     if (filter.pending !== undefined && (entry.handoffs.length > 0) !== filter.pending) return [];
     if (!recordFilter) return [entry];
-    const handoffs = entry.handoffs.filter(h => seatHandoffRecordMatch(h, filter.job, needle, blockedJobIds));
+    const handoffs = entry.handoffs.filter(h => seatHandoffRecordMatch(h, filter.job, needle, blockedJobIds, filter.key, keyBlockedJobIds));
     return handoffs.length === 0 ? [] : [{ ...entry, handoffs }];
   });
   // Echo only the predicates actually applied: a needle that normalizes to
@@ -678,6 +707,7 @@ export function filterSeatHandoffsPlan(plan: SeatHandoffsPlan, filter: SeatHando
   if (filter.eligible !== undefined) applied.eligible = filter.eligible;
   if (filter.pending !== undefined) applied.pending = filter.pending;
   if (filter.job !== undefined) applied.job = filter.job;
+  if (filter.key !== undefined) applied.key = filter.key;
   if (needle !== undefined && needle !== '') applied.contains = needle;
   return { ...plan, seats, ...(Object.keys(applied).length === 0 ? {} : { filter: applied }) };
 }
@@ -744,19 +774,26 @@ export function seatHandoffFeedCitation(options: {
 /**
  * The `phm bots handoffs` read: `planSeatHandoffs` under one frozen clock —
  * the same instant the plan snapshot and the lazy work-feed join share —
- * then `filterSeatHandoffsPlan`. Under `job` the feed read runs once, on
- * the first bus-claim ref the filter meets, against the same fleet root the
- * seat notices post to; a feed that cannot complete leaves those citations
- * absent — unproven stays out — exactly as `work mine`'s seats section
- * rules. Read-only like the plan: no locks, no writes, `apply:false` stays.
+ * then `filterSeatHandoffsPlan`. Under `job` or `key` the feed read runs
+ * once, on the first record the filter cannot decide on key text alone —
+ * a bus-claim ref for `job`, a node-job ref for `key` — against the same
+ * fleet root the seat notices post to; a feed that cannot complete leaves
+ * those citations absent — unproven stays out — exactly as `work mine`'s
+ * seats section rules, and one citation serves both filters so the two
+ * can never disagree on what a claim key cites. Read-only like the plan:
+ * no locks, no writes, `apply:false` stays.
  */
 export async function readSeatHandoffsPlan(filter: SeatHandoffsPlanFilter = {},
   o: SeatOptions = {}): Promise<SeatHandoffsPlan> {
   const nowMs = (o.now ?? Date.now)();
   const plan = await planSeatHandoffs({ ...o, now: () => nowMs });
-  const blockedJobIds = filter.job === undefined ? undefined
+  const citation = filter.job === undefined && filter.key === undefined ? undefined
     : seatHandoffFeedCitation({ root: fleet(o), now: () => nowMs });
-  return filterSeatHandoffsPlan(plan, filter, blockedJobIds);
+  const blockedJobIds = filter.job === undefined || citation === undefined ? undefined : citation;
+  let keyJobIds: readonly string[] | undefined;
+  const keyBlockedJobIds = filter.key === undefined || citation === undefined ? undefined
+    : (): readonly string[] => (keyJobIds ??= citation(filter.key!));
+  return filterSeatHandoffsPlan(plan, filter, blockedJobIds, keyBlockedJobIds);
 }
 /** The receipt statuses that prove a handoff notice reached its store: the
  * bus note's `posted` (or `duplicate` — the handoff id is the envelope id,

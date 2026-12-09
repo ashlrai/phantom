@@ -53,7 +53,7 @@ export async function cmdFleetQueueShape(args: string[]): Promise<number> {
   const report = queueShape(
     parsed.rows,
     targets.lanes.map(row => ({ lane: row.lane, target: row.target, held: row.held })),
-    { ...(factor === undefined ? {} : { overDeepFactor: factor }), now: Date.now() },
+    { ...(factor === undefined ? {} : { overDeepFactor: factor }), ...(parsed.truncated ? { sourceState: 'degraded' as const } : {}), now: Date.now() },
     parsed.unhintedRows,
   );
   if (json) { console.log(JSON.stringify(report)); return 0; }

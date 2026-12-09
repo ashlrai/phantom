@@ -392,7 +392,11 @@ closed wait, a bound owner makes any leftover record inert residue, a
 verified-absent state file is `missing` and a file that cannot be read or
 parsed `unavailable` — never an empty wait passed off as fact; deep links
 `phm owner pair status --json` and `phm owner pair imessage`, which checks
-a waiting pair first so re-running it after the YES finishes the binding;
+a waiting pair first so re-running it after the YES finishes the binding —
+the status read is also served to MCP-connected agents as
+`ashlr_comms_owner_pair` on the native gateway and `fleet_owner_pair` on
+the isolated fleet server, the same `readOwnerPairStatus` projection with
+the bound handle still masked to its last two characters;
 the pairing commands read the same file through `readPairState`, which
 reports a damaged file `unavailable` — `pair`, `unpair` and the self-tick
 refuse rather than reset an unseen pending wait or auto-invite guard, and

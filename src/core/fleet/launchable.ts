@@ -10,7 +10,9 @@
  * launchable, and each surviving row counts toward the lane its resolved
  * hint names (requirements `preferred_lane` wins over the lane column; an
  * explicit null or empty lane cell is lane-open supply for the lanes that
- * accept open work — never the local lanes).
+ * accept open work — never the local lanes — and a hint naming no lane in
+ * the status set is open-equivalent supply the market routes under an
+ * `unknown_preference` override, counted the same way).
  * On top of that the launch-specific fences apply: jobs marked `drop` or
  * `defer` in queue/skipped-empty.tsv never launch, filler rows wait while
  * queue/FILLER_HOLD exists, and a row whose prompt file is absent cannot
@@ -53,7 +55,7 @@ import { FILLER_ID } from './lane-starve.js';
 import { diskGateFromPublished, publishedDiskFreeGb, type RunsDiskGate } from './disk-gate.js';
 import { DRAIN_IN_FLIGHT, FIX_MAIN_IN_FLIGHT } from './ready-target-inflight.js';
 import {
-  admissionLocalGates, derivedRowCodes, LOCAL_LANES, marketContext, marketLaneView,
+  admissionLocalGates, derivedRowCodes, LOCAL_LANES, marketContext, marketHintIsOpen, marketLaneView,
   parseReadyMarketRows, type ReadyMarketRow, type UnfedMarketInputs,
 } from './unfed-market.js';
 
@@ -91,7 +93,12 @@ export interface LaunchableLane {
 export interface LaunchablePlan {
   /** Lanes sorted by name; `launchable` counts only rows whose prompt file exists. */
   lanes: LaunchableLane[];
-  /** Lane-open rows whose prompt file exists — shared supply for the lanes that accept open work. */
+  /**
+   * Lane-open rows whose prompt file exists — shared supply for the lanes
+   * that accept open work. Rows whose hint names no lane in the status set
+   * count here too: the market routes them like open work (only the
+   * journaled `unknown_preference` override differs).
+   */
   openRows: number;
   /**
    * status.json's `last_tick` as ISO-8601, or null when absent or
@@ -266,8 +273,16 @@ export async function planLaunchable(
   }
   const hinted = new Map<string, ReadyMarketRow[]>();
   const open: ReadyMarketRow[] = [];
+  // The lanes this plan counts supply for — status.json's set, which
+  // mirrors the dispatcher's view. A hint naming none of them is
+  // open-equivalent supply (marketHintIsOpen): the market routes it like
+  // lane-open work under an unknown_preference override, so it must count
+  // toward every lane that accepts open work instead of matching no lane
+  // and vanishing. Local-execution hints keep their bucket — with their
+  // lane absent they are local_execution_required dead supply everywhere.
+  const knownLanes = new Set(lanes.keys());
   for (const row of surviving) {
-    if (row.hint === null) { open.push(row); continue; }
+    if (row.hint === null || marketHintIsOpen(row.hint, knownLanes)) { open.push(row); continue; }
     const bucket = hinted.get(row.hint);
     if (bucket === undefined) hinted.set(row.hint, [row]);
     else bucket.push(row);

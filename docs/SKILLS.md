@@ -130,6 +130,25 @@ deprecated, revoked, attested or otherwise touched outside this shadow path
 are never rewritten. Unresolved outcomes, degraded corpora and unreadable
 ledgers produce no cards — unknown stays unknown.
 
+The sync reports each evidence ledger's own read state
+(`SkillNudgeSyncResult.sources`: `metrics/jobs.jsonl`, the runs-root
+`dispatch-events.log`, `queue/job-stops.jsonl` and
+`queue/stuck-jobs.jsonl`), so a dark termination journal no longer folds
+as the same null a healthy empty one gave. Every completed daemon pass
+also journals one bounded `{v:1, at, state, signals[], detail}` row to
+`<runs>/metrics/improve-skill-nudge.jsonl`
+(`src/core/improve/skill-nudge-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — and
+`skill-nudge-pass-backlog.ts` folds recurring adverse signals (a ledger
+reporting `unreadable`/`not-file`, `src-jobs-*` on the primary ledger, an
+`empty-fold` over readable sources, `pass-error`) into
+`phm improve discover`: three adverse rows across two UTC days, still
+seen inside the last day, with no clean pass since. A `missing`
+termination journal is a designed absence — the reaper never fired or
+dispatchd never wrote a verdict — and emits no signal, and there is no
+stall item because the job launches only while self-improvement is armed
+on the cadence.
+
 ## See what was learned
 
 ```bash

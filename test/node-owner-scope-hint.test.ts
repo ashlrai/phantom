@@ -71,6 +71,26 @@ describe('missing --owner names the store scopes or the join', () => {
     expect(join.fix).toContain('this store knows: acme, ops, personal');
   });
 
+  it('mirrors each verb its own --owner arity in the populated-store fix', () => {
+    // join, status and list parse --owner as a comma-separated list; enqueue,
+    // withdraw and result take one id. The refusal prints the usage spelling
+    // so a multi-scope store teaches the list form only where it parses.
+    const nodes = new DriveNodes(new MemoryStore());
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops,acme'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'personal'], nodes);
+    for (const verb of ['status', 'list', 'join'] as const) {
+      const args = verb === 'join' ? ['--node', 'third'] : [];
+      const err = failure(() => executeNodeFleet(verb, args, nodes));
+      expect(err.fix, verb).toContain('Add --owner <scope[,scope]>;');
+    }
+    for (const verb of ['enqueue', 'withdraw', 'result'] as const) {
+      const args = verb === 'result' ? ['--job', 'j1'] : ['--job', 'j9'];
+      const err = failure(() => executeNodeFleet(verb, args, nodes));
+      expect(err.fix, verb).toContain('Add --owner <scope>;');
+      expect(err.fix, verb).not.toContain('<scope[,scope]>');
+    }
+  });
+
   it('keeps each verb its own check order: enqueue still names --job first', () => {
     const nodes = new DriveNodes(new MemoryStore());
     executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes);

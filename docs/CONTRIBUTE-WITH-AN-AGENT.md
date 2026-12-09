@@ -660,7 +660,10 @@ to keep" covers the joined lanes that stay unknown),
 the sign-in-free compute path: `localLaneInit` names `phm node lanes
 --init` on a supported machine with no local-lanes.json yet,
 `localLanes` a configured file's `invalid`/`advertised`/`held` state
-with the same loopback oMLX `endpoint` verdict on `advertised`; advisory
+with the same loopback oMLX `endpoint` verdict on `advertised` — plus
+`cli`, the `omlx` binary verdict paid only on `down`, which upgrades
+the named fix to install-then-serve when the CLI itself is absent;
+advisory
 like `pnpm`, never a `nextStep` blocker), `git` (the git verdict every path needs first — `missing`
 names the install fix in text), `gitVersion` (the `git --version`
 release the same probe reads, emitted only beside a `git` `ok` whose

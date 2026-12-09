@@ -1345,6 +1345,45 @@ describe('phm agents bus (unified)', () => {
     expect(await run(['wakes', '--all', '--referent='])).toMatchObject({ code: 2, json: { error: 'invalid-argument' } });
   });
 
+  it('filters wakes by --key', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+    const post = (id: string, body: unknown) =>
+      expect(appendBusInbox({ id, from: 'atlas', to: 'agent:nova', priority: 'P3', ttl: 60_000, body }, { root }).status).toBe('posted');
+    // work.post claimKeys and a work.result claimKey declare scopes; the
+    // note body's claimKey field is not a declaration the read trusts.
+    post('wk-key-post', { kind: 'work.post', jobId: 'RQ-K-1', title: 't', repo: 'o/n',
+      claimKeys: ['repo:o/n', 'path:o/n:src/**'] });
+    post('wk-key-queue', { kind: 'work.post', jobId: 'RQ-K-2', title: 't', repo: 'o/n',
+      claimKeys: ['queue:RQ-K-2'] });
+    post('wk-key-result', { kind: 'work.result', jobId: 'RQ-K-1', claimKey: 'repo:o/n',
+      queueId: 'q', receiptId: 'r', outcome: 'complete' });
+    post('wk-key-note', { kind: 'note', text: 'plain', claimKey: 'repo:o/n' });
+    for (const id of ['wk-key-post', 'wk-key-queue', 'wk-key-result', 'wk-key-note']) {
+      enqueueBusWake({ kind: 'bus.send', id, from: 'agent:atlas', to: 'agent:nova' }, { root: join(base, 'runs') });
+    }
+    const ids = (json: { wakes: { id: string }[] }) => json.wakes.map(w => w.id);
+    expect((await run(['wakes', 'nova', '--key', 'repo:o/n'])).json).toMatchObject({ matched: 2 });
+    expect(ids((await run(['wakes', 'nova', '--key', 'repo:o/n'])).json)).toEqual(['wk-key-post', 'wk-key-result']);
+    // A path query overlaps same-repo path globs and the repo claim itself.
+    expect(ids((await run(['wakes', 'nova', '--key', 'path:o/n:src/core/x.ts'])).json))
+      .toEqual(['wk-key-post', 'wk-key-result']);
+    expect(ids((await run(['wakes', 'nova', '--key', 'queue:RQ-K-2'])).json)).toEqual(['wk-key-queue']);
+    expect((await run(['wakes', 'nova', '--key', 'repo:other/repo'])).json).toMatchObject({ matched: 0, wakes: [] });
+    // The key filter composes with the other wakes filters.
+    expect((await run(['wakes', 'nova', '--key', 'repo:o/n', '--from', 'ghost'])).json)
+      .toMatchObject({ matched: 0, wakes: [] });
+    // The fleet-wide read resolves the same referent claim scopes.
+    expect((await run(['wakes', '--all', '--key', 'repo:o/n'])).json).toMatchObject({ matched: 2 });
+    expect(ids((await run(['wakes', '--all', '--key', 'repo:o/n'])).json)).toEqual(['wk-key-post', 'wk-key-result']);
+    // The claim-key grammar is wider than a printable label — a path glob
+    // may carry spaces — and anything parseClaimKey rejects is a usage error.
+    expect((await run(['wakes', 'nova', '--key', 'path:other/repo:src/my dir/**'])).json)
+      .toMatchObject({ matched: 0, wakes: [] });
+    expect(await run(['wakes', 'nova', '--key', 'bogus'])).toMatchObject({ code: 2, json: { error: 'invalid-argument' } });
+    expect(await run(['wakes', '--all', '--key='])).toMatchObject({ code: 2, json: { error: 'invalid-argument' } });
+  });
+
   it('filters inbox and channel reads by --priority', async () => {
     expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
     expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
@@ -2035,6 +2074,19 @@ describe('phm agents bus (unified)', () => {
     expect((await run(['claim', 'list', '--key', 'queue:RQ-FREE'])).json.claims).toEqual([]);
     expect((await run(['work', 'feed', '--claims'])).json.claims.holds)
       .toEqual([expect.objectContaining({ jobId: 'RQ-FEED', claimKey: 'repo:ashlrai/phantom', owner: 'atlas' })]);
+
+    // --holder keeps only jobs one agent holds a live claim on — the
+    // holder-side counterpart of --owner decided over the claims join's
+    // bounded hold set, implied like --claimable/--open.
+    expect((await run(['work', 'feed', '--holder', 'atlas'])).json)
+      .toMatchObject({ status: 'ok', jobs: [{ id: 'RQ-FEED' }],
+        claims: { source: 'available' } });
+    expect((await run(['work', 'feed', '--holder', 'agent:atlas'])).json.jobs
+      .map((job: { id: string }) => job.id)).toEqual(['RQ-FEED']);
+    expect((await run(['work', 'feed', '--holder', 'ghost'])).json)
+      .toMatchObject({ status: 'ok', jobs: [] });
+    expect((await run(['work', 'feed', '--holder', 'atlas', '--status', 'done'])).json.jobs).toEqual([]);
+    expect(await run(['work', 'feed', '--holder', 'bad owner'])).toMatchObject({ code: 2 });
 
     // --jobs is the reverse join: the claim names the feed job it blocks,
     // with the retained post/status receipt citations behind it.

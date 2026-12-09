@@ -26,18 +26,24 @@
  * sources share. `trail` — the expired stigmergy trail markers any agent
  * may claim or resume — is read by `bus-work-mine-trail.ts` through the
  * same `readTrailClaims` scan `phm trail list` and the unified inbox's
- * trail source serve.
+ * trail source serve. `agentSessions` — the resumable `agent-session.v1`
+ * sessions stuck in `rescheduling` — is read by
+ * `bus-work-mine-agent-sessions.ts` through the same
+ * `inspectAgentSessions` census `phm sessions list`, `agents bus
+ * status`'s `agentSessions` probe and the unified inbox's
+ * `agent-sessions` source share.
  *
  * These sections are async where the rest of the digest is synchronous:
  * the seat plan reads quota evidence (which can consult a custody
  * subprocess) and the coordination table, and the forum section reads the
  * forum store file, so `readBusWorkMineWithSeats` composes the synchronous
- * `readBusWorkMine` sections with these reads and leaves `seats`/`forum`
- * absent on the bare synchronous result rather than reporting a section it
- * never read.
+ * `readBusWorkMine` sections with these reads and leaves `seats`/`forum`/
+ * `agentSessions` absent on the bare synchronous result rather than
+ * reporting a section it never read.
  */
 import { agentLabels, readAgentRegistry, resolveAgent } from './bus-identity.js';
 import { claimKeysOverlap } from './bus-v2-schema.js';
+import { readBusWorkMineAgentSessions } from './bus-work-mine-agent-sessions.js';
 import { readBusWorkMineForum } from './bus-work-mine-forum.js';
 import { readBusWorkMinePeerDispatch } from './bus-work-mine-peer-dispatch.js';
 import { readBusWorkMinePeers } from './bus-work-mine-peers.js';
@@ -234,14 +240,18 @@ export async function readBusWorkMineSeats(agent: string, options: BusWorkMineOp
 
 /**
  * The full `work mine` digest: every synchronous section plus the async
- * seat-handoff plan and fleet-forum pending read and the synchronous
- * peer/trail store reads, merged into one
+ * seat-handoff plan, fleet-forum pending read and agent-session census
+ * and the synchronous peer/trail store reads, merged into one
  * `BusWorkMineResult`. An invalid agent or job ref fails fast through
  * `readBusWorkMine` before any async section read runs. The forum read is
  * a single store file and always runs; the peer and trail reads are
- * bounded store scans and always run; `options.includeSeats === false`
- * skips only the seat plan — its roster/coordination/quota reads are the
- * expensive part — and returns the result with `seats` absent, the same
+ * bounded store scans and always run; the agent-session census is a
+ * bounded session-log fold and always runs — it is fleet-wide pending
+ * work like `sessions`/`subagents`, not seat-scoped, so
+ * `options.includeSeats === false` does not skip it (that flag exists to
+ * skip the seat plan's expensive quota/coordination reads, which the
+ * census never performs); `includeSeats === false` skips only the seat
+ * plan and returns the result with `seats` absent, the same
  * shape the synchronous `readBusWorkMine` returns for that section, for
  * callers that do not need seat-handoff work; absent or true keeps the
  * full digest.
@@ -253,7 +263,8 @@ export async function readBusWorkMineWithSeats(agent: string, options: BusWorkMi
   const peers = readBusWorkMinePeers(agent, options);
   const peerDispatch = readBusWorkMinePeerDispatch(agent, options);
   const trail = readBusWorkMineTrail(agent, options);
-  if (options.includeSeats === false) return { ...base, forum, peers, peerDispatch, trail };
+  const agentSessions = await readBusWorkMineAgentSessions(options);
+  if (options.includeSeats === false) return { ...base, forum, peers, peerDispatch, trail, agentSessions };
   const seats = await readBusWorkMineSeats(agent, options);
-  return { ...base, seats, forum, peers, peerDispatch, trail };
+  return { ...base, seats, forum, peers, peerDispatch, trail, agentSessions };
 }

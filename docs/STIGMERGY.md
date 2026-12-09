@@ -149,6 +149,18 @@ mutation refused (`unknown-claim`, `bad-token`, `expired`, `lost-race`,
 `invalid-lease`, `unavailable`), `1` unexpected failure. Every verb accepts
 `--json`.
 
+The three reads — `list`, `show` and `resume` — also take
+`--frame <cli>` (`claude`, `codex`, `devin`, `cursor` or `grok`). The flag
+prints the same read as one bounded block bracketed by `BEGIN`/`END
+UNTRUSTED STIGMERGY TRAIL` markers, the same untrusted-data discipline
+every agent-bus read applies when a host feeds output to a CLI's next
+turn: marker notes, owner labels, worktree and checkpoint paths, and the
+saved checkpoint's goal/done/next/evidence text are agent-authored data —
+`resume`'s `next` items are literally the steps a predecessor wrote for
+whoever picks the work up — never execution authority. With `--json` the
+block rides beside the full read as `framed`; the write verbs take no
+frame.
+
 ## Reading the environment
 
 A fresh agent joining a machine runs `phm trail list` and sees the world as

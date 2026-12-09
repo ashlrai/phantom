@@ -116,6 +116,13 @@ describe('ready supply', () => {
     ]);
   });
 
+  it('reports a ready.tsv parse the row bound cut short as degraded', async () => {
+    const dir = await fixture();
+    const ready = Array.from({ length: 50_001 }, (_, i) => `RQ-T${i}\tphantom\tclaude\twork\t/p/${i}.md`).join('\n');
+    await writeFile(join(dir, 'queue', 'ready.tsv'), ready);
+    expect((await readReadySupply({ runsDir: dir, now })).sourceState).toBe('degraded');
+  });
+
   it('reports missing and degraded sources without throwing', async () => {
     const dir = await fixture();
     expect((await readReadySupply({ runsDir: dir, now })).sourceState).toBe('missing');

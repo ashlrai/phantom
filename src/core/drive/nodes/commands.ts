@@ -377,7 +377,15 @@ export function knownOwnerScopes(nodes: DriveNodes): string[] | null {
  * the command that creates a scope. */
 function missingOwnerFix(verb: string, scopes: string[] | null, pooled: boolean): string {
   if (scopes === null) return 'Add --owner <scope>. Run: phm node --help';
-  if (scopes.length > 0) return `Add --owner <scope>; this store knows: ${scopes.join(', ')}. Run: phm node --help`;
+  if (scopes.length > 0) {
+    // join, status and list parse --owner as needIdList's comma-separated
+    // scopes; enqueue, withdraw and result take one id. Mirror each verb's
+    // usage spelling so a store that knows several scopes teaches the list
+    // form its "store knows" list already suggests, instead of implying a
+    // single scope is the only choice.
+    const owner = verb === 'join' || verb === 'status' || verb === 'list' ? '<scope[,scope]>' : '<scope>';
+    return `Add --owner ${owner}; this store knows: ${scopes.join(', ')}. Run: phm node --help`;
+  }
   // The standalone keep-alive is `join --watch`: a bare join's session dies
   // 30 s after its last beat. A pool witness refuses --watch, so only the
   // local store's first-run hint names it.

@@ -17,7 +17,7 @@ import { promisify } from 'node:util';
 import { ensurePrivateDirectory, writePrivateFileAtomic } from '../verse/preferences.js';
 import { readConfiguredNodeProfiles } from '../drive/nodes/profiles.js';
 import { buildNodesSnapshot, type NodesSnapshot } from '../nodes/view.js';
-import { parseReadyRows } from '../fleet/ready-row-edit.js';
+import { parseReadyRowsReport } from '../fleet/ready-row-edit.js';
 import { globalCap } from '../queue/admission.js';
 import { betsCounts, betsShare, foldBets, isBetRow, type BetsShare, type BetsShareConfig } from './bets.js';
 import {
@@ -262,7 +262,9 @@ export async function collectLoop(readers: LoopReaders, shareConfig: BetsShareCo
     bets: folded ? { ...betsCounts(folded.bets), active: folded.bets.filter(b => b.status === 'launched').map(b => b.id) }
       : { launched: 0, kept: 0, killed: 0, active: [] },
   };
-  const readyBetRows = readyText === null ? null : parseReadyRows(readyText).filter(isBetRow).length;
+  // A truncated ready.tsv parse counts only a prefix — the bet-row count is unknown, not partial.
+  const readyBetParse = readyText === null ? null : parseReadyRowsReport(readyText);
+  const readyBetRows = readyBetParse === null || readyBetParse.truncated ? null : readyBetParse.rows.filter(isBetRow).length;
   const free = localCap !== null && localRunning !== null ? Math.max(0, localCap - localRunning) : null;
   const share = betsShare({ freeSlots: free, readyBetRows }, shareConfig);
   const stages = buildLoopStages(jobsText, releases, now, sinceMs, releasesReason, jobsRead?.truncated);

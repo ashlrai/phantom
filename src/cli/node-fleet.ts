@@ -15,7 +15,7 @@ import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-versi
 import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND, contributorDisk, contributorMemory, contributorProviderSignIn, type ContributorDisk, type ContributorMemory } from '../core/drive/nodes/contributor.js';
 import type { HostHeadroom } from '../core/run/host-headroom.js';
 import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
-import type { LocalLaneJoinReport, LocalLaneProbe, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
+import { omlxEndpointFix, type LocalLaneJoinReport, type LocalLaneProbe, type LocalLaneProbeDeps, type OmlxCliState } from '../core/drive/nodes/local-model-caps.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import { embeddedTaskFromText, nodeTaskArgs } from '../core/drive/nodes/task.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
@@ -477,9 +477,9 @@ async function statusLaneStale(
 async function statusOmlxEndpoint(
   nodes: readonly { nodeId?: unknown; live?: unknown; caps?: unknown }[],
   deps: NodeFleetDeps,
-): Promise<Map<string, string[]> | undefined> {
+): Promise<Map<string, { caps: string[]; cli?: OmlxCliState }> | undefined> {
   const { isLocalModelCap } = await import('../core/local-runtime/omlx/models.js');
-  const { localLaneCaps, probeOmlxEndpoint } = await import('../core/drive/nodes/local-model-caps.js');
+  const { localLaneCaps, probeOmlxCli, probeOmlxEndpoint } = await import('../core/drive/nodes/local-model-caps.js');
   const liveLocal = nodes.filter(n => n.live === true && typeof n.nodeId === 'string' && Array.isArray(n.caps)
     && n.caps.some(c => typeof c === 'string' && isLocalModelCap(c)));
   if (liveLocal.length === 0) return undefined;
@@ -489,10 +489,14 @@ async function statusOmlxEndpoint(
   let endpoint: Awaited<ReturnType<typeof probeOmlxEndpoint>>;
   try { endpoint = await probeOmlxEndpoint(deps.localLanes?.endpoint); } catch { return undefined; }
   if (endpoint !== 'down') return undefined;
-  const out = new Map<string, string[]>();
+  // The proven-down fix depends on whether the `omlx` CLI itself resolves —
+  // paid once here, shared by every annotated node, and only on 'down'.
+  let cli: OmlxCliState | undefined;
+  try { cli = probeOmlxCli(deps.localLanes?.cli); } catch { /* annotation only */ }
+  const out = new Map<string, { caps: string[]; cli?: OmlxCliState }>();
   for (const n of liveLocal) {
     const caps = localLaneCaps((n.caps as unknown[]).filter((c): c is string => typeof c === 'string'));
-    if (caps.length > 0) out.set(n.nodeId as string, caps);
+    if (caps.length > 0) out.set(n.nodeId as string, { caps, ...(cli === undefined ? {} : { cli }) });
   }
   return out.size > 0 ? out : undefined;
 }
@@ -577,8 +581,9 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   /** nodeId -> the advertised local-model caps a live node claims while the
    * machine's oMLX endpoint probe read 'down' — the liveness half of the
    * local-lane honesty check, independent of the plan-drift laneStale
-   * verdict. */
-  laneEndpoint?: ReadonlyMap<string, readonly string[]>;
+   * verdict — plus the oMLX CLI verdict the proven-down fix reads ('missing'
+   * upgrades it to install-then-serve). */
+  laneEndpoint?: ReadonlyMap<string, { caps: readonly string[]; cli?: OmlxCliState }>;
   /** nodeId -> the beat --watch command restoring routing for a session-live
    * node whose heartbeat went stale; absent entries still mark heartbeat-stale
    * on the node line, only the command is omitted. */
@@ -689,7 +694,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // enables lanes but the plan backs off — name the plan's own reason).
     const lanes = out['localLanes'] as {
       state?: unknown; error?: unknown; fix?: unknown;
-      model?: unknown; slots?: unknown; caps?: unknown; endpoint?: unknown; reason?: unknown;
+      model?: unknown; slots?: unknown; caps?: unknown; endpoint?: unknown; cli?: unknown; reason?: unknown;
     } | undefined;
     if (lanes?.state === 'advertised') {
       const laneCaps = Array.isArray(lanes.caps) ? lanes.caps.filter((c): c is string => typeof c === 'string') : [];
@@ -697,8 +702,11 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       const slots = typeof lanes.slots === 'number' && Number.isSafeInteger(lanes.slots) ? lanes.slots : null;
       const picked = [model, slots === null ? null : `${slots} slot${slots === 1 ? '' : 's'}`].filter((p): p is string => p !== null).join(', ');
       lines.push(`Local model lanes advertised: ${laneCaps.join(', ') || 'omlx'}${picked ? ` — ${picked}` : ''}.`);
+      // cli narrows to the reply's own vocabulary; anything else reads as an
+      // unprobed check, which keeps the serve remedy.
+      const laneCli = lanes.cli === 'installed' || lanes.cli === 'missing' || lanes.cli === 'unknown' ? lanes.cli : undefined;
       if (lanes.endpoint === 'down') {
-        lines.push('No oMLX server answered on this machine — the advertised omlx caps cannot serve jobs until `omlx serve` runs (docs/OMLX-SMALL-MACS.md).');
+        lines.push(`No oMLX server answered on this machine — the advertised omlx caps cannot serve jobs ${omlxEndpointFix(laneCli)} (docs/OMLX-SMALL-MACS.md).`);
       } else if (lanes.endpoint === 'unknown') {
         lines.push('The oMLX endpoint check did not complete — the advertised omlx caps stay unverified until `omlx serve` answers (docs/OMLX-SMALL-MACS.md).');
       } else if (lanes.endpoint === 'up') {
@@ -849,6 +857,16 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       lines.push(`  phm node leave --node ${String(out['nodeId'])} --session ${String(out['session'])}`,
         `  ${joinHintCommand(String(out['nodeId']), { owners, caps: corrected }, { watch: true })}`);
     }
+    // join manages the phm-<version> build stamp — it always reports this
+    // build's own version, so a --caps spelling it did not carry is named
+    // rather than silently dropped: the same adjusted-input honesty
+    // unverifiedCaps and capSuggestions give. The advertised stamp rides
+    // caps already, so the line names only what the request lost.
+    const replacedVersions = out['replacedVersionCaps'] as string[] | undefined;
+    if (replacedVersions !== undefined && replacedVersions.length > 0) {
+      const stamp = caps.find(isVersionCap) ?? 'unreported';
+      lines.push(`The phm-<version> cap reports the build this node runs — join advertised ${stamp} and did not carry --caps ${replacedVersions.join(', ')}.`);
+    }
     // The join names the other owner scopes this store already knows, minus
     // the ones this node joined: a mistyped --owner is otherwise silent until
     // a later status on the empty scope corrects it, and jobs under the other
@@ -964,7 +982,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   }
   if (verb === 'status' || verb === 'list') {
     const nodes = out['nodes'] as { nodeId: string; live: boolean; routingLive?: boolean; session?: number; usage: number | null; auth: string; caps: string[]; lanes?: string[];
-      slots?: number; capacity?: { held?: string | null }; openJobs?: number;
+      slots?: number; slotsBound?: number; capacity?: { held?: string | null }; openJobs?: number;
       fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[] } }[];
     const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true; secrets?: string[]; enqueuedAt?: number; requires?: string[]; pack?: string }[];
     const asOf = out['asOf'];
@@ -982,13 +1000,19 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     const dests = new Map(routes
       .filter((r): r is { jobId: string; nodeId: string; fix?: string } => r.nodeId !== null)
       .map(r => [r.jobId, r.nodeId]));
-    // slots is the advertised admission bound: a reported number (0 holds
+    // slots is the effective admission bound: a reported number (0 holds
     // admission), or 'unbounded' when none was reported — an absent bound is
     // legacy unbounded routing, not a measured zero. held is the last measured
-    // capacity hold, shown only while one is reported. An expired node names
-    // the rejoin command that restores its last advertised profile — the same
-    // hint a session-expired error prints — so the diagnostic command also
-    // says how to bring the node back.
+    // capacity hold, shown only while one is reported. For a live node the
+    // effective bound is the honest read — a hold really does admit zero
+    // right now — but an expired record's session is dead, so its effective
+    // bound is stale measured state (a hold's 0, or an unbounded join's last
+    // sample) that would read as the node's capacity when it is only history.
+    // The expired line names slotsBound instead: the --slots the join or last
+    // rejoin advertised, the same profile the rejoin hint restores. An expired
+    // node names the rejoin command that restores its last advertised
+    // profile — the same hint a session-expired error prints — so the
+    // diagnostic command also says how to bring the node back.
     const rejoinFor = (nodeId: string): string => {
       const cmd = notes?.rejoin?.get(nodeId);
       return cmd === undefined ? '' : ` — rejoin: ${cmd}`;
@@ -1008,9 +1032,14 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // allowlisted paths, no execution) and names the caps it cannot back, so
     // "is my node ready" answers honestly weeks after the join. A standalone
     // registry only ever holds this machine's nodes, so the check is exact.
+    // Like signedOutFor the clause carries the consequence and the fix, not
+    // just the flag: jobs requiring an unbacked cap still route here and fail
+    // until the CLI is installed (the live re-check clears the flag the moment
+    // it is — no re-join) or the node rejoins without the cap.
     const unverifiedFor = (nodeId: string): string => {
       const caps = notes?.unverifiedCaps?.get(nodeId);
-      return caps !== undefined && caps.length > 0 ? ` unverified-caps=${caps.join(',')}` : '';
+      if (caps === undefined || caps.length === 0) return '';
+      return ` unverified-caps=${caps.join(',')} — no agent CLI found on this machine; jobs requiring these caps fail until the CLI is installed (or rejoin without the cap)`;
     };
     // The join's providerSignIn warning is the same one-shot class: caps are
     // frozen at join and no beat re-probes a provider's sign-in, so a node
@@ -1052,9 +1081,9 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // uses, so the two surfaces never disagree. 'up', 'unknown' and an
     // unrun probe attach nothing.
     const endpointFor = (nodeId: string): string => {
-      const caps = notes?.laneEndpoint?.get(nodeId);
-      return caps === undefined || caps.length === 0 ? ''
-        : `, local lanes cannot serve — no oMLX server answered on this machine; jobs requiring ${caps.join(',')} fail until \`omlx serve\` runs`;
+      const hit = notes?.laneEndpoint?.get(nodeId);
+      if (hit === undefined || hit.caps.length === 0) return '';
+      return `, local lanes cannot serve — no oMLX server answered on this machine; jobs requiring ${hit.caps.join(',')} fail ${omlxEndpointFix(hit.cli)}`;
     };
     // A session-live node whose heartbeat aged past the router's freshness
     // window (claim renewals keep expiresAt fresh without beating) reads
@@ -1109,8 +1138,23 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       const needed = f.capsNeeded !== undefined && f.capsNeeded.length > 0 ? ` needs ${f.capsNeeded.join(',')}` : '';
       return ` — fenced=${f.jobs}${kinds.length ? ` (${kinds.join(', ')})` : ''}${needed}`;
     };
+    // usage is the self-reported heartbeat load in permille (0 idle, 1000
+    // saturated). The node line reads it as a percent of saturation — the
+    // same `load X%` wording contributor status prints — so a 70%-loaded
+    // node reads `usage=70%`, never a bare `usage=700` that looks like a
+    // count. An unreported load stays `unknown`, never a fabricated 0; the
+    // --json `usage` field keeps the raw permille the router seeds with.
+    const usageText = (usage: number | null): string =>
+      typeof usage === 'number' ? `${usage / 10}%` : 'unknown';
+    // A live node reads its effective admission bound — a hold's 0 is the
+    // truth right now. An expired node's effective bound is stale measured
+    // state, so it reads slotsBound: the --slots profile a rejoin restores,
+    // 'unbounded' when the join declared none (an absent bound is legacy
+    // unbounded routing, never a measured zero).
+    const slotsText = (n: { live: boolean; slots?: number; slotsBound?: number }): string =>
+      String((n.live ? n.slots : n.slotsBound) ?? 'unbounded');
     const lines = [`Owner scope: ${scope}`,
-      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${n.usage ?? 'unknown'} auth=${n.auth} slots=${n.slots ?? 'unbounded'}${n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`}${fencedFor(n)} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${endpointFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
+      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${usageText(n.usage)} auth=${n.auth} slots=${slotsText(n)}${n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`}${fencedFor(n)} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${endpointFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
       ...jobs.map(j => {
         // A secrets job awaiting a taker — pending, or running on a claim no
         // live session can act on — completes only through a manual pull, so
@@ -1435,9 +1479,16 @@ async function standaloneNodesStore(deps: NodeFleetDeps): Promise<NodesStore> {
  * sign-in-free compute path a bare join's reply points at; null otherwise.
  * `laneReport` is what the reply says once local-lanes.json exists — the
  * advertised model/slots or the held reason — null when there is nothing to
- * say (absent or disabled config, failed probe). */
+ * say (absent or disabled config, failed probe).
+ * `replacedVersionCaps` names the `phm-<version>` spellings --caps carried
+ * that this build's stamp replaced: join owns the marker, so a requested
+ * spelling the advertisement does not carry is reported rather than silently
+ * dropped — the same adjusted-input honesty `dropped`, `unverifiedCaps` and
+ * `capSuggestions` give. Empty when the build version is unknown (requested
+ * caps pass through untouched) or every requested stamp matches the build's. */
 async function standaloneJoinCaps(requested: readonly string[], deps: NodeFleetDeps,
-  laneProbe?: LocalLaneProbe | null): Promise<{ caps: string[]; laneError: string | null; laneInit: string | null; laneReport: LocalLaneJoinReport | null }> {
+  laneProbe?: LocalLaneProbe | null): Promise<{ caps: string[]; laneError: string | null; laneInit: string | null; laneReport: LocalLaneJoinReport | null;
+    replacedVersionCaps: string[] }> {
   const [{ localPhmVersion, versionCap, versionFromCaps }, { probeLocalLanePlan, localLaneInitCommand, localLaneJoinReport }] = await Promise.all([
     import('../core/drive/nodes/phm-version.js'), import('../core/drive/nodes/local-model-caps.js')]);
   const reported = versionCap((deps.phmVersion ?? localPhmVersion)());
@@ -1448,10 +1499,17 @@ async function standaloneJoinCaps(requested: readonly string[], deps: NodeFleetD
   // could straddle a headroom flip and union a stale set back in.
   const probe = laneProbe === undefined ? probeLocalLanePlan(deps.localLanes) : laneProbe;
   const localCaps = probe?.plan.caps ?? [];
+  // A requested version cap survives verbatim only when it spells this
+  // build's own stamp — the filter above drops every version marker and the
+  // reported one is appended in its place, so `c !== reported` is exactly
+  // "the operator's spelling is not what the node advertises".
+  const replacedVersionCaps = reported === null ? []
+    : [...new Set(requested.filter(c => versionFromCaps([c]) !== null && c !== reported))].sort();
   return { caps: localCaps.length ? [...new Set([...caps, ...localCaps])] : caps,
     laneError: probe?.configError ?? null,
     laneInit: probe === null ? null : localLaneInitCommand(probe),
-    laneReport: localLaneJoinReport(probe) };
+    laneReport: localLaneJoinReport(probe),
+    replacedVersionCaps };
 }
 
 /** The watch keep-alive's session-expired recovery on the standalone registry:
@@ -1763,6 +1821,12 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // the standalone path sets it — the SSH endpoint's join leaves auth to
     // worker beats.
     let joinAuth: NodeAuth | undefined;
+    // The phm-<version> spellings --caps carried that this build's stamp
+    // replaced, kept for the reply: join owns the marker, so a requested
+    // spelling the advertisement does not carry is named under
+    // replacedVersionCaps rather than silently dropped — the same
+    // adjusted-input honesty dropped/unverifiedCaps/capSuggestions give.
+    let joinReplacedVersionCaps: string[] | undefined;
     if (verb === 'join') {
       // Join is the first command every new node runs, so an unsupported
       // runtime is refused here — before the hostname default, the sign-in
@@ -1850,6 +1914,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       localLaneError = advertised.laneError;
       localLaneInit = advertised.laneInit;
       localLaneReport = advertised.laneReport;
+      joinReplacedVersionCaps = advertised.replacedVersionCaps.length > 0 ? advertised.replacedVersionCaps : undefined;
       flags.set('--caps', advertised.caps.join(','));
       // --caps is final here, so the gh verdict the reply reports can be paid
       // once and stamped on the node record by the join itself: an `ok` routes
@@ -2036,12 +2101,17 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // the readiness read can never describe one lane state in two
       // vocabularies. A probe or import failure degrades the endpoint to
       // 'unknown' — never a join failure.
-      const { localLaneReportObject, probeOmlxEndpoint } = await import('../core/drive/nodes/local-model-caps.js');
+      const { localLaneReportObject, probeOmlxCli, probeOmlxEndpoint } = await import('../core/drive/nodes/local-model-caps.js');
       let laneEndpoint: 'up' | 'down' | 'unknown' | undefined;
+      let laneCli: OmlxCliState | undefined;
       if (localLaneReport?.state === 'advertised') {
         try { laneEndpoint = await probeOmlxEndpoint(deps.localLanes?.endpoint); } catch { /* annotation only */ }
+        // A proven-down endpoint's fix depends on whether the `omlx` CLI
+        // itself resolves — absent, `omlx serve` cannot be the whole remedy.
+        // Probed only on 'down', the one verdict whose wording it refines.
+        if (laneEndpoint === 'down') { try { laneCli = probeOmlxCli(deps.localLanes?.cli); } catch { /* annotation only */ } }
       }
-      const laneObj = localLaneReportObject(localLaneError, localLaneReport, laneEndpoint);
+      const laneObj = localLaneReportObject(localLaneError, localLaneReport, laneEndpoint, laneCli);
       if (laneObj !== undefined) out['localLanes'] = laneObj;
       // An advertised gh cap routes gh jobs only while the node's auth report
       // is ok, so the reply names this machine's login state at join — where
@@ -2082,6 +2152,13 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         const { capSpellSuggestions } = await import('../core/drive/nodes/cap-suggest.js');
         const capSuggestions = capSpellSuggestions(caps as string[]);
         if (Object.keys(capSuggestions).length > 0) out['capSuggestions'] = capSuggestions;
+        // join owns the phm-<version> build stamp: standaloneJoinCaps swaps
+        // every version cap --caps carried for this build's own, so a
+        // requested spelling the advertisement does not carry is named here
+        // — the same adjusted-input honesty the fields above give. Only an
+        // explicit --caps can carry one (a bare join's detected lanes never
+        // do), which is also why this rides the same gate.
+        if (joinReplacedVersionCaps !== undefined) out['replacedVersionCaps'] = joinReplacedVersionCaps;
       }
       // A join into a scope already holding routable work names it: the
       // keep-alive line says how to stay live, but a first-run node also needs

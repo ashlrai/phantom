@@ -15,12 +15,34 @@ evidence, unknown reasons, and proposed update-branch commands.
 
 An additive `repairShadow` object is a deterministic advisory sample for offline
 repair-routing evaluation. Its first supported class, `refresh-generated-docs`,
-covers the exact generated-doc assertions on Phantom across four surfaces
-(`cli-docs`, `cli-reference`, `codemap` and `versioned-docs`). It needs verified master
+covers the exact generated-doc assertions on Phantom across five surfaces
+(`cli-docs`, `cli-reference`, `codemap`, `versioned-docs` and `docs-llms`); a
+second class, `refresh-generated-adapters`, covers the two
+`capabilities/generated` freshness assertions in `test/caps-registry.test.ts` as
+the `caps-adapters` surface (the repair there is `phm caps generate`, not a docs
+regen); a third class, `refresh-generated-manifest`, covers the clean-tree job's
+`scripts/canonical-launcher-digests.json > (generated)` identity as the
+`launcher-digests` surface (the repair is
+`canonical-launcher-digests.mjs --write`, not a docs regen). The `docs-llms`
+surface is the same `docs/llms.txt` drift seen through the clean-tree job's own
+`(generated)` group identity rather than the docs-sync vitest assertion, and it
+folds into the same `refresh-generated-docs` candidate. Each class emits its own
+candidate when several drift at once. A candidate needs verified master
 failure and at least two unaffected PRs on distinct exact heads per assertion.
 It groups overlapping PRs once and returns at most eight example heads, without
 logs, excerpts, or free-form text. It is not a queue entry, authorization, or a
 command to run a model.
+
+Every completed analysis also appends one bounded row to
+`metrics/improve-ci-baseline.jsonl` under the runs dir (`$ASHLR_RUNS_DIR` else
+`~/.ashlr-runs`): the group/freshness/master tallies, per-group `bg-<slug>`
+and per-class `shadow-<class>` signal keys, and the `--queue`/`--apply` counts
+(null when the flag was not passed). The journal is the analysis's durable
+memory — `phm improve discover` folds signals that recur across days into
+backlog items, so a master failure group or repair-shadow prediction that
+keeps appearing becomes work instead of being re-derived from scratch. The
+append is best-effort: a journal write failure never changes the command's
+result.
 
 Latest workflow runs are checked against the current head and full checkout SHA in job logs.
 Master evidence queries GitHub Actions by both branch and current commit SHA,

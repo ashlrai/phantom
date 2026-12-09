@@ -74,10 +74,32 @@ per-repo status object rather than a `state`: an aborted pass settles
 `skipped`, and any repo whose maintenance threw — marked `passError` on
 its status record, distinct from the analyzer's own `errors`
 partial-input markers — settles the run `degraded` naming each failed
-repo. Before this mapping the
+repo. `model-race` reports a `ModelRaceSyncResult` `reason` rather than a
+`state`: a `raced` pass settles ok, the pre-spend gate reasons
+(`disabled`, `aborted`, `daily-cap`, `min-interval`, `no-candidates`,
+`no-judge`, `engine-unavailable:*`) settle `skipped`, and
+`journal-incomplete`/`race-error` — plus any reason a future revision
+adds — settle `degraded`, so a wedged racing journal or a throwing race
+runner cannot record `ok` forever. Before this mapping the
 result was discarded and every pass recorded `ok`, so a persistently
 failing evidence pipeline looked healthy; recurring `degraded` runs are
-what the tick-health backlog feed counts into work.
+what the tick-health backlog feed counts into work. Every completed
+pass also journals one bounded `{v:1, at, state, signals[], detail}`
+row to `metrics/improve-model-race.jsonl` under the runs dir
+(`src/core/improve/model-race-pass-journal.ts`) — healthy and
+designed-absence passes included, so the journal doubles as the
+pass's heartbeat — carrying the sync's own `reason` plus the race
+tallies when one ran; a pass that throws before reporting journals a
+`pass-error` row instead. The starving gate reasons (`no-judge`,
+`engine-unavailable:*`, `journal-incomplete`, `no-candidates`,
+`race-error`) signal on their rows, and
+`model-race-pass-backlog.ts` folds recurring ones — three adverse
+rows across two UTC days, the signal still seen inside the last day,
+no clean pass since — into `improve discover`, so a sampler starving
+on an unresolvable judge or a wedged racing journal stops looking
+identical to a healthy quiet window. There is no stall item: the job
+launches only while `foundry.modelRacing.enabled` is set on the
+cadence, so silence is a designed absence.
 
 `reflection` reports through `runReflectionCycle`'s result object rather
 than a `state` string, and likewise never throws — each stage's failure
@@ -219,7 +241,21 @@ the same bounded best-effort posture apply, and the job writes only under
 off-tick job on the same cadence folds the same tail into candidate shadow
 skill cards (`src/core/fleet/skill-nudge.ts`), discounting merges the
 standing revert set proves did not hold; it writes only candidate
-records under `~/.ashlr/skills`. An `empty-tag-sync` off-tick job on the
+records under `~/.ashlr/skills`. Every completed pass also journals one
+bounded row to `metrics/improve-skill-nudge.jsonl`
+(`src/core/improve/skill-nudge-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the fold's per-ledger read states (`metrics/jobs.jsonl`, the runs-root
+`dispatch-events.log`, `queue/job-stops.jsonl` and
+`queue/stuck-jobs.jsonl`, whose missing/unreadable/not-file answers used
+to collapse into the same null a healthy empty one gave) and tallies; a
+dark evidence pipeline (a missing or unreadable ledger, an empty fold
+over readable ones, a reported failure) now leaves recurring adverse
+rows that `skill-nudge-pass-backlog.ts` folds into `improve discover`
+instead of looking identical to a healthy quiet window. There is no
+stall item: the job launches only while self-improvement is armed on the
+cadence, so silence is a designed absence. An `empty-tag-sync` off-tick
+job on the
 same cadence folds the tail's windowed worker empty finishes into
 `metrics/empty-tags.jsonl` and the matching dupcheck outcome rows
 (`src/core/fleet/empty-tag-sync.ts`) — the records `phm jobs empty
@@ -238,7 +274,29 @@ explicit non-empty finish clears marks for the model its `.base.meta`
 gone) prove ran, in finish order so a later success ends only older marks.
 It is best-effort, never throws, writes only under the runs dir, and skips
 the pass entirely when the caps ledger is unreadable rather than risking
-dropped marks.
+dropped marks. Both `empty-tag-sync` and `model-cap-sync` journal every
+completed pass to `metrics/improve-<job>.jsonl` under the runs dir
+(`src/core/improve/fleet-evidence-pass-journal.ts`) — healthy passes
+included, so each journal doubles as its pass's heartbeat — carrying
+the jobs ledger's read state, the secondary ledger's read state
+(`tagsState` for empty-tags.jsonl, `capsState` for model-caps.json) and
+the fold/write tallies, plus a `pass-error` row for a pass that reported
+or threw a failure (`EmptyTagSyncResult`/`ModelCapSyncResult` now carry
+the bounded error text). Both syncs gate their WHOLE pass on that
+secondary ledger — an unreadable or non-file empty-tags.jsonl stops all
+tag and dupcheck-outcome recording rather than risk duplicate evidence,
+and an unreadable model-caps.json stops all cap refresh rather than risk
+dropping live marks — while the result's state stays 'read' and the
+phase records ok, so a dark evidence pipeline now leaves recurring
+adverse rows (`pass-error`, `src-jobs-<state>`, `src-tags-<state>`,
+`src-caps-<state>`; 'missing' on either secondary ledger is a designed
+first-run absence and emits no signal) that
+`fleet-evidence-pass-backlog.ts` folds into `improve discover` — three
+adverse rows across two UTC days, still seen inside the last day, no
+clean pass from the same sync since — instead of looking identical to a
+healthy pass over a quiet window. There is no stall item: both jobs
+launch only while self-improvement is armed on the cadence, so silence
+is a designed absence.
 A `visit-sync` off-tick job on the
 same cadence folds the same jobs-ledger tail plus the live READY rows of
 `queue/router-queue.md` into the queue visit journal
@@ -259,6 +317,48 @@ Jobs without dispatch evidence or still awaiting a merge verdict emit
 nothing, unrecorded fields stay absent, and `deployedToProduction` is
 never claimed; it is best-effort, never throws, and writes only under
 `~/.ashlr/metrics`.
+The five outcome-evidence producers — `reward-sync`,
+`pr-telemetry-sync`, `session-telemetry-sync`,
+`outside-pr-telemetry-sync` and `tool-telemetry-sync` — journal every
+completed pass the same way: one bounded `{v:1, at, state, signals[],
+detail}` row per pass to `metrics/improve-<job>.jsonl` under the runs
+dir (`src/core/improve/metrics-producer-pass-journal.ts`), healthy
+passes included so each journal doubles as its pass's heartbeat, plus a
+`pass-error` row for a pass that threw before reporting. The row
+carries the sync's own verdict the tick wrapper used to drop — the
+jobs ledger's read state, degraded join sources (api-spend,
+work-market), the Verse sessions dir's read state,
+`telemetry-unreadable` dedup failures, `invalid` recordEvent refusals
+at the write boundary, reward-writer `conflicts` and outside-journal
+`ignored` rows — classified once into bounded
+signals (`pass-error`, `src-<name>-<state>`, `invalid-rows`,
+`conflicts-rows`, `ignored-rows`). Designed absences emit no signal: a
+missing join ledger, a missing outside-PR journal on an install that
+never synced one, a missing Verse sessions dir on an install that never
+ran a session, dedup tallies and truncated tails. Recurring adverse
+signals fold into `improve discover` through
+`metrics-producer-pass-backlog.ts` — three adverse rows across two UTC
+days, still seen inside the last day, no clean pass from the same
+producer since — so a dark evidence pipeline or a producer dropping
+every candidate at the write boundary stops looking identical to a
+healthy pass over a quiet window. There is no stall item: the jobs
+launch only while self-improvement is armed on the cadence, so silence
+is a designed absence.
+Every completed pass also journals one bounded row to
+`metrics/improve-telemetry-sync.jsonl`
+(`src/core/improve/telemetry-sync-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the jobs-ledger read state, the fold and emission tallies and the
+recordEvent refusal count the result now reports; a dark evidence
+pipeline (a missing or unreadable jobs ledger, a marker journal over
+its read cap), write-boundary refusals or a pass capped with planned
+events still deferred now leaves recurring adverse rows that
+`telemetry-sync-pass-backlog.ts` folds into `improve discover`
+instead of looking identical to a healthy quiet window — state:'ok'
+either way, and before the journal the refusal count was not even
+reported. There is no stall item: the job launches only while
+self-improvement is armed on the cadence, so silence is a designed
+absence.
 A `swapout-sync` off-tick job runs on every resident tick — outside the
 `selfImprove` cadence, since it is host evidence rather than queue work —
 and folds the bridge's latest `memstat.json` sample into
@@ -304,7 +404,26 @@ timestamp, never the sync clock; dedup is the `metrics/ci-boundaries.json`
 state file plus the ledger tail, first stamp wins per job even when the
 PR head moves, gh reads per pass and per-job misses are capped, and an
 unreadable jobs ledger blocks every append. It is best-effort, never
-throws, and writes only under the runs dir.
+throws, and writes only under the runs dir. Every completed pass also
+journals one bounded row to `metrics/improve-ci-boundary-sync.jsonl`
+(`src/core/improve/ci-boundary-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the jobs-ledger tail read state, the dedup state file's read state and
+the pass's gh/stamp/settle/pending/malformed tallies; a dark evidence
+pipeline (a ledger the pass cannot read — blocking every append — or
+one missing under an armed fleet, a degraded dedup state file, gh
+reads failing wholesale or saturating the per-pass budget with work
+still pending, malformed ledger lines, a reported failure) now leaves
+recurring adverse rows (`pass-error`, `src-ledger-<state>`,
+`ledger-blocked`, `src-statefile-<state>`, `gh-all-failed`,
+`gh-cap-saturated`, `ledger-malformed`; 'missing' on the dedup state
+file is a designed first-run absence and emits no signal) that
+`ci-boundary-pass-backlog.ts` folds into `improve discover` — three
+adverse rows across two UTC days, still seen inside the last day, no
+clean pass since — instead of looking identical to a healthy pass over
+a quiet fleet. There is no stall item: the job launches only while
+self-improvement is armed on the cadence, so silence is a designed
+absence.
 A `judge-playbook-sync` off-tick job on the same `selfImprove` cadence —
 launched only while `foundry.acePlaybook` is enabled — folds the
 judge-trace ledger's qualified verdict/outcome record into `judge`
@@ -351,6 +470,22 @@ write is atomic under `metrics/`. A failed, incomplete, over-cap, or
 cancelled pass leaves the previous complete export in place.
 `phm fleet eval-prs-export` runs the same producer by hand
 (dry-run default, `--apply` writes).
+Every completed pass also journals one bounded row to
+`metrics/improve-eval-prs-export.jsonl`
+(`src/core/improve/eval-prs-export-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the report's state, apply flag, per-repo read tally and
+rows/fetchedRows/droppedRows/bytes tallies; a pass that reported or
+threw an error journals a `pass-error` row, and a degraded report
+carries `export-degraded` while a zero-row export over clean reads
+carries `empty-export`
+(`src/core/improve/eval-prs-export-pass-backlog.ts` folds the
+recurring adverse signals into `improve discover`). Before the
+journal the tick wrapper kept only the ok/degraded/skipped verdict,
+so a dark export lane looked identical to a healthy pass over a quiet
+window. There is no stall item: the job launches on its own
+wall-clock interval while off-tick maintenance is enabled, so
+silence is a designed absence.
 A `learn-propose` off-tick job on the same `selfImprove` cadence runs the
 `phm learn propose` dry-run fold — the last 7 days of `metrics/jobs.jsonl`,
 the dispatch event log, the reaper's termination journals, the merge
@@ -371,19 +506,18 @@ adopted, and cluster scoring runs without lane health — each engine's
 score weights by its in-window failure share instead of raw counts
 (`laneHealthKnown: false`). It is best-effort, never throws, and
 writes only the harness store when the state actually changed.
-A `judge-lessons` off-tick job on the same `selfImprove` cadence —
-launched only when `foundry.acePlaybook` is on, the flag that gates the
-judge playbook's render — folds the judge-trace store's qualified
-verdict→outcome pairs into ACE judge lessons
-(`src/core/vision/judge-lessons.ts`): a verdict class that keeps landing
-on its surprising outcome (a `ship` later reverted/rejected, a `noise` or
-`harmful` that merged anyway) earns one stable `addDelta('judge', ...)`
-lesson the manager's JUDGE_SYSTEM then renders, closing the
-judge-starved producer gap. Only systematic patterns clear the sample
-and share bars; unqualified or in-flight outcomes never fold, a missing
-or degraded trace source withholds every lesson, and stable lesson text
-lets addDelta's dedupe reinforce a recurring pattern through hits. It is
-best-effort, never throws, and writes only the playbook journal.
+Every completed pass also journals one bounded row to
+`metrics/improve-learn-propose.jsonl`
+(`src/core/improve/learn-propose-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the fold's per-source ledger read states and tallies; a dark
+evidence pipeline (a missing or unreadable ledger, an empty fold
+over readable ones, a reported failure) now leaves recurring
+adverse rows that `learn-propose-pass-backlog.ts` folds into
+`improve discover` instead of looking identical to a healthy empty
+window. There is no stall item: the job launches only while
+self-improvement is armed on the cadence, so silence is a designed
+absence.
 An `experiment-stamp` off-tick job on the same `selfImprove` cadence is
 the queue/dispatch writer `src/core/improve/activation.ts` names as the
 remaining consumer (`src/core/improve/experiment-stamp.ts`): for every
@@ -418,7 +552,23 @@ decisions replay `unobserved` since live folds carry no counterfactual
 arms, dedup is by content hash rather than clock so an unchanged evidence
 window appends nothing, and `phm fleet router-weights` surfaces the
 newest row as `latest_replay`. It is best-effort, never throws, and
-writes only under the runs dir.
+writes only under the runs dir. Every completed pass also journals one
+bounded row to `metrics/improve-weight-replay-sync.jsonl`
+(`src/core/improve/weight-replay-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the outcome fold's jobs-ledger read state, the replay journal's read
+state and the fold/append tallies; a dark evidence pipeline (a missing
+or unreadable jobs ledger, an unverifiable replay journal that blocks
+every append, an empty dataset over a readable one, a reported failure)
+now leaves recurring adverse rows (`pass-error`,
+`src-ledger-<state>`, `src-journal-<state>`, `empty-dataset`; 'missing'
+on the replay journal is a designed first-run absence and emits no
+signal) that `weight-replay-pass-backlog.ts` folds into `improve
+discover` — three adverse rows across two UTC days, still seen inside
+the last day, no clean pass since — instead of looking identical to a
+healthy pass over an unchanged evidence window. There is no stall
+item: the job launches only while self-improvement is armed on the
+cadence, so silence is a designed absence.
 A `prompt-eval-sync` off-tick job on the same `selfImprove` cadence runs
 the scheduled prompt-variant eval refresh (`src/core/eval/prompt-eval-sync.ts`)
 — the path `phm eval dataset --prompt-arms` + `phm eval prompts --promote`
@@ -541,11 +691,11 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `scorecard-snapshot` | 2 min          | `TICK_PHASE_SCORECARD_SNAPSHOT_MS`; resident off-tick fleet scorecard → scorecard-history journal feed |
 | `eval-prs-export` | 2 min          | `TICK_PHASE_EVAL_PRS_EXPORT_MS`; interval-gated resident off-tick gh → metrics/eval-prs.json feed |
 | `learn-propose`   | 1 min            | `TICK_PHASE_LEARN_PROPOSE_MS`; resident off-tick jobs-ledger → harness-hypothesis feed |
-| `judge-lessons`  | 1 min            | `TICK_PHASE_JUDGE_LESSONS_MS`; resident off-tick judge-trace → ACE judge-playbook lesson feed (acePlaybook only) |
 | `experiment-stamp` | 1 min       | `TICK_PHASE_EXPERIMENT_STAMP_MS`; resident off-tick live-exposure → router-queue.md arm-label writer |
 | `weight-replay-sync` | 2 min        | `TICK_PHASE_WEIGHT_REPLAY_SYNC_MS`; resident off-tick learned-weight replay feed |
 | `prompt-eval-sync` | 2 min          | `TICK_PHASE_PROMPT_EVAL_SYNC_MS`; resident off-tick prompt-arm eval → promotions-registry refresh feed |
 | `retro-sweep-sync` | 5 min           | `TICK_PHASE_RETRO_SWEEP_SYNC_MS`; resident off-tick retro sweep + nightly retro, freshness-gated |
+| `model-race`      | 30 min           | `TICK_PHASE_MODEL_RACE_MS`; sampled local-vs-frontier race, `foundry.modelRacing`-gated; journals each pass to `metrics/improve-model-race.jsonl` |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |

@@ -17,7 +17,7 @@ const refusals = {
   'job-parked': 'Job is parked.', 'lane-unknown': 'Target lane is unknown.',
   'lane-same': 'Choose a different lane.', 'lane-down': 'Target lane is down.',
   'lane-held': 'Target lane is held.', 'tier-unknown': 'Tier is unknown.',
-  'queue-missing': 'Queue is unavailable.',
+  'queue-missing': 'Queue is unavailable.', 'queue-too-large': 'Queue is too large to plan safely.',
 };
 export function moveRefusalText(reason: string): string {
   return refusals[reason as keyof typeof refusals] ?? 'The move was refused.';

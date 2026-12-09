@@ -1,4 +1,4 @@
-import { readSubagentRecord, writeSubagentRecord, type SubagentOptions } from './spawn.js';
+import { readSubagentRecord, writeSubagentRecord, type SubagentOptions } from './store.js';
 
 export async function readSubagentResult(id: string, options: SubagentOptions = {}) {
   const record = await readSubagentRecord(id, options);

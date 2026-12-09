@@ -56,7 +56,7 @@ import {
 import { cloudBudgetView } from './budget.js';
 import { cloudOverview, launchCloudTask, runSelfImprove } from './service.js';
 import { listCloudTasks, readCloudTask, updateCloudBudget, writeCloudTask } from './store.js';
-import { refreshCloudTasks } from './tracker.js';
+import { refreshCloudTasks, type CloudRefreshPassStats } from './tracker.js';
 import {
   cachedCloudPrPreviews,
   closeCloudPr,
@@ -90,6 +90,26 @@ import {
   type CloudLaunchRequest,
   type CloudTaskV1,
 } from './types.js';
+import {
+  appendMeasurementSyncPass,
+  appendObservationSyncPass,
+  appendOutcomeSyncPassError,
+  appendRegistrationSyncPass,
+} from '../improve/outcome-sync-pass-journal.js';
+import {
+  appendBetScoreSyncPass,
+  appendCiMetricsSyncPass,
+  appendLoopReportSyncPass,
+  appendScheduledSyncPassError,
+} from '../improve/scheduled-sync-pass-journal.js';
+import {
+  appendImproveLaunchPass,
+  appendImproveLaunchPassError,
+} from '../improve/improve-launch-pass-journal.js';
+import {
+  appendRevertSyncPass,
+  appendRevertSyncPassError,
+} from '../improve/revert-sync-pass-journal.js';
 
 // ---------------------------------------------------------------------------
 // Input validation (pure, exported for tests)
@@ -538,8 +558,38 @@ function guarded<T>(name: JobName, run: () => Promise<T>): Promise<T> {
   return next;
 }
 
+/**
+ * The refresh pass's {checked, updated} result plus the per-pass tallies
+ * refreshCloudTasks reports through CloudTrackerDeps.onPass journal one row
+ * to metrics/improve-cloud-refresh.jsonl so cloud-refresh-backlog folds
+ * recurring adverse signals and stalls — until now the result was returned
+ * to the tick wrapper and dropped, and the tracker is a total function that
+ * never throws, so a pass whose gh lookups, delivery evidence, pins or
+ * commits kept failing looked identical to a healthy one with nothing new
+ * to record. Best-effort like the improve job's journals: a journal problem
+ * never blocks the refresh, and a thrown pass still journals its
+ * 'pass-error' row before the tick logs the failure.
+ */
+async function journaledCloudRefresh(): Promise<{ checked: number; updated: number }> {
+  let stats: CloudRefreshPassStats | undefined;
+  try {
+    const result = await refreshCloudTasks({ onPass: (s) => { stats = s; } });
+    try {
+      const { appendCloudRefreshPass } = await import('../improve/cloud-refresh-pass-journal.js');
+      appendCloudRefreshPass({ ...result, ...stats });
+    } catch { /* journal best-effort */ }
+    return result;
+  } catch (err) {
+    try {
+      const { appendCloudRefreshPassError } = await import('../improve/cloud-refresh-pass-journal.js');
+      appendCloudRefreshPassError(errorText(err));
+    } catch { /* journal best-effort */ }
+    throw err;
+  }
+}
+
 function refreshCloudTasksGuarded(): Promise<{ checked: number; updated: number }> {
-  return guarded('refresh', () => refreshCloudTasks());
+  return guarded('refresh', journaledCloudRefresh);
 }
 
 /**
@@ -641,9 +691,19 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
     try {
       const { syncRevertOutcomes } = await import('../improve/revert-sync.js');
       const reverted = await syncRevertOutcomes();
+      // Every completed pass journals one row to
+      // metrics/improve-revert-syncs.jsonl so revert-sync-backlog
+      // folds recurring adverse signals and stalls — until now the
+      // pass's whole degraded verdict was logged once and dropped,
+      // and a thrown pass left no trace at all. The journal is
+      // best-effort and never blocks the pass.
+      try { appendRevertSyncPass(reverted); } catch { /* journal best-effort */ }
       if (reverted.appended > 0) try { log(`cloud improve: recorded ${reverted.appended} git-history revert(s) across ${reverted.scanned} mirror(s)`) } catch { /* never throws */ }
       else if (reverted.state !== 'ok' || reverted.reason !== undefined) try { log(`cloud improve: revert scan degraded (${reverted.state}${reverted.reason ? `/${reverted.reason}` : ''})`) } catch { /* never throws */ }
-    } catch { /* never throws */ }
+    } catch (err) {
+      try { appendRevertSyncPassError(errorText(err)); } catch { /* journal best-effort */ }
+      try { log(`cloud improve: revert scan failed (${errorText(err)})`) } catch { /* never throws */ }
+    }
     // Journal merged outside-PR outcomes — community contributions the
     // fleet's own ledgers never see — into
     // metrics/outside-pr-outcomes.jsonl BEFORE discovery, so this same
@@ -655,31 +715,81 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
       const synced = await syncOutsidePrOutcomes();
       if (synced.appended > 0) try { log(`cloud improve: recorded ${synced.appended} outside-PR outcome(s)`) } catch { /* never throws */ }
     } catch { /* never throws */ }
-    const { autoDiscover } = await import('../improve/discover.js');
-    const found = await autoDiscover();
-    if (found.added) try { log(`cloud backlog: ${found.added} new item(s) discovered`); } catch { /* never throws */ }
+    // Discovery is best-effort evidence gathering and must never stop the
+    // launch: a pass that throws before autoDiscover's own never-throws
+    // catch can run — a failed module import or any future contract break —
+    // used to reject the whole job here, so the registration, observation
+    // and launch-pick syncs behind it never ran and no journal recorded
+    // why. Journal the failed pass under the same 'autoDiscover' source
+    // the pass-level catch uses (added stays null — unknowable), log the
+    // degraded line like the sibling syncs, and continue; the
+    // discovery-errors feed folds recurring cells like any other source.
+    let found: { ran: boolean; added: number; errors: string[] } | null = null;
+    try {
+      const { autoDiscover } = await import('../improve/discover.js');
+      found = await autoDiscover();
+    } catch (err) {
+      try {
+        const { appendDiscoveryPass } = await import('../improve/discovery-pass-journal.js');
+        appendDiscoveryPass([`autoDiscover: ${errorText(err)}`], null);
+      } catch { /* journal best-effort */ }
+      try { log(`cloud improve: discovery pass failed (${errorText(err)})`) } catch { /* never throws */ }
+    }
+    if (found !== null) {
+      if (found.added) try { log(`cloud backlog: ${found.added} new item(s) discovered`); } catch { /* never throws */ }
+      // autoDiscover never throws — a degraded pass (feed errors, or the
+      // pass-level catch's own failure) arrives as found.errors, which the
+      // pass journal already records; surface the count on the tick log
+      // like the sibling syncs' degraded lines so an operator tailing the
+      // scheduler sees discovery is not fully healthy.
+      if (found.errors.length > 0) try { log(`cloud improve: discovery pass recorded ${found.errors.length} error(s)`) } catch { /* never throws */ }
+    }
     // Register unclosed backlog PRs into the outcome ledger before the launch
     // pick, so measured leverage (cloud/backlog.ts areaLeverage) keeps
     // ranking on fresh evidence instead of starving until someone runs
     // `phm improve sync-backlog` by hand. Best-effort: a sync failure never
-    // blocks the launch, and a second pass appends nothing.
+    // blocks the launch, and a second pass appends nothing. Every completed
+    // pass journals one row to metrics/improve-outcome-syncs.jsonl so
+    // outcome-sync-backlog folds recurring adverse signals and stalls.
     try {
       const { syncCloudBacklogOutcomes } = await import('../improve/backlog-sync.js');
       const synced = syncCloudBacklogOutcomes();
+      try { appendRegistrationSyncPass(synced); } catch { /* journal best-effort */ }
       if (synced.registered > 0) try { log(`cloud improve: registered ${synced.registered} backlog PR(s) into the outcome ledger`); } catch { /* never throws */ }
-    } catch { /* never throws */ }
+    } catch (err) {
+      try { appendOutcomeSyncPassError('registration', errorText(err)); } catch { /* journal best-effort */ }
+    }
     // Record post-merge observations (merged/reverted) into the same ledger
     // from evidence that needs no checkout — merged task outcomes and the
     // revert-outcomes journal — so standing reverts discount the proposals
     // that caused them without anyone running `phm improve observe` by hand.
     // Best-effort like the registration pass above; a second run appends
-    // nothing on unchanged evidence.
+    // nothing on unchanged evidence, and every completed pass journals one
+    // row to the same outcome-sync pass journal.
     try {
       const { syncCloudOutcomeObservations } = await import('../improve/observe-sync.js');
       const observed = syncCloudOutcomeObservations();
+      try { appendObservationSyncPass(observed); } catch { /* journal best-effort */ }
       if (observed.appended > 0) try { log(`cloud improve: recorded ${observed.appended} outcome observation(s)`) } catch { /* never throws */ }
-    } catch { /* never throws */ }
-    return improveGuarded({ count: 1, auto: true });
+    } catch (err) {
+      try { appendOutcomeSyncPassError('observation', errorText(err)); } catch { /* journal best-effort */ }
+    }
+    // The launch pick's {launched, skipped} result journals one row to
+    // metrics/improve-launch-passes.jsonl so improve-launch-backlog
+    // folds recurring refusals and stalls — until now the pick's
+    // result was returned to the tick wrapper and dropped, so a
+    // permanently-refused or starved lane looked identical to a
+    // healthy idle one. Best-effort like the syncs above: a journal
+    // problem never blocks the pick, and a thrown pick still journals
+    // its 'pass-error' row before the tick logs the failure.
+    try {
+      const picked = await improveGuarded({ count: 1, auto: true });
+      try { appendImproveLaunchPass(picked); } catch { /* journal best-effort */ }
+      return picked;
+    } catch (err) {
+      try { appendImproveLaunchPassError(errorText(err)); } catch { /* journal best-effort */ }
+      throw err;
+    }
   });
   // Measure registered proposals' declared metrics on the fleet mirrors and
   // append 'measured' events — the third outcome-ledger sync, so
@@ -688,16 +798,19 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
   // cadence: a slow `npm ci` inside measureAt must never delay the launch
   // pick, and Stop/Pause hold it exactly like the improve job because it
   // runs agent-written code. Best-effort: a failure is logged once per
-  // distinct error and the next tick retries.
+  // distinct error and the next tick retries; every completed pass also
+  // journals one row to metrics/improve-outcome-syncs.jsonl.
   const measure = deps.measure ?? (async () => {
     const held = await unattendedHold();
     if (held) { try { log(`cloud measure skipped: ${held}`); } catch { /* never throws */ } return null; }
     try {
       const { syncImproveMeasurements } = await import('../improve/measure-sync.js');
       const res = await syncImproveMeasurements();
+      try { appendMeasurementSyncPass(res); } catch { /* journal best-effort */ }
       if (res.measured > 0) try { log(`cloud measure: ${res.appended} measurement(s) for ${res.measured} proposal(s)`) } catch { /* never throws */ }
       return res;
     } catch (err) {
+      try { appendOutcomeSyncPassError('measurement', errorText(err)); } catch { /* journal best-effort */ }
       try { log(`cloud measure failed (${errorText(err)})`) } catch { /* never throws */ }
       return null;
     }
@@ -716,10 +829,16 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
     try {
       const { syncBetScoring } = await import('../metrics/bets-score-sync.js');
       const res = await syncBetScoring();
+      // Every completed pass journals one row to
+      // metrics/improve-scheduled-syncs.jsonl so scheduled-sync-backlog
+      // folds recurring adverse signals and stalls; the journal is
+      // best-effort and never blocks the pass.
+      try { appendBetScoreSyncPass(res); } catch { /* journal best-effort */ }
       if (res.appended > 0) try { log(`cloud bets: ${res.appended} score event(s) across ${res.decisions} decision(s)`) } catch { /* never throws */ }
       else if (res.reason !== undefined && res.reason !== 'no-launched-bets') try { log(`cloud bets degraded (${res.reason})`) } catch { /* never throws */ }
       return res;
     } catch (err) {
+      try { appendScheduledSyncPassError('bets-score', errorText(err)); } catch { /* journal best-effort */ }
       try { log(`cloud bets failed (${errorText(err)})`) } catch { /* never throws */ }
       return null;
     }
@@ -739,10 +858,15 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
     try {
       const { syncLoopReport } = await import('../metrics/loop-sync.js');
       const res = await syncLoopReport();
+      // Every completed pass journals one row to
+      // metrics/improve-scheduled-syncs.jsonl — best-effort, never
+      // blocking the pass.
+      try { appendLoopReportSyncPass(res); } catch { /* journal best-effort */ }
       if (res.wrote) try { log(`cloud loop: wrote self-awareness report (${res.at ?? 'unknown time'})`) } catch { /* never throws */ }
       else if (res.reason !== undefined) try { log(`cloud loop degraded (${res.reason})`) } catch { /* never throws */ }
       return res;
     } catch (err) {
+      try { appendScheduledSyncPassError('loop-report', errorText(err)); } catch { /* journal best-effort */ }
       try { log(`cloud loop failed (${errorText(err)})`) } catch { /* never throws */ }
       return null;
     }
@@ -761,10 +885,15 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
     try {
       const { syncCiMetrics } = await import('../ci-metrics.js');
       const res = await syncCiMetrics();
+      // Every completed pass journals one row to
+      // metrics/improve-scheduled-syncs.jsonl — best-effort, never
+      // blocking the pass.
+      try { appendCiMetricsSyncPass(res); } catch { /* journal best-effort */ }
       if (res.wrote) try { log(`cloud ci-metrics: refreshed ${res.repos ?? 'unknown'} repo row(s)`) } catch { /* never throws */ }
       else if (res.reason !== undefined) try { log(`cloud ci-metrics degraded (${res.reason})`) } catch { /* never throws */ }
       return res;
     } catch (err) {
+      try { appendScheduledSyncPassError('ci-metrics', errorText(err)); } catch { /* journal best-effort */ }
       try { log(`cloud ci-metrics failed (${errorText(err)})`) } catch { /* never throws */ }
       return null;
     }

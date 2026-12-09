@@ -25,7 +25,7 @@ import { readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-ident
 import { busReadContains, busReadContainsMatch } from './bus-unified.js';
 import { busWorkFeedClaimOverlapIndex, busWorkFeedHoldIndex, busWorkFeedJobHold, busWorkFeedRepoKey,
   BUS_FEED_OPEN_STATUSES, BUS_WORK_HOLDS_MAX,
-  type BusWorkFeedClaims, type BusWorkFeedHold } from './bus-work-feed-read.js';
+  type BusWorkFeedClaims, type BusWorkFeedHold, type BusWorkFeedHoldCoverage } from './bus-work-feed-read.js';
 import { claimKeysOverlap, parseClaimKey, providerSchema, WORK_STATUSES, type WorkJob } from './bus-v2-schema.js';
 
 export interface BusWorkStatusesOptions {
@@ -49,6 +49,27 @@ export interface BusWorkStatusesOptions {
    * with `owner`: a holder both included and excluded lists nothing.
    */
   excludeOwner?: string;
+  /**
+   * When set, keep only rows carrying at least one live coordination hold
+   * whose recorded owner label matches this routing ref — the same
+   * identity-label resolution `owner` applies, decided over the claims
+   * join's hold set instead of the row's announcer: a handle,
+   * `agent:<handle>`, stable id or alias matches every label of that
+   * identity, and an unresolvable ref or unreadable registry keeps
+   * exact-label matching, so unknown identity state never widens the
+   * filter. This is the `work feed --holder` answer applied to the
+   * durable registry — "which feed-forgotten jobs is this agent or seat
+   * holding" is one filtered read after the feed's retained receipts roll
+   * off. Implies the claims join (the hold verdict needs live holds), so
+   * the result carries `claims` and the per-key annotations exactly like
+   * `--claims`; a hold scan cut at `BUS_WORK_HOLDS_MAX` lists only the
+   * holds it provably saw (`claims.truncated` reports the cut), never a
+   * fabricated holder, and a verified-empty claims table is an honest
+   * empty match. The match reads each hold's recorded `owner` label —
+   * never the row's announcer — so it composes with `owner`/
+   * `excludeOwner` as include-then-exclude like every other filter pair.
+   */
+  holder?: string;
   /** When set, only rows whose recorded status is this `WORK_STATUSES` member. */
   status?: string;
   /**
@@ -133,12 +154,32 @@ export interface BusWorkStatusesOptions {
    * row `--limit` hid.
    */
   claims?: boolean;
+  /**
+   * When true, keep only open-status rows that still declare claim scope —
+   * the same `work feed --open` candidate rule applied to the durable
+   * registry: `queued`/`rescheduled` rows (`BUS_FEED_OPEN_STATUSES`) with at
+   * least one declared claim key, minus rows whose every declared key a
+   * complete hold set provably blocks — incomplete hold coverage keeps the
+   * candidate visible rather than guessing it free. Implies the claims
+   * join (the coverage verdict needs live holds), so the result carries
+   * `claims` and the per-key annotations exactly like `--claims`.
+   */
+  open?: true;
+  /**
+   * When true, keep only rows whose `claimable` verdict is provably true —
+   * the same `work feed --claimable` rule: a declared claim key with no
+   * shown live hold under complete coverage. Unknown or incomplete
+   * coverage never counts as claimable, and a row off the open set never
+   * carries the field, so it never matches — the same rule the feed
+   * applies. Implies the claims join for the same reason `--open` does.
+   */
+  claimable?: true;
 }
 
 /** The statuses registry's own row bound — a page can cover the whole table. */
 export const BUS_WORK_STATUSES_LIMIT_MAX = COORDINATION_STATUS_MAX_ROWS;
 
-/** How an `owner`/`excludeOwner` filter resolved, so a label match is never mistaken for identity proof. */
+/** How an `owner`/`excludeOwner`/`holder` filter resolved, so a label match is never mistaken for identity proof. */
 export interface BusWorkStatusesOwnerMatch {
   /** The routing ref exactly as passed. */
   ref: string;
@@ -165,6 +206,8 @@ export interface BusWorkStatusRow extends WorkStatusView {
 export type BusWorkStatusesResult =
   | { status: 'ok'; source: 'missing' | 'available'; statuses: BusWorkStatusRow[]; asOf: string;
       owner?: BusWorkStatusesOwnerMatch; excludeOwner?: BusWorkStatusesOwnerMatch;
+      /** Present only when `holder` was given: how the claim-holder ref resolved — the same `{ref, identity, registry}` report `owner`/`excludeOwner` carry. */
+      holder?: BusWorkStatusesOwnerMatch;
       /** Present only when the read joined claims: the live coordination holds blocking listed rows' declared claim keys — `source` is the same store state the statuses report (`missing` verified-empty, `available` rows listed; `unavailable` never reaches an ok result since statuses share the store), `truncated` marks the `BUS_WORK_HOLDS_MAX` cut. */
       claims?: BusWorkFeedClaims;
       /** Rows the filters kept before a `limit` page — present only when `limit` was given. */
@@ -196,6 +239,8 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
   if (owner !== undefined && !OWNER_LABEL.test(owner)) return { status: 'invalid', asOf };
   const excludeOwner = options.excludeOwner;
   if (excludeOwner !== undefined && !OWNER_LABEL.test(excludeOwner)) return { status: 'invalid', asOf };
+  const holder = options.holder;
+  if (holder !== undefined && !OWNER_LABEL.test(holder)) return { status: 'invalid', asOf };
   const status = options.status;
   if (status !== undefined && !(WORK_STATUSES as readonly string[]).includes(status)) return { status: 'invalid', asOf };
   const provider = options.provider;
@@ -219,8 +264,9 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
   let rows = [...listed.statuses];
   let ownerMatch: BusWorkStatusesOwnerMatch | undefined;
   let excludeOwnerMatch: BusWorkStatusesOwnerMatch | undefined;
-  // One registry read serves both owner filters; each reports how its ref resolved.
-  const registryRead = owner === undefined && excludeOwner === undefined ? undefined : readAgentRegistry({ root: options.root });
+  let holderMatch: BusWorkStatusesOwnerMatch | undefined;
+  // One registry read serves all three owner-label filters; each reports how its ref resolved.
+  const registryRead = owner === undefined && excludeOwner === undefined && holder === undefined ? undefined : readAgentRegistry({ root: options.root });
   const registry: AgentRegistry | undefined = registryRead?.status === 'ok' ? registryRead.registry : undefined;
   const registryState = registryRead === undefined ? 'missing' : registryRead.status === 'ok' ? registryRead.source : 'unavailable';
   const resolved = new Map<string, string | undefined>();
@@ -242,6 +288,13 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
     const identity = identityOf(excludeOwner);
     excludeOwnerMatch = { ref: excludeOwner, identity: identity ?? null, registry: registryState };
     rows = rows.filter(row => !(identity === undefined ? row.owner === excludeOwner : ownerId(row.owner) === identity));
+  }
+  // The holder ref resolves the same way but applies post-join — its verdict
+  // reads live hold owner labels, not the row's announcer, so the filter runs
+  // after the claims join below like --open/--claimable.
+  const holderIdentity = holder === undefined ? undefined : identityOf(holder);
+  if (holder !== undefined) {
+    holderMatch = { ref: holder, identity: holderIdentity ?? null, registry: registryState };
   }
   if (job !== undefined) rows = rows.filter(row => row.jobId === job);
   if (status !== undefined) rows = rows.filter(row => row.status === status);
@@ -265,9 +318,16 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
   // is a verified-empty claims table and `unavailable` returned above, which
   // is why the join's `source` can never be `unavailable` here the way the
   // feed's can (its claims live in a different store than its receipts).
+  // `--open`/`--claimable`/`--holder` need the same join for their coverage
+  // verdicts — the same `claims || open || claimable || holder` implication
+  // `work feed` applies.
+  const wantsClaims = options.claims === true || options.open === true || options.claimable === true
+    || options.holder !== undefined;
   let claims: BusWorkFeedClaims | undefined;
   let annotated: BusWorkStatusRow[] = rows;
-  if (options.claims) {
+  let coverage: BusWorkFeedHoldCoverage = 'unknown';
+  let heldByJob: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+  if (wantsClaims) {
     const holds: BusWorkFeedHold[] = [];
     const emitted = new Set<string>();
     let truncated = false;
@@ -291,13 +351,38 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
       }
     }
     claims = { source: listed.source, holds, truncated };
-    const { coverage, heldByJob } = busWorkFeedHoldIndex(claims);
+    const index = busWorkFeedHoldIndex(claims);
+    coverage = index.coverage;
+    heldByJob = index.heldByJob;
     // Open rows carry the same per-key hold coverage a feed job reports;
     // every other status keeps only the raw holds — claimable has no
     // meaning there, the rule the feed applies to non-open jobs.
     annotated = rows.map(row => BUS_FEED_OPEN_STATUSES.has(row.status as WorkJob['status'])
       ? { ...row, ...busWorkFeedJobHold(row, heldByJob.get(row.jobId), coverage) }
       : row);
+  }
+  // `--open`/`--claimable`/`--holder` apply over the annotated rows — the
+  // same candidate rules `work feed --open`/`--claimable`/`--holder` filter
+  // feed jobs under, decided on the same coverage/heldByJob/hold-set
+  // verdicts the claims join just computed (coverage is never 'unknown'
+  // here since statuses share the claims store, but the rule keeps the
+  // feed's shape so the two surfaces can never disagree). `--holder` keeps
+  // rows carrying at least one live hold whose recorded owner label
+  // satisfies the resolved identity — decided over the same bounded hold
+  // set the join emitted, so a truncated scan lists only the holds it
+  // provably saw and a verified-empty claims table is an honest empty
+  // match, never a guessed holder.
+  if (options.open === true || options.claimable === true || options.holder !== undefined) {
+    const holderJobs = holder === undefined ? undefined : new Set(
+      (claims?.holds ?? [])
+        .filter(hold => holderIdentity === undefined ? hold.owner === holder : ownerId(hold.owner) === holderIdentity)
+        .map(hold => hold.jobId));
+    annotated = annotated.filter(row =>
+      (options.open !== true || (BUS_FEED_OPEN_STATUSES.has(row.status as WorkJob['status'])
+        && row.claimKeys.length > 0
+        && (coverage !== 'complete' || row.claimKeys.some(key => !heldByJob.get(row.jobId)?.has(key))))) &&
+      (options.claimable !== true || row.claimable === true) &&
+      (holderJobs === undefined || holderJobs.has(row.jobId)));
   }
   // The page bound applies last, over the fully filtered list, so `matched`/
   // `omitted` count exactly what the other filters kept — the same
@@ -315,5 +400,6 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
     ...(resultClaims === undefined ? {} : { claims: resultClaims }),
     ...(page.matched === undefined ? {} : { matched: page.matched, omitted: page.omitted }),
     ...(ownerMatch === undefined ? {} : { owner: ownerMatch }),
-    ...(excludeOwnerMatch === undefined ? {} : { excludeOwner: excludeOwnerMatch }) };
+    ...(excludeOwnerMatch === undefined ? {} : { excludeOwner: excludeOwnerMatch }),
+    ...(holderMatch === undefined ? {} : { holder: holderMatch }) };
 }

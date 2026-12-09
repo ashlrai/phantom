@@ -147,8 +147,12 @@ record; `phm improve experiment advance <id> --event <event.json>
 [--apply] --json` previews a guarded transition by default and journals
 it only with `--apply`, revalidating receipts and respecting Stop/Pause;
 `phm improve experiment activate <id> --actor <who>` publishes the
-pointer for an expanded experiment. The daemon uses the same guard, not
-shell wrappers around the CLI. Example private projection:
+pointer for an expanded experiment. `phm improve experiment assign`
+resolves a task id's deterministic arm, `observe <id>` folds the
+jobs-ledger outcome window into per-arm completion and merge/CI/cost/wall
+tallies — the `completedPerArm` evidence `expand` requires — and `stamp`
+labels queued lines (dry run unless `--apply`). The daemon uses the same
+guard, not shell wrappers around the CLI. Example private projection:
 
 ```json
 {

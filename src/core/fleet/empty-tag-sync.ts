@@ -92,6 +92,8 @@ export interface EmptyTagSyncResult {
   recorded: number;
   /** dupcheck outcome rows appended this pass. */
   dupcheckOutcomes: number;
+  /** Bounded failure text when state is 'error'; absent otherwise. */
+  error?: string;
 }
 
 function emptyResult(state: EmptyTagSyncResult['state'], jobsPath: string): EmptyTagSyncResult {
@@ -196,7 +198,7 @@ export async function syncEmptyTagsFromJobsLedger(
       result.dupcheckOutcomes = await recordDupcheckOutcomes(runsDir, dupcheckJobs, nowMs);
     }
     return result;
-  } catch {
-    return emptyResult('error', jobsPath);
+  } catch (err) {
+    return { ...emptyResult('error', jobsPath), error: err instanceof Error ? err.message : String(err) };
   }
 }

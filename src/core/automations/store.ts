@@ -262,7 +262,7 @@ export function deleteAutomation(id: string): Promise<boolean> {
 // ---------------------------------------------------------------------------
 
 export function emptyCursor(): AutomationCursor {
-  return { lastPolledAt: null, nextRunAt: null, since: {}, etags: {}, branches: {}, lastError: null };
+  return { lastPolledAt: null, nextRunAt: null, since: {}, etags: {}, branches: {}, lastError: null, pollErrorStreak: 0, pollErrorSince: null };
 }
 
 export function emptyState(): AutomationStateV1 {
@@ -279,6 +279,10 @@ function validCursor(value: unknown): AutomationCursor | null {
   const nullableString = (v: unknown): v is string | null => v === null || typeof v === 'string';
   if (!nullableString(value['lastPolledAt']) || !nullableString(value['nextRunAt']) || !nullableString(value['lastError'])) return null;
   if (!isStringMap(value['since']) || !isStringMap(value['etags']) || !isStringMap(value['branches'])) return null;
+  // The streak fields postdate the cursor schema: absent or malformed reads
+  // as a fresh streak — the next check outcome rewrites them either way.
+  const streak = value['pollErrorStreak'];
+  const since = value['pollErrorSince'];
   return {
     lastPolledAt: value['lastPolledAt'],
     nextRunAt: value['nextRunAt'],
@@ -286,6 +290,8 @@ function validCursor(value: unknown): AutomationCursor | null {
     etags: value['etags'],
     branches: value['branches'],
     lastError: value['lastError'],
+    pollErrorStreak: typeof streak === 'number' && Number.isSafeInteger(streak) && streak >= 0 ? streak : 0,
+    pollErrorSince: typeof since === 'string' ? since : null,
   };
 }
 

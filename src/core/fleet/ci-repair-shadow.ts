@@ -9,23 +9,38 @@ type BaselineReport = Awaited<ReturnType<typeof analyzeCiBaseline>>;
 type Evidence = Pick<BaselineReport['groups'][number],
   'testId' | 'classification' | 'master' | 'unaffectedPrs' | 'runs'>;
 type Input = Pick<BaselineReport, 'repo' | 'master'> & { groups: readonly Evidence[] };
-type Surface = 'cli-docs' | 'cli-reference' | 'codemap' | 'versioned-docs';
+type Surface = 'cli-docs' | 'cli-reference' | 'codemap' | 'versioned-docs' | 'caps-adapters'
+  | 'docs-llms' | 'launcher-digests';
+type RepairClass = 'refresh-generated-docs' | 'refresh-generated-adapters' | 'refresh-generated-manifest';
 
 const SHA = /^[a-f0-9]{40}$/;
 const MAX_EXAMPLES = 8;
-const surfaces = new Map<string, Surface>([
-  ['test/cli-docs-drift.test.ts > docs/cli.md drift guard > committed doc matches fresh `phm --help` output byte-for-byte', 'cli-docs'],
-  ['test/cli-reference-drift.test.ts > generated CLI reference > matches every current registry row byte-for-byte', 'cli-reference'],
-  ['test/codemap-drift.test.ts > source code map > tracks src directories', 'codemap'],
-  ['test/codemap-drift.test.ts > source code map > tracks src/core directories', 'codemap'],
-  ['test/docs-sync.test.ts > committed generated docs stay in sync > reports no drift across every local surface of the real checkout', 'versioned-docs'],
+const surfaces = new Map<string, { surface: Surface; repairClass: RepairClass }>([
+  ['test/cli-docs-drift.test.ts > docs/cli.md drift guard > committed doc matches fresh `phm --help` output byte-for-byte', { surface: 'cli-docs', repairClass: 'refresh-generated-docs' }],
+  ['test/cli-reference-drift.test.ts > generated CLI reference > matches every current registry row byte-for-byte', { surface: 'cli-reference', repairClass: 'refresh-generated-docs' }],
+  ['test/codemap-drift.test.ts > source code map > tracks src directories', { surface: 'codemap', repairClass: 'refresh-generated-docs' }],
+  ['test/codemap-drift.test.ts > source code map > tracks src/core directories', { surface: 'codemap', repairClass: 'refresh-generated-docs' }],
+  ['test/docs-sync.test.ts > committed generated docs stay in sync > reports no drift across every local surface of the real checkout', { surface: 'versioned-docs', repairClass: 'refresh-generated-docs' }],
+  ['test/caps-registry.test.ts > adapter generator > the committed capabilities/generated output matches the registry', { surface: 'caps-adapters', repairClass: 'refresh-generated-adapters' }],
+  ['test/caps-registry.test.ts > phm caps CLI > generate --check against the committed adapters passes (read-only)', { surface: 'caps-adapters', repairClass: 'refresh-generated-adapters' }],
+  // The clean-tree job's own identities: `Check generated files` reruns the
+  // tracked-file generators and fails on the porcelain row or the digest
+  // check's own line, which ci-baseline groups as `<path> > (generated)` —
+  // the same drift the vitest guards above catch, seen one job earlier and
+  // on every PR at once. docs/llms.txt regenerates with the docs surfaces;
+  // the launcher digest manifest regenerates from bin/ashlr history under
+  // `canonical-launcher-digests.mjs --write`, its own repair like the caps
+  // adapters'. No other path can appear: the step writes only docs/llms.txt
+  // and reads the manifest.
+  ['docs/llms.txt > (generated)', { surface: 'docs-llms', repairClass: 'refresh-generated-docs' }],
+  ['scripts/canonical-launcher-digests.json > (generated)', { surface: 'launcher-digests', repairClass: 'refresh-generated-manifest' }],
 ]);
 
 export interface CiRepairShadow {
   schema: 'ci.repair-shadow.v1';
   advisory: true;
   candidates: Array<{
-    repairClass: 'refresh-generated-docs';
+    repairClass: RepairClass;
     masterHead: string;
     surfaces: Surface[];
     affectedPrs: number;
@@ -38,11 +53,16 @@ export function projectCiRepairShadow(report: Input): CiRepairShadow {
   const { head } = report.master;
   if (report.repo !== 'ashlrai/phantom' || !report.master.known || !head || !SHA.test(head)) return result;
 
-  const matched = new Set<Surface>();
-  const affected = new Map<number, string>();
+  // One bucket per repair class: the docs surfaces share
+  // 'refresh-generated-docs' while the capabilities adapter bundle gets its
+  // own class because its repair is `phm caps generate`, not a docs regen.
+  // provenHeads keeps the original global conflict bail: a PR proven on two
+  // different heads anywhere in the matched evidence empties the projection.
+  const buckets = new Map<RepairClass, { surfaces: Set<Surface>; affected: Map<number, string> }>();
+  const provenHeads = new Map<number, string>();
   for (const group of report.groups) {
-    const surface = surfaces.get(group.testId);
-    if (!surface || group.classification !== 'shared-baseline' || group.master !== 'fail') continue;
+    const entry = surfaces.get(group.testId);
+    if (!entry || group.classification !== 'shared-baseline' || group.master !== 'fail') continue;
     const unaffected = new Set(group.unaffectedPrs);
     const heads = new Map<number, Set<string>>();
     for (const run of group.runs) {
@@ -59,21 +79,29 @@ export function projectCiRepairShadow(report: Input): CiRepairShadow {
     // Re-runs, forks pointing to the same commit, and mutable PR identities
     // cannot manufacture a repeated blocker on two independent revisions.
     if (new Set(proven.map(run => run.head)).size < 2) continue;
-    for (const run of proven) {
-      const others = affected.get(run.pr);
-      if (others !== undefined && others !== run.head) return result;
-      affected.set(run.pr, run.head);
+    let bucket = buckets.get(entry.repairClass);
+    if (!bucket) {
+      bucket = { surfaces: new Set(), affected: new Map() };
+      buckets.set(entry.repairClass, bucket);
     }
-    matched.add(surface);
+    for (const run of proven) {
+      const others = provenHeads.get(run.pr);
+      if (others !== undefined && others !== run.head) return result;
+      provenHeads.set(run.pr, run.head);
+      bucket.affected.set(run.pr, run.head);
+    }
+    bucket.surfaces.add(entry.surface);
   }
-  if (!matched.size) return result;
-  result.candidates.push({
-    repairClass: 'refresh-generated-docs',
-    masterHead: head,
-    surfaces: [...matched].sort(),
-    affectedPrs: affected.size,
-    examples: [...affected].sort(([a], [b]) => a - b).slice(0, MAX_EXAMPLES)
-      .map(([pr, exact]) => ({ pr, head: exact })),
-  });
+  for (const repairClass of [...buckets.keys()].sort()) {
+    const bucket = buckets.get(repairClass)!;
+    result.candidates.push({
+      repairClass,
+      masterHead: head,
+      surfaces: [...bucket.surfaces].sort(),
+      affectedPrs: bucket.affected.size,
+      examples: [...bucket.affected].sort(([a], [b]) => a - b).slice(0, MAX_EXAMPLES)
+        .map(([pr, exact]) => ({ pr, head: exact })),
+    });
+  }
   return result;
 }

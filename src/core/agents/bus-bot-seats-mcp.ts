@@ -19,10 +19,18 @@
  * (`handleAgentBusBotSeatsTool`), so the two surfaces can never disagree
  * on the argument rule, the stripped fields or the honest verdicts.
  *
- * No arguments: the seat store (`~/.phantom/bots`), the fleet
- * coordination root, the runs dir and the node store all stay
- * server-owned, so unknown keys, caller roots, paths and working
- * directories are refused before the roster read runs. Read-only:
+ * `seat` and `key` are the only arguments, both optional and
+ * conjunctive — the same `phm bots seats --seat|--key` read filters:
+ * `seat` keeps the roster rows whose seat id or bus participantId
+ * exactly equals the ref, `key` keeps only seats holding at least one
+ * live claim whose key overlaps the validated v2 claim key under the
+ * shared `claimKeysOverlap` verdict. Both narrow, never fabricate: a
+ * ref or key matching nothing returns the view with an empty `seats`
+ * list and the same `handoffsSkipped` the unfiltered read reports.
+ * Every other key — caller roots, paths, working directories and every
+ * other tool's arguments — is refused before the roster read runs; the
+ * seat store (`~/.phantom/bots`), the fleet coordination root, the runs
+ * dir and the node store all stay server-owned. Read-only:
  * `readBotSeats` takes no writer lock and writes nothing — unlike
  * `listSeats`, which persists projected lifecycle transitions back to
  * seat-state.json, this projection never mutates seat state, releases
@@ -39,18 +47,51 @@
  * an invented zero, and the roster grants no claim, release, dispatch
  * or execution authority.
  */
-import { readBotSeats, type BotSeatsRoster } from '../bots/seats.js';
+import { parseClaimKey } from './bus-v2-schema.js';
+import {
+  filterBotSeatsRoster, filterBotSeatsRosterByClaimKey,
+  readBotSeats, type BotSeatsRoster,
+} from '../bots/seats.js';
 
-/** The roster takes no caller input — every seat, fleet, runs and node root stays server-owned. */
-export type AgentBusBotSeatsArgs = Record<string, never>;
+/** The printable-label bound `seat` shares — the same bound every bus read's routing-label argument validates; it covers the whole match domain, seat ids and participantIds alike. */
+const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
+
+/** The `phm bots seats --seat|--key` read filters as MCP arguments — every field optional, both conjunctive. */
+export interface AgentBusBotSeatsArgs {
+  /** Keep only the roster seat this ref exactly names — a config seat id or bus participantId, the same exact match `phm bots seats --seat` applies. */
+  seat?: string;
+  /** Keep only seats holding at least one live claim whose key overlaps this v2 claim key — the `claimKeysOverlap` verdict `phm bots seats --key` applies. */
+  key?: string;
+}
+
+const BOT_SEATS_KEYS = new Set(['seat', 'key']);
 
 /**
  * Runtime argument validation: low-level SDK servers never check the
- * tools/list schema, so the server re-validates on every call. Any key —
- * caller roots, filters, limits — is refused before the roster read runs.
+ * tools/list schema, so the server re-validates on every call. Every
+ * key is optional; unknown keys — caller roots, paths, working
+ * directories and every other tool's arguments — are refused before the
+ * roster read runs. `seat` takes the printable routing-label bound — a
+ * superset of both grammars the exact match covers (the seat-id
+ * `BOT_ID_PATTERN` and the participantId wake-target grammar), so a
+ * configured participantId is never refused for its punctuation — and
+ * `key` a v2 claim key `parseClaimKey` accepts, the same grammar
+ * `phm bots seats --key` enforces.
  */
 export function parseAgentBusBotSeatsArgs(args: Record<string, unknown>): AgentBusBotSeatsArgs | null {
-  return Object.keys(args).length === 0 ? {} : null;
+  if (Object.keys(args).some(key => !BOT_SEATS_KEYS.has(key))) return null;
+  const parsed: AgentBusBotSeatsArgs = {};
+  const seat = args.seat;
+  if (seat !== undefined) {
+    if (typeof seat !== 'string' || !BUS_LABEL.test(seat)) return null;
+    parsed.seat = seat;
+  }
+  const key = args.key;
+  if (key !== undefined) {
+    if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
+    parsed.key = key;
+  }
+  return parsed;
 }
 
 export interface AgentBusBotSeatsDeps {
@@ -81,13 +122,17 @@ export type AgentBusBotSeatsResult = AgentBusBotSeatsMeta & (
 /**
  * One fleet-wide seat roster through the shared `readBotSeats` read —
  * the identical seat views `phm bots seats` computes, minus the
- * lifecycle persist that makes the CLI roster read a write.
- * `persisted: false` stays on every ok result as the explicit contract
- * that this surface never mutates seat state. Non-ok results pass
- * through untouched: a throwing roster read answers `unavailable`
- * rather than an invented empty roster.
+ * lifecycle persist that makes the CLI roster read a write — narrowed
+ * by the same `filterBotSeatsRoster`/`filterBotSeatsRosterByClaimKey`
+ * filters the CLI's `--seat`/`--key` flags apply, so a filtered roster
+ * here names the same rows the CLI would. `persisted: false` stays on
+ * every ok result as the explicit contract that this surface never
+ * mutates seat state. Non-ok results pass through untouched: a throwing
+ * roster read answers `unavailable` rather than an invented empty
+ * roster.
  */
 export async function readAgentBusBotSeats(
+  args: AgentBusBotSeatsArgs = {},
   deps: AgentBusBotSeatsDeps = {},
 ): Promise<AgentBusBotSeatsResult> {
   const seats = deps.seats ?? (() => readBotSeats());
@@ -96,11 +141,13 @@ export async function readAgentBusBotSeats(
     generatedAt: new Date().toISOString(),
   };
   try {
-    const roster = await seats();
+    let view = await seats();
+    if (args.seat !== undefined) view = filterBotSeatsRoster(view, args.seat);
+    if (args.key !== undefined) view = filterBotSeatsRosterByClaimKey(view, args.key);
     return {
       ...meta, schema: 'phantom-bot-seats.v1' as const, persisted: false as const,
-      seats: roster.seats.map(({ secretHandle: _handle, adapter: _adapter, ...entry }) => entry),
-      handoffsSkipped: roster.handoffsSkipped,
+      seats: view.seats.map(({ secretHandle: _handle, adapter: _adapter, ...entry }) => entry),
+      handoffsSkipped: view.handoffsSkipped,
     };
   } catch {
     return { ...meta, status: 'unavailable' as const, reason: 'bot-seat-roster-unreadable' as const };
@@ -118,5 +165,5 @@ export async function readAgentBusBotSeats(
 export async function handleAgentBusBotSeatsTool(args: Record<string, unknown>): Promise<unknown> {
   const parsed = parseAgentBusBotSeatsArgs(args);
   if (parsed === null) return { error: 'invalid' };
-  return readAgentBusBotSeats();
+  return readAgentBusBotSeats(parsed);
 }

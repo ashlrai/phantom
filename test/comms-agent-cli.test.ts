@@ -11,7 +11,7 @@ import { cmdCommsAgent } from '../src/cli/comms-agent.js';
 import { callNativeTool } from '../src/core/mcp-native.js';
 import { COMMS_DRAFTS_FRAME_BEGIN, COMMS_DRAFTS_FRAME_END, COMMS_INBOX_FRAME_BEGIN, COMMS_INBOX_FRAME_END } from '../src/core/agents/bus-cli-adapters.js';
 import { commsInbox } from '../src/core/comms-agent/run.js';
-import { appendArchive, appendDraft, appendRunRecord, readRunJournal, writeInbox, type CommsDraft, type CommsRunRecord } from '../src/core/comms-agent/store.js';
+import { appendArchive, appendDraft, appendRunRecord, appendSendLog, readRunJournal, writeInbox, type CommsDraft, type CommsRunRecord, type SendLogEntry } from '../src/core/comms-agent/store.js';
 import type { CommsTransport } from '../src/core/comms-agent/policy.js';
 
 const roots: string[] = [];
@@ -282,6 +282,108 @@ describe('phm comms-agent', () => {
       ['runs', '--limit', '0'],
       ['runs', '--limit', '201'],
       ['runs', '--limit', 'x'],
+    ]) {
+      const out = capture();
+      expect(await cmdCommsAgent([...args, '--dir', runsDir, '--json'])).toBe(2);
+      out.restore();
+    }
+  }, 60_000);
+
+  it('sends pages the send log newest-first without credential handles', async () => {
+    const runsDir = temp();
+    const send = (at: string, transport: CommsTransport, recipient: string, credentialHandle: string | null = null): SendLogEntry => ({
+      at, transport, recipient, credentialHandle, result: 'sent',
+    });
+    await appendSendLog(runsDir, send('2026-01-01T00:00:00.000Z', 'email', 'ada@example.com', 'phm_mail_main'));
+    await appendSendLog(runsDir, send('2026-01-02T00:00:00.000Z', 'imessage', '+15550001111'));
+    await appendSendLog(runsDir, send('2026-01-03T00:00:00.000Z', 'email', 'grace@example.com', 'phm_mail_backup'));
+    // A record whose `at` never parses is storable but can prove no window
+    // membership: it lists unfiltered and drops out under any bound.
+    await appendSendLog(runsDir, send('not-a-date', 'bus', 'ops-bus'));
+
+    const out = capture();
+    expect(await cmdCommsAgent(['sends', '--dir', runsDir, '--json'])).toBe(0);
+    const page = JSON.parse(out.lines.at(-1) ?? '{}') as {
+      ok: boolean; schema: string; matched: number; truncated: boolean; skipped: number;
+      sends: Array<Record<string, unknown>>;
+    };
+    out.restore();
+    expect(page.ok).toBe(true);
+    expect(page.schema).toBe('comms-agent.sends.v1');
+    expect(page.matched).toBe(4);
+    expect(page.truncated).toBe(false);
+    expect(page.skipped).toBe(0);
+    // Newest first in the log's own append order; each record is the send's
+    // routing fields and never its credential handle.
+    expect(page.sends.map(row => row.at)).toEqual([
+      'not-a-date', '2026-01-03T00:00:00.000Z', '2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+    ]);
+    expect(page.sends[1]).toMatchObject({ transport: 'email', recipient: 'grace@example.com', result: 'sent' });
+    expect(page.sends[1]).not.toHaveProperty('credentialHandle');
+
+    const read = async (args: string[]): Promise<{ sends: Array<{ at: string; transport: string; recipient: string }>; matched: number; truncated: boolean }> => {
+      const readOut = capture();
+      expect(await cmdCommsAgent([...args, '--dir', runsDir, '--json'])).toBe(0);
+      const parsed = JSON.parse(readOut.lines.at(-1) ?? '{}') as { sends: Array<{ at: string; transport: string; recipient: string }>; matched: number; truncated: boolean };
+      readOut.restore();
+      return parsed;
+    };
+
+    // --transport keeps one transport's sends.
+    expect((await read(['sends', '--transport', 'email'])).sends.map(row => row.recipient)).toEqual(['grace@example.com', 'ada@example.com']);
+    // --to is the exact recipient pairing; a substring or case-folded value matches nothing.
+    expect((await read(['sends', '--to', 'ada@example.com'])).sends.map(row => row.at)).toEqual(['2026-01-01T00:00:00.000Z']);
+    expect((await read(['sends', '--to', 'ADA@example.com'])).matched).toBe(0);
+    // --contains searches the recipient case-insensitively — the only free-text field a send record keeps.
+    expect((await read(['sends', '--contains', 'EXAMPLE.COM'])).matched).toBe(2);
+    expect((await read(['sends', '--contains', '1555'])).matched).toBe(1);
+    // --since/--before bound `at` in one [since, before) window; the undated record drops out under either bound.
+    const windowed = await read(['sends', '--since', '2026-01-02T00:00:00.000Z', '--before', '2026-01-03T00:00:00.000Z']);
+    expect(windowed.matched).toBe(1);
+    expect(windowed.sends.map(row => row.at)).toEqual(['2026-01-02T00:00:00.000Z']);
+    // --limit clips the newest-first page while matched keeps the true total.
+    const limited = await read(['sends', '--limit', '2']);
+    expect(limited.matched).toBe(4);
+    expect(limited.truncated).toBe(true);
+    expect(limited.sends).toHaveLength(2);
+    expect(limited.sends[0]!.at).toBe('not-a-date');
+  }, 60_000);
+
+  it('sends reports an absent log as an empty page and damaged rows as skipped', async () => {
+    const runsDir = temp();
+    const empty = capture();
+    expect(await cmdCommsAgent(['sends', '--dir', runsDir, '--json'])).toBe(0);
+    const emptyPage = JSON.parse(empty.lines.at(-1) ?? '{}') as { matched: number; skipped: number; sends: unknown[] };
+    empty.restore();
+    expect(emptyPage).toMatchObject({ matched: 0, skipped: 0, sends: [] });
+
+    // A damaged row could be a confirmed send: skipped names it, never silent.
+    mkdirSync(join(runsDir, 'comms-agent'), { recursive: true });
+    writeFileSync(join(runsDir, 'comms-agent', 'send-log.jsonl'), '{ not json\n', { mode: 0o600 });
+    const damaged = capture();
+    expect(await cmdCommsAgent(['sends', '--dir', runsDir, '--json'])).toBe(0);
+    const damagedPage = JSON.parse(damaged.lines.at(-1) ?? '{}') as { matched: number; skipped: number; sends: unknown[] };
+    damaged.restore();
+    expect(damagedPage.matched).toBe(0);
+    expect(damagedPage.skipped).toBe(1);
+    expect(damagedPage.sends).toEqual([]);
+  }, 60_000);
+
+  it('sends refuses the read filters that belong to other verbs', async () => {
+    const runsDir = temp();
+    for (const args of [
+      ['sends', '--status', 'sent'],
+      ['sends', '--message-id', 'm-1'],
+      ['sends', '--class', 'person'],
+      ['sends', '--from', 'a@example.com'],
+      ['sends', '--id', 'd-1'],
+      ['sends', '--frame', 'claude'],
+      ['sends', '--transport', 'bogus'],
+      ['sends', '--since', 'not-a-time'],
+      ['sends', '--limit', '0'],
+      ['sends', '--limit', '201'],
+      ['sends', '--limit', 'x'],
+      ['sends', '--to', ''],
     ]) {
       const out = capture();
       expect(await cmdCommsAgent([...args, '--dir', runsDir, '--json'])).toBe(2);
@@ -1401,7 +1503,69 @@ describe('phm comms-agent', () => {
     }
   });
 
-  it('exposes status, drafts, inbox and run as native MCP tools', async () => {
+  it('ashlr_comms_agent_runs serves the same paged journal read and refuses bad filters', async () => {
+    const runsDir = temp();
+    const record = (at: string, kept: number): CommsRunRecord => ({
+      at,
+      schema: 'comms-agent.run.v1',
+      lane: 'local',
+      laneReason: 'The router selected an available lane.',
+      triage: { kept, archived: 0, drafted: kept, deleted: 0 },
+      sends: [{ transport: 'email', recipient: 'ada@example.com', status: 'drafted', reason: 'Needs owner approval.' }],
+    });
+    await appendRunRecord(runsDir, record('2026-01-01T00:00:00.000Z', 1));
+    await appendRunRecord(runsDir, record('2026-01-02T00:00:00.000Z', 2));
+    await appendRunRecord(runsDir, record('2026-01-03T00:00:00.000Z', 3));
+    // A damaged row could be a completed pass: skipped names it, never silent.
+    writeFileSync(join(runsDir, 'comms-agent', 'runs.jsonl'), '{ not json\n', { flag: 'a', mode: 0o600 });
+
+    const previous = process.env.ASHLR_RUNS_DIR;
+    process.env.ASHLR_RUNS_DIR = runsDir;
+    try {
+      const text = (result: { content: Array<{ type: string; text?: string }> }): string =>
+        result.content.map(part => part.type === 'text' ? part.text ?? '' : '').join('');
+      const all = await callNativeTool('ashlr_comms_agent_runs', {});
+      expect(all.isError).toBeUndefined();
+      const parsed = JSON.parse(text(all)) as {
+        schema: string; matched: number; truncated: boolean; skipped: number;
+        runs: Array<{ at: string; kept: number }>;
+      };
+      expect(parsed.schema).toBe('comms-agent.runs.v1');
+      expect(parsed.matched).toBe(3);
+      expect(parsed.truncated).toBe(false);
+      expect(parsed.skipped).toBe(1);
+      // Newest first — the same page `phm comms-agent runs` prints.
+      expect(parsed.runs.map(row => row.at)).toEqual([
+        '2026-01-03T00:00:00.000Z', '2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+      ]);
+      expect(parsed.runs.map(row => row.kept)).toEqual([3, 2, 1]);
+
+      // limit clips the page while matched keeps the true total; since/before
+      // window each record's at stamp in one [since, before) window.
+      const clipped = await callNativeTool('ashlr_comms_agent_runs', { limit: 2 });
+      expect(clipped.isError).toBeUndefined();
+      const clippedParsed = JSON.parse(text(clipped)) as { matched: number; truncated: boolean; runs: unknown[] };
+      expect(clippedParsed.matched).toBe(3);
+      expect(clippedParsed.truncated).toBe(true);
+      expect(clippedParsed.runs).toHaveLength(2);
+
+      const windowed = await callNativeTool('ashlr_comms_agent_runs', {
+        since: '2026-01-02T00:00:00.000Z', before: '2026-01-03T00:00:00.000Z',
+      });
+      expect(windowed.isError).toBeUndefined();
+      expect((JSON.parse(text(windowed)) as { runs: Array<{ at: string }> }).runs.map(row => row.at))
+        .toEqual(['2026-01-02T00:00:00.000Z']);
+
+      expect((await callNativeTool('ashlr_comms_agent_runs', { since: 'bogus' })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_runs', { limit: 0 })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_runs', { path: '/tmp/x' })).isError).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.ASHLR_RUNS_DIR;
+      else process.env.ASHLR_RUNS_DIR = previous;
+    }
+  });
+
+  it('exposes status, drafts, inbox, runs and run as native MCP tools', async () => {
     const runsDir = temp();
     const previous = process.env.ASHLR_RUNS_DIR;
     process.env.ASHLR_RUNS_DIR = runsDir;
@@ -1414,6 +1578,8 @@ describe('phm comms-agent', () => {
       expect(drafts.isError).toBeUndefined();
       const inbox = await callNativeTool('ashlr_comms_agent_inbox', {});
       expect(inbox.isError).toBeUndefined();
+      const runs = await callNativeTool('ashlr_comms_agent_runs', {});
+      expect(runs.isError).toBeUndefined();
       const ran = await callNativeTool('ashlr_comms_agent_run', { lanes: 'local' });
       expect(ran.isError).toBeUndefined();
     } finally {

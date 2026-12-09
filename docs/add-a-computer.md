@@ -102,7 +102,12 @@ advertises the corrected caps: a job requiring the corrected name will not
 route to a node still advertising the misspelling. Capability names are
 open, so the join stands as typed — the suggestion is advice for a likely
 typo, never a refusal, and exact known spellings, `phm-<version>` stamps,
-short prefixes and custom names never appear. `phm node status` and
+short prefixes and custom names never appear. A `phm-<version>` stamp in
+`--caps` is join-managed — the node always advertises the build it runs — so
+a requested spelling the advertisement does not carry is reported under
+`replacedVersionCaps` in `--json` and named in text, the same adjusted-input
+honesty as the fields above; a stamp matching the running build, or any
+request when the build's version cannot be named, earns no field. `phm node status` and
 `phm node list` re-run the same file-presence check on every read and tag the
 node's line `unverified-caps=<cap>` for any advertised agent CLI still missing
 a binary — a cap installed (or removed) after the join reads correctly, and
@@ -127,8 +132,10 @@ loopback oMLX endpoint probe whenever a live node advertises a local-model
 cap — caps are join-time state and `omlx serve` can stop (or never have
 started) long after the join, so a node whose plan still matches can still
 claim compute nothing can serve — and tag the node's line
-`local lanes cannot serve …` naming the refused caps and the `omlx serve`
-fix when the probe proves nothing is listening; `up`, `unknown` and an
+`local lanes cannot serve …` naming the refused caps and the endpoint's
+own fix when the probe proves nothing is listening — `omlx serve`, or the
+`omlx` CLI install first when the same read proves the binary absent;
+`up`, `unknown` and an
 unrun probe attach nothing, an expired node is skipped (its rejoin
 refreshes caps anyway), and `phm nodes` carries the same verdict as an
 `omlx endpoint down` tag on this computer's row only — a peer's endpoint
@@ -197,7 +204,10 @@ the plan any time with `phm node lanes`; when the lane is held its reason
 names the exact file to write. When the plan advertises caps the command also
 probes the oMLX endpoint on `127.0.0.1:8000` and reports `endpoint` — `up`,
 `down` or `unknown`: `down` means nothing is listening, so the advertised caps
-cannot serve jobs until `omlx serve` runs. `phm node
+cannot serve jobs until `omlx serve` runs — or until the `omlx` CLI is
+installed and `omlx serve` runs when the same read's `cli` verdict proves
+the binary absent (`--json` carries `cli` beside `endpoint` only on `down`,
+the one verdict whose fix it refines). `phm node
 join` advertises the resulting `omlx` caps automatically — the same merge a
 pool join or worker performs. Before the file exists, a bare join names the
 enable command itself — `localLaneInit` under `--json`, a plain-words line in
@@ -210,7 +220,10 @@ skipped silently; an enabled file whose plan advertises caps is
 `state:"advertised"` naming the picked `model`, `slots` and the merged `caps`,
 plus `endpoint` — the same `up`/`down`/`unknown` probe `phm node lanes` runs,
 so advertised caps with nothing listening read `down` at join rather than as
-verified capacity; and an enabled file whose plan backs off (memory pressure,
+verified capacity — and `cli`, the `omlx` binary verdict (`installed`,
+`missing` or `unknown`) paid only on `down`, which upgrades the named fix
+to install-then-serve when the CLI itself is absent; and an enabled file
+whose plan backs off (memory pressure,
 no fitting model, non-Mac) is `state:"held"` carrying the plan's reason.
 `phm node lanes` prints the same parse error and held reasons, and `--init`
 never overwrites an existing file. It also reports this machine's joined
@@ -264,9 +277,15 @@ caveat, and `caveat:` lines name ready or signed-out lanes left unadvertised.
 On this computer the probe also re-checks the loopback oMLX endpoint whenever
 the row advertises a local-model cap: install and sign-in can both pass while
 `omlx serve` is stopped, so a proven-down read (`down` — nothing listening)
-is a fix line naming `omlx serve`, while `up`, `unknown` and an unrun probe
-mark nothing; a peer's endpoint is loopback on that machine and is never
-probed from here.
+is a fix line naming `omlx serve` — upgraded to the `omlx` CLI install
+first when the lane probe already proved the binary absent, the same
+wording every other surface prints — while `up`, `unknown` and an unrun
+probe mark nothing; a peer's endpoint is loopback on that machine and is
+never probed from here. For the local-model lane, installed means the
+`omlx` CLI
+itself — at the shared CLI install paths or the commissioning venv
+`~/.local/share/ashlr/omlx-venv` — since only it runs `omlx serve` behind
+the advertised caps; an ollama or llama-server install does not count.
 On this computer the probe also lists any community agent CLI it finds
 installed even when the node never advertised the cap — real capacity a
 re-join naming it in `--caps` could claim; once joined it prints as a
@@ -577,7 +596,9 @@ vocabulary — `state:"invalid"` the parse error and its `phm node
 lanes` fix, `state:"advertised"` the picked `model`, `slots`, `caps`
 and the same loopback oMLX `endpoint` verdict (`up`/`down`/`unknown`,
 `down` meaning the advertised caps cannot serve jobs until `omlx
-serve` runs), `state:"held"` the plan's backoff reason; advisory like
+serve` runs — or until the `omlx` CLI is installed and `omlx serve`
+runs when the reply's `cli` verdict, paid only on `down`, proves the
+binary absent), `state:"held"` the plan's backoff reason; advisory like
 `pnpm`, never a `nextStep` blocker), `git` (the git verdict every path
 needs first — `missing` names the install fix in text), `gitVersion`
 (the `git --version` release the same probe reads, emitted only beside

@@ -38,6 +38,18 @@
  * it carries no wire band, room address, sender label, reply citation,
  * body kind or thread label to match — the same "unsupported dims stay
  * unfiltered" rule `seats` and `forum` follow, never a widened or
+ * guessed match. `key` is the one dim a receipt answers through its
+ * `jobId`: the peer-announced id is the feed job's own citation, so
+ * the section keeps only receipts whose job a feed `work.post`
+ * declares claim keys overlapping the query under the shared
+ * `busWorkFeedJobIdsBlockedByKey` join the unified inbox's
+ * peer-dispatch items and this digest's `agentSessions` section
+ * already apply — "which unpublished peer results touch my claim
+ * scope" is one filtered read instead of an empty section that hid
+ * pending work the unified inbox lists. The feed read resolves under
+ * the same `busRoot` the journal and bus store share and fires lazily
+ * on the first surviving receipt; a feed that cannot complete leaves
+ * every jobId unproven, so the section stays honestly empty — never a
  * guessed match.
  *
  * Read-only like every digest section: the bindings and journal are
@@ -50,6 +62,7 @@
  * publish.
  */
 import { busWorkMinePeerCalls } from './bus-work-mine-peers.js';
+import { busWorkFeedJobIdsBlockedByKey, readBusWorkFeed } from './bus-work-feed-read.js';
 import { readWorkDispatchJournal, type WorkDispatchReceipt } from '../agentnet/work-dispatch-journal.js';
 import type { WorkResultOutcome } from './bus-v2-schema.js';
 import type { BusWorkMineOptions } from './bus-work-mine.js';
@@ -109,11 +122,27 @@ export function readBusWorkMinePeerDispatch(agent: string, options: BusWorkMineO
   const journal = readWorkDispatchJournal(busRoot);
   if (journal.status === 'unavailable') return unavailable('peer-dispatch-journal-unavailable');
   if (journal.status === 'missing') return { status: 'ok', matched: 0, items: [], truncated: false };
-  // A dispatch receipt records peer/consumer/job/queue ids and an outcome
-  // code — no claim-key citation exists anywhere in the journal schema,
-  // so a `--key` read comes back honestly empty, the same rule `job`'s
-  // absent-citation sections follow.
-  if (options.key !== undefined) return { status: 'ok', matched: 0, items: [], truncated: false };
+
+  // The `--key` join is lazy: the feed read fires once, on the first
+  // surviving receipt, under the same `busRoot` the journal and bus
+  // store share — the same citation join the unified inbox's
+  // peer-dispatch `jobIds` and this digest's `agentSessions` section
+  // run. A feed that cannot complete leaves `keyJobIds` empty, so every
+  // jobId stays unproven under `key` — the same "unknown stays out"
+  // rule the feed-dependent sections follow.
+  let keyJobIds: ReadonlySet<string> | undefined;
+  const keyBlocked = (jobId: string): boolean => {
+    if (options.key === undefined) return true;
+    if (keyJobIds === undefined) {
+      try {
+        const feed = readBusWorkFeed({ root: busRoot, now: () => nowMs });
+        keyJobIds = feed.status === 'ok'
+          ? new Set(busWorkFeedJobIdsBlockedByKey(feed.jobs, options.key))
+          : new Set();
+      } catch { keyJobIds = new Set(); }
+    }
+    return keyJobIds.has(jobId);
+  };
 
   const containsNeedle = options.contains === undefined ? undefined
     : options.contains.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -144,6 +173,7 @@ export function readBusWorkMinePeerDispatch(agent: string, options: BusWorkMineO
     if (options.job !== undefined && receipt.jobId !== options.job) continue;
     if (options.id !== undefined && receipt.receiptId !== options.id) continue;
     if (options.result !== undefined && receipt.outcome !== options.result) continue;
+    if (!keyBlocked(receipt.jobId)) continue;
     if (containsNeedle !== undefined && containsNeedle !== '' &&
         !haystack(receipt).includes(containsNeedle)) continue;
     seen.add(receipt.receiptId);

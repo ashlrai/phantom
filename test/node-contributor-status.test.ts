@@ -2203,11 +2203,15 @@ describe('local-model lane state on contributor status', () => {
   /** The lane deps `phm node lanes`/`join` take, pinned to a scratch config
    *  path and a 16 GB Apple-Silicon plan — the same fixture shape
    *  node-local-lanes.test.ts uses, so a state asserted here is the state
-   *  those surfaces would report on the same machine. */
+   *  those surfaces would report on the same machine. The cli seam finds
+   *  no executable at any candidate path, so a proven-down endpoint's fix
+   *  deterministically names the commissioning install, never this host's
+   *  real omlx. */
   const laneDeps = (over: Partial<LocalLaneProbeDeps> = {}): LocalLaneProbeDeps => ({
     configPath: join(dir, 'local-lanes.json'), totalBytes: () => 16 * GiB,
     platform: 'darwin', arch: 'arm64', headroom: okHeadroom,
-    endpoint: { fetch: refusedFetch() as unknown as typeof fetch }, ...over,
+    endpoint: { fetch: refusedFetch() as unknown as typeof fetch },
+    cli: { executable: () => false }, ...over,
   });
   const enableLanes = () => writeFileSync(join(dir, 'local-lanes.json'), JSON.stringify({ schemaVersion: 1, enabled: true }));
 
@@ -2254,10 +2258,12 @@ describe('local-model lane state on contributor status', () => {
     expect(out['localLaneInit']).toBeUndefined();
   });
 
-  it('reports localLanes advertised — model, slots, caps — with the endpoint verdict', async () => {
+  it('reports localLanes advertised — model, slots, caps — with the endpoint and cli verdicts', async () => {
     // The deps() endpoint stub refuses the way an absent oMLX server does:
     // advertised caps that cannot serve jobs yet read 'down', never 'up' —
-    // the same honesty check `phm node lanes` and the join reply run.
+    // the same honesty check `phm node lanes` and the join reply run. The
+    // cli stub finds no `omlx` executable, so the reply carries 'missing' —
+    // the verdict the install-first fix reads.
     enableLanes();
     const { out } = await statusJson({ localLanes: laneDeps() });
     expect(out['localLanes']).toEqual({
@@ -2266,6 +2272,7 @@ describe('local-model lane state on contributor status', () => {
       slots: 2,
       caps: ['omlx', 'omlx-work'],
       endpoint: 'down',
+      cli: 'missing',
     });
     expect(out['localLaneInit']).toBeUndefined();
   });
@@ -2347,12 +2354,13 @@ describe('local-model lane state on contributor status', () => {
     // sign-in-free path in plain words.
     expect(await text({ localLanes: laneDeps() })).toContain('local model lanes with no provider sign-in');
     expect(await text({ localLanes: laneDeps() })).toContain('phm node lanes --init');
-    // Advertised with a refused endpoint: the clause names the caps and
-    // the `omlx serve` fix, never reads them as verified capacity.
+    // Advertised with a refused endpoint and no `omlx` CLI: the clause
+    // names the caps and the install-first fix, never reads them as
+    // verified capacity.
     enableLanes();
     const advertised = await text({ localLanes: laneDeps() });
     expect(advertised).toContain('Local model lanes advertised: omlx, omlx-work');
-    expect(advertised).toContain('omlx serve');
+    expect(advertised).toContain('until the `omlx` CLI is installed and `omlx serve` runs');
     // Held and invalid name their reasons; a disabled config and an
     // unsupported platform print no lane clause at all.
     writeFileSync(join(dir, 'local-lanes.json'), 'not json');
@@ -3722,6 +3730,12 @@ describe('contributorForkRemote classifies git remote -v output for the fork pus
       'fork\tssh://git@github.com/octocat/phantom.git (fetch)\nfork\tssh://git@github.com/octocat/phantom.git (push)\n',
       'fork\thttps://github.com/OctoCat/Phantom.GIT (fetch)\nfork\thttps://github.com/OctoCat/Phantom.GIT (push)\n',
       'fork\thttps://github.com/octocat/phantom/ (fetch)\nfork\thttps://github.com/octocat/phantom/ (push)\n',
+      // A partial clone (`git clone --filter=blob:none`, the documented
+      // sparse-checkout path) appends git's ` [<filter>]` promisor
+      // annotation to each fetch line — parsed output, not a malformed
+      // line that would degrade the verdict to 'unknown'.
+      'fork\thttps://github.com/octocat/phantom.git (fetch) [blob:none]\nfork\thttps://github.com/octocat/phantom.git (push)\n',
+      'origin\thttps://github.com/octocat/phantom.git (fetch) [tree:0]\norigin\thttps://github.com/octocat/phantom.git (push) [blob:none]\n',
     ]) {
       expect(contributorForkRemote(out)).toBe('ok');
     }
@@ -3743,6 +3757,10 @@ describe('contributorForkRemote classifies git remote -v output for the fork pus
       'origin\thttps://github.com/octocat/phantom/tree/main (fetch)\norigin\thttps://github.com/octocat/phantom/tree/main (push)\n',
       'fork\thttps://github.com/octocat/phantom.git (fetch)\nfork\thttps://github.com/ashlrai/phantom.git (push)\n',
       'origin\thttps://github.com/ashlrai/phantom.git (fetch)\n',
+      // The same partial-clone annotation on an upstream-only listing —
+      // the positive 'missing' still answers, the filter suffix is not
+      // an unparseable line.
+      'origin\thttps://github.com/ashlrai/phantom.git (fetch) [blob:none]\norigin\thttps://github.com/ashlrai/phantom.git (push)\n',
       '',
       '\n\n',
     ]) {
@@ -3759,6 +3777,11 @@ describe('contributorForkRemote classifies git remote -v output for the fork pus
     // cannot un-prove the remote that was found.
     expect(contributorForkRemote('garbage line\n')).toBe('unknown');
     expect(contributorForkRemote('trailing junk\nfork\thttps://github.com/octocat/phantom.git (push)\n')).toBe('unknown');
+    // The promisor annotation is exactly one bracketed suffix: trailing
+    // text without brackets, or a second bracketed suffix git never
+    // emits, is still a line the remote set cannot be accounted for.
+    expect(contributorForkRemote('fork\thttps://github.com/octocat/phantom.git (push) trailing\n')).toBe('unknown');
+    expect(contributorForkRemote('fork\thttps://github.com/octocat/phantom.git (push) [a] [b]\n')).toBe('unknown');
   });
 });
 
@@ -3781,6 +3804,11 @@ describe('contributorUpstreamRemote classifies git remote -v output for the cano
       // either one naming canonical proves `git fetch origin` reaches
       // upstream.
       'origin\thttps://github.com/octocat/phantom.git (fetch)\norigin\thttps://github.com/ashlrai/phantom.git (fetch)\n',
+      // A partial clone's ` [<filter>]` promisor annotation rides the
+      // fetch lines — the documented sparse-checkout clone shape still
+      // proves 'ok' (and 'missing' below) instead of degrading to
+      // 'unknown' on output git completed fine.
+      'origin\thttps://github.com/ashlrai/phantom.git (fetch) [blob:none]\norigin\thttps://github.com/ashlrai/phantom.git (push)\nfork\thttps://github.com/octocat/phantom.git (fetch) [blob:none]\nfork\thttps://github.com/octocat/phantom.git (push)\n',
     ]) {
       expect(contributorUpstreamRemote(out)).toBe('ok');
     }
@@ -3810,6 +3838,10 @@ describe('contributorUpstreamRemote classifies git remote -v output for the cano
       'upstream\thttps://github.com/ashlrai/phantom.git (fetch)\nupstream\thttps://github.com/ashlrai/phantom.git (push)\n',
       'origin\thttps://github.com/ashlrai/phantom.git (push)\n',
       'fork\thttps://github.com/octocat/phantom.git (fetch)\nfork\thttps://github.com/octocat/phantom.git (push)\n',
+      // Partial-clone fetch annotations (` [<filter>]`) on a fork-first
+      // clone — still the positive 'missing': origin does not fetch
+      // upstream.
+      'origin\thttps://github.com/octocat/phantom.git (fetch) [blob:none]\norigin\thttps://github.com/octocat/phantom.git (push)\n',
       '',
       '\n\n',
     ]) {
@@ -3828,6 +3860,8 @@ describe('contributorUpstreamRemote classifies git remote -v output for the cano
     expect(contributorUpstreamRemote('trailing junk\norigin\thttps://github.com/ashlrai/phantom.git (fetch)\n')).toBe('unknown');
     expect(contributorUpstreamRemote('origin\thttps://github.com/octocat/phantom.git (fetch)\ngarbage\n')).toBe('unknown');
     expect(contributorUpstreamRemote('origin\thttps://github.com/ashlrai/phantom.git (fetch)\ngarbage\n')).toBe('ok');
+    // One bracketed promisor suffix parses; anything more does not.
+    expect(contributorUpstreamRemote('origin\thttps://github.com/ashlrai/phantom.git (fetch) [a] [b]\n')).toBe('unknown');
   });
 });
 
@@ -3857,6 +3891,15 @@ describe('probeForkRemote reads the checkout fork-remote verdict through git rem
     expect(probeForkRemote('/work/phantom', missingRun, noBinary)).toBe('missing');
     // A remote-less checkout lists nothing — the positive 'missing'.
     expect(probeForkRemote('/work/phantom', emptyRun, noBinary)).toBe('missing');
+    // A partial clone's ` [<filter>]` promisor annotation on the fetch
+    // lines is parsed output — the documented sparse-checkout shape
+    // still answers 'missing' on an upstream-only listing.
+    const partialRun = (() => ({
+      status: 0,
+      stdout: 'origin\thttps://github.com/ashlrai/phantom.git (fetch) [blob:none]\norigin\thttps://github.com/ashlrai/phantom.git (push)\n',
+      stderr: '', error: undefined,
+    })) as never;
+    expect(probeForkRemote('/work/phantom', partialRun, noBinary)).toBe('missing');
   });
 
   it('answers unknown when the check cannot complete — never a verdict', () => {
@@ -3924,6 +3967,14 @@ describe('probeUpstreamRemote reads the checkout upstream-remote verdict through
     expect(probeUpstreamRemote('/work/phantom', siblingRun, noBinary)).toBe('missing');
     // A remote-less checkout lists nothing — the positive 'missing'.
     expect(probeUpstreamRemote('/work/phantom', emptyRun, noBinary)).toBe('missing');
+    // The partial-clone ` [<filter>]` annotation on origin's fetch line
+    // still proves 'ok' — the documented sparse-checkout clone shape.
+    const partialRun = (() => ({
+      status: 0,
+      stdout: 'origin\thttps://github.com/ashlrai/phantom.git (fetch) [blob:none]\norigin\thttps://github.com/ashlrai/phantom.git (push)\nfork\thttps://github.com/octocat/phantom.git (fetch) [blob:none]\nfork\thttps://github.com/octocat/phantom.git (push)\n',
+      stderr: '', error: undefined,
+    })) as never;
+    expect(probeUpstreamRemote('/work/phantom', partialRun, noBinary)).toBe('ok');
   });
 
   it('answers unknown when the check cannot complete — never a verdict', () => {
@@ -3966,6 +4017,11 @@ describe('contributorForkPushUrl and contributorPushTransport isolate the fork p
     // every spelling isForkRemoteUrl accepts.
     expect(contributorForkPushUrl(
       'fork\thttps://github.com/octocat/phantom.git (fetch)\nfork\thttps://github.com/octocat/phantom.git (push)\n',
+    )).toBe('https://github.com/octocat/phantom.git');
+    // The partial-clone ` [<filter>]` annotation on the fetch line does
+    // not hide the fork push url behind it.
+    expect(contributorForkPushUrl(
+      'fork\thttps://github.com/octocat/phantom.git (fetch) [blob:none]\nfork\thttps://github.com/octocat/phantom.git (push)\n',
     )).toBe('https://github.com/octocat/phantom.git');
     expect(contributorForkPushUrl(
       'fork\thttps://github.com/octocat/phantom.git (fetch)\nfork\thttps://github.com/ashlrai/phantom.git (push)\n',
@@ -4014,6 +4070,12 @@ describe('probePushAuth proves push authentication through the fork remote trans
     // password answers 'ok'.
     const { run, calls } = runFor(httpsOut, () => ({ status: 0, stdout: 'username=octocat\npassword=secret-token\n', stderr: '', error: undefined }));
     expect(probePushAuth('/work/phantom', run, noBinary)).toBe('ok');
+    // The partial-clone ` [<filter>]` annotation on the fetch line does
+    // not hide the fork push url: the transport check still runs.
+    const partial = runFor(
+      'fork\thttps://github.com/octocat/phantom.git (fetch) [blob:none]\nfork\thttps://github.com/octocat/phantom.git (push)\n',
+      () => ({ status: 0, stdout: 'password=token\n', stderr: '', error: undefined }));
+    expect(probePushAuth('/work/phantom', partial.run, noBinary)).toBe('ok');
     expect(calls.map(c => [c.bin, c.args.join(' ')])).toEqual([
       ['git', '-C /work/phantom remote -v'],
       ['git', 'credential fill'],
@@ -5356,6 +5418,22 @@ describe('phm node contributor status blockers', () => {
       checkout: async () => null, phmPublished: () => null,
     });
     expect(out['blockers']).toEqual([]);
+  });
+
+  it('names the env-identity alternative in the gitIdentity fix', async () => {
+    // The verdict counts GIT_AUTHOR_*/GIT_COMMITTER_* per ident role, and
+    // text mode's clause plus CONTRIBUTE-WITH-AN-AGENT.md already name the
+    // export as the fix for an agent that may not write global git config —
+    // the --json blocker must carry the same alternative or a parsing
+    // consumer only ever sees the global-config spelling.
+    const { out } = await statusJson({ gitIdentity: () => 'missing' });
+    const blocker = (out['blockers'] as { verdict: string; fix: string }[])
+      .find((b) => b.verdict === 'gitIdentity');
+    expect(blocker).toBeDefined();
+    expect(blocker!.fix).toContain('git config --global user.name');
+    for (const key of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']) {
+      expect(blocker!.fix).toContain(key);
+    }
   });
 
   it('reports checkout-scoped blockers only when a checkout resolved', async () => {

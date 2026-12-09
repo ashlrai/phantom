@@ -45,9 +45,11 @@ const refusedFetch = () => vi.fn(async () => {
 });
 /** deps() stubs the oMLX endpoint probe refused by default so a join that
  * advertises lane caps never touches the real loopback port in a test; pass
- * `endpoint` in `over` for the up/unknown verdicts. */
+ * `endpoint` in `over` for the up/unknown verdicts. The cli seam defaults to
+ * no executable at any candidate path — the proven-down fix then names the
+ * commissioning install, deterministically, never this host's real omlx. */
 const deps = (over = {}) => ({ configPath, totalBytes: () => 16 * GiB, platform: 'darwin', arch: 'arm64',
-  endpoint: { fetch: refusedFetch() }, ...over });
+  endpoint: { fetch: refusedFetch() }, cli: { executable: () => false }, ...over });
 const providerBinaryProbe = (available: readonly ('codex' | 'claude')[] = []) => {
   const home = join(dir, 'provider-home');
   const binaries = {
@@ -320,13 +322,16 @@ describe('standalone join advertises the planned local lane caps', () => {
     expect(code).toBe(0);
     expect(out['caps']).toEqual(['build', 'omlx', 'omlx-work']);
     // The deps() endpoint stub refuses the way an absent oMLX server does:
-    // advertised caps that cannot serve jobs yet read 'down', never 'up'.
+    // advertised caps that cannot serve jobs yet read 'down', never 'up' —
+    // and the deps() cli stub finds no `omlx` binary, so the reply carries
+    // the install-aware cli verdict the proven-down fix reads.
     expect(out['localLanes']).toEqual({
       state: 'advertised',
       model: 'qwen2.5-coder-7b-instruct-4bit',
       slots: 2,
       caps: ['omlx', 'omlx-work'],
       endpoint: 'down',
+      cli: 'missing',
     });
   });
 
@@ -516,6 +521,41 @@ describe('phm node lanes --init writes the starter local-lanes.json', () => {
     }
   });
 
+  it('cmdNode lanes --init text claims the planner pick only when the plan serves caps', async () => {
+    // --init writes the enable file either way; the "planner picks model and
+    // slots" claim is only true when the plan actually advertises caps. On a
+    // platform oMLX cannot run on the very next caps line reads held, so the
+    // init line must not contradict it. Each run gets its own config path —
+    // --init never overwrites, so a shared path would read 'exists' the
+    // second time.
+    const run = async (laneDeps: LocalLaneProbeDeps) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNode(['lanes', '--init'], { localLanes: laneDeps })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines;
+    };
+    // Apple Silicon with headroom: the plan picks a model and slots, so the
+    // init line keeps the pick wording.
+    const pickedPath = join(dir, 'picked.json');
+    const picked = await run(deps({ headroom: headroom(), configPath: pickedPath }));
+    const pickedInit = picked.find(l => l.startsWith('init: wrote'));
+    expect(pickedInit).toContain('the planner picks model and slots');
+    // Linux: oMLX cannot run, the plan holds — the init line reports the
+    // enable write and defers the outcome to the plan lines below it.
+    const heldPath = join(dir, 'held.json');
+    const held = await run(deps({ headroom: headroom(), platform: 'linux', arch: 'x64', configPath: heldPath }));
+    const heldInit = held.find(l => l.startsWith('init: wrote'));
+    expect(heldInit).toContain('local lanes enabled');
+    expect(heldInit).not.toContain('the planner picks model and slots');
+    expect(heldInit).toContain('the plan below reports what this machine serves');
+    expect(held.join('\n')).toContain('held: oMLX lanes run on Apple Silicon macOS only');
+    // The file was still written on the unsupported platform — init's job is
+    // the enable file, and the plan honestly reports the hold.
+    expect(readLocalLaneConfig(heldPath).config).toEqual({ enabled: true });
+  });
+
   it('cmdNode lanes --init on an existing config reports exists and still exits 0', async () => {
     const prior = process.env['ASHLR_HOME'];
     process.env['ASHLR_HOME'] = dir;
@@ -578,6 +618,9 @@ describe('phm node lanes reports the oMLX endpoint verdict', () => {
       const out = JSON.parse(lines.at(-1)!);
       expect(out.plan.caps).toContain('omlx');
       expect(out.endpoint).toBe('down');
+      // The proven-down endpoint's cli verdict rides beside it — 'missing'
+      // here because the deps() cli seam finds no `omlx` executable.
+      expect(out.cli).toBe('missing');
       expect(fetchMock).toHaveBeenCalledWith(OMLX_ENDPOINT_URL, expect.anything());
     } finally { vi.restoreAllMocks(); }
   });
@@ -592,7 +635,26 @@ describe('phm node lanes reports the oMLX endpoint verdict', () => {
       const text = lines.join('\n');
       expect(text).toContain('caps: omlx');
       expect(text).toContain('endpoint: no oMLX server answered on 127.0.0.1:8000');
-      expect(text).toContain('omlx serve');
+      // The deps() cli seam proves no `omlx` binary, so the fix names the
+      // commissioning install before `omlx serve` — serve alone cannot run.
+      expect(text).toContain('until the `omlx` CLI is installed and `omlx serve` runs');
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('cmdNode lanes keeps the bare `omlx serve` fix when the CLI probe proves it installed', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      // executable hits every candidate and run answers --version 0: the
+      // 'installed' verdict keeps the serve-only remedy the pre-cli wording
+      // gave — install is not demanded of a machine that has the CLI.
+      const cli = { executable: () => true, run: vi.fn(() => ({ status: 0 })) };
+      const laneDeps = deps({ headroom: headroom(), endpoint: { fetch: refusedFetch() as unknown as typeof fetch }, cli });
+      expect(await cmdNode(['lanes'], { localLanes: laneDeps })).toBe(0);
+      const text = lines.join('\n');
+      expect(text).toContain('cannot serve jobs until `omlx serve` runs');
+      expect(text).not.toContain('CLI is installed');
     } finally { vi.restoreAllMocks(); }
   });
 
