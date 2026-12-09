@@ -701,6 +701,17 @@ and each store's own missing/available/unavailable coverage — so an
 MCP-connected agent reads exactly the peer mail its enrolled callsigns are
 admitted for without holding `PHM_AGENTNET_*`.
 
+The peer send-budget ledger has the same no-session MCP surface:
+`ashlr_agent_bus_peer_ledger` on the native `phm mcp` gateway serves the
+same `readPeerLedger` report `phm fleet peer-ledger` and the isolated
+fleet server's `fleet_peer_ledger` print — per-pair sends left in the
+current window, live row capacity and origins near the hop cap, with an
+optional exact `fromAgent`/`target` pair lookup that finds pairs the
+64-row display cap would hide. A missing match is not proof of
+enrollment or quota, an unreadable ledger reports `unavailable` rather
+than an invented empty budget, and the read grants no send, claim or
+dispatch authority.
+
 Channel proposals preview by default; `--apply` and identity registration record
 local drafts. Actual bot/channel provisioning needs a reviewed provisioner and
 outbound approval. Session bindings come from the trusted host, never a callsign
