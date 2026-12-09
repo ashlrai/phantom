@@ -405,6 +405,65 @@ describe('listBusWorkClaims', () => {
     expect(listBusWorkClaims({ root, now: NOW, key: 'has space' })).toMatchObject({ status: 'invalid' });
   });
 
+  it('filters by --body-kind on the leased body\'s kind discriminator', () => {
+    const root = tempDir('bus-claims-');
+    /** Post one envelope carrying `body` and claim it for worker-a. */
+    const claimed = (id: string, body: unknown): void => {
+      const res = appendBusInbox({ id, from: 'planner', to: 'worker', priority: 'P1', ttl: 3_600_000, body },
+        { root, now: () => NOW - 5_000 });
+      expect(res.status).toBe('posted');
+      now = NOW;
+      acquire(root, id, 'worker-a');
+      now = NOW;
+    };
+    claimed('msg-note', { kind: 'note', thread: 't-1', text: 'hi' });
+    claimed('msg-v2claim', { kind: 'work.claim', claimKey: 'pr:ashlrai/phantom#1' });
+    claimed('msg-proto', { protocol: { version: 1, kind: 'task' }, text: 'wrapped' });
+    claimed('msg-typed', { type: 'handoff', text: 'typed' });
+    // Bodies carrying no discriminator — a kindless object and a bare
+    // string — name no provable kind and never match.
+    claimed('msg-kindless', { text: 'no discriminator' });
+    claimed('msg-plain', 'work');
+    // The v2 kind field, the protocol.kind wrapper and the type/schema
+    // notice discriminator each match their own value — exact and
+    // case-sensitive like every own-field bus filter.
+    expect(listBusWorkClaims({ root, now: NOW, bodyKind: 'note' }))
+      .toMatchObject({ status: 'ok', claims: [{ id: 'msg-note' }] });
+    expect(listBusWorkClaims({ root, now: NOW, bodyKind: 'work.claim' }))
+      .toMatchObject({ status: 'ok', claims: [{ id: 'msg-v2claim' }] });
+    expect(listBusWorkClaims({ root, now: NOW, bodyKind: 'task' }))
+      .toMatchObject({ status: 'ok', claims: [{ id: 'msg-proto' }] });
+    expect(listBusWorkClaims({ root, now: NOW, bodyKind: 'handoff' }))
+      .toMatchObject({ status: 'ok', claims: [{ id: 'msg-typed' }] });
+    // 'text' is a body field, never a discriminator; case differs; and a
+    // well-formed kind nothing carries is an honest empty match.
+    for (const needle of ['text', 'Note', 'missing', 'work']) {
+      expect(listBusWorkClaims({ root, now: NOW, bodyKind: needle }))
+        .toMatchObject({ status: 'ok', claims: [] });
+    }
+    // The resolved message carries the discriminator the filter matched.
+    const row = claimsOf(listBusWorkClaims({ root, now: NOW, bodyKind: 'note' }))[0]!;
+    expect(row.message).toMatchObject({ status: 'resolved', bodyKind: 'note' });
+    // A row whose pinned generation is gone names no provable kind and
+    // never satisfies the filter — unknown stays out, even when its
+    // retained body would have matched.
+    const gone = appendBusInbox({ id: 'msg-gone', from: 'planner', to: 'worker', priority: 'P1',
+      ttl: 1_000, body: { kind: 'note', thread: 't-9', text: 'gone' } },
+      { root, now: () => NOW - 5_000 });
+    expect(gone.status).toBe('posted');
+    now = NOW - 4_500;
+    acquire(root, 'msg-gone', 'worker-a');
+    now = NOW;
+    const withGone = listBusWorkClaims({ root, now: NOW, bodyKind: 'note' });
+    if (withGone.status !== 'ok') throw new Error('expected ok');
+    expect(withGone.claims.map(row => row.id)).toEqual(['msg-note']);
+    // Malformed values are invalid before any store read — the same
+    // printable routing-label bound id/job validate under.
+    expect(listBusWorkClaims({ root, now: NOW, bodyKind: 'has space' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkClaims({ root, now: NOW, bodyKind: 'x'.repeat(129) })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkClaims({ root, now: NOW, bodyKind: '' })).toMatchObject({ status: 'invalid' });
+  });
+
   it('degrades message annotations to unavailable when the bus store cannot be read', () => {
     const root = tempDir('bus-claims-');
     seedClaim(root, 'msg-1', 'worker', { receivedAt: NOW - 5_000 });
@@ -534,6 +593,29 @@ describe('agents bus work claims', () => {
     // claim list --key and claim acquire validate under.
     expect(await cli(['work', 'claims', '--key', 'bogus'])).toMatchObject({ code: 2 });
     expect(await cli(['work', 'claims', '--key', 'has space'])).toMatchObject({ code: 2 });
+  });
+
+  it('filters by --body-kind on the leased body\'s kind discriminator', async () => {
+    const posted = appendBusInbox({ id: 'msg-kind-cli', from: 'planner', to: 'worker', priority: 'P1',
+      ttl: 3_600_000, body: { kind: 'note', thread: 't-cli', text: 'ping' } },
+      { root, now: () => NOW - 5_000 });
+    expect(posted.status).toBe('posted');
+    now = NOW;
+    expect(mutateBusWorkClaim({ action: 'acquire', id: 'msg-kind-cli', owner: 'worker-cli',
+      leaseMs: 60_000, root }).status).toBe('acquired');
+    now = NOW;
+    // The plain claim's string body carries no discriminator and stays out.
+    seedClaim(root, 'msg-plain-cli', 'worker-cli', { receivedAt: NOW - 3_000 });
+    const byKind = await cli(['work', 'claims', '--body-kind', 'note']);
+    expect(byKind.code).toBe(0);
+    expect(byKind.json.claims.map((row: { id: string }) => row.id)).toEqual(['msg-kind-cli']);
+    const absent = await cli(['work', 'claims', '--body-kind', 'work.post']);
+    expect(absent.code).toBe(0);
+    expect(absent.json.claims).toEqual([]);
+    // A malformed --body-kind is a core 'invalid', still exit 2 — the same
+    // printable routing-label grammar --id/--job validate under.
+    expect(await cli(['work', 'claims', '--body-kind', 'has space'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'claims', '--body-kind', 'x'.repeat(129)])).toMatchObject({ code: 2 });
   });
 
   it('frames the list as untrusted data and reports usage errors', async () => {

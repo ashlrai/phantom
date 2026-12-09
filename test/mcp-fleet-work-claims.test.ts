@@ -59,13 +59,15 @@ describe('fleet_work_claims argument parsing', () => {
   it('maps every shared journal filter onto the list options', () => {
     expect(parseFleetWorkClaimsArgs({
       state: 'expired', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-9',
-      job: 'job-7', key: 'repo:ashlrai/phantom', from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
+      job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post',
+      from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
       since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
       contains: 'worker', limit: 25,
     })).toEqual({
       state: 'expired', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-9',
-      job: 'job-7', key: 'repo:ashlrai/phantom', from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
+      job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post',
+      from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
       since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
       contains: 'worker', limit: 25,
@@ -97,8 +99,11 @@ describe('fleet_work_claims argument parsing', () => {
       { channel: 'Bad Channel' }, { channel: 'has space' }, { channel: '' }, { channel: 5 }, { channel: null },
       { topic: 'has space' }, { topic: 'Bad Topic' }, { topic: '' }, { topic: 5 }, { topic: null },
       // `key` takes the wider v2 claim-key grammar — wider than the
-      // printable routing-label bound `id`/`job` validate under.
+      // printable routing-label bound `id`/`job`/`bodyKind` validate under.
       { key: 'bogus' }, { key: 'has space' }, { key: 'repo:bad' }, { key: '' }, { key: 5 }, { key: null },
+      // `bodyKind` takes the same printable routing-label bound `id`/`job`
+      // validate under — the kind discriminator is matched verbatim.
+      { bodyKind: 'has space' }, { bodyKind: '' }, { bodyKind: 'x'.repeat(129) }, { bodyKind: 5 }, { bodyKind: null },
     ]) expect(parseFleetWorkClaimsArgs(bad)).toBeNull();
   });
 
@@ -125,7 +130,8 @@ describe('fleet_work_claims reader', () => {
     };
     const result = await readFleetWorkClaims(
       { state: 'live', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-1',
-        job: 'job-7', key: 'repo:ashlrai/phantom', from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
+        job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post',
+        from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
         channel: 'releases', topic: 'deploys',
         since: 1_700_000_000_000, before: 1_900_000_000_000,
         contains: 'worker', limit: 10 },
@@ -133,7 +139,8 @@ describe('fleet_work_claims reader', () => {
     );
     expect(seen).toEqual([{
       state: 'live', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-1',
-      job: 'job-7', key: 'repo:ashlrai/phantom', from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
+      job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post',
+      from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
       since: 1_700_000_000_000, before: 1_900_000_000_000,
       contains: 'worker', limit: 10,
@@ -186,6 +193,7 @@ describe('fleet_work_claims MCP tool', () => {
         limit: { type: 'integer', minimum: 1, maximum: 1024 },
         job: { type: 'string' },
         key: { type: 'string' },
+        bodyKind: { type: 'string' },
         from: { type: 'string' },
         excludeFrom: { type: 'string' },
         to: { type: 'string' },
@@ -203,6 +211,7 @@ describe('fleet_work_claims MCP tool', () => {
     [{ excludeOwner: 'has space' }], [{ id: 'has space' }], [{ id: 'x'.repeat(129) }],
     [{ job: 'has space' }], [{ job: '' }], [{ job: 'x'.repeat(129) }],
     [{ key: 'bogus' }], [{ key: 'has space' }], [{ key: 'repo:bad' }], [{ key: '' }], [{ key: 5 }],
+    [{ bodyKind: 'has space' }], [{ bodyKind: '' }], [{ bodyKind: 'x'.repeat(129) }], [{ bodyKind: 5 }], [{ bodyKind: null }],
     [{ from: 'has space' }], [{ from: '' }], [{ from: 'x'.repeat(129) }], [{ from: 5 }],
     [{ excludeFrom: 'has space' }], [{ excludeFrom: '' }], [{ excludeFrom: 5 }],
     [{ to: 'has space' }], [{ to: '' }], [{ to: 'x'.repeat(129) }], [{ to: 5 }],
@@ -230,14 +239,16 @@ describe('fleet_work_claims MCP tool', () => {
     const client = await connect({ status: async () => ({}), loop: async () => ({}), workClaims });
     const { parsed } = await callWorkClaims(client, {
       state: 'completed', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-1',
-      job: 'job-7', key: 'repo:ashlrai/phantom', from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
+      job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post',
+      from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
       since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
       contains: 'worker', limit: 7,
     });
     expect(workClaims).toHaveBeenCalledWith({
       state: 'completed', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-1',
-      job: 'job-7', key: 'repo:ashlrai/phantom', from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
+      job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post',
+      from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
       since: 1_800_000_000_000,
       before: Date.parse('2026-06-01T00:00:00.000Z'), contains: 'worker', limit: 7,

@@ -100,7 +100,7 @@ interface ClaimsPage {
   source: string;
   claims: { id: string; owner: string; state: string; cursor: number; receivedAt: number;
     leaseUntil: number; completedAt: number | null;
-    message?: { status: string; claimKeys?: string[] } }[];
+    message?: { status: string; bodyKind?: string | null; claimKeys?: string[] } }[];
   matched?: number;
   omitted?: number;
   owner?: { ref: string; identity: string | null; registry: string };
@@ -140,7 +140,7 @@ describe('ashlr_agent_bus_work_claims registration', () => {
         owner: { type: 'string' }, excludeOwner: { type: 'string' },
         id: { type: 'string' }, since: { type: 'string' }, before: { type: 'string' },
         contains: { type: 'string' }, limit: { type: 'integer' },
-        job: { type: 'string' }, key: { type: 'string' },
+        job: { type: 'string' }, key: { type: 'string' }, bodyKind: { type: 'string' },
         from: { type: 'string' }, excludeFrom: { type: 'string' },
         to: { type: 'string' }, with: { type: 'string' },
         channel: { type: 'string' }, topic: { type: 'string' },
@@ -170,8 +170,11 @@ describe('ashlr_agent_bus_work_claims argument gates', () => {
       { channel: 'Bad Channel' }, { channel: 'has space' }, { channel: '' }, { channel: 5 }, { channel: null },
       { topic: 'has space' }, { topic: 'Bad Topic' }, { topic: '' }, { topic: 5 }, { topic: null },
       // `key` takes the wider v2 claim-key grammar — wider than the
-      // printable routing-label bound `id`/`job` validate under.
+      // printable routing-label bound `id`/`job`/`bodyKind` validate under.
       { key: 'bogus' }, { key: 'has space' }, { key: 'repo:bad' }, { key: '' }, { key: 5 }, { key: null },
+      // `bodyKind` takes the same printable routing-label bound `id`/`job`
+      // validate under — the kind discriminator is matched verbatim.
+      { bodyKind: 'has space' }, { bodyKind: '' }, { bodyKind: 'x'.repeat(129) }, { bodyKind: 5 }, { bodyKind: null },
     ];
     for (const args of bad) {
       const result = await callNativeTool(NAME, args);
@@ -311,6 +314,23 @@ describe('ashlr_agent_bus_work_claims read', () => {
     expect(byQueue.claims.map(row => row.id)).toEqual(['env-key']);
     // A well-formed key nothing declares is an honest empty match.
     expect((await read({ key: 'queue:absent' })).claims).toEqual([]);
+  });
+
+  it('filters by bodyKind on the leased body\'s kind discriminator', async () => {
+    const posted = appendBusInbox({ id: 'env-note', from: 'planner', to: 'worker', priority: 'P1',
+      ttl: 3_600_000, body: { kind: 'note', thread: 't-mcp', text: 'ping' } },
+      { root: fleetRoot, now: () => NOW - 5_000 });
+    expect(posted.status).toBe('posted');
+    acquire('env-note', 'worker');
+    // The plain claim's string body carries no discriminator and stays out.
+    seedClaim('env-plain', 'worker', { receivedAt: NOW - 4_000 });
+    const byKind = await read({ bodyKind: 'note' });
+    expect(byKind.claims.map(row => row.id)).toEqual(['env-note']);
+    expect(byKind.claims[0]!.message).toMatchObject({ status: 'resolved', bodyKind: 'note' });
+    // Exact and case-sensitive: a kind nothing carries is an honest empty
+    // match, and a case-differing needle never widens it.
+    expect((await read({ bodyKind: 'work.post' })).claims).toEqual([]);
+    expect((await read({ bodyKind: 'Note' })).claims).toEqual([]);
   });
 
   it('keeps unavailable honest — a damaged journal never reads as an empty list', async () => {
