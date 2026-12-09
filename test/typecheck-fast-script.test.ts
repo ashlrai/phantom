@@ -83,9 +83,9 @@ describe('resolveTypecheckCompiler', () => {
         prefixArgs: [],
       });
       expect(resolveTypecheckCompiler(dir, {}, 'win32')).toEqual({
-        engine: 'tsgo',
-        cmd: resolve(dir, 'node_modules/.bin/tsgo.cmd'),
-        prefixArgs: [],
+        engine: 'tsc',
+        cmd: process.execPath,
+        prefixArgs: ['node_modules/typescript/bin/tsc'],
       });
       expect(resolveTypecheckCompiler(dir, { PHANTOM_TYPECHECK_COMPILER: 'tsc' }, 'linux').engine).toBe('tsc');
     } finally {

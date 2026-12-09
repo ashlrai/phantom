@@ -91,9 +91,8 @@ export function acquireSlot(cacheDir, slots, now = Date.now()) {
 }
 
 export function resolveTypecheckCompiler(root, env = process.env, platform = process.platform) {
-  if (env.PHANTOM_TYPECHECK_COMPILER !== 'tsc') {
-    const binName = platform === 'win32' ? 'tsgo.cmd' : 'tsgo';
-    const tsgoPath = resolve(root, 'node_modules/.bin', binName);
+  if (platform !== 'win32' && env.PHANTOM_TYPECHECK_COMPILER !== 'tsc') {
+    const tsgoPath = resolve(root, 'node_modules/.bin/tsgo');
     if (existsSync(tsgoPath)) {
       return { engine: 'tsgo', cmd: tsgoPath, prefixArgs: [] };
     }
