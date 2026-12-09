@@ -47,12 +47,21 @@ describe('heldLaneBlocker', () => {
     expect(classifyOrder(o, GEN, NOW, undefined, l).state).toBe('ASSIGNED');
   });
 
-  it('keeps a merged order with a PR url VERIFIED when its lane is held', () => {
+  it('keeps a fully merged order with PR urls VERIFIED when its lane is held', () => {
+    const url1 = 'https://github.com/fake-org/fake-repo/pull/7';
+    const url2 = 'https://github.com/fake-org/fake-repo/pull/8';
+    const o = order([job('fake-lane', 'merged', 'RQ-PHX-FAKEJOB1', url1), job('fake-lane', 'merged', 'RQ-PHX-FAKEJOB2', url2)]);
+    const l = lanes([row('fake-lane', true, { heldUntil: UNTIL })]);
+    expect(heldLaneBlocker(o, l)).toBeUndefined();
+    expect(classifyOrder(o, GEN, NOW, undefined, l).state).toBe('VERIFIED');
+  });
+
+  it('keeps a partially merged order BLOCKED when an unfinished child sits on a held lane', () => {
     const url = 'https://github.com/fake-org/fake-repo/pull/7';
     const o = order([job('fake-lane', 'merged', 'RQ-PHX-FAKEJOB1', url), job('fake-lane', 'queued', 'RQ-PHX-FAKEJOB2')]);
     const l = lanes([row('fake-lane', true, { heldUntil: UNTIL })]);
     expect(heldLaneBlocker(o, l)).toBeUndefined();
-    expect(classifyOrder(o, GEN, NOW, undefined, l).state).toBe('VERIFIED');
+    expect(classifyOrder(o, GEN, NOW, undefined, l).state).toBe('BLOCKED');
   });
 
   it('is undefined unless the lane source is healthy', () => {
