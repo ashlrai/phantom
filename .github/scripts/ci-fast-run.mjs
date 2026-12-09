@@ -272,14 +272,21 @@ export function run(command, args, signal) {
   });
 }
 
-function runQuiet(command, args) {
+function runQuiet(command, args, signal) {
   return new Promise((done) => {
     let log = '';
+    let settled = false;
     const child = spawn(command, args, { env: runEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    const finish = (result) => { if (!settled) { settled = true; done(result); } };
+    const stop = () => { child.kill('SIGTERM'); };
+    if (signal) {
+      if (signal.aborted) stop();
+      else signal.addEventListener('abort', stop, { once: true });
+    }
     child.stdout.on('data', (chunk) => { log += chunk; });
     child.stderr.on('data', (chunk) => { log += chunk; });
-    child.on('error', (error) => done({ code: 1, log: `${log}\nspawn error: ${error.message}` }));
-    child.on('close', (code) => done({ code: code ?? 1, log }));
+    child.on('error', (error) => finish({ code: 1, log: `${log}\nspawn error: ${error.message}` }));
+    child.on('close', (code) => finish({ code: code ?? 1, log }));
   });
 }
 
@@ -387,11 +394,7 @@ export async function main(planPath, outPath, shardSpec = process.env.CI_SHARD) 
   }
   const results = [];
   if (bail) {
-    for (const job of jobs) {
-      const result = await runQuiet(job.command, job.args);
-      results.push(result);
-      if (result.code !== 0) break;
-    }
+    results.push(...await settleJobs(jobs, runQuiet));
   } else {
     results.push(...await settleJobs(jobs));
   }
@@ -402,7 +405,8 @@ export async function main(planPath, outPath, shardSpec = process.env.CI_SHARD) 
   writeFileSync(outPath, JSON.stringify({ failed, ok: !bad }, null, 2));
   if (bad) {
     if (bail) {
-      const lastLog = results.at(-1).log;
+      const failedResult = results.find((result) => result.code !== 0) ?? results.at(-1);
+      const lastLog = failedResult.log;
       const tapSummary = tapFailureSummary(lastLog);
       if (tapSummary) console.error(tapSummary);
       const tail = lastLog.trimEnd().split('\n').slice(-FAILURE_LOG_LINES).join('\n').slice(-FAILURE_LOG_CHARS);

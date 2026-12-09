@@ -855,12 +855,6 @@ jobs:
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-fast-select.mjs
-      - name: Hash typecheck inputs
-        id: inputs
-        if: github.event_name != 'workflow_dispatch'
-        env:
-          CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
-        run: node .github/scripts/ci-fast-inputs.mjs plan
       - name: Set up Node.js 22
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -868,10 +862,6 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Core no-emit type check
-        env:
-          PROJECTS: ${{ steps.inputs.outputs.projects }}
-        run: node .github/scripts/ci-os-typecheck.mjs
       - name: Run affected tests (shard 1/2)
         if: github.event_name != 'workflow_dispatch' && steps.select.outputs.mode != 'docs'
         run: node .github/scripts/ci-fast-run.mjs
@@ -932,6 +922,12 @@ jobs:
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-fast-select.mjs
+      - name: Hash typecheck inputs
+        id: inputs
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
+        run: node .github/scripts/ci-fast-inputs.mjs plan
       - name: Set up Node.js 22
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -939,6 +935,10 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Core no-emit type check
+        env:
+          PROJECTS: ${{ steps.inputs.outputs.projects }}
+        run: node .github/scripts/ci-os-typecheck.mjs
       - name: Run affected tests (shard 2/2)
         if: github.event_name != 'workflow_dispatch' && steps.select.outputs.mode != 'docs'
         run: node .github/scripts/ci-fast-run.mjs
