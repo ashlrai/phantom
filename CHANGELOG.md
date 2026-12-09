@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 3.30.136 |
-| Latest dated changelog release (2026-12-09) | 3.30.136 |
+| Source package | 3.30.137 |
+| Latest dated changelog release (2026-12-09) | 3.30.137 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -15,27 +15,6 @@ Versions map to milestone series: **2.1.0** = v2.1 "Harden & Prove" (H1–H8),
 hub (M1–M20). Entries below detail each milestone; dates are merge dates into `master`.
 
 ---
-
-## [3.30.137](https://github.com/ashlrai/phantom/compare/v3.30.136...v3.30.137) (2026-12-09)
-
-
-### Features
-
-* **release:** add --version target and --strict exit opt-in to consumer surface contract ([#12866](https://github.com/ashlrai/phantom/issues/12866)) ([29bf4bc](https://github.com/ashlrai/phantom/commit/29bf4bcfb5252de4dcab0ed83f9bc4a3df5a07d3))
-* **release:** add publish-to-consumer surface contract verifier and fail-closed tests ([#12863](https://github.com/ashlrai/phantom/issues/12863)) ([6b9c876](https://github.com/ashlrai/phantom/commit/6b9c87603fa7972d95f951aa09618cddddb17ed3))
-
-
-### Changes
-
-* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796779766-N17:** ([#12870](https://github.com/ashlrai/phantom/issues/12870)) ([fffa697](https://github.com/ashlrai/phantom/commit/fffa697ff05a9dc63dd11f6509e07c6a2a229ec1))
-* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796782762-N17:** ([#12872](https://github.com/ashlrai/phantom/issues/12872)) ([944f9f0](https://github.com/ashlrai/phantom/commit/944f9f0fc2f8583c0378709c5aa79f4028570d02))
-* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796777424-N17:** ([#12865](https://github.com/ashlrai/phantom/issues/12865)) ([9323242](https://github.com/ashlrai/phantom/commit/9323242b3021a3ca42569aab2427b47470b65de3))
-* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796782282-N17:** ([#12871](https://github.com/ashlrai/phantom/issues/12871)) ([cba57f2](https://github.com/ashlrai/phantom/commit/cba57f2f592bae13598738b5066bfefc45a25a26))
-
-
-### Tests
-
-* **release:** align candidate-version-sync install-snippet assertion with [#12846](https://github.com/ashlrai/phantom/issues/12846) ([#12860](https://github.com/ashlrai/phantom/issues/12860)) ([ffb8373](https://github.com/ashlrai/phantom/commit/ffb8373af1e19b1ce401ad6dd1324e2818bce512))
 
 ## [Unreleased]
 
@@ -189,6 +168,27 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [3.30.137] - 2026-12-09
+
+
+### Features
+
+* **release:** add --version target and --strict exit opt-in to consumer surface contract ([#12866](https://github.com/ashlrai/phantom/issues/12866)) ([29bf4bc](https://github.com/ashlrai/phantom/commit/29bf4bcfb5252de4dcab0ed83f9bc4a3df5a07d3))
+* **release:** add publish-to-consumer surface contract verifier and fail-closed tests ([#12863](https://github.com/ashlrai/phantom/issues/12863)) ([6b9c876](https://github.com/ashlrai/phantom/commit/6b9c87603fa7972d95f951aa09618cddddb17ed3))
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796779766-N17:** ([#12870](https://github.com/ashlrai/phantom/issues/12870)) ([fffa697](https://github.com/ashlrai/phantom/commit/fffa697ff05a9dc63dd11f6509e07c6a2a229ec1))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1796782762-N17:** ([#12872](https://github.com/ashlrai/phantom/issues/12872)) ([944f9f0](https://github.com/ashlrai/phantom/commit/944f9f0fc2f8583c0378709c5aa79f4028570d02))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796777424-N17:** ([#12865](https://github.com/ashlrai/phantom/issues/12865)) ([9323242](https://github.com/ashlrai/phantom/commit/9323242b3021a3ca42569aab2427b47470b65de3))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1796782282-N17:** ([#12871](https://github.com/ashlrai/phantom/issues/12871)) ([cba57f2](https://github.com/ashlrai/phantom/commit/cba57f2f592bae13598738b5066bfefc45a25a26))
+
+
+### Tests
+
+* **release:** align candidate-version-sync install-snippet assertion with [#12846](https://github.com/ashlrai/phantom/issues/12846) ([#12860](https://github.com/ashlrai/phantom/issues/12860)) ([ffb8373](https://github.com/ashlrai/phantom/commit/ffb8373af1e19b1ce401ad6dd1324e2818bce512))
 
 ## [3.30.136] - 2026-12-09
 
