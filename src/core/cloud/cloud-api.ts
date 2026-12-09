@@ -701,15 +701,35 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
       const synced = await syncOutsidePrOutcomes();
       if (synced.appended > 0) try { log(`cloud improve: recorded ${synced.appended} outside-PR outcome(s)`) } catch { /* never throws */ }
     } catch { /* never throws */ }
-    const { autoDiscover } = await import('../improve/discover.js');
-    const found = await autoDiscover();
-    if (found.added) try { log(`cloud backlog: ${found.added} new item(s) discovered`); } catch { /* never throws */ }
-    // autoDiscover never throws — a degraded pass (feed errors, or the
-    // pass-level catch's own failure) arrives as found.errors, which the
-    // pass journal already records; surface the count on the tick log
-    // like the sibling syncs' degraded lines so an operator tailing the
-    // scheduler sees discovery is not fully healthy.
-    if (found.errors.length > 0) try { log(`cloud improve: discovery pass recorded ${found.errors.length} error(s)`) } catch { /* never throws */ }
+    // Discovery is best-effort evidence gathering and must never stop the
+    // launch: a pass that throws before autoDiscover's own never-throws
+    // catch can run — a failed module import or any future contract break —
+    // used to reject the whole job here, so the registration, observation
+    // and launch-pick syncs behind it never ran and no journal recorded
+    // why. Journal the failed pass under the same 'autoDiscover' source
+    // the pass-level catch uses (added stays null — unknowable), log the
+    // degraded line like the sibling syncs, and continue; the
+    // discovery-errors feed folds recurring cells like any other source.
+    let found: { ran: boolean; added: number; errors: string[] } | null = null;
+    try {
+      const { autoDiscover } = await import('../improve/discover.js');
+      found = await autoDiscover();
+    } catch (err) {
+      try {
+        const { appendDiscoveryPass } = await import('../improve/discovery-pass-journal.js');
+        appendDiscoveryPass([`autoDiscover: ${errorText(err)}`], null);
+      } catch { /* journal best-effort */ }
+      try { log(`cloud improve: discovery pass failed (${errorText(err)})`) } catch { /* never throws */ }
+    }
+    if (found !== null) {
+      if (found.added) try { log(`cloud backlog: ${found.added} new item(s) discovered`); } catch { /* never throws */ }
+      // autoDiscover never throws — a degraded pass (feed errors, or the
+      // pass-level catch's own failure) arrives as found.errors, which the
+      // pass journal already records; surface the count on the tick log
+      // like the sibling syncs' degraded lines so an operator tailing the
+      // scheduler sees discovery is not fully healthy.
+      if (found.errors.length > 0) try { log(`cloud improve: discovery pass recorded ${found.errors.length} error(s)`) } catch { /* never throws */ }
+    }
     // Register unclosed backlog PRs into the outcome ledger before the launch
     // pick, so measured leverage (cloud/backlog.ts areaLeverage) keeps
     // ranking on fresh evidence instead of starving until someone runs
