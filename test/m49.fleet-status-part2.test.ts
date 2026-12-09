@@ -2649,4 +2649,361 @@ describe(
     });
   });
 
+
+  it('preserves explicit resource scope and unknown engine fallback without mutating configuration', async () => {
+    const monitor = await import('../src/core/fabric/resource-monitor.js');
+    const cfg = withFoundry({ allowedBackends: ['claude', 'opencode'], local: { maxConcurrent: 3 } });
+    const before = structuredClone(cfg);
+    const observedAt = new Date().toISOString();
+    const probe = vi.spyOn(monitor, 'getResourceSnapshot').mockResolvedValueOnce({
+      generatedAt: observedAt,
+      backends: [{
+        backend: 'claude', availability: 'exhausted', usedPct: 100, cap: 100,
+        capUnit: 'requests', capWindow: '5h', resetsAt: null, costPerMTokenOut: 0,
+        p50LatencyMs: null, snapshotAt: observedAt, reason: 'fixture exhausted subscription',
+        backoffUntilMs: null,
+      }],
+    }).mockResolvedValueOnce({
+      generatedAt: observedAt,
+      backends: [{
+        backend: 'claude', availability: 'unknown', usedPct: null, cap: null,
+        capUnit: null, capWindow: null, resetsAt: null, costPerMTokenOut: 0,
+        p50LatencyMs: null, snapshotAt: observedAt, reason: 'fixture later observation unavailable',
+        backoffUntilMs: null,
+      }],
+    });
+    try {
+      const status = await buildFleetStatus(cfg);
+      expect(probe).toHaveBeenCalledTimes(2);
+      expect(probe).toHaveBeenNthCalledWith(1, before);
+      expect(probe).toHaveBeenNthCalledWith(2, before);
+      expect(cfg).toEqual(before);
+      expect(status.backends.map((row) => row.backend)).toEqual(['claude', 'opencode']);
+      expect(status.backends[0]?.resource).toMatchObject({
+        availability: 'exhausted', usedPct: 100, snapshotAt: observedAt,
+      });
+      expect(status.backends[1]?.resource).toMatchObject({
+        availability: 'not-sensed', usedPct: null,
+        reason: 'no resource sensor reported this allowed backend',
+      });
+      expect(status.autonomyDirection?.resources).toEqual({
+        posture: 'unknown', constrained: 0, depleted: 0,
+      });
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it('does not sense ambient resources when the displayed backend list is empty', async () => {
+    const monitor = await import('../src/core/fabric/resource-monitor.js');
+    const cfg = withFoundry({ allowedBackends: [] });
+    const before = structuredClone(cfg);
+    const probe = vi.spyOn(monitor, 'getResourceSnapshot').mockRejectedValue(new Error('unexpected resource probe'));
+    try {
+      const status = await buildFleetStatus(cfg);
+      expect(probe).not.toHaveBeenCalled();
+      expect(status.backends).toEqual([]);
+      expect(status.autonomyDirection?.resources).toEqual({
+        posture: 'unknown', constrained: 0, depleted: 0,
+      });
+      expect(cfg).toEqual(before);
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it('retains unknown resource projection when the scoped snapshot rejects', async () => {
+    const monitor = await import('../src/core/fabric/resource-monitor.js');
+    const cfg = baseConfig();
+    const before = structuredClone(cfg);
+    const probe = vi.spyOn(monitor, 'getResourceSnapshot').mockRejectedValue(new Error('fixture unavailable'));
+    try {
+      const status = await buildFleetStatus(cfg);
+      expect(probe).toHaveBeenCalledTimes(2);
+      expect(probe).toHaveBeenNthCalledWith(1, {
+        ...before, foundry: { allowedBackends: ['builtin'] },
+      });
+      expect(probe).toHaveBeenNthCalledWith(2, {
+        ...before, foundry: { allowedBackends: ['builtin'] },
+      });
+      expect(status.backends[0]?.resource).toMatchObject({
+        availability: 'not-sensed', usedPct: null, reason: 'resource snapshot unavailable',
+      });
+      expect(status.autonomyDirection).toBeUndefined();
+      expect(cfg).toEqual(before);
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it('reflects allowedBackends — defaults to [builtin] when no foundry', async () => {
+    const cfg = baseConfig();
+    const s = await buildFleetStatus(cfg);
+    expect(s.backends.map((b) => b.backend)).toEqual(['builtin']);
+    const builtin = s.backends.find((b) => b.backend === 'builtin')!;
+    expect(builtin.dispatchesRecent).toBe(0);
+    // No limit configured => unlimited.
+    expect(builtin.quota).toBe('unlimited');
+  });
+
+  it("includes 'claude' with quota 'unlimited' when allowed but no limit set", async () => {
+    const cfg = withFoundry({ allowedBackends: ['builtin', 'claude'] });
+    const s = await buildFleetStatus(cfg);
+    const names = s.backends.map((b) => b.backend);
+    expect(names).toContain('claude');
+    const claude = s.backends.find((b) => b.backend === 'claude')!;
+    expect(claude.quota).toBe('unlimited');
+    expect(claude.dispatchesRecent).toBe(0);
+  });
+
+  it('includes resource availability for allowed local backends', async () => {
+    const cfg = withFoundry({ allowedBackends: ['builtin', 'local-coder'] });
+    const s = await buildFleetStatus(cfg);
+    const builtin = s.backends.find((b) => b.backend === 'builtin')!;
+    const localCoder = s.backends.find((b) => b.backend === 'local-coder')!;
+
+    expect(builtin.resource?.availability).toBe('open');
+    expect(builtin.resource?.reason).toMatch(/always available/i);
+    expect(['open', 'near', 'unreachable']).toContain(localCoder.resource?.availability);
+    expect(localCoder.resource?.availability).not.toBe('not-sensed');
+    expect(localCoder.resource?.cap).toBe(1);
+    expect(localCoder.resource?.capUnit).toBe('concurrent');
+  });
+
+  it('dispatchesRecent reflects recorded quota uses', async () => {
+    const backend: EngineId = 'claude';
+    const cfg = withFoundry({ allowedBackends: [backend] });
+
+    if (process.platform === 'win32') {
+      ensurePrivateFleetDir(harness.getTmpHome());
+    }
+    recordUse(backend);
+    recordUse(backend);
+    recordUse(backend);
+
+    const s = await buildFleetStatus(cfg);
+    const claude = s.backends.find((b) => b.backend === backend)!;
+    expect(claude.dispatchesRecent).toBe(3);
+  });
+
+  it("evaluates quota status when a limit is configured", async () => {
+    const backend: EngineId = 'claude';
+    const cfg = withFoundry({
+      allowedBackends: [backend],
+      limits: { [backend]: { window: '1d', max: 2 } },
+    });
+
+    if (process.platform === 'win32') {
+      ensurePrivateFleetDir(harness.getTmpHome());
+    }
+    // 2 uses against a max of 2 => at/over the cap => 'over'.
+    expect(reserveFleetQuotaUse(backend, cfg, 'status-attempt-1').launchAuthorized).toBe(true);
+    expect(reserveFleetQuotaUse(backend, cfg, 'status-attempt-2').launchAuthorized).toBe(true);
+    recordUse(backend);
+    recordUse(backend);
+
+    const s = await buildFleetStatus(cfg);
+    const claude = s.backends.find((b) => b.backend === backend)!;
+    expect(claude.dispatchesRecent).toBe(2);
+    expect(claude.quota).toBe('over');
+  });
+
+  it('never reports quota healthy when strict reservation authority is corrupt', async () => {
+    const backend: EngineId = 'claude';
+    const cfg = withFoundry({
+      allowedBackends: [backend],
+      limits: { [backend]: { window: '1h', max: 5 } },
+    });
+    const authorityPath = fleetQuotaReservationPath();
+    mkdirSync(dirname(authorityPath), { recursive: true });
+    if (process.platform !== 'win32') chmodSync(dirname(authorityPath), 0o700);
+    writeFileSync(authorityPath, '{ corrupt authority', 'utf8');
+    if (process.platform !== 'win32') chmodSync(authorityPath, 0o600);
+
+    const status = await buildFleetStatus(cfg);
+    expect(status.backends.find((entry) => entry.backend === backend)?.quota).toBe('over');
+  });
+
+  it('reports killed:true when the kill switch is set', async () => {
+    setKill(true);
+    const s = await buildFleetStatus(baseConfig());
+    expect(s.killed).toBe(true);
+  });
+
+  it('includes shared queue health when filesystem coordination is enabled', async () => {
+    const sharedPath = join(harness.getTmpHome(), 'shared-queue');
+    const store = new SharedStore(sharedPath, 20_000);
+    expect(store.claimItems(['owned', 'other'], 1, 'machine-A')).toEqual(['owned']);
+    expect(store.claimItems(['other'], 1, 'machine-B')).toEqual(['other']);
+
+    const cfg: AshlrConfig = {
+      ...baseConfig(),
+      fleet: {
+        sharedQueue: {
+          mode: 'filesystem',
+          path: sharedPath,
+          machineId: 'machine-A',
+          leaseMs: 20_000,
+          trustedCoherentStorage: true,
+        },
+      },
+    };
+
+    const s = await buildFleetStatus(cfg);
+    expect(s.queue.shared).toMatchObject({
+      enabled: true,
+      mode: 'filesystem',
+      path: sharedPath,
+      machineId: 'machine-A',
+      leaseMs: 20_000,
+      readable: true,
+      trustedCoherentStorage: true,
+      authorityReady: true,
+      capability: expect.objectContaining({
+        scope: 'local-primitives-only',
+        verified: true,
+      }),
+      activeClaims: 2,
+      ownedClaims: 1,
+      reclaimableClaims: 0,
+    });
+    expect(s.queue.shared?.claimsByMachine).toEqual([
+      { machineId: 'machine-A', active: 1, expired: 0 },
+      { machineId: 'machine-B', active: 1, expired: 0 },
+    ]);
+    expect(s.queue.shared?.claimSamples).toEqual([
+      expect.objectContaining({
+        itemId: 'owned',
+        machineId: 'machine-A',
+        state: 'active',
+        owned: true,
+      }),
+      expect.objectContaining({
+        itemId: 'other',
+        machineId: 'machine-B',
+        state: 'active',
+        owned: false,
+      }),
+    ]);
+    const formatted = formatFleetStatus(s);
+    expect(formatted).toContain('claim sample:');
+    expect(formatted).toContain('owned:active/owned');
+    expect(formatted).toContain('other:active/machine-B');
+  });
+
+  it('fails shared queue authority closed without removing hardlink recovery residue', async () => {
+    const sharedPath = join(harness.getTmpHome(), 'shared-queue-recovery');
+    const store = new SharedStore(sharedPath, 20_000);
+    expect(store.claimItems(['attested'], 1, 'machine-A')).toEqual(['attested']);
+
+    const lockPath = join(sharedPath, 'ashlr-fleet-queue.json.lock');
+    const recoveryPath = join(sharedPath, 'ashlr-fleet-queue.json.lock.recovery');
+    const residue = 'operator recovery required\n';
+    writeFileSync(lockPath, residue, 'utf8');
+    linkSync(lockPath, recoveryPath);
+    expect(statSync(lockPath).nlink).toBe(2);
+
+    const cfg: AshlrConfig = {
+      ...baseConfig(),
+      fleet: {
+        sharedQueue: {
+          mode: 'filesystem',
+          path: sharedPath,
+          machineId: 'machine-A',
+          leaseMs: 20_000,
+          trustedCoherentStorage: true,
+        },
+      },
+    };
+
+    const status = await buildFleetStatus(cfg);
+
+    expect(status.queue.shared).toMatchObject({
+      readable: true,
+      trustedCoherentStorage: true,
+      authorityReady: false,
+      capability: { checked: true, verified: true, failure: null },
+      lock: {
+        present: true,
+        links: 2,
+        recoveryRequired: true,
+      },
+    });
+    expect(readFileSync(lockPath, 'utf8')).toBe(residue);
+    expect(readFileSync(recoveryPath, 'utf8')).toBe(residue);
+    expect(statSync(lockPath).nlink).toBe(2);
+    expect(statSync(recoveryPath).nlink).toBe(2);
+  });
+
+  it('reports an absent configured shared queue as unverified without creating its path', async () => {
+    const sharedPath = join(harness.getTmpHome(), 'missing-shared-queue');
+    expect(existsSync(sharedPath)).toBe(false);
+
+    const cfg: AshlrConfig = {
+      ...baseConfig(),
+      fleet: {
+        sharedQueue: {
+          mode: 'filesystem',
+          path: sharedPath,
+          machineId: 'machine-A',
+          trustedCoherentStorage: true,
+        },
+      },
+    };
+
+    const status = await buildFleetStatus(cfg);
+
+    expect(status.queue.shared).toMatchObject({
+      path: sharedPath,
+      readable: true,
+      trustedCoherentStorage: true,
+      authorityReady: false,
+      capability: {
+        scope: 'local-primitives-only',
+        checked: false,
+        verified: false,
+        failure: 'unavailable',
+      },
+      lock: { present: false },
+    });
+    expect(existsSync(sharedPath)).toBe(false);
+  });
+
+  it('surfaces daemon spend guard active work without exposing the guard token', async () => {
+    await withFakeNow(new Date('2026-07-03T00:10:00.000Z'), async () => {
+      const armed = armDaemonSpendGuard({
+        itemIds: ['active-item-a', 'active-item-b'],
+        daemonStartedAt: null,
+        budgetDay: '2026-07-03',
+        dailyBudgetUsd: 1,
+        spentUsdAtArm: 0,
+        reservedUsd: 1,
+        now: new Date('2026-07-03T00:10:00.000Z'),
+      });
+      expect(armed.ok).toBe(true);
+      if (!armed.ok) return;
+      vi.setSystemTime(new Date('2026-07-03T00:12:30.000Z'));
+
+      const s = await buildFleetStatus(baseConfig());
+
+      expect(s.queue.activeWork).toMatchObject({
+        source: 'daemon-spend-guard',
+        exists: true,
+        malformed: false,
+        pid: process.pid,
+        hostname: hostname(),
+        armedAt: '2026-07-03T00:10:00.000Z',
+        ageMs: 150_000,
+        itemCount: 2,
+        itemIds: ['active-item-a', 'active-item-b'],
+      });
+      expect(JSON.stringify(s.queue.activeWork)).not.toContain(armed.guard.token);
+      const formatted = formatFleetStatus(s);
+      expect(formatted).toContain('active work:');
+      expect(formatted).toContain('armed / 2 item(s) / age 2m');
+      expect(formatted).toContain('active ids:    active-item-a, active-item-b');
+      expect(clearDaemonSpendGuard(armed.guard.token).ok).toBe(true);
+    });
+  });
+
 });
