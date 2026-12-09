@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
-import { cadenceMinutes, nextPatch, planReleaseCadence, planReleaseCadenceWhenAvailable, createPublicMetadataReader, peeledCommit, GREEN_EVIDENCE_MAX_AHEAD, CADENCE_MAX_ATTEMPTS } from '../scripts/release-cadence.mjs';
+import { cadenceMinutes, expectedReleaseVersion, nextMajor, nextPatch, planReleaseCadence, previousPatch, planReleaseCadenceWhenAvailable, createPublicMetadataReader, peeledCommit, GREEN_EVIDENCE_MAX_AHEAD, CADENCE_MAX_ATTEMPTS } from '../scripts/release-cadence.mjs';
 import { peelReleaseTag } from '../scripts/peel-release-tag.mjs';
 import { reconcileTaggedReleasePrs } from '../scripts/release-pr-labels.mjs';
 import { checkReleasePrBudget } from '../scripts/release-pr-budget.mjs';
@@ -32,6 +32,7 @@ function fixture(overrides = {}) {
     [`/contents/package.json?ref=${revision}`]: { encoding: 'base64', content: Buffer.from(JSON.stringify({ name: '@ashlr/phantom', version: '3.30.1' })).toString('base64') },
     [`/contents/.release-please-manifest.json?ref=${revision}`]: { encoding: 'base64', content: Buffer.from('{".":"3.30.1"}').toString('base64') },
     '/git/ref/tags/v3.30.1': { ref: 'refs/tags/v3.30.1', object: { type: 'commit', sha: tagged } },
+    '/git/ref/tags/v3.30.0': null,
     [`/compare/${tagged}...${revision}`]: { status: 'ahead', ahead_by: 4 },
     [`/commits/${tagged}`]: { commit: { committer: { date: '2026-11-05T03:20:00Z' } } },
     [RUNS_KEY]: { total_count: 1, workflow_runs: [run] },
@@ -41,7 +42,12 @@ function fixture(overrides = {}) {
     assert.ok(path.startsWith('repos/ashlrai/phantom'));
     const key = path.slice('repos/ashlrai/phantom'.length);
     assert.ok(Object.hasOwn(data, key), `unexpected read ${key}`);
-    return data[key];
+    const val = data[key];
+    if (key.startsWith('/compare/') && val && typeof val === 'object' && !Object.hasOwn(val, 'commits')
+      && val.status === 'ahead' && Number.isSafeInteger(val.ahead_by) && val.ahead_by <= 250) {
+      return { ...val, commits: Array.from({ length: val.ahead_by }, () => ({ commit: { message: 'fix: work' } })) };
+    }
+    return val;
   };
   return { read, run, data, input: { repository: 'ashlrai/phantom', now, read } };
 }
@@ -954,4 +960,258 @@ test('external auto-tag clears only backed merged release PR pending labels', as
   await assert.rejects(reconcileTaggedReleasePrs({ repository: repo.full_name, write,
     read: async path => path.endsWith('/pulls/7') ? { ...(await read(path)), base: { ref: 'other', repo } } : read(path) }));
   assert.equal(calls.length, 0, 'foreign base must refuse before writes');
+});
+
+test('expectedReleaseVersion keeps default nextPatch and admits only exact next canonical major', async () => {
+  assert.equal(nextMajor('3.30.137'), '4.0.0');
+  assert.equal(expectedReleaseVersion('3.30.137', []), '3.30.138');
+  assert.equal(expectedReleaseVersion('3.30.137', [{ commit: { message: 'feat: ordinary work' } }]), '3.30.138');
+  assert.equal(expectedReleaseVersion('3.30.137', [{ commit: { message: 'chore(release): nominate 4.0\n\nRelease-As: 4.0.0' } }]), '4.0.0');
+  assert.equal(expectedReleaseVersion('3.30.137', [{ commit: { message: 'chore: v prefix\n\nRelease-As: v4.0.0' } }]), '4.0.0');
+  // Arbitrary, skipped-major, minor, downgrade, malformed, or overridden values stay fail-closed on nextPatch
+  for (const bad of ['5.0.0', '4.1.0', '3.31.0', '2.0.0', '4.0', '4.0.0-rc.1', 'latest']) {
+    assert.equal(expectedReleaseVersion('3.30.137', [{ commit: { message: `chore: bad\n\nRelease-As: ${bad}` } }]), '3.30.138', `must reject ${bad}`);
+  }
+  assert.equal(expectedReleaseVersion('3.30.137', [
+    { commit: { message: 'chore: nominate\n\nRelease-As: 4.0.0' } },
+    { commit: { message: 'chore: bad override\n\nRelease-As: 5.0.0' } },
+  ]), '3.30.138');
+
+  const majorPlan = await planReleaseCadence(fixture({
+    [`/compare/${tagged}...${revision}`]: {
+      status: 'ahead', ahead_by: 1,
+      commits: [{ commit: { message: 'chore(release): nominate 4.0\n\nRelease-As: 4.0.0' } }],
+    },
+  }).input);
+  assert.equal(majorPlan.due, true);
+  assert.equal(majorPlan.version, '4.0.0');
+
+  const rejectedPlan = await planReleaseCadence(fixture({
+    [`/compare/${tagged}...${revision}`]: {
+      status: 'ahead', ahead_by: 1,
+      commits: [{ commit: { message: 'chore(release): arbitrary\n\nRelease-As: 5.0.0' } }],
+    },
+  }).input);
+  assert.equal(rejectedPlan.due, true);
+  assert.equal(rejectedPlan.version, '3.30.2');
+});
+
+test('live-shaped no-tag supersession: untagged 3.30.137 stays blocked unless exact Release-As: 4.0.0 is nominated over verified v3.30.136', async () => {
+  assert.equal(previousPatch('3.30.137'), '3.30.136');
+  assert.equal(previousPatch('4.0.0'), null);
+
+  const liveBase = {
+    [`/contents/package.json?ref=${revision}`]: { encoding: 'base64', content: Buffer.from(JSON.stringify({ name: '@ashlr/phantom', version: '3.30.137' })).toString('base64') },
+    [`/contents/.release-please-manifest.json?ref=${revision}`]: { encoding: 'base64', content: Buffer.from('{".":"3.30.137"}').toString('base64') },
+    '/git/ref/tags/v3.30.137': null,
+    '/git/ref/tags/v3.30.136': { ref: 'refs/tags/v3.30.136', object: { type: 'commit', sha: tagged } },
+  };
+
+  // Without Release-As: 4.0.0, untagged 3.30.137 still stops at current-version-awaits-tag (never opens 3.30.138)
+  const noNomination = await planReleaseCadence(fixture({
+    ...liveBase,
+    [`/compare/${tagged}...${revision}`]: { status: 'ahead', ahead_by: 1, commits: [{ commit: { message: 'fix: ordinary work' } }] },
+  }).input);
+  assert.deepEqual(noNomination, { due: false, reason: 'current-version-awaits-tag' });
+
+  // Arbitrary/invalid Release-As on untagged 3.30.137 stays fail-closed
+  for (const bad of ['3.30.138', '4.1.0', '5.0.0', '2.0.0']) {
+    const badPlan = await planReleaseCadence(fixture({
+      ...liveBase,
+      [`/compare/${tagged}...${revision}`]: { status: 'ahead', ahead_by: 1, commits: [{ commit: { message: `chore: bad\n\nRelease-As: ${bad}` } }] },
+    }).input);
+    assert.deepEqual(badPlan, { due: false, reason: 'current-version-awaits-tag' }, `must block ${bad}`);
+  }
+
+  // Authorized exact Release-As: 4.0.0 over verified v3.30.136 with green CI admits 4.0.0
+  const okPlan = await planReleaseCadence(fixture({
+    ...liveBase,
+    [`/compare/${tagged}...${revision}`]: {
+      status: 'ahead', ahead_by: 2,
+      commits: [
+        { commit: { message: 'chore(master): release 3.30.137 (#12864)' } },
+        { commit: { message: 'chore(release): nominate Phantom 4.0.0\n\nRelease-As: 4.0.0' } },
+      ],
+    },
+  }).input);
+  assert.equal(okPlan.due, true);
+  assert.equal(okPlan.version, '4.0.0');
+  assert.equal(okPlan.supersededVersion, '3.30.137');
+  assert.equal(okPlan.baselineTag, 'v3.30.136');
+
+  // Red push CI still blocks even with authorized Release-As: 4.0.0
+  const redCi = await planReleaseCadence(fixture({
+    ...liveBase,
+    [`/compare/${tagged}...${revision}`]: {
+      status: 'ahead', ahead_by: 1,
+      commits: [{ commit: { message: 'chore(release): nominate\n\nRelease-As: 4.0.0' } }],
+    },
+    [RUNS_KEY]: { total_count: 1, workflow_runs: [{
+      id: 123, run_attempt: 1, path: '.github/workflows/ci.yml', head_sha: revision,
+      repository: repo, head_branch: 'master', event: 'push', status: 'completed', conclusion: 'failure',
+    }] },
+  }).input);
+  assert.deepEqual(redCi, { due: false, reason: 'push-ci-not-green' });
+
+  // Missing both v3.30.137 and v3.30.136 refuses to skip more than one untagged patch
+  const twoUntagged = await planReleaseCadence(fixture({
+    ...liveBase,
+    '/git/ref/tags/v3.30.136': null,
+  }).input);
+  assert.deepEqual(twoUntagged, { due: false, reason: 'current-version-awaits-tag' });
+
+  // Undersize, missing (undefined), and null commits even when ahead_by <= 250 must fail closed
+  for (const shape of [
+    { status: 'ahead', ahead_by: 5, commits: [{ commit: { message: 'fix: only one returned' } }] },
+    { status: 'ahead', ahead_by: 5, commits: undefined },
+    { status: 'ahead', ahead_by: 5, commits: null },
+  ]) {
+    const incompleteSmall = await planReleaseCadence(fixture({
+      ...liveBase,
+      [`/compare/${tagged}...${revision}`]: shape,
+      [`/compare/${tagged}...${revision}?per_page=100&page=1`]: {
+        status: 'ahead', ahead_by: 5,
+        commits: shape.commits,
+      },
+    }).input);
+    assert.deepEqual(incompleteSmall, { due: false, reason: 'release-nomination-incomplete' });
+  }
+});
+
+test('moving master retries when a new commit changes Release-As without changing version files', async () => {
+  const first = '4444444444444444444444444444444444444444';
+  const second = '5555555555555555555555555555555555555555';
+  const b64 = value => ({ encoding: 'base64', content: Buffer.from(JSON.stringify(value)).toString('base64') });
+  const f = fixture({
+    '/contents/package.json?ref=4444444444444444444444444444444444444444': b64({ name: '@ashlr/phantom', version: '3.30.136' }),
+    '/contents/.release-please-manifest.json?ref=4444444444444444444444444444444444444444': b64({ '.': '3.30.136' }),
+    '/contents/package.json?ref=5555555555555555555555555555555555555555': b64({ name: '@ashlr/phantom', version: '3.30.136' }),
+    '/contents/.release-please-manifest.json?ref=5555555555555555555555555555555555555555': b64({ '.': '3.30.136' }),
+    '/git/ref/tags/v3.30.136': { ref: 'refs/tags/v3.30.136', object: { type: 'commit', sha: tagged } },
+    [`/compare/${tagged}...${first}`]: {
+      status: 'ahead',
+      ahead_by: 1,
+      commits: [{ commit: { message: 'fix: ordinary work' } }],
+    },
+    [`/compare/${first}...${second}`]: {
+      status: 'ahead',
+      ahead_by: 1,
+      commits: [{ commit: { message: 'chore(release): nominate Phantom 4.0.0\n\nRelease-As: 4.0.0' } }],
+    },
+    [`/compare/${tagged}...${second}`]: {
+      status: 'ahead',
+      ahead_by: 2,
+      commits: [
+        { commit: { message: 'fix: ordinary work' } },
+        { commit: { message: 'chore(release): nominate Phantom 4.0.0\n\nRelease-As: 4.0.0' } },
+      ],
+    },
+    [`/compare/${revision}...${first}`]: { status: 'ahead', ahead_by: 1 },
+    [`/compare/${revision}...${second}`]: { status: 'ahead', ahead_by: 2 },
+  });
+  let reads = 0;
+  const read = async path => {
+    if (path.endsWith('/branches/master')) {
+      reads += 1;
+      return { commit: { sha: reads === 1 ? first : second } };
+    }
+    return f.input.read(path);
+  };
+  const plan = await planReleaseCadence({ ...f.input, read });
+  assert.deepEqual(plan, {
+    due: true,
+    reason: 'green-master-cadence-due',
+    version: '4.0.0',
+    revision: second,
+    ciRunId: 123,
+    ciRunAttempt: 1,
+  });
+});
+
+test('compare with >250 commits paginates ordered evidence for Release-As and fails closed if incomplete', async () => {
+  const b64 = value => ({ encoding: 'base64', content: Buffer.from(JSON.stringify(value)).toString('base64') });
+  const ordinary = n => Array.from({ length: n }, (_, i) => ({ commit: { message: `fix: commit ${i}` } }));
+  const page1 = ordinary(100);
+  const page2 = ordinary(100);
+  const page3 = [...ordinary(59), { commit: { message: 'chore(release): nominate 4.0.0\n\nRelease-As: 4.0.0' } }];
+  const paginated = fixture({
+    [`/contents/package.json?ref=${revision}`]: b64({ name: '@ashlr/phantom', version: '3.30.137' }),
+    [`/contents/.release-please-manifest.json?ref=${revision}`]: b64({ '.': '3.30.137' }),
+    '/git/ref/tags/v3.30.137': null,
+    '/git/ref/tags/v3.30.136': { ref: 'refs/tags/v3.30.136', object: { type: 'commit', sha: tagged } },
+    [`/compare/${tagged}...${revision}`]: { status: 'ahead', ahead_by: 260, commits: ordinary(250) },
+    [`/compare/${tagged}...${revision}?per_page=100&page=1`]: { status: 'ahead', ahead_by: 260, commits: page1 },
+    [`/compare/${tagged}...${revision}?per_page=100&page=2`]: { status: 'ahead', ahead_by: 260, commits: page2 },
+    [`/compare/${tagged}...${revision}?per_page=100&page=3`]: { status: 'ahead', ahead_by: 260, commits: page3 },
+  });
+  const due = await planReleaseCadence(paginated.input);
+  assert.deepEqual(due, {
+    due: true,
+    reason: 'green-master-cadence-due',
+    version: '4.0.0',
+    revision,
+    ciRunId: 123,
+    ciRunAttempt: 1,
+    supersededVersion: '3.30.137',
+    baselineTag: 'v3.30.136',
+  });
+
+  // Incomplete paginated history must fail closed instead of silently dropping the nomination
+  const truncated = fixture({
+    [`/contents/package.json?ref=${revision}`]: b64({ name: '@ashlr/phantom', version: '3.30.137' }),
+    [`/contents/.release-please-manifest.json?ref=${revision}`]: b64({ '.': '3.30.137' }),
+    '/git/ref/tags/v3.30.137': null,
+    '/git/ref/tags/v3.30.136': { ref: 'refs/tags/v3.30.136', object: { type: 'commit', sha: tagged } },
+    [`/compare/${tagged}...${revision}`]: { status: 'ahead', ahead_by: 260, commits: ordinary(250) },
+    [`/compare/${tagged}...${revision}?per_page=100&page=1`]: { status: 'ahead', ahead_by: 260, commits: page1 },
+    [`/compare/${tagged}...${revision}?per_page=100&page=2`]: { status: 'ahead', ahead_by: 260, commits: page2 },
+    [`/compare/${tagged}...${revision}?per_page=100&page=3`]: { status: 'ahead', ahead_by: 260, commits: [] },
+  });
+  assert.deepEqual(await planReleaseCadence(truncated.input), {
+    due: false,
+    reason: 'release-nomination-incomplete',
+  });
+
+  // Oldest-page nomination regression: GitHub's unpaginated /compare returns the
+  // newest 250 commits, dropping an older nomination; pagination from page=1
+  // recovers the oldest-page Release-As: 4.0.0 nomination cleanly.
+  const oldestNomination = fixture({
+    [`/contents/package.json?ref=${revision}`]: b64({ name: '@ashlr/phantom', version: '3.30.137' }),
+    [`/contents/.release-please-manifest.json?ref=${revision}`]: b64({ '.': '3.30.137' }),
+    '/git/ref/tags/v3.30.137': null,
+    '/git/ref/tags/v3.30.136': { ref: 'refs/tags/v3.30.136', object: { type: 'commit', sha: tagged } },
+    [`/compare/${tagged}...${revision}`]: { status: 'ahead', ahead_by: 260, commits: ordinary(250) },
+    [`/compare/${tagged}...${revision}?per_page=100&page=1`]: {
+      status: 'ahead',
+      ahead_by: 260,
+      commits: [{ commit: { message: 'chore(release): nominate 4.0.0\n\nRelease-As: 4.0.0' } }, ...ordinary(99)],
+    },
+    [`/compare/${tagged}...${revision}?per_page=100&page=2`]: { status: 'ahead', ahead_by: 260, commits: ordinary(100) },
+    [`/compare/${tagged}...${revision}?per_page=100&page=3`]: { status: 'ahead', ahead_by: 260, commits: ordinary(60) },
+  });
+  assert.deepEqual(await planReleaseCadence(oldestNomination.input), {
+    due: true,
+    reason: 'green-master-cadence-due',
+    version: '4.0.0',
+    revision,
+    ciRunId: 123,
+    ciRunAttempt: 1,
+    supersededVersion: '3.30.137',
+    baselineTag: 'v3.30.136',
+  });
+
+  // Ambiguous same-commit Release-As footers fail closed (never admit major)
+  assert.equal(
+    expectedReleaseVersion('3.30.137', ['chore: conflicting\n\nRelease-As: 3.30.138\nRelease-As: 4.0.0']),
+    '3.30.138',
+  );
+  assert.equal(
+    expectedReleaseVersion('3.30.137', ['chore: conflicting reverse\n\nRelease-As: 4.0.0\nRelease-As: 3.30.138']),
+    '3.30.138',
+  );
+  // Duplicate identical Release-As: 4.0.0 in one commit remains unambiguous
+  assert.equal(
+    expectedReleaseVersion('3.30.137', ['chore: duplicate\n\nRelease-As: 4.0.0\nRelease-As: 4.0.0']),
+    '4.0.0',
+  );
 });
