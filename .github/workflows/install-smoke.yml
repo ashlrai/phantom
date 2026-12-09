@@ -121,6 +121,56 @@ jobs:
           }
           $env:PHANTOM_TARBALL = $full
           $env:PHANTOM_INTEGRITY = $integrity
+          $ashlrDir = Join-Path $env:USERPROFILE '.ashlr'
+          $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+          if (-not $currentUser) { throw 'Failed to resolve current Windows runner SID' }
+          $adminSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
+          New-Item -ItemType Directory -Force -Path $ashlrDir | Out-Null
+          try {
+            # Negative wrong-owner fixture: explicitly set owner to BUILTIN\Administrators
+            # (S-1-5-32-544), read back and assert it differs from current runner SID.
+            $negAcl = Get-Acl -LiteralPath $ashlrDir
+            $negAcl.SetOwner($adminSid)
+            Set-Acl -LiteralPath $ashlrDir -AclObject $negAcl
+            $actualNegOwner = (Get-Acl -LiteralPath $ashlrDir).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+            if ($actualNegOwner -ne $adminSid.Value -or $actualNegOwner -eq $currentUser.Value) {
+              throw "Negative fixture owner verification failed: actual=$actualNegOwner expected=$($adminSid.Value) current=$($currentUser.Value)"
+            }
+            # Run negative install.ps1 in an isolated child pwsh process so a terminating
+            # error cannot skip assertions; capture stdout/stderr and real exit code.
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = (Get-Command pwsh -ErrorAction Stop).Source
+            $psi.Arguments = '-NoProfile -NonInteractive -File ./scripts/install.ps1'
+            $psi.WorkingDirectory = (Get-Location).Path
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            if (-not $proc) { throw 'Failed to start child pwsh process for negative install-smoke check' }
+            $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+            $stderrTask = $proc.StandardError.ReadToEndAsync()
+            $proc.WaitForExit()
+            $negOut = $stdoutTask.GetAwaiter().GetResult() + "`n" + $stderrTask.GetAwaiter().GetResult()
+            if ($proc.ExitCode -eq 0) {
+              throw "Expected nonzero exit code on wrong-owner fixture ($adminSid); stdout/stderr:`n$negOut"
+            }
+            if ($negOut -notmatch 'unsafe Windows directory authority: wrong-owner') {
+              throw "Child pwsh failed with unexpected diagnostic (exit=$($proc.ExitCode)); stdout/stderr:`n$negOut"
+            }
+          } finally {
+            # Restore and verify current runner SID ownership so the positive install
+            # exercises normal non-elevated ownership without weakening Tier-1 checks.
+            $posAcl = Get-Acl -LiteralPath $ashlrDir
+            $posAcl.SetOwner($currentUser)
+            $posAcl.SetAccessRuleProtection($true, $false)
+            $posAcl.SetAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+              $currentUser, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+            Set-Acl -LiteralPath $ashlrDir -AclObject $posAcl
+            $restoredOwner = (Get-Acl -LiteralPath $ashlrDir).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+            if ($restoredOwner -ne $currentUser.Value) {
+              throw "Failed to restore runner ownership on ${ashlrDir}: actual=$restoredOwner expected=$($currentUser.Value)"
+            }
+          }
           & ./scripts/install.ps1
 
       - name: Doctor, daemon start, status, and stop
