@@ -1516,6 +1516,7 @@ describe('foldReroutes', () => {
       receipts: 3,
       jobs: 2,
       byReason: { expiring_included_quota: 2, expiring_reset_bank: 1 },
+      costClassPinned: null,
       lanes: [
         { from: 'codex-personal', to: 'codex-cmp', reason: 'expiring_included_quota', receipts: 2, jobs: 1 },
         { from: null, to: 'claude', reason: 'expiring_reset_bank', receipts: 1, jobs: 1 },
@@ -1562,6 +1563,7 @@ describe('foldReroutes', () => {
       receipts: 2,
       jobs: 2,
       byReason: { expiring_included_quota: 1, expiring_reset_bank: 1 },
+      costClassPinned: null,
       lanes: [
         { from: 'codex-personal', to: 'codex-cmp', reason: 'expiring_included_quota', receipts: 1, jobs: 1 },
         { from: 'codex-personal', to: 'codex-cmp', reason: 'expiring_reset_bank', receipts: 1, jobs: 1 },
@@ -1576,6 +1578,7 @@ describe('foldReroutes', () => {
     expect(foldReroutes(journal, now, 24)).toEqual({
       available: true, receipts: 1, jobs: 1,
       byReason: { expiring_included_quota: 1, expiring_reset_bank: 1 },
+      costClassPinned: null,
       lanes: [
         { from: 'codex-personal', to: 'codex-cmp', reason: 'expiring_included_quota', receipts: 1, jobs: 1 },
         { from: 'codex-personal', to: 'codex-cmp', reason: 'expiring_reset_bank', receipts: 1, jobs: 1 },
@@ -1593,9 +1596,49 @@ describe('foldReroutes', () => {
     expect(foldReroutes(journal, now, 24)).toMatchObject({ receipts: 2, jobs: 2 });
   });
 
+  it('counts re-hints that pinned a metered-permitting cost ceiling, unknown when undisclosed', () => {
+    const pin = { max_cost_class_after: 'included' };
+    const journal = [
+      // Undeclared ceiling (null) and explicit 'metered' both permitted
+      // metered lanes before the rewrite — both count as pinned.
+      reroute('RQ-A', t - 300, { ...pin, max_cost_class_before: null }),
+      reroute('RQ-B', t - 200, { ...pin, max_cost_class_before: 'metered' }),
+      // An 'included' ceiling already excluded metered — disclosed but not pinned.
+      reroute('RQ-C', t - 100, { ...pin, max_cost_class_before: 'included' }),
+      // Pre-disclosure receipts carry neither field: they count as receipts
+      // but leave the pin tally to the disclosing rows only.
+      reroute('RQ-D', t - 90),
+      // Malformed disclosures are ignored, never guessed: a before value
+      // outside the market's cost classes, a missing or unknown after.
+      reroute('RQ-E', t - 80, { max_cost_class_before: 'bogus', max_cost_class_after: 'included' }),
+      reroute('RQ-F', t - 70, { max_cost_class_before: 'metered' }),
+      reroute('RQ-G', t - 60, { max_cost_class_before: 'metered', max_cost_class_after: 'bogus' }),
+      reroute('RQ-H', t - 50, { max_cost_class_before: 5, max_cost_class_after: 'included' }),
+    ].join('\n');
+    const tally = foldReroutes(journal, now, 24);
+    expect(tally).toMatchObject({ receipts: 8, jobs: 8, costClassPinned: 2 });
+    // Every receipt predating the disclosure leaves the tally unknown.
+    expect(foldReroutes(reroute('RQ-A', t - 100), now, 24).costClassPinned).toBeNull();
+    // Disclosed receipts that pinned nothing still report a real zero.
+    expect(foldReroutes(reroute('RQ-A', t - 100, { ...pin, max_cost_class_before: 'included' }), now, 24).costClassPinned).toBe(0);
+    const report = {
+      ...currentUnfed('{"lanes":{}}', ''),
+      marketTruncated: false,
+      history: foldUnfedHistory('', now, 24),
+      overrides: foldMarketOverrides('', now, 24),
+      claims: foldClaimOverrides('', now, 24),
+      decisionOutcomes: foldDecisionOutcomes('', '', now, 24),
+      rejections: foldRouteRejections('', now, 24),
+      reroutes: tally,
+    };
+    expect(renderUnfed(report).join('\n')).toContain(
+      "2 re-hint(s) also pinned max_cost_class to 'included' — those jobs can no longer fall back to metered lanes.",
+    );
+  });
+
   it('says when there is no history file', () => {
-    expect(foldReroutes(null, now, 24)).toEqual({ available: false, receipts: 0, jobs: 0, byReason: {}, lanes: [] });
-    expect(foldReroutes('', now, 24)).toEqual({ available: true, receipts: 0, jobs: 0, byReason: {}, lanes: [] });
+    expect(foldReroutes(null, now, 24)).toEqual({ available: false, receipts: 0, jobs: 0, byReason: {}, lanes: [], costClassPinned: null });
+    expect(foldReroutes('', now, 24)).toEqual({ available: true, receipts: 0, jobs: 0, byReason: {}, lanes: [], costClassPinned: null });
   });
 });
 
@@ -1808,6 +1851,7 @@ describe('phm fleet unfed', () => {
     expect(report.reroutes).toEqual({
       available: true, receipts: 3, jobs: 2,
       byReason: { expiring_included_quota: 2, expiring_reset_bank: 1 },
+      costClassPinned: null,
       lanes: [
         { from: null, to: 'codex-cmp', reason: 'expiring_reset_bank', receipts: 1, jobs: 1 },
         { from: 'claude', to: 'devin', reason: 'expiring_included_quota', receipts: 1, jobs: 1 },

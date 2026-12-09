@@ -660,6 +660,15 @@ null `from` for open work — with per-pair receipt and distinct-job
 counts. Rows that fail the writer's contract (missing
 `resource_plan_under_target` marker, no `expiring_*` code, malformed lane,
 deadline, count or timestamp fields) are skipped rather than guessed.
+Each re-hint also pins the moved row's `max_cost_class` to `included`, so
+the writer records the ceiling transition as `max_cost_class_before` /
+`max_cost_class_after` on the receipt (null `before` is the market's
+metered default); `costClassPinned` counts the receipts whose
+before-ceiling was metered-permitting — null or `metered` — and whose
+after-ceiling is `included`, the re-hints that revoked metered fallback.
+Receipts written before the pair existed carry neither field, so a window
+with no disclosing receipt reports `costClassPinned` as null — unknown,
+never a fabricated zero.
 The jobs and work-market journal readers retain the first line at a byte
 cutoff when it starts on a line boundary. When the cutoff lands inside a
 line, they discard its fragment, including when no newline follows it.
@@ -1270,7 +1279,12 @@ recorded with the capped target in `metrics/work-market.jsonl` as
 `work-market.v1` / `queue_reroute` with `resource_plan_under_target` and
 `expiring_included_quota` or `expiring_reset_bank`; these are not claim or
 route-decision events, so `phm fleet unfed` accounts for them in its own
-`reroutes` fold rather than in `overrides` or `claims`.
+`reroutes` fold rather than in `overrides` or `claims`. Each receipt also
+carries `max_cost_class_before` / `max_cost_class_after` — the row's
+declared cost ceiling before the rewrite (null when the spec leaves it
+undeclared, the market's metered default) and the `included` it is pinned
+to — so the journal records the whole spec mutation the re-hint applied,
+not only the lane move.
 
 ## Dispatch-neutral queue snapshot
 
