@@ -6681,6 +6681,112 @@ describe('orgOutbox section', () => {
   });
 });
 
+describe('busMirror section', () => {
+  const stamp = (ms: number): string => {
+    const d = new Date(ms);
+    const p = (n: number): string => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  };
+  const writeEvents = (options: BusWorkMineOptions, lines: string[]) => {
+    mkdirSync(options.runsRoot!, { recursive: true });
+    writeFileSync(join(options.runsRoot!, 'dispatch-events.log'), `${lines.join('\n')}\n`, { mode: 0o600 });
+  };
+  const writeCursor = (options: BusWorkMineOptions, text: string) => {
+    mkdirSync(join(options.runsRoot!, 'queue'), { recursive: true });
+    writeFileSync(join(options.runsRoot!, 'queue', 'bus-mirror.cursor'), text, { mode: 0o600 });
+  };
+  const mirrorOf = (options: BusWorkMineOptions, over: BusWorkMineOptions = {}) => {
+    const result = readBusWorkMine('atlas', { ...options, ...over });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    return result.busMirror;
+  };
+
+  it('reports the dispatch→bus mirror lag verdict the health probe serves — counts and cursor state only', () => {
+    const options = setup();
+    register(options, 'atlas');
+    const now = Date.parse('2026-11-07T12:00:00Z');
+    options.clock.now = now;
+    writeEvents(options, [
+      `${stamp(now - 10 * 60_000)} LAUNCH RQ-PHX-A1 phantom claude frontier`,
+      `${stamp(now - 60_000)} PUBLISHED RQ-PHX-A1 pr opened`,
+      `${stamp(now - 30_000)} INBOX new entry from mason`,
+    ]);
+    // No cursor recorded: every feed event pends; only the 10-minute-old
+    // one proves older than the 5-minute stale bound.
+    expect(mirrorOf(options)).toEqual({ state: 'ok', pending: 3, stale: 1,
+      cursor: 'missing', pendingSince: new Date(now - 10 * 60_000).toISOString(),
+      omitted: 0, windowed: false });
+    // Counts and cursor state only — never event text, job tokens or envelope ids.
+    const result = readBusWorkMine('atlas', options);
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(JSON.stringify(result.busMirror)).not.toContain('RQ-PHX');
+    expect(formatBusWorkMine(result)).toContain(
+      `busMirror=ok pending=3 stale=1 cursor=missing ` +
+      `since=${new Date(now - 10 * 60_000).toISOString()} omitted=0 windowed=false`);
+  });
+
+  it('reports missing on a verified feed with no complete dispatch events — real zeros', () => {
+    const options = setup();
+    register(options, 'atlas');
+    // A runs root that never saw a dispatch event proves nothing pends —
+    // the same verified-missing convention the sibling sections keep.
+    expect(mirrorOf(options)).toEqual({ state: 'missing', pending: 0, stale: 0,
+      cursor: null, pendingSince: null, omitted: null, windowed: null });
+    expect(formatBusWorkMine(readBusWorkMine('atlas', options)))
+      .toContain('busMirror=missing pending=0 stale=0 cursor=unknown');
+  });
+
+  it('keeps the pending count exact under an unreadable cursor and reports its state', () => {
+    const options = setup();
+    register(options, 'atlas');
+    const now = Date.parse('2026-11-07T12:00:00Z');
+    options.clock.now = now;
+    writeEvents(options, [`${stamp(now - 60_000)} LAUNCH RQ-PHX-A1 x`]);
+    writeCursor(options, '{"at":"2026-11-07 10:00:00","key":');
+    expect(mirrorOf(options)).toMatchObject({ state: 'ok', pending: 1, stale: 0, cursor: 'unreadable' });
+  });
+
+  it('reports unavailable when the events file cannot be proven — never a guessed count', () => {
+    const options = setup();
+    register(options, 'atlas');
+    // A directory where dispatch-events.log belongs fails the regular-file
+    // check — the tail is unobserved, so pending is unknown, never 0.
+    mkdirSync(join(options.runsRoot!, 'dispatch-events.log'), { recursive: true });
+    expect(mirrorOf(options)).toEqual({ state: 'unavailable', pending: null, stale: null,
+      cursor: null, pendingSince: null, omitted: null, windowed: null });
+  });
+
+  it('leaves the busMirror section whole under every filter — bus-health context, not pending work', () => {
+    const options = setup();
+    register(options, 'atlas');
+    const now = Date.parse('2026-11-07T12:00:00Z');
+    options.clock.now = now;
+    writeEvents(options, [`${stamp(now - 60_000)} LAUNCH RQ-PHX-A1 x`]);
+    const all = mirrorOf(options);
+    for (const filtered of [
+      mirrorOf(options, { job: 'RQ-X' }),
+      mirrorOf(options, { contains: 'nothing' }),
+      mirrorOf(options, { since: 1 }),
+      mirrorOf(options, { before: 9_999_999_999_999 }),
+      mirrorOf(options, { priority: 'P0' }),
+      mirrorOf(options, { channel: 'eng' }),
+      mirrorOf(options, { topic: 'general' }),
+      mirrorOf(options, { from: 'nova' }),
+      mirrorOf(options, { excludeFrom: 'nova' }),
+      mirrorOf(options, { with: 'nova' }),
+      mirrorOf(options, { id: 'env-1' }),
+      mirrorOf(options, { inReplyTo: 'env-1' }),
+      mirrorOf(options, { bodyKind: 'work' }),
+      mirrorOf(options, { result: 'complete' }),
+      mirrorOf(options, { thread: 'eng' }),
+      mirrorOf(options, { key: 'queue:J' }),
+    ]) {
+      expect(filtered).toEqual(all);
+    }
+  });
+});
+
 describe('coordination section', () => {
   const ledgerPath = (options: BusWorkMineOptions) => join(dirname(options.root!), 'coordination.jsonl');
   const ledger = (options: BusWorkMineOptions, now?: number) =>
