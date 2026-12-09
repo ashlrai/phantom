@@ -153,6 +153,7 @@ describe('native MCP tool surface lock', () => {
       'ashlr_comms_gmail_triage_latest:read',
       'ashlr_comms_health:read',
       'ashlr_comms_imessage_acks:read',
+      'ashlr_comms_imessage_doctor:read',
       'ashlr_comms_imessage_path:read',
       'ashlr_comms_imessage_tasks:read',
       'ashlr_comms_inbox:read',

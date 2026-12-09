@@ -846,6 +846,7 @@
     "src/core/comms/gmail-triage-mcp.ts",
     "src/core/comms/health-mcp.ts",
     "src/core/comms/imessage-ack-evidence.ts",
+    "src/core/comms/imessage-doctor-mcp.ts",
     "src/core/comms/imessage-evidence-mcp.ts",
     "src/core/comms/imessage-findings-bridge.ts",
     "src/core/comms/imessage-inbox-bridge.ts",
