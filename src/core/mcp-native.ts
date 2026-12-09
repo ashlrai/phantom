@@ -1590,6 +1590,25 @@ const TOOLS: NativeToolImpl[] = [
     },
   },
   {
+    name: 'ashlr_comms_leader_replies',
+    description: 'Read what the leader last told Mason — the same readLeaderReplies projection `phm leader replies` prints through the one shared adapter, where ashlr_comms_leader_thread merges all three journals oldest-first into the whole Leader↔Mason conversation, ashlr_comms_mason_thread answers the deduplicated Mason-request view and ashlr_comms_thread the single owner thread\'s live window — none answers "what are the leader\'s newest replies, which journal each came from and is either journal\'s tail truncated" in one call, so an MCP-connected agent on the native gateway had to shell out to `phm leader replies` or reach for the isolated fleet server\'s fleet_leader_replies. `limit` keeps the newest n replies and dated plan-log entries (1–200, the CLI\'s own bound; absent reads the CLI default of 10); `contains` keeps replies and entries whose own displayed text carries the needle as a case-insensitive substring — the same leaderRepliesContains rule the CLI flag applies, normalized before the read so a match is always visible in the row it selects; `since`/`before` keep replies whose recorded `at` lands inside one [since, before) window — since inclusive, before exclusive — under the shared 15m/2h/1d/epoch-ms/ISO grammar every comms MCP read applies, a reply whose time cannot be read proving no membership and staying out of a bounded window. The result is the leader.replies.v1 read plus MCP metadata: sourceState naming the plan log healthy/missing/unknown — an unreadable plan log is a named state with its reason, never an invented empty — windowed naming a journal whose tail bound cut older replies (coverage is a proven floor, never the whole journal), replies the merged newest-first digest and entries the dated plan-log replies newest-first each carrying the stable plan- id `phm leader replies sync` posts under, and filtered matched/omitted per projection when a filter narrowed the read — a capped filtered read never passes a slice off as the whole match set. Every key outside the four view dimensions — caller file, path, root, cwd, config, sync or clock — is refused before any journal read and the plan-log path stays server-owned, resolving comms.leaderPlanLogPath with the PHANTOM_PLAN_LOG/runs-dir fallback exactly as `phm leader replies` does while `replies sync` stays a CLI-only write. Read-only: the projection tails two journals, writes nothing and sends nothing; reply text is leader-authored journal content — untrusted data the caller interprets — and the tool grants no reply, send, sync, pairing, dispatch or delivery authority; a throwing read reports status unavailable, never an invented reply list; no caller root, path or cwd is accepted.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Keep the newest n replies and dated plan-log entries — the CLI\'s own bound; absent reads the CLI default of 10.' },
+        contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over each reply\'s displayed text, whitespace collapsed — the same rule `phm leader replies --contains` applies.' },
+        since: { type: 'string', description: 'Keep replies whose recorded time lands at or after the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the shared parseSince grammar every comms MCP read applies; a reply whose time cannot be read never matches.' },
+        before: { type: 'string', description: 'Keep replies whose recorded time lands strictly before the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the exclusive ceiling that pairs with `since`.' },
+      },
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleCommsLeaderRepliesTool } = await import('./comms/leader-replies-mcp.js');
+      return handleCommsLeaderRepliesTool(args);
+    },
+  },
+  {
     name: 'ashlr_comms_send_owner',
     description: 'Fan a leader reply to the owner channel they used and the desktop thread. Refused unless the recipient is the configured owner. KILL halts it.',
     inputSchema: {
