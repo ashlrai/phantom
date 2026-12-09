@@ -11,7 +11,7 @@ const healthyReflection = () => ({
   playbooks: { playbooks: [], persisted: [], local: true, didPersist: true },
   tuning: { suggestions: 0, hypothesesAccepted: [] as string[] },
 });
-const mocks = vi.hoisted(() => ({ heal: vi.fn(), ancillary: vi.fn(), reflection: vi.fn(), backlog: vi.fn(), dispatch: vi.fn(), merge: vi.fn(), bridge: vi.fn(), scorecard: vi.fn(() => ({ wrote: false })), proposeSync: vi.fn(async () => ({ state: 'ok', jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0 })), prRatingSync: vi.fn(async () => ({ state: 'ok', scanned: 0, rated: 0, skipped: 0, written: 0 })) }));
+const mocks = vi.hoisted(() => ({ heal: vi.fn(), ancillary: vi.fn(), reflection: vi.fn(), backlog: vi.fn(), dispatch: vi.fn(), merge: vi.fn(), bridge: vi.fn(), scorecard: vi.fn(() => ({ wrote: false, state: 'fresh' })), proposeSync: vi.fn(async () => ({ state: 'ok', jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0 })), prRatingSync: vi.fn(async () => ({ state: 'ok', scanned: 0, rated: 0, skipped: 0, written: 0 })) }));
 vi.mock('node:child_process', async original => {
   const actual = await original<typeof import('node:child_process')>();
   return { ...actual, spawn: (...args: Parameters<typeof actual.spawn>) =>

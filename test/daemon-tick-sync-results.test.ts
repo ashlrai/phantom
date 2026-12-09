@@ -9,7 +9,7 @@ const healthyReflection = () => ({
 });
 const mocks = vi.hoisted(() => ({
   heal: vi.fn(), ancillary: vi.fn(), reflection: vi.fn(), backlog: vi.fn(), dispatch: vi.fn(), merge: vi.fn(),
-  scorecard: vi.fn(() => ({ wrote: false })),
+  scorecard: vi.fn((): { wrote: boolean; state: string; failedWindows?: string[] } => ({ wrote: false, state: 'fresh' })),
   proposeSync: vi.fn(async (): Promise<{ state: string; error?: string; jobs: number; failed: number; merged: number; clusters: number; proposed: number; recorded: number; refused: number }> => ({ state: 'ok', jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0 })),
   prRatingSync: vi.fn(async () => ({ state: 'ok', scanned: 0, rated: 0, skipped: 0, written: 0 })),
   rewardSync: vi.fn(async () => ({ state: 'read' })),
@@ -89,6 +89,7 @@ beforeEach(() => {
   mocks.retroSweepSync.mockResolvedValue({ state: 'swept' });
   mocks.evalPrsExport.mockResolvedValue({ state: 'written' });
   mocks.ciRerun.mockResolvedValue({ lastRunAt: '2026-01-01T00:00:00.000Z', status: 'ok', repos: {} });
+  mocks.scorecard.mockReturnValue({ wrote: false, state: 'fresh' });
 });
 afterEach(async () => {
   await cancelOffTickJobs(1000);
@@ -137,6 +138,7 @@ it('settles producer off-tick jobs from the state their sync reports', async () 
 
 it('keeps a healthy reported state settling ok', async () => {
   clearCadence();
+  mocks.scorecard.mockReturnValue({ wrote: true, state: 'wrote' });
   const result = await tickWithLedger();
   expect(result.reason).toBe('ok');
   expect(await settled('reward-sync')).toMatchObject({ lastStatus: 'ok' });
@@ -153,6 +155,7 @@ it('keeps a healthy reported state settling ok', async () => {
   expect(await settled('eval-prs-export')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('learn-propose')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('reflection')).toMatchObject({ lastStatus: 'ok' });
+  expect(await settled('scorecard-snapshot')).toMatchObject({ lastStatus: 'ok' });
 }, 20_000);
 
 it('records degraded when the remaining syncs report failure states', async () => {
@@ -167,6 +170,7 @@ it('records degraded when the remaining syncs report failure states', async () =
   mocks.retroSweepSync.mockResolvedValue({ state: 'error' });
   mocks.experimentStamp.mockResolvedValue({ journalState: 'corrupt', queueState: 'not-read', jobsState: 'not-read' });
   mocks.evalPrsExport.mockResolvedValue({ state: 'degraded', detail: 'one or more repo reads failed' });
+  mocks.scorecard.mockReturnValue({ wrote: false, state: 'append-failed', failedWindows: ['30d'] });
 
   const result = await tickWithLedger();
   expect(result.reason).toBe('ok');
@@ -185,6 +189,8 @@ it('records degraded when the remaining syncs report failure states', async () =
   expect(await settled('experiment-stamp')).toMatchObject({ lastStatus: 'degraded', lastError: 'experiment-stamp: journal=corrupt queue=not-read jobs=not-read' });
   // 'degraded'/'error' export reports are failures, not designed absences.
   expect(await settled('eval-prs-export')).toMatchObject({ lastStatus: 'degraded', lastError: 'one or more repo reads failed' });
+  // A due snapshot whose append was refused degrades, naming the window.
+  expect(await settled('scorecard-snapshot')).toMatchObject({ lastStatus: 'degraded', lastError: 'scorecard-snapshot: append-failed (30d)' });
 }, 20_000);
 
 it('records skipped when the remaining syncs report designed absences', async () => {
@@ -209,6 +215,8 @@ it('records skipped when the remaining syncs report designed absences', async ()
   expect(await settled('retro-sweep-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'retro-sweep-sync: fresh' });
   expect(await settled('experiment-stamp')).toMatchObject({ lastStatus: 'skipped', lastError: 'experiment-stamp: journal missing' });
   expect(await settled('eval-prs-export')).toMatchObject({ lastStatus: 'skipped', lastError: 'gh not available' });
+  // 'fresh' (both windows inside the 24h interval) is a designed absence.
+  expect(await settled('scorecard-snapshot')).toMatchObject({ lastStatus: 'skipped', lastError: 'scorecard-snapshot: fresh' });
 }, 20_000);
 
 it('settles reflection degraded on the stage failures the cycle swallows', async () => {
