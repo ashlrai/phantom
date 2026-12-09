@@ -216,6 +216,52 @@ describe('fleet resource plan', () => {
   });
 
   it.each([
+    ['unknown-lane hint', 'ghosted\tphantom\tghost\twork\tfixture.md'],
+    ['unknown-lane spec hint', 'ghosted\tphantom\t\twork\tfixture.md\t{"preferred_lane":"ghost"}'],
+  ])('credits %s as open supply in the advisory queue', async (_kind, ready) => {
+    const dir = await mkdtemp(join(tmpdir(), 'phantom-unfed-ghost-'));
+    try {
+      await mkdir(join(dir, 'queue'));
+      const snapshot = status();
+      const plan = buildFleetResourcePlan(live, [node], snapshot, ledger, now);
+      await writeFile(join(dir, 'queue/status.json'), JSON.stringify({
+        ...snapshot,
+        lanes: { agy: { ...snapshot.lanes['agy'], target: 2 } },
+        unfed_capacity: { waiting: 1, lanes: { agy: { waiting_elsewhere: 1 } } },
+      }));
+      await writeFile(join(dir, 'queue/ready.tsv'), ready);
+
+      // The market routes a hint naming no running lane like open work
+      // (unknown_preference override, identical eligibility), so the row is
+      // potential supply for agy's unfilled plan slot — never an invisible
+      // byLane bucket that would read the slot as genuinely unfed.
+      const report = await readUnfedReport({ runsDir: dir, now: () => now, readCapacity: async () => plan });
+      expect(report.resourcePlan).toContainEqual({ lane: 'agy', running: 1, target: 2, unfedSlots: 0 });
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it('keeps an absent local-lane hint out of open supply in the advisory queue', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'phantom-unfed-localghost-'));
+    try {
+      await mkdir(join(dir, 'queue'));
+      const snapshot = status();
+      const plan = buildFleetResourcePlan(live, [node], snapshot, ledger, now);
+      await writeFile(join(dir, 'queue/status.json'), JSON.stringify({
+        ...snapshot,
+        lanes: { agy: { ...snapshot.lanes['agy'], target: 2 } },
+        unfed_capacity: { waiting: 1, lanes: { agy: { waiting_elsewhere: 1 } } },
+      }));
+      // omlx is a local-execution lane absent from the status set: every
+      // lane rejects the row local_execution_required — dead supply, not
+      // open work — so agy's slot still reads unfed.
+      await writeFile(join(dir, 'queue/ready.tsv'), 'localghost\tphantom\tomlx\twork\tfixture.md');
+
+      const report = await readUnfedReport({ runsDir: dir, now: () => now, readCapacity: async () => plan });
+      expect(report.resourcePlan).toContainEqual({ lane: 'agy', running: 1, target: 2, unfedSlots: 1 });
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it.each([
     ['open-only', 'open\tphantom\t\twork\tfixture.md'],
     ['mixed', 'open\tphantom\t\twork\tfixture.md\nhinted\tphantom\tcodex-personal\twork\tfixture.md'],
   ])('keeps lane-open supply off local lanes in the %s advisory queue', async (_kind, ready) => {

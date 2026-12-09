@@ -108,6 +108,27 @@ export function remoteLaneCap(lane: string): string | null {
   if (lane === 'claude' || (lane.startsWith('claude-') && lane !== 'claude-api')) return 'claude';
   return null;
 }
+/**
+ * Whether a market-resolved lane hint reads as lane-open supply for the
+ * lanes in `knownLanes` — the lane set the caller counts supply for
+ * (status.json's lanes, which mirror the dispatcher's view). work_market's
+ * choose() gives a hint naming no lane in its view (`pref not in view`,
+ * journaled `unknown_preference`) the same eligibility and ranking as an
+ * open row: `lane != pref` holds for every lane either way, the local
+ * lanes reject both spellings via `local_opt_in_required`, and no other
+ * eligibility check reads the hint — so the row routes exactly like open
+ * work and only the recorded override reason differs. Supply accounting
+ * must therefore count it as shared supply every non-local lane may take,
+ * never as hinted supply for a lane that does not run — and never drop it.
+ * The local-execution hints (`codex-local`, `omlx`) are the exception:
+ * with their lane absent from the view every lane rejects them
+ * `local_execution_required`, so they are dead supply, not open work.
+ * `hint` is a resolved non-empty hint; callers bucket `null`/empty
+ * themselves.
+ */
+export function marketHintIsOpen(hint: string, knownLanes: ReadonlySet<string>): boolean {
+  return !knownLanes.has(hint) && !LOCAL_LANES.has(hint);
+}
 const MAX_REQUIREMENTS = 8192;
 
 const rank = (table: Readonly<Record<string, number>>, key: string): number | undefined =>

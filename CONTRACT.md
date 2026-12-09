@@ -57,6 +57,16 @@ and waiting work, and must agree with any recorded queue total and paired
 running and target counts. Held lanes are excluded. Callers validate the
 journal envelope and use the last usable snapshot for each tick timestamp.
 
+`marketHintIsOpen(hint, knownLanes)` (`src/core/fleet/unfed-market.ts`)
+answers whether a market-resolved lane hint reads as lane-open supply for
+the caller's lane set (status.json's lanes): the market's `choose()` gives
+a hint naming no lane in its view the same eligibility and ranking as an
+open row — journaled `unknown_preference`, never hinted supply — so every
+supply reader counts it as shared supply; the local-execution hints
+(`codex-local`, `omlx`) are the exception and stay dead supply when their
+lane is absent. `hint` is a resolved non-empty hint; callers bucket
+`null`/empty themselves.
+
 `foldLaneRewardAttempts(text, asOfMs?)` (`src/core/fleet/lane-reward.ts`)
 accepts an inclusive millisecond cutoff for receipts and terminal timestamps.
 The cutoff also applies to PR URL claims before ownership is resolved. Omitting
@@ -142,7 +152,12 @@ operator holds; an unreadable file makes the live CLI exit 2.
 Dispatcher rows count toward the lane the work
 market's hint resolves to — requirements `preferred_lane`, else the lane
 column — while an explicit `null` or empty lane cell is lane-open shared
-supply reported once as `openRows`, and a row the market would reject is
+supply reported once as `openRows`, a hint naming no lane in the status
+set is open-equivalent supply the market routes under an
+`unknown_preference` override and counts the same way (the local-execution
+hints `codex-local`/`omlx` excepted: with their lane absent they are
+`local_execution_required` dead supply everywhere, never open work), and a
+row the market would reject is
 dead work, never counted; rows in other ready.tsv dialects keep the
 tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?, emptySkips?, deadJobs?, worktrees?, activeAttempts?, duplicateRequests?, repoPauses?, recoveryWaits?, terminalNoops?, precheckSkips?, launchHolds?, parks?, recuts?, targetWaits?, inflight?)`
 (`src/core/fleet/unfed-market.ts`) is the shared per-line verdict behind
@@ -3408,7 +3423,10 @@ is true when the bounded work-market journal read omitted older bytes.
 History, overrides, rejections and decision outcomes may then be incomplete
 for the requested window. The additive `resourcePlan` block compares the
 advisory resource-plan target with running jobs and waiting work. Lane-open
-jobs count as potential lane supply in the advisory comparison. It does
+jobs count as potential lane supply in the advisory comparison, and so do
+rows whose hint names no lane the dispatcher runs — the market routes them
+like open work under an `unknown_preference` override (`marketHintIsOpen`),
+while an absent local-execution hint stays dead supply. It does
 not reinterpret dispatcher decisions or change the exit status. A missing or unreadable journal is indicated by
 the market folds' `available: false`. `foldMarketOverrides` collapses the
 window's `route_decision` rows to each job's latest decision and tallies
