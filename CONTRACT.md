@@ -1927,8 +1927,12 @@ action/code receipts at that time withhold the PR's evidence, and
 only-undated receipts leave the last appended decision standing. The
 fold is join evidence for consumers such as `phm learn propose` — it
 feeds no `foldRouterOutcomes` join and creates no outcomes. The
-evidence records only `{outcome, at}` — the reviewer's pool/family,
-reasons and semantic detail stay audit-side and never join. At the newest
+evidence records `{outcome, at, reasons}` — `reasons` the review
+row's recorded reason codes filtered to the producer's closed
+vocabulary, deduplicated in recorded order (a recorded empty list
+stays `[]`; a missing or all-unrecognizable list reads `null` —
+unrecorded, never guessed); the reviewer's pool/family and
+semantic detail stay audit-side and never join. At the newest
 parseable review time, conflicting verdicts or distinct valid
 `reviewedHeadSha` values leave the review evidence unknown. A missing or
 invalid head supplies no identity and cannot settle a conflict. The fold's

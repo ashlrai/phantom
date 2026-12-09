@@ -8,14 +8,17 @@
  * (src/core/fleet/cross-review-run.ts); the outcome fold keeps only
  * `kind:'review'` rows under the producer's schema version and joins
  * the latest recorded verdict through the job's standing PR claim as
- * `o.cross_review` — `{ outcome, at }` in the closed
- * approve/reject/failed/skipped vocabulary (outcomes.ts's
- * CrossReviewEvidence): `approve` the reviewer signed off on the
- * diff, `reject` it recorded findings against it, `failed` the review
- * itself errored, `skipped` the pass declined to review (dedupe,
- * head move, budget). `at` is the review record's own timestamp — the
- * staleness signal a consumer judges, null when the row's `at` was
- * not a parseable stamp. The evidence is advisory review load, never
+ * `o.cross_review` — `{ outcome, at, reasons }` (outcomes.ts's
+ * CrossReviewEvidence): `outcome` the verdict in the closed
+ * approve/reject/failed/skipped vocabulary — `approve` the reviewer
+ * signed off on the diff, `reject` it recorded findings against it,
+ * `failed` the review itself errored, `skipped` the pass declined to
+ * review (dedupe, head move, budget) — `at` the review record's own
+ * timestamp, the staleness signal a consumer judges (null when the
+ * row's `at` was not a parseable stamp), and `reasons` the reviewer's
+ * recorded reason codes in the producer's closed vocabulary (null
+ * when the row carried no recognizable list). The evidence is
+ * advisory review load, never
  * a merge or launch decision: it competes with nothing, the newest
  * recorded review stands, and a job whose PR attracted no recorded
  * review keeps `cross_review` null.
