@@ -67,9 +67,10 @@ describe('fleetSupply', () => {
     for (const read of [async () => null, async () => { throw new Error('EACCES'); }]) {
       const r = await fleetSupply(read, now);
       expect(r).toMatchObject({ known: false, batches: 'unknown' });
-      // The unknown verdict stays honest — and names the --contributor mode
-      // that lists pickable work on a machine with no fleet to report.
-      expect(formatSupply(r)).toBe('unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`');
+      // The unknown verdict stays honest — names the report like every
+      // sibling metrics report and points at the --contributor mode that
+      // lists pickable work on a machine with no fleet to report.
+      expect(formatSupply(r)).toBe('Supply: unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`');
     }
   });
 });
@@ -84,7 +85,7 @@ describe('formatSupply', () => {
   });
 
   it('says so when a readable file has nothing in the window', async () => {
-    expect(formatSupply(await fleetSupply(reader([]), now))).toBe('no batch activity in the last 24 hours');
+    expect(formatSupply(await fleetSupply(reader([]), now))).toBe('Supply: no batch activity in the last 24 hours');
   });
 });
 
@@ -100,7 +101,7 @@ describe('cmdFleetSupply', () => {
     await cmdFleetSupply(['--json'], async () => null, now);
     expect(JSON.parse(log.mock.calls[0]![0])).toMatchObject({ known: false, batches: 'unknown' });
     await cmdFleetSupply([], async () => null, now);
-    expect(log.mock.calls[1]![0]).toBe('unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`');
+    expect(log.mock.calls[1]![0]).toBe('Supply: unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`');
   });
 
   it('prints help and rejects bad arguments with 2', async () => {
