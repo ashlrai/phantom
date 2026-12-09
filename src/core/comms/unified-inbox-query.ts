@@ -12,6 +12,7 @@ import {
   UNIFIED_INBOX_CONTAINS_MAX, UNIFIED_INBOX_PRIORITIES, UNIFIED_INBOX_SOURCES, UNIFIED_INBOX_KINDS,
   type UnifiedInboxFilter,
 } from './unified-inbox.js';
+import { parseClaimKey } from '../agents/bus-v2-schema.js';
 import { parseSince } from '../fleet/agent-messages.js';
 import { agentChannelNameSchema } from '../agents/bus-identity.js';
 
@@ -21,7 +22,7 @@ export const UNIFIED_INBOX_QUERY_LIMIT_DEFAULT = 50;
 
 /** The query keys the read accepts — the CLI/MCP filter dimensions plus `limit`. */
 export const UNIFIED_INBOX_QUERY_PARAMS = [
-  'limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'since', 'before', 'contains', 'channel', 'topic',
+  'limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'key', 'since', 'before', 'contains', 'channel', 'topic',
 ] as const;
 
 export interface UnifiedInboxQuery {
@@ -120,6 +121,15 @@ export function parseUnifiedInboxQuery(
   if (job !== null) {
     if (!JOB_ID.test(job)) return invalid('job takes a job id (printable label, 1-128 chars).');
     filter.job = job;
+  }
+  const key = params.get('key');
+  if (key !== null) {
+    // The same claim-key grammar every bus read's --key validates under —
+    // a malformed key is a 400, never a silent empty view.
+    if (parseClaimKey(key) === undefined) {
+      return invalid('key takes a v2 claim key (repo:<owner/name>, path:<owner/name>:<glob>, queue:<id> or pr:<owner/name>#<n>).');
+    }
+    filter.key = key;
   }
   const since = params.get('since');
   if (since !== null) {

@@ -790,6 +790,32 @@ describe('v2 work-feed jobs in the bus source', () => {
     expect(inbox.sources.bus).toEqual({ state: 'healthy', pending: 3 });
   });
 
+  it('filters pending items by claim-key overlap on the jobs they cite', async () => {
+    postJob('RQ-KEY-A', { claimKeys: ['queue:RQ-KEY-A', 'path:ashlrai/phantom:src/**'] });
+    postJob('RQ-KEY-B', { claimKeys: ['queue:RQ-KEY-B', 'repo:other/repo'] });
+    // A job declaring no claim keys can never prove scope — it stays out of
+    // every --key match even though its item cites the job id.
+    postJob('RQ-KEY-NONE', { claimKeys: [] });
+    // A queue: query keeps only the item citing the job whose declared keys overlap it.
+    const byQueue = await read({ filter: { key: 'queue:RQ-KEY-A' } });
+    expect(byQueue.items.map(i => i.id)).toEqual(['bus-feed:RQ-KEY-A']);
+    expect(byQueue.filter).toEqual({ key: 'queue:RQ-KEY-A' });
+    // A path: query matches the declared path key; the other repo's job stays out.
+    const byPath = await read({ filter: { key: 'path:ashlrai/phantom:src/core/**' } });
+    expect(byPath.items.map(i => i.id)).toEqual(['bus-feed:RQ-KEY-A']);
+    // A repo: query matches every item citing a job declaring scope inside
+    // that repo — the path key counts — while the keyless job never matches.
+    const byRepo = await read({ filter: { key: 'repo:ashlrai/phantom' } });
+    expect(byRepo.items.map(i => i.id)).toEqual(['bus-feed:RQ-KEY-A']);
+    const byOtherRepo = await read({ filter: { key: 'repo:other/repo' } });
+    expect(byOtherRepo.items.map(i => i.id)).toEqual(['bus-feed:RQ-KEY-B']);
+    // --key composes with --job conjunctively: the cited job must satisfy both.
+    const both = await read({ filter: { key: 'repo:ashlrai/phantom', job: 'RQ-KEY-B' } });
+    expect(both.items).toEqual([]);
+    const either = await read({ filter: { key: 'repo:ashlrai/phantom', job: 'RQ-KEY-A' } });
+    expect(either.items.map(i => i.id)).toEqual(['bus-feed:RQ-KEY-A']);
+  });
+
   it('carries the newest status detail into the feed item detail', async () => {
     postJob('RQ-WHY');
     postV2Body({ kind: 'work.status', jobId: 'RQ-WHY', status: 'rescheduled',
@@ -6010,7 +6036,7 @@ describe('phm comms inbox cli', () => {
   it('keeps read/post and help while refusing malformed unified invocations', async () => {
     const { command, lines } = setupCli();
     expect(await command(['--help'])).toBe(0);
-    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
+    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
     for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json']]) {
       expect(await command(args)).toBe(2);
       expect(JSON.parse(lines().at(-1)!)).toEqual({ status: 'invalid' });
