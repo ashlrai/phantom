@@ -246,7 +246,7 @@ import {
   TICK_PHASE_RETRO_SWEEP_SYNC_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
-import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot } from './off-tick-jobs.js';
+import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot, settleOffTickSyncState } from './off-tick-jobs.js';
 import {
   consumeDaemonActivationPermit,
   isDaemonActivationCapability,
@@ -4924,7 +4924,8 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('reward-sync', async signal => {
         const { syncRewardSignalsFromJobsLedger } = await import('../metrics/reward-feed.js');
-        await syncRewardSignalsFromJobsLedger({ signal, revertedPrKeys: revertedKeys() });
+        const result = await syncRewardSignalsFromJobsLedger({ signal, revertedPrKeys: revertedKeys() });
+        return settleOffTickSyncState('reward-sync', result.state);
       }, { deadlineMs: TICK_PHASE_REWARD_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Telemetry PR-lifecycle producer: fold the same jobs-ledger tail into
       // pr.merged/pr.reverted rows in metrics/events.jsonl — the channel the
@@ -4934,7 +4935,8 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('pr-telemetry-sync', async signal => {
         const { syncPrLifecycleTelemetry } = await import('../metrics/pr-lifecycle.js');
-        await syncPrLifecycleTelemetry({ signal, revertedPrKeys: revertedKeys() });
+        const result = await syncPrLifecycleTelemetry({ signal, revertedPrKeys: revertedKeys() });
+        return settleOffTickSyncState('pr-telemetry-sync', result.state);
       }, { deadlineMs: TICK_PHASE_PR_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Telemetry session/usage producer: fold the same jobs-ledger tail into
       // session.started/session.ended/usage rows in metrics/events.jsonl —
@@ -4947,7 +4949,8 @@ export async function tick(
       // single-flight.
       launchOffTickJob('session-telemetry-sync', async signal => {
         const { syncSessionLifecycleTelemetry } = await import('../metrics/session-lifecycle.js');
-        await syncSessionLifecycleTelemetry({ signal });
+        const result = await syncSessionLifecycleTelemetry({ signal });
+        return settleOffTickSyncState('session-telemetry-sync', result.state);
       }, { deadlineMs: TICK_PHASE_SESSION_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Telemetry outside-PR producer: fold the outside-pr-outcomes journal
       // the cloud scheduler's hourly sync writes into pr.merged/pr.reverted
@@ -4961,7 +4964,8 @@ export async function tick(
       // single-flight.
       launchOffTickJob('outside-pr-telemetry-sync', async signal => {
         const { syncOutsidePrLifecycleTelemetry } = await import('../metrics/outside-pr-lifecycle.js');
-        await syncOutsidePrLifecycleTelemetry({ signal });
+        const result = await syncOutsidePrLifecycleTelemetry({ signal });
+        return settleOffTickSyncState('outside-pr-telemetry-sync', result.state);
       }, { deadlineMs: TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Telemetry tool-call producer: fold the Verse session event logs
       // (~/.ashlr/verse/sessions/*.events.jsonl tails) into tool.called rows
@@ -4972,7 +4976,8 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('tool-telemetry-sync', async signal => {
         const { syncToolCallTelemetry } = await import('../metrics/tool-lifecycle.js');
-        await syncToolCallTelemetry({ signal });
+        const result = await syncToolCallTelemetry({ signal });
+        return settleOffTickSyncState('tool-telemetry-sync', result.state);
       }, { deadlineMs: TICK_PHASE_TOOL_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // PR-rating producer: fold unjudged pr.merged telemetry rows into
       // sampled pr.rated rows through the llm-judge — the rating blend in
@@ -4996,7 +5001,8 @@ export async function tick(
       // keeps it single-flight.
       launchOffTickJob('skill-nudge', async signal => {
         const { syncSkillNudgesFromJobsLedger } = await import('../fleet/skill-nudge.js');
-        await syncSkillNudgesFromJobsLedger({ signal, revertedPrKeys: revertedKeys() });
+        const result = await syncSkillNudgesFromJobsLedger({ signal, revertedPrKeys: revertedKeys() });
+        return settleOffTickSyncState('skill-nudge', result.state);
       }, { deadlineMs: TICK_PHASE_SKILL_NUDGE_MS, parentSignal: opts.signal, log: phaseLog });
       // Empty-job evidence: fold the same tail into empty-tags.jsonl and the
       // dupcheck outcome rows `phm jobs empty --record` used to write only
@@ -5004,7 +5010,8 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('empty-tag-sync', async signal => {
         const { syncEmptyTagsFromJobsLedger } = await import('../fleet/empty-tag-sync.js');
-        await syncEmptyTagsFromJobsLedger({ signal });
+        const result = await syncEmptyTagsFromJobsLedger({ signal });
+        return settleOffTickSyncState('empty-tag-sync', result.state);
       }, { deadlineMs: TICK_PHASE_EMPTY_TAG_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Model usage caps: fold the same tail's windowed finishes plus worker
       // log and .base.meta evidence into metrics/model-caps.json — the marks
@@ -5014,7 +5021,8 @@ export async function tick(
       // single-flight.
       launchOffTickJob('model-cap-sync', async signal => {
         const { syncModelCapsFromJobsLedger } = await import('../fleet/model-cap-sync.js');
-        await syncModelCapsFromJobsLedger({ signal });
+        const result = await syncModelCapsFromJobsLedger({ signal });
+        return settleOffTickSyncState('model-cap-sync', result.state);
       }, { deadlineMs: TICK_PHASE_MODEL_CAP_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Queue station visits: fold the same jobs-ledger tail plus the
       // merge-events check observations and live READY rows into visits.jsonl,
@@ -5133,7 +5141,8 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('telemetry-sync', async signal => {
         const { syncTelemetryEventsFromLedgers } = await import('../metrics/telemetry-feed.js');
-        await syncTelemetryEventsFromLedgers({ signal, revertedPrKeys: revertedKeys() });
+        const result = await syncTelemetryEventsFromLedgers({ signal, revertedPrKeys: revertedKeys() });
+        return settleOffTickSyncState('telemetry-sync', result.state, result.detail);
       }, { deadlineMs: TICK_PHASE_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Lane-shadow producer: `phm route decide` journals each sampled
       // dispatch request (route.shadow-request.v1); this pass replays the

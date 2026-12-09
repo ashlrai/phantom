@@ -1370,7 +1370,12 @@ ledger. `DaemonTickPhaseStatus` includes `off-tick`, excluded from tick outcomes
 `launchOffTickJob(name, run, opts)` synchronously records an off-tick launch or
 existing run. Jobs are single-flight until both bounded and inner work settle.
 `offTickJobsSnapshot()` returns metadata only; `cancelOffTickJobs(graceMs?)`
-aborts running jobs and bounds shutdown waiting.
+aborts running jobs and bounds shutdown waiting. `settleOffTickSyncState(sync,
+state, detail?)` maps a state-reporting producer sync's result onto the phase
+outcome for the job's run function to return: `read`/`ok` settles clean,
+`missing`/`skipped` settles `skipped` with the detail or `<sync>: <state>` as
+the reason, and every other state throws so the run records `degraded` with
+the detail as `lastError`.
 Resident non-once ticks enable `offTickMaintenance` (ignored for dry runs):
 self-heal and ancillary run single-flight in the background, and auto-merge
 precedes backlog refresh. Direct and once ticks retain in-tick maintenance.

@@ -1,5 +1,5 @@
 import type { DaemonTickPhase } from '../types.js';
-import { recordTickPhase, runTickPhase, TICK_PHASE_GRACE_MS } from './tick-phases.js';
+import { recordTickPhase, runTickPhase, skipTickPhase, TICK_PHASE_GRACE_MS, type TickPhaseSkipped } from './tick-phases.js';
 
 type History = Pick<NonNullable<DaemonTickPhase['offTick']>, 'lastStatus' | 'lastDurationMs' | 'lastSettledAt' | 'lastError'>;
 
@@ -72,6 +72,40 @@ export function launchOffTickJob(
   };
   recordTickPhase(record);
   return record;
+}
+
+/**
+ * Settle a state-reporting off-tick sync's result onto the phase outcome.
+ * The metrics/fleet ledger-fold producers never throw — they report
+ * `state` — and launchOffTickJob used to discard it, so a pass that could
+ * not read its ledger or write its journal still recorded 'ok': a dead
+ * evidence pipeline looked healthy in the off-tick history and the
+ * tick-health backlog feed never saw it.
+ *
+ * The mapping follows the pr-rating/model-race precedent:
+ *  - 'read'/'ok'          → null: the caller returns normally and the run
+ *                           settles 'ok';
+ *  - 'missing'/'skipped'  → skipTickPhase(detail ?? '<sync>: <state>'): a
+ *                           designed absence (no ledger yet, an aborted
+ *                           pass) is context, never a failure;
+ *  - anything else        → throw, so runTickPhase records the run
+ *                           'degraded' with the detail as lastError:
+ *                           'unreadable', 'not-file', 'not-dir',
+ *                           'too-large', 'telemetry-unreadable', 'error'
+ *                           and every future degraded state mean the pass
+ *                           could not do its work, and recurring degraded
+ *                           runs become tick-health backlog items.
+ */
+export function settleOffTickSyncState(
+  sync: string,
+  state: string,
+  detail?: string,
+): TickPhaseSkipped | null {
+  if (state === 'read' || state === 'ok') return null;
+  if (state === 'missing' || state === 'skipped') {
+    return skipTickPhase(detail ?? `${sync}: ${state}`);
+  }
+  throw new Error(detail ?? `${sync}: ${state}`);
 }
 
 export function offTickJobsSnapshot(): Array<{ name: string; running: boolean; run: number; since: string } & History> {
