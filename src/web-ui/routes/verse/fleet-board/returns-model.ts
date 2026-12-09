@@ -41,14 +41,18 @@ const text = (value: unknown, max = 300): value is string =>
 const date = (value: unknown): value is string => text(value, 64) && Number.isFinite(Date.parse(value));
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
-function windowAt(row: ReturnRow, now: number): NonNullable<ReturnRow['temporal']> {
+function windowAt(row: Pick<ReturnRow, 'at' | 'expiresAt'>, now: number): NonNullable<ReturnRow['temporal']> {
   const at = Date.parse(row.at), expiry = Date.parse(row.expiresAt);
   if (![at, expiry, new Date(now).getTime()].every(Number.isFinite) || expiry <= at) return 'invalid';
   return now < at ? 'future' : now >= expiry ? 'expired' : 'current';
 }
 
+/** The freshness fields `returnTemporal` qualifies — `ReturnRow` satisfies
+ * this and narrower wire rows (the Slack item ladder's return slice) may too. */
+export type ReturnTemporalRow = Pick<ReturnRow, 'at' | 'expiresAt' | 'temporal'>;
+
 /** Missing legacy qualification stays background; never infer verification from dates alone. */
-export function returnTemporal(row: ReturnRow, now: number): NonNullable<ReturnRow['temporal']> {
+export function returnTemporal(row: ReturnTemporalRow, now: number): NonNullable<ReturnRow['temporal']> {
   if (row.temporal === undefined || row.temporal === 'unknown') return 'unknown';
   return row.temporal === 'invalid' ? 'invalid' : windowAt(row, now);
 }
