@@ -31,7 +31,7 @@ test('the quiet fast gate prints the failing subprocess tail before its annotati
     tests: ['test/fixture.test.ts'], node: ['next.test.mjs'],
   }));
   const result = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/ci-fast-run.mjs', import.meta.url))], {
-    cwd: root, env: { ...process.env, RUNNER_TEMP: root, CI_FAST_BAIL: '1', CI_GREEN_RECEIPT: '' }, encoding: 'utf8',
+    cwd: root, env: { ...process.env, RUNNER_TEMP: root, CI_FAST_BAIL: '1', CI_GREEN_RECEIPT: '', CI_SHARD: '' }, encoding: 'utf8',
   });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /TypeError: fixture failed\r?\n {4}at test\/fixture\.test\.ts:23:4[\s\S]*::error file=test\/fixture\.test\.ts,line=23::/);
