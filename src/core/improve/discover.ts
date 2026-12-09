@@ -4547,6 +4547,7 @@ import { outcomeLedgerBacklogItems } from './outcome-ledger-backlog.js';
 import { outcomeSyncBacklogItems } from './outcome-sync-backlog.js';
 import { scheduledSyncBacklogItems } from './scheduled-sync-backlog.js';
 import { improveLaunchBacklogItems } from './improve-launch-backlog.js';
+import { revertSyncBacklogItems } from './revert-sync-backlog.js';
 import { cloudRefreshBacklogItems } from './cloud-refresh-backlog.js';
 import { resetReleaseBacklogItems } from './reset-release-backlog.js';
 import { nodesOffloadBacklogItems } from './nodes-offload-backlog.js';
@@ -8158,6 +8159,34 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository since the machinery axes carry no
   // target-repo dimension.
   await feed('outcomeLedgerBacklogItems', () => outcomeLedgerBacklogItems({ repo }));
+
+  // Revert-scan pass journal
+  // (<runs>/metrics/improve-revert-syncs.jsonl): the improve job's
+  // first step — syncRevertOutcomes scanning each present fleet
+  // mirror's fresh base-branch history against gh's windowed
+  // merged-PR export plus the revert ledger's recorded PRs and
+  // appending detections to improve/revert-outcomes.jsonl — is a
+  // total function whose whole degraded verdict the scheduler kept
+  // only as a happy-path log line: a broken ledger read, a thrown
+  // mirror enumeration, a dead gh probe, per-repo scan failures or
+  // skips, an overflowing mirror tail or a failed detection append
+  // all looked identical to a healthy pass that found no reverts,
+  // and a thrown pass was swallowed with no trace. Every completed
+  // pass now journals one bounded row — healthy passes included, so
+  // the journal doubles as the scan's heartbeat — plus 'pass-error'
+  // rows for thrown passes; a signal cell emits only at the
+  // recurring bars of three adverse rows across two distinct UTC
+  // days inside the window AND only while the signal's last sighting
+  // sits inside the 24-hour recency bound with no clean pass after
+  // it — a recovered condition never queues a session — a stall
+  // emits when the newest row outlives the six-hour bound (gated on
+  // no unattended hold only: the improve job runs and journals the
+  // scan even with self-improvement off — the scan is fleet mirror
+  // machinery, not budgeted self-improvement work), a missing
+  // journal reads as empty while an unreadable one emits the
+  // degraded-source item alone, and items emit only for the fleet's
+  // own repository since the machinery is this install's scheduler.
+  await feed('revertSyncBacklogItems', () => revertSyncBacklogItems({ repo }));
 
   // Scheduled outcome-ledger sync pass journal
   // (<runs>/metrics/improve-outcome-syncs.jsonl): the three syncs that

@@ -106,6 +106,10 @@ import {
   appendImproveLaunchPass,
   appendImproveLaunchPassError,
 } from '../improve/improve-launch-pass-journal.js';
+import {
+  appendRevertSyncPass,
+  appendRevertSyncPassError,
+} from '../improve/revert-sync-pass-journal.js';
 
 // ---------------------------------------------------------------------------
 // Input validation (pure, exported for tests)
@@ -687,9 +691,19 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
     try {
       const { syncRevertOutcomes } = await import('../improve/revert-sync.js');
       const reverted = await syncRevertOutcomes();
+      // Every completed pass journals one row to
+      // metrics/improve-revert-syncs.jsonl so revert-sync-backlog
+      // folds recurring adverse signals and stalls — until now the
+      // pass's whole degraded verdict was logged once and dropped,
+      // and a thrown pass left no trace at all. The journal is
+      // best-effort and never blocks the pass.
+      try { appendRevertSyncPass(reverted); } catch { /* journal best-effort */ }
       if (reverted.appended > 0) try { log(`cloud improve: recorded ${reverted.appended} git-history revert(s) across ${reverted.scanned} mirror(s)`) } catch { /* never throws */ }
       else if (reverted.state !== 'ok' || reverted.reason !== undefined) try { log(`cloud improve: revert scan degraded (${reverted.state}${reverted.reason ? `/${reverted.reason}` : ''})`) } catch { /* never throws */ }
-    } catch { /* never throws */ }
+    } catch (err) {
+      try { appendRevertSyncPassError(errorText(err)); } catch { /* journal best-effort */ }
+      try { log(`cloud improve: revert scan failed (${errorText(err)})`) } catch { /* never throws */ }
+    }
     // Journal merged outside-PR outcomes — community contributions the
     // fleet's own ledgers never see — into
     // metrics/outside-pr-outcomes.jsonl BEFORE discovery, so this same

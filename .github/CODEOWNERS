@@ -881,6 +881,8 @@
 /test/improve-retro-sweep-backlog.test.ts @masonwyatt23
 /test/improve-revert-ledger.test.ts @masonwyatt23
 /test/improve-revert-scan.test.ts @masonwyatt23
+/test/improve-revert-sync-backlog.test.ts @masonwyatt23
+/test/improve-revert-sync-pass-journal.test.ts @masonwyatt23
 /test/improve-revert-sync.test.ts @masonwyatt23
 /test/improve-reverted.test.ts @masonwyatt23
 /test/improve-review-blocks-backlog.test.ts @masonwyatt23
