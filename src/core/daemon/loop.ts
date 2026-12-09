@@ -242,6 +242,7 @@ import {
   TICK_PHASE_EXPERIMENT_STAMP_MS,
   TICK_PHASE_MODEL_RACE_MS,
   TICK_PHASE_WEIGHT_REPLAY_SYNC_MS,
+  TICK_PHASE_ROUTER_TUNE_SYNC_MS,
   TICK_PHASE_PROMPT_EVAL_SYNC_MS,
   TICK_PHASE_RETRO_SWEEP_SYNC_MS,
   TICK_BUDGET_MS,
@@ -5202,6 +5203,21 @@ export async function tick(
         const detail = result.state === 'unavailable' ? `weight-replay-sync: jobs ledger ${result.ledgerState}` : undefined;
         return settleOffTickSyncState('weight-replay-sync', state, detail);
       }, { deadlineMs: TICK_PHASE_WEIGHT_REPLAY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Router-weight proposal producer: run the same fold `phm router
+      // tune --apply` runs — outcomes + market + shadow reads, community
+      // seats and controller quality as advisory context — and append the
+      // deduplicated router.weights.v1 rows to metrics/router-weights.jsonl.
+      // Until now only a manual CLI run wrote that journal, so on an
+      // autonomous fleet the route-shadow-eval-sync tune-weights policy
+      // found no class-scoped proposal to replay and the outcome-signal →
+      // weight chain accrued zero prospective evidence. The journal is a
+      // proposal ledger nothing routes on; best-effort;
+      // launchOffTickJob keeps it single-flight.
+      launchOffTickJob('router-tune-sync', async signal => {
+        const { syncRouterTuneProposals } = await import('../router/tune-sync.js');
+        const result = await syncRouterTuneProposals({ signal });
+        return settleOffTickSyncState('router-tune-sync', result.state, result.detail);
+      }, { deadlineMs: TICK_PHASE_ROUTER_TUNE_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Prompt-variant eval refresh: fold stamped trajectory records into a
       // prompt-arm router-eval dataset, replay the shipped experiment and
       // merge the gate verdicts into the promotions registry dispatchPrompt-

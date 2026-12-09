@@ -1,11 +1,24 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AshlrConfig, DaemonTick } from '../src/core/types.js';
+import type { RouterTuneSyncResult } from '../src/core/router/tune-sync.js';
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
 
 const healthyReflection = () => ({
   report: {}, reportPath: '/learn/reports/1.json',
   playbooks: { playbooks: [], persisted: [], local: true, didPersist: true },
   tuning: { suggestions: 0, hypothesesAccepted: [] as string[] },
+});
+const routerTuneResult = (over: Partial<RouterTuneSyncResult> = {}): RouterTuneSyncResult => ({
+  state: 'read',
+  proposals: 0,
+  cohorts: 0,
+  unattributed: 0,
+  applied: null,
+  work_market_state: null,
+  route_shadow_state: null,
+  community_seats_state: null,
+  controller_quality_state: null,
+  ...over,
 });
 const mocks = vi.hoisted(() => ({
   heal: vi.fn(), ancillary: vi.fn(), reflection: vi.fn(), backlog: vi.fn(), dispatch: vi.fn(), merge: vi.fn(),
@@ -20,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   visitSync: vi.fn(async () => ({ state: 'read', journalState: 'read', queueState: 'read', mergeEventsState: 'read' })),
   ciBoundarySync: vi.fn(async () => ({ state: 'ok' })),
   weightReplaySync: vi.fn(async () => ({ state: 'ok', ledgerState: 'read' })),
+  routerTuneSync: vi.fn(async (): Promise<RouterTuneSyncResult> => routerTuneResult()),
   promptEvalSync: vi.fn(async () => ({ state: 'ok' })),
   judgePlaybookSync: vi.fn(async () => ({ state: 'read' })),
   experimentStamp: vi.fn(async () => ({ journalState: 'read', queueState: 'read', jobsState: 'read' })),
@@ -50,6 +64,7 @@ vi.mock('../src/core/fleet/swapout-sync.js', async (importOriginal) => ({ ...(aw
 vi.mock('../src/core/queue/visit-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/queue/visit-sync.js')>()), syncQueueVisits: mocks.visitSync }));
 vi.mock('../src/core/fleet/ci-boundary-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/fleet/ci-boundary-sync.js')>()), syncCiBoundaries: mocks.ciBoundarySync }));
 vi.mock('../src/core/router/weight-replay-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/router/weight-replay-sync.js')>()), syncWeightReplay: mocks.weightReplaySync }));
+vi.mock('../src/core/router/tune-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/router/tune-sync.js')>()), syncRouterTuneProposals: mocks.routerTuneSync }));
 vi.mock('../src/core/eval/prompt-eval-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/eval/prompt-eval-sync.js')>()), syncPromptArmEval: mocks.promptEvalSync }));
 vi.mock('../src/core/fleet/judge-playbook-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/fleet/judge-playbook-sync.js')>()), syncJudgePlaybookLessons: mocks.judgePlaybookSync }));
 vi.mock('../src/core/improve/experiment-stamp.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/improve/experiment-stamp.js')>()), syncExperimentStamps: mocks.experimentStamp }));
@@ -84,6 +99,7 @@ beforeEach(() => {
   mocks.visitSync.mockResolvedValue({ state: 'read', journalState: 'read', queueState: 'read', mergeEventsState: 'read' });
   mocks.ciBoundarySync.mockResolvedValue({ state: 'ok' });
   mocks.weightReplaySync.mockResolvedValue({ state: 'ok', ledgerState: 'read' });
+  mocks.routerTuneSync.mockResolvedValue(routerTuneResult());
   mocks.promptEvalSync.mockResolvedValue({ state: 'ok' });
   mocks.judgePlaybookSync.mockResolvedValue({ state: 'read' });
   mocks.experimentStamp.mockResolvedValue({ journalState: 'read', queueState: 'read', jobsState: 'read' });
@@ -151,6 +167,7 @@ it('keeps a healthy reported state settling ok', async () => {
   expect(await settled('visit-sync')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('ci-boundary-sync')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('weight-replay-sync')).toMatchObject({ lastStatus: 'ok' });
+  expect(await settled('router-tune-sync')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('prompt-eval-sync')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('experiment-stamp')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('route-shadow-eval-sync')).toMatchObject({ lastStatus: 'ok' });
@@ -168,6 +185,7 @@ it('records degraded when the remaining syncs report failure states', async () =
   mocks.ciBoundarySync.mockResolvedValue({ state: 'ledger-blocked' });
   mocks.proposeSync.mockResolvedValue({ state: 'error', error: 'proposal fold failed', jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0 });
   mocks.weightReplaySync.mockResolvedValue({ state: 'unavailable', ledgerState: 'unreadable' });
+  mocks.routerTuneSync.mockResolvedValue(routerTuneResult({ state: 'unreadable', detail: 'router-tune-sync: jobs ledger unreadable', proposals: null, cohorts: null, unattributed: null }));
   mocks.promptEvalSync.mockResolvedValue({ state: 'error' });
   mocks.routeShadowSync.mockResolvedValue({ state: 'deferred' });
   mocks.retroSweepSync.mockResolvedValue({ state: 'error' });
@@ -186,6 +204,7 @@ it('records degraded when the remaining syncs report failure states', async () =
   expect(await settled('learn-propose')).toMatchObject({ lastStatus: 'degraded', lastError: 'proposal fold failed' });
   // 'unavailable' only skips on a genuinely absent ledger; unreadable degrades.
   expect(await settled('weight-replay-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'weight-replay-sync: jobs ledger unreadable' });
+  expect(await settled('router-tune-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'router-tune-sync: jobs ledger unreadable' });
   expect(await settled('prompt-eval-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'prompt-eval-sync: error' });
   expect(await settled('route-shadow-eval-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'route-shadow-eval-sync: deferred' });
   expect(await settled('retro-sweep-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'retro-sweep-sync: error' });
@@ -201,6 +220,7 @@ it('records skipped when the remaining syncs report designed absences', async ()
   mocks.swapoutSync.mockResolvedValue({ state: 'no-sample', memstatState: 'missing' });
   mocks.visitSync.mockResolvedValue({ state: 'missing', journalState: 'not-read', queueState: 'not-read', mergeEventsState: 'not-read' });
   mocks.weightReplaySync.mockResolvedValue({ state: 'unavailable', ledgerState: 'missing' });
+  mocks.routerTuneSync.mockResolvedValue(routerTuneResult({ state: 'missing', detail: 'router-tune-sync: jobs ledger missing' }));
   mocks.promptEvalSync.mockResolvedValue({ state: 'empty' });
   mocks.routeShadowSync.mockResolvedValue({ state: 'missing' });
   mocks.retroSweepSync.mockResolvedValue({ state: 'fresh' });
@@ -213,6 +233,7 @@ it('records skipped when the remaining syncs report designed absences', async ()
   expect(await settled('swapout-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'swapout-sync: no-sample (memstat missing)' });
   expect(await settled('visit-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'visit-sync: missing' });
   expect(await settled('weight-replay-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'weight-replay-sync: jobs ledger missing' });
+  expect(await settled('router-tune-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'router-tune-sync: jobs ledger missing' });
   expect(await settled('prompt-eval-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'prompt-eval-sync: empty' });
   expect(await settled('route-shadow-eval-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'route-shadow-eval-sync: missing' });
   expect(await settled('retro-sweep-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'retro-sweep-sync: fresh' });
