@@ -693,7 +693,9 @@ describe('phm node capacity / route CLI', () => {
     const dir = mkdtempSync(join(tmpdir(), 'node-cap-'));
     const doc = computeNodeCapacity(snap());
     await writeCapacityDoc(join(dir, 'node-capacity.json'), doc);
-    expect(statSync(join(dir, 'node-capacity.json')).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') {
+      expect(statSync(join(dir, 'node-capacity.json')).mode & 0o777).toBe(0o600);
+    }
     expect(parseNodeCapacityDoc(JSON.parse(readFileSync(join(dir, 'node-capacity.json'), 'utf8')))).toEqual(doc);
     mkdirSync(join(dir, 'taken'));
     await expect(writeCapacityDoc(join(dir, 'taken'), doc)).rejects.toThrow(/not a regular file/);
@@ -711,7 +713,9 @@ describe('phm node capacity / route CLI', () => {
     const nested = join(dir, 'runs', 'metrics', 'node-capacity.json');
     await writeCapacityDoc(nested, doc);
     expect(parseNodeCapacityDoc(JSON.parse(readFileSync(nested, 'utf8')))).toEqual(doc);
-    expect(statSync(join(dir, 'runs', 'metrics')).mode & 0o777).toBe(0o700);
+    if (process.platform !== 'win32') {
+      expect(statSync(join(dir, 'runs', 'metrics')).mode & 0o777).toBe(0o700);
+    }
     const blocker = join(dir, 'blocker');
     writeFileSync(blocker, 'x');
     await expect(writeCapacityDoc(join(blocker, 'cap.json'), doc)).rejects.toThrow();
