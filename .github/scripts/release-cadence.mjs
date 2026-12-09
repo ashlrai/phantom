@@ -56,9 +56,12 @@ export function expectedReleaseVersion(currentVersion, commits = []) {
   for (const entry of commits) {
     const message = typeof entry === 'string' ? entry : entry?.commit?.message;
     if (typeof message !== 'string') continue;
-    for (const match of message.matchAll(RELEASE_AS_TRAILER)) {
-      nominated = match[1];
-    }
+    const matches = [...message.matchAll(RELEASE_AS_TRAILER)].map(match => match[1]);
+    if (matches.length === 0) continue;
+    // Match pinned Release Please (first Release-As per commit) while failing
+    // closed when a single commit carries conflicting Release-As footers.
+    const unique = new Set(matches);
+    nominated = unique.size === 1 ? matches[0] : null;
   }
   return nominated === major ? major : patch;
 }

@@ -1149,4 +1149,47 @@ test('compare with >250 commits paginates ordered evidence for Release-As and fa
     due: false,
     reason: 'release-nomination-incomplete',
   });
+
+  // Oldest-page nomination regression: GitHub's unpaginated /compare returns the
+  // newest 250 commits, dropping an older nomination; pagination from page=1
+  // recovers the oldest-page Release-As: 4.0.0 nomination cleanly.
+  const oldestNomination = fixture({
+    [`/contents/package.json?ref=${revision}`]: b64({ name: '@ashlr/phantom', version: '3.30.137' }),
+    [`/contents/.release-please-manifest.json?ref=${revision}`]: b64({ '.': '3.30.137' }),
+    '/git/ref/tags/v3.30.137': null,
+    '/git/ref/tags/v3.30.136': { ref: 'refs/tags/v3.30.136', object: { type: 'commit', sha: tagged } },
+    [`/compare/${tagged}...${revision}`]: { status: 'ahead', ahead_by: 260, commits: ordinary(250) },
+    [`/compare/${tagged}...${revision}?per_page=100&page=1`]: {
+      status: 'ahead',
+      ahead_by: 260,
+      commits: [{ commit: { message: 'chore(release): nominate 4.0.0\n\nRelease-As: 4.0.0' } }, ...ordinary(99)],
+    },
+    [`/compare/${tagged}...${revision}?per_page=100&page=2`]: { status: 'ahead', ahead_by: 260, commits: ordinary(100) },
+    [`/compare/${tagged}...${revision}?per_page=100&page=3`]: { status: 'ahead', ahead_by: 260, commits: ordinary(60) },
+  });
+  assert.deepEqual(await planReleaseCadence(oldestNomination.input), {
+    due: true,
+    reason: 'green-master-cadence-due',
+    version: '4.0.0',
+    revision,
+    ciRunId: 123,
+    ciRunAttempt: 1,
+    supersededVersion: '3.30.137',
+    baselineTag: 'v3.30.136',
+  });
+
+  // Ambiguous same-commit Release-As footers fail closed (never admit major)
+  assert.equal(
+    expectedReleaseVersion('3.30.137', ['chore: conflicting\n\nRelease-As: 3.30.138\nRelease-As: 4.0.0']),
+    '3.30.138',
+  );
+  assert.equal(
+    expectedReleaseVersion('3.30.137', ['chore: conflicting reverse\n\nRelease-As: 4.0.0\nRelease-As: 3.30.138']),
+    '3.30.138',
+  );
+  // Duplicate identical Release-As: 4.0.0 in one commit remains unambiguous
+  assert.equal(
+    expectedReleaseVersion('3.30.137', ['chore: duplicate\n\nRelease-As: 4.0.0\nRelease-As: 4.0.0']),
+    '4.0.0',
+  );
 });
