@@ -4313,6 +4313,7 @@ import { emptyTagBacklogItems } from './empty-tag-backlog.js';
 import { scannerCoverageBacklogItems } from './scanner-coverage-backlog.js';
 import { compressorOutcomesBacklogItems } from './compressor-outcomes-backlog.js';
 import { postMergeBacklogItems } from './postmerge-backlog.js';
+import { proofOutcomeBacklogItems } from './proof-outcome-backlog.js';
 import { postMergeWatchBacklogItems } from './post-merge-watch-backlog.js';
 import { ciBoundarySyncBacklogItems } from './ci-boundary-sync-backlog.js';
 import { cutoffCaptureBacklogItems } from './cutoff-capture-backlog.js';
@@ -4935,6 +4936,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // for the fleet's own repository, and repo cells only when the fold's
   // recorded repo name matches the target.
   await feed('postMergeBacklogItems', () => postMergeBacklogItems({ repo }));
+
+  // Publisher proof ↔ outcome join: the digest-bound fleet.proof.v1
+  // envelopes publish.sh's mandatory `fleet proof capture` writes into
+  // each <job>.publish, folded against the same eval-report cohort the
+  // post-merge feed builds (plus the eval-prs export when dispatchd's
+  // probe has written one, so 'stable' durability is reachable). Proof
+  // verdicts that keep disagreeing with realized durability, publish
+  // records whose marker or envelope fails validation, and merged jobs
+  // with no .publish record at all become items too. Until now they only
+  // ever reached `phm fleet proof outcomes`, a report someone had to run
+  // and read. The same bounded jobs-ledger tail, verified observation
+  // read and bounded export read feed the join; each cell emits only at
+  // the recurring bar inside the window, scoped to merges into the
+  // target repository.
+  await feed('proofOutcomeBacklogItems', () => proofOutcomeBacklogItems({ repo }));
 
   // Post-merge watch store health: the watch store's own machinery
   // evidence — a store the writer's reader rejects (every pass fails
