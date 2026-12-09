@@ -52,7 +52,9 @@ describe('recordIdeaVerdict + readIdeaVerdicts', () => {
     const path = join(dir, 'nested', 'deep', 'verdicts.jsonl');
     expect(recordIdeaVerdict({ ideaId: 'x', verdict: 'not-now', reason: '' }, { now: 5, path })).not.toBeNull();
     const stat = statSync(path);
-    expect(stat.mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') {
+      expect(stat.mode & 0o777).toBe(0o600);
+    }
   });
 
   it('skips malformed lines instead of failing the read', () => {
