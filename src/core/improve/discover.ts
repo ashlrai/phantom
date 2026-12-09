@@ -4324,6 +4324,7 @@ import { cutoffCaptureBacklogItems } from './cutoff-capture-backlog.js';
 import { ideationOutcomeBacklogItems } from './ideation-outcome-backlog.js';
 import { ideationTickBacklogItems } from './ideation-tick-backlog.js';
 import { ciRerunBacklogItems } from './ci-rerun-backlog.js';
+import { pulseSyncBacklogItems } from './pulse-sync-backlog.js';
 import { ciMetricsBacklogItems } from './ci-metrics-backlog.js';
 import { lostLaunchBacklogItems } from './lost-launch-backlog.js';
 import { claudeRecoveryBacklogItems } from './claude-recovery-backlog.js';
@@ -5015,6 +5016,17 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the recurring bar inside the journal's own 7-day window and only for
   // the repository the rows name.
   await feed('ciRerunBacklogItems', () => ciRerunBacklogItems({ repo }));
+
+  // Pulse-sync pass journal: the resident daemon's runPulseSync result was
+  // computed and discarded every owned tick — a dead endpoint, a refused
+  // outward-mutation fence, a round-trip exception or failing command
+  // applies looked identical to a healthy pass, and the proposal
+  // approve/reject command channel could stay dark with zero recorded
+  // evidence. appendPulseSyncPass journals each adverse enabled pass's
+  // classified signals; recurring signals across days become work. Same
+  // bounded journal tail read; only the fleet's own repository inherits
+  // this install's machinery evidence.
+  await feed('pulseSyncBacklogItems', () => pulseSyncBacklogItems({ repo }));
 
   // CI turn-time metrics document: the ~/.ashlr/ci-metrics.json
   // CiMetrics record the scheduled syncCiMetrics leg and the manual

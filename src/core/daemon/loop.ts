@@ -10477,7 +10477,15 @@ async function runOwnedPulseSync(
       if (!signal.aborted) onOwnershipLost();
       return;
     }
-    await runPulseSync(cfg, { tickTs: tickResult.ts, signal });
+    const pulseResult = await runPulseSync(cfg, { tickTs: tickResult.ts, signal });
+    // The pass never throws — every failure returns a typed result the
+    // caller used to discard, so a broken Pulse channel looked identical
+    // to a healthy one. Journal the adverse passes; a journal problem
+    // must never surface as a sync failure.
+    try {
+      const { appendPulseSyncPass } = await import('../integrations/pulse-sync-pass-journal.js');
+      appendPulseSyncPass(pulseResult);
+    } catch { /* pass journal is observability only */ }
   } catch (err) {
     console.warn('[ashlr] daemon: pulse-sync failed:', (err as Error)?.message ?? err);
   }
