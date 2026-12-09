@@ -5017,7 +5017,20 @@ export async function tick(
     ) return;
     const run = async (signal: AbortSignal): Promise<unknown> => {
       const { runReflectionCycle } = await import('../learn/reflect.js');
-      const result = await runReflectionCycle(liveCfg, { signal });
+      const { appendReflectionPass, appendReflectionPassError } = await import('../improve/reflection-pass-journal.js');
+      let result;
+      try {
+        result = await runReflectionCycle(liveCfg, { signal });
+      } catch (err) {
+        // runReflectionCycle is contracted never to throw — a throw here
+        // is a module load or contract failure; journal it before the
+        // tick wrapper settles the pass so a dead cycle leaves a durable
+        // trace instead of only the tick ledger's error bit.
+        try {
+          appendReflectionPassError(err instanceof Error ? err.message : String(err));
+        } catch { /* pass journal is observability only */ }
+        throw err;
+      }
       if (signal.aborted) return skipTickPhase('reflection: aborted');
       // runReflectionCycle never throws — each stage's failure rides the
       // result instead, and discarding it recorded every pass ok: a refused
@@ -5028,6 +5041,17 @@ export async function tick(
       // real write-back failure; settle degraded like the sibling syncs so
       // recurring breakage reaches the tick-health backlog feed.
       if ((liveCfg.foundry as Record<string, unknown>)?.['selfImprove'] !== true) return;
+      // Journal every completed armed pass — healthy rows included, so
+      // the journal doubles as the pass's heartbeat and a dark learn
+      // pipeline (a silent empty swarm corpus, a refused snapshot or
+      // genome write, a discarded distillation, a thrown tuning stage)
+      // stops looking identical to a healthy cycle over a quiet week.
+      // A pass whose selfImprove check flipped off mid-cycle returns
+      // above without a row — the cycle persisted nothing by design.
+      // A journal problem must never surface as a pass failure.
+      try {
+        appendReflectionPass(result);
+      } catch { /* pass journal is observability only */ }
       const failures: string[] = [];
       if (result.reportPath === null) failures.push('report snapshot not persisted');
       if (result.playbooks.didPersist !== true) failures.push('playbook distillation failed');

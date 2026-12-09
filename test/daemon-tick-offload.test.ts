@@ -7,7 +7,7 @@ import type { AshlrConfig, DaemonTick } from '../src/core/types.js';
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
 
 const healthyReflection = () => ({
-  report: {}, reportPath: '/learn/reports/1.json',
+  report: { swarmsAnalyzed: 4, swarmsDone: 3, swarmsFailed: 1, successRate: 0.75, totalCostUsd: 1.5 }, reportPath: '/learn/reports/1.json',
   playbooks: { playbooks: [], persisted: [], local: true, didPersist: true },
   tuning: { suggestions: 0, hypothesesAccepted: [] as string[] },
 });

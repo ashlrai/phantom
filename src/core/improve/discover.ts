@@ -4678,6 +4678,7 @@ import { outcomesReconcileBacklogItems } from './outcomes-reconcile-backlog.js';
 import { recutSweepBacklogItems } from './recut-sweep-backlog.js';
 import { releaseTamperBacklogItems } from './release-tamper-backlog.js';
 import { reflectionReportBacklogItems } from './reflection-report-backlog.js';
+import { reflectionPassBacklogItems } from './reflection-pass-backlog.js';
 import { automergeCanaryBacklogItems } from './automerge-canary-backlog.js';
 import { leaderThreadBacklogItems } from './leader-thread-backlog.js';
 import { inboxAcksBacklogItems } from './inbox-acks-backlog.js';
@@ -10287,6 +10288,35 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository since the stream describes this install's swarm
   // history and carries no repo column.
   await feed('reflectionReportBacklogItems', () => reflectionReportBacklogItems({ repo }));
+
+  // Reflection pass journal (<runs>/metrics/improve-reflection.jsonl):
+  // the same 'reflection' off-tick job's per-pass health — the sibling
+  // feed above reads the persisted ReflectionReport snapshots, which a
+  // cycle that failed before saveReport or a report that persisted
+  // while its write-back stages failed never produces. Until
+  // reflection-pass-journal.ts the pass's whole
+  // ReflectionCycleResult was dropped after a coarse failure check:
+  // a silent empty swarm corpus, a refused snapshot or genome write,
+  // a discarded distillation or a thrown tuning stage looked
+  // identical to a healthy cycle over a quiet week, and a pass that
+  // threw before reporting left only the tick ledger's error bit.
+  // appendReflectionPass now journals every completed armed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that threw before
+  // reporting; a signal cell ('report-not-persisted',
+  // 'playbook-distill-failed', 'playbook-persist-partial',
+  // 'tuning-failed', 'empty-report', 'pass-error') emits only at the
+  // recurring bars of three adverse rows across two distinct UTC days
+  // inside the window AND only while the signal's last sighting sits
+  // inside the 24-hour recency bound with no clean pass after it — a
+  // recovered condition never queues a session. There is deliberately
+  // no stall item: the pass launches only while self-improvement is
+  // armed on the off-tick cadence, so silence is a designed absence
+  // this fold cannot distinguish from a dead daemon. A missing journal
+  // reads as empty while an unreadable one emits the degraded-source
+  // item alone, and items emit only for the fleet's own repository
+  // since the machinery is this install's daemon.
+  await feed('reflectionPassBacklogItems', () => reflectionPassBacklogItems({ repo }));
 
   // Auto-merge canary store (fleet/automerge-canary under the state
   // home): while a manually activated shadow epoch is live, the

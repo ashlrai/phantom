@@ -109,7 +109,23 @@ the playbook distillation pass never completed (`didPersist` false), when
 fewer playbooks persisted to the genome hub than were distilled, or when
 the tuning/hypothesis derivation threw (`tuning` absent); an aborted pass
 settles `skipped`. Discarding the result used to record every cycle `ok`,
-so a dead learn-write-back pipeline looked healthy on the ledger.
+so a dead learn-write-back pipeline looked healthy on the ledger. Every
+completed armed pass now also journals one bounded row to
+`metrics/improve-reflection.jsonl`
+(`src/core/improve/reflection-pass-journal.ts`) — healthy passes included,
+so the journal doubles as the pass's heartbeat — carrying the report's
+swarms/done/failed/success-rate/cost tallies, the distilled-vs-persisted
+playbook counts, the tuning suggestion/hypothesis counts and per-stage
+signals (`report-not-persisted`, `playbook-distill-failed`,
+`playbook-persist-partial`, `tuning-failed`, `empty-report`; stage
+tallies a failed stage discarded stay unreported, never zeroed);
+`reflection-pass-backlog.ts` folds recurring ones — three adverse rows
+across two UTC days, the signal still seen inside the last day, no clean
+pass since — into `improve discover`, complementing
+`reflection-report-backlog.ts` (which reads the persisted snapshots a
+failed-before-persist cycle never produces). There is no stall item:
+the job launches only while `foundry.selfImprove` is armed on the
+cadence, so silence is a designed absence.
 
 Resident non-dry-run ticks keep self-heal and ancillary maintenance in-tick.
 Self-heal holds the outward mutation fence while verifying repositories, and

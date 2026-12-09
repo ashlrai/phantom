@@ -879,6 +879,8 @@
 /test/improve-recheck-backlog.test.ts @masonwyatt23
 /test/improve-recut-loop-backlog.test.ts @masonwyatt23
 /test/improve-recut-sweep-backlog.test.ts @masonwyatt23
+/test/improve-reflection-pass-backlog.test.ts @masonwyatt23
+/test/improve-reflection-pass-journal.test.ts @masonwyatt23
 /test/improve-reflection-report-backlog.test.ts @masonwyatt23
 /test/improve-release-live-backlog.test.ts @masonwyatt23
 /test/improve-release-tamper-backlog.test.ts @masonwyatt23
