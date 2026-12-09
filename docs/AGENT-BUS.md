@@ -3226,9 +3226,11 @@ it provably relates — declared-key overlap with an announced job or a
 leased message body naming the job; `next`/`handoffs` keep only
 pending-work envelopes whose body cites the job (claimable work receipts
 name no job, so `next` is empty under `--job`, while handoffs keep their
-`taskId` hits); dead letters report honestly empty — a transport
-envelope's protocol-v1 body carries no job citation the digest could
-prove; threads, awaiting and blocked pass the job into the one
+`taskId` hits); dead letters keep reports whose retained ORIGINAL
+body names the job under the same `busBodyJobMatch` join
+`dead-letters --job` applies — the v2 bus body the sink kept inside
+`payload.envelope.body`, a dropped payload or a body naming no job
+never matching; threads, awaiting and blocked pass the job into the one
 shared conversations read; wakes and inbox apply their own job filters;
 mailbox mail keeps only bodies citing the job; the board keeps only
 threads carrying a task whose `itemId` is the job id, with that thread's
@@ -3628,9 +3630,11 @@ citation never lists — and `inbox`, `wakes` and the three thread
 sections pass the value to their own reads' in-reply-to filters
 (the inbox read matches the envelope body, the wakes read the
 resolved referent body, the conversations read any member
-message's citation). Dead letters report honestly empty — a
-transport envelope's protocol-v1 bus body declares no `inReplyTo`
-field, and work-board requests report honestly empty the same way —
+message's citation). Dead letters keep reports whose retained
+ORIGINAL body cites the value through its own `inReplyTo` field —
+the same `busBodyInReplyToMatch` join `dead-letters --in-reply-to`
+applies, a dropped payload or a body citing none never matching —
+and work-board requests report honestly empty the same way —
 every listed envelope is a request, which by the board's own request
 rule names no `inReplyTo`. Feed jobs, announced jobs, `board` rows,
 `channels`, `sendGate`, `sessions`, `coordination`, `claimDrift`,
@@ -3698,8 +3702,10 @@ sections pass it to the shared conversations read's own member-message
 result filter — a thread survives when at least one member message is a
 `work.result` receipt reporting that outcome, the same whole-thread
 member match `agents conversations --result` applies — dead letters
-report honestly empty, a transport envelope's protocol-v1 bus body
-never being a `work.result` — work-board requests keep those whose
+keep reports whose retained ORIGINAL body is a `work.result` reporting
+it — the same `busBodyResultOutcome` join `dead-letters --result`
+applies, a dropped payload or a body that is no result receipt never
+matching — work-board requests keep those whose
 body is a `work.result` reporting it, the same `busBodyResultOutcome`
 own-field match the board read's own `--result` applies inside its
 bounded scan (the item's own `result` field stays the classifier's
@@ -3729,9 +3735,11 @@ own reads' thread filters (the resolved referent's label on wakes), and
 the three thread sections pass it to the shared conversations read's
 `thread` filter — a thread survives on any member message whose declared
 conversation bucket equals the label, the same whole-thread member
-match `agents conversations --thread` applies — dead letters report
-honestly empty, a transport envelope's protocol-v1 bus body declaring
-no thread label. `jobs` and `announced`
+match `agents conversations --thread` applies — dead letters keep
+reports whose retained ORIGINAL body carries the label — the same
+`busBodyThread` join `dead-letters --thread` applies, a dropped
+payload or a body declaring no thread never matching.
+`jobs` and `announced`
 carry no per-item thread label — the feed's citing receipts are strict
 `work.post`/`work.status`/`work.result` bodies with no `thread` field —
 `board` post bodies are `{threadId, text}` records whose `threadId` is
@@ -4383,7 +4391,8 @@ tallies. `fleet_bus_dead_letters` (the isolated fleet MCP tool) serves the
 same read with the same filters as arguments — `reason`, `id`, the
 `from`/`excludeFrom`/`to` original-party matchers, the `with`↔`to`
 exchange pairwise, `channel`/`topic` on the
-original recipient's room address, `bodyKind`, `job`, `key`, `priority`,
+original recipient's room address, `bodyKind`, `job`, `key`, `thread`,
+`inReplyTo`, `result`, `priority`,
 `since`/`before`, `contains` and `limit` — under server-owned roots, where `fleet_bus_status`
 reports only the pending count by reason and `fleet_comms_inbox` keeps
 letters inside its capped mixed page. `ashlr_agent_bus_dead_letters` (the
@@ -4417,12 +4426,18 @@ and `--body-kind` on the original kind — `--job` on the job id the
 retained ORIGINAL envelope body names under the same `busBodyJobMatch`
 citation rule every bus read's `--job` applies (a `work.post`/`status`/
 `result` or wake `jobId`, a `worker-handoff` `taskId` or a `job:<id>`
-thread label), and `--key` on the claim keys
+thread label), `--key` on the claim keys
 the retained ORIGINAL envelope body declares, read from
 `payload.envelope.body` the sink keeps only when the payload fit the wire
 bound under the same `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict
-every bus read's `--key` applies, so a `payloadDropped` letter, a report
-that kept no envelope or a keyless body never matches — never on fields
+every bus read's `--key` applies, and `--thread`, `--in-reply-to` and
+`--result` on the same retained ORIGINAL body under the shared
+`busBodyThread`, `busBodyInReplyToMatch` and `busBodyResultOutcome`
+own-field rules every bus read applies — a `note`/`context` body's
+thread label, any body's own `inReplyTo` citation and a `work.result`
+body's outcome — so a `payloadDropped` letter, a report
+that kept no envelope or a body carrying no such field never matches —
+never on fields
 the letter dropped. `--limit` caps the page while the result reports `matched`, the
 filtered total before the slice, `omitted`, the filtered rows beyond the
 shown page, and `truncated` — the same honest-truncation pair `work feed

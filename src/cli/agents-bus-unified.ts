@@ -60,7 +60,7 @@ ashlr agents bus inbox [<agent>] [--after <cursor>] [--limit <1..100>] [--thread
 ashlr agents bus follow [<agent>] [--after <cursor>] --duration-ms <1..3600000> [--interval-ms <100..60000>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claimKey>] [--until-reply] --json
 ashlr agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--from <agent>] [--exclude-from <agent>] [--to <ref>] [--with <agent>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claimKey>] [--referent <resolved|unresolved>] [--frame <cli>]
 ashlr agents bus hops [--from <agent>] [--to <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--channel <name>] [--topic <topic>] [--limit <1-${AGENT_BUS_HOPS_MAX_LIMIT}>] [--frame <cli>]
-ashlr agents bus dead-letters [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--priority P0..P3] [--id <id>] [--reason <${BUS_DEAD_LETTER_REASONS.join('|')}>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--body-kind <kind>] [--job <id>] [--key <claimKey>] [--limit <1-100>] [--frame <cli>]
+ashlr agents bus dead-letters [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--priority P0..P3] [--id <id>] [--reason <${BUS_DEAD_LETTER_REASONS.join('|')}>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--body-kind <kind>] [--job <id>] [--key <claimKey>] [--thread <t>] [--in-reply-to <id>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--limit <1-100>] [--frame <cli>]
 ashlr agents bus show <id> [--frame <cli>]
 ashlr agents bus thread <id> [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--with <ref>] [--channel <name>] [--topic <topic>] [--job <id>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_THREAD_READ_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus adapters
@@ -756,8 +756,10 @@ the same citation rule inbox --job applies plus the feed-id and board
 itemId joins: feed jobs and announced jobs match by id, claims by
 declared-key overlap with an announced job or a leased body's job
 citations, next and handoffs by body citation (claimable work names none,
-so next is empty under --job), deadLetters report honestly empty — a
-transport envelope carries no job citation — threads/awaiting/blocked by
+so next is empty under --job), deadLetters by the retained ORIGINAL
+body's job citation — the same busBodyJobMatch join dead-letters --job
+applies, a dropped payload or a body naming no job never matching —
+threads/awaiting/blocked by
 the conversations job query, wakes and inbox by their own job filters,
 mailbox by body citation, the board by its job-carrying-thread rule, the
 sessions section by journal job id, the coordination section reporting
@@ -1003,8 +1005,10 @@ envelopes whose body cites it the same way, claims keep only message
 claims whose resolved leased envelope's own inReplyTo equals it (a claim
 naming no resolved message or no citation never lists), and inbox, wakes
 and the thread sections pass the value to their own reads' in-reply-to
-filters; deadLetters report honestly empty — a transport envelope's
-protocol-v1 bus body declares no inReplyTo field — feed jobs, announced
+filters; deadLetters keep reports whose ORIGINAL retained body cites
+the value through its own inReplyTo field — the same busBodyInReplyToMatch
+join dead-letters --in-reply-to applies, a dropped payload or a body
+citing none never matching — feed jobs, announced
 jobs, board rows, work-board items — every listed envelope is a request,
 which by the board's own request rule cites no in-reply-to — channels,
 sendGate, orgOutbox, sessions,
@@ -1051,8 +1055,10 @@ and wakes pass the value to their own reads' result filters, and the
 thread sections pass it to the shared conversations read's member-message
 result filter — a thread survives when a member message is a work.result
 reporting that outcome, the same whole-thread member match agents
-conversations --result applies — deadLetters report honestly empty, a
-transport envelope's protocol-v1 bus body never being a work.result —
+conversations --result applies — deadLetters keep reports whose
+ORIGINAL retained body is a work.result reporting it, the same
+busBodyResultOutcome join dead-letters --result applies, a dropped
+payload or a body that is no result receipt never matching —
 work-board requests keep those whose body is a work.result reporting it,
 the same busBodyResultOutcome own-field match the board read's own
 --result applies inside its bounded scan (the item's own result field
@@ -1078,8 +1084,10 @@ and wakes pass the value to their own reads' thread filters, and the
 thread sections pass it to the shared conversations read's thread filter
 — a thread survives on any member message whose declared conversation
 bucket equals the label, the same whole-thread member match agents
-conversations --thread applies — deadLetters report honestly empty, a
-transport envelope's protocol-v1 bus body declaring no thread label —
+conversations --thread applies — deadLetters keep reports whose
+ORIGINAL retained body carries the label, the same busBodyThread join
+dead-letters --thread applies, a dropped payload or a body declaring
+no thread never matching —
 while jobs, announced, board, channels, work-board items — the board
 projection exposes no thread label — sendGate, orgOutbox, sessions,
 coordination,
@@ -1263,7 +1271,22 @@ declares a claim key overlapping the value under the same claimKeysOverlap
 verdict every bus read's --key applies — a work.post body's claimKeys
 entries or a work.claim/work.release/work.result body's own claimKey, with
 a dropped payload, a report that kept no envelope or a keyless body never
-matching so unknown stays out; --limit caps the page while matched reports the filtered
+matching so unknown stays out; --thread keeps letters whose retained
+ORIGINAL envelope body carries that v2 thread label under the same
+kind-scoped busBodyThread own-field match every bus read's --thread
+applies — a note/context body's thread field, every other body kind and
+a note declaring none never matching; --in-reply-to keeps letters whose
+retained ORIGINAL envelope body cites that envelope id through its own
+inReplyTo field — the same own-property exact match every bus read's
+--in-reply-to applies, never the replyTo alias or a substring; --result
+keeps letters whose retained ORIGINAL envelope body is a work.result
+reporting that one outcome — the same WORK_RESULT_OUTCOMES vocabulary
+and kind-scoped busBodyResultOutcome own-field match every bus read's
+--result applies, every other body kind and a work.result carrying no
+outcome never matching — all three reading payload.envelope.body the
+sink keeps only when the payload fit the wire bound, so a dropped
+payload, a report that kept no envelope or a body carrying no such
+field never matches and unknown stays out; --limit caps the page while matched reports the filtered
 total, omitted the rows beyond the shown page and truncated marks the cut.
 A verified-missing store reports real
 zeros, an unreadable one unavailable and a scan that cannot finish
@@ -2097,7 +2120,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         priority: priorityArg(), id: one('--id'), reason: reasonArg(),
         from: one('--from'), excludeFrom: one('--exclude-from'), to: one('--to'), with: one('--with'),
         channel: one('--channel'), topic: one('--topic'), bodyKind: one('--body-kind'),
-        job: one('--job'), key: keyArg(), limit: integer(one('--limit'), '--limit') });
+        job: one('--job'), key: keyArg(), thread: one('--thread'), inReplyTo: one('--in-reply-to'),
+        result: resultArg(), limit: integer(one('--limit'), '--limit') });
       if (result.status !== 'ok') {
         if (result.status === 'invalid') {
           out(json ? JSON.stringify(result) : `invalid: ${result.reason}`);

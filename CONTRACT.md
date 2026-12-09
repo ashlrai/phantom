@@ -9064,7 +9064,22 @@ verdict every bus read's `--key` applies — a `work.post` body's
 `claimKeys` entries or a `work.claim`/`work.release`/`work.result`
 body's own `claimKey`, so a `payloadDropped` letter, a report that kept
 no envelope or a keyless body never matches and unknown stays out —
-`limit` (1..100, default the max)
+`thread` keeps letters whose retained ORIGINAL body carries that v2
+thread label under the same kind-scoped `busBodyThread` own-field match
+every bus read's `--thread` applies — a `note`/`context` body's
+`thread` field, every other body kind and a note declaring none never
+matching — `inReplyTo` keeps letters whose retained ORIGINAL body cites
+that envelope id through its own `inReplyTo` field, the same
+own-property exact match every bus read's `--in-reply-to` applies —
+and `result` keeps letters whose retained ORIGINAL body is a
+`work.result` reporting that one `WORK_RESULT_OUTCOMES` outcome, the
+same kind-scoped `busBodyResultOutcome` own-field match every bus
+read's `--result` applies, every other body kind and a `work.result`
+carrying no outcome never matching — all three reading the same
+`payload.envelope.body` the sink retains only when the payload fit the
+wire bound, so a `payloadDropped` letter, a report that kept no
+envelope or a body carrying no such field never matches and unknown
+stays out — `limit` (1..100, default the max)
 caps `letters` while `matched` reports the filtered total, `omitted` the
 filtered rows beyond the shown page and `truncated` marks the cut — the
 same honest-truncation pair `work feed --limit` and the claims list

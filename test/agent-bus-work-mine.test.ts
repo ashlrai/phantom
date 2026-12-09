@@ -1757,7 +1757,7 @@ describe('readBusWorkMine', () => {
    * payloadDropped flag and the kept original transport envelope or null. */
   const deadLetterBody = (over: { id?: string; from?: string; to?: string; kind?: string;
       reason?: string; priority?: string; attempts?: number; payloadDropped?: boolean;
-      withPayload?: boolean; bare?: boolean } = {}) => ({
+      withPayload?: boolean; bare?: boolean; envelopeBody?: unknown } = {}) => ({
     protocol: { version: 1, kind: 'status' },
     correlation_id: 'corr-dead-1',
     payload: {
@@ -1775,7 +1775,7 @@ describe('readBusWorkMine', () => {
       envelope: over.withPayload === false || over.bare === true ? null : {
         id: over.id ?? 'orig-env-1', from: over.from ?? 'agent:nova', to: over.to ?? 'agent:atlas',
         kind: over.kind ?? 'task', priority: over.priority ?? 'P1',
-        body: { kind: 'work', text: 'fake lost work' },
+        body: over.envelopeBody ?? { kind: 'work', text: 'fake lost work' },
         correlationId: 'corr-dead-1', ttlMs: 3_600_000,
       },
     },
@@ -1906,8 +1906,11 @@ describe('readBusWorkMine', () => {
     expect(byLabel.status).toBe('ok');
     if (byLabel.status !== 'ok' || byLabel.deadLetters.status !== 'ok') throw new Error('unreachable');
     expect(byLabel.deadLetters.matched).toBe(0);
-    // The citation filters a transport envelope can never satisfy empty the
-    // section honestly, like `next` under --job.
+    // The citation filters read the retained ORIGINAL body the same joins
+    // `dead-letters` applies — these letters' retained bodies are the
+    // default `{kind:'work'}` record carrying no job, thread, reply or
+    // outcome field, so every one of them stays out, like `next` under
+    // --job.
     for (const extra of [{ job: 'RQ-X' }, { thread: 't-1' }, { result: 'failed' as const },
         { inReplyTo: 'env-1' }] as const) {
       const filtered = readBusWorkMine('atlas', { ...options, ...extra });
@@ -1915,6 +1918,48 @@ describe('readBusWorkMine', () => {
       if (filtered.status !== 'ok' || filtered.deadLetters.status !== 'ok') throw new Error('unreachable');
       expect(filtered.deadLetters).toMatchObject({ matched: 0, items: [] });
     }
+  });
+
+  it('filters dead-letter reports by the retained ORIGINAL body\'s job, thread, reply and result citations', () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova');
+    // Letters whose ORIGINAL mail named atlas, retained bodies carrying
+    // each citation kind the deadLetters section now joins on.
+    postLetter(options, 'dl-job', deadLetterBody({ id: 'orig-job',
+      envelopeBody: { kind: 'work.post', jobId: 'RQ-DL-1', text: 'lost announcement' } }));
+    postLetter(options, 'dl-thread', deadLetterBody({ id: 'orig-thread',
+      envelopeBody: { kind: 'note', thread: 'ops-alerts', text: 'lost note' } }));
+    postLetter(options, 'dl-reply', deadLetterBody({ id: 'orig-reply',
+      envelopeBody: { kind: 'note', inReplyTo: 'env-parent-1', thread: 'ops-alerts', text: 'lost reply' } }));
+    postLetter(options, 'dl-failed', deadLetterBody({ id: 'orig-failed',
+      envelopeBody: { kind: 'work.result', outcome: 'failed', jobId: 'RQ-DL-2' } }));
+    // No provable citation — a keyless retained body, a dropped payload
+    // and a body the report cannot parse all stay out of every match.
+    postLetter(options, 'dl-keyless', deadLetterBody({ id: 'orig-keyless' }));
+    postLetter(options, 'dl-dropped', deadLetterBody({ id: 'orig-dropped',
+      payloadDropped: true, withPayload: false }));
+    postLetter(options, 'dl-bare', deadLetterBody({ bare: true }));
+
+    const deadIds = (extra: { job?: string; thread?: string; inReplyTo?: string;
+        result?: 'reserved' | 'admitted' | 'complete' | 'failed'; from?: string }) => {
+      const result = readBusWorkMine('atlas', { ...options, ...extra });
+      expect(result.status).toBe('ok');
+      if (result.status !== 'ok' || result.deadLetters.status !== 'ok') throw new Error('unreachable');
+      return result.deadLetters.items.map(item => item.id);
+    };
+    // Each filter keeps only the letters whose retained ORIGINAL body
+    // carries that citation — the same joins `dead-letters` applies.
+    expect(deadIds({ job: 'RQ-DL-1' })).toEqual(['dl-job']);
+    expect(deadIds({ job: 'RQ-DL-2' })).toEqual(['dl-failed']);
+    expect(deadIds({ thread: 'ops-alerts' })).toEqual(['dl-thread', 'dl-reply']);
+    expect(deadIds({ inReplyTo: 'env-parent-1' })).toEqual(['dl-reply']);
+    expect(deadIds({ result: 'failed' })).toEqual(['dl-failed']);
+    expect(deadIds({ result: 'complete' })).toEqual([]);
+    // The citation filters compose with each other and with the report
+    // filters — dl-reply is the only letter carrying both labels.
+    expect(deadIds({ thread: 'ops-alerts', inReplyTo: 'env-parent-1' })).toEqual(['dl-reply']);
+    expect(deadIds({ result: 'failed', from: 'nova' })).toEqual(['dl-failed']);
+    expect(deadIds({ result: 'failed', from: 'atlas' })).toEqual([]);
   });
 
   it('lists pending context-reply spool records addressed to the agent', () => {
