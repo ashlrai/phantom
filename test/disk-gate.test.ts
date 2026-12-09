@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { diskGateReading, readRunsDiskGate } from '../src/core/fleet/disk-gate.js';
+import { diskGateFromPublished, diskGateReading, publishedDiskFreeGb, publishedDiskGate, readRunsDiskGate } from '../src/core/fleet/disk-gate.js';
 
 let dir: string;
 const savedFree = process.env.DISKGUARD_FREE_GB;
@@ -102,5 +102,38 @@ describe('readRunsDiskGate env parse parity with dispatchd float()', () => {
     expect(diskGateReading({ freeGb: 40, reuseOnlyBelowGb: Infinity })).toBe('');
     expect(diskGateReading({ freeGb: null, reuseOnlyBelowGb: 100 })).toBe('');
     expect(diskGateReading({ freeGb: 40, reuseOnlyBelowGb: 100 })).toBe(' (reads 40.0 GB free, reuse-only below 100 GB)');
+  });
+});
+
+describe('published disk gate', () => {
+  it('reads admission.disk_free_gb and nothing else', () => {
+    expect(publishedDiskFreeGb({ disk_free_gb: 42.5 })).toBe(42.5);
+    expect(publishedDiskFreeGb({ disk_free_gb: 0 })).toBe(0);
+    for (const admission of [null, undefined, 'x', 4, [], {}, { disk_free_gb: '40' }, { disk_free_gb: NaN }, { disk_free_gb: Infinity }]) {
+      expect(publishedDiskFreeGb(admission)).toBeNull();
+    }
+  });
+
+  it('weighs a published figure by the same threshold the live read applies', () => {
+    expect(diskGateFromPublished(40)).toEqual({ freeGb: 40, reuseOnlyBelowGb: 100, reuseOnly: true });
+    expect(diskGateFromPublished(250)).toEqual({ freeGb: 250, reuseOnlyBelowGb: 100, reuseOnly: false });
+    // dispatchd fails closed to 0 GB when its statvfs fails; the published
+    // 0 reads below the threshold exactly like the live path's 0.
+    expect(diskGateFromPublished(0)).toMatchObject({ reuseOnly: true });
+    process.env.DISK_REUSE_ONLY_GB = '300';
+    expect(diskGateFromPublished(250)).toMatchObject({ reuseOnlyBelowGb: 300, reuseOnly: true });
+    for (const freeGb of [null, NaN, Infinity, -Infinity]) {
+      expect(diskGateFromPublished(freeGb)).toBeNull();
+    }
+  });
+
+  it('builds the gate from raw status.json text and degrades to null', () => {
+    expect(publishedDiskGate('{"admission":{"disk_free_gb":40}}'))
+      .toEqual({ freeGb: 40, reuseOnlyBelowGb: 100, reuseOnly: true });
+    expect(publishedDiskGate('{"admission":{"disk_free_gb":5000}}'))
+      .toMatchObject({ freeGb: 5000, reuseOnly: false });
+    for (const status of ['', 'not json', 'null', '[]', '{}', '{"admission":{}}', '{"admission":{"disk_free_gb":"x"}}', '{"admission":null}']) {
+      expect(publishedDiskGate(status)).toBeNull();
+    }
   });
 });

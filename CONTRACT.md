@@ -520,12 +520,14 @@ mark (lane-open supply counts only in the total), the result exposes
 `diskGuardedRows` across all market-evaluated rows, and the
 `fleet.lane-starve.v1` CLI report exposes `disk_guarded_rows`; all stay
 `null` when the `queue/run` listing cannot be read. The CLI report also
-exposes `disk_gate` — the measured runs-volume reading behind the marks
-(`free_gb`, `reuse_only_below_gb`, `reuse_only`, the same `statvfs` /
-`DISK_REUSE_ONLY_GB` / `DISKGUARD_TEST` verdict `fleet.unfed.v1` reports as
-`diskGate`, read through the shared `readRunsDiskGate` in
-`src/core/fleet/disk-gate.ts`), null when the caller supplies no reading
-and null fields when the volume cannot be measured. A carried mark is live
+exposes `disk_gate` — the runs-volume reading behind the marks
+(`free_gb`, `reuse_only_below_gb`, `reuse_only`): dispatchd's own
+published `admission.disk_free_gb` sample when status.json carries it —
+the frozen figure its reuse-only verdict derives from — else the live
+`statvfs`/`DISK_REUSE_ONLY_GB`/`DISKGUARD_TEST` reading, both through
+`src/core/fleet/disk-gate.ts` and matching the `diskGate` verdict
+`fleet.unfed.v1` reports — null when neither source measured and null
+fields when the volume cannot be measured. A carried mark is live
 deferral evidence only while `reuse_only` is not false — on a recovered
 volume the marks are stale leftovers, not a live block, and the text
 footer says so; an unmeasured or absent gate keeps marks as evidence,
@@ -2739,6 +2741,43 @@ service evidence only. `explainRoutes(root, nowSeconds)` adds the digest as
 here routes, weights or applies anything. See
 [typed routing](docs/ROUTING.md#dispatcher-observation).
 
+`router/lane-auto-decisions.ts` exports `foldLaneAutoDecisions(texts, path, truncated)`,
+`readLaneAutoDecisions({journalPath?, limit?})` and
+`laneAutoReceiptFrom(raw)`, producing a `route.lane-auto-decisions.v1`
+digest of the resident fleet's lane-auto receipt stream — the
+`route.lane-auto.v1` `autoModel` receipts the runtime dispatch journal
+(`~/.ashlr/fleet/runtime/runs.jsonl`, `runsJournalPath()`) carries when a
+lane's `models.json` entry resolves `auto`. `laneAutoReceiptFrom` validates
+one parsed `autoModel` value against the producer contract — schema
+`route.lane-auto.v1`, lane in `FLEET_ENGINES`, tier in the routing-tier
+vocabulary, `via` a bounded `models.json` key, `reason` in
+`scored`/`threshold-fallback`/`held`, positive finite `minimumSamples`,
+`model` null or bounded text (a non-string value folds as unnamed, never
+fails the receipt), and a `candidates` array — returning null for anything
+the producer could not have written. The read retains the newest
+`LANE_AUTO_JOURNAL_LIMIT` (`RUNS_JOURNAL_MAX_BYTES`, 2 MiB) of the current
+journal and its `.1.jsonl` rotation predecessor via `readLedgerTail` —
+symlink and non-file refusals included, combined so any successful tail
+reads — and reports `state` (`read`/`missing`/`unreadable`/`not-file`),
+`truncated`, `dispatch_rows`, `receipts`, `invalid_rows`, per-config
+(`lane`/`tier`/`via`) cells capped at 32 most-receipts-first with
+`configs_omitted`, and the `oldest_at`/`newest_at` ISO window over
+receipt-carrying rows (null when none recorded). A dispatch row counts
+only under the writer's contract (`v: 1`, `type: 'dispatch'`, parseable
+`at`, item id, `dispatched` boolean); `landing` rows are skipped as the
+journal's other record kind. Each cell tallies `scored`,
+`threshold_fallback` and `held` receipts and carries the newest valid
+receipt's detail — `at`, `reason`, `model`, `minimum_samples`, up to
+sixteen validated `candidates` score rows (`model`, `samples`,
+`held_merge_rate`, `first_pass_ci_rate`, `usd_per_held_merge`) with
+`candidates_omitted` for validated entries beyond the bound. Malformed
+candidate entries drop while the receipt stands. `explainRoutes(root,
+nowSeconds, journalPath?)` adds the digest as `lane_auto` on both the
+available and unavailable reports; `journalPath` is the test seam since
+the journal lives under the ASHLR home, not the runs dir. Nothing here
+routes, weights or applies anything. See
+[lane-auto scoring](docs/ROUTER-CATALOG.md).
+
 `run/model-mode-data.ts` owns `ModeTier = lite|normal|ultra|fusion`, the exact
 model classifications and their capability order. `ModelEntry.modeTier` is
 required and excludes fusion (a composition). `RouteRequest.mode?` requests a
@@ -3305,7 +3344,12 @@ and stays null when the listing or ready.tsv is unavailable; published
 `unfed_capacity` verdicts are the dispatcher's own and are not folded with
 the live mark set. `currentUnfed`'s optional fifth argument is the
 `UnfedDiskGate` reading (`freeGb`, `reuseOnlyBelowGb`, `reuseOnly`) of the
-runs volume behind those marks: dispatchd writes a mark only while its
+runs volume behind those marks — the fallback live read, since the report
+prefers dispatchd's own published `admission.disk_free_gb` sample when
+status.json carries it (the frozen figure its `disk_reuse_only` verdict
+derives from; a fresh `statvfs` can disagree with that frozen verdict in
+both directions while the daemon keeps applying it): dispatchd writes a
+mark only while its
 reuse-only gate is active but leaves it in place after the volume recovers
 until the job launches, so a carried mark is live evidence only while
 `reuseOnly` is not false — on a recovered volume the mark is a stale
@@ -3313,7 +3357,8 @@ leftover that records ordinary market codes and can count as `feedable`,
 while `diskGuardedRows` still totals the carried marks. An unmeasured gate
 (`null`, or `reuseOnly: null`) keeps marks as evidence, matching dispatchd's
 fail-closed disk read. The report exposes the reading as `diskGate` (null
-when the caller supplies none); `readUnfedReport` measures the runs root
+when neither the published sample nor the caller's read measured);
+`readUnfedReport` measures the runs root
 with the same `statvfs`/`DISK_REUSE_ONLY_GB`/`DISKGUARD_TEST` +
 `DISKGUARD_FREE_GB` seams dispatchd applies.
 `unfedExitCode(report)` returns 2 when freshness

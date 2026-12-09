@@ -26,7 +26,7 @@ export function parseContractCliArgs(argv) {
       opts.version = val;
     } else if (arg === '--out') {
       const val = argv[++i];
-      if (!val) throw new Error('Missing value for --out');
+      if (!val || val.startsWith('-')) throw new Error('Missing value for --out');
       opts.out = val;
     } else {
       throw new Error(`Unknown argument: ${arg}`);
