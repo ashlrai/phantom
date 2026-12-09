@@ -1,78 +1,38 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { constants } from 'node:fs';
-import { mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
-import { z } from 'zod';
 import { readKillState, readPauseState } from '../comms-agent/policy.js';
 import { TASK_CLASSES } from '../decide/registry.js';
 import { postureEvidence } from '../queue/route-explain.js';
 import { loadRouteSources } from '../routing/decision-candidates.js';
 import { routeIdSchema, routeRequestSchema, routeTierSchema, type RouteDecision } from '../routing/decision-schema.js';
 import { decideRoute } from '../routing/decision.js';
+import {
+  costSchema, idSchema, parentSchema, readBounded, readSubagentRecord,
+  tools, writeSubagentRecord, type SubagentOptions, type SubagentRecord,
+} from './store.js';
 
 export const MAX_SUBAGENT_DEPTH = 3;
-const tools = ['read', 'search', 'edit', 'test', 'shell', 'web'] as const;
-const costSchema = z.enum(['local', 'included', 'metered']);
-const idSchema = z.string().regex(/^sa-[a-f0-9]{16}$/);
-const parentSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
-export const subagentRecordSchema = z.object({
-  schema: z.literal('subagent.v1'), id: idSchema, parent_id: parentSchema,
-  depth: z.number().int().positive(), tier: routeTierSchema,
-  lane: routeIdSchema.nullable(), model: z.string().nullable(),
-  tools_allowed: z.array(z.enum(tools)), write_scope: z.array(z.string()),
-  max_tokens: z.number().int().positive(), max_cost_class: costSchema,
-  state: z.enum(['planned', 'held', 'refused', 'running', 'completed', 'failed']),
-  result_ref: z.string().nullable(), created_at: z.string().datetime(),
-  reason_codes: z.array(z.string()), task_digest: z.string().regex(/^[a-f0-9]{64}$/),
-}).strict();
-export type SubagentRecord = z.infer<typeof subagentRecordSchema>;
-export interface SubagentOptions {
-  home?: string; runsRoot?: string; nowMs?: number;
-  kill?: () => 'active' | 'inactive' | 'unknown'; paused?: () => boolean;
-}
 export interface SubagentSpawnInput {
   parent_id: string; tier: SubagentRecord['tier']; task: string;
   tools_allowed?: string[]; write_scope?: string[]; max_tokens?: number;
   max_cost_class?: SubagentRecord['max_cost_class']; task_class?: typeof TASK_CLASSES[number];
   repo?: string; apply?: boolean;
 }
+
+// The record store (schema, record IO, the list/result reads) lives in
+// `store.ts` so the read-only MCP adapter can serve it without pulling this
+// module's routing graph into the Tier-1 import closure. Re-export the whole
+// store surface so every existing `from './spawn.js'` importer keeps working.
+export {
+  listSubagents, readSubagentRecord, readSubagentRecords, subagentRecordSchema, writeSubagentRecord,
+} from './store.js';
+export type { SubagentOptions, SubagentRecord } from './store.js';
+
 const costRank = { local: 0, included: 1, metered: 2 };
 const tierRank = { fast: 0, mid: 1, work: 2, frontier: 3 };
 const tokens = { fast: 16000, mid: 32000, work: 64000, frontier: 200000 };
 const object = (v: unknown): Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
-const store = (options: SubagentOptions) => join(options.home ?? homedir(), '.ashlr/subagents');
-
-async function readBounded(path: string): Promise<unknown> {
-  try {
-    const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const stat = await fd.stat();
-      if (!stat.isFile() || stat.size > 1024 * 1024) return null;
-      const buffer = Buffer.alloc(1024 * 1024 + 1);
-      const { bytesRead } = await fd.read(buffer, 0, buffer.length, 0);
-      return bytesRead > 1024 * 1024 ? null : JSON.parse(buffer.subarray(0, bytesRead).toString('utf8'));
-    } finally { await fd.close(); }
-  } catch { return null; }
-}
-
-export async function readSubagentRecord(id: string, options: SubagentOptions = {}): Promise<SubagentRecord | null> {
-  if (!idSchema.safeParse(id).success) return null;
-  const parsed = subagentRecordSchema.safeParse(await readBounded(join(store(options), `${id}.json`)));
-  return parsed.success && parsed.data.id === id ? parsed.data : null;
-}
-
-export async function writeSubagentRecord(record: SubagentRecord, options: SubagentOptions = {}): Promise<void> {
-  const valid = subagentRecordSchema.parse(record);
-  const dir = store(options);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const tmp = join(dir, `.${valid.id}-${randomBytes(8).toString('hex')}.tmp`);
-  try {
-    const fd = await open(tmp, 'wx', 0o600);
-    try { await fd.writeFile(JSON.stringify(valid) + '\n'); } finally { await fd.close(); }
-    await rename(tmp, join(dir, `${valid.id}.json`));
-  } finally { await unlink(tmp).catch(() => {}); }
-}
 
 function normalizeScope(path: string): string | null {
   if (!path || path.includes('\0') || posix.isAbsolute(path) || win32.isAbsolute(path)) return null;
@@ -160,16 +120,4 @@ export async function planSubagentSpawn(input: SubagentSpawnInput, options: Suba
   return { schema: 'subagent.spawn.v1' as const, ok, dry_run: !input.apply, applied: false as const, record, parent, routing,
     reason_codes: record.reason_codes,
     next_step: 'Wire child scope into the dispatch admission path (dispatchd/node-router lease carries subagent scope and the sandbox enforces write_scope) under Security review, then flip held to dispatched.' };
-}
-
-/** Every valid subagent record, oldest first, at most `limit`. A missing store is an empty list. */
-export async function readSubagentRecords(options: SubagentOptions = {}, limit = 500): Promise<SubagentRecord[]> {
-  const names = await readdir(store(options)).catch(() => [] as string[]);
-  const records = await Promise.all(names.filter(n => n.endsWith('.json')).slice(0, limit).map(n => readSubagentRecord(n.slice(0, -5), options)));
-  return records.filter((r): r is SubagentRecord => r !== null).sort((a, b) => a.created_at.localeCompare(b.created_at));
-}
-
-export async function listSubagents(parentId: string, options: SubagentOptions = {}) {
-  const subagents = (await readSubagentRecords(options, Infinity)).filter(r => r.parent_id === parentId);
-  return { schema: 'subagent.list.v1' as const, parent_id: parentId, count: subagents.length, subagents };
 }
