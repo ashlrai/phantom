@@ -29,7 +29,7 @@ function register(root: string, ...handles: string[]): void {
  * payloadDropped flag and the kept original transport envelope or null. */
 const deadLetterBody = (over: { id?: string; from?: string; to?: string; kind?: string;
     reason?: string; priority?: string; attempts?: number; payloadDropped?: boolean;
-    withPayload?: boolean; bare?: boolean; bogusReason?: boolean } = {}) => ({
+    withPayload?: boolean; bare?: boolean; bogusReason?: boolean; envelopeBody?: unknown } = {}) => ({
   protocol: { version: 1, kind: 'status' },
   correlation_id: 'corr-dead-1',
   payload: {
@@ -47,7 +47,7 @@ const deadLetterBody = (over: { id?: string; from?: string; to?: string; kind?: 
     envelope: over.withPayload === false || over.bare === true ? null : {
       id: over.id ?? 'orig-env-1', from: over.from ?? 'agent:nova', to: over.to ?? 'agent:atlas',
       kind: over.kind ?? 'task', priority: over.priority ?? 'P1',
-      body: { kind: 'work', text: 'fake lost work' },
+      body: over.envelopeBody ?? { kind: 'work', text: 'fake lost work' },
       correlationId: 'corr-dead-1', ttlMs: 3_600_000,
     },
   },
@@ -154,6 +154,47 @@ describe('readBusDeadLetters', () => {
     expect(ok(readBusDeadLetters({ ...base, before: cutoff })).letters.map(i => i.id)).toEqual(['dl-a', 'dl-b', 'dl-c']);
     // --priority keeps the letter's own band.
     expect(ok(readBusDeadLetters({ ...base, priority: 'P0' })).matched).toBe(0);
+  });
+
+  it('filters by claim-key overlap on the retained ORIGINAL envelope body', () => {
+    const options = setup();
+    register(options.root, 'atlas', 'nova');
+    // A work.post body declaring two claim keys — the same evidence a live
+    // work.post envelope carries, retained inside the letter's payload.
+    postLetter(options, 'dl-post', deadLetterBody({ id: 'orig-post',
+      envelopeBody: { kind: 'work.post', text: 'lost announcement',
+        claimKeys: ['repo:acme/app', 'path:acme/app:src/**'] } }));
+    // A work.claim body's own claimKey — single-key evidence.
+    postLetter(options, 'dl-claim', deadLetterBody({ id: 'orig-claim',
+      envelopeBody: { kind: 'work.claim', claimKey: 'queue:job-9', text: 'lost claim' } }));
+    // A work.result body's own claimKey under a different repo.
+    postLetter(options, 'dl-result', deadLetterBody({ id: 'orig-result',
+      envelopeBody: { kind: 'work.result', claimKey: 'repo:other/repo', outcome: 'complete' } }));
+    // The default retained body declares no claim keys — never matches.
+    postLetter(options, 'dl-keyless', deadLetterBody({ id: 'orig-keyless' }));
+    // A dropped payload kept no envelope — unknown stays out, never a match.
+    postLetter(options, 'dl-dropped', deadLetterBody({ id: 'orig-dropped',
+      payloadDropped: true, withPayload: false }));
+    // A body the report cannot parse keeps no provable retained body either.
+    postLetter(options, 'dl-bare', deadLetterBody({ bare: true }));
+
+    const base = { root: options.root, now: options.now };
+    const ids = (key: string) => ok(readBusDeadLetters({ ...base, key })).letters.map(i => i.id);
+    // A repo: query overlaps declared repo: AND path: keys in that repo.
+    expect(ids('repo:acme/app')).toEqual(['dl-post']);
+    // A path: query overlaps a declared path: glob in the same repo.
+    expect(ids('path:acme/app:src/components/Button.tsx')).toEqual(['dl-post']);
+    // Same-kind keys only otherwise: queue: never crosses to repo:.
+    expect(ids('queue:job-9')).toEqual(['dl-claim']);
+    expect(ids('repo:other/repo')).toEqual(['dl-result']);
+    // A well-formed key nothing declares is an honest empty match.
+    expect(ids('pr:acme/app#7')).toEqual([]);
+    // Filters compose: --to still narrows inside the key match.
+    expect(ok(readBusDeadLetters({ ...base, key: 'repo:acme/app', to: 'atlas' })).matched).toBe(1);
+    // Malformed values are invalid reads, never widened or empty pages.
+    for (const bad of ['bogus', 'repo:', 'queue:has space', '', 'repo:bad key/name']) {
+      expect(readBusDeadLetters({ ...base, key: bad }), bad).toMatchObject({ status: 'invalid' });
+    }
   });
 
   it('keeps only the --to agent and --with peer exchange on the ORIGINAL endpoints, either direction', () => {
@@ -333,6 +374,34 @@ describe('agents bus dead-letters (cli)', () => {
     expect(noTopic.json).toMatchObject({ matched: 0, letters: [] });
     const badTopic = await run(['dead-letters', '--topic', 'BAD TOPIC!'], options.root);
     expect(badTopic.code).toBe(2);
+  });
+
+  it('filters by --key on the retained original body and refuses a malformed key', async () => {
+    const options = setup(Date.now());
+    register(options.root, 'atlas', 'nova');
+    postLetter(options, 'dl-post', deadLetterBody({ id: 'orig-post',
+      envelopeBody: { kind: 'work.post', text: 'lost announcement', claimKeys: ['repo:acme/app'] } }));
+    postLetter(options, 'dl-claim', deadLetterBody({ id: 'orig-claim',
+      envelopeBody: { kind: 'work.claim', claimKey: 'queue:job-9' } }));
+    postLetter(options, 'dl-keyless', deadLetterBody({ id: 'orig-keyless' }));
+
+    const byRepo = await run(['dead-letters', '--key', 'repo:acme/app'], options.root);
+    expect(byRepo.code).toBe(0);
+    expect(byRepo.json).toMatchObject({ matched: 1 });
+    expect(byRepo.json.letters.map((item: { id: string }) => item.id)).toEqual(['dl-post']);
+
+    const byQueue = await run(['dead-letters', '--key', 'queue:job-9'], options.root);
+    expect(byQueue.json.letters.map((item: { id: string }) => item.id)).toEqual(['dl-claim']);
+
+    // A path: glob is wider than the printable-label bound — spaces and
+    // wildcards are legal claim-key syntax, never a usage error; a glob in
+    // a repo nothing declares is an honest empty match.
+    const byPath = await run(['dead-letters', '--key', 'path:other/repo:src/my dir/**'], options.root);
+    expect(byPath.code).toBe(0);
+    expect(byPath.json).toMatchObject({ matched: 0, letters: [] });
+
+    const bad = await run(['dead-letters', '--key', 'bogus'], options.root);
+    expect(bad.code).toBe(2);
   });
 
   it('filters to the --to/--with exchange and refuses --with without --to', async () => {

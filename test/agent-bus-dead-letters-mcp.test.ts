@@ -59,7 +59,7 @@ function register(handle: string) {
  * protocol status whose payload carries the deadLetter summary, the
  * payloadDropped flag and the kept original transport envelope or null. */
 const deadLetterBody = (over: { id?: string; from?: string; to?: string; kind?: string;
-    reason?: string; attempts?: number; payloadDropped?: boolean } = {}) => ({
+    reason?: string; attempts?: number; payloadDropped?: boolean; envelopeBody?: unknown } = {}) => ({
   protocol: { version: 1, kind: 'status' },
   correlation_id: 'corr-dead-1',
   payload: {
@@ -75,7 +75,7 @@ const deadLetterBody = (over: { id?: string; from?: string; to?: string; kind?: 
     envelope: {
       id: over.id ?? 'orig-env-1', from: over.from ?? 'agent:nova', to: over.to ?? 'agent:atlas',
       kind: over.kind ?? 'task', priority: 'P1',
-      body: { kind: 'work', text: 'fake lost work' },
+      body: over.envelopeBody ?? { kind: 'work', text: 'fake lost work' },
       correlationId: 'corr-dead-1', ttlMs: 3_600_000,
     },
   },
@@ -107,7 +107,8 @@ describe('ashlr_agent_bus_dead_letters registration', () => {
         limit: { type: 'integer' }, reason: { type: 'string' },
         id: { type: 'string' }, from: { type: 'string' }, excludeFrom: { type: 'string' },
         to: { type: 'string' }, with: { type: 'string' }, channel: { type: 'string' },
-        topic: { type: 'string' }, bodyKind: { type: 'string' }, priority: { type: 'string' },
+        topic: { type: 'string' }, bodyKind: { type: 'string' }, key: { type: 'string' },
+        priority: { type: 'string' },
         since: { type: 'string' }, before: { type: 'string' }, contains: { type: 'string' },
       },
     });
@@ -122,6 +123,7 @@ describe('ashlr_agent_bus_dead_letters argument gates', () => {
       { id: 'has space' }, { id: '' }, { id: 'x'.repeat(129) }, { from: 5 }, { to: null },
       { channel: 'Bad Channel' }, { channel: '-lead' }, { topic: 'has space' },
       { since: 123 }, { since: '-1h' }, { before: 'soon' }, { contains: '' }, { contains: 'x'.repeat(513) },
+      { key: 'bogus' }, { key: 'repo:' }, { key: 'queue:has space' }, { key: '' }, { key: 5 }, { key: null },
       { with: 'agent:peer' }, // `with` without `to` — no exchange to bind
     ];
     for (const args of bad) {
@@ -250,6 +252,34 @@ describe('ashlr_agent_bus_dead_letters read', () => {
     expect(page['matched']).toBe(3);
     expect(page['omitted']).toBe(2);
     expect(page['truncated']).toBe(true);
+  });
+
+  it('filters by claim-key overlap on the retained ORIGINAL envelope body', async () => {
+    register('nova');
+    register('atlas');
+    postLetter('dl-post', deadLetterBody({ id: 'orig-post',
+      envelopeBody: { kind: 'work.post', text: 'lost announcement', claimKeys: ['repo:acme/app'] } }));
+    postLetter('dl-claim', deadLetterBody({ id: 'orig-claim',
+      envelopeBody: { kind: 'work.claim', claimKey: 'queue:job-9' } }));
+    // The default retained body declares no claim keys — never matches,
+    // and neither does a letter whose body never parsed.
+    postLetter('dl-keyless', deadLetterBody({ id: 'orig-keyless' }));
+    postLetter('dl-bare', { not: 'a dead letter' });
+
+    const ids = async (args: Record<string, unknown>) => {
+      const page = payload(await callNativeTool(NAME, args));
+      expect(page['status'], JSON.stringify(args)).toBe('ok');
+      return (page['letters'] as LetterRow[]).map(letter => letter.id);
+    };
+    expect(await ids({ key: 'repo:acme/app' })).toEqual(['dl-post']);
+    expect(await ids({ key: 'queue:job-9' })).toEqual(['dl-claim']);
+    // A path: glob wider than the printable-label bound is legal syntax —
+    // a repo nothing declares is an honest empty match, not a refusal.
+    expect(await ids({ key: 'path:other/repo:src/my dir/**' })).toEqual([]);
+    expect(await ids({ key: 'pr:acme/app#7' })).toEqual([]);
+    // The key filter composes with the report filters.
+    expect(await ids({ key: 'repo:acme/app', to: 'agent:atlas' })).toEqual(['dl-post']);
+    expect(await ids({ key: 'repo:acme/app', reason: 'expired' })).toEqual([]);
   });
 
   it('keeps unavailable honest — a damaged store never reads as an empty sink', async () => {

@@ -48,6 +48,26 @@ export function busDeadLetterReport(body: unknown): BusDeadLetterReport | null {
   };
 }
 
+/**
+ * The ORIGINAL envelope body a dead-letter letter retained —
+ * `payload.envelope.body`, present only when the sink kept the full
+ * original transport envelope (`payloadDropped: false`); `null` when the
+ * payload was dropped (`envelope: null`), the retained shape cannot be
+ * proven, or the letter body never parsed. Read defensively like the
+ * report beside it: stored envelopes are untrusted data, so a malformed
+ * retained envelope yields null — never a guessed body a claim-key match
+ * could widen on. Only the claim-key readers consume this; the report
+ * fields keep their own narrower parse.
+ */
+export function busDeadLetterRetainedBody(body: unknown): unknown {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return null;
+  const payload = (body as Record<string, unknown>).payload;
+  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const envelope = (payload as Record<string, unknown>).envelope;
+  if (envelope === null || typeof envelope !== 'object' || Array.isArray(envelope)) return null;
+  return (envelope as Record<string, unknown>).body ?? null;
+}
+
 /** The classified failure reason a parsed report carries: the recorded
  * reason when it is one of the router's closed set, `other` for anything
  * else — including a letter whose body never parsed. */

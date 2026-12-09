@@ -83,16 +83,29 @@ describe('fleet_bus_dead_letters argument parsing', () => {
     const parsed = parseFleetBusDeadLettersArgs({
       limit: 10, reason: 'expired', id: 'dl-abc', from: 'agent:boss', excludeFrom: 'agent:spammer',
       to: 'agent:worker', with: 'agent:peer', channel: 'ops', topic: 'alerts', bodyKind: 'task',
-      priority: 'P0', since: '1800000000000', before: '1700000000000', contains: '  Exhausted   Report ',
+      key: 'repo:acme/app', priority: 'P0', since: '1800000000000', before: '1700000000000',
+      contains: '  Exhausted   Report ',
     });
     expect(parsed).toMatchObject({
       limit: 10,
       filters: {
         reason: 'expired', id: 'dl-abc', from: 'agent:boss', excludeFrom: 'agent:spammer',
         to: 'agent:worker', with: 'agent:peer', channel: 'ops', topic: 'alerts', bodyKind: 'task',
-        priority: 'P0', since: 1800000000000, before: 1700000000000, contains: 'exhausted report',
+        key: 'repo:acme/app', priority: 'P0', since: 1800000000000, before: 1700000000000,
+        contains: 'exhausted report',
       },
     });
+  });
+
+  it('accepts the wider claim-key grammar — a path glob with spaces is not a label', () => {
+    // `key` validates through parseClaimKey, never the printable-label bound:
+    // path globs may carry spaces and wildcards up to 256 chars.
+    expect(parseFleetBusDeadLettersArgs({ key: 'path:acme/app:src/my dir/**' }))
+      .toMatchObject({ filters: { key: 'path:acme/app:src/my dir/**' } });
+    expect(parseFleetBusDeadLettersArgs({ key: 'queue:job-9' }))
+      .toMatchObject({ filters: { key: 'queue:job-9' } });
+    expect(parseFleetBusDeadLettersArgs({ key: 'pr:acme/app#12' }))
+      .toMatchObject({ filters: { key: 'pr:acme/app#12' } });
   });
 
   it('refuses --with without --to, the same pairing the CLI invalid result enforces', () => {
@@ -115,6 +128,7 @@ describe('fleet_bus_dead_letters argument parsing', () => {
       { since: 'never' }, { since: 5 }, { since: '' }, { since: '1960-01-01T00:00:00.000Z' },
       { before: 'never' }, { before: 5 }, { before: '' }, { before: '1960-01-01T00:00:00.000Z' },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },
+      { key: 'bogus' }, { key: 'repo:' }, { key: 'queue:has space' }, { key: '' }, { key: 5 }, { key: null },
     ]) expect(parseFleetBusDeadLettersArgs(bad)).toBeNull();
   });
 });
@@ -127,9 +141,9 @@ describe('fleet_bus_dead_letters reader', () => {
       return okResult({ matched: 3, omitted: 2, truncated: true });
     };
     const result = await readFleetBusDeadLetters(
-      parseFleetBusDeadLettersArgs({ reason: 'exhausted', to: 'agent:worker', limit: 10 })!,
+      parseFleetBusDeadLettersArgs({ reason: 'exhausted', to: 'agent:worker', key: 'repo:acme/app', limit: 10 })!,
       { read });
-    expect(seen).toEqual([{ reason: 'exhausted', to: 'agent:worker', limit: 10 }]);
+    expect(seen).toEqual([{ reason: 'exhausted', to: 'agent:worker', key: 'repo:acme/app', limit: 10 }]);
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       status: 'ok', source: 'available', matched: 3, omitted: 2, truncated: true,
@@ -191,6 +205,7 @@ describe('fleet_bus_dead_letters MCP tool', () => {
     [{ priority: 'P9' }], [{ channel: 'Has Space' }], [{ topic: 'Bad Topic!' }],
     [{ since: 'never' }], [{ before: 'never' }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
     [{ id: 'has space' }], [{ from: 5 }], [{ extra: 1 }], [{ agent: 'worker' }],
+    [{ key: 'bogus' }], [{ key: 'repo:' }], [{ key: 'queue:has space' }], [{ key: '' }], [{ key: 5 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const busDeadLetters = vi.fn();
     const client = await connect({ status: async () => ({}), loop: async () => ({}), busDeadLetters });
