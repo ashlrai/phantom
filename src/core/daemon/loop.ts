@@ -5394,7 +5394,31 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('route-shadow-eval-sync', async signal => {
         const { syncRouteShadowEvaluations } = await import('../router/shadow-request-sync.js');
-        const result = await syncRouteShadowEvaluations({ signal });
+        const { appendRouteShadowEvalPass, appendRouteShadowEvalPassError } = await import('../improve/route-shadow-eval-pass-journal.js');
+        let result;
+        try {
+          result = await syncRouteShadowEvaluations({ signal });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead fold leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendRouteShadowEvalPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('route-shadow-eval-sync: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a dark evidence
+        // pipeline (an unreadable request journal, per-policy eval or
+        // record-append failures the watermark still passes, a backlog
+        // outpacing the per-run cap, malformed request rows, a deferred
+        // evidence read) stops looking identical to a healthy quiet
+        // window — 'read' either way. A journal problem must never
+        // surface as a pass failure.
+        try {
+          appendRouteShadowEvalPass(result);
+        } catch { /* pass journal is observability only */ }
         // 'deferred' means every required evidence read failed with valid
         // rows still pending — degraded, retried next pass.
         return settleOffTickSyncState('route-shadow-eval-sync', result.state);

@@ -307,6 +307,28 @@ either way, and before the journal the refusal count was not even
 reported. There is no stall item: the job launches only while
 self-improvement is armed on the cadence, so silence is a designed
 absence.
+Every completed `route-shadow-eval-sync` pass journals one bounded row
+to `metrics/improve-route-shadow-eval.jsonl`
+(`src/core/improve/route-shadow-eval-pass-journal.ts`) — healthy
+passes included, so the journal doubles as the pass's heartbeat —
+carrying the request journal's read state and the fold tallies the
+tick wrapper used to drop: `requests_seen`, `invalid_rows`,
+`evaluated`, `failed`, `deferred_rows` and the watermark `offset`.
+Per-policy evaluate/record throws (`failed`) still advance the
+watermark, so a persistently throwing evaluation or a broken
+route.shadow.jsonl append silently drops real request evidence while
+the pass reports 'read'; a request backlog outpacing the per-run cap,
+malformed request lines and a 'deferred' pass on a failed evidence
+read all looked identical to a healthy quiet window. The row
+classifies those into bounded signals (`src-requests-<state>`,
+`eval-failures`, `evidence-deferred`, `deferred-rows`,
+`invalid-rows`, `pass-error`), and
+`route-shadow-eval-pass-backlog.ts` folds recurring adverse signals
+into `improve discover` on the sibling bars — three adverse rows
+across two UTC days, still seen inside the last day, no clean pass
+since. A missing request journal stays a designed absence (typed-route
+sampling never ran), and there is no stall item for the same
+self-improvement-armed reason as the siblings.
 A `swapout-sync` off-tick job runs on every resident tick — outside the
 `selfImprove` cadence, since it is host evidence rather than queue work —
 and folds the bridge's latest `memstat.json` sample into
