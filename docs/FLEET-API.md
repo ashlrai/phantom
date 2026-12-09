@@ -582,8 +582,10 @@ this one carries `remote: true`; the 2D map draws those together in an
 
 `phm nodes pool [--json]` shows the joined Macs as one pool, this Mac first:
 online, offline or unknown, free slots, running jobs, load, free memory and disk,
-whether offload is on, when it was last seen, and a total such as "2 Macs, 11
-free slots". `--json` is `phantom.nodes-pool.v1`, and
+whether offload is on, when it was last seen, and a total line such as "2 Macs,
+11 free slots, 3 jobs running" — the running count names any Macs that do not
+report theirs, and says "running jobs unknown" when none does. `--json` is
+`phantom.nodes-pool.v1`, and
 `GET /api/verse/fleet/control/nodes-pool` serves the same report to the
 Machines card on the desktop and phone Home. Unknown facts say `unknown` and stay
 out of the total (`total.slotsUnknown` counts online Macs whose slots were not

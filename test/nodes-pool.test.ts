@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdNodes } from '../src/cli/nodes.js';
 import type { HostStats, NodeRecord, NodesState } from '../src/core/drive/nodes/state.js';
-import { NODES_POOL_SCHEMA, poolText, readNodesPool } from '../src/core/fleet/nodes-pool.js';
+import { NODES_POOL_SCHEMA, poolText, readNodesPool, type NodesPool, type PoolNode } from '../src/core/fleet/nodes-pool.js';
 import { readNodesDoctor } from '../src/core/fleet/nodes-doctor.js';
 import type { NodesRegistry, NodesViewDeps } from '../src/core/fleet/nodes-view.js';
 import { createFleetNodesPoolApi } from '../src/core/verse/fleet-nodes-pool-api.js';
@@ -47,7 +47,7 @@ describe('readNodesPool', () => {
     expect(pool.nodes[0]).toMatchObject({ name: 'node-a', isSelf: true, status: 'online', freeSlots: 3, jobsRunning: [], load: 1, freeMemoryBytes: 24 * GIB,
       freeMemoryPercent: 75, freeDiskGb: 214.7, offload: 'off', lastSeen: '2026-11-17T12:00:00.000Z' });
     expect(pool.total).toMatchObject({ macs: 1, online: 1, freeSlots: 3, slotsUnknown: 0, jobsRunning: 0, jobsUnknown: 0, line: '1 Mac, 3 free slots' });
-    expect(poolText(pool).split('\n')[0]).toBe('1 Mac, 3 free slots. Offload is off on this Mac.');
+    expect(poolText(pool).split('\n')[0]).toBe('1 Mac, 3 free slots, 0 jobs running. Offload is off on this Mac.');
     expect(poolText(pool)).toContain('● node-a (this Mac): online | 3 free slots | running nothing | load 1 | memory free 24.0 GB | disk free 214.7 GB | offload off | seen just now');
   });
 
@@ -63,7 +63,7 @@ describe('readNodesPool', () => {
     expect(pool.nodes[2]).toMatchObject({ lastSeen: '2026-11-17T10:42:00.000Z', freeDiskGb: 'unknown', offload: 'unknown' });
     expect(pool.total).toMatchObject({ macs: 3, online: 2, freeSlots: 7, jobsRunning: 4, jobsUnknown: 0, line: '3 Macs, 7 free slots' });
     const text = poolText(pool).split('\n');
-    expect(text[0]).toBe('3 Macs, 7 free slots. Offload is on on this Mac.');
+    expect(text[0]).toBe('3 Macs, 7 free slots, 4 jobs running. Offload is on on this Mac.');
     expect(text.find(l => l.includes('node-b'))).toContain('running RQ-FOUR, RQ-ONE, RQ-THREE +1 more');
     expect(text.find(l => l.includes('node-c'))).toMatch(/^○ node-c: offline \| 0 free slots .*offload unknown \| seen 78 min ago$|^○ node-c: offline \| 0 free slots .*seen 1 h ago$/);
   });
@@ -90,7 +90,27 @@ describe('readNodesPool', () => {
       ['node-a', 'online', 'unknown'], ['node-b', 'online', 'unknown'], ['node-c', 'offline', 'unknown'],
     ]);
     expect(pool.total).toMatchObject({ macs: 3, online: 2, jobsRunning: 0, jobsUnknown: 2 });
+    // No Mac reports a running count, so the headline says the jobs are
+    // unknown rather than letting "0 jobs running" read as a measured idle.
+    expect(poolText(pool).split('\n')[0]).toContain('running jobs unknown');
     expect(poolText(pool)).toContain('running unknown');
+  });
+
+  it('the headline counts reported jobs and names the Macs that stay silent about theirs', () => {
+    // One Mac runs a job, one reports none, one cannot say — the total is a
+    // lower bound and the headline must not let it read as the whole pool's.
+    const mac = (name: string, isSelf: boolean, jobsRunning: PoolNode['jobsRunning']): PoolNode => ({
+      name, isSelf, status: 'online', freeSlots: 2, jobsRunning, load: 1,
+      freeMemoryBytes: 1, freeMemoryPercent: 50, freeDiskGb: 1, offload: 'on',
+      lastSeen: '2026-11-17T12:00:00.000Z', state: 'ready for work',
+    });
+    const pool: NodesPool = {
+      schema: NODES_POOL_SCHEMA, schemaVersion: 1, asOf: '2026-11-17T12:00:00.000Z',
+      nodes: [mac('node-a', true, ['RQ-ONE']), mac('node-b', false, []), mac('node-c', false, 'unknown')],
+      total: { macs: 3, online: 3, freeSlots: 6, slotsUnknown: 0, jobsRunning: 1, jobsUnknown: 1, line: '3 Macs, 6 free slots' },
+      reasons: [],
+    };
+    expect(poolText(pool).split('\n')[0]).toBe('3 Macs, 6 free slots, 1 job running (1 Mac not reporting). Offload is on on this Mac.');
   });
 
   it('standalone registry: a peer named like a local node id never inherits this disk', () => {
@@ -152,7 +172,7 @@ describe('phm nodes pool', () => {
   it('prints the total first, then one line per Mac', async () => {
     const { code, out } = await run([], view());
     expect(code).toBe(0);
-    expect(out.split('\n')[0]).toMatch(/^2 Macs, 2 free slots\./);
+    expect(out.split('\n')[0]).toMatch(/^2 Macs, 2 free slots, 0 jobs running\./);
     expect(out).toContain('○ node-b: offline');
   });
 

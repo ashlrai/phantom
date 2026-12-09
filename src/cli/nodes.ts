@@ -59,7 +59,7 @@ computer's node pool (run it on that computer; no command when this computer has
 It recommends a ready remote computer, then this computer if no remote is ready.
 pool: your Macs as one pool (this Mac first): online, offline or unknown, free slots,
 running jobs, load, free memory and disk, whether offload is on, when it was last seen,
-and one total line such as "2 Macs, 11 free slots". Offload is known only for this Mac.
+and one total line such as "2 Macs, 11 free slots, 3 jobs running". Offload is known only for this Mac.
 plan: how many more jobs each computer could take now, and which queued job fits
 which computer. Queued jobs no computer can take are grouped by lane with the
 reason ("waiting: 2 gemini jobs (no computer advertises the gemini lane)").
