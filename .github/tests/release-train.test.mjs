@@ -137,7 +137,8 @@ async function fixture(t, remoteRepo, version = '3.29.17') {
     ownerLogin: 'ashlrai', ownerId: 258113726, ownerNodeId: 'O_kgDOD2KAvg'}, channel: 'stable', platform: 'darwin-aarch64'};
 
   const candidate = join(dir, 'candidate'); fs.mkdirSync(candidate, {mode: 0o700});
-  const git = args => execFileSync('git', args, {cwd: candidate, encoding: 'utf8', env: {HOME: dir, PATH: '/usr/bin:/bin', GIT_CONFIG_NOSYSTEM: '1'}});
+  const gitPath = process.platform === 'win32' ? (process.env.PATH || process.env.Path || '') : '/usr/bin:/bin';
+  const git = args => execFileSync('git', args, {cwd: candidate, encoding: 'utf8', env: {HOME: dir, PATH: gitPath, ...(process.platform === 'win32' ? {SystemRoot: process.env.SystemRoot || 'C:\\Windows'} : {}), GIT_CONFIG_NOSYSTEM: '1'}});
   git(['init', '-q', '-b', 'master']); git(['config', 'user.email', 'fixture@example.com']); git(['config', 'user.name', 'fixture']);
   fs.writeFileSync(join(candidate, 'package.json'), JSON.stringify({name: '@ashlr/phantom', version}));
   git(['add', '-A']); git(['commit', '-qm', `release ${version}`]);
