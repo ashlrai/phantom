@@ -666,6 +666,20 @@ export function ensurePrivateAshlrDir(home: string): string {
 
 let winEnrollmentFixtureActive = false;
 
+export function ensurePrivateFleetDir(home: string): string {
+  const fleetDir = join(ensurePrivateAshlrDir(home), 'fleet');
+  if (!existsSync(fleetDir)) {
+    mkdirSync(fleetDir, { recursive: true, mode: 0o700 });
+  }
+  if (process.platform === 'win32') {
+    const assurance = assurePrivateStoragePath(fleetDir, 'directory', 'secure-created', {
+      anchorPath: home,
+    });
+    expect(assurance.ok, assurance.reason).toBe(true);
+  }
+  return fleetDir;
+}
+
 export function writeEnrollmentFixture(home: string, repos: string[]): void {
   const ashlrDir = ensurePrivateAshlrDir(home);
   const path = join(ashlrDir, 'enrollment.json');

@@ -115,6 +115,7 @@ import {
   makeGoalRecord,
   writeGoalRecords,
   ensurePrivateAshlrDir,
+  ensurePrivateFleetDir,
   writeEnrollmentFixture,
   writeBacklogSnapshot,
   createSignedProposal,
@@ -1159,6 +1160,9 @@ describe(
     const backend: EngineId = 'claude';
     const cfg = withFoundry({ allowedBackends: [backend] });
 
+    if (process.platform === 'win32') {
+      ensurePrivateFleetDir(harness.getTmpHome());
+    }
     recordUse(backend);
     recordUse(backend);
     recordUse(backend);
@@ -1175,6 +1179,9 @@ describe(
       limits: { [backend]: { window: '1d', max: 2 } },
     });
 
+    if (process.platform === 'win32') {
+      ensurePrivateFleetDir(harness.getTmpHome());
+    }
     // 2 uses against a max of 2 => at/over the cap => 'over'.
     expect(reserveFleetQuotaUse(backend, cfg, 'status-attempt-1').launchAuthorized).toBe(true);
     expect(reserveFleetQuotaUse(backend, cfg, 'status-attempt-2').launchAuthorized).toBe(true);
