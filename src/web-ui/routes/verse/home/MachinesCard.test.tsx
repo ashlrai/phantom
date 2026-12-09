@@ -104,6 +104,19 @@ describe('machines card model', () => {
     expect(machinesSummary(pool([row('alpha', { jobsRunning: 'unknown', reachable: 'unknown' })]))).toBe('0 of 1 Mac online · 1 not known · running jobs unknown');
   });
 
+  it('counts only online Macs as not reporting — an offline Mac with an unmeasured count is named offline, not silent', () => {
+    // The report's total.jobsUnknown counts online Macs whose running count is
+    // unmeasured; an offline Mac holds no live claims, so its count is
+    // known-empty. Counting it as "not reporting" too would double-count a Mac
+    // the summary already names offline.
+    const p = pool([
+      row('alpha', { isSelf: true, jobsRunning: ['RQ-ONE'] }),
+      row('beta', { jobsRunning: 'unknown' }),
+      row('gamma', { reachable: false, stateCode: 'offline', state: 'offline since 10:00', freeSlots: 0, jobsRunning: 'unknown' }),
+    ]);
+    expect(machinesSummary(p)).toBe('2 of 3 Macs online · 1 offline · 1 job running (1 Mac not reporting)');
+  });
+
   it('gives no bar when the report holds free memory but not its share, and refuses a share above 100', () => {
     const [bytesOnly, wild] = macTiles(pool([row('alpha', { freeMemoryPercent: 'unknown' }), row('beta', { freeMemoryPercent: 140 })]));
     expect(bytesOnly).toMatchObject({ memoryUsed: null, memoryWords: '12.0 GB free, share in use unknown' });

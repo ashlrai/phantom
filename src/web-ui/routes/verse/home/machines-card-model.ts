@@ -62,7 +62,12 @@ export function machinesSummary(pool: NodesPool): string {
   const count = (status: PoolStatus) => pool.nodes.filter(node => node.status === status).length;
   const offline = count('offline'), unsure = count('unknown');
   const reporting = pool.nodes.filter(node => Array.isArray(node.jobsRunning));
-  const silent = pool.nodes.length - reporting.length;
+  // "not reporting" counts the same set the report's total.jobsUnknown does —
+  // online Macs whose running-job count is unmeasured. An offline Mac holds no
+  // live claims, so its count is known-empty rather than unmeasured, and an
+  // unconfirmed one is named by its own status; counting either here would
+  // double-count them and overstate the uncertainty the parenthetical bounds.
+  const silent = pool.nodes.filter(node => node.status === 'online' && !Array.isArray(node.jobsRunning)).length;
   const jobs = reporting.reduce((sum, node) => sum + (node.jobsRunning as string[]).length, 0);
   return [
     `${count('online')} of ${plural(pool.nodes.length, 'Mac')} online`,
