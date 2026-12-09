@@ -10,7 +10,7 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })));
 });
 const last = (out: ReturnType<typeof vi.spyOn>): string => String(out.mock.calls.at(-1)![0]);
-const lines = (out: ReturnType<typeof vi.spyOn>): string[] => out.mock.calls.map(c => String(c[0]));
+const lines = (out: ReturnType<typeof vi.spyOn>): string[] => out.mock.calls.map((c: unknown[]) => String(c[0]));
 
 const SLOTS = {
   lanes: {
@@ -103,6 +103,21 @@ describe('phm lanes route', () => {
     const report = JSON.parse(last(out));
     expect(report).toMatchObject({ size: 'md', named: 'devin' });
     expect(Date.parse(report.since)).toBeGreaterThan(Date.now() - 8 * 86_400_000);
+  });
+
+  it('discloses a retained-tail ledger read as ledgerTruncated', async () => {
+    const jobs = Array.from({ length: 40 }, (_, i) =>
+      JSON.stringify({ event: 'launch', job: `j${i}`, lane: 'claude', ts: new Date().toISOString() })).join('\n') + '\n';
+    const dir = await runsDirWith({ slots: SLOTS, status: status({ claude: 0, 'codex-personal': 1, devin: 0, grok: 0 }), jobs });
+    const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    expect(await cmdLanes(['route', '--json'], { runsDir: dir, jobsLedgerBytes: 512 })).toBe(0);
+    const report = JSON.parse(last(out));
+    expect(report.ledgerKnown).toBe(true);
+    expect(report.ledgerTruncated).toBe(true);
+    expect(await cmdLanes(['route', '--json'], { runsDir: dir, jobsLedgerBytes: 1024 * 1024 })).toBe(0);
+    expect(JSON.parse(last(out)).ledgerTruncated).toBe(false);
+    expect(await cmdLanes(['route'], { runsDir: dir, jobsLedgerBytes: 512 })).toBe(0);
+    expect(lines(out).some(l => l.includes('newest') && l.includes('metrics/jobs.jsonl'))).toBe(true);
   });
 
   it('rejects bad flags', async () => {

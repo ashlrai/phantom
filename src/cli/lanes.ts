@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readDispatchEventsLog } from '../core/fleet/dispatch-events-read.js';
 import { computeLanesHeld, lanesHeldLines } from '../core/fleet/lane-held.js';
+import { readJobsTail } from '../core/fleet/report-ledger.js';
 import { inferRequiredCapabilities, laneCanRun, laneCapabilities, LANE_CAPABILITIES } from '../core/fleet/lane-capabilities.js';
 import { ORG_LANES } from '../core/fleet/org-map.js';
 import { computeLaneFit } from '../core/fleet/lane-fit.js';
@@ -17,6 +18,13 @@ import { readPauseState, pauseLine, defaultPauseDir, type PausePaths } from '../
 import { readLanePressure, type ReadLanePressureDeps } from '../core/fleet/lane-memory-pressure.js';
 import { lanePoolWait, type PoolWait } from '../core/fleet/lane-pool-wait.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+
+/** Newest bytes of metrics/jobs.jsonl the yield/route/fit verbs fold — the
+ * same 32 MiB tail bound fleet unfed's claims fold and fleet class-share
+ * apply to the append-only ledger. Older rows are not read; each verb
+ * discloses the cut as ledgerTruncated instead of passing partial counts
+ * off as the whole history. */
+const LANES_JOBS_TAIL_BYTES = 32 * 1024 * 1024;
 
 const USAGE = `Usage: phm lanes --json | phm lanes pool [--json] | phm lanes health [--json] | phm lanes fit --lane <lane> [--json]
        phm lanes yield [--json] [--since 24h] | phm lanes held [--json] | phm lanes caps [--check <prompt-file>] [--json]
@@ -43,6 +51,8 @@ are skipped with a reason; --size weighs recent yield for that row size, --lane 
 asks for (never skipped as low-yield) and --since sets the yield-verdict window (default 24h). Advisory
 only: the dispatcher makes the real choice, and when a snapshot is not healthy no lane is chosen.
 Health and pressure also report global or local-model launch pause switches.
+Yield, route and fit read only the newest ${LANES_JOBS_TAIL_BYTES / (1024 * 1024)} MiB of
+metrics/jobs.jsonl and say so (ledgerTruncated) when older rows were cut.
 Figures that cannot be measured print "unknown".`;
 
 const pct = (n: number | null): string => n === null ? 'unknown' : `${Math.round(n * 100)}%`;
@@ -92,8 +102,26 @@ async function lanesCaps(flags: string[]): Promise<number> {
 const laneWait = (l: { queued: number; running: number; seat?: { usedPct: number | null; resetAt: string | null } }, now: number): PoolWait =>
   lanePoolWait({ queued: l.queued, running: l.running, usedPct: l.seat?.usedPct ?? null, resetAt: l.seat?.resetAt ?? null }, now);
 
+/** The shared bounded jobs-ledger read: newest `maxBytes` of
+ * metrics/jobs.jsonl, first partial line dropped. `text` is null when the
+ * ledger is absent or unreadable — the same "history unavailable" signal
+ * the unbounded readFile produced — and `truncated` marks a retained tail
+ * so callers disclose the cut rather than read it as whole history. */
+async function readLanesLedger(runsDir: string, maxBytes: number): Promise<{ text: string | null; truncated: boolean }> {
+  const read = await readJobsTail(join(runsDir, 'metrics', 'jobs.jsonl'), maxBytes);
+  return { text: read.text, truncated: read.truncated };
+}
+
+/** One text-mode line naming the retained-tail bound when the ledger was cut. */
+function ledgerTailNote(truncated: boolean, maxBytes: number): string | null {
+  if (!truncated) return null;
+  const mib = maxBytes / (1024 * 1024);
+  const bound = Number.isInteger(mib) ? `${mib} MiB` : `${Math.ceil(maxBytes / 1024)} KiB`;
+  return `Job history covered only the newest ${bound} of metrics/jobs.jsonl; older rows were not counted.`;
+}
+
 /** `phm lanes route [--size <size>] [--lane <name>] [--since <dur>] [--json]`: which lane may take the next job. */
-async function lanesRoute(flags: string[], runsDir: string): Promise<number> {
+async function lanesRoute(flags: string[], runsDir: string, jobsBytes: number): Promise<number> {
   const json = flags.includes('--json');
   const at = (name: string): number => flags.indexOf(name);
   const sizeAt = at('--size'); const laneAt = at('--lane'); const sinceAt = at('--since');
@@ -106,11 +134,10 @@ async function lanesRoute(flags: string[], runsDir: string): Promise<number> {
   const now = Date.now();
   const since = parseSince(sinceText, now);
   if (rest.length || badValue || flags.filter(x => x === '--json').length > 1 || since === null) { console.error(USAGE); return 2; }
-  const [targets, state] = await Promise.all([readLaneTargets({ runsDir }), readFleetRunsDirState({ runsDir })]);
+  const [targets, state, ledgerRead] = await Promise.all([readLaneTargets({ runsDir }), readFleetRunsDirState({ runsDir }), readLanesLedger(runsDir, jobsBytes)]);
   const live: Record<string, number> = {};
   for (const lane of state.lanes) live[lane.lane] = lane.running;
-  let ledger: string | null;
-  try { ledger = await readFile(join(runsDir, 'metrics', 'jobs.jsonl'), 'utf8'); } catch { ledger = null; }
+  const ledger = ledgerRead.text;
   const yields = ledger === null ? undefined : computeLaneYield(ledger).rows;
   const verdicts: Record<string, LaneYieldStats> = {};
   if (ledger !== null) {
@@ -126,10 +153,13 @@ async function lanesRoute(flags: string[], runsDir: string): Promise<number> {
     console.log(JSON.stringify(sanitizePublicJson({
       schema: 'lanes.route.v1', lane: decision.lane, testOnly: decision.testOnly, skipped: decision.skipped,
       targetsState: targets.sourceState, statusState: state.sources.status, ledgerKnown: ledger !== null,
+      ledgerTruncated: ledgerRead.truncated,
       size: size ?? null, named: named ?? null, since: new Date(since).toISOString(),
     })));
     return 0;
   }
+  const tailNote = ledgerTailNote(ledgerRead.truncated, jobsBytes);
+  if (tailNote !== null) console.log(tailNote);
   if (ledger === null) console.log('Job history is unavailable. Yield is unknown, so every lane is neutral.');
   if (state.sources.status !== 'healthy') console.log(`Running counts are ${state.sources.status}.`);
   if (decision.lane === null) console.log('No lane chosen.');
@@ -142,6 +172,10 @@ export interface LanesDeps extends PausePaths {
   runsDir?: string;
   pressure?: ReadLanePressureDeps;
   snapshot?: typeof buildFleetLiveSnapshot;
+  /** Newest-bytes bound for the metrics/jobs.jsonl tail the yield, route and
+   * fit verbs fold; defaults to LANES_JOBS_TAIL_BYTES. Tests inject a small
+   * bound to exercise the truncated-ledger path without a 32 MiB fixture. */
+  jobsLedgerBytes?: number;
 }
 
 export async function cmdLanes(args: string[], deps: LanesDeps = {}): Promise<number> {
@@ -152,6 +186,7 @@ export async function cmdLanes(args: string[], deps: LanesDeps = {}): Promise<nu
     return 0;
   }
   const runsDir = deps.runsDir ?? defaultPauseDir();
+  const jobsBytes = deps.jobsLedgerBytes ?? LANES_JOBS_TAIL_BYTES;
   if (args.length === 1 && args[0] === '--json') {
     const state = await readFleetRunsDirState({ runsDir });
     const pause = await readPauseState(deps, runsDir);
@@ -190,16 +225,20 @@ export async function cmdLanes(args: string[], deps: LanesDeps = {}): Promise<nu
     const now = Date.now();
     const since = sinceText ? parseSince(sinceText, now) : null;
     if (rest.length || flags.filter(x => x === '--json').length > 1 || flags.filter(x => x === '--since').length > 1 || since === null) { console.error(USAGE); return 2; }
-    let ledger: string | null;
-    try { ledger = await readFile(join(runsDir, 'metrics', 'jobs.jsonl'), 'utf8'); } catch { ledger = null; }
+    const ledgerRead = await readLanesLedger(runsDir, jobsBytes);
+    const ledger = ledgerRead.text;
     const report = computeLaneYield(ledger);
     const lanes = ledger === null ? [] : laneYieldAll(parseLaneJobs(ledger), ORG_LANES, { since, until: now });
-    if (flags.includes('--json')) console.log(JSON.stringify(sanitizePublicJson({ ...report, since: new Date(since).toISOString(), lanes })));
-    else if (!report.known) console.log('Job history is unavailable. Yield is unknown.');
+    if (flags.includes('--json')) console.log(JSON.stringify(sanitizePublicJson({ ...report, since: new Date(since).toISOString(), lanes, ledgerTruncated: ledgerRead.truncated })));
     else {
-      for (const l of lanes) console.log(verdictLine(l, sinceText!));
-      if (!report.rows.length) console.log('No launches recorded yet. Every lane is neutral (weight 1).');
-      for (const row of report.rows) console.log(yieldLine(row, report.minJobs));
+      const tailNote = ledgerTailNote(ledgerRead.truncated, jobsBytes);
+      if (tailNote !== null) console.log(tailNote);
+      if (!report.known) console.log('Job history is unavailable. Yield is unknown.');
+      else {
+        for (const l of lanes) console.log(verdictLine(l, sinceText!));
+        if (!report.rows.length) console.log('No launches recorded yet. Every lane is neutral (weight 1).');
+        for (const row of report.rows) console.log(yieldLine(row, report.minJobs));
+      }
     }
     return 0;
   }
@@ -223,16 +262,19 @@ export async function cmdLanes(args: string[], deps: LanesDeps = {}): Promise<nu
     if (!lane || lane.startsWith('-') || flags.filter(x => x === '--lane').length !== 1 || flags.filter(x => x === '--json').length > 1 || flags.some((x, i) => i !== laneIndex && i !== laneIndex + 1 && x !== '--json')) {
       console.error(USAGE); return 2;
     }
-    let text: string | null;
-    try { text = await readFile(join(runsDir, 'metrics', 'jobs.jsonl'), 'utf8'); } catch { text = null; }
-    const report = computeLaneFit(text, lane);
-    if (flags.includes('--json')) console.log(JSON.stringify(sanitizePublicJson(report)));
-    else if (!report.known) console.log('Job history is unavailable. Fit is unknown.');
-    else if (!report.kinds.length) console.log('No job history for this lane. Fit is unknown.');
-    else for (const kind of report.kinds) console.log(`${kind.repo ?? 'unknown repo'} / ${kind.tier ?? 'unknown tier'} / ${kind.verb ?? 'unknown verb'}: ${kind.recommendation}; ${kind.prs}/${kind.jobs - kind.unknownOutcomes} produced a PR, ${kind.unknownOutcomes} unknown`);
+    const ledgerRead = await readLanesLedger(runsDir, jobsBytes);
+    const report = computeLaneFit(ledgerRead.text, lane);
+    if (flags.includes('--json')) console.log(JSON.stringify(sanitizePublicJson({ ...report, ledgerTruncated: ledgerRead.truncated })));
+    else {
+      const tailNote = ledgerTailNote(ledgerRead.truncated, jobsBytes);
+      if (tailNote !== null) console.log(tailNote);
+      if (!report.known) console.log('Job history is unavailable. Fit is unknown.');
+      else if (!report.kinds.length) console.log('No job history for this lane. Fit is unknown.');
+      else for (const kind of report.kinds) console.log(`${kind.repo ?? 'unknown repo'} / ${kind.tier ?? 'unknown tier'} / ${kind.verb ?? 'unknown verb'}: ${kind.recommendation}; ${kind.prs}/${kind.jobs - kind.unknownOutcomes} produced a PR, ${kind.unknownOutcomes} unknown`);
+    }
     return 0;
   }
-  if (args[0] === 'route') return lanesRoute(args.slice(1), runsDir);
+  if (args[0] === 'route') return lanesRoute(args.slice(1), runsDir, jobsBytes);
   if (args[0] !== 'health' || args.slice(1).some((a) => a !== '--json')) {
     console.error(USAGE);
     return 2;
