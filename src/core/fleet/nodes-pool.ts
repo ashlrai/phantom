@@ -95,9 +95,14 @@ export function poolText(pool: NodesPool): string {
   // Macs that report are running, and how many Macs stay silent about it —
   // the same reporting/silent split the Machines card's summary uses. A Mac
   // whose running count is unknown adds nothing to the total and is named
-  // here, so a partial count never reads as the whole pool's.
+  // here, so a partial count never reads as the whole pool's. "Not reporting"
+  // counts the same set total.jobsUnknown reports — online Macs whose count
+  // is unmeasured: an offline Mac holds no live claims, so its count is
+  // known-empty rather than unmeasured, and an unconfirmed one is named by
+  // its own status; counting either here would double-count them and
+  // overstate the uncertainty the parenthetical exists to bound.
   const reporting = pool.nodes.filter(n => Array.isArray(n.jobsRunning));
-  const silent = pool.nodes.length - reporting.length;
+  const silent = pool.nodes.filter(n => n.status === 'online' && !Array.isArray(n.jobsRunning)).length;
   const jobs = pool.total.jobsRunning;
   const jobsPhrase = reporting.length === 0 ? 'running jobs unknown'
     : `${plural(jobs, 'job')} running${silent > 0 ? ` (${plural(silent, 'Mac')} not reporting)` : ''}`;
