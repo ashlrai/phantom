@@ -66,6 +66,15 @@ export function firstFailureLocation(log) {
   };
   for (const raw of lines) {
     const line = normalizeSlashes(raw);
+    if (inTapFailure && tapErrorIndent >= 0) {
+      const indent = raw.match(/^(\s*)/)[1].length;
+      if (raw.trim() === '' || indent > tapErrorIndent) {
+        const text = raw.trim();
+        if (text && tapErrorLines.length < 4) tapErrorLines.push(text);
+        continue;
+      }
+      flushTapError();
+    }
     if (!file && !firstTapError && tapErrorIndent < 0) {
       if (/^\s*(?:FAIL|×|✗)\s+\S/.test(line)) message = line.trim().slice(0, 300);
       if (/AssertionError:/.test(line)) message = line.trim().slice(0, 300);
@@ -86,15 +95,6 @@ export function firstFailureLocation(log) {
       continue;
     }
     if (inTapFailure) {
-      if (tapErrorIndent >= 0) {
-        const indent = raw.match(/^(\s*)/)[1].length;
-        if (raw.trim() === '' || indent > tapErrorIndent) {
-          const text = raw.trim();
-          if (text && tapErrorLines.length < 4) tapErrorLines.push(text);
-          continue;
-        }
-        flushTapError();
-      }
       const errMatch = /^(\s*)error:\s*(.*)$/.exec(raw);
       if (errMatch && !firstTapError) {
         const val = errMatch[2].trim();
@@ -136,6 +136,18 @@ export function tapFailureSummary(log) {
   let blockIndent = -1;
   let blockLines = 0;
   for (const raw of stripVTControlCharacters(log).split(/\r?\n/)) {
+    if (inTapFailure && blockIndent >= 0) {
+      const indent = raw.match(/^(\s*)/)[1].length;
+      if (raw.trim() === '' || indent > blockIndent) {
+        if (raw.trim() && blockLines < 6) {
+          out.push(raw.trimEnd());
+          blockLines += 1;
+        }
+        continue;
+      }
+      blockIndent = -1;
+      blockLines = 0;
+    }
     if (/^\s*not ok\s+\d+\b/.test(raw)) {
       inTapFailure = true;
       blockIndent = -1;
@@ -149,18 +161,6 @@ export function tapFailureSummary(log) {
       continue;
     }
     if (inTapFailure) {
-      if (blockIndent >= 0) {
-        const indent = raw.match(/^(\s*)/)[1].length;
-        if (raw.trim() === '' || indent > blockIndent) {
-          if (raw.trim() && blockLines < 6) {
-            out.push(raw.trimEnd());
-            blockLines += 1;
-          }
-          continue;
-        }
-        blockIndent = -1;
-        blockLines = 0;
-      }
       const keyMatch = /^(\s*)(location|error|code|failureType|actual|expected):\s*(.*)$/.exec(raw);
       if (keyMatch) {
         out.push(raw.trimEnd());

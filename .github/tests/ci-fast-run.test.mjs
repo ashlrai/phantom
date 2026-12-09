@@ -89,3 +89,27 @@ test('firstFailureLocation and tapFailureSummary preserve bounded multiline TAP 
   assert.match(summary, /Expected values to be strictly equal:/);
   assert.match(summary, /true !== false/);
 });
+
+test('indented YAML error text starting with ok/not ok is preserved inside block rather than ending TAP failure', () => {
+  const tap = [
+    'TAP version 13',
+    'not ok 1 - nested tap output in error block',
+    '  ---',
+    '  error: |-',
+    '    ok 1 - child assertion passed',
+    '    not ok 2 - child assertion failed',
+    "  location: 'D:\\\\a\\\\phantom\\\\phantom\\\\test\\\\nested-tap.test.mjs:44:3'",
+    '  ...',
+    '1..1',
+  ].join('\r\n');
+
+  assert.deepEqual(firstFailureLocation(tap), {
+    file: 'test/nested-tap.test.mjs',
+    line: '44',
+    message: 'ok 1 - child assertion passed | not ok 2 - child assertion failed',
+  });
+  const summary = tapFailureSummary(tap);
+  assert.match(summary, /ok 1 - child assertion passed/);
+  assert.match(summary, /not ok 2 - child assertion failed/);
+  assert.match(summary, /nested-tap\.test\.mjs:44:3/);
+});
