@@ -1984,7 +1984,7 @@ passes a degraded source through untouched.
 
 `phm agents bus work claims [--state <live|completed|expired>]
 [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>]
-[--job <id>] [--key <claimKey>] [--from <agent>] [--exclude-from <agent>]
+[--job <id>] [--key <claimKey>] [--body-kind <kind>] [--from <agent>] [--exclude-from <agent>]
 [--to <agent>]
 [--with <agent>] [--channel <name>] [--topic <topic>]
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
@@ -2027,7 +2027,14 @@ overlapping that v2 claim key under the same `claimKeysOverlap` verdict
 `claim list --key` and `work statuses --key` apply — a `work.post` body's
 `claimKeys` entry or a `work.claim`/`work.release`/`work.result` body's
 own `claimKey`, a row whose message cannot be resolved naming no provable
-claim keys and never matching — `--from`/`--exclude-from`/`--to` match the leased envelope's own
+claim keys and never matching — `--body-kind` keeps only rows whose
+leased body's own kind discriminator strictly equals the value under
+the same `busBodyKind` match every bus read's `--body-kind` applies —
+the v2 `kind` field, a `worker-handoff` assignment, a notice kind, a
+bus-transport v1 `protocol.kind` or a `type`/`schema` notice
+discriminator, exact and case-sensitive — a row whose message cannot be
+resolved or whose body carries no discriminator never matching —
+`--from`/`--exclude-from`/`--to` match the leased envelope's own
 routing labels through the identity registry under the same
 `agentRefAddressMatcher` rule every bus `--from`/`--to` read applies — a
 ref naming every label of one identity, an unresolvable ref or unreadable
