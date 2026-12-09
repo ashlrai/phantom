@@ -421,8 +421,10 @@ describe('attachments', () => {
     const id = create();
     const item = h.engine.saveAttachment!(id, { name: 'spec.md', mime: 'text/markdown', dataBase64: b64('# spec') });
     const dir = join(h.root, 'attachments', id);
-    expect(statSync(dir).mode & 0o777).toBe(0o700);
-    expect(statSync(item.ref.slice(1)).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') {
+      expect(statSync(dir).mode & 0o777).toBe(0o700);
+      expect(statSync(item.ref.slice(1)).mode & 0o777).toBe(0o600);
+    }
 
     h.engine.sendTurn(id, 'no files here');
     expect(h.children[0]!.argv).not.toContain('--add-dir');

@@ -130,7 +130,7 @@ describe('updateVersePreferences', () => {
     const alias = join(tmp, 'alias');
     symlinkSync(project, alias);
     const stored = updateVersePreferences({ projectPath: alias, memoryEnabled: false }, root);
-    expect(stored.memory.disabledProjects).toEqual([realpathSync(project)]);
+    expect(stored.memory.disabledProjects).toEqual([realpathSync.native(project)]);
 
     const prefs = loadVersePreferences(root);
     // Every spelling of the same directory is opted out.
