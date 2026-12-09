@@ -422,9 +422,11 @@ function nightlyLines(report: NightlyReport): string[] {
 // with --apply (Stop/Pause freezes exposure-increasing transitions);
 // activate publishes the active-policy pointer for an expanded experiment;
 // assign reports the deterministic arm (and ab=/arm= dispatch labels) a
-// task id draws under live exposure; stamp resolves arms for queued tasks
-// and stamps the labels onto router-queue.md lines — dry-run by default,
-// --apply rewrites the queue under ready.lock.
+// task id draws under live exposure; observe folds the jobs-ledger
+// outcome window into per-arm completion and standing tallies for one
+// experiment — the completedPerArm evidence expand needs; stamp resolves
+// arms for queued tasks and stamps the labels onto router-queue.md
+// lines — dry-run by default, --apply rewrites the queue under ready.lock.
 // ---------------------------------------------------------------------------
 
 const EXPERIMENT_USAGE = `Usage:
@@ -434,6 +436,7 @@ const EXPERIMENT_USAGE = `Usage:
   phm improve experiment advance <id> --event <event.json> [--apply] [--json]
   phm improve experiment activate <id> --actor <who> [--json]
   phm improve experiment assign <id> (--task <taskId> | --tasks <task-ids.json>) [--json]
+  phm improve experiment observe <id> [--runs-dir <dir>] [--json]
   phm improve experiment stamp [--apply] [--runs-dir <dir>] [--json]`;
 
 function experimentUsageError(message?: string): number {
@@ -493,6 +496,7 @@ async function experiment(args: string[]): Promise<number> {
     case 'advance': return experimentAdvanceCmd(rest);
     case 'activate': return experimentActivateCmd(rest);
     case 'assign': return experimentAssignCmd(rest);
+    case 'observe': return experimentObserveCmd(rest);
     case 'stamp': return experimentStampCmd(rest);
     default: return experimentUsageError(verb ? `unknown experiment verb: ${verb}` : undefined);
   }
@@ -650,6 +654,52 @@ async function experimentAssignCmd(args: string[]): Promise<number> {
   console.log(`${p.experimentId} ${p.state} ${p.kind} candidatePermille=${p.candidatePermille} total=${p.total}`);
   console.log(`  counts candidate=${p.counts.candidate} control=${p.counts.control} none=${p.counts.none} record=${p.recordDigest.slice(0, 12)}`);
   return 0;
+}
+
+/**
+ * Per-experiment arm-outcome evidence (src/core/improve/experiment-observe.ts):
+ * folds the jobs-ledger outcome window down to the rows stamped ab=<id>
+ * and reports each declared arm's completed count against the record's
+ * minCompletedPerArm floor plus the standing merge/CI/cost/wall tallies —
+ * the completedPerArm/observedDelta evidence an expand event needs.
+ * Read-only; writes nothing.
+ */
+async function experimentObserveCmd(args: string[]): Promise<number> {
+  const json = args.includes('--json');
+  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--runs-dir'] });
+  if (bad) return experimentUsageError(bad.message);
+  const positional = experimentPositionals(args, ['--runs-dir']);
+  const runsDir = experimentFlagValue(args, '--runs-dir');
+  if (positional.length !== 1 || (runsDir !== undefined && runsDir.trim() === '')) {
+    return experimentUsageError('Usage: phm improve experiment observe <id> [--runs-dir <dir>] [--json]');
+  }
+  const id = positional[0]!;
+  const { observeExperiment } = await import('../core/improve/experiment-observe.js');
+  const res = await observeExperiment({ id, ...(runsDir !== undefined ? { runsDir } : {}) });
+  if (res.state !== 'read') return experimentFail(json, res.reason, 1);
+  const r = res.report;
+  if (json) {
+    console.log(JSON.stringify(r, null, 2));
+    const degraded = ['unreadable', 'not-file', 'too-large', 'error'].includes(r.evidence.jobs_state);
+    return degraded ? 1 : 0;
+  }
+  const e = r.experiment;
+  console.log(`${e.id} ${e.state} ${e.kind} permille=${e.candidatePermille} digest=${e.digest.slice(0, 12)} rows=${e.journalRows}`);
+  console.log(`  metric=${e.metric.name} ${e.metric.direction} predictedDelta=${e.metric.predictedDelta} floor=${e.allocation.minCompletedPerArm}/arm`);
+  console.log(`  evidence jobs=${r.evidence.jobs_state}${r.evidence.jobs_truncated ? ' (truncated)' : ''} outcomes=${r.evidence.outcomes} labeled=${r.evidence.labeled_outcomes}`);
+  if (r.arms === null) {
+    console.log(`  arms unavailable — jobs ledger ${r.evidence.jobs_state}`);
+  } else {
+    for (const arm of ['candidate', 'control'] as const) {
+      const a = r.arms[arm];
+      console.log(`  ${arm}: jobs=${a.jobs} completed=${a.completed} unfinished=${a.unfinished} meets_floor=${a.meets_min_completed} resolved=${a.resolved} held=${a.held} reverted=${a.reverted} merge_rate=${a.merge_rate ?? 'unknown'} ci=${a.ci_first_pass_rate ?? 'unknown'} cost_mean=${a.cost_usd_mean ?? 'unknown'} wall_mean=${a.wall_s_mean ?? 'unknown'}`);
+    }
+    for (const c of r.arms.other) {
+      console.log(`  other arm=${c.arm ?? 'null'}: jobs=${c.jobs} resolved=${c.resolved}`);
+    }
+  }
+  const degraded = ['unreadable', 'not-file', 'too-large', 'error'].includes(r.evidence.jobs_state);
+  return degraded ? 1 : 0;
 }
 
 /**
