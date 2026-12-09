@@ -185,6 +185,32 @@ describe('readNodesDoctor', () => {
     expect(refusedFetch).toHaveBeenCalledTimes(1);
   });
 
+  it('a refused endpoint on a machine with no `omlx` CLI names the install before `omlx serve`', async () => {
+    // The lane probe already proved the `omlx` binary absent — the same
+    // verdict every other surface's cli check pays — so the endpoint fix
+    // cannot stop at `omlx serve`: the serve step has no CLI to run from.
+    // The gap line upgrades to install-then-serve, the wording `phm node
+    // lanes`, the join reply and contributor status print for the same
+    // machine state; an installed CLI keeps the serve-only remedy (the
+    // healthy() case above).
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [{ nodeId: 'home-mac', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['omlx'], slots: 1 }],
+        leader: null, jobs: [] } };
+    const refusedFetch = vi.fn(async () => {
+      throw Object.assign(new TypeError('fetch failed'),
+        { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8000'), { code: 'ECONNREFUSED' }) });
+    });
+    const report = await readNodesDoctor({ view: { ...deps([]), readRegistry: () => pool },
+      probe: fake({ 'home-mac': healthy({ 'local-model': { installed: false, signedIn: false } }) }),
+      omlxEndpoint: { fetch: refusedFetch as unknown as typeof fetch } });
+    const self = report.nodes.find(n => n.name === 'home-mac')!;
+    expect(self.gaps).toContain('home-mac: local-model is advertised but no oMLX server answered — the advertised caps cannot serve jobs until the `omlx` CLI is installed and `omlx serve` runs (docs/OMLX-SMALL-MACS.md).');
+    expect(self.gaps).toContain('home-mac: local-model is not installed. Install oMLX (docs/OMLX-SMALL-MACS.md) on that computer.');
+    expect(self.ready).toBe(false);
+  });
+
   it('a live oMLX endpoint clears the gap, and a computer advertising no local caps never pays the probe', async () => {
     const pool = (caps: string[]): NodesRegistry => ({ source: 'pool-witness', selfNode: 'home-mac',
       pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {

@@ -15,7 +15,7 @@ import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-versi
 import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND, contributorDisk, contributorMemory, contributorProviderSignIn, type ContributorDisk, type ContributorMemory } from '../core/drive/nodes/contributor.js';
 import type { HostHeadroom } from '../core/run/host-headroom.js';
 import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
-import type { LocalLaneJoinReport, LocalLaneProbe, LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
+import { omlxEndpointFix, type LocalLaneJoinReport, type LocalLaneProbe, type LocalLaneProbeDeps, type OmlxCliState } from '../core/drive/nodes/local-model-caps.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import { embeddedTaskFromText, nodeTaskArgs } from '../core/drive/nodes/task.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
@@ -477,9 +477,9 @@ async function statusLaneStale(
 async function statusOmlxEndpoint(
   nodes: readonly { nodeId?: unknown; live?: unknown; caps?: unknown }[],
   deps: NodeFleetDeps,
-): Promise<Map<string, string[]> | undefined> {
+): Promise<Map<string, { caps: string[]; cli?: OmlxCliState }> | undefined> {
   const { isLocalModelCap } = await import('../core/local-runtime/omlx/models.js');
-  const { localLaneCaps, probeOmlxEndpoint } = await import('../core/drive/nodes/local-model-caps.js');
+  const { localLaneCaps, probeOmlxCli, probeOmlxEndpoint } = await import('../core/drive/nodes/local-model-caps.js');
   const liveLocal = nodes.filter(n => n.live === true && typeof n.nodeId === 'string' && Array.isArray(n.caps)
     && n.caps.some(c => typeof c === 'string' && isLocalModelCap(c)));
   if (liveLocal.length === 0) return undefined;
@@ -489,10 +489,14 @@ async function statusOmlxEndpoint(
   let endpoint: Awaited<ReturnType<typeof probeOmlxEndpoint>>;
   try { endpoint = await probeOmlxEndpoint(deps.localLanes?.endpoint); } catch { return undefined; }
   if (endpoint !== 'down') return undefined;
-  const out = new Map<string, string[]>();
+  // The proven-down fix depends on whether the `omlx` CLI itself resolves —
+  // paid once here, shared by every annotated node, and only on 'down'.
+  let cli: OmlxCliState | undefined;
+  try { cli = probeOmlxCli(deps.localLanes?.cli); } catch { /* annotation only */ }
+  const out = new Map<string, { caps: string[]; cli?: OmlxCliState }>();
   for (const n of liveLocal) {
     const caps = localLaneCaps((n.caps as unknown[]).filter((c): c is string => typeof c === 'string'));
-    if (caps.length > 0) out.set(n.nodeId as string, caps);
+    if (caps.length > 0) out.set(n.nodeId as string, { caps, ...(cli === undefined ? {} : { cli }) });
   }
   return out.size > 0 ? out : undefined;
 }
@@ -577,8 +581,9 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   /** nodeId -> the advertised local-model caps a live node claims while the
    * machine's oMLX endpoint probe read 'down' — the liveness half of the
    * local-lane honesty check, independent of the plan-drift laneStale
-   * verdict. */
-  laneEndpoint?: ReadonlyMap<string, readonly string[]>;
+   * verdict — plus the oMLX CLI verdict the proven-down fix reads ('missing'
+   * upgrades it to install-then-serve). */
+  laneEndpoint?: ReadonlyMap<string, { caps: readonly string[]; cli?: OmlxCliState }>;
   /** nodeId -> the beat --watch command restoring routing for a session-live
    * node whose heartbeat went stale; absent entries still mark heartbeat-stale
    * on the node line, only the command is omitted. */
@@ -689,7 +694,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // enables lanes but the plan backs off — name the plan's own reason).
     const lanes = out['localLanes'] as {
       state?: unknown; error?: unknown; fix?: unknown;
-      model?: unknown; slots?: unknown; caps?: unknown; endpoint?: unknown; reason?: unknown;
+      model?: unknown; slots?: unknown; caps?: unknown; endpoint?: unknown; cli?: unknown; reason?: unknown;
     } | undefined;
     if (lanes?.state === 'advertised') {
       const laneCaps = Array.isArray(lanes.caps) ? lanes.caps.filter((c): c is string => typeof c === 'string') : [];
@@ -697,8 +702,11 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       const slots = typeof lanes.slots === 'number' && Number.isSafeInteger(lanes.slots) ? lanes.slots : null;
       const picked = [model, slots === null ? null : `${slots} slot${slots === 1 ? '' : 's'}`].filter((p): p is string => p !== null).join(', ');
       lines.push(`Local model lanes advertised: ${laneCaps.join(', ') || 'omlx'}${picked ? ` — ${picked}` : ''}.`);
+      // cli narrows to the reply's own vocabulary; anything else reads as an
+      // unprobed check, which keeps the serve remedy.
+      const laneCli = lanes.cli === 'installed' || lanes.cli === 'missing' || lanes.cli === 'unknown' ? lanes.cli : undefined;
       if (lanes.endpoint === 'down') {
-        lines.push('No oMLX server answered on this machine — the advertised omlx caps cannot serve jobs until `omlx serve` runs (docs/OMLX-SMALL-MACS.md).');
+        lines.push(`No oMLX server answered on this machine — the advertised omlx caps cannot serve jobs ${omlxEndpointFix(laneCli)} (docs/OMLX-SMALL-MACS.md).`);
       } else if (lanes.endpoint === 'unknown') {
         lines.push('The oMLX endpoint check did not complete — the advertised omlx caps stay unverified until `omlx serve` answers (docs/OMLX-SMALL-MACS.md).');
       } else if (lanes.endpoint === 'up') {
@@ -1067,9 +1075,9 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // uses, so the two surfaces never disagree. 'up', 'unknown' and an
     // unrun probe attach nothing.
     const endpointFor = (nodeId: string): string => {
-      const caps = notes?.laneEndpoint?.get(nodeId);
-      return caps === undefined || caps.length === 0 ? ''
-        : `, local lanes cannot serve — no oMLX server answered on this machine; jobs requiring ${caps.join(',')} fail until \`omlx serve\` runs`;
+      const hit = notes?.laneEndpoint?.get(nodeId);
+      if (hit === undefined || hit.caps.length === 0) return '';
+      return `, local lanes cannot serve — no oMLX server answered on this machine; jobs requiring ${hit.caps.join(',')} fail ${omlxEndpointFix(hit.cli)}`;
     };
     // A session-live node whose heartbeat aged past the router's freshness
     // window (claim renewals keep expiresAt fresh without beating) reads
@@ -2080,12 +2088,17 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // the readiness read can never describe one lane state in two
       // vocabularies. A probe or import failure degrades the endpoint to
       // 'unknown' — never a join failure.
-      const { localLaneReportObject, probeOmlxEndpoint } = await import('../core/drive/nodes/local-model-caps.js');
+      const { localLaneReportObject, probeOmlxCli, probeOmlxEndpoint } = await import('../core/drive/nodes/local-model-caps.js');
       let laneEndpoint: 'up' | 'down' | 'unknown' | undefined;
+      let laneCli: OmlxCliState | undefined;
       if (localLaneReport?.state === 'advertised') {
         try { laneEndpoint = await probeOmlxEndpoint(deps.localLanes?.endpoint); } catch { /* annotation only */ }
+        // A proven-down endpoint's fix depends on whether the `omlx` CLI
+        // itself resolves — absent, `omlx serve` cannot be the whole remedy.
+        // Probed only on 'down', the one verdict whose wording it refines.
+        if (laneEndpoint === 'down') { try { laneCli = probeOmlxCli(deps.localLanes?.cli); } catch { /* annotation only */ } }
       }
-      const laneObj = localLaneReportObject(localLaneError, localLaneReport, laneEndpoint);
+      const laneObj = localLaneReportObject(localLaneError, localLaneReport, laneEndpoint, laneCli);
       if (laneObj !== undefined) out['localLanes'] = laneObj;
       // An advertised gh cap routes gh jobs only while the node's auth report
       // is ok, so the reply names this machine's login state at join — where
