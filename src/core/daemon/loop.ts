@@ -4981,7 +4981,30 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('reward-sync', async signal => {
         const { syncRewardSignalsFromJobsLedger } = await import('../metrics/reward-feed.js');
-        const result = await syncRewardSignalsFromJobsLedger({ signal, revertedPrKeys: revertedKeys() });
+        const { appendRewardSyncPass, appendMetricsProducerPassError } = await import('../improve/metrics-producer-pass-journal.js');
+        let result;
+        try {
+          result = await syncRewardSignalsFromJobsLedger({ signal, revertedPrKeys: revertedKeys() });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead fold leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendMetricsProducerPassError('reward-sync', err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a dark evidence
+        // pipeline (missing/unreadable ledgers, write-boundary refusals,
+        // conflicts) stops looking identical to a healthy empty window.
+        // An aborted pass measured nothing durable — skip it. A journal
+        // problem must never surface as a pass failure.
+        if (!signal.aborted) {
+          try {
+            appendRewardSyncPass(result);
+          } catch { /* pass journal is observability only */ }
+        }
         return settleOffTickSyncState('reward-sync', result.state);
       }, { deadlineMs: TICK_PHASE_REWARD_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Telemetry PR-lifecycle producer: fold the same jobs-ledger tail into
@@ -4992,7 +5015,21 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('pr-telemetry-sync', async signal => {
         const { syncPrLifecycleTelemetry } = await import('../metrics/pr-lifecycle.js');
-        const result = await syncPrLifecycleTelemetry({ signal, revertedPrKeys: revertedKeys() });
+        const { appendPrTelemetrySyncPass, appendMetricsProducerPassError } = await import('../improve/metrics-producer-pass-journal.js');
+        let result;
+        try {
+          result = await syncPrLifecycleTelemetry({ signal, revertedPrKeys: revertedKeys() });
+        } catch (err) {
+          try {
+            appendMetricsProducerPassError('pr-telemetry-sync', err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (!signal.aborted) {
+          try {
+            appendPrTelemetrySyncPass(result);
+          } catch { /* pass journal is observability only */ }
+        }
         return settleOffTickSyncState('pr-telemetry-sync', result.state);
       }, { deadlineMs: TICK_PHASE_PR_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Telemetry session/usage producer: fold the same jobs-ledger tail into
@@ -5006,7 +5043,21 @@ export async function tick(
       // single-flight.
       launchOffTickJob('session-telemetry-sync', async signal => {
         const { syncSessionLifecycleTelemetry } = await import('../metrics/session-lifecycle.js');
-        const result = await syncSessionLifecycleTelemetry({ signal });
+        const { appendSessionTelemetrySyncPass, appendMetricsProducerPassError } = await import('../improve/metrics-producer-pass-journal.js');
+        let result;
+        try {
+          result = await syncSessionLifecycleTelemetry({ signal });
+        } catch (err) {
+          try {
+            appendMetricsProducerPassError('session-telemetry-sync', err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (!signal.aborted) {
+          try {
+            appendSessionTelemetrySyncPass(result);
+          } catch { /* pass journal is observability only */ }
+        }
         return settleOffTickSyncState('session-telemetry-sync', result.state);
       }, { deadlineMs: TICK_PHASE_SESSION_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Telemetry outside-PR producer: fold the outside-pr-outcomes journal
@@ -5021,7 +5072,21 @@ export async function tick(
       // single-flight.
       launchOffTickJob('outside-pr-telemetry-sync', async signal => {
         const { syncOutsidePrLifecycleTelemetry } = await import('../metrics/outside-pr-lifecycle.js');
-        const result = await syncOutsidePrLifecycleTelemetry({ signal });
+        const { appendOutsidePrTelemetrySyncPass, appendMetricsProducerPassError } = await import('../improve/metrics-producer-pass-journal.js');
+        let result;
+        try {
+          result = await syncOutsidePrLifecycleTelemetry({ signal });
+        } catch (err) {
+          try {
+            appendMetricsProducerPassError('outside-pr-telemetry-sync', err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (!signal.aborted) {
+          try {
+            appendOutsidePrTelemetrySyncPass(result);
+          } catch { /* pass journal is observability only */ }
+        }
         return settleOffTickSyncState('outside-pr-telemetry-sync', result.state);
       }, { deadlineMs: TICK_PHASE_OUTSIDE_PR_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Telemetry tool-call producer: fold the Verse session event logs

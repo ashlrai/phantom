@@ -4623,6 +4623,7 @@ import { nightlyRetroBacklogItems } from './nightly-retro-backlog.js';
 import { spendBudgetBacklogItems } from './spend-budget-backlog.js';
 import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 import { telemetryCaptureBacklogItems } from './telemetry-capture-backlog.js';
+import { metricsProducerPassBacklogItems } from './metrics-producer-pass-backlog.js';
 import { telemetryFieldBacklogItems } from './telemetry-field-backlog.js';
 import { toolCalledBacklogItems } from './tool-called-backlog.js';
 import { decisionBacklogItems } from './decision-backlog.js';
@@ -9577,6 +9578,28 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // as unknown-beyond-the-tail, and only the fleet's own repository
   // inherits the item since the journal describes this install's agents.
   await feed('telemetryCaptureBacklogItems', () => telemetryCaptureBacklogItems({ repo }));
+
+  // Outcome-evidence producer passes (same runs dir, one journal per
+  // job): the daemon's reward-sync, pr-telemetry-sync,
+  // session-telemetry-sync and outside-pr-telemetry-sync off-tick jobs
+  // fold jobs.jsonl, api-spend, work-market and the outside-PR outcomes
+  // journal into reward-signals.jsonl and events.jsonl — and until
+  // appendMetricsProducerPass journaled each pass the tick wrapper kept
+  // only the ok/error bit, so a dark evidence pipeline, a dead
+  // telemetry-journal dedup read, recordEvent refusals at the write
+  // boundary or reward-writer conflicts all looked identical to a
+  // healthy pass over a quiet window (telemetryCaptureBacklogItems
+  // detects a designed kind family at zero rows but cannot tell a
+  // stalled producer from refused candidates). The feed folds each
+  // producer's own improve-<job>.jsonl journal and emits one item per
+  // (producer, signal) at the recurring bars — three adverse rows
+  // across two UTC days, still seen inside the last day, no clean pass
+  // from the same producer since — plus a degraded item per journal
+  // that cannot be read; a missing journal is a clean empty source,
+  // malformed rows are counted never guessed, and only the fleet's own
+  // repository inherits the items since the journals describe this
+  // install's machinery.
+  await feed('metricsProducerPassBacklogItems', () => metricsProducerPassBacklogItems({ repo }));
 
   // Agent tool-call telemetry (same $ASHLR_HOME/metrics/events.jsonl
   // journal): the tool.called kind records one row per attempted tool
