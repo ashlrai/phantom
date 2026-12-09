@@ -3,11 +3,13 @@
  * adverse resolved outcomes → self-improvement backlog items.
  *
  * `phm route shadow eval --input <file|-> --record` (src/cli/route.ts)
- * appends one advisory `route.shadow.v1` record per evaluation to
+ * and the daemon's route-shadow-eval-sync off-tick job
+ * (src/core/router/shadow-request-sync.ts) append advisory
+ * `route.shadow.v1` records per evaluation to
  * <runsDir>/metrics/route.shadow.jsonl through
  * recordShadowPolicyDecision (src/core/router/shadow-policy.ts): the
  * request's repo/task_class/work_class/tier, the eligible lane set, the live
- * router's pick (live_lane), the class-failure-avoidance policy's pick
+ * router's pick (live_lane), each registered policy's pick
  * (shadow_lane), the support verdict and the per-lane outcome stats the
  * policy ranked on. The record is explicitly advisory — dispatched is
  * always false and nothing about live routing changes.
@@ -18,11 +20,24 @@
  * someone had to run and read. The promotion gate inside the report
  * already demands prospective matched evidence before any live routing
  * change, yet recurring divergence between the two routers never
- * became work: a (repo, task_class, work_class) cell where the shadow policy keeps
- * choosing a different lane than the live router, and the jobs the live
- * router actually ran keep resolving to failures, is exactly the
- * self-improvement signal the backlog exists to carry.
+ * became work: a (policy, repo, task_class, work_class) cell where a
+ * shadow policy keeps choosing a different lane than the live router,
+ * and the jobs the live router actually ran keep resolving to
+ * failures, is exactly the self-improvement signal the backlog exists
+ * to carry.
  *
+ * Every registered policy folds into its own cells — the feed never
+ * blends picks. class-failure-avoidance's divergence says the live
+ * router keeps choosing lanes the per-(repo, work_class, lane)
+ * outcome evidence says fail; tune-weights' divergence says the
+ * recorded `phm router tune --apply` weight proposals (replayed by
+ * shadow-request-sync once metrics/router-weights.jsonl retains a
+ * class-scoped proposal) strictly outrank the live lane's own weight
+ * evidence on exactly the requests where live keeps failing — the
+ * outcome-signal→weight pipeline's prospective verdict, previously
+ * visible only in `phm route shadow report --policy tune-weights`, a
+ * report someone had to run. A policy whose records stop accruing
+ * simply forms no cells; absence is never counted as agreement.
  * shadowRouteBacklogItems carries the journal into discoverBacklog, so
  * `phm improve discover` and the scheduler's autoDiscover queue it
  * exactly like the sibling fleet-evidence sources beside it.
@@ -48,6 +63,12 @@
  *    parseShadowRecord applies (the stored disagreed flag is never
  *    trusted). insufficient_support and no_candidates rows never
  *    emit: they record absent evidence, not a routing divergence.
+ *  - Cells never blend policies. The cell identity is
+ *    (policy, repo, task_class, work_class): a tune-weights
+ *    disagreement and a class-failure-avoidance disagreement on the
+ *    same request shape are different claims about different picks,
+ *    so they accrue, bar and item separately — the same per-policy
+ *    scoping `phm route shadow report --policy` applies.
  *  - Adverse means resolved live failures. Each disagreed record joins
  *    its job's outcome through the same job-id map and repo-match
  *    guard buildShadowPolicyReport uses; reverted:true or merged:false
@@ -71,7 +92,11 @@
  *  - Dedup is downstream: item ids hash the cell identity — never
  *    the counts or timestamps — so a refresh re-derives the same ids
  *    and appendUserBacklogItems adds only what is new; a cell whose
- *    divergence resolves simply stops re-adding.
+ *    divergence resolves simply stops re-adding. The
+ *    class-failure-avoidance identity is byte-identical to the
+ *    pre-policy one, so items queued before per-policy folding keep
+ *    their ids; every other policy's identity carries the policy
+ *    name, which can never collide with it.
  */
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -84,14 +109,16 @@ import { readLedgerTail, readRouterOutcomes } from '../router/outcomes.js';
 import {
   DEFAULT_SHADOW_POLICY,
   isShadowPolicyName,
+  type ShadowPolicyName,
   type ShadowWorkClass,
   SHADOW_POLICY_LEDGER_LIMIT,
   SHADOW_POLICY_LEDGER_RELATIVE,
   SHADOW_POLICY_RECORD_SCHEMA,
+  TUNE_WEIGHTS_SHADOW_POLICY,
 } from '../router/shadow-policy.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-/** Items one call may emit; (repo, task_class, work_class) cells stay well under this on a real fleet. */
+/** Items one call may emit; (policy, repo, task_class, work_class) cells stay well under this on a real fleet. */
 export const SHADOW_ROUTE_MAX_ITEMS = 10;
 const SHADOW_ROUTE_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention, in milliseconds because the journal stamps ISO `at`. */
@@ -100,7 +127,7 @@ export const SHADOW_ROUTE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export const SHADOW_ROUTE_TAIL_BYTES = SHADOW_POLICY_LEDGER_LIMIT;
 /** Future-skew allowance on row timestamps, the sibling folds' convention. */
 const SHADOW_ROUTE_FUTURE_SKEW_MS = 300_000;
-/** Supported disagreements a (repo, task_class, work_class) cell needs before it counts as recurring. */
+/** Supported disagreements a (policy, repo, task_class, work_class) cell needs before it counts as recurring. */
 export const SHADOW_ROUTE_MIN_DISAGREEMENTS = 3;
 /** Distinct UTC days the divergence must span — recurring means recorded across days. */
 export const SHADOW_ROUTE_MIN_DAYS = 2;
@@ -161,8 +188,10 @@ interface ShadowDisagreement {
   job: string | null;
 }
 
-/** Per-(repo, task_class, work_class) supported-divergence evidence inside the window. */
+/** Per-(policy, repo, task_class, work_class) supported-divergence evidence inside the window. */
 interface ShadowDivergenceCell {
+  /** The registered policy whose pick diverged — cells never blend policies. */
+  policy: ShadowPolicyName;
   repo: string;
   task_class: string;
   work_class: ShadowWorkClass | null;
@@ -176,11 +205,11 @@ interface ShadowDivergenceCell {
 }
 
 export interface ShadowRouteFold {
-  /** Valid in-window shadow records (rows that passed the producer contract). */
+  /** Valid in-window shadow records (rows that passed the producer contract) across every registered policy. */
   records: number;
   /** Retained-tail lines that failed JSON parse or the producer contract. */
   invalidRows: number;
-  /** (repo, task_class, work_class) cells carrying supported divergence. */
+  /** (policy, repo, task_class, work_class) cells carrying supported divergence; the Map key prefixes the policy onto cellKey's own shape. */
   cells: Map<string, ShadowDivergenceCell>;
 }
 
@@ -190,10 +219,9 @@ const cellKey = (repo: string, taskClass: string, workClass: ShadowWorkClass | n
 const isLane = (value: unknown): value is string => typeof value === 'string' && routeIdSchema.safeParse(value).success;
 
 /**
- * Pure: fold one journal tail into per-(repo, task_class, work_class) supported-
- * divergence cells for the class-failure-avoidance policy — the feed's
- * documented scope; other registered policies' valid rows are skipped
- * uncountered rather than mixed into these cells. Rows outside the
+ * Pure: fold one journal tail into per-(policy, repo, task_class, work_class)
+ * supported-divergence cells — every registered policy accrues its own
+ * cells so one policy's pick is never blamed on another's. Rows outside the
  * window, malformed JSON, wrong
  * schema/advisory/dispatched envelope, unknown policy names, bad
  * routeId shapes, unsupported support_status values and unparseable
@@ -246,12 +274,11 @@ export function foldShadowJournal(text: string, nowMs: number, windowMs: number)
       continue;
     }
     if (atMs < since || atMs > until) continue;
-    // This feed watches the class-failure-avoidance promotion channel —
-    // the policy whose disagreement the item text and investigation
-    // guidance describe. Other registered policies' records (tune-weights
-    // and kin) accrue evidence for the per-policy shadow report, never
-    // these cells: mixing them would blame one policy's pick on another.
-    if (policy !== DEFAULT_SHADOW_POLICY) continue;
+    // Every registered policy folds into its own cells: a disagreement
+    // names that policy's pick only, so tune-weights' replay of the
+    // recorded weight proposals and class-failure-avoidance's outcome
+    // avoidance never blend into one verdict. Unknown policy names
+    // already failed the contract check above.
     fold.records += 1;
     // Only a supported record with both lanes resolved can diverge —
     // insufficient_support echoes the live pick and no_candidates has
@@ -260,10 +287,14 @@ export function foldShadowJournal(text: string, nowMs: number, windowMs: number)
     // Legacy rows without a recognized class can recur only with other unknown-class rows.
     const parsedClass = routeWorkClassSchema.safeParse(row['work_class']);
     const workClass = parsedClass.success ? parsedClass.data : null;
-    const key = cellKey(repo, taskClass, workClass);
+    // The policy prefixes cellKey's own (repo, task_class, work_class)
+    // shape — policy names are routeId-bounded and can never contain the
+    // separator, so the prefix splits unambiguously and cells of
+    // different policies on the same request shape never merge.
+    const key = `${policy}|${cellKey(repo, taskClass, workClass)}`;
     let cell = fold.cells.get(key);
     if (cell === undefined) {
-      cell = { repo, task_class: taskClass, work_class: workClass, disagreements: 0, pending: [], days: new Set(), firstMs: null, lastMs: null };
+      cell = { policy, repo, task_class: taskClass, work_class: workClass, disagreements: 0, pending: [], days: new Set(), firstMs: null, lastMs: null };
       fold.cells.set(key, cell);
     }
     cell.disagreements += 1;
@@ -289,6 +320,8 @@ export interface ShadowRouteOutcomeRef {
 }
 
 export interface ShadowRouteCell {
+  /** The registered policy whose pick diverged — carried from the fold's per-policy cells. */
+  policy: ShadowPolicyName;
   repo: string;
   task_class: string;
   work_class: ShadowWorkClass | null;
@@ -336,8 +369,8 @@ const classifyOutcome = (o: ShadowRouteOutcomeRef): 'good' | 'failure' | null =>
  * differently. `outcomes` is the job-id → outcome map readRouterOutcomes
  * produces; the repo-match guard mirrors buildShadowPolicyReport
  * (a joined outcome with a different recorded repo never counts).
- * Sorted by failures, disagreements, then repo, task_class and work_class —
- * deterministic across refreshes.
+ * Sorted by failures, disagreements, then policy, repo, task_class and
+ * work_class — deterministic across refreshes.
  */
 export function shadowRouteCells(
   fold: ShadowRouteFold,
@@ -360,7 +393,7 @@ export function shadowRouteCells(
     }
     if (failures < SHADOW_ROUTE_MIN_FAILURES || failures * 2 < resolved) continue;
     cells.push({
-      repo: cell.repo, task_class: cell.task_class, work_class: cell.work_class,
+      policy: cell.policy, repo: cell.repo, task_class: cell.task_class, work_class: cell.work_class,
       disagreements: cell.disagreements, resolved, failures, goods, unresolved,
       days: [...cell.days].sort(),
       firstSeen: isoOrNull(cell.firstMs), lastSeen: isoOrNull(cell.lastMs),
@@ -368,6 +401,7 @@ export function shadowRouteCells(
     });
   }
   return cells.sort((a, b) => b.failures - a.failures || b.disagreements - a.disagreements
+    || a.policy.localeCompare(b.policy)
     || a.repo.localeCompare(b.repo) || a.task_class.localeCompare(b.task_class)
     || (a.work_class ?? '').localeCompare(b.work_class ?? ''));
 }
@@ -376,9 +410,18 @@ export function shadowRouteCells(
 // Item builders
 // ---------------------------------------------------------------------------
 
-const EVIDENCE = 'The evidence is metrics/route.shadow.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR): `phm route shadow eval --record` appends one advisory route.shadow.v1 record per evaluation through recordShadowPolicyDecision (src/core/router/shadow-policy.ts) — the request\'s repo/task_class/work_class/tier_hint, the eligible lane set, the live router\'s pick, the class-failure-avoidance policy\'s pick, the support verdict and the per-lane outcome stats it ranked on — always dispatched:false, never touching live routing. The journal\'s only readers were buildShadowPolicyReport (`phm route shadow report --json`) and the shadow_comparison inside `phm route explain --json` — reports someone had to run — so recurring divergence never became work.';
+/** How each registered policy's pick is named inside item text — exhaustive over the union so a new policy must name itself here. */
+const POLICY_PHRASE: Record<ShadowPolicyName, string> = {
+  [DEFAULT_SHADOW_POLICY]: 'the class-failure-avoidance shadow policy',
+  [TUNE_WEIGHTS_SHADOW_POLICY]: 'the tune-weights shadow policy (the recorded `phm router tune --apply` weight proposals replayed on live requests)',
+};
+
+const evidenceText = (policy: ShadowPolicyName): string =>
+  `The evidence is metrics/route.shadow.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR): \`phm route shadow eval --record\` and the daemon's route-shadow-eval-sync off-tick job append advisory route.shadow.v1 records through recordShadowPolicyDecision (src/core/router/shadow-policy.ts) — the request's repo/task_class/work_class/tier_hint, the eligible lane set, the live router's pick, the ${policy} policy's pick, the support verdict and the per-lane outcome stats it ranked on — always dispatched:false, never touching live routing. The journal's only readers were buildShadowPolicyReport (\`phm route shadow report --json\`) and the shadow_comparison inside \`phm route explain --json\` — reports someone had to run — so recurring divergence never became work.`;
 
 const NO_CHANGE = 'If the window has rolled forward, the divergence was a one-off experiment burst, the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage), the shadow policy\'s premise no longer holds (the failure-avoidance signal was fixed or removed), or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
+
+const NO_CHANGE_TUNE_WEIGHTS = 'If the window has rolled forward, a newer `phm router tune --apply` rewrote the weight journal the replay reads, the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage), the recorded proposals were retired or re-tuned so the replay premise no longer holds, or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
 
 const pct = (part: number, whole: number): string =>
   whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : 'unknown';
@@ -386,30 +429,52 @@ const pct = (part: number, whole: number): string =>
 const cellDays = (cell: ShadowRouteCell): string =>
   `across ${cell.days.length} UTC day(s) (${daysText(cell.days)})`;
 
+/** The investigation paragraph names the policy's own mechanism and the evidence that could make its pick wrong. */
+function investigationText(cell: ShadowRouteCell): string {
+  if (cell.policy === TUNE_WEIGHTS_SHADOW_POLICY) {
+    return `Investigate whether the recorded weight proposals or the live scorer is wrong: the tune-weights policy replays the router.weights.v1 multipliers \`phm router tune --apply\` last wrote (src/core/router/tune.ts → metrics/router-weights.jsonl, folded by tune-weight-ledger.ts into the policy's evidence table) — a supported disagreement means a recorded proposal strictly outranked the live lane's own weight evidence on this class. Check whether the proposals' outcome evidence is stale or misjoined (work_class joins come from jobs.jsonl rows and work-market route_decision rows; lane eligibility and hysteresis may exclude evidence), whether live routing should consume the replay's verdict through the same prospective matched-evidence gate the shadow report applies, or whether the proposals should be re-tuned or retired. If the outcome evidence itself is wrong (misjoined jobs, a repo-match guard dropping rows, a work_class that never populates), fix the join; if the recorded weights genuinely disagree with live on failing picks, propose the smallest routing change the evidence supports. ${NO_CHANGE_TUNE_WEIGHTS}`;
+  }
+  return `Investigate why live routing does not already avoid these lanes for this class: the decision path lives in src/core/routing/ (decision*.ts, catalog and admission) and src/core/router/ (outcomes.ts joins, weight-proposals.ts advisory weights, shadow-policy.ts itself). Check whether the failing lanes' outcomes reach the live scorer for this task_class — work_class joins come from jobs.jsonl rows and work-market route_decision rows, lane eligibility and hysteresis may exclude the evidence, and weight-proposals stays advisory with no apply path. If the outcome evidence itself is wrong (misjoined jobs, a repo-match guard dropping rows, a work_class that never populates), fix the join; if the live scorer genuinely ignores available failure evidence, propose the smallest routing change the evidence supports. ${NO_CHANGE}`;
+}
+
 function shadowPrompt(cell: ShadowRouteCell): string {
   const repo = fieldText(cell.repo, MAX_NAME_CHARS);
   const taskClass = fieldText(cell.task_class, MAX_NAME_CHARS);
   const failureShare = pct(cell.failures, cell.resolved);
+  const unresolvedNote = cell.unresolved > 0 ? `, with ${cell.unresolved} still unresolved` : '';
+  const tally = `On the resolved subset the live lane is failing: ${cell.failures} of ${cell.resolved} resolved disagreed picks ended reverted or closed-unmerged (${failureShare}), against ${cell.goods} that merged${unresolvedNote}. The shadow pick's own outcome is counterfactual — it was never dispatched — so the evidence shows the live router's choice failing, not that the alternative would have won;`;
+  const signal = cell.policy === TUNE_WEIGHTS_SHADOW_POLICY
+    ? ` what it does show is that on these requests a recorded weight proposal strictly outranked the live lane's own weight evidence while live kept failing — the prospective verdict the tune-weights replay exists to measure.`
+    : ` what it does show is that the live router keeps choosing lanes the per-(repo, work_class, lane) outcome evidence says fail, which is exactly the signal the shadow policy exists to surface.`;
   return [
-    `Phantom's route shadow journal records recurring divergence between the live router and the class-failure-avoidance shadow policy for ${repo}/${taskClass} (work_class ${cell.work_class ?? 'unknown'}) — ${cell.disagreements} supported disagreements inside the 7-day window ${cellDays(cell)}, where the shadow policy picked a different lane than the lane the live router actually chose and the job ran.`,
+    `Phantom's route shadow journal records recurring divergence between the live router and ${POLICY_PHRASE[cell.policy]} for ${repo}/${taskClass} (work_class ${cell.work_class ?? 'unknown'}) — ${cell.disagreements} supported disagreements inside the 7-day window ${cellDays(cell)}, where the shadow policy picked a different lane than the lane the live router actually chose and the job ran.`,
     '',
-    `On the resolved subset the live lane is failing: ${cell.failures} of ${cell.resolved} resolved disagreed picks ended reverted or closed-unmerged (${failureShare}), against ${cell.goods} that merged${cell.unresolved > 0 ? `, with ${cell.unresolved} still unresolved` : ''}. The shadow pick's own outcome is counterfactual — it was never dispatched — so the evidence shows the live router's choice failing, not that the alternative would have won; what it does show is that the live router keeps choosing lanes the per-(repo, work_class, lane) outcome evidence says fail, which is exactly the signal the shadow policy exists to surface.`,
+    `${tally}${signal}`,
     '',
     `First recorded ${cell.firstSeen ?? 'unknown'}, last ${cell.lastSeen ?? 'unknown'}.${boundNote(cell.lowerBound)}`,
     '',
-    EVIDENCE,
+    evidenceText(cell.policy),
     '',
-    `Investigate why live routing does not already avoid these lanes for this class: the decision path lives in src/core/routing/ (decision*.ts, catalog and admission) and src/core/router/ (outcomes.ts joins, weight-proposals.ts advisory weights, shadow-policy.ts itself). Check whether the failing lanes' outcomes reach the live scorer for this task_class — work_class joins come from jobs.jsonl rows and work-market route_decision rows, lane eligibility and hysteresis may exclude the evidence, and weight-proposals stays advisory with no apply path. If the outcome evidence itself is wrong (misjoined jobs, a repo-match guard dropping rows, a work_class that never populates), fix the join; if the live scorer genuinely ignores available failure evidence, propose the smallest routing change the evidence supports. ${NO_CHANGE}`,
+    investigationText(cell),
   ].join('\n');
 }
 
 function shadowItem(cell: ShadowRouteCell, repo: string): CloudBacklogItem {
-  const identity = cell.work_class === null
-    ? `${cell.repo}:${cell.task_class}`
-    : JSON.stringify([cell.repo, cell.task_class, cell.work_class]);
+  // The class-failure-avoidance identity stays byte-identical to the
+  // pre-policy one so items queued before per-policy folding keep their
+  // ids; every other policy's identity carries the policy name and can
+  // never collide with it.
+  const identity = cell.policy === DEFAULT_SHADOW_POLICY
+    ? (cell.work_class === null
+      ? `${cell.repo}:${cell.task_class}`
+      : JSON.stringify([cell.repo, cell.task_class, cell.work_class]))
+    : JSON.stringify([cell.policy, cell.repo, cell.task_class, cell.work_class]);
+  const title = cell.policy === DEFAULT_SHADOW_POLICY
+    ? `Live router keeps failing on ${cell.repo}/${cell.task_class} (${cell.work_class ?? 'unknown work class'}) where shadow policy disagrees`
+    : `Live router keeps failing on ${cell.repo}/${cell.task_class} (${cell.work_class ?? 'unknown work class'}) where the ${cell.policy} shadow policy disagrees`;
   return {
     id: `shadow-route-${sha(identity)}`,
-    title: `Live router keeps failing on ${cell.repo}/${cell.task_class} (${cell.work_class ?? 'unknown work class'}) where shadow policy disagrees`.slice(0, MAX_TITLE_CHARS),
+    title: title.slice(0, MAX_TITLE_CHARS),
     prompt: shadowPrompt(cell),
     area: 'route-shadow',
     priority: 3,
