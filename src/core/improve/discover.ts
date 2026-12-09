@@ -4650,6 +4650,7 @@ import { telemetryCaptureBacklogItems } from './telemetry-capture-backlog.js';
 import { metricsProducerPassBacklogItems } from './metrics-producer-pass-backlog.js';
 import { telemetrySyncPassBacklogItems } from './telemetry-sync-pass-backlog.js';
 import { fleetEvidencePassBacklogItems } from './fleet-evidence-pass-backlog.js';
+import { evalPrsExportPassBacklogItems } from './eval-prs-export-pass-backlog.js';
 import { telemetryFieldBacklogItems } from './telemetry-field-backlog.js';
 import { toolCalledBacklogItems } from './tool-called-backlog.js';
 import { decisionBacklogItems } from './decision-backlog.js';
@@ -9778,6 +9779,42 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // inherits the items since the journals describe this install's
   // machinery.
   await feed('fleetEvidencePassBacklogItems', () => fleetEvidencePassBacklogItems({ repo }));
+
+  // Merged-PR export producer pass journal
+  // (<runs>/metrics/improve-eval-prs-export.jsonl): the daemon's
+  // eval-prs-export off-tick job — exportEvalPrs on its wall-clock
+  // interval inside dispatchd's 900 s freshness bound — discovers the
+  // fleet repos, runs one bounded `gh pr list --state merged` read per
+  // repo and atomically refreshes metrics/eval-prs.json, the export
+  // dispatchd's eval-report probe feeds `phm fleet eval-report --prs`
+  // and, through it, the fleet controller's post-merge quality weights
+  // (the channel outside-agent merges reach route quality through).
+  // Its whole EvalPrsExportReport — state, per-repo read states, the
+  // rows/fetchedRows/droppedRows/bytes tallies — was dropped by the
+  // tick wrapper except for the ok/degraded/skipped verdict, so a
+  // pass whose repo discovery went incomplete, whose gh reads
+  // partially failed, whose export landed EMPTY over clean reads, or
+  // whose atomic write failed looked identical to a healthy pass —
+  // and eval-prs.json aging out under dispatchd's freshness bound
+  // starves the post-merge 'stable' resolutions the quality weights
+  // score on, with nothing naming the producer.
+  // appendEvalPrsExportPass now journals every completed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that reported or
+  // threw a failure; a signal cell ('pass-error',
+  // 'export-degraded', 'empty-export') emits only at the recurring
+  // bars of three adverse rows across two distinct UTC days inside
+  // the window AND only while the signal's last sighting sits inside
+  // the 24-hour recency bound with no clean pass after it — a
+  // recovered condition never queues a session. There is deliberately
+  // no stall item: the pass launches on its own wall-clock interval
+  // while off-tick maintenance is enabled, so silence is a designed
+  // absence this fold cannot distinguish from a dead daemon. A
+  // missing journal reads as empty while an unreadable one emits the
+  // degraded-source item alone, and items emit only for the fleet's
+  // own repository since the journal describes this install's
+  // machinery.
+  await feed('evalPrsExportPassBacklogItems', () => evalPrsExportPassBacklogItems({ repo }));
 
   // Agent tool-call telemetry (same $ASHLR_HOME/metrics/events.jsonl
   // journal): the tool.called kind records one row per attempted tool

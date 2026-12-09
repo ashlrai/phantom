@@ -4895,14 +4895,39 @@ export async function tick(
         (!lastEpsLaunch || Date.now() - Date.parse(lastEpsLaunch.since) >= Math.max(1, eps?.intervalMinutes ?? 10) * 60_000)) {
       launchOffTickJob('eval-prs-export', async signal => {
         const { exportEvalPrs } = await import('../fleet/eval-prs-export.js');
-        const report = await exportEvalPrs({
-          runsDir: process.env.ASHLR_RUNS_DIR || join(homedir(), '.ashlr-runs'),
-          repos: eps?.repos,
-          days: eps?.days,
-          limit: eps?.limit,
-          apply: true,
-          signal,
-        });
+        const { appendEvalPrsExportPass, appendEvalPrsExportPassError } = await import('../improve/eval-prs-export-pass-journal.js');
+        let report;
+        try {
+          report = await exportEvalPrs({
+            runsDir: process.env.ASHLR_RUNS_DIR || join(homedir(), '.ashlr-runs'),
+            repos: eps?.repos,
+            days: eps?.days,
+            limit: eps?.limit,
+            apply: true,
+            signal,
+          });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead producer leaves a
+          // durable trace instead of only the tick ledger's error bit.
+          try {
+            appendEvalPrsExportPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a dark evidence
+        // pipeline (per-repo gh read failures, an incomplete repo
+        // discovery, truncation bounds, an empty export over clean
+        // reads, a refused atomic write) stops looking identical to a
+        // healthy pass over a quiet window. An aborted pass measured
+        // nothing durable — skip it. A journal problem must never
+        // surface as a pass failure.
+        if (!signal.aborted) {
+          try {
+            appendEvalPrsExportPass(report);
+          } catch { /* pass journal is observability only */ }
+        }
         // 'written'/'dry-run'/'missing' are designed outcomes; 'error' and
         // 'degraded' mean the export failed or went out partial — a failed
         // pass used to record skipped, hiding a dead producer.
