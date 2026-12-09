@@ -4224,6 +4224,152 @@ describe('wake hint result-outcome filter', () => {
   });
 });
 
+describe('wake hint claim-key filter', () => {
+  it('keeps only hints whose resolved referent declares an overlapping claim key', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova');
+    const post = (id: string, body: unknown) =>
+      expect(appendBusInbox({ id, from: 'atlas', to: 'agent:nova', priority: 'P3', ttl: 60_000, body }, options).status).toBe('posted');
+    const hint = (id: string) =>
+      enqueueBusWake({ kind: 'bus.send', id, from: 'agent:atlas', to: 'agent:nova' }, { root: options.runsRoot });
+    // The same bodies the inbox --key read judges: a work.post body's
+    // claimKeys list and a work.result body's own claimKey; a note body's
+    // claimKey field is not a declaration the kind-scoped read trusts.
+    post('key-wk-post', { kind: 'work.post', jobId: 'RQ-WK-1', title: 't', repo: 'o/n',
+      claimKeys: ['repo:o/n', 'path:o/n:src/**'] }); hint('key-wk-post');
+    post('key-wk-queue', { kind: 'work.post', jobId: 'RQ-WK-2', title: 't', repo: 'o/n',
+      claimKeys: ['queue:RQ-WK-2'] }); hint('key-wk-queue');
+    post('key-wk-result', { kind: 'work.result', jobId: 'RQ-WK-1', claimKey: 'repo:o/n',
+      queueId: 'q', receiptId: 'r', outcome: 'complete' }); hint('key-wk-result');
+    post('key-wk-note', { kind: 'note', text: 'plain note', claimKey: 'repo:o/n' }); hint('key-wk-note');
+    // A hand-enqueued hint with no live envelope resolves unresolved — it
+    // names no provable claim scope and never matches.
+    enqueueBusWake({ kind: 'bus.send', id: 'key-wk-ghost', from: 'agent:atlas', to: 'agent:nova' },
+      { root: options.runsRoot });
+
+    const ids = (key: string) => {
+      const page = readAgentWakes('nova', undefined, options, { key });
+      if (page.status !== 'ok') throw new Error(`unexpected ${page.status}`);
+      return page.wakes.map(row => row.id);
+    };
+    // A repo query overlaps declared repo and same-repo path keys.
+    expect(ids('repo:o/n')).toEqual(['key-wk-post', 'key-wk-result']);
+    // A path query overlaps same-repo path globs and the repo claim itself —
+    // on both the post's claimKeys and the result's own claimKey.
+    expect(ids('path:o/n:src/core/x.ts')).toEqual(['key-wk-post', 'key-wk-result']);
+    expect(ids('path:o/n:docs/**')).toEqual(['key-wk-post', 'key-wk-result']);
+    // Queue keys match only the same queue id.
+    expect(ids('queue:RQ-WK-2')).toEqual(['key-wk-queue']);
+    // A key nothing declares, a pr: query and the unresolved ghost are
+    // honest non-matches.
+    expect(ids('repo:other/repo')).toEqual([]);
+    expect(ids('pr:o/n#7')).toEqual([]);
+    // matched counts the proven matches on the resolved page, and the
+    // filter composes with the queue-tail filters like every other
+    // resolved-referent filter.
+    expect(readAgentWakes('nova', undefined, options, { key: 'repo:o/n' }))
+      .toMatchObject({ status: 'ok', matched: 2 });
+    expect(readAgentWakes('nova', undefined, options, { key: 'repo:o/n', bodyKind: 'work.result' }))
+      .toMatchObject({ status: 'ok', matched: 1 });
+    expect(readAgentWakes('nova', undefined, options, { key: 'repo:o/n', from: 'ghost' }))
+      .toMatchObject({ status: 'ok', matched: 0, wakes: [] });
+    // The unfiltered read still sees every hint the filter skipped.
+    expect(readAgentWakes('nova', undefined, options)).toMatchObject({ status: 'ok', matched: 5 });
+    // The same claim scope narrows the fleet-wide read identically.
+    const fleet = readAllWakes(undefined, options, { key: 'repo:o/n' });
+    expect(fleet).toMatchObject({ status: 'ok', scope: 'fleet', matched: 2 });
+    if (fleet.status !== 'ok') throw new Error('unreachable');
+    expect(fleet.wakes.map(row => row.id)).toEqual(['key-wk-post', 'key-wk-result']);
+    // The value takes the v2 claim-key grammar parseClaimKey owns — wider
+    // than the printable-label bound — and anything it rejects is invalid.
+    expect(readAgentWakes('nova', undefined, options, { key: 'path:o/n:src/my dir/**' }))
+      .toMatchObject({ status: 'ok' });
+    for (const bad of ['bogus', 'repo:', 'repo:o', 'repo:o/n extra', 'path:o/n:/abs', 'path:o/n:../up',
+      'queue:', 'pr:o/n#0', 'pr:o/n#x', '', 'has space', 'x'.repeat(300)]) {
+      expect(readAgentWakes('nova', undefined, options, { key: bad }))
+        .toMatchObject({ status: 'invalid' });
+      expect(readAllWakes(undefined, options, { key: bad }))
+        .toMatchObject({ status: 'invalid' });
+    }
+    expect(readAgentWakes('nova', undefined, options, { key: 5 as never }))
+      .toMatchObject({ status: 'invalid' });
+  });
+
+  it('matches resolved claim-holder hints through the job\'s declared keys and fails closed on an unreadable store', async () => {
+    const options = setup();
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    register(options, 'nova');
+    // The job declares a queue key and a path glob; the terminal status
+    // mirrors them into the durable statuses registry and wakes nova, the
+    // live claim holder, with a wh-… hint.
+    expect(await announceWork({ from: 'atlas', jobId: 'RQ-WK-HO', title: 'ho', repo: 'ashlrai/phantom',
+      claimKeys: ['queue:RQ-WK-HO', 'path:ashlrai/phantom:src/**'] }, options)).toMatchObject({ status: 'posted' });
+    expect(acquireCoordination({ root: options.root, origin: 'resource', key: 'queue:RQ-WK-HO',
+      owner: 'agent:nova', leaseMs: 60_000, leaseUntil: options.clock.now + 60_000, sourceId: 'ho-src',
+      now: options.clock.now, started: new Date(options.clock.now).toISOString() }).status).toBe('acquired');
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-WK-HO', status: 'done', id: 'w-ho-key' }, options))
+      .toMatchObject({ status: 'posted', claimHoldersWoken: 1 });
+    // An ordinary hint on the same page whose live body declares a repo key.
+    expect(appendBusInbox({ id: 'key-wk-live', from: 'atlas', to: 'agent:nova', priority: 'P3', ttl: 60_000,
+      body: { kind: 'work.post', jobId: 'RQ-WK-HO', title: 't', repo: 'ashlrai/phantom',
+        claimKeys: ['repo:ashlrai/phantom'] } }, options).status).toBe('posted');
+    enqueueBusWake({ kind: 'bus.send', id: 'key-wk-live', from: 'agent:atlas', to: 'agent:nova' },
+      { root: options.runsRoot });
+    // A wh-… shaped hint no live receipt reproduces resolves unresolved.
+    enqueueBusWake({ kind: 'bus.send', id: `wh-${'a'.repeat(32)}`, from: 'agent:atlas', to: 'agent:nova' },
+      { root: options.runsRoot });
+
+    const ids = (key: string) => {
+      const page = readAgentWakes('nova', undefined, options, { key });
+      if (page.status !== 'ok') throw new Error(`unexpected ${page.status}`);
+      return page.wakes.map(row => row.id);
+    };
+    const holderId = ids('queue:RQ-WK-HO');
+    // The resolved claim-holder hint matches through the statuses-registry
+    // join on its job's declared keys; the ordinary hint's repo-scoped body
+    // declares no queue key and stays out.
+    expect(holderId).toHaveLength(1);
+    expect(holderId[0]).toMatch(/^wh-[a-f0-9]{32}$/);
+    // A repo query overlaps the job's declared path glob — the same
+    // claimKeysOverlap verdict work statuses --key applies — so both the
+    // holder hint and the ordinary hint match.
+    expect(ids('repo:ashlrai/phantom').sort()).toEqual(['key-wk-live', holderId[0]!].sort());
+    expect(ids('path:ashlrai/phantom:src/core/x.ts').sort()).toEqual(['key-wk-live', holderId[0]!].sort());
+    // A queue key the job never declared and pr: scopes match nothing.
+    expect(ids('queue:RQ-OTHER')).toEqual([]);
+    expect(ids('pr:ashlrai/phantom#7')).toEqual([]);
+    expect(readAgentWakes('nova', undefined, options, { key: 'queue:RQ-WK-HO' }))
+      .toMatchObject({ status: 'ok', matched: 1 });
+    // The unfiltered read still sees all three hints.
+    expect(readAgentWakes('nova', undefined, options)).toMatchObject({ status: 'ok', matched: 3 });
+    const fleet = readAllWakes(undefined, options, { key: 'queue:RQ-WK-HO' });
+    expect(fleet).toMatchObject({ status: 'ok', scope: 'fleet', matched: 1 });
+
+    // An unreadable coordination store cannot prove which holders' jobs
+    // declare an overlapping key, so the filtered read fails closed —
+    // never an empty page passed off as "no wakes touching this scope".
+    writeFileSync(join(options.root!, 'coordination', 'claims.json'), '{broken', { mode: 0o600 });
+    expect(readAgentWakes('nova', undefined, options, { key: 'queue:RQ-WK-HO' }))
+      .toMatchObject({ status: 'unavailable' });
+    expect(readAllWakes(undefined, options, { key: 'repo:ashlrai/phantom' }))
+      .toMatchObject({ status: 'unavailable' });
+    // A page holding no resolved holder hint never needs the join, so the
+    // same corrupted store leaves an ordinary-only read answering.
+    expect(readAgentWakes('ghost', undefined, options, { key: 'repo:ashlrai/phantom' }))
+      .toMatchObject({ status: 'ok', matched: 0 });
+    // An unreadable bus store makes every referent's scope unknown first.
+    rmSync(join(options.root!, 'coordination', 'claims.json'), { force: true });
+    mkdirSync(join(options.root!, 'bus-inbox'), { recursive: true });
+    writeFileSync(join(options.root!, 'bus-inbox', 'messages.json'), 'not json', { mode: 0o600 });
+    expect(readAgentWakes('nova', undefined, options, { key: 'repo:ashlrai/phantom' }))
+      .toMatchObject({ status: 'unavailable' });
+    expect(readAllWakes(undefined, options, { key: 'queue:RQ-WK-HO' }))
+      .toMatchObject({ status: 'unavailable' });
+    // The unfiltered read still answers with per-row unknown referents.
+    expect(readAgentWakes('nova', undefined, options)).toMatchObject({ status: 'ok' });
+  });
+});
+
 describe('wake hint referent-resolution filter', () => {
   it('keeps only hints whose own resolution verdict equals the state', async () => {
     const options = setup();
