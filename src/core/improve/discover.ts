@@ -4533,6 +4533,7 @@ import { outcomeLedgerBacklogItems } from './outcome-ledger-backlog.js';
 import { outcomeSyncBacklogItems } from './outcome-sync-backlog.js';
 import { scheduledSyncBacklogItems } from './scheduled-sync-backlog.js';
 import { improveLaunchBacklogItems } from './improve-launch-backlog.js';
+import { cloudRefreshBacklogItems } from './cloud-refresh-backlog.js';
 import { resetReleaseBacklogItems } from './reset-release-backlog.js';
 import { nodesOffloadBacklogItems } from './nodes-offload-backlog.js';
 import { nodeBridgeBacklogItems } from './node-bridge-backlog.js';
@@ -8202,6 +8203,36 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // for the fleet's own repository since the machinery is this
   // install's scheduler.
   await feed('improveLaunchBacklogItems', () => improveLaunchBacklogItems({ repo }));
+
+  // Cloud refresh pass journal
+  // (<runs>/metrics/improve-cloud-refresh.jsonl): the cloud
+  // scheduler's refresh job — refreshCloudTasks on the ten-minute
+  // tick, the sweep that asks GitHub whether each watched cloud
+  // task's branch produced its PR — ended in a {checked, updated}
+  // result the tick wrapper computed then dropped, and the tracker
+  // is a total function that never throws. A pass whose gh lookups
+  // kept failing, whose deliveries kept coming back ambiguous or
+  // vanished, whose pins kept being replaced, or whose commits kept
+  // failing looked identical to a healthy pass with nothing new to
+  // record, and the task store froze while the tracker looked alive.
+  // appendCloudRefreshPass now journals every completed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for thrown passes; a signal
+  // cell emits only at the recurring bars of three adverse rows
+  // across two distinct UTC days inside the window AND only while
+  // the signal's last sighting sits inside the 24-hour recency bound
+  // with no clean pass after it — a recovered condition never queues
+  // a session — a stall emits when the newest row outlives the
+  // two-hour bound with NO deliberate-silence gate: unlike the
+  // improve job's syncs the refresh tick carries no unattended hold
+  // (it is bookkeeping — gh reads and task-file writes — and runs
+  // under Stop/Pause by design), so a live stall is always real
+  // evidence while the designed silences (scheduler refusal, a down
+  // server) are named in the item text, a missing journal reads as
+  // empty while an unreadable one emits the degraded-source item
+  // alone, and items emit only for the fleet's own repository since
+  // the machinery is this install's scheduler.
+  await feed('cloudRefreshBacklogItems', () => cloudRefreshBacklogItems({ repo }));
 
   // Lane-capacity audit journal (<runs>/queue/lane-target-changes.log):
   // the guarded slots.json writers' append-only audit trail —
