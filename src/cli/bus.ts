@@ -9,7 +9,7 @@ import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, BUS_
   type AgentRegistry, type BusCli } from '../core/agents/bus-identity.js';
 import { frameBusMailbox } from '../core/agents/bus-cli-adapters.js';
 import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContainsMatch, BUS_READ_CONTAINS_MAX } from '../core/agents/bus-unified.js';
-import { busBodyKind, busBodyResultOutcome, busBodyThread, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
+import { busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, busBodyThread, parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 
 export const BUS_USAGE = `Usage: phm bus <send|inbox|ack> [--json]
   send --from <label> --to <label> --body <json> [--id <id>] [--priority P0|P1|P2|P3] [--ttl <ms>]
@@ -17,7 +17,8 @@ export const BUS_USAGE = `Usage: phm bus <send|inbox|ack> [--json]
         [--with <label>] [--priority P0|P1|P2|P3] [--job <id>] [--channel <name>] [--topic <t>]
         [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
         [--in-reply-to <id>] [--thread <t>] [--id <id>] [--kind <${BUS_PROTOCOL_KINDS.join('|')}>]
-        [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--frame <cli>] [--matched]
+        [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claimKey>]
+        [--frame <cli>] [--matched]
   ack <id> --to <label>
 
 Local durable mailboxes under $ASHLR_HOME/bus-mailbox (default ~/.ashlr/bus-mailbox).
@@ -64,7 +65,16 @@ only mail whose body is a work.result receipt reporting that one outcome —
 the same WORK_RESULT_OUTCOMES vocabulary the work feed's --result filter
 validates, read through the same busBodyResultOutcome own-field match every
 other bus read's --result applies, so every other body kind and a result
-carrying no outcome never matches. --frame <cli> (claude, codex, devin,
+carrying no outcome never matches; --key keeps only mail whose body declares
+a claim key overlapping that v2 claim key — the same
+busBodyClaimKeyMatch/claimKeysOverlap verdict agents bus inbox --key, comms
+bus read --key, work statuses --key, claim list --key, phm bus recent --key
+and the work feed's --key apply: a work.post body's claimKeys entry or a
+work.claim/work.release/work.result body's own claimKey matches, every
+other body kind and a body declaring no key never does, and the value takes
+the v2 claim-key grammar parseClaimKey owns — wider than the printable-label
+bound a path: glob needs — so a value it rejects is a usage error, never a
+widened or emptied page. --frame <cli> (claude, codex, devin,
 cursor or grok) prints the same pending page as one bounded block under the
 BEGIN/END UNTRUSTED AGENT BUS MESSAGES markers every other bus read's
 --frame uses — sender and recipient labels stay unauthenticated routing
@@ -86,7 +96,7 @@ const OPTIONS: Record<string, readonly string[]> = {
   send: ['--from', '--to', '--body', '--id', '--priority', '--ttl'],
   inbox: ['--to', '--limit', '--from', '--exclude-from', '--with', '--priority', '--job', '--channel', '--topic',
     '--since', '--before', '--contains', '--in-reply-to', '--thread', '--id', '--kind', '--body-kind', '--result',
-    '--frame'],
+    '--key', '--frame'],
   ack: ['--to'],
 };
 
@@ -131,7 +141,9 @@ function filterLabel(values: Map<string, string>, flag: string): string | undefi
  * the kind-scoped
  * `busBodyResultOutcome` own-field match `--result` applies — the same
  * `work.result` outcome vocabulary the work feed's `--result` filter
- * validates. All flags AND together.
+ * validates — and the `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict
+ * `--key` applies, the same claim-key overlap match every other bus read's
+ * `key` filter shares. All flags AND together.
  */
 function inboxMatch(values: Map<string, string>, to: string): ((message: BusMailboxPendingMessage) => boolean) | undefined {
   const from = filterLabel(values, '--from');
@@ -179,8 +191,16 @@ function inboxMatch(values: Map<string, string>, to: string): ((message: BusMail
   if (containsNeedle === null) {
     throw new UsageError(`--contains takes a non-empty search text of at most ${BUS_READ_CONTAINS_MAX} characters.`);
   }
+  // --key is the v2 claim-key grammar `parseClaimKey` owns — wider than the
+  // printable-label bound a `path:` glob needs (it may run to 256 chars and
+  // carry spaces): a bad value is a usage error here, never a widened read.
+  const key = values.get('--key');
+  if (key !== undefined && parseClaimKey(key) === undefined) {
+    throw new UsageError('--key must be a v2 claim key (repo:, path:, queue: or pr:).');
+  }
   if (from === undefined && excludeFrom === undefined && withPeer === undefined && job === undefined && thread === undefined &&
     inReplyTo === undefined && id === undefined && bodyKind === undefined && kind === undefined && result === undefined &&
+    key === undefined &&
     priority === undefined && topic === undefined &&
     channelPrefix === undefined && sinceMs === undefined && beforeMs === undefined && containsNeedle === undefined) return undefined;
   // The registry read runs only when a sender or exchange filter needs it; an unreadable
@@ -223,7 +243,8 @@ function inboxMatch(values: Map<string, string>, to: string): ((message: BusMail
       (thread === undefined || busBodyThread(envelope.body) === thread) &&
       (id === undefined || envelope.id === id) &&
       (bodyKind === undefined || busBodyKind(envelope.body) === bodyKind) &&
-      (result === undefined || busBodyResultOutcome(envelope.body) === result);
+      (result === undefined || busBodyResultOutcome(envelope.body) === result) &&
+      (key === undefined || busBodyClaimKeyMatch(envelope.body, key));
   };
 }
 
