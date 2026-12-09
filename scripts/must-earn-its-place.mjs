@@ -31,7 +31,7 @@ function recentChanges(root, now) {
   if (result.status !== 0) return null;
   const dates = new Map();
   let date = '';
-  for (const line of result.stdout.split('\n')) {
+  for (const line of result.stdout.split(/\r?\n/)) {
     if (/^\d{4}-\d\d-\d\dT/.test(line)) date = line.slice(0, 10);
     else if (line && date && !dates.has(line)) dates.set(line, date);
   }
@@ -114,7 +114,15 @@ export function writeSweep(root, report) {
   try { mkdirSync(dir); } catch (error) { if (error.code !== 'EEXIST') throw error; }
   if (!lstatSync(dir).isDirectory() || lstatSync(dir).isSymbolicLink()) throw new Error('reports must be a real directory');
   const target = join(dir, 'deletion-sweep.md');
-  const fd = openSync(target, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o644);
+  try {
+    const existing = lstatSync(target);
+    if (existing.isSymbolicLink() || !existing.isFile() || existing.nlink !== 1) {
+      throw new Error('report must be a regular file with one link');
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const fd = openSync(target, constants.O_WRONLY | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), 0o644);
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.nlink !== 1) throw new Error('report must be a regular file with one link');
