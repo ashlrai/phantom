@@ -69,7 +69,12 @@ or `healthy` (a `degraded` memstat throws), `weight-replay-sync`'s
 absences, `visit-sync` and `experiment-stamp` derive the verdict from their
 secondary read states (an unreadable dedup journal or queue degrades even
 when the jobs ledger read fine), and `eval-prs-export` treats `error` and
-`degraded` reports as failures rather than skips. Before this mapping the
+`degraded` reports as failures rather than skips. `ci-rerun` returns a
+per-repo status object rather than a `state`: an aborted pass settles
+`skipped`, and any repo whose maintenance threw — marked `passError` on
+its status record, distinct from the analyzer's own `errors`
+partial-input markers — settles the run `degraded` naming each failed
+repo. Before this mapping the
 result was discarded and every pass recorded `ok`, so a persistently
 failing evidence pipeline looked healthy; recurring `degraded` runs are
 what the tick-health backlog feed counts into work.

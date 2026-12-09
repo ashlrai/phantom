@@ -19,7 +19,7 @@ function observedFailedAttempt(attempt: number | undefined): number | undefined 
     : undefined;
 }
 type VerdictCursor = Pick<Entry, 'at' | 'repo' | 'head' | 'runId'>;
-type RepoStatus = { groups: number; attempted: number; ok: number; failed: number; skippedDuplicate: number; skippedCap: number; queued: number; flakeFixesQueued: number; recurringFlakes: number; verdictsPending: number; verdictsResolved: number; verdictCursor?: VerdictCursor; queueBlocked: string | null; errors: string[] };
+type RepoStatus = { groups: number; attempted: number; ok: number; failed: number; skippedDuplicate: number; skippedCap: number; queued: number; flakeFixesQueued: number; recurringFlakes: number; verdictsPending: number; verdictsResolved: number; verdictCursor?: VerdictCursor; queueBlocked: string | null; errors: string[]; passError?: string };
 
 /** A fired rerun is only trusted for verdict reads after GitHub has registered the new attempt. */
 const VERDICT_MIN_AGE_MS = 5 * 60_000;
@@ -390,7 +390,12 @@ export async function runCiRerunMaintenance(opts: CiRerunOptions) {
         }
       } catch (error) {
         if (opts.signal.aborted) throw error;
-        s.errors.push(error instanceof Error ? error.message : 'maintenance failed');
+        const message = error instanceof Error ? error.message : 'maintenance failed';
+        s.errors.push(message);
+        // passError marks a repo whose whole pass threw — distinct from
+        // report.errors, the analyzer's own partial-input markers — so the
+        // daemon's off-tick settle can tell a dead pass from a degraded read.
+        s.passError = scrubSecrets(message).replace(/\s+/g, ' ').trim().slice(0, 200);
       }
     }
   } catch (error) {

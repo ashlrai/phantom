@@ -4846,7 +4846,17 @@ export async function tick(
         (!lastCiLaunch || Date.now() - Date.parse(lastCiLaunch.since) >= Math.max(1, ci.intervalMinutes ?? 10) * 60_000)) {
       launchOffTickJob('ci-rerun', async signal => {
         const { runCiRerunMaintenance } = await import('../fleet/ci-rerun.js');
-        await runCiRerunMaintenance({ repos: ci.repos!, maxPerHour: ci.maxPerHour, signal });
+        const status = await runCiRerunMaintenance({ repos: ci.repos!, maxPerHour: ci.maxPerHour, signal });
+        if (signal.aborted) return skipTickPhase('ci-rerun: aborted');
+        // The pass isolates per-repo failures instead of throwing: a repo
+        // whose maintenance threw records passError (report.errors stays the
+        // analyzer's own partial-input markers, never a pass failure). The
+        // status used to be discarded whole, so a repo whose analyzer kept
+        // failing recorded 'ok' every pass — and the ci-rerun journal feed
+        // only sees rows a completed pass wrote.
+        const failed = Object.entries(status.repos).flatMap(([repo, s]) =>
+          s.passError === undefined ? [] : [`${repo}: ${s.passError}`]);
+        if (failed.length > 0) throw new Error(`ci-rerun: ${failed.join('; ')}`);
       }, { deadlineMs: TICK_PHASE_CI_RERUN_MS, parentSignal: opts.signal, log: phaseLog });
     }
     // Host memory samples: fold the bridge's latest memstat.json reading

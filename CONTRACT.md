@@ -1096,12 +1096,18 @@ tallies, `pending` unresolved fired reruns inside 24 hours, and
 `resolutionRate` = pass/(pass+fail) or null when none resolved);
 `readCiRerunStatus(path?)` returns the persisted status or null, whose per-repo
 records gain `recurringFlakes`, `flakeFixesQueued`, `verdictsPending` and
-`verdictsResolved` counts. An optional `verdictCursor` records the last
+`verdictsResolved` counts, plus `passError` — the scrubbed, capped marker
+set only when that repo's whole pass threw (the analyzer's own `errors`
+entries are partial-input markers, never a pass failure). An optional
+`verdictCursor` records the last
 checked rerun (`at` from the successful call row, `repo`, `head`, and
 `runId`). Polling resumes after that position in timestamp and identity
 order and wraps to the oldest eligible rerun.
 Top-level config `ciRerun` accepts enabled, intervalMinutes, repos and maxPerHour.
-Resident off-tick ticks launch it only with repositories and an elapsed interval.
+Resident off-tick ticks launch it only with repositories and an elapsed interval;
+the job settles `skipped` on an aborted pass and `degraded` when any repo's
+status record carries `passError`, so recurring per-repo pass failures reach
+the tick-health feed instead of recording `ok` forever.
 Attempt entries use `test` for a singleton or `tests` for multiple eligible
 test IDs in the same workflow run. Each ID contributes to recurrence.
 A multi-test rerun verdict contributes only to the workflow totals.
