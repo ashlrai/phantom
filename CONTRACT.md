@@ -8915,7 +8915,15 @@ original endpoint pair never matches,
 `group:<room>:<topic>` address carrying that exact topic component — the
 same `groupAddressTopicOf` match every bus read's `--topic` applies,
 composing with `channel` into one room and one topic — `bodyKind` the
-original envelope kind, `key` keeps letters whose retained ORIGINAL
+original envelope kind, `job` keeps letters whose retained ORIGINAL
+envelope body names that job id under the same `busBodyJobMatch`
+citation rule every bus read's `--job` applies — a `work.post`/
+`status`/`result` or wake `jobId`, a `worker-handoff` `taskId` or a
+`job:<id>` thread label, read off the same `payload.envelope.body` the
+sink retains only when the payload fit the wire bound, so a
+`payloadDropped` letter, a report that kept no envelope or a body
+naming no job never matches and unknown stays out — `key` keeps
+letters whose retained ORIGINAL
 envelope body (`payload.envelope.body`, present only when the sink kept
 the full original transport envelope) declares a claim key overlapping
 the value under the same `busBodyClaimKeyMatch`/`claimKeysOverlap`

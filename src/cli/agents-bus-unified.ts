@@ -60,7 +60,7 @@ ashlr agents bus inbox [<agent>] [--after <cursor>] [--limit <1..100>] [--thread
 ashlr agents bus follow [<agent>] [--after <cursor>] --duration-ms <1..3600000> [--interval-ms <100..60000>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claimKey>] [--until-reply] --json
 ashlr agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--from <agent>] [--exclude-from <agent>] [--to <ref>] [--with <agent>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--referent <resolved|unresolved>] [--frame <cli>]
 ashlr agents bus hops [--from <agent>] [--to <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--channel <name>] [--topic <topic>] [--limit <1-${AGENT_BUS_HOPS_MAX_LIMIT}>] [--frame <cli>]
-ashlr agents bus dead-letters [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--priority P0..P3] [--id <id>] [--reason <${BUS_DEAD_LETTER_REASONS.join('|')}>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--body-kind <kind>] [--key <claimKey>] [--limit <1-100>] [--frame <cli>]
+ashlr agents bus dead-letters [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--priority P0..P3] [--id <id>] [--reason <${BUS_DEAD_LETTER_REASONS.join('|')}>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--body-kind <kind>] [--job <id>] [--key <claimKey>] [--limit <1-100>] [--frame <cli>]
 ashlr agents bus show <id> [--frame <cli>]
 ashlr agents bus thread <id> [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--with <ref>] [--channel <name>] [--topic <topic>] [--job <id>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claim-key>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_THREAD_READ_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus adapters
@@ -1232,7 +1232,12 @@ original recipient is a well-formed group:<room>:<topic> address carrying
 that exact topic component — the same groupAddressTopicOf match every bus
 read's --topic applies, composing with --channel into one room and one
 topic; --body-kind keeps the original
-envelope kind; --key keeps letters whose retained ORIGINAL envelope body
+envelope kind; --job keeps letters whose retained ORIGINAL envelope body
+names that job id under the same busBodyJobMatch citation rule every bus
+read's --job applies — a work.post/status/result or wake jobId, a
+worker-handoff taskId or a job:<id> thread label — with a dropped payload,
+a report that kept no envelope or a body naming no job never matching so
+unknown stays out; --key keeps letters whose retained ORIGINAL envelope body
 declares a claim key overlapping the value under the same claimKeysOverlap
 verdict every bus read's --key applies — a work.post body's claimKeys
 entries or a work.claim/work.release/work.result body's own claimKey, with
@@ -2070,7 +2075,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         priority: priorityArg(), id: one('--id'), reason: reasonArg(),
         from: one('--from'), excludeFrom: one('--exclude-from'), to: one('--to'), with: one('--with'),
         channel: one('--channel'), topic: one('--topic'), bodyKind: one('--body-kind'),
-        key: keyArg(), limit: integer(one('--limit'), '--limit') });
+        job: one('--job'), key: keyArg(), limit: integer(one('--limit'), '--limit') });
       if (result.status !== 'ok') {
         if (result.status === 'invalid') {
           out(json ? JSON.stringify(result) : `invalid: ${result.reason}`);
