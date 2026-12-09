@@ -708,6 +708,34 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   empty while an unreadable one emits the degraded-source item
   alone, and items emit only for the fleet's own repository since
   the machinery is this install's scheduler —
+  and the scheduled sync passes' own degraded states and stalls,
+  the per-pass rows `appendBetScoreSyncPass` /
+  `appendLoopReportSyncPass` / `appendCiMetricsSyncPass` /
+  `appendScheduledSyncPassError` in
+  `src/core/improve/scheduled-sync-pass-journal.ts` append to
+  `metrics/improve-scheduled-syncs.jsonl` under the runs dir for
+  every completed pass of the scheduler's three standalone hourly
+  jobs — bet scoring (`syncBetScoring`), the self-awareness loop
+  report (`syncLoopReport`) and the CI-metrics refresh
+  (`syncCiMetrics`) (otherwise each pass's `{intact, reason?}`
+  result was computed and only logged once per distinct error, so
+  a sync whose gate read broke, whose refresh kept throwing or
+  whose writes kept failing looked identical to a healthy pass
+  with nothing new to record, and launched bets sat unscored while
+  the loop report and ci-metrics froze past their consumers'
+  staleness bounds). A (sync, signal) cell becomes an item at
+  three adverse rows across two distinct UTC days inside the
+  7-day window AND only while the signal's last sighting sits
+  inside the 24-hour recency bound with no clean pass after it —
+  a recovered condition never queues a session — a per-sync stall
+  item emits when the newest row outlives the six-hour bound and
+  only while no unattended hold is active (these jobs are the
+  fleet's metrics producers and run with self-improvement off,
+  so the budget gate does not apply; deliberate silence is
+  expected, not a stall), a missing journal reads as empty while
+  an unreadable one emits the degraded-source item alone, and
+  items emit only for the fleet's own repository since the
+  machinery is this install's scheduler —
   and the typed-routing decision journal's recurring unavailability
   and degradation, the per-tick `route.explain.v1` rows dispatchd's
   observe_typed_route appends to `metrics/route.explain.jsonl` after

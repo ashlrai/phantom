@@ -2450,6 +2450,27 @@
  *     counted and never guessed, and items emit only for the
  *     fleet's own repository since the machinery axes carry no
  *     target-repo dimension;
+ *   - the scheduled sync pass journal's recurring adverse signals
+ *     and stalled passes: the {v:1, at, sync, state, signals[],
+ *     detail, intact} rows the cloud scheduler's three standalone
+ *     hourly jobs append to metrics/improve-scheduled-syncs.jsonl —
+ *     syncBetScoring scoring launched bets, syncLoopReport
+ *     refreshing the self-awareness loop report, syncCiMetrics
+ *     refreshing ci-metrics.json — until now each pass's {intact,
+ *     reason?} result was computed then only logged once per
+ *     distinct error, so a sync whose gate read broke, whose
+ *     refresh kept throwing or whose writes kept failing looked
+ *     identical to a healthy pass with nothing new to record
+ *     (scheduledSyncBacklogItems below). Rows count only under the
+ *     writer's contract; a (sync, signal) cell emits only at three
+ *     adverse rows across two distinct UTC days inside the window
+ *     with the signal still seen inside 24h and no clean pass
+ *     after it, a per-sync stall emits past the six-hour bound
+ *     gated on no unattended hold (these jobs run with
+ *     self-improvement off — the budget gate does not apply), a
+ *     missing journal reads as empty while an unreadable one emits
+ *     the degraded-source item alone, and items emit only for the
+ *     fleet's own repository;
  *   - the lane-capacity audit journal's recurring hold and churn
  *     cells: the `<iso>\t<lane>\t<old>-><target>\t<by>` retarget,
  *     `<iso>\t<lane>\thold <minutes>m\t<by>: <reason>` hold and
@@ -4490,6 +4511,7 @@ import { coordinationBacklogItems } from './coordination-backlog.js';
 import { diskSweepBacklogItems } from './disk-sweep-backlog.js';
 import { outcomeLedgerBacklogItems } from './outcome-ledger-backlog.js';
 import { outcomeSyncBacklogItems } from './outcome-sync-backlog.js';
+import { scheduledSyncBacklogItems } from './scheduled-sync-backlog.js';
 import { resetReleaseBacklogItems } from './reset-release-backlog.js';
 import { nodesOffloadBacklogItems } from './nodes-offload-backlog.js';
 import { nodeBridgeBacklogItems } from './node-bridge-backlog.js';
@@ -8104,6 +8126,34 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // degraded-source item alone, and items emit only for the fleet's
   // own repository since the machinery is this install's scheduler.
   await feed('outcomeSyncBacklogItems', () => outcomeSyncBacklogItems({ repo }));
+
+  // Scheduled sync pass journal
+  // (<runs>/metrics/improve-scheduled-syncs.jsonl): the cloud
+  // scheduler's three standalone hourly jobs — syncBetScoring scoring
+  // launched bets on the kill-fast cycle, syncLoopReport refreshing
+  // the self-awareness loop report, syncCiMetrics refreshing
+  // ci-metrics.json — are total functions whose degraded states the
+  // scheduler logged once per distinct error then discarded. A sync
+  // whose gate read broke, whose refresh kept throwing or whose
+  // writes kept failing looked identical to a healthy pass with
+  // nothing new to record, and the consumers' own staleness bounds
+  // are slow (72h for the loop report, ~20h for ci-metrics, nothing
+  // at all for unscored launched bets). Every completed pass now
+  // journals one bounded row — healthy passes included, so the
+  // journal doubles as each sync's heartbeat — plus 'pass-error'
+  // rows for thrown passes; a (sync, signal) cell emits only at the
+  // recurring bars of three adverse rows across two distinct UTC
+  // days inside the window AND only while the signal's last sighting
+  // sits inside the 24-hour recency bound with no clean pass after
+  // it — a recovered condition never queues a session — a per-sync
+  // stall emits when the newest row outlives the six-hour bound
+  // (gated on no unattended hold only: these jobs are the fleet's
+  // metrics producers and run with self-improvement off, unlike the
+  // improve job's syncs), a missing journal reads as empty while an
+  // unreadable one emits the degraded-source item alone, and items
+  // emit only for the fleet's own repository since the machinery is
+  // this install's scheduler.
+  await feed('scheduledSyncBacklogItems', () => scheduledSyncBacklogItems({ repo }));
 
   // Lane-capacity audit journal (<runs>/queue/lane-target-changes.log):
   // the guarded slots.json writers' append-only audit trail —

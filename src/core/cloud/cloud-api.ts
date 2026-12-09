@@ -96,6 +96,12 @@ import {
   appendOutcomeSyncPassError,
   appendRegistrationSyncPass,
 } from '../improve/outcome-sync-pass-journal.js';
+import {
+  appendBetScoreSyncPass,
+  appendCiMetricsSyncPass,
+  appendLoopReportSyncPass,
+  appendScheduledSyncPassError,
+} from '../improve/scheduled-sync-pass-journal.js';
 
 // ---------------------------------------------------------------------------
 // Input validation (pure, exported for tests)
@@ -734,10 +740,16 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
     try {
       const { syncBetScoring } = await import('../metrics/bets-score-sync.js');
       const res = await syncBetScoring();
+      // Every completed pass journals one row to
+      // metrics/improve-scheduled-syncs.jsonl so scheduled-sync-backlog
+      // folds recurring adverse signals and stalls; the journal is
+      // best-effort and never blocks the pass.
+      try { appendBetScoreSyncPass(res); } catch { /* journal best-effort */ }
       if (res.appended > 0) try { log(`cloud bets: ${res.appended} score event(s) across ${res.decisions} decision(s)`) } catch { /* never throws */ }
       else if (res.reason !== undefined && res.reason !== 'no-launched-bets') try { log(`cloud bets degraded (${res.reason})`) } catch { /* never throws */ }
       return res;
     } catch (err) {
+      try { appendScheduledSyncPassError('bets-score', errorText(err)); } catch { /* journal best-effort */ }
       try { log(`cloud bets failed (${errorText(err)})`) } catch { /* never throws */ }
       return null;
     }
@@ -757,10 +769,15 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
     try {
       const { syncLoopReport } = await import('../metrics/loop-sync.js');
       const res = await syncLoopReport();
+      // Every completed pass journals one row to
+      // metrics/improve-scheduled-syncs.jsonl — best-effort, never
+      // blocking the pass.
+      try { appendLoopReportSyncPass(res); } catch { /* journal best-effort */ }
       if (res.wrote) try { log(`cloud loop: wrote self-awareness report (${res.at ?? 'unknown time'})`) } catch { /* never throws */ }
       else if (res.reason !== undefined) try { log(`cloud loop degraded (${res.reason})`) } catch { /* never throws */ }
       return res;
     } catch (err) {
+      try { appendScheduledSyncPassError('loop-report', errorText(err)); } catch { /* journal best-effort */ }
       try { log(`cloud loop failed (${errorText(err)})`) } catch { /* never throws */ }
       return null;
     }
@@ -779,10 +796,15 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
     try {
       const { syncCiMetrics } = await import('../ci-metrics.js');
       const res = await syncCiMetrics();
+      // Every completed pass journals one row to
+      // metrics/improve-scheduled-syncs.jsonl — best-effort, never
+      // blocking the pass.
+      try { appendCiMetricsSyncPass(res); } catch { /* journal best-effort */ }
       if (res.wrote) try { log(`cloud ci-metrics: refreshed ${res.repos ?? 'unknown'} repo row(s)`) } catch { /* never throws */ }
       else if (res.reason !== undefined) try { log(`cloud ci-metrics degraded (${res.reason})`) } catch { /* never throws */ }
       return res;
     } catch (err) {
+      try { appendScheduledSyncPassError('ci-metrics', errorText(err)); } catch { /* journal best-effort */ }
       try { log(`cloud ci-metrics failed (${errorText(err)})`) } catch { /* never throws */ }
       return null;
     }
