@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleetSupply, fleetSupply, formatSupply } from '../src/cli/fleet-supply.js';
+import { CONTRIBUTOR_WORK_COMMAND } from '../src/core/drive/nodes/contributor.js';
 
 const now = Date.parse('2026-11-02T12:30:00Z');
 const hoursAgo = (h: number) => new Date(now - h * 3600_000).toISOString();
@@ -68,9 +69,17 @@ describe('fleetSupply', () => {
       const r = await fleetSupply(read, now);
       expect(r).toMatchObject({ known: false, batches: 'unknown' });
       // The unknown verdict stays honest — and names the --contributor mode
-      // that lists pickable work on a machine with no fleet to report.
+      // that lists pickable work on a machine with no fleet to report, in
+      // text and in the workDiscovery field a --json consumer reads.
       expect(formatSupply(r)).toBe('unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`');
+      expect(r.workDiscovery).toBe(CONTRIBUTOR_WORK_COMMAND);
     }
+  });
+
+  it('carries no workDiscovery pointer when the metrics read succeeds', async () => {
+    const r = await fleetSupply(reader([row('RQ-X-A01', 'launch')]), now);
+    expect(r.known).toBe(true);
+    expect(r.workDiscovery).toBeUndefined();
   });
 });
 
@@ -98,7 +107,7 @@ describe('cmdFleetSupply', () => {
   it('prints unknown for an unread file in json and text', async () => {
     const log = logs();
     await cmdFleetSupply(['--json'], async () => null, now);
-    expect(JSON.parse(log.mock.calls[0]![0])).toMatchObject({ known: false, batches: 'unknown' });
+    expect(JSON.parse(log.mock.calls[0]![0])).toMatchObject({ known: false, batches: 'unknown', workDiscovery: CONTRIBUTOR_WORK_COMMAND });
     await cmdFleetSupply([], async () => null, now);
     expect(log.mock.calls[1]![0]).toBe('unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`');
   });
