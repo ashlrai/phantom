@@ -4858,7 +4858,17 @@ export async function tick(
     if (offTickMaintenance && !stopRequested()) {
       launchOffTickJob('swapout-sync', async signal => {
         const { syncSwapoutSamples } = await import('../fleet/swapout-sync.js');
-        await syncSwapoutSamples({ signal });
+        const result = await syncSwapoutSamples({ signal });
+        // 'no-sample' splits on why nothing folded: a missing memstat or a
+        // healthy file with no usable measurement is a designed absence,
+        // but a degraded/unparseable memstat means the swapout evidence
+        // producer is broken — degraded, not skipped.
+        if (result.state === 'no-sample' && result.memstatState === 'degraded') {
+          throw new Error('swapout-sync: memstat degraded or unparseable');
+        }
+        return settleOffTickSyncState('swapout-sync',
+          result.state === 'no-sample' ? 'skipped' : result.state,
+          result.state === 'no-sample' ? `swapout-sync: no-sample (memstat ${result.memstatState})` : undefined);
       }, { deadlineMs: TICK_PHASE_SWAPOUT_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
     }
     // Merged-PR export producer: refresh <runs>/metrics/eval-prs.json on a
@@ -4883,7 +4893,12 @@ export async function tick(
           apply: true,
           signal,
         });
-        if (report.state !== 'written') return skipTickPhase(report.detail ?? report.state);
+        // 'written'/'dry-run'/'missing' are designed outcomes; 'error' and
+        // 'degraded' mean the export failed or went out partial — a failed
+        // pass used to record skipped, hiding a dead producer.
+        if (report.state === 'written' || report.state === 'dry-run') return;
+        if (report.state === 'missing') return skipTickPhase(report.detail ?? 'eval-prs-export: missing');
+        throw new Error(report.detail ?? `eval-prs-export: ${report.state}`);
       }, { deadlineMs: TICK_PHASE_EVAL_PRS_EXPORT_MS, parentSignal: opts.signal, log: phaseLog });
     }
     // M166 model racing: foundry.modelRacing.enabled opts the daemon into a
@@ -5032,7 +5047,20 @@ export async function tick(
       // risking duplicates. launchOffTickJob keeps it single-flight.
       launchOffTickJob('visit-sync', async signal => {
         const { syncQueueVisits } = await import('../queue/visit-sync.js');
-        await syncQueueVisits({ signal });
+        const result = await syncQueueVisits({ signal });
+        if (signal.aborted) return skipTickPhase('visit-sync: aborted');
+        if (result.state !== 'read') return settleOffTickSyncState('visit-sync', result.state);
+        // A 'read' jobs ledger does not mean the fold ran whole: an
+        // unreadable dedup journal refuses the append, an unreadable queue
+        // drops live READY visits, and unreadable merge events lose the CI
+        // boundaries — each a degraded pass that used to record ok.
+        const degradedReads = ['unreadable', 'not-file', 'too-large', 'error'];
+        if (degradedReads.includes(result.journalState)
+            || degradedReads.includes(result.queueState)
+            || degradedReads.includes(result.mergeEventsState)) {
+          throw new Error(`visit-sync: journal=${result.journalState} queue=${result.queueState} merge-events=${result.mergeEventsState}`);
+        }
+        return null;
       }, { deadlineMs: TICK_PHASE_VISIT_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Fleet runs-history sampler: offer sampleIfDue on the same
       // self-improvement cadence so fleet/runs-history.jsonl keeps recording
@@ -5052,7 +5080,8 @@ export async function tick(
       // by state file plus ledger tail; launchOffTickJob keeps it single-flight.
       launchOffTickJob('ci-boundary-sync', async signal => {
         const { syncCiBoundaries } = await import('../fleet/ci-boundary-sync.js');
-        await syncCiBoundaries({ signal });
+        const result = await syncCiBoundaries({ signal });
+        return settleOffTickSyncState('ci-boundary-sync', result.state);
       }, { deadlineMs: TICK_PHASE_CI_BOUNDARY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Harness proposals: fold the same jobs-ledger tail plus the dispatch
       // event log into failure clusters and record the surviving
@@ -5063,7 +5092,9 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('learn-propose', async signal => {
         const { syncHarnessProposals } = await import('../learn/propose-sync.js');
-        await syncHarnessProposals({ signal });
+        const result = await syncHarnessProposals({ signal });
+        if (signal.aborted) return skipTickPhase('learn-propose: aborted');
+        return settleOffTickSyncState('learn-propose', result.state, result.error);
       }, { deadlineMs: TICK_PHASE_LEARN_PROPOSE_MS, parentSignal: opts.signal, log: phaseLog });
       // Fleet scorecard history producer: snapshotScorecardIfDue's only
       // caller was the Verse fleet-history service, which attempts a
@@ -5089,7 +5120,13 @@ export async function tick(
       // content hash; best-effort; launchOffTickJob keeps it single-flight.
       launchOffTickJob('weight-replay-sync', async signal => {
         const { syncWeightReplay } = await import('../router/weight-replay-sync.js');
-        await syncWeightReplay({ signal });
+        const result = await syncWeightReplay({ signal });
+        // 'unavailable' collapses every unreadable-jobs-ledger state; only a
+        // genuinely absent ledger is a designed absence — an unreadable or
+        // oversized one is degraded evidence, named by ledgerState.
+        const state = result.state === 'unavailable' && result.ledgerState === 'missing' ? 'missing' : result.state;
+        const detail = result.state === 'unavailable' ? `weight-replay-sync: jobs ledger ${result.ledgerState}` : undefined;
+        return settleOffTickSyncState('weight-replay-sync', state, detail);
       }, { deadlineMs: TICK_PHASE_WEIGHT_REPLAY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Prompt-variant eval refresh: fold stamped trajectory records into a
       // prompt-arm router-eval dataset, replay the shipped experiment and
@@ -5103,7 +5140,12 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('prompt-eval-sync', async signal => {
         const { syncPromptArmEval } = await import('../eval/prompt-eval-sync.js');
-        await syncPromptArmEval({ signal });
+        const result = await syncPromptArmEval({ signal });
+        // 'empty' is the designed absence — the fold emitted no dataset
+        // lines, so there was nothing to evaluate.
+        return settleOffTickSyncState('prompt-eval-sync',
+          result.state === 'empty' ? 'skipped' : result.state,
+          `prompt-eval-sync: ${result.state}`);
       }, { deadlineMs: TICK_PHASE_PROMPT_EVAL_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // ACE judge playbook producer: distill the judge-trace ledger's
       // qualified verdict↔outcome record into 'judge' playbook lessons —
@@ -5115,7 +5157,12 @@ export async function tick(
       if ((liveCfg.foundry as Record<string, unknown>)?.['acePlaybook'] === true) {
         launchOffTickJob('judge-playbook-sync', async signal => {
           const { syncJudgePlaybookLessons } = await import('../fleet/judge-playbook-sync.js');
-          await syncJudgePlaybookLessons({ signal });
+          const result = await syncJudgePlaybookLessons({ signal });
+          // 'disabled' is the designed absence — the acePlaybook gate closed
+          // between launch check and sync; 'degraded'/'error' throw below.
+          return settleOffTickSyncState('judge-playbook-sync',
+            result.state === 'disabled' ? 'skipped' : result.state,
+            `judge-playbook-sync: ${result.state}`);
         }, { deadlineMs: TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       }
       // Experiment arm stamping: the queue/dispatch writer activation.ts
@@ -5131,7 +5178,20 @@ export async function tick(
       // nothing. Best-effort; launchOffTickJob keeps it single-flight.
       launchOffTickJob('experiment-stamp', async signal => {
         const { syncExperimentStamps } = await import('../improve/experiment-stamp.js');
-        await syncExperimentStamps({ signal, apply: true });
+        const result = await syncExperimentStamps({ signal, apply: true });
+        // The sync reports per-source states instead of throwing; derive the
+        // phase verdict the same way the ledger-fold syncs settle: an
+        // unverifiable journal/queue/jobs read or an exhausted apply is
+        // degraded, an absent journal or queue is a designed absence.
+        if (signal.aborted) return skipTickPhase('experiment-stamp: aborted');
+        if (result.error !== undefined) throw new Error(`experiment-stamp: ${result.error}`);
+        const degraded = ['corrupt', 'unreadable', 'not-file', 'too-large', 'error'];
+        if (degraded.includes(result.journalState) || degraded.includes(result.queueState) || degraded.includes(result.jobsState)) {
+          throw new Error(`experiment-stamp: journal=${result.journalState} queue=${result.queueState} jobs=${result.jobsState}`);
+        }
+        if (result.journalState === 'missing' || result.queueState === 'missing') {
+          return skipTickPhase(`experiment-stamp: ${result.journalState === 'missing' ? 'journal' : 'queue'} missing`);
+        }
       }, { deadlineMs: TICK_PHASE_EXPERIMENT_STAMP_MS, parentSignal: opts.signal, log: phaseLog });
       // Agent-quality telemetry producer: fold the same jobs-ledger tail into
       // events.jsonl session/usage/pr.* rows — the kinds scoring, metrics
@@ -5154,7 +5214,10 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('route-shadow-eval-sync', async signal => {
         const { syncRouteShadowEvaluations } = await import('../router/shadow-request-sync.js');
-        await syncRouteShadowEvaluations({ signal });
+        const result = await syncRouteShadowEvaluations({ signal });
+        // 'deferred' means every required evidence read failed with valid
+        // rows still pending — degraded, retried next pass.
+        return settleOffTickSyncState('route-shadow-eval-sync', result.state);
       }, { deadlineMs: TICK_PHASE_ROUTE_SHADOW_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Retro sweep + nightly retro producer: the sweep's only schedulers
       // were the Verse console's hourly timer and the Lessons endpoints —
@@ -5171,7 +5234,13 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('retro-sweep-sync', async signal => {
         const { runRetroSweepSync } = await import('../learn/retro/sweep-sync.js');
-        await runRetroSweepSync({ cfg: liveCfg, signal });
+        const result = await runRetroSweepSync({ cfg: liveCfg, signal });
+        // Only 'swept' did work; fresh/busy/disabled/stopped are designed
+        // absences (another scheduler holds the cadence, the env gate is
+        // off, or the pass aborted); 'error' degrades.
+        return settleOffTickSyncState('retro-sweep-sync',
+          result.state === 'swept' ? 'ok' : result.state === 'error' ? 'error' : 'skipped',
+          `retro-sweep-sync: ${result.state}`);
       }, { deadlineMs: TICK_PHASE_RETRO_SWEEP_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
     } else {
       await runPhase('reflection', TICK_PHASE_REFLECTION_MS, run);
