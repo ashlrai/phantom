@@ -14,6 +14,7 @@
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { gatherProposals, openProposalPr, renderProposal } from '../core/improve/loop.js';
 import { defaultStewardPolicy, runSteward } from '../core/steward/disk.js';
 import { rejectUnknownOptions } from './args.js';
@@ -96,15 +97,31 @@ async function propose(args: string[], val: (n: string) => string | undefined): 
 
 async function register(file: string | undefined): Promise<number> {
   if (!file) { console.error('Usage: phm improve register <proposal.json>'); return 2; }
-  const { appendLedger } = await import('../core/improve/outcomes.js');
+  const { appendLedger, kindOf, readLedger } = await import('../core/improve/outcomes.js');
   try {
     const raw = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
     const title = String(raw.title ?? '');
     const proposalId = typeof raw.id === 'string' ? raw.id : createHash('sha256').update(title).digest('hex').slice(0, 10);
-    appendLedger({ type: 'registered', proposalId, title, proposalKind: String(raw.kind ?? ''), source: raw.source as never,
-      metric: raw.metric as never, predictedDelta: raw.predictedDelta === undefined ? null : Number(raw.predictedDelta) });
+    const registered = { type: 'registered' as const, proposalId, title,
+      proposalKind: kindOf(String(raw.kind ?? '')), source: raw.source as never,
+      metric: raw.metric as never, predictedDelta: raw.predictedDelta === undefined ? null : Number(raw.predictedDelta) };
     const pr = raw.pr as { repository?: unknown; number?: unknown } | undefined;
-    if (pr) appendLedger({ type: 'pr', proposalId, repository: String(pr.repository), number: Number(pr.number) });
+    const prEvent = pr === undefined ? null : { type: 'pr' as const, proposalId, repository: String(pr.repository), number: Number(pr.number) };
+    // The outcome ledger's producer contract — the same one recordProposal
+    // (improve/api.ts) and backlog-sync apply: kinds normalize through
+    // kindOf, so a display label like 'CI Fix' groups as 'ci-fix' in
+    // leverage ranking instead of dying on the ledger's NAME check, and
+    // content the ledger already carries appends nothing. scoreOutcomes'
+    // last-wins fold made identical re-registration pure noise; a changed
+    // file still appends, so a corrected metric or a new PR updates the
+    // proposal exactly as before.
+    const mine = readLedger().records.filter((r) => r.proposalId === proposalId);
+    const lastReg = mine.filter((r) => r.type === 'registered').at(-1);
+    const unchanged = lastReg?.type === 'registered' && isDeepStrictEqual(
+      { title: lastReg.title, proposalKind: lastReg.proposalKind, source: lastReg.source, metric: lastReg.metric, predictedDelta: lastReg.predictedDelta },
+      { title: registered.title, proposalKind: registered.proposalKind, source: registered.source, metric: registered.metric, predictedDelta: registered.predictedDelta });
+    if (!unchanged) appendLedger(registered);
+    if (prEvent && !mine.some((r) => r.type === 'pr' && r.repository === prEvent.repository && r.number === prEvent.number)) appendLedger(prEvent);
     console.log(`ok registered ${proposalId}`);
     return 0;
   } catch (err) { console.error(`! ${err instanceof Error ? err.message : String(err)}`); return 1; }
