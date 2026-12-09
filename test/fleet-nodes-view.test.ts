@@ -10,7 +10,7 @@ import { createFleetRuntimeIdentityApi } from '../src/core/verse/fleet-runtime-i
 import { VERSE_FLEET_NODES_PATH, createFleetHostReachApi } from '../src/core/verse/fleet-host-reach-api.js';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 import { narrowComputers } from '../src/web-ui/routes/verse/fleet-host/computers-model.js';
-import { chooseNodeForLane, nodesThatCanTake, readNodesView, selfUnverifiedCaps, type NodesRegistry, type NodesViewDeps } from '../src/core/fleet/nodes-view.js';
+import { chooseNodeForLane, NODES_SCHEMA, nodesThatCanTake, readNodesView, selfUnverifiedCaps, type NodeRow, type NodesRegistry, type NodesView, type NodesViewDeps } from '../src/core/fleet/nodes-view.js';
 
 const NOW = Date.parse('2026-11-17T12:00:00Z');
 const GIB = 1024 ** 3;
@@ -371,6 +371,76 @@ describe('readNodesView', () => {
     ]);
     expect(view.nodes[0]).toMatchObject({ joined: true, joinCommand: null, lanes: ['build', 'gh'], jobsRunning: [], freeSlots: 'unknown' });
     expect(view.nodes[1]).toMatchObject({ joined: false, joinCommand: null, reachable: true, lanes: 'unknown', jobsRunning: 'unknown' });
+  });
+
+  it('standalone registry: an all-unbounded live node takes work the router would route', () => {
+    // A join with no --slots and no measured beat yet leaves every live
+    // record's `slots` undefined — the unbounded routing `phm node status`
+    // reports as `slots=unbounded`. planRoutes treats `slots === undefined`
+    // as eligible, so `phm node plan`/`pull` hand this node work while the
+    // free-slot COUNT stays unknown; --can-take and placement must answer
+    // the same or a first-run contributor reads "no computer can take" on a
+    // node that would take the job. The row keeps freeSlots 'unknown' — the
+    // count is genuinely unmeasured — and carries slotsUnbounded as the
+    // eligibility verdict instead.
+    const local: NodesRegistry = { source: 'local', selfNode: null, pool: null, state: {
+      version: 'drive.nodes.v1', sequence: 3, observedAt: NOW - 1_000,
+      nodes: [node('laptop', { caps: ['build'], slots: undefined })], leader: null, jobs: [] } };
+    const view = readNodesView(deps(tailnet([]), local));
+    const self = view.nodes.find(row => row.isSelf)!;
+    expect(self).toMatchObject({ phantom: 'running', stateCode: 'unknown', freeSlots: 'unknown',
+      slotsUnbounded: true, lanes: ['build'], state: 'Phantom running; free slots unknown' });
+    expect(nodesThatCanTake(view, 'build').map(row => row.name)).toEqual(['node-a']);
+    expect(nodesThatCanTake(view, 'claude')).toEqual([]);
+    expect(chooseNodeForLane(view, 'build')).toMatchObject({ node: 'node-a', target: 'local', reason: 'local-only' });
+  });
+
+  it('standalone registry: bounded or mixed sessions never claim unbounded eligibility', () => {
+    // slotsUnbounded needs EVERY live record unbounded: a bounded sibling's
+    // claims share the host budget, so a mixed set keeps the conservative
+    // unknown answer even though an unbounded record exists — the same
+    // under-claim direction every other unmeasured slot count takes. A
+    // measured beat writing slots also ends the state: the record is bounded
+    // evidence then, not unbounded routing.
+    const local = (nodes: NodeRecord[]): NodesRegistry => ({ source: 'local', selfNode: null, pool: null, state: {
+      version: 'drive.nodes.v1', sequence: 3, observedAt: NOW - 1_000, nodes, leader: null, jobs: [] } });
+    const mixed = readNodesView(deps(tailnet([]), local([
+      node('laptop', { caps: ['build'], slots: undefined }),
+      node('studio', { caps: ['build'], slots: 1 }),
+    ])));
+    expect(mixed.nodes.find(row => row.isSelf)).not.toHaveProperty('slotsUnbounded');
+    expect(nodesThatCanTake(mixed, 'build')).toEqual([]);
+    const measured = readNodesView(deps(tailnet([]), local([
+      node('laptop', { caps: ['build'], slots: 2,
+        capacity: { hostId: 'laptop', sampledAtMs: NOW - 2_000, ramBytes: 8 * GIB, slots: 2, held: null } }),
+    ])));
+    expect(measured.nodes.find(row => row.isSelf)).not.toHaveProperty('slotsUnbounded');
+    expect(nodesThatCanTake(measured, 'build').map(row => row.name)).toEqual(['node-a']);
+  });
+
+  it('chooseNodeForLane ranks a measured ready node ahead of a slot-unbounded one', () => {
+    // A slotsUnbounded row's freeSlots is 'unknown', so the throughput score
+    // has no number to rank it by — the sort must stay total and honest:
+    // measured candidates always precede unbounded ones, and unbounded ones
+    // keep name order among themselves, instead of feeding NaN into the
+    // comparator. readNodesView cannot mix the two classes (localRegistry
+    // puts every live record on the self row), so the view is built by hand.
+    const row = (name: string, extra: Partial<NodeRow>): NodeRow => ({
+      name, isSelf: false, reachable: true, lastSeen: 'seen', heartbeatAgeSeconds: 1, phantom: 'running',
+      freeMemoryBytes: 'unknown', freeMemoryPercent: 'unknown', diskFreeBytes: 'unknown', load: 'unknown',
+      cpuHeadroomPercent: 'unknown', lanes: ['build'], auth: 'unknown', jobsRunning: [], openJobs: 0,
+      fencedJobs: 'unknown', freeSlots: 1, stateCode: 'ready', state: 'ready for work', joined: true, joinCommand: null,
+      ...extra,
+    });
+    const unbounded = { freeSlots: 'unknown' as const, slotsUnbounded: true as const, stateCode: 'unknown' as const, state: 'Phantom running; free slots unknown' };
+    const view = (nodes: NodeRow[]): NodesView => ({ schema: NODES_SCHEMA, schemaVersion: 1, asOf: 'now', self: 'self', registry: 'local', nodes, reasons: [] });
+    // Input order puts the unbounded row first on purpose: the measured
+    // candidate must still win the remote pick.
+    const mixed = view([row('aaa', unbounded), row('zzz', {})]);
+    expect(nodesThatCanTake(mixed, 'build').map(r => r.name)).toEqual(['aaa', 'zzz']);
+    expect(chooseNodeForLane(mixed, 'build')).toMatchObject({ node: 'zzz', target: 'remote', reason: 'remote-ready' });
+    const onlyUnbounded = view([row('bbb', unbounded), row('aaa', unbounded)]);
+    expect(chooseNodeForLane(onlyUnbounded, 'build')).toMatchObject({ node: 'aaa', target: 'remote', reason: 'remote-ready' });
   });
 
   it('standalone registry: a peer\'s running-job count is unknown, never a claimed zero', () => {

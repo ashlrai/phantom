@@ -101,6 +101,18 @@ export interface NodeRow {
    * jobs or no live session exists to evaluate fences against. */
   fencedJobs: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] } | Unknown;
   freeSlots: number | Unknown;
+  /** Every live session on this computer joined without a `--slots` bound and
+   * no measured beat has written one since — the standalone registry's
+   * unbounded routing (`phm node status` reports the same state as
+   * `slots=unbounded`). The router's slot check treats `slots === undefined`
+   * as eligible, so `--can-take`/placement must count the machine even though
+   * the free-slot COUNT stays `freeSlots: 'unknown'` — only a measured beat
+   * writes it. Present only on the standalone (`local`) registry where every
+   * live record is unbounded: a pool record without slots is unmeasured
+   * evidence the host-capacity gate refuses, and a bounded sibling's claims
+   * share the host budget, so mixed or pool sessions keep the conservative
+   * unknown answer. */
+  slotsUnbounded?: true;
   stateCode: NodeStateCode;
   /** The same state in plain words. */
   state: string;
@@ -420,6 +432,13 @@ function buildNodesView(
     })();
     const openJobs = jobCounts === null ? UNKNOWN : jobCounts.open;
     const fencedJobs = jobCounts === null ? UNKNOWN : jobCounts.fenced;
+    // Unbounded standalone routing: every live session carries no slot bound,
+    // so planRoutes' `slots === undefined` eligibility routes work here even
+    // though the free-slot count stays unknown until a measured beat writes
+    // it. Pool records without slots are unmeasured evidence (the host gate
+    // refuses them), and a bounded sibling's claims share the host budget, so
+    // the flag needs the local registry and an all-unbounded live set.
+    const slotsUnbounded = localRegistry && live.length > 0 && live.every(record => record.slots === undefined);
     const held = live.map(record => record.capacity?.held).find(Boolean);
     const newest = [...live].sort((a, b) => b.heartbeatAt - a.heartbeatAt)[0];
     const joined = machine.isSelf || machine.records.length > 0;
@@ -469,7 +488,9 @@ function buildNodesView(
       // refused but none passed, and 'unknown' when nothing live reported.
       auth: live.some(record => record.auth === 'ok') ? 'ok'
         : live.some(record => record.auth === 'missing') ? 'missing' : 'unknown',
-      jobsRunning: jobs, openJobs, fencedJobs, freeSlots: slots, stateCode, state: words,
+      jobsRunning: jobs, openJobs, fencedJobs, freeSlots: slots,
+      ...(slotsUnbounded ? { slotsUnbounded: true as const } : {}),
+      stateCode, state: words,
       joined, joinCommand: joined ? null : enroll,
       ...(phmVersion === null ? {} : { phmVersion }),
       ...(drift === undefined ? {} : { drift }),
@@ -509,7 +530,11 @@ function canTakeLaneNames(lane: string): readonly string[] {
   return remote === null || remote === lane ? [lane] : [lane, remote];
 }
 
-/** Require confirmed reachability, free slots and a live advertisement for the lane. */
+/** Require confirmed reachability, free slots and a live advertisement for the lane.
+ * A standalone machine whose live sessions are all slot-unbounded takes work
+ * the router would route (`slots === undefined` is eligible in planRoutes)
+ * even though its free-slot count reads unknown — `slotsUnbounded` carries
+ * that verdict; every other unknown count stays untakeable. */
 export function nodesThatCanTake(view: NodesView, lane: string): NodeRow[] {
   const names = canTakeLaneNames(lane);
   // `gh` is the one advertised cap routing also fences on the node's own
@@ -519,8 +544,10 @@ export function nodesThatCanTake(view: NodesView, lane: string): NodeRow[] {
   // advertising the cap with a missing or unverified login can never take
   // that work, so the placement answer must not count it either.
   const needsGhAuth = names.includes('gh');
-  return view.nodes.filter(node => node.stateCode === 'ready' && node.reachable === true
-    && typeof node.freeSlots === 'number' && node.freeSlots > 0 && node.lanes !== UNKNOWN
+  return view.nodes.filter(node => node.reachable === true && node.lanes !== UNKNOWN
+    && (node.stateCode === 'ready'
+        ? typeof node.freeSlots === 'number' && node.freeSlots > 0
+        : node.slotsUnbounded === true)
     && (!needsGhAuth || node.auth === 'ok')
     && node.lanes.some(cap => names.some(name => capServesLane(cap, name))));
 }
@@ -578,11 +605,18 @@ export function chooseNodeForLane(view: NodesView, lane: string, options: { loca
   // With no measured median anywhere the score is free slots and the order
   // is the pre-latency one; ties keep that order: more free slots, then name.
   const neutral = placementNeutralMs(ready);
-  const slotsOf = (node: NodeRow): number => Number(node.freeSlots);
-  const ranked = [...ready].sort((a, b) => placementScore(slotsOf(b), b.latency?.medianMs, neutral)
-    - placementScore(slotsOf(a), a.latency?.medianMs, neutral)
-    || slotsOf(b) - slotsOf(a)
-    || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  // A slots-unbounded standalone node is takeable but carries no measured
+  // free-slot count, so it cannot win the throughput ranking on evidence it
+  // lacks: measured candidates always sort ahead and the unbounded ones keep
+  // name order among themselves. (In the standalone registry the unbounded
+  // row is this computer's own, so this only orders hand-built views.)
+  const byName = (a: NodeRow, b: NodeRow) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+  const measured = ready.filter(node => typeof node.freeSlots === 'number')
+    .sort((a, b) => placementScore(Number(b.freeSlots), b.latency?.medianMs, neutral)
+      - placementScore(Number(a.freeSlots), a.latency?.medianMs, neutral)
+      || Number(b.freeSlots) - Number(a.freeSlots) || byName(a, b));
+  const unbounded = ready.filter(node => typeof node.freeSlots !== 'number').sort(byName);
+  const ranked = [...measured, ...unbounded];
   const remote = options.localOnly ? undefined : ranked.find(node => !node.isSelf);
   if (remote) return { lane, node: remote.name, target: 'remote', reason: 'remote-ready',
     explanation: ranked.some(node => node.latency !== undefined)
