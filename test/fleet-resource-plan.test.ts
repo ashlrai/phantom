@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import * as nodesView from '../src/core/fleet/nodes-view.js';
-import { buildFleetResourcePlan, readFleetResourcePlan, writeFleetResourceAdvice } from '../src/core/usage/resource-live/fleet-plan.js';
+import { buildFleetResourcePlan, publishFleetResourceAdviceIfDue, readFleetResourcePlan, writeFleetResourceAdvice } from '../src/core/usage/resource-live/fleet-plan.js';
 import { resourceLivePath } from '../src/core/usage/resource-live/store.js';
 import { routeExpiringCapacity } from '../src/core/fleet/resource-queue-route.js';
 import { readResourceQueue } from '../src/core/fleet/resource-queue.js';
@@ -60,6 +60,41 @@ describe('fleet resource plan', () => {
       writeFleetResourceAdvice(dir, plan);
       expect(JSON.parse(await readFile(join(dir, 'queue/resource-capacity-advice.json'), 'utf8')))
         .toEqual({ schema: 'phantom.fleet-resource-plan.v1', generated_at: iso(now), targets: { 'codex-personal': 2, agy: 2 } });
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it('republishes the dispatch advice sidecar only when the recorded stamp ages out', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'phantom-fleet-advice-'));
+    try {
+      await mkdir(join(dir, 'queue'));
+      const plan = buildFleetResourcePlan(live, [node], status(), ledger, now);
+      const advicePath = join(dir, 'queue/resource-capacity-advice.json');
+      // No sidecar: the first due check publishes the plan's targets — until
+      // now only the manual `phm resources plan --write-advice` wrote this
+      // file, so dispatchd's five-minute advisory_targets bound almost never
+      // held and below_advisory_target never steered a route decision.
+      expect(await publishFleetResourceAdviceIfDue(dir, plan, { nowMs: now })).toEqual({ wrote: true });
+      expect(JSON.parse(await readFile(advicePath, 'utf8')))
+        .toEqual({ schema: 'phantom.fleet-resource-plan.v1', generated_at: iso(now), targets: { 'codex-personal': 2, agy: 2 } });
+      // Inside the interval the sidecar is left alone: the consumer bound has
+      // ample margin and the secured atomic write is not repeated every tick.
+      expect(await publishFleetResourceAdviceIfDue(dir, plan, { nowMs: now + 30_000 }))
+        .toEqual({ wrote: false, reason: 'fresh' });
+      // Past the interval a fresh plan republishes and generated_at moves on.
+      const later = buildFleetResourcePlan(live, [node], status(), ledger, now + 61_000);
+      expect(await publishFleetResourceAdviceIfDue(dir, later, { nowMs: now + 61_000 })).toEqual({ wrote: true });
+      expect(JSON.parse(await readFile(advicePath, 'utf8')).generated_at).toBe(iso(now + 61_000));
+      // A corrupt sidecar is replaced rather than trusted.
+      await writeFile(advicePath, 'not json');
+      expect(await publishFleetResourceAdviceIfDue(dir, plan, { nowMs: now + 62_000 })).toEqual({ wrote: true });
+      // A future-dated stamp cannot hold the gate closed.
+      await writeFile(advicePath, JSON.stringify({ schema: 'phantom.fleet-resource-plan.v1', generated_at: iso(now + 3_600_000), targets: {} }));
+      expect(await publishFleetResourceAdviceIfDue(dir, plan, { nowMs: now + 62_000 })).toEqual({ wrote: true });
+      expect(JSON.parse(await readFile(advicePath, 'utf8')).generated_at).toBe(iso(now));
+      // An unwritable runs dir degrades to a reported miss, never a throw.
+      const file = join(dir, 'not-a-dir');
+      await writeFile(file, 'x');
+      expect(await publishFleetResourceAdviceIfDue(file, plan, { nowMs: now })).toEqual({ wrote: false, reason: 'error' });
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 

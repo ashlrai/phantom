@@ -2879,10 +2879,14 @@ toward expiring quota. When the timestamps differ, the plan uses the
 dispatcher-reported lane queue counts and leaves ready rows in place.
 
 `phm resources plan --json --write-advice` explicitly publishes a private
-queue sidecar. The dispatcher uses it for five minutes as a tie-break among
-otherwise eligible lanes at the same deadline, cost posture and fit, favoring
-lanes below their advised concurrency. It cannot raise actual targets or
-bypass holds, spend policy, quota, job constraints, or machine admission.
+queue sidecar, and the Leader's board tick republishes the same sidecar from
+its own per-tick resource plan whenever the recorded `generated_at` is older
+than a minute — so the file stays inside the dispatcher's five-minute
+freshness bound without an operator. The dispatcher uses it as a tie-break
+among otherwise eligible lanes at the same deadline, cost posture and fit,
+favoring lanes below their advised concurrency. It cannot raise actual
+targets or bypass holds, spend policy, quota, job constraints, or machine
+admission.
 
 The expiring-quota rerouter requires a valid configured target for a lane.
 A valid lower `effective_target` from the same dispatcher snapshot tightens
