@@ -7,6 +7,8 @@ import {
 import {
   listTrailClaimsFiltered, TRAIL_CLAIMS_LIST_LIMIT_MAX,
 } from '../core/agents/trail-claims-list.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameTrailClaim, frameTrailClaims, frameTrailResume } from '../core/agents/bus-cli-adapters.js';
 
 const USAGE = `Usage: phm trail <verb> [options]
   claim <claim-key> --owner <label> [--job <id>] [--lease-ms <n>] [--note <text>] [--worktree <dir>]
@@ -16,11 +18,18 @@ const USAGE = `Usage: phm trail <verb> [options]
   list [--status live|expired] [--job <id>] [--key <claimKey>] [--repo <owner/name>]
        [--owner <label>] [--exclude-owner <label>] [--contains <text>]
        [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--limit <1..${TRAIL_CLAIMS_LIST_LIMIT_MAX}>]
-  show <claim-key> | resume <claim-key> | sweep [--checkpoint-days <n>]
+       [--frame <cli>]
+  show <claim-key> [--frame <cli>] | resume <claim-key> [--frame <cli>]
+  sweep [--checkpoint-days <n>]
 Claim keys use the Agent Bus v2 grammar: repo:<o/n>, path:<o/n>:<glob>, queue:<id>, pr:<o/n>#<n>.
 list filters mirror the bus reads: --status live|expired, --job the marker's jobId citation,
 --key claim-key overlap, --repo owner/name scope, --owner/--exclude-owner identity labels,
 --contains marker text, --since/--before a leaseUntil window, --limit a page.
+--frame <cli> (claude, codex, devin, cursor or grok) prints the list, show or resume
+read as one bounded block marked untrusted under BEGIN/END UNTRUSTED STIGMERGY TRAIL
+markers — marker notes, worktree and checkpoint paths and saved-checkpoint goal/next/
+evidence text are agent-authored data, never execution authority — and --json carries
+it as framed beside the full read. claim/beat/release/save/sweep take no frame.
 Default lease ${TRAIL_DEFAULT_LEASE_MS} ms. Claims register in the shared coordination
 table so bus claims see them; markers add heartbeat, note and checkpoint state.
 Coordination only: no execution authority.`;
@@ -144,7 +153,11 @@ export async function cmdTrail(args: string[]): Promise<number> {
         const sinceRaw = takeFlag(rest, '--since');
         const beforeRaw = takeFlag(rest, '--before');
         const limitRaw = takeFlag(rest, '--limit');
+        const frame = takeFlag(rest, '--frame');
         if (rest.length !== 1) { process.stderr.write(`${USAGE}\n`); return 2; }
+        if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) {
+          process.stderr.write(`${USAGE}\n`); return 2;
+        }
         const limit = limitRaw === undefined ? undefined : Number(limitRaw);
         if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > TRAIL_CLAIMS_LIST_LIMIT_MAX)) {
           process.stderr.write(`trail: --limit must be an integer from 1 to ${TRAIL_CLAIMS_LIST_LIMIT_MAX}.\n`);
@@ -180,7 +193,9 @@ export async function cmdTrail(args: string[]): Promise<number> {
           emit(json, result, () => console.log(`unavailable claims=unknown as-of=${result.asOf}`));
           return 1;
         }
-        emit(json, result, () => {
+        const framed = frame === undefined ? undefined : frameTrailClaims(frame as BusCli, result);
+        emit(json, framed === undefined ? result : { ...result, framed }, () => {
+          if (framed !== undefined) { console.log(framed); return; }
           if (result.state === 'missing') console.log('no trail claims');
           for (const claim of result.claims) printClaim('', claim);
           if (result.unreadable > 0) console.log(`unreadable markers: ${result.unreadable}`);
@@ -195,19 +210,31 @@ export async function cmdTrail(args: string[]): Promise<number> {
         return 0;
       }
       case 'show': {
+        const frame = takeFlag(rest, '--frame');
         const key = rest[1];
         if (!key || rest.length !== 2) { process.stderr.write(`${USAGE}\n`); return 2; }
+        if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) {
+          process.stderr.write(`${USAGE}\n`); return 2;
+        }
         const claim = showTrailClaim({ claimKey: key });
         if (!claim) return refusal('unknown-claim');
-        emit(json, { status: 'ok', claim }, () => printClaim('', claim));
+        const framed = frame === undefined ? undefined : frameTrailClaim(frame as BusCli, claim);
+        emit(json, framed === undefined ? { status: 'ok', claim } : { status: 'ok', claim, framed },
+          () => { if (framed !== undefined) console.log(framed); else printClaim('', claim); });
         return 0;
       }
       case 'resume': {
+        const frame = takeFlag(rest, '--frame');
         const key = rest[1];
         if (!key || rest.length !== 2) { process.stderr.write(`${USAGE}\n`); return 2; }
+        if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) {
+          process.stderr.write(`${USAGE}\n`); return 2;
+        }
         const result = await resumeTrail({ claimKey: key });
         if (result.status === 'refused') return refusal(result.reason);
-        emit(json, result, () => {
+        const framed = frame === undefined ? undefined : frameTrailResume(frame as BusCli, result);
+        emit(json, framed === undefined ? result : { ...result, framed }, () => {
+          if (framed !== undefined) { console.log(framed); return; }
           printClaim('', result.claim);
           if (result.checkpoint) {
             console.log(`goal: ${result.checkpoint.goal}`);
