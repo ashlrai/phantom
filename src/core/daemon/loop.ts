@@ -5281,11 +5281,40 @@ export async function tick(
       // the journal `phm queue stats` and /api/queue/stats read. Best-effort
       // and idempotent — planVisitSync refuses regressions and dedups against
       // the journal; an unreadable journal skips the append rather than
-      // risking duplicates. launchOffTickJob keeps it single-flight.
+      // risking duplicates. Every completed pass journals one bounded row to
+      // metrics/improve-visit-sync.jsonl like the sibling producers — a dark
+      // jobs ledger, a degraded live-queue file, a visit-journal dedup read
+      // that drops the whole append while the phase records ok, a degraded
+      // merge-events tail or invalid derived visits used to look identical to
+      // a healthy pass over a quiet window. launchOffTickJob keeps it
+      // single-flight.
       launchOffTickJob('visit-sync', async signal => {
         const { syncQueueVisits } = await import('../queue/visit-sync.js');
-        const result = await syncQueueVisits({ signal });
+        const { appendVisitSyncPass, appendVisitSyncPassError } = await import('../improve/visit-sync-pass-journal.js');
+        let result;
+        try {
+          result = await syncQueueVisits({ signal });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead fold leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendVisitSyncPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
         if (signal.aborted) return skipTickPhase('visit-sync: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a dark evidence
+        // pipeline (an unreadable jobs ledger, a degraded live-queue
+        // file, a visit-journal dedup read that skips the whole append
+        // while the phase records ok, a degraded merge-events tail,
+        // invalid derived visits, a reported failure) stops looking
+        // identical to a healthy pass over a quiet window. A journal
+        // problem must never surface as a pass failure.
+        try {
+          appendVisitSyncPass(result);
+        } catch { /* pass journal is observability only */ }
         if (result.state !== 'read') return settleOffTickSyncState('visit-sync', result.state);
         // A 'read' jobs ledger does not mean the fold ran whole: an
         // unreadable dedup journal refuses the append, an unreadable queue

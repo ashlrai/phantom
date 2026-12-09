@@ -4652,6 +4652,7 @@ import { metricsProducerPassBacklogItems } from './metrics-producer-pass-backlog
 import { telemetrySyncPassBacklogItems } from './telemetry-sync-pass-backlog.js';
 import { fleetEvidencePassBacklogItems } from './fleet-evidence-pass-backlog.js';
 import { evalPrsExportPassBacklogItems } from './eval-prs-export-pass-backlog.js';
+import { visitSyncPassBacklogItems } from './visit-sync-pass-backlog.js';
 import { telemetryFieldBacklogItems } from './telemetry-field-backlog.js';
 import { toolCalledBacklogItems } from './tool-called-backlog.js';
 import { decisionBacklogItems } from './decision-backlog.js';
@@ -9842,6 +9843,42 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // own repository since the journal describes this install's
   // machinery.
   await feed('evalPrsExportPassBacklogItems', () => evalPrsExportPassBacklogItems({ repo }));
+
+  // Queue-visit producer pass journal
+  // (<runs>/metrics/improve-visit-sync.jsonl): the daemon's
+  // visit-sync off-tick job — syncQueueVisits on the self-improvement
+  // cadence, folding the bounded jobs-ledger tail plus the live READY
+  // rows of queue/router-queue.md and the merge-events check
+  // observations into the station-visit snapshots queue/visits.jsonl
+  // carries for `phm queue stats` and /api/queue/stats — ended in a
+  // {state, queueState, journalState, mergeEventsState, rows, ignored,
+  // invalid, derived, appended, unchanged, regression,
+  // journalCompacted, journalDropped} result the tick wrapper computed
+  // then dropped except for the ok/degraded/skipped verdict, while a
+  // reported 'error' carried no failure text at all: an unreadable
+  // jobs ledger, a degraded live-queue file, a visit-journal dedup
+  // read that skipped the whole append while the phase recorded ok, a
+  // degraded merge-events tail or invalid derived visits all looked
+  // identical to a healthy pass appending nothing new.
+  // appendVisitSyncPass now journals every completed pass — healthy
+  // passes included, so the journal doubles as the pass's heartbeat —
+  // plus 'pass-error' rows for passes that reported or threw a
+  // failure; a signal cell ('pass-error', a dark ledger's
+  // 'src-jobs-<state>', a degraded queue file's 'src-queue-<state>',
+  // the dedup gate's 'src-journal-unreadable', a degraded
+  // merge-events tail's 'src-mergeevents-<state>', 'invalid-rows')
+  // emits only at the recurring bars of three adverse rows across two
+  // distinct UTC days inside the window AND only while the signal's
+  // last sighting sits inside the 24-hour recency bound with no clean
+  // pass after it — a recovered condition never queues a session.
+  // There is deliberately no stall item: the pass launches only while
+  // self-improvement is armed on the off-tick cadence, so silence is
+  // a designed absence this fold cannot distinguish from a dead
+  // daemon. A missing journal reads as empty while an unreadable one
+  // emits the degraded-source item alone, and items emit only for the
+  // fleet's own repository since the journal describes this install's
+  // machinery.
+  await feed('visitSyncPassBacklogItems', () => visitSyncPassBacklogItems({ repo }));
 
   // Agent tool-call telemetry (same $ASHLR_HOME/metrics/events.jsonl
   // journal): the tool.called kind records one row per attempted tool
