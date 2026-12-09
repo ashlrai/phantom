@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   LAUNCH_GAVE_UP, LAUNCH_RETRY_WAIT, launchHoldVerdict, launchRetryKey, readReadyLaunchHolds,
@@ -174,6 +177,33 @@ describe('readReadyLaunchHolds', () => {
       },
     });
     expect(seen).toEqual(['/runs/queue/prompts/RQ-T-1.md']);
+  });
+
+  it('retains a leading UTF-8 BOM when hashing prompt files on disk to match dispatchd rd()', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'phantom-launch-hold-bom-'));
+    try {
+      await mkdir(join(dir, 'queue', 'prompts'), { recursive: true });
+      const promptPath = join(dir, 'queue', 'prompts', 'RQ-BOM-1.md');
+      const body = 'RQ-BOM-1 (P1): prompt with leading UTF-8 BOM\n';
+      await writeFile(promptPath, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(body, 'utf8')]));
+      const readyLine = `RQ-BOM-1\tphantom\tclaude\twork\t${promptPath}\n`;
+      // Python's open(..., encoding='utf-8').read() retains '\uFEFF' in the hashed text.
+      const bomKey = launchRetryKey('RQ-BOM-1', `\uFEFF${body}`);
+      const noBomKey = launchRetryKey('RQ-BOM-1', body);
+      expect(bomKey).not.toBe(noBomKey);
+      const entry = (key: string) => stateWith({
+        'RQ-BOM-1': { key, attempts: 1, reason: 'launch_script_error', gave_up: false, retry_at: NOW_S + 120 },
+      });
+      await writeFile(join(dir, 'queue', 'launch-retries.json'), entry(bomKey));
+      const holds = await readReadyLaunchHolds(dir, readyLine, null, { now: NOW_MS });
+      expect(holds?.get('RQ-BOM-1')).toBe(LAUNCH_RETRY_WAIT);
+      // A hold keyed without the BOM must not match a BOM-prefixed prompt file.
+      await writeFile(join(dir, 'queue', 'launch-retries.json'), entry(noBomKey));
+      const mismatched = await readReadyLaunchHolds(dir, readyLine, null, { now: NOW_MS });
+      expect(mismatched?.has('RQ-BOM-1')).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

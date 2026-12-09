@@ -359,10 +359,12 @@ export function terminalNoopRecords(
   return verdicts;
 }
 
-/** rd() semantics for one prompt cell: strict UTF-8 text, '' on any failure. */
+/** rd() semantics for one prompt cell: strict UTF-8 text with the BOM
+ * retained (matching Python's open(..., encoding='utf-8')), '' on any
+ * failure. */
 async function probeReadPrompt(path: string): Promise<string> {
   try {
-    const decoder = new TextDecoder('utf-8', { fatal: true });
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
     return decoder.decode(await readFile(path)).replace(/\r\n?/g, '\n');
   } catch {
     return '';
