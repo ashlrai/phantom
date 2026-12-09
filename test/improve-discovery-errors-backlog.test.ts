@@ -142,6 +142,20 @@ describe('appendDiscoveryPass + discoveryErrorsBacklogItems', () => {
     expect(await discoveryErrorsBacklogItems({ repo: 'phantom', runsDir, now: new Date(NOW_MS) })).toHaveLength(1);
   });
 
+  it('a recurring pass-level failure folds into an autoDiscover-source item', async () => {
+    for (let i = 0; i < DISCOVERY_ERRORS_MIN_PASSES; i++) {
+      appendDiscoveryPass([`autoDiscover: appendUserBacklogItems boom (day ${i % 2})`], null, new Date(NOW_MS - i * DAY), runsDir);
+    }
+    const items = await discoveryErrorsBacklogItems({ repo: 'ashlrai/phantom', runsDir, now: new Date(NOW_MS) });
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(item.title).toContain('autoDiscover');
+    expect(item.prompt).toContain('the autoDiscover pass itself');
+    // added:null stays unknown in the prompt — never rendered as zero.
+    expect(item.prompt).toContain('appended unknown item(s)');
+    expect(validBacklogItem(item)).not.toBeNull();
+  });
+
   it('a missing journal is a clean empty source', async () => {
     expect(await discoveryErrorsBacklogItems({ repo: 'ashlrai/phantom', runsDir, now: new Date(NOW_MS) })).toEqual([]);
   });
@@ -233,5 +247,26 @@ describe('autoDiscover journals the pass', () => {
     expect(again.ran).toBe(false);
     const after = (await import('node:fs/promises').then((fs) => fs.readFile(journalPath, 'utf8'))).trim().split('\n');
     expect(after).toHaveLength(1);
+  });
+
+  it('a pass-level throw journals one row under the autoDiscover source with added:null', async () => {
+    updateCloudBudget({ selfImprove: { enabled: true, repo: 'ashlrai/phantom' } });
+    const ghFail = async () => ({ ok: false, stdout: '', stderr: 'HTTP 403' });
+    // hasNext runs inside the pass's try — a throw lands in the same catch
+    // a discoverBacklog or appendUserBacklogItems failure would.
+    const res = await autoDiscover({
+      gh: ghFail,
+      proposals: [],
+      now: () => new Date(NOW_MS),
+      hasNext: () => { throw new Error('backlog probe boom'); },
+    });
+    expect(res).toEqual({ ran: false, added: 0, errors: ['backlog probe boom'] });
+    const rows = (await import('node:fs/promises').then((fs) => fs.readFile(journalPath, 'utf8')))
+      .trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!['v']).toBe(1);
+    expect(rows[0]!['added']).toBeNull();
+    expect(rows[0]!['errors']).toEqual(['autoDiscover: backlog probe boom']);
+    expect(typeof rows[0]!['at']).toBe('string');
   });
 });
