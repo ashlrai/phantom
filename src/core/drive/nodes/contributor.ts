@@ -1,6 +1,6 @@
 import { nodeRuntimeSupported } from '../../util/node-runtime.js';
 import { assessHostHeadroom, type HostHeadroom } from '../../run/host-headroom.js';
-import type { OmlxLanePlan } from '../../local-runtime/omlx/models.js';
+import { isLocalModelCap, type OmlxLanePlan } from '../../local-runtime/omlx/models.js';
 import { compareReleaseVersions, isVersionCap, versionFromCaps, type DriftStatus } from './phm-version.js';
 import { joinHintCommand } from './commands.js';
 import { localLaneCaps, localLaneNodeState, type OmlxEndpointState } from './local-model-caps.js';
@@ -813,6 +813,51 @@ export function contributorProviderSignIn(
     out[p.provider] = p.signIn === 'failed' ? 'signed-out' : p.signIn;
   }
   return out;
+}
+
+/** status's capsHint — the `--caps` value that keeps this machine's current
+ *  advertisement and adds the installed community CLIs, under the same field
+ *  name and meaning the join reply's capsHint carries so a --json consumer
+ *  reads one vocabulary across surfaces. `--caps` replaces the whole set, so
+ *  the hint must name every lane the next join or re-join should keep or the
+ *  paste drops it silently. The keep-set depends on what the standalone
+ *  registry proves: with joined nodes it is the union of their advertised
+ *  lanes minus the plan-owned local-model caps (join re-derives those from
+ *  local-lanes.json every time — joinHintCommand's rule — and the
+ *  `phm-<version>` build marker never reaches `lanes`), because every node
+ *  on this machine shares the same binaries, sign-ins and endpoint; with an
+ *  empty list — a verified never-joined or all-left machine — it is the
+ *  lanes a bare join auto-detects, the providers whose providerSignIn reads
+ *  'ok' plus 'gh' on an 'ok' gh verdict, since an explicit --caps skips that
+ *  probe and would otherwise lose them. installedClis joins either way —
+ *  the hint exists to advertise them. Undefined when the registry cannot be
+ *  reported (null: a pool witness or unreadable store — the keep-set is
+ *  unknown, never guessed) or when nothing would be advertised; an absent
+ *  field reads "no safe value to name", matching the clause's own
+ *  lanes-to-keep warning. */
+export function contributorCapsHint(
+  localNodes: readonly ContributorLocalNode[] | null,
+  providerSignIn: Readonly<Record<string, ContributorProviderVerdict>> | undefined,
+  ghAuth: 'ok' | 'missing' | 'unknown' | 'absent' | undefined,
+  installedClis: readonly string[],
+): string | undefined {
+  if (installedClis.length === 0 || localNodes === null) return undefined;
+  const keep = new Set<string>();
+  if (localNodes.length === 0) {
+    for (const provider of NODE_PROVIDERS) {
+      if (providerSignIn?.[provider] === 'ok') keep.add(provider);
+    }
+    if (ghAuth === 'ok') keep.add('gh');
+  } else {
+    for (const node of localNodes) {
+      for (const cap of node.lanes) {
+        if (!isLocalModelCap(cap)) keep.add(cap);
+      }
+    }
+  }
+  for (const cli of installedClis) keep.add(cli);
+  const caps = [...keep].sort();
+  return caps.length === 0 ? undefined : caps.join(',');
 }
 
 /** status's GitHub-fork verdict — whether the gh-signed-in account already

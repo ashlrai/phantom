@@ -644,7 +644,13 @@ passes every other probe yet still lacks
 commands the docs on master name, so `behind` — on either drift leg —
 names the reinstall fix in text), `localNodes` (the compute
 it already offers), `installedClis` (the agent CLIs `--caps` could
-advertise), `localLanes`/`localLaneInit` (the local-model lane state —
+advertise), `capsHint` (the `--caps` value that keeps this machine's
+current advertisement while adding the `installedClis` — the joined
+nodes' advertised lanes minus the plan-owned local-model caps the join
+re-derives, or the lanes a bare join auto-detects when the registry
+proves no joined node, unioned with `installedClis` and sorted; absent
+when no community CLI is installed or the registry cannot be reported),
+`localLanes`/`localLaneInit` (the local-model lane state —
 the sign-in-free compute path: `localLaneInit` names `phm node lanes
 --init` on a supported machine with no local-lanes.json yet,
 `localLanes` a configured file's `invalid`/`advertised`/`held` state
