@@ -4624,6 +4624,7 @@ import { spendBudgetBacklogItems } from './spend-budget-backlog.js';
 import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 import { telemetryCaptureBacklogItems } from './telemetry-capture-backlog.js';
 import { metricsProducerPassBacklogItems } from './metrics-producer-pass-backlog.js';
+import { telemetrySyncPassBacklogItems } from './telemetry-sync-pass-backlog.js';
 import { telemetryFieldBacklogItems } from './telemetry-field-backlog.js';
 import { toolCalledBacklogItems } from './tool-called-backlog.js';
 import { decisionBacklogItems } from './decision-backlog.js';
@@ -9600,6 +9601,40 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the journals describe this
   // install's machinery.
   await feed('metricsProducerPassBacklogItems', () => metricsProducerPassBacklogItems({ repo }));
+
+  // Agent-quality telemetry producer pass journal
+  // (<runs>/metrics/improve-telemetry-sync.jsonl): the daemon's
+  // telemetry-sync off-tick job — syncTelemetryEventsFromLedgers on
+  // the self-improvement cadence, folding the bounded jobs.jsonl tail
+  // plus the reward-signal and revert joins into the
+  // session.started/usage/session.ended/pr.merged/pr.reverted rows of
+  // metrics/events.jsonl that scoring.quality(), `phm metrics
+  // recommend` and the telemetry-* feeds read — ended in a {state,
+  // jobsState, jobsFolded, resolved, emitted, deferred} result the
+  // tick wrapper computed then dropped except for the ok/error bit,
+  // while the write boundary discarded the recordEvent refusal count
+  // entirely: a dark evidence pipeline (a missing or unreadable jobs
+  // ledger, a marker journal over its read cap), a pass capped with
+  // planned events still deferred, or a channel whose every planned
+  // event recordEvent refused all looked identical to a healthy pass
+  // over a quiet window — state:'ok' either way.
+  // appendTelemetrySyncPass now journals every completed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that reported or
+  // threw a failure; a signal cell (a dark ledger's
+  // 'src-jobs-<state>', 'refused-events', 'deferred-events',
+  // 'pass-error') emits only at the recurring bars of three adverse
+  // rows across two distinct UTC days inside the window AND only
+  // while the signal's last sighting sits inside the 24-hour recency
+  // bound with no clean pass after it — a recovered condition never
+  // queues a session. There is deliberately no stall item: the pass
+  // launches only while self-improvement is armed on the off-tick
+  // cadence, so silence is a designed absence this fold cannot
+  // distinguish from a dead daemon. A missing journal reads as empty
+  // while an unreadable one emits the degraded-source item alone, and
+  // items emit only for the fleet's own repository since the journal
+  // describes this install's machinery.
+  await feed('telemetrySyncPassBacklogItems', () => telemetrySyncPassBacklogItems({ repo }));
 
   // Agent tool-call telemetry (same $ASHLR_HOME/metrics/events.jsonl
   // journal): the tool.called kind records one row per attempted tool

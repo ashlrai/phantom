@@ -5340,7 +5340,29 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('telemetry-sync', async signal => {
         const { syncTelemetryEventsFromLedgers } = await import('../metrics/telemetry-feed.js');
-        const result = await syncTelemetryEventsFromLedgers({ signal, revertedPrKeys: revertedKeys() });
+        const { appendTelemetrySyncPass, appendTelemetrySyncPassError } = await import('../improve/telemetry-sync-pass-journal.js');
+        let result;
+        try {
+          result = await syncTelemetryEventsFromLedgers({ signal, revertedPrKeys: revertedKeys() });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead fold leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendTelemetrySyncPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('telemetry-sync: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a dark evidence
+        // pipeline (a missing jobs ledger, write-boundary refusals,
+        // deferred emissions) stops looking identical to a healthy
+        // quiet window. A journal problem must never surface as a pass
+        // failure.
+        try {
+          appendTelemetrySyncPass(result);
+        } catch { /* pass journal is observability only */ }
         return settleOffTickSyncState('telemetry-sync', result.state, result.detail);
       }, { deadlineMs: TICK_PHASE_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Lane-shadow producer: `phm route decide` journals each sampled
