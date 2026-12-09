@@ -1965,7 +1965,7 @@ invalid clock still answers `unavailable`, never an invented feed.
 `phm agents bus work statuses [--job <id>] [--owner <agent>]
 [--exclude-owner <agent>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>]
 [--provider <p>] [--repo <owner/name>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
-[--contains <text>] [--claims] [--limit <1-512>] [--frame <cli>]` reads the durable
+[--contains <text>] [--claims] [--open] [--claimable] [--limit <1-512>] [--frame <cli>]` reads the durable
 per-job status registry back — the coordination `statuses` table every
 accepted `work.status` post writes through `setWorkStatus`, one row per
 job id holding the last recorded status, announcer owner, provider, repo
@@ -2013,14 +2013,20 @@ open-status rows (`queued`/`rescheduled`) report the feed's
 `freeKeys`/`heldKeys`/`claimable` per-key coverage — "which feed-forgotten
 jobs still have claimable scope" is one read instead of a `claim list
 --key` pass per declared key, and hold coverage is complete whenever the
-table reads since statuses and claims share the one store. `source` stays
+table reads since statuses and claims share the one store. `--open` keeps
+only `queued`/`rescheduled` rows still declaring claim scope and
+`--claimable` only rows whose `claimable` verdict is provably true — the
+same candidate rules `work feed --open`/`--claimable` apply, both implying
+the claims join so the coverage verdict is real — so "which durable-status
+jobs are still open for a worker / provably claimable" is one filtered
+read. `source` stays
 honest —
 `missing` is a verified-empty table, `unavailable` means statuses are
 unknown, never an invented empty registry. `fleet_work_statuses` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_statuses` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkStatuses` projection
 off one shared parser — `job`/`owner`/`excludeOwner`/`status`/`provider`/
-`repo`/`key`/`since`/`before`/`contains`/`claims`/`limit` the same filters under
+`repo`/`key`/`since`/`before`/`contains`/`claims`/`open`/`claimable`/`limit` the same filters under
 the same
 validation — so an MCP-connected agent answers "what status did job X
 last report" on either surface after the feed's retained envelopes roll

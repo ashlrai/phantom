@@ -25,7 +25,7 @@ import { readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-ident
 import { busReadContains, busReadContainsMatch } from './bus-unified.js';
 import { busWorkFeedClaimOverlapIndex, busWorkFeedHoldIndex, busWorkFeedJobHold, busWorkFeedRepoKey,
   BUS_FEED_OPEN_STATUSES, BUS_WORK_HOLDS_MAX,
-  type BusWorkFeedClaims, type BusWorkFeedHold } from './bus-work-feed-read.js';
+  type BusWorkFeedClaims, type BusWorkFeedHold, type BusWorkFeedHoldCoverage } from './bus-work-feed-read.js';
 import { claimKeysOverlap, parseClaimKey, providerSchema, WORK_STATUSES, type WorkJob } from './bus-v2-schema.js';
 
 export interface BusWorkStatusesOptions {
@@ -133,6 +133,26 @@ export interface BusWorkStatusesOptions {
    * row `--limit` hid.
    */
   claims?: boolean;
+  /**
+   * When true, keep only open-status rows that still declare claim scope —
+   * the same `work feed --open` candidate rule applied to the durable
+   * registry: `queued`/`rescheduled` rows (`BUS_FEED_OPEN_STATUSES`) with at
+   * least one declared claim key, minus rows whose every declared key a
+   * complete hold set provably blocks — incomplete hold coverage keeps the
+   * candidate visible rather than guessing it free. Implies the claims
+   * join (the coverage verdict needs live holds), so the result carries
+   * `claims` and the per-key annotations exactly like `--claims`.
+   */
+  open?: true;
+  /**
+   * When true, keep only rows whose `claimable` verdict is provably true —
+   * the same `work feed --claimable` rule: a declared claim key with no
+   * shown live hold under complete coverage. Unknown or incomplete
+   * coverage never counts as claimable, and a row off the open set never
+   * carries the field, so it never matches — the same rule the feed
+   * applies. Implies the claims join for the same reason `--open` does.
+   */
+  claimable?: true;
 }
 
 /** The statuses registry's own row bound — a page can cover the whole table. */
@@ -265,9 +285,14 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
   // is a verified-empty claims table and `unavailable` returned above, which
   // is why the join's `source` can never be `unavailable` here the way the
   // feed's can (its claims live in a different store than its receipts).
+  // `--open`/`--claimable` need the same join for their coverage verdicts —
+  // the same `claims || open || claimable` implication `work feed` applies.
+  const wantsClaims = options.claims === true || options.open === true || options.claimable === true;
   let claims: BusWorkFeedClaims | undefined;
   let annotated: BusWorkStatusRow[] = rows;
-  if (options.claims) {
+  let coverage: BusWorkFeedHoldCoverage = 'unknown';
+  let heldByJob: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+  if (wantsClaims) {
     const holds: BusWorkFeedHold[] = [];
     const emitted = new Set<string>();
     let truncated = false;
@@ -291,13 +316,28 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
       }
     }
     claims = { source: listed.source, holds, truncated };
-    const { coverage, heldByJob } = busWorkFeedHoldIndex(claims);
+    const index = busWorkFeedHoldIndex(claims);
+    coverage = index.coverage;
+    heldByJob = index.heldByJob;
     // Open rows carry the same per-key hold coverage a feed job reports;
     // every other status keeps only the raw holds — claimable has no
     // meaning there, the rule the feed applies to non-open jobs.
     annotated = rows.map(row => BUS_FEED_OPEN_STATUSES.has(row.status as WorkJob['status'])
       ? { ...row, ...busWorkFeedJobHold(row, heldByJob.get(row.jobId), coverage) }
       : row);
+  }
+  // `--open`/`--claimable` apply over the annotated rows — the same
+  // candidate rules `work feed --open`/`--claimable` filter feed jobs
+  // under, decided on the same coverage/heldByJob verdicts the claims
+  // join just computed (coverage is never 'unknown' here since statuses
+  // share the claims store, but the rule keeps the feed's shape so the
+  // two surfaces can never disagree).
+  if (options.open === true || options.claimable === true) {
+    annotated = annotated.filter(row =>
+      (options.open !== true || (BUS_FEED_OPEN_STATUSES.has(row.status as WorkJob['status'])
+        && row.claimKeys.length > 0
+        && (coverage !== 'complete' || row.claimKeys.some(key => !heldByJob.get(row.jobId)?.has(key))))) &&
+      (options.claimable !== true || row.claimable === true));
   }
   // The page bound applies last, over the fully filtered list, so `matched`/
   // `omitted` count exactly what the other filters kept — the same

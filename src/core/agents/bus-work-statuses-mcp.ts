@@ -74,7 +74,7 @@ const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 /** The printable routing-label bound feed job ids share — 1–128 chars. */
 const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_STATUSES_KEYS = new Set(['job', 'owner', 'excludeOwner', 'status', 'provider', 'repo', 'key', 'since', 'before', 'contains', 'claims', 'limit']);
+const WORK_STATUSES_KEYS = new Set(['job', 'owner', 'excludeOwner', 'status', 'provider', 'repo', 'key', 'since', 'before', 'contains', 'claims', 'open', 'claimable', 'limit']);
 
 export interface AgentBusWorkStatusesArgs {
   /** Keep only the row recorded for this exact job id. */
@@ -99,6 +99,10 @@ export interface AgentBusWorkStatusesArgs {
   contains?: string;
   /** Join the live coordination holds blocking listed rows' declared claim keys — the same `work statuses --claims`/`fleet_work_feed --claims` join; open-status rows then report `freeKeys`/`heldKeys`/`claimable`. */
   claims?: boolean;
+  /** Keep only open-status rows still declaring claim scope — the same `work statuses --open`/`work feed --open` candidate rule; implies the claims join. */
+  open?: boolean;
+  /** Keep only rows whose `claimable` verdict is provably true — the same `work statuses --claimable`/`work feed --claimable` rule; implies the claims join. */
+  claimable?: boolean;
   /** Keep only the first rows of the filtered order — newest `updatedAt` first — and report `matched`/`omitted`; the same page bound `work statuses --limit` applies. */
   limit?: number;
 }
@@ -186,6 +190,16 @@ export function parseAgentBusWorkStatusesArgs(args: Record<string, unknown>): Ag
     if (typeof claims !== 'boolean') return null;
     if (claims) parsed.claims = true;
   }
+  const open = args.open;
+  if (open !== undefined) {
+    if (typeof open !== 'boolean') return null;
+    if (open) parsed.open = true;
+  }
+  const claimable = args.claimable;
+  if (claimable !== undefined) {
+    if (typeof claimable !== 'boolean') return null;
+    if (claimable) parsed.claimable = true;
+  }
   const limit = args.limit;
   if (limit !== undefined) {
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > BUS_WORK_STATUSES_LIMIT_MAX) return null;
@@ -238,6 +252,8 @@ export async function readAgentBusWorkStatuses(
     ...(args.before === undefined ? {} : { before: args.before }),
     ...(args.contains === undefined ? {} : { contains: args.contains }),
     ...(args.claims === undefined ? {} : { claims: args.claims }),
+    ...(args.open === true ? { open: true as const } : {}),
+    ...(args.claimable === true ? { claimable: true as const } : {}),
     ...(args.limit === undefined ? {} : { limit: args.limit }),
   });
   return {

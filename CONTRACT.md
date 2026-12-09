@@ -5551,7 +5551,8 @@ absent `limit` returns the whole filtered list exactly as before.
 prints it.
 `listBusWorkStatuses(BusWorkStatusesOptions)` (`root?`, `now?`, `job?`,
 `owner?`, `excludeOwner?`, `status?`, `provider?`, `repo?`, `claimKey?`,
-`since?`, `before?`, `contains?`, `claims?`, `limit?`) is the read-side
+`since?`, `before?`, `contains?`, `claims?`, `open?`, `claimable?`,
+`limit?`) is the read-side
 companion over the
 coordination
 `statuses` table — the durable per-job registry every accepted
@@ -5604,7 +5605,13 @@ open set. Coverage is complete whenever the table reads — `missing` is a
 verified-empty claims table and `unavailable` never reaches an ok result
 because statuses share the store — so the per-key verdicts are never the
 feed's `unknown` state; `truncated` still nulls `freeKeys` and can null
-`claimable`. A set `limit`
+`claimable`. A set `open` keeps only `BUS_FEED_OPEN_STATUSES` rows still
+declaring claim scope — the `work feed --open` candidate rule applied to
+the durable registry — and a set `claimable` keeps only rows whose
+`claimable` verdict is provably true, the `work feed --claimable` rule;
+both imply the claims join (the coverage verdict needs live holds) and
+apply over the annotated rows before the page slice, so `matched`/
+`omitted` count them like every other filter. A set `limit`
 keeps the first rows of the filtered order — a safe integer 1..512, the
 registry's own row bound `COORDINATION_STATUS_MAX_ROWS` so a page can
 cover the whole table — and the result then reports `matched` (the
@@ -5614,7 +5621,7 @@ page), the same honest-truncation pair `claim list --limit` reports;
 `BUS_WORK_STATUSES_LIMIT_MAX` exports that bound.
 `phm agents bus work statuses [--job] [--owner] [--exclude-owner]
 [--status] [--provider] [--repo] [--key] [--since] [--before] [--contains]
-[--claims] [--limit] [--frame
+[--claims] [--open] [--claimable] [--limit] [--frame
 <cli>]` prints it — one line per row (`jobId status=… owner=… provider=…
 repo=… updated=<iso> keys=… [claimable=yes|no|unknown]`) plus `held …`
 lines for each shown hold and the `statuses=… source=… claims=…
