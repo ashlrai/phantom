@@ -3807,13 +3807,16 @@ be read), `workBoard` forwards it to the board read's own key filter,
 `sessions` keeps handoffs whose cited claim key overlaps, `seats`
 keeps `bus-claim` refs whose `work.ref` IS the claim key while
 `node-job` refs never match, `trail` keeps expired markers whose
-`claimKey` overlaps, and `agentSessions` keeps rescheduling sessions
-whose last turn's `jobId` names a feed job the key provably blocks —
+`claimKey` overlaps, and `agentSessions`, `peerDispatch` and `forum`
+keep records whose cited job id — a rescheduling session's last-turn
+`jobId`, a dispatch receipt's `jobId`, a commitment's
+`jobId`/`reassignedJobId` — names a feed job the key provably blocks,
 the same `busWorkFeedJobIdsBlockedByKey` join the unified inbox's
-`agent-sessions` `jobIds` cite — while `board`, `coordination`,
-`orgOutbox`,
-`subagents`, `forum` and `peerDispatch` carry no per-item claim-key
-evidence the digest can prove and report honestly empty, and
+`agent-sessions` `jobIds` cite (forum's job-less kinds — proposals,
+review-requests, mentions — still drop, and a feed that cannot complete
+leaves every cited job unproven under `key`) — while `board`,
+`coordination`, `orgOutbox` and `subagents` carry no per-item
+claim-key evidence the digest can prove and report honestly empty, and
 `channels`/`sendGate` stay whole as the fleet-wide context sections
 every filter leaves alone; a key nothing on the bus declares is an
 honest empty match, every count stays the filtered total, the result

@@ -64,6 +64,7 @@ import { forumRoot } from '../fleet/forum/view.js';
 import { isAgentId, parseMentions } from '../fleet/forum/canon.js';
 import type { ForumPost } from '../fleet/forum/types.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { busWorkFeedJobIdsBlockedByKey, readBusWorkFeed } from './bus-work-feed-read.js';
 import type { BusWorkMineForum, BusWorkMineForumItem, BusWorkMineOptions } from './bus-work-mine.js';
 
 /** Forum posts with pending work a digest shows; `matched` keeps the true total. */
@@ -97,11 +98,20 @@ interface ForumSectionFilters {
   /** Stored pending-capable rows `pendingForumPosts` already counted as
    * unclassifiable — added to this shape's own malformed-row count. */
   skipped?: number;
-  /** Present under a `--key` read: no forum item kind carries a claim-key
-   * citation its payload schema defines, so every item drops — the same
-   * honest-empty rule `job` already gives proposals, review-requests and
-   * mentions. */
+  /** The claim-key query a `--key` read applies. Under it a commitment
+   * keeps only when one of its cited job ids is a feed job the key
+   * provably blocks — resolved through `keyJobIds`; proposals,
+   * review-requests and mentions carry no job citation and never match. */
   key?: string;
+  /** The feed job ids `key` provably blocks, resolved once by
+   * `readBusWorkMineForum` under the digest's frozen clock — the same
+   * `busWorkFeedJobIdsBlockedByKey` join the `agentSessions` and
+   * `peerDispatch` sections run. Absent or empty leaves every job id
+   * unproven under `key`, so the section stays honestly empty rather than
+   * guessing a match — the "unknown stays out" rule the feed-dependent
+   * sections follow. The pure `busWorkMineForumFromPosts` cut has no
+   * store read, so it matches only when a caller injects the set. */
+  keyJobIds?: ReadonlySet<string>;
 }
 
 /** The per-item filter every forum section kind applies: a `job` filter
@@ -113,15 +123,18 @@ function forumItemListed(
   item: BusWorkMineForumItem,
   createdMs: number,
   needle: string | undefined,
-  filters: { job?: string; since?: number; before?: number; key?: string },
+  filters: { job?: string; since?: number; before?: number; key?: string; keyJobIds?: ReadonlySet<string> },
 ): boolean {
-  const { job, since, before, key } = filters;
-  // A forum post's payload schema defines no claim-key field — a
-  // commitment cites job ids, a proposal/review-request/mention cites
-  // none — so under `--key` every item provably names no overlapping
-  // scope and drops, the same honest-empty rule `job` gives the kinds
-  // carrying no job citation.
-  if (key !== undefined) return false;
+  const { job, since, before, key, keyJobIds } = filters;
+  // A forum post's payload schema defines no claim-key field, but a
+  // commitment cites queue job ids — the same ids a feed `work.post`
+  // announces — so under `--key` it keeps only when one of its jobIds is
+  // a feed job whose declared claim keys overlap the query, the same
+  // join the `agentSessions` and `peerDispatch` sections run. Proposals,
+  // review-requests and mentions carry no job citation and still drop;
+  // a feed that cannot complete or a job it does not project leaves the
+  // id unproven, so it stays out — unknown never widens a `--key` read.
+  if (key !== undefined && !item.jobIds.some(id => keyJobIds?.has(id) === true)) return false;
   if (job !== undefined && !item.jobIds.includes(job)) return false;
   if (needle !== undefined && needle !== '') {
     const haystack = [item.text, item.deadline ?? ''].join(' ').toLowerCase();
@@ -149,7 +162,7 @@ function pendingForumSectionItems(
   denotes: (forumId: string) => boolean,
   filters: ForumSectionFilters = {},
 ): { items: BusWorkMineForumItem[]; skipped: number } {
-  const { job, since, before, key } = filters;
+  const { job, since, before, key, keyJobIds } = filters;
   const needle = filters.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
   const matched: BusWorkMineForumItem[] = [];
   let skipped = 0;
@@ -181,7 +194,7 @@ function pendingForumSectionItems(
         authorId: fields.authorId, decision: 'open', jobIds: [], createdAt: post.createdAt,
       };
     } else continue;
-    if (!forumItemListed(item, fields.createdMs, needle, { job, since, before, key })) continue;
+    if (!forumItemListed(item, fields.createdMs, needle, { job, since, before, key, keyJobIds })) continue;
     matched.push(item);
   }
   return { items: matched, skipped };
@@ -443,8 +456,24 @@ export async function readBusWorkMineForum(agent: string, options: BusWorkMineOp
   names.add(agentName(agent).toLowerCase());
   const denotes = (forumId: string): boolean => isAgentId(forumId) && names.has(agentName(forumId).toLowerCase());
 
+  // The `--key` join resolves once against the work feed under the
+  // digest's frozen clock and shared bus root — the same citation join
+  // the `agentSessions` and `peerDispatch` sections run: a commitment's
+  // jobId is the feed job's own id, so "which forum obligations touch my
+  // claim scope" is one filtered read. A feed that cannot complete leaves
+  // `keyJobIds` empty, so every job id stays unproven under `key` — the
+  // same "unknown stays out" rule the feed-dependent sections follow.
+  let keyJobIds: ReadonlySet<string> | undefined;
+  if (options.key !== undefined) {
+    try {
+      const feed = readBusWorkFeed({ root: options.root, now: () => nowMs });
+      keyJobIds = feed.status === 'ok'
+        ? new Set(busWorkFeedJobIdsBlockedByKey(feed.jobs, options.key))
+        : new Set();
+    } catch { keyJobIds = new Set(); }
+  }
   const filters = { job: options.job, contains: options.contains, since: options.since, before: options.before,
-    key: options.key };
+    key: options.key, keyJobIds };
   const pending = pendingForumSectionItems(cut.posts, denotes, filters);
   const requests = reviewRequestForumItems(loaded.state.posts, denotes, filters);
   const mentions = mentionForumItems(loaded.state.posts, new Set(cut.posts), denotes,
