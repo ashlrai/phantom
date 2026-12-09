@@ -91,5 +91,15 @@ export function poolText(pool: NodesPool): string {
   if (!pool.nodes.length) return ['No Macs known. Run `phm node join` on each Mac.', ...pool.reasons.map(r => `note: ${r}`)].join('\n');
   const self = pool.nodes.find(n => n.isSelf);
   const offload = self ? `Offload is ${self.offload === UNKNOWN ? 'unknown' : self.offload} on this Mac.` : '';
-  return [`${pool.total.line}. ${offload}`.trim(), '', ...pool.nodes.map(n => poolLine(n, pool.asOf)), ...pool.reasons.map(r => `note: ${r}`)].join('\n');
+  // The headline reports utilization, not just capacity: how many jobs the
+  // Macs that report are running, and how many Macs stay silent about it —
+  // the same reporting/silent split the Machines card's summary uses. A Mac
+  // whose running count is unknown adds nothing to the total and is named
+  // here, so a partial count never reads as the whole pool's.
+  const reporting = pool.nodes.filter(n => Array.isArray(n.jobsRunning));
+  const silent = pool.nodes.length - reporting.length;
+  const jobs = pool.total.jobsRunning;
+  const jobsPhrase = reporting.length === 0 ? 'running jobs unknown'
+    : `${plural(jobs, 'job')} running${silent > 0 ? ` (${plural(silent, 'Mac')} not reporting)` : ''}`;
+  return [`${pool.total.line}, ${jobsPhrase}. ${offload}`.trim(), '', ...pool.nodes.map(n => poolLine(n, pool.asOf)), ...pool.reasons.map(r => `note: ${r}`)].join('\n');
 }
