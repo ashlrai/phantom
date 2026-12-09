@@ -70,8 +70,14 @@ The policy is code, not prompt text. A prompt cannot approve a recipient.
   with its class, transport, sender, id, feeder `receivedAt` stamp
   (`unknown` when unproven), subject and scrubbed excerpt, plus the
   `pending`/`matched`/`shown`/`truncated` counts and the `approvals`
-  verdict the class labels were computed under — and the flag applies to
-  the `drafts` and `inbox` verbs only like the shared filters.
+  verdict the class labels were computed under — and on `runs` frames the
+  pass-history page under its own `BEGIN`/`END UNTRUSTED COMMS AGENT RUNS`
+  markers — one row per pass with its completion `at`, lane, triage depth,
+  per-status send outcome counts and `summaries` count (`unknown` on
+  records that predate the field), then one row per per-message decision
+  carrying the same feeder-supplied subject text the inbox excerpt holds,
+  plus the `matched`/`shown`/`truncated`/`skipped` counts. The flag applies
+  to the `drafts`, `inbox` and `runs` verbs only like the shared filters.
 - KILL and the comms pause refuse every send. Both are read from the account
   home (`os.userInfo().homedir`), so a process with a relocated `$HOME` still
   sees `~/.ashlr/KILL` and `~/.ashlr/comms/pause.json`.
@@ -106,6 +112,7 @@ phm comms-agent drafts --status pending --frame claude
 phm comms-agent inbox --class person --frame claude
 phm comms-agent runs --json
 phm comms-agent runs --since 1d --limit 20 --json
+phm comms-agent runs --since 1d --frame claude
 phm comms-agent intake --file drop.json --json
 cat drop.json | phm comms-agent intake --file - --json
 ```
@@ -251,7 +258,10 @@ does not parse as a date proves no membership and stays out rather than
 guessing a time. With no pass ever completed the journal is verified-empty
 and the page is an honest empty list — `matched` 0 — never an error and
 never a fabricated count, and an unfiltered page's `runs[0]` is the same
-record `status.lastRun` reports.
+record `status.lastRun` reports. `--frame <cli>` marks the page untrusted
+for a session CLI exactly like the `drafts` and `inbox` reads — each
+summary row carries a feeder-supplied subject, so the framed block is the
+same bounded data-only hand-off those verbs produce.
 
 MCP tools: `ashlr_comms_agent_status`, `ashlr_comms_agent_drafts`,
 `ashlr_comms_agent_inbox`, `ashlr_comms_agent_run`, and

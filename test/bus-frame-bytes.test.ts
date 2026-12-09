@@ -9,6 +9,7 @@ import {
   BUS_INBOX_FRAME_MAX, COMMS_DRAFTS_FRAME_BEGIN, COMMS_DRAFTS_FRAME_END,
   COMMS_INBOX_FRAME_BEGIN, COMMS_INBOX_FRAME_END,
   COMMS_REQUESTS_FRAME_BEGIN, COMMS_REQUESTS_FRAME_END,
+  COMMS_RUNS_FRAME_BEGIN, COMMS_RUNS_FRAME_END,
   JOB_LOG_FRAME_BEGIN, JOB_LOG_FRAME_END,
   LEADER_BOARD_FRAME_BEGIN, LEADER_BOARD_FRAME_END,
   MASON_INBOX_FRAME_BEGIN, MASON_INBOX_FRAME_END,
@@ -23,7 +24,7 @@ import {
   TEAMMATE_TEXTS_FRAME_BEGIN, TEAMMATE_TEXTS_FRAME_END,
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
   frameAgentChat, frameAgentMesh, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
-  frameBusStatus, frameCommsBusRead, frameCommsDrafts, frameCommsInbox, frameCommsRequests, frameFleetClaimDrift, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
+  frameBusStatus, frameCommsBusRead, frameCommsDrafts, frameCommsInbox, frameCommsRequests, frameCommsRuns, frameFleetClaimDrift, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
   frameFleetNeedsTriage, frameFleetWorkBoard, frameJobLog, frameLeaderInbox, frameMasonInboxRead, frameNeedsYouList,
   frameOutboundDraft, frameOutboundDraftList,
   frameOwnerThread, framePeerMail, framePhantomBot,
@@ -89,6 +90,19 @@ describe('bus frame UTF-8 byte budget', () => {
         id: `m-${index}`, transport: 'email' as const, from: 'sender@example.com',
         subject: `Subject ${index}`, class: 'person' as const, labels: [],
         receivedAt: null, excerpt: text,
+      })),
+    })],
+    // 99 passes carrying one decision row each plus one legacy pass row
+    // (summaries unknown, no decision lines) and the matched/shown/
+    // truncated/skipped tail make the 200 rows the omission-count
+    // assertion below is written against.
+    ['comms-runs', COMMS_RUNS_FRAME_BEGIN, COMMS_RUNS_FRAME_END, (text: string) => frameCommsRuns('codex', {
+      ok: true, schema: 'comms-agent.runs.v1', matched: 100, truncated: false, skipped: 0,
+      runs: Array.from({ length: 100 }, (_, i) => ({
+        at: '2026-01-01T00:00:00.000Z', lane: 'local', laneReason: text,
+        kept: 1, archived: 0, drafted: 1,
+        sendOutcomes: { sent: 0, drafted: 1, refused: 0 },
+        summaries: i < 99 ? [{ id: `m-${i}`, class: 'person' as const, summary: text }] : null,
       })),
     })],
     ['comms-requests', COMMS_REQUESTS_FRAME_BEGIN, COMMS_REQUESTS_FRAME_END,

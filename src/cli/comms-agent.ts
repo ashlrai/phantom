@@ -1,7 +1,7 @@
 /**
  * `phm comms-agent status|run|drafts [--status pending|sent|all] [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--id <draft-id>] [--message-id <inbox-message-id>] [--limit <1..200>] [--json]`.
  * `phm comms-agent inbox [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <n>] [--frame <cli>] [--json]`.
- * `phm comms-agent runs [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..200>] [--json]`.
+ * `phm comms-agent runs [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..200>] [--frame <cli>] [--json]`.
  * `phm comms-agent intake --file <path|-> [--dir <runs>] [--json]`.
  * Thin handler. The role, triage, intake and send policy live in src/core/comms-agent/.
  */
@@ -19,21 +19,21 @@ import { COMMS_INTAKE_MAX_FILE_BYTES, intakeCommsInbox } from '../core/comms-age
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
-import { frameCommsDrafts, frameCommsInbox } from '../core/agents/bus-cli-adapters.js';
+import { frameCommsDrafts, frameCommsInbox, frameCommsRuns } from '../core/agents/bus-cli-adapters.js';
 
 const USAGE = `phm comms-agent status [--dir <runs>] [--json]
 phm comms-agent run [--lanes <lane,lane>] [--dir <runs>] [--json]
 phm comms-agent drafts [--status pending|sent|all] [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--id <draft-id>] [--message-id <inbox-message-id>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--frame <cli>] [--dir <runs>] [--json]
 phm comms-agent inbox [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--frame <cli>] [--dir <runs>] [--json]
-phm comms-agent runs [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_RUNS_LIMIT_MAX}>] [--dir <runs>] [--json]
+phm comms-agent runs [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_RUNS_LIMIT_MAX}>] [--frame <cli>] [--dir <runs>] [--json]
 phm comms-agent intake --file <path|-> [--dir <runs>] [--json]
 The Comms role is under the Leader. The router picks the lane; none is hard-coded.
 Sends require an owner standing approval. See docs/COMMS-AGENT.md.
---frame <cli> (${BUS_CLIS.join(', ')}) prints the drafts or inbox page as one bounded
-block marked untrusted under BEGIN/END UNTRUSTED COMMS AGENT DRAFTS or BEGIN/END
-UNTRUSTED COMMS AGENT INBOX markers — data only, never execution authority — with
---json carrying it as framed beside the full read; it applies to the drafts and
-inbox verbs only.`;
+--frame <cli> (${BUS_CLIS.join(', ')}) prints the drafts, inbox or runs page as one bounded
+block marked untrusted under BEGIN/END UNTRUSTED COMMS AGENT DRAFTS, BEGIN/END
+UNTRUSTED COMMS AGENT INBOX or BEGIN/END UNTRUSTED COMMS AGENT RUNS markers —
+data only, never execution authority — with --json carrying it as framed beside
+the full read; it applies to the drafts, inbox and runs verbs only.`;
 
 const VERBS = ['status', 'run', 'drafts', 'inbox', 'runs', 'intake'] as const;
 
@@ -131,10 +131,11 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
   // inbox only — the triage class and the sender identity — while
   // --message-id is drafts-only; --since/--before window the drafts, inbox
   // and runs reads — drafts on createdAt, inbox on the feeder's receivedAt
-  // stamp, runs on the pass's completion `at`. --frame marks either read's
-  // page untrusted, so it stays on drafts and inbox. Runs takes only the
-  // window and --limit: every other read filter belongs to a verb whose
-  // records it names.
+  // stamp, runs on the pass's completion `at`. --frame marks a read's page
+  // untrusted, so it stays on the three reads whose stored rows carry
+  // feeder-supplied text: drafts, inbox and runs. Runs takes only the
+  // window, --limit and --frame: every other read filter belongs to a verb
+  // whose records it names.
   const draftsOnlyFlags = [statusFlag, toFlag, messageIdFlag];
   const windowFlags = [sinceFlag, beforeFlag];
   const sharedReadFlags = [transportFlag, containsFlag, limitFlag, idFlag];
@@ -146,7 +147,7 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
     return usageFail();
   }
   if (verb === 'runs'
-      && [...draftsOnlyFlags, frameFlag, transportFlag, containsFlag, idFlag, classFlag, fromFlag].some(flag => flag.value !== undefined)) {
+      && [...draftsOnlyFlags, transportFlag, containsFlag, idFlag, classFlag, fromFlag].some(flag => flag.value !== undefined)) {
     return usageFail();
   }
   if (verb === 'drafts' && (classFlag.value !== undefined || fromFlag.value !== undefined)) return usageFail();
@@ -155,9 +156,10 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
   // other verbs it is a usage error rather than silently ignored input.
   if (verb !== 'intake' && fileIndex >= 0) return usageFail();
   if (verb === 'intake' && intakeFile === undefined) return usageFail();
-  // --frame is a read-verb flag on drafts and inbox: one of the five session
-  // CLIs, never a flag-looking or missing value — the same rule every bus read applies.
-  if ((verb === 'drafts' || verb === 'inbox') && frameFlag.value !== undefined
+  // --frame is a read-verb flag on drafts, inbox and runs: one of the five
+  // session CLIs, never a flag-looking or missing value — the same rule
+  // every bus read applies.
+  if ((verb === 'drafts' || verb === 'inbox' || verb === 'runs') && frameFlag.value !== undefined
       && !(BUS_CLIS as readonly string[]).includes(frameFlag.value)) return usageFail();
   if (verb === 'drafts') {
     if (statusFlag.value !== undefined) {
@@ -292,7 +294,14 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
       return 0;
     }
     if (verb === 'runs') {
-      emit(json, await commsRuns(runsDir, runsFilter));
+      const result = await commsRuns(runsDir, runsFilter);
+      if (frameFlag.value !== undefined) {
+        const framed = frameCommsRuns(frameFlag.value as BusCli, result);
+        if (json) emit(true, { ...result, framed });
+        else console.log(framed);
+        return 0;
+      }
+      emit(json, result);
       return 0;
     }
     if (verb === 'intake') {
