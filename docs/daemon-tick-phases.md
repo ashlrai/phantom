@@ -49,7 +49,7 @@ The state-reporting producer syncs — `reward-sync`, `pr-telemetry-sync`,
 `session-telemetry-sync`, `outside-pr-telemetry-sync`, `tool-telemetry-sync`,
 `telemetry-sync`, `skill-nudge`, `empty-tag-sync`, `model-cap-sync`,
 `swapout-sync`, `visit-sync`, `ci-boundary-sync`, `learn-propose`,
-`weight-replay-sync`, `prompt-eval-sync`, `judge-playbook-sync`,
+`weight-replay-sync`, `router-tune-sync`, `prompt-eval-sync`, `judge-playbook-sync`,
 `experiment-stamp`, `route-shadow-eval-sync`, `retro-sweep-sync` and
 `eval-prs-export` — never throw; they return a `state` (or, for
 `experiment-stamp` and `visit-sync`, per-source read states) describing the
@@ -424,6 +424,22 @@ arms, dedup is by content hash rather than clock so an unchanged evidence
 window appends nothing, and `phm fleet router-weights` surfaces the
 newest row as `latest_replay`. It is best-effort, never throws, and
 writes only under the runs dir.
+A `router-tune-sync` off-tick job on the same `selfImprove` cadence runs
+the proposal half of the same chain (`src/core/router/tune-sync.ts`):
+the identical fold `phm router tune --apply` executes — the bounded
+outcome projection plus work-market route_decision and route.shadow.v1
+joins, with the outside-PR community-seat and controller-quality reads
+as advisory context — and appends the deduplicated `router.weights.v1`
+rows to `<runs>/metrics/router-weights.jsonl`. Until this job the only
+writer was the manual CLI verb, so on an autonomous fleet the journal
+stayed empty and the route-shadow-eval-sync `tune-weights` policy found
+no class-scoped proposal to replay — the outcome-signal → weight chain
+accrued zero prospective matched evidence. The journal is a proposal
+ledger nothing routes on; the pass settles from the outcome fold's own
+jobs-ledger read state (`read` is a produced report — zero proposals
+over a readable window is honest, `missing` is the designed absence,
+degraded reads settle degraded), is best-effort and never throws, and
+writes only under the runs dir.
 A `prompt-eval-sync` off-tick job on the same `selfImprove` cadence runs
 the scheduled prompt-variant eval refresh (`src/core/eval/prompt-eval-sync.ts`)
 — the path `phm eval dataset --prompt-arms` + `phm eval prompts --promote`
@@ -548,6 +564,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `learn-propose`   | 1 min            | `TICK_PHASE_LEARN_PROPOSE_MS`; resident off-tick jobs-ledger → harness-hypothesis feed |
 | `experiment-stamp` | 1 min       | `TICK_PHASE_EXPERIMENT_STAMP_MS`; resident off-tick live-exposure → router-queue.md arm-label writer |
 | `weight-replay-sync` | 2 min        | `TICK_PHASE_WEIGHT_REPLAY_SYNC_MS`; resident off-tick learned-weight replay feed |
+| `router-tune-sync` | 2 min          | `TICK_PHASE_ROUTER_TUNE_SYNC_MS`; resident off-tick router.weights.v1 proposal feed |
 | `prompt-eval-sync` | 2 min          | `TICK_PHASE_PROMPT_EVAL_SYNC_MS`; resident off-tick prompt-arm eval → promotions-registry refresh feed |
 | `retro-sweep-sync` | 5 min           | `TICK_PHASE_RETRO_SWEEP_SYNC_MS`; resident off-tick retro sweep + nightly retro, freshness-gated |
 | `model-race`      | 30 min           | `TICK_PHASE_MODEL_RACE_MS`; sampled local-vs-frontier race, `foundry.modelRacing`-gated |

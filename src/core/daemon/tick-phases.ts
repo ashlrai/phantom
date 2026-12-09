@@ -66,6 +66,8 @@ export const TICK_PHASE_EXPERIMENT_STAMP_MS = 60_000;
 export const TICK_PHASE_MODEL_RACE_MS = 30 * 60_000;
 export const TICK_PHASE_ROUTE_SHADOW_SYNC_MS = 120_000;
 export const TICK_PHASE_WEIGHT_REPLAY_SYNC_MS = 120_000;
+/** Router-weight proposal pass: the full tune fold (outcomes + market + shadow + seats + quality) plus the dedupe-checked journal append. */
+export const TICK_PHASE_ROUTER_TUNE_SYNC_MS = 120_000;
 /** Prompt-arm eval refresh: trajectory fold + per-arm replay + registry merge. */
 export const TICK_PHASE_PROMPT_EVAL_SYNC_MS = 120_000;
 /** Retro sweep + nightly retro: the heaviest self-improvement feed (multi-store reads, daily-capped model calls). */
