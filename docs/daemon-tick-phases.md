@@ -377,6 +377,18 @@ adopted, and cluster scoring runs without lane health — each engine's
 score weights by its in-window failure share instead of raw counts
 (`laneHealthKnown: false`). It is best-effort, never throws, and
 writes only the harness store when the state actually changed.
+Every completed pass also journals one bounded row to
+`metrics/improve-learn-propose.jsonl`
+(`src/core/improve/learn-propose-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the fold's per-source ledger read states and tallies; a dark
+evidence pipeline (a missing or unreadable ledger, an empty fold
+over readable ones, a reported failure) now leaves recurring
+adverse rows that `learn-propose-pass-backlog.ts` folds into
+`improve discover` instead of looking identical to a healthy empty
+window. There is no stall item: the job launches only while
+self-improvement is armed on the cadence, so silence is a designed
+absence.
 An `experiment-stamp` off-tick job on the same `selfImprove` cadence is
 the queue/dispatch writer `src/core/improve/activation.ts` names as the
 remaining consumer (`src/core/improve/experiment-stamp.ts`): for every

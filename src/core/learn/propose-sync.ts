@@ -43,7 +43,7 @@
  */
 import type { LaneHealthV1 } from '../fleet/lane-health.js';
 import { recordHypotheses } from './harness-registry.js';
-import { proposeHarnessChanges, type ProposeOptions, type ProposeReport } from './propose.js';
+import { proposeHarnessChanges, type ProposeOptions, type ProposeReport, type ProposeSourceName, type ProposeSourceRead } from './propose.js';
 
 export interface HarnessProposeSyncOptions {
   /** Fleet runs dir; defaults to ASHLR_RUNS_DIR then ~/.ashlr-runs (same as propose). */
@@ -72,6 +72,13 @@ export interface HarnessProposeSyncResult {
   recorded: number;
   /** recordHypotheses refusals this pass ('already recorded' dupes included). */
   refused: number;
+  /**
+   * Per-ledger read states the fold reported (ProposeReport.sources) —
+   * which evidence actually reached the fold this pass. Absent keys mean
+   * the pass never reached the fold (aborted or errored before propose
+   * returned): unknown stays unknown, never a guessed 'read'.
+   */
+  sources?: Partial<Record<ProposeSourceName, ProposeSourceRead>>;
   /** Bounded error text when state is 'error'. */
   error?: string;
 }
@@ -86,6 +93,7 @@ function resultOf(report: ProposeReport, recorded: number, refused: number): Har
     proposed: report.hypotheses.length,
     recorded,
     refused,
+    sources: report.sources,
   };
 }
 

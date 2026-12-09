@@ -1816,6 +1816,39 @@ describe('learn propose: hypotheses', () => {
     await proposeHarnessChanges({ now: NOW, jobsText: LEDGER, eventsText: null, apply: true });
     expect(loadHarnessState().experiments).toHaveLength(report.submitted.length);
   });
+
+  it('reports per-source read states — real reads, absences and injected overrides stay distinct', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'learn-propose-'));
+    try {
+      mkdirSync(join(dir, 'metrics'), { recursive: true });
+      writeFileSync(join(dir, 'metrics', 'jobs.jsonl'),
+        JSON.stringify({ job: 's1', lane: 'claude', tier: 'work', outcome: 'MERGED', ts: at(1) }) + '\n');
+      // A directory at the dispatch-events path reads 'not-file', never 'missing'.
+      mkdirSync(join(dir, 'dispatch-events.log'), { recursive: true });
+      const report = await proposeHarnessChanges({ now: NOW, runsDir: dir });
+      // The fold input is unchanged: one merged job fact.
+      expect(report.totals).toEqual({ jobs: 1, merged: 1, failed: 0 });
+      expect(report.sources.jobs).toEqual({ state: 'read', truncated: false });
+      expect(report.sources.dispatchEvents.state).toBe('not-file');
+      // Absent side ledgers report their own state — never a guessed 'read'.
+      expect(report.sources.jobStops.state).toBe('missing');
+      expect(report.sources.stuckJobs.state).toBe('missing');
+      expect(report.sources.redMaster.state).toBe('missing');
+      expect(report.sources.crossReview.state).toBe('missing');
+      expect(report.sources.mergeEvents.state).toBe('missing');
+      expect(report.sources.emptyTags.state).toBe('missing');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+
+    // Injected text reports 'read' (evidence reached the fold by
+    // injection); an explicit null override reports 'missing' — the
+    // caller asserted no evidence, the same answer an absent file gives.
+    const seams = await proposeHarnessChanges({
+      now: NOW, jobsText: LEDGER, eventsText: null, stopsText: LEDGER,
+    });
+    expect(seams.sources.jobs).toEqual({ state: 'read', truncated: false });
+    expect(seams.sources.jobStops).toEqual({ state: 'read', truncated: false });
+    expect(seams.sources.dispatchEvents).toEqual({ state: 'missing', truncated: false });
+  });
 });
 
 describe('learn propose: CLI and schedule', () => {

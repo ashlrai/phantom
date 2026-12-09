@@ -541,4 +541,13 @@ Hypothesis ids are
 content-stable (`loop-<digest>` over the cluster key and patch), so a
 cadence re-deriving the same evidence is refused 'already recorded'
 instead of accumulating daily duplicates; a hypothesis the Leader or
-`--apply` already tested is never re-offered.
+`--apply` already tested is never re-offered. Every pass — healthy ones
+included — journals one bounded row to
+`metrics/improve-learn-propose.jsonl` under the runs dir
+(`src/core/improve/learn-propose-pass-journal.ts`), and the report's
+`sources` field records each of the eight evidence ledgers' read state
+(`read`/`missing`/`unreadable`/`not-file` plus a truncation marker), so a
+dark evidence pipeline no longer reports `state:'ok'` with all-zero
+tallies indistinguishable from a healthy empty window;
+`learn-propose-pass-backlog.ts` folds recurring adverse signals into
+`improve discover`.
