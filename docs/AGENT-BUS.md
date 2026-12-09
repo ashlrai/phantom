@@ -122,7 +122,7 @@ earlier `failed` receipt here — `--key <claimKey>` for only the messages
 whose body declares a claim key overlapping that v2 claim key — the same
 `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict `comms bus read|watch
 --key`, `work statuses --key`, `claim list --key`, `work mine --key`,
-`work next --key` and the work feed's `--key` apply: a `work.post` body's
+`work claim-next --key` and the work feed's `--key` apply: a `work.post` body's
 `claimKeys` entry or a `work.claim`/`work.release`/`work.result` body's
 own `claimKey` matches, every other body kind and a body declaring no key
 never does, so "which of the fleet's traffic touches this repo, path,
@@ -3719,7 +3719,13 @@ matching read lists it; `--body-kind` keeps only receipts whose body
 carries that exact kind discriminator — the same `busBodyKind`
 own-field match every bus read's `--body-kind` applies, splitting the
 claimable set into the legacy `work` convention and the protocol-v1
-`task` envelopes `isClaimableWork` accepts; `--contains`, `--since`, `--before`, `--priority`,
+`task` envelopes `isClaimableWork` accepts; the body-citation filters
+the reads carry — `--key`, `--job`, `--thread` and `--result` — stay off
+the claim scan, because `kind:'work'` and protocol `task` bodies declare
+no v2 claim keys, job citations, thread labels or result outcomes, so
+each could only ever narrow the claimable set to nothing (the claim-key
+scope a feed job declares is `work claim-next --key`'s filter instead);
+`--contains`, `--since`, `--before`, `--priority`,
 `--channel`, `--topic`, `--from`, `--exclude-from` and `--with`
 narrow the
 claimable set under the same rules every bus read applies — the scrubbed
@@ -5199,8 +5205,9 @@ read filters, applied inside
 the claim scan under the identical rules the reads use (the exact wire id,
 the body's own `inReplyTo` citation and `busBodyKind` discriminator —
 the two own-field matches claimable `kind:'work'`/protocol-`task`
-receipts can carry, with `job`, `thread`, `result` and the protocol
-kind/topic pair still off because claimable bodies never satisfy them —
+receipts can carry, with `key`, `job`, `thread`, `result` and the
+protocol kind/topic pair still off because claimable bodies never
+satisfy them —
 the scrubbed
 one-line summary substring, the inclusive `receivedAt` cutoff, the
 exclusive `receivedAt` ceiling composing with `--since` into one
