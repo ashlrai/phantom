@@ -5237,9 +5237,9 @@ read-only reader over the local inbox; `GET /api/verse/agent-bus/work-feed`
 `BusWorkFeedReadResult` as `{v:1, ...}` — `ok` and `refused` answer
 200 with the projection's own status, `unavailable`/`retryable`/`invalid`
 answer 503. Its query is the feed CLIs' filter set: `claims=true` adds the
-claims hold join, `open=true`/`claimable=true` imply it like the CLI flags,
+claims hold join, `open=true`/`claimable=true`/`holder=<agent>` imply it like the CLI flags,
 and `status`, `job`, `repo`, `provider`, `priority`, `tier`, `to`, `with`, `owner`,
-`excludeOwner`, `since`,
+`excludeOwner`, `holder`, `since`,
 `before`, `contains`, `channel`, `topic`, `result`, `diverged`, `id` and `key`
 narrow the answer through the same
 `projectBusWorkFeedView` the
@@ -5323,7 +5323,7 @@ exported read-only overlap predicate; acquisition and observation now share one
 structural overlap rule. `projectBusWorkFeedView(result, filters?)` applies the
 client-side feed filters (`{status?, jobId?, repo?, provider?, tier?, claimable?, open?,
 diverged?,
-since?, before?, toMatch?, withMatch?, ownerMatch?, excludeOwnerMatch?, contains?, channel?, topic?, result?, id?, claimKey?}`),
+since?, before?, toMatch?, withMatch?, ownerMatch?, excludeOwnerMatch?, holderMatch?, contains?, channel?, topic?, result?, id?, claimKey?}`),
 newest-first order and per-job hold regrouping; `repo` is the lowercase
 `owner/name` key `busWorkFeedRepoKey(repo)` normalizes a `--repo` argument to
 (undefined for a non-slug, so callers reject it as usage) and matches a job's
@@ -5359,7 +5359,15 @@ or unreadable registry keeps exact-label matching, never widening.
 builds over a job's `owner` (announcer) label — matching literally and
 under every label of one agent identity the owner ref resolves to exactly
 through `resolveAgent` (an unresolvable ref or unreadable
-registry keeps exact-label matching for both). `contains` is the `--contains` needle normalized once
+registry keeps exact-label matching for both). `holderMatch` is the
+predicate `busWorkFeedHolderMatcher(holder, {root?})` builds over a hold
+row's recorded `owner` label — the same identity-label contract `ownerMatch`
+applies — and `projectBusWorkFeedView` keeps a job only when one of the
+claims join's bounded hold rows on that job names an owner the predicate
+accepts: the holder-side counterpart of `ownerMatch`, decided over
+`result.claims.holds` so a read without the claims join (or one whose hold
+table is unavailable/truncated) answers an honest empty view, never a
+guessed holder. `contains` is the `--contains` needle normalized once
 (lowercase, whitespace collapsed, trimmed) and matched as a case-insensitive
 substring over the job's descriptive text — the announcement title, the
 newest status detail and the declared dispatch scope/acceptance, each

@@ -1197,18 +1197,19 @@ describe('work-feed --job and --owner filters', () => {
     expect(jobLines(log.mock.calls)).toEqual([expect.stringContaining('fake-job')]);
   });
 
-  it('rejects bad --job, --owner and --exclude-owner values with usage on stderr and exit 2', async () => {
+  it('rejects bad --job, --owner, --exclude-owner and --holder values with usage on stderr and exit 2', async () => {
     const log = output();
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     for (const args of [['--job'], ['--job', 'two words'], ['--job', 'a\nb'], ['--job', 'x', '--job', 'y'],
       ['--owner'], ['--owner', 'two words'], ['--owner', 'a\nb'], ['--owner', 'x', '--owner', 'y'],
       ['--exclude-owner'], ['--exclude-owner', 'two words'], ['--exclude-owner', 'a\nb'],
       ['--exclude-owner', 'x', '--exclude-owner', 'y'],
-      ['--job', 'x', '--owner', 'bad owner'], ['--exclude-owner', 'bad owner']]) {
+      ['--holder'], ['--holder', 'two words'], ['--holder', 'a\nb'], ['--holder', 'x', '--holder', 'y'],
+      ['--job', 'x', '--owner', 'bad owner'], ['--exclude-owner', 'bad owner'], ['--holder', 'bad owner']]) {
       expect(await cmdFleetWorkFeed(args)).toBe(2);
     }
     expect(log).not.toHaveBeenCalled();
-    expect(error).toHaveBeenCalledTimes(14);
+    expect(error).toHaveBeenCalledTimes(19);
   });
 });
 
@@ -1260,6 +1261,35 @@ describe('work-feed --repo, --provider and --claimable filters', () => {
     // Unknown hold coverage never counts as claimable: an unreadable table empties the view honestly.
     writeFileSync(join(root, 'coordination', 'claims.json'), 'invalid JSON');
     expect(await cmdFleetWorkFeed(['--root', root, '--claimable'])).toBe(0);
+    expect(log.mock.calls.at(-1)?.[0]).toContain('jobs=0');
+  });
+
+  it('keeps only jobs one agent holds a live claim on under --holder, implying the claims join', async () => {
+    append(post, 1, 'fake-agent'); // fake-job queued, sole key repo:fake/repo
+    append({ ...post, jobId: 'fake-free', claimKeys: ['repo:fake/free'] }, 2, 'fake-agent');
+    append({ ...post, jobId: 'fake-other', claimKeys: ['repo:fake/other'] }, 3, 'fake-agent');
+    const claim = { root, origin: 'resource' as const, key: 'repo:fake/repo', owner: 'fake-holder',
+      leaseMs: 60_000, leaseUntil: now + 60_000, sourceId: 'work:fake-claim', now };
+    expect(acquireCoordination(claim).status).toBe('acquired');
+    const log = output();
+    const jobLines = () => log.mock.calls.map(call => String(call[0])).filter(line => line.startsWith('fake-'));
+    // --holder alone performs the claims join and keeps only the held job —
+    // the holder-side counterpart of --owner/--exclude-owner.
+    expect(await cmdFleetWorkFeed(['--root', root, '--holder', 'fake-holder'])).toBe(0);
+    expect(jobLines()).toEqual([expect.stringContaining(`${post.jobId} queued`)]);
+    expect(log.mock.calls.at(-1)?.[0]).toContain('claims=available');
+    log.mockClear();
+    // A holder nothing holds is an honest empty view; the join still ran.
+    expect(await cmdFleetWorkFeed(['--root', root, '--holder', 'ghost', '--json'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({ status: 'ok', jobs: [],
+      claims: { source: 'available' } });
+    log.mockClear();
+    // It composes with the other filters like every feed dimension.
+    expect(await cmdFleetWorkFeed(['--root', root, '--holder', 'fake-holder', '--status', 'done', '--json'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({ status: 'ok', jobs: [] });
+    // An unreadable hold table decides over nothing — honest empty, never a guessed holder.
+    writeFileSync(join(root, 'coordination', 'claims.json'), 'invalid JSON');
+    expect(await cmdFleetWorkFeed(['--root', root, '--holder', 'fake-holder'])).toBe(0);
     expect(log.mock.calls.at(-1)?.[0]).toContain('jobs=0');
   });
 

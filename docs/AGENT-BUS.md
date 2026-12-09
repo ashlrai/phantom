@@ -1799,7 +1799,7 @@ hold coverage rule and reports incomplete coverage as degraded.
 
 `phm agents bus work feed [--status <s>] [--job <id>] [--repo <owner/name>]
 [--provider <p>] [--priority P0..P3] [--tier <fast|mid|work|frontier>] [--to <label>] [--with <peer>] [--owner <agent>]
-[--exclude-owner <agent>]
+[--exclude-owner <agent>] [--holder <agent>]
 [--channel <name>] [--topic <topic>] [--result <reserved|admitted|complete|failed>] [--diverged] [--id <envelope-id>] [--key <claimKey>]
 [--claims] [--open] [--claimable]
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-200>] [--frame <cli>]`
@@ -1856,7 +1856,13 @@ the peer to bind. `--exclude-owner` drops jobs announced by that agent under the
 identity-label rule, inverted — the `--owner` counterpart `claim list
 --exclude-owner` and `work claim-next --exclude-announcer` already apply —
 and the pair composes include-then-exclude like every other sender filter:
-a job announced by a ref both name matches nothing. `--channel` keeps only jobs announced to `group:<channel>:*` — the room's whole traffic under every topic, the same address prefix `inbox --channel`, `channel read` and `phm messages --channel` match on the raw routing label; the value takes the strict channel-name grammar, needs no registry, and a name outside it is a usage error. `--topic` keeps only jobs announced to a well-formed `group:<room>:<topic>` address carrying that exact topic component — the same `groupAddressTopicOf` parse `work next --topic` and `comms bus next --topic` apply, decided on the raw routing label across every room, so it needs no registry and composes with `--channel` into one room AND one topic; an announcement addressed to an agent, a bare label or a `group:<room>` without a topic never matches, the value takes the same strict channel-name grammar, and a name outside it is a usage error. `--repo` keeps jobs announced for one `owner/name`
+a job announced by a ref both name matches nothing. `--holder` keeps only
+jobs carrying a live claim hold whose recorded owner label resolves to that
+agent under the same identity-label rule — the holder-side counterpart of
+`--owner`, decided over the claims join's bounded hold set (it implies the
+join like `--claimable`/`--open`), so "which announced jobs is this seat
+holding" is one filtered read; a read without provable hold coverage lists
+only the holds it saw, never a fabricated holder. `--channel` keeps only jobs announced to `group:<channel>:*` — the room's whole traffic under every topic, the same address prefix `inbox --channel`, `channel read` and `phm messages --channel` match on the raw routing label; the value takes the strict channel-name grammar, needs no registry, and a name outside it is a usage error. `--topic` keeps only jobs announced to a well-formed `group:<room>:<topic>` address carrying that exact topic component — the same `groupAddressTopicOf` parse `work next --topic` and `comms bus next --topic` apply, decided on the raw routing label across every room, so it needs no registry and composes with `--channel` into one room AND one topic; an announcement addressed to an agent, a bare label or a `group:<room>` without a topic never matches, the value takes the same strict channel-name grammar, and a name outside it is a usage error. `--repo` keeps jobs announced for one `owner/name`
 repo, compared case-insensitively under the same rule claim keys use, and
 `--provider` keeps jobs announced for one provider; a malformed `--repo` or
 `--provider` is a usage error, never a silent empty view. `--priority`

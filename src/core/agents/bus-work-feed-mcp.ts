@@ -36,10 +36,10 @@ export const AGENT_BUS_WORK_FEED_LIMIT_DEFAULT = 50;
 
 const FEED_KEYS = new Set([
   'claims', 'open', 'claimable', 'diverged',
-  'status', 'job', 'repo', 'provider', 'priority', 'tier', 'to', 'with', 'owner', 'excludeOwner', 'since', 'before', 'contains', 'channel', 'topic', 'result', 'id', 'key', 'limit',
+  'status', 'job', 'repo', 'provider', 'priority', 'tier', 'to', 'with', 'owner', 'excludeOwner', 'holder', 'since', 'before', 'contains', 'channel', 'topic', 'result', 'id', 'key', 'limit',
 ]);
 const FLAG_KEYS = ['claims', 'open', 'claimable', 'diverged'] as const;
-const STRING_KEYS = ['status', 'job', 'repo', 'provider', 'priority', 'tier', 'to', 'with', 'owner', 'excludeOwner', 'since', 'before', 'contains', 'channel', 'topic', 'result', 'id', 'key'] as const;
+const STRING_KEYS = ['status', 'job', 'repo', 'provider', 'priority', 'tier', 'to', 'with', 'owner', 'excludeOwner', 'holder', 'since', 'before', 'contains', 'channel', 'topic', 'result', 'id', 'key'] as const;
 
 export interface AgentBusWorkFeedArgs {
   /** Newest-first job cap applied after filtering; `matched` keeps the true total. */
