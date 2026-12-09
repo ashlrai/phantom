@@ -657,7 +657,10 @@ export function ensurePrivateAshlrDir(home: string): string {
     mkdirSync(ashlrDir, { recursive: true, mode: 0o700 });
   }
   if (!securedAshlrDirs.has(ashlrDir)) {
-    const assurance = assurePrivateStoragePath(ashlrDir, 'directory', 'secure-created', { anchorPath: home });
+    const assurance = assurePrivateStoragePath(ashlrDir, 'directory', 'secure-created', {
+      anchorPath: home,
+      timeoutMs: 30_000,
+    });
     expect(assurance.ok, assurance.reason).toBe(true);
     securedAshlrDirs.add(ashlrDir);
   }
@@ -674,6 +677,7 @@ export function ensurePrivateSubdir(home: string, name: string): string {
   if (process.platform === 'win32') {
     const assurance = assurePrivateStoragePath(dir, 'directory', 'secure-created', {
       anchorPath: home,
+      timeoutMs: 30_000,
     });
     expect(assurance.ok, assurance.reason).toBe(true);
   }
@@ -742,7 +746,7 @@ function writePrivateJsonFixtures(
     );
     expect(res.error).toBeUndefined();
     expect(res.status, res.stderr).toBe(0);
-    const verified = assurePrivateStoragePaths(writtenPaths, { anchorPath: home });
+    const verified = assurePrivateStoragePaths(writtenPaths, { anchorPath: home, timeoutMs: 30_000 });
     expect(verified.ok, verified.reason).toBe(true);
   }
   return writtenPaths;

@@ -723,7 +723,8 @@ echo pending=true; exit 2
       // The native compiler is a preview binary that is occasionally killed by a
       // signal on constrained runners (status null). Diagnostics (exit 1/2) are
       // final; only a signal death is retried, and a persistent one fails loudly.
-      const run = () => spawnSync(resolve(repoRoot, 'node_modules/.bin/tsgo'), ['--noEmit', '-p', config], { encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL' });
+      const tsgoBin = resolve(repoRoot, 'node_modules/@typescript/native-preview/bin/tsgo');
+      const run = () => spawnSync(process.execPath, [tsgoBin, '--noEmit', '-p', config], { encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL' });
       const compile = () => {
         let result = run();
         for (let attempt = 1; attempt < 3 && result.signal && !result.error; attempt += 1) result = run();
