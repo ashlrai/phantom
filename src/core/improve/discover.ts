@@ -4614,6 +4614,7 @@ import { launchRetryBacklogItems } from './launch-retry-backlog.js';
 import { launchVerdictBacklogItems } from './launch-verdict-backlog.js';
 import { modelRadarBacklogItems } from './model-radar-backlog.js';
 import { racingOutcomeBacklogItems } from './racing-outcome-backlog.js';
+import { modelRacePassBacklogItems } from './model-race-pass-backlog.js';
 import { counterfactualCalibrationBacklogItems } from './counterfactual-calibration-backlog.js';
 import { busHopBacklogItems } from './bus-hop-backlog.js';
 import { busWakeBacklogItems } from './bus-wake-backlog.js';
@@ -9047,6 +9048,32 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // skipped and incomplete reads never claim 'never accumulated'; diffs
   // are never quoted; items emit only for the fleet's own repository.
   await feed('racingOutcomeBacklogItems', () => racingOutcomeBacklogItems({ repo }));
+  // Model-race sampler pass outcomes (modelRacePassBacklogItems below):
+  // syncModelRaceSample's whole ModelRaceSyncResult — {raced, reason,
+  // taskId?, winner?, scores} — was reduced to the tick ledger's three
+  // settle buckets and the reason discarded, so a sampler starving on
+  // an unresolvable judge ('no-judge'), a missing engine
+  // ('engine-unavailable:<id>'), a wedged racing journal
+  // ('journal-incomplete'), a throwing stage ('race-error') or an
+  // empty/unloadable candidate corpus ('no-candidates') looked
+  // identical to a healthy quiet window — every starving reason a
+  // designed skip.
+  // appendModelRacePass now journals every completed pass —
+  // healthy and designed-absence rows included, so the journal
+  // doubles as the pass's heartbeat — plus 'pass-error' rows for
+  // passes that threw before reporting; a signal cell emits only at
+  // the recurring bars of three adverse rows across two distinct UTC
+  // days inside the window AND only while the signal's last sighting
+  // sits inside the 24-hour recency bound with no clean pass after
+  // it — a recovered condition never queues a session. There is
+  // deliberately no stall item: the pass launches only while
+  // foundry.modelRacing.enabled is set on the off-tick cadence, so
+  // silence is a designed absence this fold cannot distinguish from a
+  // dead daemon. A missing journal reads as empty while an
+  // unreadable one emits the degraded-source item alone, and items
+  // emit only for the fleet's own repository since the journal
+  // describes this install's machinery.
+  await feed('modelRacePassBacklogItems', () => modelRacePassBacklogItems({ repo }));
   // Counterfactual judge-calibration report (~/.ashlr/fleet/
   // calibration.json): runCounterfactualReplay re-judges outcome-linked
   // proposals with the current frontier judge and persists per-engine

@@ -4949,8 +4949,29 @@ export async function tick(
     ) {
       launchOffTickJob('model-race', async signal => {
         const { syncModelRaceSample, isModelRaceDesignedAbsence } = await import('../fleet/model-race-sync.js');
-        const result = await syncModelRaceSample(liveCfg, { signal });
+        const { appendModelRacePass, appendModelRacePassError } = await import('../improve/model-race-pass-journal.js');
+        let result;
+        try {
+          result = await syncModelRaceSample(liveCfg, { signal });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead pass leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendModelRacePassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
         if (signal.aborted) return skipTickPhase('model-race: aborted');
+        // Journal every completed pass — healthy and designed-absence
+        // rows included, so the journal doubles as the pass's heartbeat
+        // and a sampler starving on an unresolvable judge, a missing
+        // engine, a wedged racing journal or an empty candidate corpus
+        // stops looking identical to a healthy quiet window. A journal
+        // problem must never surface as a pass failure.
+        try {
+          appendModelRacePass(result);
+        } catch { /* pass journal is observability only */ }
         // syncModelRaceSample never throws — every outcome rides `reason`,
         // and discarding it recorded 'ok' on every pass: a wedged racing
         // journal ('journal-incomplete') or a throwing race runner

@@ -5,6 +5,7 @@ import type { AshlrConfig, DaemonTick } from '../src/core/types.js';
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
 import { metricsProducerPassJournalPath } from '../src/core/improve/metrics-producer-pass-journal.js';
 import { evalPrsExportPassJournalPath } from '../src/core/improve/eval-prs-export-pass-journal.js';
+import { modelRacePassJournalPath } from '../src/core/improve/model-race-pass-journal.js';
 
 const healthyReflection = () => ({
   report: {}, reportPath: '/learn/reports/1.json',
@@ -356,11 +357,15 @@ it('settles model-race ok on a raced pass and skipped on designed absences', asy
   clearCadence();
   // syncModelRaceSample never throws — every outcome rides `reason`. A raced
   // pass is real work; a gate that decided not to spend is a designed
-  // absence, recorded skipped with the reason.
+  // absence, recorded skipped with the reason. Every completed pass still
+  // journals its heartbeat row — the settle bucket is not the only record.
+  const raceJournal = async () => (await readFile(modelRacePassJournalPath(), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
   mocks.modelRaceSync.mockResolvedValue({ raced: true, reason: 'raced' });
   const first = await tickModelRace();
   expect(first.reason).toBe('ok');
   expect(await settled('model-race')).toMatchObject({ lastStatus: 'ok' });
+  expect((await raceJournal()).at(-1)).toMatchObject({ state: 'ok', signals: [] });
+  expect((await raceJournal()).at(-1)!.detail).toContain('reason=raced');
 
   resetOffTickJobsForTests();
   clearCadence();
@@ -368,6 +373,8 @@ it('settles model-race ok on a raced pass and skipped on designed absences', asy
   const second = await tickModelRace();
   expect(second.reason).toBe('ok');
   expect(await settled('model-race')).toMatchObject({ lastStatus: 'skipped', lastError: 'model-race: daily-cap' });
+  expect((await raceJournal()).at(-1)).toMatchObject({ state: 'ok', signals: [] });
+  expect((await raceJournal()).at(-1)!.detail).toContain('reason=daily-cap');
 
   resetOffTickJobsForTests();
   clearCadence();
@@ -375,6 +382,9 @@ it('settles model-race ok on a raced pass and skipped on designed absences', asy
   const third = await tickModelRace();
   expect(third.reason).toBe('ok');
   expect(await settled('model-race')).toMatchObject({ lastStatus: 'skipped', lastError: 'model-race: engine-unavailable:claude' });
+  // A designed-absence settle can still carry a starving-gate signal: the
+  // engine probe refused a configured engine, which recurring rows flag.
+  expect((await raceJournal()).at(-1)).toMatchObject({ state: 'degraded', signals: ['engine-unavailable'] });
 }, 30_000);
 
 it('settles model-race degraded when the journal or the race runner fails', async () => {
@@ -395,4 +405,20 @@ it('settles model-race degraded when the journal or the race runner fails', asyn
   const second = await tickModelRace();
   expect(second.reason).toBe('ok');
   expect(await settled('model-race')).toMatchObject({ lastStatus: 'degraded', lastError: 'model-race: race-error' });
+}, 30_000);
+
+it('journals a pass-error row when the model-race pass throws before reporting', async () => {
+  clearCadence();
+  // syncModelRaceSample's own catch-all reports 'race-error'; a throw here
+  // means the module load or a stage outside the sync failed. The job
+  // journals the throw as pass-error, then settles degraded.
+  mocks.modelRaceSync.mockRejectedValue(new Error('model-race module blew up'));
+  const result = await tickModelRace();
+  expect(result.reason).toBe('ok');
+  const job = await settled('model-race');
+  expect(job?.lastStatus).toBe('degraded');
+  expect(job?.lastError ?? '').toContain('model-race module blew up');
+  const rows = (await readFile(modelRacePassJournalPath(), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(rows.at(-1)).toMatchObject({ state: 'error', signals: ['pass-error'] });
+  expect(rows.at(-1)!.detail).toContain('model-race module blew up');
 }, 30_000);
