@@ -868,6 +868,19 @@
  *     whose dispatched work kept failing, whose queue kept overflowing
  *     or whose candidates kept waiting out gates and limits never
  *     became work;
+ *   - the automations state cursors' failing trigger streaks: the
+ *     per-automation {lastPolledAt, nextRunAt, since, etags, branches,
+ *     lastError, pollErrorStreak, pollErrorSince} records collectEvents
+ *     persists into <ashlr home>/automations/state.json beside the
+ *     definitions in automations.json — every completed trigger check
+ *     (github-issues/ci-red polls, watch probes, schedule occurrences,
+ *     thrown checks) folds its outcome into the streak, so an enabled
+ *     polling-kind automation at AUTOMATION_POLL_MIN_STREAK consecutive
+ *     failures covering the target repo emits one item per automation
+ *     (automationPollBacklogItems below). Until now lastError was a
+ *     point-in-time field only automationStats showed the Verse API —
+ *     a trigger that kept failing while producing no firings never
+ *     became work;
  *   - the MCP gateway activity journal's recurring policy blocks: the
  *     per-call {ts, session, caller, tool, verdict, args} rows the
  *     gateway's audit() in src/core/mcp-gateway.ts appends to
@@ -4441,6 +4454,7 @@ import { proposalFunnelBacklogItems } from './proposal-funnel-backlog.js';
 import { catalogRefreshBacklogItems } from './catalog-refresh-backlog.js';
 import { catalogRefreshRunBacklogItems } from './catalog-refresh-run-backlog.js';
 import { automationBacklogItems } from './automation-backlog.js';
+import { automationPollBacklogItems } from './automation-poll-backlog.js';
 import { gatewayActivityBacklogItems } from './gateway-activity-backlog.js';
 import { frictionFlagBacklogItems } from './friction-flag-backlog.js';
 import { changeRequestsBacklogItems } from './change-requests-backlog.js';
@@ -6325,6 +6339,29 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the target, truncated tails are stated as lower bounds, and every
   // journal string is scrubbed before it reaches a prompt.
   await feed('automationBacklogItems', () => automationBacklogItems({ repo }));
+
+  // Automations trigger poll-failure streaks: the engine's per-automation
+  // cursor inside <ashlr home>/automations/state.json records lastError
+  // plus the pollErrorStreak/pollErrorSince notePollOutcome folds from
+  // every completed trigger check — the github-issues/ci-red polls, the
+  // hourly watch probe, the schedule occurrence and the tick's thrown-
+  // check fallback — beside the definitions in automations.json that say
+  // which automations are enabled, which trigger kind they run and which
+  // repos they cover. Until now lastError was a point-in-time field
+  // automationStats showed the Verse API as one sentence and nothing
+  // folded the recurrence, so an automation whose polls, probe or
+  // schedule kept failing produced no firings — the firing journal above
+  // stayed silent and the broken trigger never became work. Both
+  // documents are read through the store's own readAutomations/
+  // readAutomationState — the exact validation the engine runs — a cell
+  // emits only for an enabled polling-kind automation at
+  // AUTOMATION_POLL_MIN_STREAK consecutive failed checks covering the
+  // target repo ('*' scope stated verbatim), the two fleet-wide
+  // empty-grant sentences never join a cell, recovered automations
+  // reset and stop re-adding, every recorded string is scrubbed before
+  // it reaches a prompt, and definitions that fail validation are
+  // counted and stated rather than guessed.
+  await feed('automationPollBacklogItems', () => automationPollBacklogItems({ repo }));
 
   // MCP gateway activity journal: the per-call audit rows the gateway's
   // audit() appends to <account home>/gateway/activity.jsonl on every
