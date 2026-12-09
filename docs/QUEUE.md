@@ -2468,6 +2468,20 @@ guessed), and, for issues only, `assigned` — a boolean that is `true` when
 the tracker row named at least one assignee, the issue's own "someone owns
 this" mark (assignee identities never reach the report; a missing or
 malformed field carries no mark rather than guessing "unassigned") — and,
+for issues only, `locked` — a boolean that is `true` when the tracker
+reports the issue's conversation locked, commenting disabled, so the
+contributor cannot ask clarifying questions or report problems on the
+issue and must judge the work from the issue text and its existing
+comments alone (the lock reason stays on the issue page; a missing or
+malformed field carries no mark rather than guessing "unlocked") — and
+`goodFirstIssue` — `true` when the item's cleaned label names carry the
+maintainer's `good first issue` mark, emitted as the ranking verdict
+itself — the same case-insensitive match that lists the item ahead of
+scan order — rather than left for a `--json` consumer to re-derive from
+`labels`, whose spellings keep tracker casing, so `Good First Issue`
+promotes identically while a case-sensitive `labels` check would miss it
+(present only when the mark matched; it follows the item's own labels
+whatever the kind, and real scans never label checkout-local work) — and,
 for issues only, `triageHold` — the canonical sorted names of the triage
 hold labels the issue carries, `needs-info` or `needs-triage`,
 docs/COMMUNITY.md's "not ready yet" half of the supply vocabulary (labels
@@ -2561,7 +2575,13 @@ nothing is in flight. The `assigned` item flag is the claim signal neither
 PR scan can see before a PR exists: an issue the tracker itself has assigned
 already has an owner, so text mode prints an `assigned on the tracker` line
 under the item and the contributor checks the assignee and comments before
-starting. The `triageHold` item field is the readiness half of the same
+starting. The `locked` item flag is the tracker-state mark of the same
+vocabulary: an issue whose conversation the tracker has locked takes no
+new comments — clarifying questions and problem reports have nowhere to
+go — so text mode prints a `conversation locked on the tracker` line
+under the item and the issue text and its existing comments are all the
+information there is, read before starting. The `triageHold` item field is
+the readiness half of the same
 vocabulary: an issue still carrying `needs-info` or `needs-triage` beside a
 supply label may not be ready — the ready marks can be stale or the report
 is being re-triaged — so the item names the hold labels and text mode
