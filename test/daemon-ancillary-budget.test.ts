@@ -17,7 +17,11 @@ vi.mock('../src/core/fleet/scorecard.js', () => ({ snapshotScorecardIfDue: mocks
 // scope for this budget suite.
 vi.mock('../src/core/learn/propose-sync.js', () => ({ syncHarnessProposals: mocks.proposeSync }));
 vi.mock('../src/core/fleet/regression-sentinel.js', () => ({ detectRegression: mocks.regression, bisectAndRevert: vi.fn() }));
-vi.mock('../src/core/learn/reflect.js', () => ({ runReflectionCycle: async () => undefined }));
+vi.mock('../src/core/learn/reflect.js', () => ({ runReflectionCycle: async () => ({
+  report: {}, reportPath: '/learn/reports/1.json',
+  playbooks: { playbooks: [], persisted: [], local: true, didPersist: true },
+  tuning: { suggestions: 0, hypothesesAccepted: [] as string[] },
+}) }));
 vi.mock('../src/core/portfolio/backlog.js', () => ({ buildBacklog: async () => ({ generatedAt: new Date().toISOString(), repos: [], items: [] }) }));
 vi.mock('../src/core/fleet/automerge-pass.js', () => ({ runAutoMergePass: async () => ({ merged: 0 }) }));
 

@@ -6,6 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AshlrConfig, DaemonTick } from '../src/core/types.js';
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
 
+const healthyReflection = () => ({
+  report: {}, reportPath: '/learn/reports/1.json',
+  playbooks: { playbooks: [], persisted: [], local: true, didPersist: true },
+  tuning: { suggestions: 0, hypothesesAccepted: [] as string[] },
+});
 const mocks = vi.hoisted(() => ({ heal: vi.fn(), ancillary: vi.fn(), reflection: vi.fn(), backlog: vi.fn(), dispatch: vi.fn(), merge: vi.fn(), bridge: vi.fn(), scorecard: vi.fn(() => ({ wrote: false })), proposeSync: vi.fn(async () => ({ state: 'ok', jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0 })), prRatingSync: vi.fn(async () => ({ state: 'ok', scanned: 0, rated: 0, skipped: 0, written: 0 })) }));
 vi.mock('node:child_process', async original => {
   const actual = await original<typeof import('node:child_process')>();
@@ -51,7 +56,7 @@ beforeEach(() => {
   mocks.merge.mockResolvedValue({ merged: 0 });
   mocks.heal.mockResolvedValue({ checked: 0, broken: [], healItems: [] });
   mocks.ancillary.mockResolvedValue(undefined);
-  mocks.reflection.mockResolvedValue(undefined);
+  mocks.reflection.mockResolvedValue(healthyReflection());
   release = () => undefined;
 });
 afterEach(async () => {
@@ -74,7 +79,7 @@ function clearCadence(): void {
 }
 
 it('keeps fence-bound maintenance on-tick while the second tick runs beside off-tick reflection', async () => {
-  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  const blocked = new Promise<unknown>((resolve) => { release = () => resolve(healthyReflection()); });
   mocks.reflection.mockImplementation(() => blocked);
   clearCadence();
   const first = await tickWithLedger(true, false, true);

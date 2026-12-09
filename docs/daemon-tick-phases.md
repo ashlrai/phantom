@@ -79,6 +79,16 @@ result was discarded and every pass recorded `ok`, so a persistently
 failing evidence pipeline looked healthy; recurring `degraded` runs are
 what the tick-health backlog feed counts into work.
 
+`reflection` reports through `runReflectionCycle`'s result object rather
+than a `state` string, and likewise never throws — each stage's failure
+rides the result instead. The job settles degraded when the report
+snapshot write was refused (`reportPath` null under `selfImprove`), when
+the playbook distillation pass never completed (`didPersist` false), when
+fewer playbooks persisted to the genome hub than were distilled, or when
+the tuning/hypothesis derivation threw (`tuning` absent); an aborted pass
+settles `skipped`. Discarding the result used to record every cycle `ok`,
+so a dead learn-write-back pipeline looked healthy on the ledger.
+
 Resident non-dry-run ticks keep self-heal and ancillary maintenance in-tick.
 Self-heal holds the outward mutation fence while verifying repositories, and
 its post-heal backlog refresh runs before selection. Ancillary's regression
