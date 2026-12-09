@@ -501,7 +501,23 @@ decisions replay `unobserved` since live folds carry no counterfactual
 arms, dedup is by content hash rather than clock so an unchanged evidence
 window appends nothing, and `phm fleet router-weights` surfaces the
 newest row as `latest_replay`. It is best-effort, never throws, and
-writes only under the runs dir.
+writes only under the runs dir. Every completed pass also journals one
+bounded row to `metrics/improve-weight-replay-sync.jsonl`
+(`src/core/improve/weight-replay-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the outcome fold's jobs-ledger read state, the replay journal's read
+state and the fold/append tallies; a dark evidence pipeline (a missing
+or unreadable jobs ledger, an unverifiable replay journal that blocks
+every append, an empty dataset over a readable one, a reported failure)
+now leaves recurring adverse rows (`pass-error`,
+`src-ledger-<state>`, `src-journal-<state>`, `empty-dataset`; 'missing'
+on the replay journal is a designed first-run absence and emits no
+signal) that `weight-replay-pass-backlog.ts` folds into `improve
+discover` — three adverse rows across two UTC days, still seen inside
+the last day, no clean pass since — instead of looking identical to a
+healthy pass over an unchanged evidence window. There is no stall
+item: the job launches only while self-improvement is armed on the
+cadence, so silence is a designed absence.
 A `prompt-eval-sync` off-tick job on the same `selfImprove` cadence runs
 the scheduled prompt-variant eval refresh (`src/core/eval/prompt-eval-sync.ts`)
 — the path `phm eval dataset --prompt-arms` + `phm eval prompts --promote`

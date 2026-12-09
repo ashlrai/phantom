@@ -72,6 +72,7 @@ function outcome(over: Partial<RouterOutcome> = {}): RouterOutcome {
     launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
     modeled_cost_usd: null,
     passk: null,
+    dupcheck_action: null, dupcheck_confidence: null, dupcheck_tag: null,
     ...over,
   };
 }
@@ -108,6 +109,7 @@ function read(over: Partial<RouterOutcomeRead> = {}): RouterOutcomeRead {
     review_signal_state: 'missing', review_signal_truncated: false,
     job_cost_state: 'missing', job_cost_truncated: false,
     outcomes: fixtureOutcomes(), malformed_rows: 0, unattached_rows: 0, ambiguous_urls: 0, session_rows: 0, truncated: false,
+    dupcheck_state: 'missing', dupcheck_truncated: false,
     ...over,
   };
 }
@@ -295,6 +297,8 @@ describe('syncWeightReplay', () => {
       readOutcomes: async () => { throw new Error('ledger exploded'); },
     });
     expect(failed.state).toBe('error');
+    // The failure text the pass journal records — reported, not dropped.
+    expect(failed.error).toContain('ledger exploded');
     const controller = new AbortController();
     controller.abort();
     const aborted = await syncWeightReplay({
