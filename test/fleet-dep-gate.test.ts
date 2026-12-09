@@ -39,6 +39,17 @@ async function runCli(args: string[]) {
 }
 
 describe('fleet dep-gate (RQ-DEPGATEQ8)', () => {
+  it('marks the ready source degraded when ready.tsv exceeds the row bound', async () => {
+    const ready = Array.from({ length: 50_001 }, (_, i) => `RQ-T${i}\tphantom\tclaude\twork\t/p/${i}.md`);
+    const { dir, cleanup } = await makeRunsDir({ ready });
+    try {
+      const report = await readDepGate({ runsDir: dir });
+      expect(report.sources.ready).toBe('degraded');
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('loads through the generated fleet registry', async () => {
     expect((await FLEET_SUBCOMMAND_LOADERS['dep-gate']!()).cmdFleetDepGate).toBe(cmdFleetDepGate);
   });

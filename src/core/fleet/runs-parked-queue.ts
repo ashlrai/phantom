@@ -316,8 +316,19 @@ export async function readFleetQueue(opts: { runsDir?: string; now?: () => numbe
   let routerQueueText: string | null | undefined;
   /** Private prompt paths captured from raw cells — never emitted publicly. */
   const rawDepPromptByJob = new Map<string, string>();
-  for (const raw of readySource.text.split('\n')) {
-    if (parsedRows.length >= 50_000) break; // Match the shared parser's row bound.
+  const readyLines = readySource.text.split('\n');
+  let queueRowsTruncated = false;
+  for (let li = 0; li < readyLines.length; li++) {
+    const raw = readyLines[li]!;
+    if (parsedRows.length >= 50_000) { // Match the shared parser's row bound.
+      // Rows past the bound are unseen, so the lane/ready/parked counts
+      // below cover only a prefix — flag the source degraded, never exact.
+      queueRowsTruncated = readyLines.slice(li).some(rest => {
+        const restLine = rest.replace(/\r$/, '');
+        return restLine.trim() !== '' && !restLine.trimStart().startsWith('#');
+      });
+      break;
+    }
     const line = raw.replace(/\r$/, '');
     if (!line.trim() || line.trimStart().startsWith('#')) continue;
     const cells = line.split('\t').map((cell) => cell.trim());
@@ -357,14 +368,14 @@ export async function readFleetQueue(opts: { runsDir?: string; now?: () => numbe
       const resolved = spec === 'invalid' || (cells[1] ?? '').includes('/')
         ? null : resolveReadyMarketRow(cells, spec ?? {});
       if (resolved === null) {
-        result = { rows: [], dropped: 1, invalid: 1, unhinted: 0, unhintedRows: [] };
+        result = { rows: [], dropped: 1, invalid: 1, unhinted: 0, unhintedRows: [], truncated: false };
       } else if (resolved.hint === null) {
         result = { rows: [], dropped: 0, invalid: 0, unhinted: 1,
-          unhintedRows: [{ id: first, repo: cells[1] ?? '', tier: cells[3] ?? '' }] };
+          unhintedRows: [{ id: first, repo: cells[1] ?? '', tier: cells[3] ?? '' }], truncated: false };
       } else {
         result = { rows: [{ id: first, status: 'READY', pool: resolved.hint,
           tier: cells[3], repo: cells[1] || undefined, title: cells[4] }],
-          dropped: 0, invalid: 0, unhinted: 0, unhintedRows: [] };
+          dropped: 0, invalid: 0, unhinted: 0, unhintedRows: [], truncated: false };
       }
     } else {
       const input = positional && PARKED.test(first) ? `status=${first}\t${cells.slice(1).join('\t')}` : line;
@@ -484,7 +495,7 @@ export async function readFleetQueue(opts: { runsDir?: string; now?: () => numbe
   for (const job of depPromptByJob.keys()) {
     if (seenReady.has(job)) depPromptByJob.delete(job);
   }
-  if (malformed) readySource.state = 'degraded';
+  if (malformed || queueRowsTruncated) readySource.state = 'degraded';
   const readyTotal = ready + unhinted;
   const skips = parseSkips(skipsSource.text, now, opts.limit);
   if (skips.dropped) skipsSource.state = 'degraded';

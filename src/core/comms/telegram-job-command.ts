@@ -33,6 +33,7 @@ const REFUSALS: Record<ReassignCode, string> = {
   'job-parked': 'job is parked', 'lane-unknown': 'lane is unknown',
   'lane-same': 'job already has that lane and tier', 'lane-down': 'lane is down',
   'lane-held': 'lane is held', 'tier-unknown': 'tier is unknown', 'queue-missing': 'queue is unavailable',
+  'queue-too-large': 'queue is too large to plan safely',
 };
 
 /** Only fixed failure text is exposed; filesystem errors may contain secrets. */

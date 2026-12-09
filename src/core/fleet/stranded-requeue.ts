@@ -9,7 +9,7 @@
 import { open, readFile, readdir } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join } from 'node:path';
-import { readReadyText, parseReadyRows, rewriteReadyRows, type RewriteReadyRowsOptions } from './ready-row-edit.js';
+import { readReadyText, parseReadyRowsReport, rewriteReadyRows, type RewriteReadyRowsOptions } from './ready-row-edit.js';
 import { readStrandedBranches, type StrandedBranch } from './stranded-branches.js';
 import { needsGh } from './job-gaps.js';
 import type { LandedFromGit } from './landed-from-git.js';
@@ -152,10 +152,11 @@ export async function planStrandedRequeue(runsDir: string, opts: RequeueOptions 
   const readyText = await readReadyText(join(queueDir, 'ready.tsv')).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') queueReadable = false; return ''; });
   const routerText = await readFile(join(queueDir, 'router-queue.md'), 'utf8').catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') queueReadable = false; return ''; });
   const files = new Set([...await readdir(runsDir).catch(() => []), ...await readdir(promptsDir).catch(() => [])]);
-  const readyIds = new Set(parseReadyRows(readyText).map(row => row.id));
+  const readyParsed = parseReadyRowsReport(readyText);
+  const readyIds = new Set(readyParsed.rows.map(row => row.id));
   // Every id the queue knows, and the first lines of queued prompts, to spot a recovery filed under another id.
   const knownIds = new Set<string>([...readyIds, ...[...files].filter(f => /\.(?:publish|md)$/.test(f)).map(f => f.replace(/\.(?:publish|md)$/, '')), ...(routerText.match(ID_TOKEN) ?? [])]);
-  const readyHeads = await Promise.all(parseReadyRows(readyText).map(async row => ({ id: row.id, head: await readHead(row.promptPath) })));
+  const readyHeads = await Promise.all(readyParsed.rows.map(async row => ({ id: row.id, head: await readHead(row.promptPath) })));
   const recoveredBy = (job: string, strandedIds: ReadonlySet<string>): string | null => {
     const named = new RegExp(`(?:recover finished job |codex-bridge/)${job.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9._-])`);
     const ready = readyHeads.find(r => r.id !== job && named.test(r.head));
@@ -167,6 +168,10 @@ export async function planStrandedRequeue(runsDir: string, opts: RequeueOptions 
   };
   const taken = (id: string): boolean => readyIds.has(id) || files.has(`${id}.publish`) || files.has(`${id}.md`) || idPattern(id).test(routerText);
   if (!queueReadable) { report.status = 'unknown'; report.summary = 'unknown: the queue files could not be read'; return report; }
+  // A truncated ready.tsv parse is only a prefix: ids past the bound look
+  // untaken, so the plan could queue a duplicate — and --apply would write
+  // prompt files the guarded rewrite then refuses. Report unknown instead.
+  if (readyParsed.truncated) { report.status = 'unknown'; report.summary = 'unknown: ready.tsv exceeds the row bound'; return report; }
 
   const groups = new Map<string, StrandedBranch[]>();
   for (const b of stranded.branches) groups.set(baseJob(b.job), [...(groups.get(baseJob(b.job)) ?? []), b]);

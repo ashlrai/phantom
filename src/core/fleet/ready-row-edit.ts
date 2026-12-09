@@ -73,22 +73,45 @@ export interface RewriteReadyRowsResult {
   verified: boolean;
 }
 
+export interface ReadyRowsParse {
+  rows: ReadyRow[];
+  /** True when the row bound cut the parse short — `rows` is a prefix, never the whole file. */
+  truncated: boolean;
+}
+
 /**
  * Positional parse of the dispatcher's queue file. Blank lines and lines
  * starting with `#` are skipped; every other line is a row — fewer than five
  * columns just leaves later fields empty, extra columns live on in `raw`.
+ * The report form exposes `truncated`: past MAX_ROWS the parse stops, so a
+ * caller that writes or counts must degrade or refuse rather than treat the
+ * prefix as the whole queue.
  */
-export function parseReadyRows(text: string): ReadyRow[] {
+export function parseReadyRowsReport(text: string): ReadyRowsParse {
   const rows: ReadyRow[] = [];
-  for (const rawLine of text.split('\n')) {
-    if (rows.length >= MAX_ROWS) break;
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (rows.length >= MAX_ROWS) {
+      // Anything still unread could be a row the prefix counts would miss.
+      const truncated = lines.slice(i).some(raw => {
+        const rest = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+        return rest.trim() !== '' && !rest.startsWith('#');
+      });
+      return { rows, truncated };
+    }
+    const rawLine = lines[i]!;
     const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
     if (!line.trim() || line.startsWith('#')) continue;
     const cells = line.split('\t');
     const [id = '', repo = '', lane = '', tier = '', promptPath = ''] = cells;
     rows.push({ id, repo, lane, tier, promptPath, raw: rawLine });
   }
-  return rows;
+  return { rows, truncated: false };
+}
+
+/** The row prefix of parseReadyRowsReport — callers needing `truncated` use the report form. */
+export function parseReadyRows(text: string): ReadyRow[] {
+  return parseReadyRowsReport(text).rows;
 }
 
 /** Bounded, no-symlink-follow read of one queue file; ENOENT propagates. */
@@ -161,7 +184,11 @@ export async function rewriteReadyRows(
 ): Promise<RewriteReadyRowsResult> {
   const path = join(queueDir, 'ready.tsv');
   const originalText = await readReadyText(path);
-  const originalRows = parseReadyRows(originalText);
+  const original = parseReadyRowsReport(originalText);
+  // A truncated parse is only a prefix: committing `edited` would silently
+  // drop every row past the bound. Refuse — the queue must be shrunk first.
+  if (original.truncated) throw new Error('ready.tsv exceeds the 50000-row rewrite bound; refusing to drop unparsed rows');
+  const originalRows = original.rows;
   const before = groupById(originalRows); // snapshot before the edit can mutate rows
   const edited = edit(originalRows);
   if (edited === null) return { changed: 0, attempts: 0, verified: true };
