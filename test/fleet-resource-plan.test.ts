@@ -311,7 +311,9 @@ describe('fleet resource plan', () => {
       const ineligible = row('cap', { needs: ['missing'] }) + row('private', { data_class: 'restricted' }) +
         row('alone', { exclusive: true }) + row('tier', {}, 'frontier') +
         row('PARKED-dep', {}) + row('retired', {}) + row('held', {});
-      const ready = '# original\n' + ineligible + row('first', spec) + row('second', spec);
+      // 'second' declares a metered ceiling so its receipt discloses the
+      // metered->included pin; 'first' leaves the ceiling undeclared.
+      const ready = '# original\n' + ineligible + row('first', spec) + row('second', { ...spec, max_cost_class: 'metered' });
       await writeFile(join(dir, 'queue/ready.tsv'), ready);
       await writeFile(join(dir, 'queue/RETIRED'), 'retired\n');
       await writeFile(join(dir, 'queue/router-queue.md'), '- HOLD-SECURITY held (tier=work): needs review\n');
@@ -379,8 +381,13 @@ describe('fleet resource plan', () => {
       await setTargets(10);
       const receipts = await routeExpiringCapacity(dir, plan, () => now, quiet);
       expect(receipts.map(r => [r.job, r.target_lane])).toEqual([['first', 'agy'], ['second', 'codex-personal']]);
+      // Each receipt binds the whole spec mutation: the lane move plus the
+      // cost-ceiling pin — 'first' had no declared ceiling (null, the
+      // market's metered default), 'second' declared 'metered'.
       expect(receipts[0]).toMatchObject({ schema: 'work-market.v1', event: 'queue_reroute', target: 2,
-        reason_codes: ['resource_plan_under_target', 'expiring_included_quota'], deadline_at: iso(now + hr) });
+        reason_codes: ['resource_plan_under_target', 'expiring_included_quota'], deadline_at: iso(now + hr),
+        max_cost_class_before: null, max_cost_class_after: 'included' });
+      expect(receipts[1]).toMatchObject({ max_cost_class_before: 'metered', max_cost_class_after: 'included' });
       expect(await readFile(join(dir, 'metrics/work-market.jsonl'), 'utf8')).toBe(receipts.map(r => JSON.stringify(r) + '\n').join(''));
       expect(await readFile(join(dir, 'queue/ready.tsv.bak'), 'utf8')).toBe(ready);
       const updated = await readFile(join(dir, 'queue/ready.tsv'), 'utf8');

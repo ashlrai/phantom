@@ -3450,13 +3450,21 @@ lanes, and malformed entries or codes are skipped rather than guessed.
 re-hints of READY rows toward under-target included lanes ahead of an
 expiring quota deadline, recorded outside the route_decision stream — into
 the report's `reroutes` field (`available`, `receipts`, `jobs`, `byReason`,
-`lanes`): every valid receipt counts once since each is one applied lane
-move rather than a re-stated decision, `jobs` collapses to distinct job
-ids, `byReason` tallies receipts by expiring-quota reason code, and
-`lanes` tallies hinted-to-target lane pairs (null `from` for open work)
+`lanes`, `costClassPinned`): every valid receipt counts once since each is
+one applied lane move rather than a re-stated decision, `jobs` collapses to
+distinct job ids, `byReason` tallies receipts by expiring-quota reason code,
+and `lanes` tallies hinted-to-target lane pairs (null `from` for open work)
 with per-pair receipt and distinct-job counts; rows failing the writer's
 contract — missing marker, no `expiring_*` code, malformed lane, deadline,
-count or timestamp fields — are skipped rather than guessed. The optional
+count or timestamp fields — are skipped rather than guessed. The writer's
+additive `max_cost_class_before`/`max_cost_class_after` pair records the
+cost-ceiling pin each re-hint applies to the row's requirements spec
+(null `before` is the market's metered default); `costClassPinned` counts
+the receipts whose before-ceiling was metered-permitting — null or
+'metered' — and whose after-ceiling is 'included', i.e. re-hints that
+revoked metered fallback, and stays null when no in-window receipt carried
+the well-formed pair so pre-disclosure windows report unknown, never a
+fabricated zero. The optional
 `market` carries the
 dispatcher's own input files (slots.json, models.json, budget-overrides.json,
 adaptive.json, HOLD, router-queue.md, the envelope-less rows' prompt bodies

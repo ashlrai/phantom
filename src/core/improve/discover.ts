@@ -2293,8 +2293,9 @@
  *     under-target included lane ahead of that lane's quota deadline —
  *     each row recording the job id, the preferred_lane hint it left,
  *     the target lane, the quota deadline, the lane's running/target
- *     counts and the resource_plan_under_target plus expiring_* reason
- *     codes (queueRerouteBacklogItems below). Until now the event had
+ *     counts, the resource_plan_under_target plus expiring_* reason
+ *     codes and the max_cost_class_before/after ceiling disclosure
+ *     (queueRerouteBacklogItems below). Until now the event had
  *     no reader at all — the sibling market folds cover route_decision,
  *     unfed_capacity, repo_share and posture, and docs/QUEUE.md records
  *     that these receipts are not claim or route-decision events — so

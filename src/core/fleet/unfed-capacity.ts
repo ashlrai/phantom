@@ -271,6 +271,16 @@ interface UnfedReroutes {
   byReason: Record<string, number>;
   /** Receipts by hinted->target lane and reason, largest first. */
   lanes: UnfedRerouteLane[];
+  /**
+   * Receipts whose rewrite moved the job's cost ceiling off a
+   * metered-permitting value — `max_cost_class_before` null (the market's
+   * metered default) or 'metered' — to the pinned 'included', revoking
+   * metered fallback. Null when no in-window receipt carried the
+   * well-formed `max_cost_class_before`/`max_cost_class_after` pair
+   * (writers predating the disclosure), so unknown stays unknown rather
+   * than reading as a fabricated zero.
+   */
+  costClassPinned: number | null;
 }
 
 /**
@@ -1226,6 +1236,8 @@ export function foldRouteRejections(
 const REROUTE_MARKER = 'resource_plan_under_target';
 /** Expiring-quota reason codes the writer records begin with this prefix. */
 const REROUTE_EXPIRING_PREFIX = 'expiring_';
+/** The spec's declared max_cost_class values the market accepts (unfed-market MARKET_COSTS). */
+const REROUTE_COST_CLASSES = new Set(['local', 'included', 'metered']);
 
 /**
  * Fold `queue_reroute` rows from metrics/work-market.jsonl over a window:
@@ -1242,16 +1254,22 @@ const REROUTE_EXPIRING_PREFIX = 'expiring_';
  * `deadline_at`, non-negative integer `running`/`target` counts, and
  * `reason_codes` carrying the writer's marker plus at least one
  * 'expiring_*' code. Malformed rows are skipped, never guessed. Counts,
- * lane and reason codes only; no job ids, task text or credentials. Null
- * text means the file was absent or unreadable.
+ * lane and reason codes only; no job ids, task text or credentials. The
+ * additive `max_cost_class_before`/`max_cost_class_after` disclosure the
+ * writer records is tallied into `costClassPinned` — receipts whose
+ * ceiling moved off a metered-permitting value — while receipts from
+ * writers predating the pair leave the tally null (unknown), never a
+ * fabricated zero. Null text means the file was absent or unreadable.
  */
 export function foldReroutes(jsonl: string | null, nowMs: number, windowHours: number): UnfedReroutes {
-  const tally: UnfedReroutes = { available: jsonl !== null, receipts: 0, jobs: 0, byReason: {}, lanes: [] };
+  const tally: UnfedReroutes = { available: jsonl !== null, receipts: 0, jobs: 0, byReason: {}, lanes: [], costClassPinned: null };
   if (jsonl === null) return tally;
   const until = nowMs / 1000;
   const since = until - windowHours * 3600;
   const jobs = new Set<string>();
   const pairs = new Map<string, { from: string | null; to: string; reason: string; receipts: number; jobSet: Set<string> }>();
+  let costClassPinned = 0;
+  let sawCostClass = false;
   for (const line of jsonl.split('\n')) {
     // Cheap prefilter: re-hints are rare next to route decisions.
     if (!line.includes('"queue_reroute"')) continue;
@@ -1293,8 +1311,21 @@ export function foldReroutes(jsonl: string | null, nowMs: number, windowHours: n
       entry.jobSet.add(job);
       pairs.set(key, entry);
     }
+    // The cost-class disclosure is a pair: both fields well-formed or the
+    // row's ceiling evidence is ignored entirely — a receipt from a writer
+    // predating the fields simply never sets sawCostClass.
+    const costBefore = row.max_cost_class_before;
+    const costAfter = row.max_cost_class_after;
+    const costBeforeOk = costBefore === null ||
+      (typeof costBefore === 'string' && REROUTE_COST_CLASSES.has(costBefore));
+    const costAfterOk = typeof costAfter === 'string' && REROUTE_COST_CLASSES.has(costAfter);
+    if (costBeforeOk && costAfterOk) {
+      sawCostClass = true;
+      if ((costBefore === null || costBefore === 'metered') && costAfter === 'included') costClassPinned++;
+    }
   }
   tally.jobs = jobs.size;
+  tally.costClassPinned = sawCostClass ? costClassPinned : null;
   tally.lanes = [...pairs.values()]
     .map(({ jobSet, ...entry }) => ({ ...entry, jobs: jobSet.size }))
     .sort((a, b) => b.receipts - a.receipts || b.jobs - a.jobs
@@ -1414,6 +1445,11 @@ export function renderUnfed(report: UnfedReport): string[] {
     else {
       lines.push(`Last ${h.windowHours}h: ${rr.receipts} queue re-hint(s) moved ${rr.jobs} job(s) toward expiring-quota lanes.`);
       lines.push(`  re-hint reasons: ${topCodes(rr.byReason)}`);
+      // Printed only as a real count: null means every receipt predated the
+      // cost-class disclosure, so the pin count is unknown — never a zero.
+      if (rr.costClassPinned !== null && rr.costClassPinned > 0) {
+        lines.push(`  ${rr.costClassPinned} re-hint(s) also pinned max_cost_class to 'included' — those jobs can no longer fall back to metered lanes.`);
+      }
       for (const l of rr.lanes.slice(0, 3)) {
         lines.push(`  ${l.from ?? 'open'} -> ${l.to} (${l.reason}): ${l.receipts} re-hint(s)`);
       }
