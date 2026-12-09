@@ -1,8 +1,8 @@
 import { createReadStream } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { defaultRunsDir } from '../core/fleet/landed-closes-read.js';
 import { isPrecheckSkipRow } from '../core/fleet/jobs-ledger-dialect.js';
 
 export interface FleetWaitingRow {
@@ -17,7 +17,25 @@ export interface FleetWaitingReaders {
   events(): Promise<string>;
 }
 const USAGE = 'Usage: ashlr fleet waiting [--json]\nRead-only: list READY leader jobs without a launch or precheck skip in the last 3000 metric lines. Age is seconds since the first dispatch event, or unknown.';
-const root = () => join(homedir(), '.ashlr-runs');
+// The runs root resolves exactly as the sibling fleet reads do —
+// ASHLR_RUNS_DIR first, else ~/.ashlr-runs — so a relocated fleet state is
+// the state this report reads, never a stale default-home copy.
+const root = () => defaultRunsDir();
+
+/** Absent evidence reads as empty, not unreadable — the same verdict
+ *  readLandedCloses and the queue dedupe apply to a missing file: no queue
+ *  file means no READY rows, no ledger means no recorded launches to
+ *  exclude, no event log means every age stays unknown. A file that exists
+ *  but cannot be read is still unreadable evidence and fails the report. */
+const isAbsent = (err: unknown): boolean => (err as NodeJS.ErrnoException).code === 'ENOENT';
+const readEvidence = async (path: string): Promise<string> => {
+  try {
+    return await readFile(path, 'utf8');
+  } catch (err) {
+    if (isAbsent(err)) return '';
+    throw err;
+  }
+};
 
 /** Stream the ledger with bounded retained memory. */
 async function jobsTail(): Promise<string> {
@@ -26,6 +44,9 @@ async function jobsTail(): Promise<string> {
   let count = 0;
   try {
     for await (const line of lines) ring[count++ % 3000] = line;
+  } catch (err) {
+    if (isAbsent(err)) return '';
+    throw err;
   } finally {
     lines.close();
   }
@@ -33,9 +54,9 @@ async function jobsTail(): Promise<string> {
   return [...ring.slice(start), ...ring.slice(0, start)].join('\n');
 }
 const readers: FleetWaitingReaders = {
-  queue: () => readFile(join(root(), 'queue/router-queue.md'), 'utf8'),
+  queue: () => readEvidence(join(root(), 'queue/router-queue.md')),
   jobs: jobsTail,
-  events: () => readFile(join(root(), 'dispatch-events.log'), 'utf8'),
+  events: () => readEvidence(join(root(), 'dispatch-events.log')),
 };
 
 /** Project only queue metadata; never copy prompts or log bodies into output. */
