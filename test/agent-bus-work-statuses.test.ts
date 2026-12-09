@@ -241,6 +241,40 @@ describe('listBusWorkStatuses', () => {
     expect(JSON.stringify(listed)).not.toContain('token');
   });
 
+  it('filters open candidates and provably-claimable rows under the feed rules', () => {
+    const root = tempDir('bus-statuses-');
+    status(root, 'RQ-HELD', { status: 'queued', claimKeys: ['repo:fake/repo'], updatedAt: NOW - 40_000 });
+    status(root, 'RQ-FREE', { status: 'rescheduled', claimKeys: ['repo:fake/repo', 'queue:RQ-FREE'], updatedAt: NOW - 30_000 });
+    status(root, 'RQ-DONE', { status: 'done', claimKeys: ['queue:RQ-DONE'], updatedAt: NOW - 20_000 });
+    status(root, 'RQ-NOKEY', { status: 'queued', claimKeys: [], updatedAt: NOW - 10_000 });
+    status(root, 'RQ-RUN', { status: 'running', claimKeys: ['queue:RQ-RUN'], updatedAt: NOW });
+    const claim = { root, origin: 'resource' as const, key: 'repo:fake/repo', owner: 'fake-holder',
+      leaseMs: 60_000, leaseUntil: NOW + 60_000, sourceId: 'work:fake-claim', now: NOW };
+    expect(acquireCoordination(claim).status).toBe('acquired');
+
+    // --open keeps queued/rescheduled rows still declaring claim scope whose
+    // every declared key is not provably held — RQ-HELD drops (its only key is
+    // held), RQ-FREE stays (queue:RQ-FREE is free), non-open and keyless rows drop.
+    const open = listBusWorkStatuses({ root, now: NOW, open: true });
+    expect(open).toMatchObject({ status: 'ok', claims: { source: 'available', truncated: false } });
+    if (open.status !== 'ok') throw new Error('expected ok');
+    expect(open.statuses.map(row => row.jobId)).toEqual(['RQ-FREE']);
+    // --claimable keeps only rows whose claimable verdict is provably true.
+    const claimable = listBusWorkStatuses({ root, now: NOW, claimable: true });
+    if (claimable.status !== 'ok') throw new Error('expected ok');
+    expect(claimable.statuses.map(row => row.jobId)).toEqual(['RQ-FREE']);
+    // Both imply the claims join — the result carries claims and the
+    // per-key annotations exactly like --claims.
+    expect(claimable.claims).toBeDefined();
+    expect(claimable.statuses[0]).toMatchObject({ claimable: true, heldKeys: ['repo:fake/repo'],
+      freeKeys: ['queue:RQ-FREE'] });
+    // The filters compose with the other registry filters and page honestly.
+    expect(listBusWorkStatuses({ root, now: NOW, open: true, claimable: true, limit: 1 }))
+      .toMatchObject({ status: 'ok', matched: 1, omitted: 0 });
+    expect(listBusWorkStatuses({ root, now: NOW, open: true, status: 'done' }))
+      .toMatchObject({ status: 'ok', statuses: [] });
+  });
+
   it('reports provably-free keys on an empty claims table and regroups holds under the page', () => {
     const root = tempDir('bus-statuses-');
     status(root, 'RQ-NEW', { status: 'queued', claimKeys: ['queue:RQ-NEW'], updatedAt: NOW });
