@@ -63,3 +63,33 @@ describe('fast typecheck helpers', () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+describe('resolveTypecheckCompiler', () => {
+  it('selects local tsgo when present and falls back to tsc when absent or forced via env', async () => {
+    const { resolveTypecheckCompiler } = await import('../scripts/typecheck-fast.mjs');
+    const dir = mkdtempSync(resolve(tmpdir(), 'phantom-tsgo-res-'));
+    try {
+      expect(resolveTypecheckCompiler(dir, {}, 'linux')).toEqual({
+        engine: 'tsc',
+        cmd: process.execPath,
+        prefixArgs: ['node_modules/typescript/bin/tsc'],
+      });
+      mkdirSync(resolve(dir, 'node_modules/.bin'), { recursive: true });
+      writeFileSync(resolve(dir, 'node_modules/.bin/tsgo'), '');
+      writeFileSync(resolve(dir, 'node_modules/.bin/tsgo.cmd'), '');
+      expect(resolveTypecheckCompiler(dir, {}, 'linux')).toEqual({
+        engine: 'tsgo',
+        cmd: resolve(dir, 'node_modules/.bin/tsgo'),
+        prefixArgs: [],
+      });
+      expect(resolveTypecheckCompiler(dir, {}, 'win32')).toEqual({
+        engine: 'tsgo',
+        cmd: resolve(dir, 'node_modules/.bin/tsgo.cmd'),
+        prefixArgs: [],
+      });
+      expect(resolveTypecheckCompiler(dir, { PHANTOM_TYPECHECK_COMPILER: 'tsc' }, 'linux').engine).toBe('tsc');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
