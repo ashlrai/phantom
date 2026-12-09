@@ -1976,7 +1976,13 @@ function contributorOrderedFixes(v: ContributorReadiness): ContributorBlocker[] 
   // verify-time freshness read: identity proves who authors the commit,
   // signing proves git can produce the signature `commit.gpgsign` demands.
   if (v.gitIdentity === 'missing') {
-    fixes.push({ verdict: 'gitIdentity', fix: 'Set the git author identity once — `git config --global user.name` and `git config --global user.email` — so the first `git commit` attributes to your account instead of failing or authoring an unattributed ident.' });
+    // The env pairs are the same fix gitIdentityLine's text clause and
+    // CONTRIBUTE-WITH-AN-AGENT.md name: an agent contributing on a machine
+    // whose global git config it may not write exports the four vars for
+    // its shell instead, and the verdict counts them per ident role — so
+    // the --json fix names them outright rather than leaving a parsing
+    // consumer with only the global-config spelling.
+    fixes.push({ verdict: 'gitIdentity', fix: 'Set the git author identity once — `git config --global user.name` and `git config --global user.email`, or export GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL for the shell when global config is not yours to write — so the first `git commit` attributes to your account instead of failing or authoring an unattributed ident.' });
   }
   // Signing is the same first commit's second prerequisite: identity
   // proves who authors it, this proves git can produce the signature
