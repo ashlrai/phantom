@@ -290,6 +290,21 @@ every candidate at the write boundary stops looking identical to a
 healthy pass over a quiet window. There is no stall item: the jobs
 launch only while self-improvement is armed on the cadence, so silence
 is a designed absence.
+Every completed pass also journals one bounded row to
+`metrics/improve-telemetry-sync.jsonl`
+(`src/core/improve/telemetry-sync-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the jobs-ledger read state, the fold and emission tallies and the
+recordEvent refusal count the result now reports; a dark evidence
+pipeline (a missing or unreadable jobs ledger, a marker journal over
+its read cap), write-boundary refusals or a pass capped with planned
+events still deferred now leaves recurring adverse rows that
+`telemetry-sync-pass-backlog.ts` folds into `improve discover`
+instead of looking identical to a healthy quiet window — state:'ok'
+either way, and before the journal the refusal count was not even
+reported. There is no stall item: the job launches only while
+self-improvement is armed on the cadence, so silence is a designed
+absence.
 A `swapout-sync` off-tick job runs on every resident tick — outside the
 `selfImprove` cadence, since it is host evidence rather than queue work —
 and folds the bridge's latest `memstat.json` sample into

@@ -949,6 +949,8 @@
 /test/improve-telemetry-field-backlog.test.ts @masonwyatt23
 /test/improve-telemetry-quality-backlog.test.ts @masonwyatt23
 /test/improve-telemetry-span-backlog.test.ts @masonwyatt23
+/test/improve-telemetry-sync-pass-backlog.test.ts @masonwyatt23
+/test/improve-telemetry-sync-pass-journal.test.ts @masonwyatt23
 /test/improve-test-supply-backlog.test.ts @masonwyatt23
 /test/improve-tick-health-backlog.test.ts @masonwyatt23
 /test/improve-tick-pass-backlog.test.ts @masonwyatt23

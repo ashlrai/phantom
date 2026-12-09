@@ -357,15 +357,36 @@ export interface TelemetryFeedSyncOptions {
   now?: () => number;
 }
 
+/**
+ * The jobs-ledger evidence state one pass observed: the tail read's own
+ * state ('read' | 'missing' | 'unreadable' | 'not-file'), 'injected'
+ * when the caller supplied jobsText (tests — no ledger was read), or
+ * 'unreported' when the pass ended before the read ran (clock failure,
+ * abort, throw). The pass journal classifies the adverse states.
+ */
+export type TelemetryFeedJobsState =
+  | 'read' | 'missing' | 'unreadable' | 'not-file' | 'injected' | 'unreported';
+
 export interface TelemetryFeedSyncResult {
   state: 'ok' | 'skipped' | 'error';
   jobsPath: string;
   markerPath: string;
   jobsTruncated: boolean;
+  /** Jobs-ledger tail state for this pass — see TelemetryFeedJobsState. */
+  jobsState: TelemetryFeedJobsState;
   jobsFolded: number;
   resolved: number;
   emitted: { started: number; usage: number; ended: number; merged: number; reverted: number };
   deferred: number;
+  /**
+   * Planned events recordEvent refused at the write boundary (contract
+   * or secret-shape violations, unsafe journal file). Refused events
+   * stay unmarked and retry every pass, so a sustained count means the
+   * channel is dropping evidence while state stays 'ok' — the pass
+   * journal's 'refused-events' signal. A measured count: 0 means every
+   * attempted write landed, including on passes that planned nothing.
+   */
+  refused: number;
   detail?: string;
 }
 
@@ -385,8 +406,8 @@ export async function syncTelemetryEventsFromLedgers(
   const markerPath = telemetryFeedMarkerPath();
   const empty = { started: 0, usage: 0, ended: 0, merged: 0, reverted: 0 };
   const result = (state: TelemetryFeedSyncResult['state'], extra: Partial<TelemetryFeedSyncResult> = {}): TelemetryFeedSyncResult => ({
-    state, jobsPath, markerPath, jobsTruncated: false, jobsFolded: 0, resolved: 0,
-    emitted: { ...empty }, deferred: 0, ...extra,
+    state, jobsPath, markerPath, jobsTruncated: false, jobsState: 'unreported', jobsFolded: 0, resolved: 0,
+    emitted: { ...empty }, deferred: 0, refused: 0, ...extra,
   });
   if (!Number.isFinite(nowMs)) return result('error', { detail: 'clock returned a non-finite time' });
   try {
@@ -394,14 +415,16 @@ export async function syncTelemetryEventsFromLedgers(
 
     let jobsText = opts.jobsText;
     let jobsTruncated = false;
+    let jobsState: TelemetryFeedJobsState = 'injected';
     if (jobsText === undefined) {
       const tail = await readLedgerTail(jobsPath, ROUTER_OUTCOME_LEDGER_LIMIT);
       if (tail.state !== 'read') {
-        if (tail.state === 'missing') return result('ok', { detail: 'jobs ledger absent' });
-        return result('error', { detail: `jobs ledger ${tail.state}` });
+        if (tail.state === 'missing') return result('ok', { jobsState: 'missing', detail: 'jobs ledger absent' });
+        return result('error', { jobsState: tail.state, detail: `jobs ledger ${tail.state}` });
       }
       jobsText = tail.text;
       jobsTruncated = tail.truncated;
+      jobsState = 'read';
     }
 
     const markers = readMarkers(markerPath);
@@ -418,6 +441,7 @@ export async function syncTelemetryEventsFromLedgers(
     const emitted = { ...empty };
     let resolved = 0;
     let deferred = 0;
+    let refused = 0;
     let eventCount = 0;
 
     for (const o of outcomes.outcomes) {
@@ -432,7 +456,11 @@ export async function syncTelemetryEventsFromLedgers(
         try {
           recordEvent(input);
         } catch {
-          continue; // refused event (e.g. secret-shaped field) stays unmarked for retry
+          // Refused event (e.g. secret-shaped field) stays unmarked for
+          // retry — counted so a pass whose every write is refused stops
+          // looking identical to a healthy quiet window.
+          refused++;
+          continue;
         }
         markers.seen.add(JSON.stringify([o.job_id, mark]));
         pendingMarkers.push({ job: o.job_id, k: mark });
@@ -447,7 +475,7 @@ export async function syncTelemetryEventsFromLedgers(
 
     await appendMarkers(markerPath, pendingMarkers, nowMs);
     return result('ok', {
-      jobsTruncated, jobsFolded: outcomes.outcomes.length, resolved, emitted, deferred,
+      jobsState, jobsTruncated, jobsFolded: outcomes.outcomes.length, resolved, emitted, deferred, refused,
     });
   } catch (err) {
     return result('error', { detail: err instanceof Error ? err.message : String(err) });
