@@ -5142,8 +5142,30 @@ export async function tick(
       // keeps it single-flight.
       launchOffTickJob('skill-nudge', async signal => {
         const { syncSkillNudgesFromJobsLedger } = await import('../fleet/skill-nudge.js');
-        const result = await syncSkillNudgesFromJobsLedger({ signal, revertedPrKeys: revertedKeys() });
-        return settleOffTickSyncState('skill-nudge', result.state);
+        const { appendSkillNudgePass, appendSkillNudgePassError } = await import('../improve/skill-nudge-pass-journal.js');
+        let result;
+        try {
+          result = await syncSkillNudgesFromJobsLedger({ signal, revertedPrKeys: revertedKeys() });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead fold leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendSkillNudgePassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('skill-nudge: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a dark evidence
+        // pipeline (a missing jobs ledger, unreadable termination
+        // journals, an empty fold over readable ones) stops looking
+        // identical to a healthy quiet window. A journal problem must
+        // never surface as a pass failure.
+        try {
+          appendSkillNudgePass(result);
+        } catch { /* pass journal is observability only */ }
+        return settleOffTickSyncState('skill-nudge', result.state, result.error);
       }, { deadlineMs: TICK_PHASE_SKILL_NUDGE_MS, parentSignal: opts.signal, log: phaseLog });
       // Empty-job evidence: fold the same tail into empty-tags.jsonl and the
       // dupcheck outcome rows `phm jobs empty --record` used to write only

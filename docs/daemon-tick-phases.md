@@ -225,7 +225,21 @@ the same bounded best-effort posture apply, and the job writes only under
 off-tick job on the same cadence folds the same tail into candidate shadow
 skill cards (`src/core/fleet/skill-nudge.ts`), discounting merges the
 standing revert set proves did not hold; it writes only candidate
-records under `~/.ashlr/skills`. An `empty-tag-sync` off-tick job on the
+records under `~/.ashlr/skills`. Every completed pass also journals one
+bounded row to `metrics/improve-skill-nudge.jsonl`
+(`src/core/improve/skill-nudge-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the fold's per-ledger read states (`metrics/jobs.jsonl`, the runs-root
+`dispatch-events.log`, `queue/job-stops.jsonl` and
+`queue/stuck-jobs.jsonl`, whose missing/unreadable/not-file answers used
+to collapse into the same null a healthy empty one gave) and tallies; a
+dark evidence pipeline (a missing or unreadable ledger, an empty fold
+over readable ones, a reported failure) now leaves recurring adverse
+rows that `skill-nudge-pass-backlog.ts` folds into `improve discover`
+instead of looking identical to a healthy quiet window. There is no
+stall item: the job launches only while self-improvement is armed on the
+cadence, so silence is a designed absence. An `empty-tag-sync` off-tick
+job on the
 same cadence folds the tail's windowed worker empty finishes into
 `metrics/empty-tags.jsonl` and the matching dupcheck outcome rows
 (`src/core/fleet/empty-tag-sync.ts`) — the records `phm jobs empty
