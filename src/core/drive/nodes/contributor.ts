@@ -1402,10 +1402,13 @@ export type ContributorDepsVerdict = 'installed' | 'stale' | 'missing' | 'unknow
  *  verdict: when the ancestor walk finds no checkout but the probe located
  *  a phantom clone at a conventional path — a `phantom` directory under
  *  the home folder's usual project parents, or beside the directory status
- *  ran from — this names the first match sorted by path, so the fix is
- *  `cd` into the clone that already exists rather than a second
- *  `git clone`. Absent means the probe found none (or never ran), never a
- *  guessed path. */
+ *  ran from — this names the first match the probe ranks: a git-bearing
+ *  clone is preferred over a bare source tree (a tarball extraction or
+ *  copied directory carries the manifest but no `.git`, so every step the
+ *  `cd` fix exists to shortcut dead-ends there), and matches sort by
+ *  canonical path within each tier, so the fix is `cd` into the clone
+ *  that already exists rather than a second `git clone`. Absent means the
+ *  probe found none (or never ran), never a guessed path. */
 export interface ContributorCheckout {
   present: boolean;
   root: string | null;
