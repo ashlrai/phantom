@@ -7,9 +7,10 @@ import { frameBotSeats, framePhantomBot, framePhantomBotExplain, framePhantomBot
 const VALUE_FLAGS = ['--seat', '--id', '--outcome', '--profile', '--needs', '--min-tier', '--max-tier', '--max-cost-class', '--from', '--to', '--text', '--frame'];
 // `handoffs` alone takes the fleet-plan filters; `--seat` is already a shared
 // value flag, the rest join it only for this verb so no other verb accepts them.
-const HANDOFFS_VALUE_FLAGS = [...VALUE_FLAGS, '--state', '--contains', '--job'];
-// `seats` alone takes the v2 claim-key filter the handoff plan also honors;
-// it joins the shared value flags only for this verb so no other verb accepts it.
+const HANDOFFS_VALUE_FLAGS = [...VALUE_FLAGS, '--state', '--contains', '--job', '--key'];
+// `seats` and `handoffs` each take the v2 claim-key filter under their own
+// verdict — roster claims for seats, held-work refs for handoffs; it joins
+// the shared value flags only for these verbs so no other verb accepts it.
 const SEATS_VALUE_FLAGS = [...VALUE_FLAGS, '--key'];
 const BASE_FLAGS = ['--json', '--dry-run', '--apply'];
 const HANDOFFS_FLAGS = [...BASE_FLAGS, '--pending', '--eligible', '--ineligible'];
@@ -91,7 +92,7 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
       framed = cli === undefined ? undefined : frameBotSeats(cli, view);
     } else if (verb === 'handoffs') {
       const filtered = opts['--seat'] !== undefined || opts['--state'] !== undefined ||
-        opts['--pending'] !== undefined || opts['--eligible'] !== undefined || opts['--ineligible'] !== undefined || opts['--job'] !== undefined || opts['--contains'] !== undefined;
+        opts['--pending'] !== undefined || opts['--eligible'] !== undefined || opts['--ineligible'] !== undefined || opts['--job'] !== undefined || opts['--contains'] !== undefined || opts['--key'] !== undefined;
       if (opts['--apply']) {
         // A filtered apply would silently skip seats the filter hid — refuse
         // instead of draining a subset the caller may not have meant.
@@ -109,6 +110,9 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
         if (opts['--state'] !== undefined && !['active', 'draining', 'idle'].includes(opts['--state'])) {
           throw new Error('Invalid --state (expected active, draining or idle).');
         }
+        if (opts['--key'] !== undefined && parseClaimKey(opts['--key']) === undefined) {
+          throw new Error('Invalid --key (expected a v2 claim key: repo:, path:, queue: or pr:).');
+        }
         const plan = await readSeatHandoffsPlan({
           ...(opts['--seat'] === undefined ? {} : { seat: opts['--seat'] }),
           ...(opts['--state'] === undefined ? {} : { state: opts['--state'] as SeatState['state'] }),
@@ -116,6 +120,7 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
           ...(opts['--ineligible'] === undefined ? {} : { eligible: false }),
           ...(opts['--pending'] === undefined ? {} : { pending: true }),
           ...(opts['--job'] === undefined ? {} : { job: opts['--job'] }),
+          ...(opts['--key'] === undefined ? {} : { key: opts['--key'] }),
           ...(opts['--contains'] === undefined ? {} : { contains: opts['--contains'] }),
         }, { home });
         result = plan;
