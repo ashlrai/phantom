@@ -106,7 +106,10 @@ If a tie remains, the tier default wins when eligible, followed by model ID orde
 Unknown evidence stays unknown. The resident dispatch journal
 (`~/.ashlr/fleet/runtime/runs.jsonl`) records an `autoModel` receipt with
 the candidates, scores, sample counts, and `scored`, `threshold-fallback`,
-or `held` reason. `phm route explain` does not read this journal.
+or `held` reason. `phm route explain --json` folds those receipts into its
+`lane_auto` field — a bounded `route.lane-auto-decisions.v1` digest of the
+journal's current and rotated-predecessor tails — so the scorer's own
+verdict stream is visible beside the other routing evidence.
 
 Do not enable this in the Mac dispatcher's runs directory until Security
 reviews and re-pins the launcher candidate. The re-pinned launcher uses
