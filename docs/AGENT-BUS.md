@@ -141,7 +141,13 @@ a `worker-handoff`'s fleet `taskId` — also carries
 and `agents bus work mine` resolve (the job's status and claim coverage, the
 feed's own refusal with its receipt, or its unreadable state), read once per
 call and never guessed; `work.claim`/`work.release` stay excluded because
-their `jobId` is an operation parameter, not a citation. Damaged records are
+their `jobId` is an operation parameter, not a citation. A claimable-work
+body (`kind:'work'`/`task'`) and a receivable `worker-handoff` also carry
+`held`/`holder` — the same live hold evidence `agents bus inbox`, `agents
+bus show` and `agents bus channel read` report: whether a taken message-id
+claim or a live coordination hold provably covers that exact receipt, `held`
+tri-state (unknown when a hold store cannot be read, never free) and
+`holder` naming the registered owner only when held. Damaged records are
 skipped and counted in `skipped`, never fatal; `matched` counts every message
 the filters kept before `--limit` cut the page and `omitted` the matched
 messages beyond the shown page — the same honest-truncation count the claims,

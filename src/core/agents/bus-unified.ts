@@ -3187,7 +3187,7 @@ type HoldStores = 'unavailable' | {
   now: number;
 };
 
-function readHoldStores(options: UnifiedBusOptions): HoldStores {
+function readHoldStores(options: BusInboxOptions): HoldStores {
   const now = (options.now ?? Date.now)();
   const claimsRead = inspectBusWorkClaims(options.root);
   const coordination = listCoordination(options.root, now);
@@ -3222,6 +3222,33 @@ function envelopeHold(receipt: { id: string; cursor: number; receivedAt: number;
   const body = receipt.envelope.body;
   if (!isClaimableWork(body) && !isWorkerHandoffBody(body)) return undefined;
   return holdForReceipt(receipt, readHoldStores(options));
+}
+
+/**
+ * Live hold evidence for a page of retained receipts, keyed by envelope id —
+ * the same `holdForReceipt` verdict `annotateLiveEvidence` applies to inbox
+ * rows, batched so a projection that carries receipts without the inbox row
+ * shape (the agent-messages timeline) reads the two hold stores once instead
+ * of per row. Only claimable-work (`kind:'work'`/`task`) and `worker-handoff`
+ * bodies are candidates; every other body cites no claimable receipt and
+ * maps nothing. A store that cannot be read marks every candidate `held:
+ * null` — unknown, never free.
+ */
+export function busReceiptHoldEvidence(
+  receipts: readonly BusInboxReceipt[],
+  options: BusInboxOptions,
+): Map<string, { held: boolean | null; holder: string | null }> {
+  const evidence = new Map<string, { held: boolean | null; holder: string | null }>();
+  const candidates = receipts.filter(receipt =>
+    isClaimableWork(receipt.envelope.body) || isWorkerHandoffBody(receipt.envelope.body));
+  if (candidates.length === 0) return evidence;
+  const stores = readHoldStores(options);
+  for (const receipt of candidates) {
+    evidence.set(receipt.envelope.id, holdForReceipt(
+      { id: receipt.envelope.id, cursor: receipt.cursor, receivedAt: receipt.receivedAt, envelope: receipt.envelope },
+      stores));
+  }
+  return evidence;
 }
 
 /**
