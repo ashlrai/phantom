@@ -562,7 +562,13 @@ re-derives, or the lanes a bare join auto-detects when the registry
 proves no joined node, unioned with `installedClis` and sorted; emitted
 only beside a non-empty `installedClis` and a reportable registry, so an
 absent field means no community CLI is installed or the keep-set could
-not be named), `localLanes`/`localLaneInit` (the
+not be named), `autoCapsHint` (the `--caps` fallback for the
+unreportable-registry case `capsHint` stays absent on — the lanes a
+bare join auto-detects, which never read the registry, unioned with
+`installedClis` and sorted; emitted only beside an absent `capsHint`
+and a non-empty `installedClis`, so a `--caps` paste still keeps the
+auto-detected lanes while "plus any lanes to keep" covers the joined
+lanes that stay unknown)), `localLanes`/`localLaneInit` (the
 local-model lane state — the sign-in-free compute path a bare join
 merges omlx caps from: `localLaneInit` names `phm node lanes --init`
 on a supported machine with no local-lanes.json yet, and

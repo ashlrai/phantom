@@ -67,7 +67,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdNodeContributor, checkoutDepsState, checkoutPackageVersion, probeCheckoutTree, probeForkRemote, probeGhFork, probeGitRepo, probeGitSigning, probeGithubApi, probeGithubGit, probeNpm, probeNpmRegistry, probeOriginSync, probePnpm, probePushAuth, probeUpstreamRemote, type ContributorDeps } from '../src/cli/node-contributor.js';
 import { checkoutElsewhereCandidates, probeCheckoutElsewhere } from '../src/core/fleet/supply.js';
-import { contributorCapsHint, contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorGitSigningVerdict, contributorGitVersion, contributorOriginSync, contributorPnpmVersion, contributorPushTransport, contributorUpstreamRemote, PNPM_WORKTREE_PIN, type ContributorGitSigningRead } from '../src/core/drive/nodes/contributor.js';
+import { contributorAutoCapsHint, contributorCapsHint, contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorGitSigningVerdict, contributorGitVersion, contributorOriginSync, contributorPnpmVersion, contributorPushTransport, contributorUpstreamRemote, PNPM_WORKTREE_PIN, type ContributorGitSigningRead } from '../src/core/drive/nodes/contributor.js';
 import { PNPM_VERSION } from '../scripts/worktree-install.mjs';
 import type { LocalLaneProbeDeps } from '../src/core/drive/nodes/local-model-caps.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
@@ -494,6 +494,34 @@ describe('phm node contributor status reads the local registry', () => {
     expect(out).not.toHaveProperty('capsHint');
   });
 
+  it('reports autoCapsHint beside an absent capsHint when the registry cannot be reported — the auto-detect keep-set never depended on it', async () => {
+    // localNodes null leaves capsHint absent (the joined-node keep-set is
+    // unknown), but the lanes a bare join auto-detects — providerSignIn 'ok'
+    // providers plus 'gh' on an 'ok' ghAuth — do not read the registry, so
+    // autoCapsHint still names them unioned with the installed CLIs for the
+    // --caps fallback.
+    const { code, out } = await statusJson({
+      installedClis: () => ['cursor', 'devin'],
+      localNodes: async () => null,
+      providerSignIn: () => ({ codex: 'ok', claude: 'signed-out' }),
+    });
+    expect(code).toBe(0);
+    expect(out).not.toHaveProperty('capsHint');
+    expect(out['autoCapsHint']).toBe('codex,cursor,devin,gh');
+  });
+
+  it('omits autoCapsHint when capsHint resolves or no community CLI is installed', async () => {
+    // A reportable registry resolves capsHint, so the auto-detect fallback
+    // never emits beside it; an empty installedClis leaves nothing to
+    // advertise under either hint.
+    const reported = await statusJson({ installedClis: () => ['cursor'] });
+    expect(reported.out).toHaveProperty('capsHint');
+    expect(reported.out).not.toHaveProperty('autoCapsHint');
+    const none = await statusJson({ installedClis: () => [], localNodes: async () => null });
+    expect(none.out).not.toHaveProperty('capsHint');
+    expect(none.out).not.toHaveProperty('autoCapsHint');
+  });
+
   it('omits capsHint when no community CLI is installed — there is nothing to add', async () => {
     const { out } = await statusJson({ installedClis: () => [] });
     expect(out).not.toHaveProperty('capsHint');
@@ -526,6 +554,24 @@ describe('phm node contributor status reads the local registry', () => {
       expect(contributorCapsHint(null, { codex: 'ok' }, 'ok', ['devin'])).toBeUndefined();
       expect(contributorCapsHint([], { codex: 'ok' }, 'ok', [])).toBeUndefined();
       expect(contributorCapsHint([node(['build'])], undefined, undefined, ['devin'])).toBe('build,devin');
+    });
+  });
+
+  describe('contributorAutoCapsHint', () => {
+    it('unions the auto-detected lanes — ok providers plus ok gh — with the installed CLIs, deduped and sorted', () => {
+      // The same keep-set contributorCapsHint uses for a verified never-joined
+      // machine, but reachable when the registry cannot be reported: 'ok'
+      // providers and an 'ok' gh verdict only — 'signed-out'/'unknown'/
+      // 'absent' contribute nothing.
+      expect(contributorAutoCapsHint({ codex: 'ok', claude: 'signed-out' }, 'ok', ['cursor', 'devin']))
+        .toBe('codex,cursor,devin,gh');
+      expect(contributorAutoCapsHint({ codex: 'unknown', claude: 'absent' }, 'missing', ['devin']))
+        .toBe('devin');
+    });
+
+    it('answers undefined only for an empty installed-CLI list — the registry never gates it', () => {
+      expect(contributorAutoCapsHint({ codex: 'ok' }, 'ok', [])).toBeUndefined();
+      expect(contributorAutoCapsHint(undefined, undefined, ['aider'])).toBe('aider');
     });
   });
 
@@ -570,6 +616,21 @@ describe('phm node contributor status reads the local registry', () => {
     // the whole-set warning names what --caps replaces.
     expect(body).toContain('re-join with `--caps aider,build,gh`');
     expect(body).toContain('replaces the whole set');
+  });
+
+  it('prints the auto-detect --caps fallback in text mode when the registry cannot be reported', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      // localNodes null leaves capsHint absent, but the auto-detected lanes —
+      // codex 'ok' plus gh's 'ok' default — never read the registry, so the
+      // clause's --caps fallback still names them unioned with the CLIs
+      // rather than dropping them the way naming only the CLIs would.
+      expect(await cmdNodeContributor(['status'], { installedClis: () => ['cursor'], localNodes: async () => null, gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({ codex: 'ok' }), checkout: async () => null, phmPublished: () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    expect(body).toContain('re-join with `--caps codex,cursor,gh` plus any lanes to keep');
+    expect(body).toContain('keeps the lanes a bare join auto-detects');
   });
 
   it('stays silent on installed CLIs in text mode when none are installed', async () => {
