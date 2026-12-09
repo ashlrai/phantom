@@ -5094,11 +5094,30 @@ export async function tick(
       // in metrics/events.jsonl — the per-tool verdict channel the
       // tool-called backlog feed reads but nothing wrote. Only paired
       // tool-use/tool-result calls emit, with the session record's engine
-      // as agent; first-write-wins dedup keeps it idempotent. Best-effort;
+      // as agent; first-write-wins dedup keeps it idempotent. Every
+      // completed pass journals one bounded row to
+      // metrics/improve-tool-telemetry-sync.jsonl like the sibling
+      // producers — a dark sessions dir, a dead telemetry-journal dedup
+      // read or recordEvent refusals at the write boundary used to look
+      // identical to a healthy pass over a quiet window. Best-effort;
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('tool-telemetry-sync', async signal => {
         const { syncToolCallTelemetry } = await import('../metrics/tool-lifecycle.js');
-        const result = await syncToolCallTelemetry({ signal });
+        const { appendToolTelemetrySyncPass, appendMetricsProducerPassError } = await import('../improve/metrics-producer-pass-journal.js');
+        let result;
+        try {
+          result = await syncToolCallTelemetry({ signal });
+        } catch (err) {
+          try {
+            appendMetricsProducerPassError('tool-telemetry-sync', err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (!signal.aborted) {
+          try {
+            appendToolTelemetrySyncPass(result);
+          } catch { /* pass journal is observability only */ }
+        }
         return settleOffTickSyncState('tool-telemetry-sync', result.state);
       }, { deadlineMs: TICK_PHASE_TOOL_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // PR-rating producer: fold unjudged pr.merged telemetry rows into

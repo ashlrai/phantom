@@ -265,23 +265,25 @@ Jobs without dispatch evidence or still awaiting a merge verdict emit
 nothing, unrecorded fields stay absent, and `deployedToProduction` is
 never claimed; it is best-effort, never throws, and writes only under
 `~/.ashlr/metrics`.
-The four outcome-evidence producers — `reward-sync`,
-`pr-telemetry-sync`, `session-telemetry-sync` and
-`outside-pr-telemetry-sync` — journal every completed pass the same
-way: one bounded `{v:1, at, state, signals[], detail}` row per pass to
-`metrics/improve-<job>.jsonl` under the runs dir
-(`src/core/improve/metrics-producer-pass-journal.ts`), healthy passes
-included so each journal doubles as its pass's heartbeat, plus a
+The five outcome-evidence producers — `reward-sync`,
+`pr-telemetry-sync`, `session-telemetry-sync`,
+`outside-pr-telemetry-sync` and `tool-telemetry-sync` — journal every
+completed pass the same way: one bounded `{v:1, at, state, signals[],
+detail}` row per pass to `metrics/improve-<job>.jsonl` under the runs
+dir (`src/core/improve/metrics-producer-pass-journal.ts`), healthy
+passes included so each journal doubles as its pass's heartbeat, plus a
 `pass-error` row for a pass that threw before reporting. The row
 carries the sync's own verdict the tick wrapper used to drop — the
 jobs ledger's read state, degraded join sources (api-spend,
-work-market), `telemetry-unreadable` dedup failures, `invalid`
-recordEvent refusals at the write boundary, reward-writer `conflicts`
-and outside-journal `ignored` rows — classified once into bounded
+work-market), the Verse sessions dir's read state,
+`telemetry-unreadable` dedup failures, `invalid` recordEvent refusals
+at the write boundary, reward-writer `conflicts` and outside-journal
+`ignored` rows — classified once into bounded
 signals (`pass-error`, `src-<name>-<state>`, `invalid-rows`,
 `conflicts-rows`, `ignored-rows`). Designed absences emit no signal: a
 missing join ledger, a missing outside-PR journal on an install that
-never synced one, dedup tallies and truncated tails. Recurring adverse
+never synced one, a missing Verse sessions dir on an install that never
+ran a session, dedup tallies and truncated tails. Recurring adverse
 signals fold into `improve discover` through
 `metrics-producer-pass-backlog.ts` — three adverse rows across two UTC
 days, still seen inside the last day, no clean pass from the same

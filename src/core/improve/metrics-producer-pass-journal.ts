@@ -2,10 +2,10 @@
  * metrics-producer-pass-journal.ts — per-pass journal of the daemon's
  * outcome-evidence producer syncs.
  *
- * Four off-tick jobs on the self-improvement cadence (every twentieth
+ * Five off-tick jobs on the self-improvement cadence (every twentieth
  * maintenance tick while selfImprove is armed, launched together in
- * src/core/daemon/loop.ts) fold fleet and outside evidence into the
- * outcome metrics every scoring and routing consumer reads:
+ * src/core/daemon/loop.ts) fold fleet, outside and session evidence into
+ * the outcome metrics every scoring and routing consumer reads:
  *
  *  - `reward-sync`       (src/core/metrics/reward-feed.ts)
  *                        jobs.jsonl tail + api-spend costs →
@@ -22,6 +22,10 @@
  *                        the outside-PR outcomes journal → pr.opened/
  *                        pr.merged/pr.reverted rows — the community-merge
  *                        half of the outcome channel.
+ *  - `tool-telemetry-sync` (src/core/metrics/tool-lifecycle.ts)
+ *                        the Verse session event logs → tool.called rows
+ *                        in metrics/events.jsonl — the per-tool verdict
+ *                        channel the tool-called backlog feed reads.
  *
  * Each sync's whole verdict — {state, per-source read states, fold and
  * write tallies} — was returned to the tick wrapper and dropped except
@@ -55,7 +59,8 @@
  *  - 'src-<name>-<state>' — one per evidence source whose reported read
  *                          state is adverse, where <name> is the
  *                          source's journal name ('jobs', 'spend',
- *                          'market', 'outsideJournal') and <state> is
+ *                          'market', 'outsideJournal', 'verseSessions')
+ *                          and <state> is
  *                          'missing' | 'unreadable' | 'not-file' |
  *                          'not-dir' | 'too-large'. The jobs ledger signals on every
  *                          non-'read' state — on a fleet with
@@ -66,10 +71,12 @@
  *                          (no spend or market evidence recorded yet)
  *                          and 'not-read' (the jobs tail never reached
  *                          them) are designed absences whose cost stays
- *                          detail-only. 'outsideJournal' signals only
- *                          on 'unreadable'/'not-file' — the outside-PR
- *                          outcomes journal legitimately does not exist
- *                          on an install that has never synced one.
+ *                          detail-only. 'outsideJournal' and
+ *                          'verseSessions' signal only
+ *                          on 'unreadable'/'not-file'/'not-dir' — the
+ *                          outside-PR outcomes journal and the Verse
+ *                          session logs legitimately do not exist on an
+ *                          install that has never synced or run one.
  *  - 'invalid-rows'      — the write boundary refused candidates
  *                          (recordEvent contract or secret-shape
  *                          violations): evidence was folded but dropped
@@ -86,13 +93,16 @@
  *                          not use.
  *
  * Designed absences emit NO signal: 'missing'/'not-read' on the join
- * sources, 'missing' on the outside-PR journal, a truncated 'read'
+ * sources, 'missing' on the outside-PR journal and on the Verse
+ * sessions dir (an install that never ran a Verse session has nothing
+ * to fold), a truncated 'read'
  * (the bounded tail clipping older bytes is normal on a busy fleet —
  * the detail line marks it), duplicate dedup ('skippedRecorded',
  * 'duplicates' — the mechanism working), 'ambiguous'/'undated' fold
  * skips (contested claims and unstamped rows are evidence-shaped, not
- * failures), and a pass over a fleet with self-improvement off — the
- * job simply does not launch, which is expected silence.
+ * failures), the tool fold's 'unpaired'/'invalidResults'/'capped'
+ * bounded-loss tallies, and a pass over a fleet with self-improvement
+ * off — the job simply does not launch, which is expected silence.
  *
  * Honesty rules: the row records only what the pass reported —
  * signals derive from the result's own fields, detail is the pass's
@@ -113,19 +123,22 @@ import type { RewardFeedResult } from '../metrics/reward-feed.js';
 import type { PrLifecycleSyncResult } from '../metrics/pr-lifecycle.js';
 import type { SessionLifecycleSyncResult } from '../metrics/session-lifecycle.js';
 import type { OutsidePrLifecycleSyncResult } from '../metrics/outside-pr-lifecycle.js';
+import type { ToolTelemetrySyncResult } from '../metrics/tool-lifecycle.js';
 
-/** The four producer job names — also the improve-<name>.jsonl journal suffix. */
+/** The five producer job names — also the improve-<name>.jsonl journal suffix. */
 export type MetricsProducerName =
   | 'reward-sync'
   | 'pr-telemetry-sync'
   | 'session-telemetry-sync'
-  | 'outside-pr-telemetry-sync';
+  | 'outside-pr-telemetry-sync'
+  | 'tool-telemetry-sync';
 
 export const METRICS_PRODUCER_NAMES: readonly MetricsProducerName[] = [
   'reward-sync',
   'pr-telemetry-sync',
   'session-telemetry-sync',
   'outside-pr-telemetry-sync',
+  'tool-telemetry-sync',
 ];
 
 /** Signal keys kept per row; the vocabulary is bounded by the source count plus the pass-level keys. */
@@ -385,6 +398,45 @@ export function appendOutsidePrTelemetrySyncPass(result: OutsidePrLifecycleSyncR
       ['recorded', result.recorded],
       ['invalid', result.invalid],
       ['trunc', result.truncated],
+    ],
+  }, opts);
+}
+
+/**
+ * tool-telemetry-sync: Verse session event logs → events.jsonl
+ * tool.called. The result's own `state` doubles as the sessions-dir
+ * read state for the dir-level outcomes ('read'/'missing'/'unreadable'/
+ * 'not-dir'); 'telemetry-unreadable' and 'error' are pass-level failures
+ * the shared ERROR_STATES vocabulary already classifies, so the source
+ * cell carries them unfiltered and they never mint a src- signal.
+ * 'missing' stays a designed absence — an install that has never run a
+ * Verse session has no sessions dir to fold — while 'unreadable' and
+ * 'not-dir' are never designed. 'invalid' is the recordEvent refusal
+ * count at the write boundary; 'capped', 'unpaired' and
+ * 'invalidResults' are designed bounded-loss tallies, detail only.
+ */
+export function appendToolTelemetrySyncPass(result: ToolTelemetrySyncResult, opts: { now?: Date; runsDir?: string; journalPath?: string } = {}): void {
+  appendPass('tool-telemetry-sync', {
+    state: result.state,
+    sources: [
+      { name: 'verseSessions', state: result.state, missingAdverse: false },
+    ],
+    countSignals: [
+      { key: 'invalid-rows', count: result.invalid },
+    ],
+    tallies: [
+      ['sessions', result.sessions],
+      ['filesScanned', result.filesScanned],
+      ['filesTrunc', result.filesTruncated],
+      ['uses', result.uses],
+      ['results', result.results],
+      ['unpaired', result.unpaired],
+      ['invalidResults', result.invalidResults],
+      ['candidates', result.candidates],
+      ['skipped', result.skippedRecorded],
+      ['recorded', result.recorded],
+      ['invalid', result.invalid],
+      ['capped', result.capped],
     ],
   }, opts);
 }

@@ -1,6 +1,9 @@
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AshlrConfig, DaemonTick } from '../src/core/types.js';
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
+import { metricsProducerPassJournalPath } from '../src/core/improve/metrics-producer-pass-journal.js';
 
 const healthyReflection = () => ({
   report: {}, reportPath: '/learn/reports/1.json',
@@ -133,6 +136,13 @@ it('settles producer off-tick jobs from the state their sync reports', async () 
   expect(await settled('telemetry-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'telemetry-feed marker journal exceeds read cap' });
   // 'missing' is a designed absence: skipped with the reason, never a failure.
   expect(await settled('tool-telemetry-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'tool-telemetry-sync: missing' });
+  // ...but the completed pass still journaled its heartbeat row — the
+  // designed absence is recorded evidence, not silence.
+  const toolJournal = metricsProducerPassJournalPath('tool-telemetry-sync');
+  expect(existsSync(toolJournal)).toBe(true);
+  const toolRows = (await readFile(toolJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(toolRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
+  expect(toolRows.at(-1)!.detail).toContain('verseSessions:missing');
   // 'read'/'ok' settles clean.
   expect(await settled('empty-tag-sync')).toMatchObject({ lastStatus: 'ok' });
   // An unmocked ledger-fold sync on an empty runs dir reports 'missing' too.
