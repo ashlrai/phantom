@@ -44,6 +44,7 @@ import {
 import type { OversightSnapshot } from './fleet/oversight-export.js';
 import { readDecisions } from './fleet/decisions-ledger.js';
 import { DROP_JOB_LANES, DROP_JOB_TIERS, DropJobExistsError, DropJobValidationError, resolveDropJobRoot, writeDropJob } from './fleet/drop-job-writer.js';
+import { SURFACES } from './fleet/surface-owner.js';
 import { STRAY_ID_PATTERN } from './fleet/stray-slots.js';
 import { listProposals } from './inbox/store.js';
 import { FLEET_APPS } from './fleet/app-await.js';
@@ -3855,6 +3856,23 @@ const TOOLS: NativeToolImpl[] = [
     handler: async args => {
       const { handleFleetClaimExecutionTool } = await import('./fleet/claim-execution-mcp.js');
       return handleFleetClaimExecutionTool(args);
+    },
+  },
+  {
+    name: 'ashlr_fleet_surface_owner',
+    description: 'Read-only sanitized ownership evidence for a named comms surface — the same readSurfaceOwner projection `phm fleet surface-owner <surface>` and the isolated fleet server\'s fleet_surface_owner serve through the one shared adapter in src/core/fleet/surface-owner-mcp.ts, where ashlr_fleet_coordination_claims lists the live advisory claim rows, ashlr_fleet_claim_execution joins claims to worker processes and ashlr_agent_bus_claims reads the separate bus claim-store table — none answers "who owns the Slack bridge, the iMessage bridge, the Dot handoff or the coordination ledger itself right now, with what evidence" in one call, so an MCP-connected agent on the native gateway had to shell out to `phm` or reach for the isolated fleet server before routing comms-surface work. Requires exactly `surface` — one of slack-bridge, imessage-bridge, dot-handoff or coordination — every other key, caller root, path, cwd or option is refused before any store read because the shared gateway has no per-caller scope the read could narrow to. The result is the sanitized report: schemaVersion 1, authority \'none\', surface, asOf, owner (\'UNKNOWN\' when no single live Hub-repo claim names the surface — never an invented owner), ownerSource (\'advisory-claim\' or \'none\'), liveClaims (id, agent label, expiresInSeconds — claim task text never leaves the reader), lastLanded (newest landed job/PR/path evidence or null), scannedPaths, reasons and the note authority line, plus MCP metadata. A coordination board that cannot be read reports owner UNKNOWN with the missing-ledger reason and a git history read that fails or stalls past the five-second deadline reports the bounded read-deadline/reader-failed reason — unknown stays unknown, never an invented owner or a fabricated landed row. Read-only: the read joins the coordination board and bounded origin/master history only, writes nothing, claims nothing, sends nothing and grants no dispatch, claim or merge authority; claims are advisory coordination, never execution authority, and landed history never promotes itself to owner.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        surface: { type: 'string', enum: Object.keys(SURFACES) },
+      },
+      required: ['surface'],
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleFleetSurfaceOwnerTool } = await import('./fleet/surface-owner-mcp.js');
+      return handleFleetSurfaceOwnerTool(args);
     },
   },
 ];

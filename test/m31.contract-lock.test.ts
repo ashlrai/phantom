@@ -189,6 +189,7 @@ describe('native MCP tool surface lock', () => {
       'ashlr_fleet_coordination_inbox:read',
       'ashlr_fleet_coordination_returns:read',
       'ashlr_fleet_status:read',
+      'ashlr_fleet_surface_owner:read',
       'ashlr_forum:read',
       'ashlr_forum_write:append',
       'ashlr_health:read',
