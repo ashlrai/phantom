@@ -89,6 +89,36 @@ describe('phm lanes yield', () => {
     expect(JSON.parse(out.mock.calls.at(-1)![0])).toMatchObject({ schema: 'lanes.fit.v1', lane: 'claude', known: true });
   });
 
+  it('discloses a retained-tail ledger read as ledgerTruncated on yield and fit', async () => {
+    await home(ledger);
+    const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    // The fixture ledger is ~2 KiB; a 512-byte bound keeps only its tail.
+    expect(await cmdLanes(['yield', '--json'], { jobsLedgerBytes: 512 })).toBe(0);
+    const report = JSON.parse(out.mock.calls.at(-1)![0]);
+    expect(report.schema).toBe('lanes.yield.v1');
+    expect(report.known).toBe(true);
+    expect(report.ledgerTruncated).toBe(true);
+    expect(await cmdLanes(['fit', '--lane', 'claude', '--json'], { jobsLedgerBytes: 512 })).toBe(0);
+    const fit = JSON.parse(out.mock.calls.at(-1)![0]);
+    expect(fit.schema).toBe('lanes.fit.v1');
+    expect(fit.known).toBe(true);
+    expect(fit.ledgerTruncated).toBe(true);
+    // The same ledger under a bound that holds it reports no cut.
+    expect(await cmdLanes(['yield', '--json'], { jobsLedgerBytes: 1024 * 1024 })).toBe(0);
+    expect(JSON.parse(out.mock.calls.at(-1)![0]).ledgerTruncated).toBe(false);
+    expect(await cmdLanes(['fit', '--lane', 'claude', '--json'], { jobsLedgerBytes: 1024 * 1024 })).toBe(0);
+    expect(JSON.parse(out.mock.calls.at(-1)![0]).ledgerTruncated).toBe(false);
+  });
+
+  it('prints the retained-tail note in text mode when the ledger was cut', async () => {
+    await home(ledger);
+    const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    expect(await cmdLanes(['yield'], { jobsLedgerBytes: 512 })).toBe(0);
+    expect(out.mock.calls.map(c => String(c[0])).some(l => l.includes('newest') && l.includes('metrics/jobs.jsonl'))).toBe(true);
+    expect(await cmdLanes(['fit', '--lane', 'claude'], { jobsLedgerBytes: 512 })).toBe(0);
+    expect(out.mock.calls.map(c => String(c[0])).some(l => l.includes('newest') && l.includes('metrics/jobs.jsonl'))).toBe(true);
+  });
+
   it('gives every lane a verdict and honours --since', async () => {
     const zai = Array.from({ length: 20 }, (_, i) => [
       JSON.stringify({ event: 'launch', job: `z${i}`, lane: 'zai', size: 'md', ts: '2026-11-19T10:00:00.000Z' }),
