@@ -45,6 +45,20 @@ For `off-tick`, `durationMs: 0` is handoff metadata, not a work result.
 previous settlement's `lastStatus`, `lastDurationMs`, `lastSettledAt` and
 `lastError` when available. These entries do not affect the tick outcome.
 
+The state-reporting producer syncs — `reward-sync`, `pr-telemetry-sync`,
+`session-telemetry-sync`, `outside-pr-telemetry-sync`, `tool-telemetry-sync`,
+`telemetry-sync`, `skill-nudge`, `empty-tag-sync` and `model-cap-sync` — never
+throw; they return a `state` describing the health of the ledger or journal
+they folded. Each job settles its off-tick phase from that state through
+`settleOffTickSyncState` (`src/core/daemon/off-tick-jobs.ts`): `read`/`ok`
+settles clean, a designed absence (`missing`, `skipped`) settles `skipped`
+with its reason, and every degraded state (`unreadable`, `not-file`,
+`not-dir`, `too-large`, `telemetry-unreadable`) or `error` throws inside the
+job so the run records `degraded` with the detail as `lastError`. Before this
+mapping the result was discarded and every pass recorded `ok`, so a persistently
+failing evidence pipeline looked healthy; recurring `degraded` runs are what
+the tick-health backlog feed counts into work.
+
 Resident non-dry-run ticks keep self-heal and ancillary maintenance in-tick.
 Self-heal holds the outward mutation fence while verifying repositories, and
 its post-heal backlog refresh runs before selection. Ancillary's regression

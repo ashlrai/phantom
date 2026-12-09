@@ -1370,7 +1370,12 @@ ledger. `DaemonTickPhaseStatus` includes `off-tick`, excluded from tick outcomes
 `launchOffTickJob(name, run, opts)` synchronously records an off-tick launch or
 existing run. Jobs are single-flight until both bounded and inner work settle.
 `offTickJobsSnapshot()` returns metadata only; `cancelOffTickJobs(graceMs?)`
-aborts running jobs and bounds shutdown waiting.
+aborts running jobs and bounds shutdown waiting. `settleOffTickSyncState(sync,
+state, detail?)` maps a state-reporting producer sync's result onto the phase
+outcome for the job's run function to return: `read`/`ok` settles clean,
+`missing`/`skipped` settles `skipped` with the detail or `<sync>: <state>` as
+the reason, and every other state throws so the run records `degraded` with
+the detail as `lastError`.
 Resident non-once ticks enable `offTickMaintenance` (ignored for dry runs):
 self-heal and ancillary run single-flight in the background, and auto-merge
 precedes backlog refresh. Direct and once ticks retain in-tick maintenance.
@@ -7355,6 +7360,12 @@ match, never an error and never a widened one.
 
 `src/core/agents/bus-identity.ts`: `stableAgentId(handle): string` (`agt_` + 20 hex),
 `agentAddress(handle)`, `resolveAgent(registry, ref)`, `agentLabels(identity)`,
+`agentIdentityRunsOnProvider(identity, provider)` (the `phm agents bus id
+list --provider` read predicate: true when any runtime the identity recorded
+runs on the provider — the whole card stays, never a narrowed runtime list —
+so an identity that ran on several providers answers under each; seat
+participants match on their own `provider` field and registry channels stay
+unfiltered context),
 `agentIdentityKeys(options?)`, `agentAddressMatcher(identityOf, label)`,
 `agentRefAddressMatcher(ref, registry, identityOf?)` (the read-filter
 predicate every caller-supplied agent ref shares — `inbox`/`channel read`
@@ -8425,7 +8436,19 @@ print but never authenticated, while the VERIFIED/DRIFT/UNKNOWN verdict
 stays on the exit code no frame can forge and an unreadable store frames
 its own `state:`/`missing=` line rather than an invented verified pair;
 `--json` carries the block as `framed` beside the full
-`fleet.claim-drift.v1` result the same way.
+`fleet.claim-drift.v1` result the same way. `readClaimStoreDrift`'s
+`ClaimDriftDeps` gains an optional `key` claim-key filter and a
+`scanInbox` seam (default `scanBusInbox`): a drift row names an envelope
+id and no body, so `--key` joins each candidate id through the tolerant
+retained-store scan and keeps a row only when its id resolves to a live
+receipt whose body declares a claim key overlapping the query under the
+same `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict every bus read's
+`--key` applies; the filter narrows only `busOnly`/`coordOnly`/
+`ownerMismatch` — `matched`, `state`, `bus`, `coordination`, `missing`
+and `asOf` stay the unfiltered two-store verdict — and the report echoes
+`key` with `keySource` (`available`/`missing`/`unavailable`/`invalid`)
+and `keySkippedRows` coverage qualifiers, emptying the row lists rather
+than passing an unproven join off as the scoped answer.
 `src/core/fleet/claim-store-reconcile.ts` exports
 `resolveClaimStoreDrift(deps?)` (`ClaimDriftResolveDeps` extends
 `ClaimDriftDeps` with injectable `releaseJournal`/`releaseCoordination`),
@@ -8892,7 +8915,15 @@ original endpoint pair never matches,
 `group:<room>:<topic>` address carrying that exact topic component — the
 same `groupAddressTopicOf` match every bus read's `--topic` applies,
 composing with `channel` into one room and one topic — `bodyKind` the
-original envelope kind, `key` keeps letters whose retained ORIGINAL
+original envelope kind, `job` keeps letters whose retained ORIGINAL
+envelope body names that job id under the same `busBodyJobMatch`
+citation rule every bus read's `--job` applies — a `work.post`/
+`status`/`result` or wake `jobId`, a `worker-handoff` `taskId` or a
+`job:<id>` thread label, read off the same `payload.envelope.body` the
+sink retains only when the payload fit the wire bound, so a
+`payloadDropped` letter, a report that kept no envelope or a body
+naming no job never matches and unknown stays out — `key` keeps
+letters whose retained ORIGINAL
 envelope body (`payload.envelope.body`, present only when the sink kept
 the full original transport envelope) declares a claim key overlapping
 the value under the same `busBodyClaimKeyMatch`/`claimKeysOverlap`

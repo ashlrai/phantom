@@ -566,7 +566,19 @@ the CLI this process detected (`self: true`, `cli`). A well-formed ref that
 names no identity is `unknown`, a non-label ref `invalid`, an unreadable
 registry `unavailable` and a missing `PHM_AGENT_ID` on the self path `unset` —
 unknown identity state is reported, never guessed, and the read writes
-nothing. `--frame <cli>` on the registry reads prints the same lines as one
+nothing. `phm agents bus id list` is the whole-roster read of the same join —
+every registered identity card beside the registry channels and the
+bot-seat participant projection — and `--provider <p>` narrows it to one
+provider (`grokbot`, `openai-dot`, `codex-cmp`, `codex-personal`, `devin`,
+`cursor-cloud`, `claude`, `glm`, `stacksync` or `local`): an identity stays
+when any runtime it recorded runs on that provider — the whole card, never
+a narrowed runtime list — a seat participant stays when its own `provider`
+equals it, and the registry channels pass through unfiltered because channel
+definitions carry no provider, the same registry-context rule `work mine`'s
+channels section follows under `--job`/`--contains`. A provider nothing runs
+on is an honest empty roster rather than an error, a malformed value is a
+usage error before the store is read, and the JSON result echoes the applied
+`provider` beside the filtered `identities` and `participants`. `--frame <cli>` on the registry reads prints the same lines as one
 bounded block marked untrusted: `id list` and `id show` under BEGIN/END
 UNTRUSTED AGENT BUS IDENTITIES markers — handles, `agt_` ids, aliases,
 display names, runtime strings, member channels and the seat-participant
@@ -4210,7 +4222,7 @@ tallies. `fleet_bus_dead_letters` (the isolated fleet MCP tool) serves the
 same read with the same filters as arguments — `reason`, `id`, the
 `from`/`excludeFrom`/`to` original-party matchers, the `with`↔`to`
 exchange pairwise, `channel`/`topic` on the
-original recipient's room address, `bodyKind`, `key`, `priority`,
+original recipient's room address, `bodyKind`, `job`, `key`, `priority`,
 `since`/`before`, `contains` and `limit` — under server-owned roots, where `fleet_bus_status`
 reports only the pending count by reason and `fleet_comms_inbox` keeps
 letters inside its capped mixed page. `ashlr_agent_bus_dead_letters` (the
@@ -4240,7 +4252,11 @@ ORIGINAL `to`/`from` in either direction, replacing the `--to` recipient
 narrowing so both legs of the exchange list, requiring `--to`, and never
 matching a report that proves no original endpoint pair —
 `--channel`/`--topic` on the original recipient's room address
-and `--body-kind` on the original kind — and `--key` on the claim keys
+and `--body-kind` on the original kind — `--job` on the job id the
+retained ORIGINAL envelope body names under the same `busBodyJobMatch`
+citation rule every bus read's `--job` applies (a `work.post`/`status`/
+`result` or wake `jobId`, a `worker-handoff` `taskId` or a `job:<id>`
+thread label), and `--key` on the claim keys
 the retained ORIGINAL envelope body declares, read from
 `payload.envelope.body` the sink keeps only when the payload fit the wire
 bound under the same `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict
@@ -4464,7 +4480,23 @@ coordination table — reporting every live row one store holds without the
 other (`busOnly`, `coordOnly`) and every joined pair whose owners disagree
 (`ownerMismatch`) as `fleet.claim-drift.v1`; `agents bus status`'s
 `claimDrift` probe, `work mine`'s `claimDrift` section and the unified
-inbox's `claim-drift` source serve the same read. `--resolve` is the write
+inbox's `claim-drift` source serve the same read. `--key <claimKey>`
+narrows the three row lists to drift rows whose claimed envelope id
+resolves to a live retained bus receipt whose body declares a claim key
+overlapping it — the same `busBodyClaimKeyMatch`/`claimKeysOverlap`
+verdict every bus read's `--key` applies, joined through the tolerant
+`scanBusInbox` retained-store scan the hop-log `--key` read runs; a body
+declaring no key and an id no live receipt resolves never match.
+`matched`, `state`, `bus`, `coordination`, `missing` and `asOf` stay the
+unfiltered two-store verdict, so the scoped row lists can never pass a
+partial join off as the store's own verdict; the report echoes `key` and
+names the join's coverage as `keySource` (`available`, `missing` on a
+verified-absent bus inbox, `unavailable` when the message store cannot
+be read — rows empty, never widened — or `invalid` for a value
+`parseClaimKey` rejects) plus `keySkippedRows` when the scan proves a
+damaged-row count, and the text `state:` line prints the same
+`key=`/`keySource=`/`keySkipped=` qualifiers. `--key` never combines with
+`--resolve`, which heals every reported row. `--resolve` is the write
 path (`resolveClaimStoreDrift` in `src/core/fleet/claim-store-reconcile.ts`,
 reported as `fleet.claim-drift-resolve.v1`): each reported row is healed
 through the same owner-authorized primitives a seat handoff uses — a
