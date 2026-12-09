@@ -1018,9 +1018,14 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // allowlisted paths, no execution) and names the caps it cannot back, so
     // "is my node ready" answers honestly weeks after the join. A standalone
     // registry only ever holds this machine's nodes, so the check is exact.
+    // Like signedOutFor the clause carries the consequence and the fix, not
+    // just the flag: jobs requiring an unbacked cap still route here and fail
+    // until the CLI is installed (the live re-check clears the flag the moment
+    // it is — no re-join) or the node rejoins without the cap.
     const unverifiedFor = (nodeId: string): string => {
       const caps = notes?.unverifiedCaps?.get(nodeId);
-      return caps !== undefined && caps.length > 0 ? ` unverified-caps=${caps.join(',')}` : '';
+      if (caps === undefined || caps.length === 0) return '';
+      return ` unverified-caps=${caps.join(',')} — no agent CLI found on this machine; jobs requiring these caps fail until the CLI is installed (or rejoin without the cap)`;
     };
     // The join's providerSignIn warning is the same one-shot class: caps are
     // frozen at join and no beat re-probes a provider's sign-in, so a node
