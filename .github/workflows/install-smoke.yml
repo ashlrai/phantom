@@ -121,7 +121,95 @@ jobs:
           }
           $env:PHANTOM_TARBALL = $full
           $env:PHANTOM_INTEGRITY = $integrity
+          # Hosted Windows runners own C:\Users\runneradmin as BUILTIN\Administrators
+          # (S-1-5-32-544), which Tier-1 windows-file-authority.ts refuses on validate.
+          # Use a disposable runner-owned USERPROFILE for the positive install smoke,
+          # and verify the deterministic wrong-owner failure against a separate
+          # S-1-5-32-544-owned fixture without running npm install twice (~10m saved).
+          $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+          if (-not $currentUser) { throw 'Failed to resolve current Windows runner SID' }
+          $adminSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
+
+          function Set-OwnedPrivateDir([string]$DirPath, [System.Security.Principal.SecurityIdentifier]$OwnerSid) {
+            New-Item -ItemType Directory -Force -Path $DirPath | Out-Null
+            $acl = Get-Acl -LiteralPath $DirPath
+            $acl.SetOwner($OwnerSid)
+            $acl.SetAccessRuleProtection($true, $false)
+            $acl.SetAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+              $OwnerSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+            Set-Acl -LiteralPath $DirPath -AclObject $acl
+            $actual = (Get-Acl -LiteralPath $DirPath).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+            if ($actual -ne $OwnerSid.Value) {
+              throw "Failed to set owner on ${DirPath}: actual=$actual expected=$($OwnerSid.Value)"
+            }
+          }
+
+          $smokeHome = Join-Path $env:RUNNER_TEMP 'phantom-smoke-home'
+          $smokeAshlr = Join-Path $smokeHome '.ashlr'
+          $legacyParentChain = @(
+            $smokeHome,
+            $smokeAshlr,
+            (Join-Path $smokeAshlr 'locks'),
+            (Join-Path $smokeAshlr 'services'),
+            (Join-Path $smokeHome 'AppData'),
+            (Join-Path $smokeHome 'AppData\Roaming'),
+            (Join-Path $smokeHome 'AppData\Roaming\Microsoft'),
+            (Join-Path $smokeHome 'AppData\Roaming\Microsoft\Windows'),
+            (Join-Path $smokeHome 'AppData\Roaming\Microsoft\Windows\Start Menu'),
+            (Join-Path $smokeHome 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs'),
+            (Join-Path $smokeHome 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup')
+          )
+          foreach ($dir in $legacyParentChain) {
+            Set-OwnedPrivateDir $dir $currentUser
+          }
+
+          $env:USERPROFILE = $smokeHome
+          $env:HOME = $smokeHome
+          "USERPROFILE=$smokeHome" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "HOME=$smokeHome" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
           & ./scripts/install.ps1
+
+          # Deterministic negative check: wrong-owner S-1-5-32-544 .ashlr must still
+          # fail closed with the exact Tier-1 diagnostic via an isolated child process.
+          $negHome = Join-Path $env:RUNNER_TEMP 'phantom-smoke-neg-home'
+          $negAshlr = Join-Path $negHome '.ashlr'
+          Set-OwnedPrivateDir $negHome $currentUser
+          Set-OwnedPrivateDir $negAshlr $adminSid
+          $negOwner = (Get-Acl -LiteralPath $negAshlr).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+          if ($negOwner -eq $currentUser.Value) {
+            throw "Negative fixture owner unexpectedly equals current runner SID ($($currentUser.Value))"
+          }
+          try {
+            $phmCmd = Join-Path $env:LOCALAPPDATA 'phantom\phm.cmd'
+            if (-not (Test-Path -LiteralPath $phmCmd)) {
+              throw "Expected installed phm.cmd at $phmCmd"
+            }
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = (Get-Command pwsh -ErrorAction Stop).Source
+            $psi.Arguments = "-NoProfile -NonInteractive -Command `"& '$phmCmd' daemon install`""
+            $psi.WorkingDirectory = (Get-Location).Path
+            $psi.EnvironmentVariables['USERPROFILE'] = $negHome
+            $psi.EnvironmentVariables['HOME'] = $negHome
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            if (-not $proc) { throw 'Failed to start child pwsh process for negative install-smoke check' }
+            $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+            $stderrTask = $proc.StandardError.ReadToEndAsync()
+            $proc.WaitForExit()
+            $negOut = $stdoutTask.GetAwaiter().GetResult() + "`n" + $stderrTask.GetAwaiter().GetResult()
+            if ($proc.ExitCode -eq 0) {
+              throw "Expected nonzero exit code on wrong-owner fixture ($adminSid); stdout/stderr:`n$negOut"
+            }
+            if ($negOut -notmatch 'unsafe Windows directory authority: wrong-owner') {
+              throw "Child pwsh failed with unexpected diagnostic (exit=$($proc.ExitCode)); stdout/stderr:`n$negOut"
+            }
+          } finally {
+            Set-OwnedPrivateDir $negAshlr $currentUser
+            Remove-Item -LiteralPath $negHome -Recurse -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Doctor, daemon start, status, and stop
         shell: pwsh
