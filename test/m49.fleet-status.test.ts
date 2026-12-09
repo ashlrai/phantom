@@ -789,7 +789,10 @@ function writeDaemonLock(home: string, heartbeatAt: string, pid = process.pid): 
 // HOME isolation
 // ---------------------------------------------------------------------------
 
-describe('buildFleetStatus — read-only aggregation (M49)', () => {
+describe(
+  'buildFleetStatus — read-only aggregation (M49)',
+  { timeout: process.platform === 'win32' ? 90_000 : 15_000 },
+  () => {
   it('reports operational learning as inactive without authenticated decisions and eligible assignments', async () => {
     const status = await buildFleetStatus(baseConfig());
 
