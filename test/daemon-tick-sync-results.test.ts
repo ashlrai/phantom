@@ -2,6 +2,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AshlrConfig, DaemonTick } from '../src/core/types.js';
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
 
+const healthyReflection = () => ({
+  report: {}, reportPath: '/learn/reports/1.json',
+  playbooks: { playbooks: [], persisted: [], local: true, didPersist: true },
+  tuning: { suggestions: 0, hypothesesAccepted: [] as string[] },
+});
 const mocks = vi.hoisted(() => ({
   heal: vi.fn(), ancillary: vi.fn(), reflection: vi.fn(), backlog: vi.fn(), dispatch: vi.fn(), merge: vi.fn(),
   scorecard: vi.fn(() => ({ wrote: false })),
@@ -67,7 +72,7 @@ beforeEach(() => {
   mocks.merge.mockResolvedValue({ merged: 0 });
   mocks.heal.mockResolvedValue({ checked: 0, broken: [], healItems: [] });
   mocks.ancillary.mockResolvedValue(undefined);
-  mocks.reflection.mockResolvedValue(undefined);
+  mocks.reflection.mockResolvedValue(healthyReflection());
   mocks.rewardSync.mockResolvedValue({ state: 'read' });
   mocks.telemetrySync.mockResolvedValue({ state: 'ok' });
   mocks.toolSync.mockResolvedValue({ state: 'read' });
@@ -147,6 +152,7 @@ it('keeps a healthy reported state settling ok', async () => {
   expect(await settled('retro-sweep-sync')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('eval-prs-export')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('learn-propose')).toMatchObject({ lastStatus: 'ok' });
+  expect(await settled('reflection')).toMatchObject({ lastStatus: 'ok' });
 }, 20_000);
 
 it('records degraded when the remaining syncs report failure states', async () => {
@@ -203,6 +209,44 @@ it('records skipped when the remaining syncs report designed absences', async ()
   expect(await settled('retro-sweep-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'retro-sweep-sync: fresh' });
   expect(await settled('experiment-stamp')).toMatchObject({ lastStatus: 'skipped', lastError: 'experiment-stamp: journal missing' });
   expect(await settled('eval-prs-export')).toMatchObject({ lastStatus: 'skipped', lastError: 'gh not available' });
+}, 20_000);
+
+it('settles reflection degraded on the stage failures the cycle swallows', async () => {
+  clearCadence();
+  // runReflectionCycle never throws: a refused snapshot write, a playbook
+  // pass that never completed, a short genome append count and a thrown
+  // tuning derivation all ride the result — the job must not record ok.
+  mocks.reflection.mockResolvedValue({
+    report: {}, reportPath: null,
+    playbooks: { playbooks: [{}, {}], persisted: [{}], local: true, didPersist: true },
+  });
+
+  const result = await tickWithLedger();
+  expect(result.reason).toBe('ok');
+
+  expect(await settled('reflection')).toMatchObject({
+    lastStatus: 'degraded',
+    lastError: 'reflection: report snapshot not persisted; playbook persist 1/2; tuning derivation failed',
+  });
+}, 20_000);
+
+it('settles reflection degraded when the playbook pass never completes', async () => {
+  clearCadence();
+  // didPersist:false under persist:true means distillAndPersist threw — the
+  // cycle substitutes its empty default, which the count check cannot see.
+  mocks.reflection.mockResolvedValue({
+    report: {}, reportPath: '/learn/reports/1.json',
+    playbooks: { playbooks: [], persisted: [], local: true, didPersist: false },
+    tuning: { suggestions: 0, hypothesesAccepted: [] },
+  });
+
+  const result = await tickWithLedger();
+  expect(result.reason).toBe('ok');
+
+  expect(await settled('reflection')).toMatchObject({
+    lastStatus: 'degraded',
+    lastError: 'reflection: playbook distillation failed',
+  });
 }, 20_000);
 
 const tickAcePlaybook = async (): Promise<DaemonTick> => {

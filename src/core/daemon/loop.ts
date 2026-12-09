@@ -4932,9 +4932,29 @@ export async function tick(
       (liveCfg.foundry as Record<string, unknown>)?.['selfImprove'] !== true ||
       state.ticks.length % 20 !== 0
     ) return;
-    const run = async (signal: AbortSignal): Promise<void> => {
+    const run = async (signal: AbortSignal): Promise<unknown> => {
       const { runReflectionCycle } = await import('../learn/reflect.js');
-      await runReflectionCycle(liveCfg, { signal });
+      const result = await runReflectionCycle(liveCfg, { signal });
+      if (signal.aborted) return skipTickPhase('reflection: aborted');
+      // runReflectionCycle never throws — each stage's failure rides the
+      // result instead, and discarding it recorded every pass ok: a refused
+      // snapshot write, a playbook pass that never ran to completion, a
+      // genome append that did not land, or a thrown hypothesis derivation
+      // all looked identical to a healthy cycle. With selfImprove on — the
+      // only state the gate above lets this job launch under — each is a
+      // real write-back failure; settle degraded like the sibling syncs so
+      // recurring breakage reaches the tick-health backlog feed.
+      if ((liveCfg.foundry as Record<string, unknown>)?.['selfImprove'] !== true) return;
+      const failures: string[] = [];
+      if (result.reportPath === null) failures.push('report snapshot not persisted');
+      if (result.playbooks.didPersist !== true) failures.push('playbook distillation failed');
+      else {
+        const distilled = result.playbooks.playbooks.length;
+        const persisted = result.playbooks.persisted.length;
+        if (persisted < distilled) failures.push(`playbook persist ${persisted}/${distilled}`);
+      }
+      if (result.tuning === undefined) failures.push('tuning derivation failed');
+      if (failures.length > 0) throw new Error(`reflection: ${failures.join('; ')}`);
     };
     if (offTickMaintenance) {
       launchOffTickJob('reflection', run, {
