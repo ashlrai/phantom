@@ -23,7 +23,8 @@ export function boardInputs(board: unknown): { threads: LadderThread[]; claims: 
     threads.push({ threadKey, label: threadKey, at });
     // The board's own RUNNING verdict is the only live-evidence time this read carries.
     claims.push({ threadKey, owner: text(it['owner']), claimId: text(it['claimReceipt']), at: text(it['asOf']),
-      liveAt: it['state'] === 'RUNNING' ? text(it['asOf']) : null });
+      liveAt: it['state'] === 'RUNNING' ? text(it['asOf']) : null,
+      liveSource: it['state'] === 'RUNNING' ? text(it['source']) : null });
   }
   return { threads, claims };
 }
