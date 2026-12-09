@@ -15,12 +15,19 @@ evidence, unknown reasons, and proposed update-branch commands.
 
 An additive `repairShadow` object is a deterministic advisory sample for offline
 repair-routing evaluation. Its first supported class, `refresh-generated-docs`,
-covers the exact generated-doc assertions on Phantom across four surfaces
-(`cli-docs`, `cli-reference`, `codemap` and `versioned-docs`); a second class,
-`refresh-generated-adapters`, covers the two `capabilities/generated` freshness
-assertions in `test/caps-registry.test.ts` as the `caps-adapters` surface (the
-repair there is `phm caps generate`, not a docs regen). Each class emits its own
-candidate when both drift at once. A candidate needs verified master
+covers the exact generated-doc assertions on Phantom across five surfaces
+(`cli-docs`, `cli-reference`, `codemap`, `versioned-docs` and `docs-llms`); a
+second class, `refresh-generated-adapters`, covers the two
+`capabilities/generated` freshness assertions in `test/caps-registry.test.ts` as
+the `caps-adapters` surface (the repair there is `phm caps generate`, not a docs
+regen); a third class, `refresh-generated-manifest`, covers the clean-tree job's
+`scripts/canonical-launcher-digests.json > (generated)` identity as the
+`launcher-digests` surface (the repair is
+`canonical-launcher-digests.mjs --write`, not a docs regen). The `docs-llms`
+surface is the same `docs/llms.txt` drift seen through the clean-tree job's own
+`(generated)` group identity rather than the docs-sync vitest assertion, and it
+folds into the same `refresh-generated-docs` candidate. Each class emits its own
+candidate when several drift at once. A candidate needs verified master
 failure and at least two unaffected PRs on distinct exact heads per assertion.
 It groups overlapping PRs once and returns at most eight example heads, without
 logs, excerpts, or free-form text. It is not a queue entry, authorization, or a
