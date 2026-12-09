@@ -106,6 +106,8 @@ phm comms-agent drafts --status pending --frame claude
 phm comms-agent inbox --class person --frame claude
 phm comms-agent runs --json
 phm comms-agent runs --since 1d --limit 20 --json
+phm comms-agent sends --json
+phm comms-agent sends --transport email --to known@example.com --since 1d --json
 phm comms-agent intake --file drop.json --json
 cat drop.json | phm comms-agent intake --file - --json
 ```
@@ -253,6 +255,31 @@ accept the same set. With no pass ever completed the journal is
 verified-empty and the page is an honest empty list — `matched` 0 — never
 an error and never a fabricated count, and an unfiltered page's `runs[0]`
 is the same record `status.lastRun` reports.
+
+`sends` pages the send log `status.sendsLogged` only counts — every verified
+`send-log.jsonl` record of a completed send, newest first — so the delivery
+audit is one bounded read rather than run-record outcome aggregates. Each
+entry carries the send's own routing fields — completion `at`, transport,
+recipient and `result` (`sent`) — and never its `credentialHandle`: the log
+keeps the `phm_…` secrets handle name, but no read surface prints a handle,
+the same contract the run journal's per-send outcomes keep by carrying no
+handle field. `--transport` narrows to one channel, `--to` keeps only sends
+whose recipient strictly equals the value — the same exact-match rule
+`drafts --to` applies, never case-folded or substring — `--contains` keeps
+sends whose recipient carries the needle as a case-insensitive substring
+under the shared whitespace-collapsed rule (the only free-text field a send
+record keeps, since the log stores routing metadata, never a body), and
+`--since`/`--before` window the page on each record's `at` stamp under the
+same `[since, before)` rule `runs` keeps, so a record whose `at` does not
+parse as a date proves no membership and stays out rather than guessing a
+time. `--limit` caps the page while `matched` still reports the true
+filtered total and `truncated` marks a clipped page; `skipped` counts the
+damaged `send-log.jsonl` rows the tolerant read could not use, so a partial
+log never passes as the complete send history. A filter flag that belongs to
+another verb — `status`, `--message-id`, `--class`, `--from`, `--id` or
+`--frame` — is a usage error, and an absent log is a verified-empty read,
+never an error and never a fabricated count. The read is CLI-only; no MCP
+tool serves it yet.
 
 MCP tools: `ashlr_comms_agent_status`, `ashlr_comms_agent_drafts`,
 `ashlr_comms_agent_inbox`, `ashlr_comms_agent_runs`,

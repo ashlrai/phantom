@@ -1046,6 +1046,114 @@ export async function commsRuns(runsDir: string, filter: CommsRunsFilter = {}): 
   };
 }
 
+/** Largest page `sends --limit` returns — the same cap every comms-agent
+ * read keeps. */
+export const COMMS_SENDS_LIMIT_MAX = COMMS_DRAFTS_LIMIT_MAX;
+
+/** One confirmed send as the `sends` read reports it: the send-log entry's
+ * own routing fields minus `credentialHandle`. The store keeps the `phm_*`
+ * secrets handle name so a later audit can name the credential, but no read
+ * surface prints it — the same contract `CommsRunSend` keeps by carrying no
+ * handle field — so a `phm comms-agent sends` page never emits a handle. */
+export interface CommsSendRecord {
+  at: string;
+  transport: CommsTransport;
+  recipient: string;
+  result: 'sent';
+}
+
+export interface CommsSendsFilter {
+  /** Narrow to one transport (`email`, `imessage`, `linkedin`, `bus`,
+   * `slack`, `telegram`, `handoff`). */
+  transport?: CommsTransport;
+  /** Keep only sends whose recipient strictly equals this value — the same
+   * exact-match rule `drafts --to` keeps, never a case-folded or substring
+   * match; `--contains` is the partial-recipient read. */
+  to?: string;
+  /** Keep only sends whose recipient carries the needle as a
+   * case-insensitive substring under the shared whitespace-collapsed
+   * `--contains` rule — the only free-text field a send record keeps, since
+   * the log stores routing metadata, never a body. */
+  contains?: string;
+  /** Keep only sends whose `at` stamp parses to at or after this epoch ms;
+   * `before` is the exclusive upper bound, composing into one
+   * [since, before) window on when the send completed — the same rule
+   * `runs --since`/`--before` keeps on the pass's `at`. A record whose `at`
+   * does not parse as a date proves no membership, so it drops out under
+   * either bound rather than guessing a time — unknown stays out, never
+   * counted as recent or old. */
+  since?: number;
+  before?: number;
+  /** Cap the returned page, newest first; `matched` still reports the true
+   * filtered total. */
+  limit?: number;
+}
+
+export interface CommsSendsResult {
+  ok: true;
+  schema: 'comms-agent.sends.v1';
+  /** The true filtered total before `limit` clipped the page — verified
+   * records only; `skipped` qualifies the coverage behind it. */
+  matched: number;
+  truncated: boolean;
+  /** Damaged send-log.jsonl rows the tolerant fold skipped while reading —
+   * the verified count, 0 on a clean or absent log, so a partial read never
+   * passes as the complete send history. */
+  skipped: number;
+  /** Newest first — the log's own append order reversed, so `sends[0]` is
+   * the most recent confirmed send, paralleling `runs[0]`'s newest pass. */
+  sends: CommsSendRecord[];
+}
+
+/**
+ * The send-log history read `status.sendsLogged` only ever answers the count
+ * of: every verified confirmed send, newest first, each projected without
+ * its `credentialHandle` — the delivery audit `runs[].sends[]` cannot give,
+ * since a run record keeps only per-pass outcome counts and reasons, not the
+ * flat per-send ledger of what actually went out, to whom, over which
+ * transport, when. `matched` is the filtered total before `limit` clips the
+ * page and `truncated` marks a clipped page — the same honest-truncation
+ * pair `commsRuns` reports. An absent log is a verified-empty read and an
+ * unreadable or malformed one throws like every other private store read —
+ * unknown stays an error, never an empty list. `skipped` counts the damaged
+ * `send-log.jsonl` rows the tolerant fold could not use, so a torn row that
+ * could be a confirmed send is named rather than silently absent.
+ */
+export async function commsSends(runsDir: string, filter: CommsSendsFilter = {}): Promise<CommsSendsResult> {
+  const store = await readSendLog(runsDir);
+  const to = filter.to?.trim();
+  const needle = commsContainsNeedle(filter.contains);
+  const hasWindow = filter.since !== undefined || filter.before !== undefined;
+  const matched = [...store.entries].reverse().filter(entry => {
+    if (filter.transport !== undefined && entry.transport !== filter.transport) return false;
+    if (to !== undefined && to !== '' && entry.recipient !== to) return false;
+    if (needle !== undefined
+        && !scrubSecrets(entry.recipient).toLowerCase().replace(/\s+/g, ' ').includes(needle)) return false;
+    if (hasWindow) {
+      const at = Date.parse(entry.at);
+      if (!Number.isFinite(at)
+          || (filter.since !== undefined && at < filter.since)
+          || (filter.before !== undefined && at >= filter.before)) return false;
+    }
+    return true;
+  });
+  const limit = filter.limit;
+  const page = limit === undefined ? matched : matched.slice(0, Math.max(0, limit));
+  return {
+    ok: true,
+    schema: 'comms-agent.sends.v1',
+    matched: matched.length,
+    truncated: page.length < matched.length,
+    skipped: store.skipped,
+    sends: page.map(entry => ({
+      at: entry.at,
+      transport: entry.transport,
+      recipient: entry.recipient,
+      result: entry.result,
+    })),
+  };
+}
+
 export function preservedIds(before: readonly InboxMessage[], kept: readonly InboxMessage[], archived: readonly InboxMessage[]): boolean {
   const after = new Set([...kept, ...archived].map(message => message.id));
   return before.length === after.size && before.every(message => after.has(message.id));
