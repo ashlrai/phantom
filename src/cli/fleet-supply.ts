@@ -80,10 +80,13 @@ export async function fleetSupply(read: SupplyReader, now = Date.now()): Promise
  *  An unreadable metrics file is the outside contributor's normal state —
  *  no fleet has ever run on the machine — so the unknown verdict names the
  *  --contributor mode that lists pickable work without one rather than
- *  dead-ending on a report only a fleet operator can read. */
+ *  dead-ending on a report only a fleet operator can read. The two
+ *  single-line verdicts carry the report name the way every sibling
+ *  metrics report does ("Merge pace: unknown", "Lane yield: no rows") —
+ *  a bare "unknown" does not say which read failed. */
 export function formatSupply(report: SupplyReport): string {
-  if (report.batches === 'unknown') return 'unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`';
-  if (!report.batches.length) return 'no batch activity in the last 24 hours';
+  if (report.batches === 'unknown') return 'Supply: unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`';
+  if (!report.batches.length) return 'Supply: no batch activity in the last 24 hours';
   return report.batches.map(b => `${b.batch}: ${COUNTS.map(key => `${b.total[key]} ${LABELS[key]}`).join(', ')}`).join('\n');
 }
 
