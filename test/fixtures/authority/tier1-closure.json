@@ -642,6 +642,7 @@
     "src/core/agent-checkpoint.ts",
     "src/core/agentnet/peer-bus.ts",
     "src/core/agentnet/peer-inbox.ts",
+    "src/core/agentnet/peer-ledger-mcp.ts",
     "src/core/agentnet/peer-ledger.ts",
     "src/core/agentnet/slack-identities.ts",
     "src/core/agentnet/work-dispatch-journal.ts",
