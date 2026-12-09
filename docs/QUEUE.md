@@ -857,6 +857,36 @@ a missing recoveries file, RETIRED list, receipt or run listing degrades
 only its own leg. `phm fleet lane-starve`, `phm fleet launchable`, `phm fleet
 autopilot` and `phm fleet unfed` feed the same evidence into their
 market replays.
+The derived view also replays dispatchd's fix_main/drain same-target
+in-flight deferrals — the checks the launch fill applies after the
+RESULT/lease dead-supply drops and the disk reuse-only mark but before
+the market chooses a lane. Each tick dispatchd rebuilds two target
+sets from its `alive` process set: `fix_main_repos`, the `_job_repo`
+of every alive `RQ-FIX-MAIN-*` job carrying no `.rc` exit status and
+no RESULT publish line, and `drain_targets`, the `(repo, pr)` pairs
+`drain_target` extracts from the other alive jobs under the same
+completion filter — then defers (`rest.append`) a ready
+`RQ-FIX-MAIN-*` row whose repo cell joins the first set and a ready
+`RQ-DRAIN-<repo>-<pr>-<sha7>` row whose `(repo, pr)` joins the second,
+one target one agent. The replay approximates `alive` from runs-root
+evidence — the queue/run `.dispatched` launch-grace marks and
+`.reaping` exclusions plus the runs-root `.base` worktree records,
+filtered by the same `.rc`/RESULT completion reads and `_job_repo`'s
+`.line`-then-`.base` repo resolution — because the ps/lsof process
+legs, the publishing set and the retain legs' recency/merge conditions
+stay unmodelled: the wait sets can miss a job only its process proves
+and can keep a released one whose `.base` the reaper has not collected
+yet. `ACTIVE_LAUNCHES` is not a member source — dispatchd builds both
+sets from `alive` alone, so a claimed-but-not-yet-launched sibling
+holds the target only once its grace mark, worktree record or process
+appears. The codes report `fix_main_in_flight`/`drain_in_flight`
+instead of `deferred_after_selection` on every lane view — after the
+dead-supply codes and before the empty-gate, pacing and worktree
+verdicts the pre-market check precedes — beside any genuine market
+rejections, and a live `.diskguard` mark still rewrites either to the
+observed `disk_guarded` since dispatchd consults it first. `phm fleet
+lane-starve`, `phm fleet launchable`, `phm fleet autopilot` and `phm
+fleet unfed` feed the same evidence into their market replays.
 The derived view also replays dispatchd's parent-active deferral — the
 check the launch fill applies to each surviving candidate right after
 the claude-recovery drop and before ACTIVE_LAUNCHES. A ready row that

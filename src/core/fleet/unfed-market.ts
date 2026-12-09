@@ -280,6 +280,14 @@ export interface UnfedMarketInputs {
    * the other pre-market gates. Absent or null keeps the gate unmodelled
    * and rows count exactly like before. */
   recuts?: ReadonlyMap<string, string> | null;
+  /** dispatchd's fix_main/drain same-target in-flight deferrals — the job
+   * id -> `fix_main_in_flight` | `drain_in_flight` code each ready row
+   * carries while a still-running sibling holds its target
+   * (readReadyTargetInflight). dispatchd checks the two sets after the
+   * dead-supply drops and the disk reuse-only mark but before the market
+   * chooses, deferring (`rest.append`) on every lane; absent or null keeps
+   * the gate unmodelled and rows count exactly like before. */
+  targetWaits?: ReadonlyMap<string, string> | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, status.json's last_tick freshness is judged against it, and the weekly-quota pacing gate measures each lane's reset_at window from it. */
   nowMs?: number;
   /** status.json admission.local_mid — codex-local mid-tier jobs holding slots at the tick; absent or null stays unknown. */
@@ -442,6 +450,13 @@ export interface ReadyMarketRow extends ReadyMarketFields {
    * itself. Null/absent when the caller supplied no evidence or the row is
    * not gated — unmodelled and clean read the same. */
   recutCode?: string | null;
+  /** dispatchd's fix_main/drain same-target in-flight deferral code for
+   * this job — `fix_main_in_flight` while another fix-main job for the
+   * row's repo is still running, `drain_in_flight` while a drain job for
+   * the row's (repo, PR) is (readReadyTargetInflight). Null/absent when
+   * the caller supplied no evidence or no sibling holds the target —
+   * unmodelled and clean read the same. */
+  targetWaitCode?: string | null;
 }
 
 const parseJson = (text: string | null | undefined): unknown => {
@@ -656,6 +671,7 @@ export function readyMarketLine(
   launchHolds?: ReadonlyMap<string, string> | null,
   parks?: ReadonlyMap<string, string> | null,
   recuts?: ReadonlyMap<string, string> | null,
+  targetWaits?: ReadonlyMap<string, string> | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -719,6 +735,7 @@ export function readyMarketLine(
     launchHold: launchHolds?.get(job) ?? null,
     parkedLane: parks?.get(job) ?? null,
     recutCode: recuts?.get(job) ?? null,
+    targetWaitCode: targetWaits?.get(job) ?? null,
   };
 }
 
@@ -788,11 +805,12 @@ export function parseReadyMarketRows(
   launchHolds?: ReadonlyMap<string, string> | null,
   parks?: ReadonlyMap<string, string> | null,
   recuts?: ReadonlyMap<string, string> | null,
+  targetWaits?: ReadonlyMap<string, string> | null,
 ): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts);
+    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }
@@ -1392,6 +1410,18 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
   // while genuine market rejections still report beside it.
   if (row.deadCode != null) {
     return reasons.length ? [...reasons, row.deadCode] : [row.deadCode];
+  }
+  // dispatchd's fix_main/drain same-target in-flight deferrals run after
+  // the dead-supply drops and the disk reuse-only mark but before the
+  // market chooses a lane: a fix-main row waits (`rest.append`) while
+  // another fix-main job for its repo still runs, and a drain row while
+  // a drain job for its (repo, PR) still runs — one target, one agent.
+  // Like the dead-supply verdicts the code replaces
+  // deferred_after_selection on every lane view — superseding the
+  // empty-gate, pacing and worktree verdicts the row never meaningfully
+  // reaches — while genuine market rejections still report beside it.
+  if (row.targetWaitCode != null) {
+    return reasons.length ? [...reasons, row.targetWaitCode] : [row.targetWaitCode];
   }
   // dispatchd's empty gate is the last per-job check before launch: a ready
   // row whose job the gate already declined is dead supply on every lane.

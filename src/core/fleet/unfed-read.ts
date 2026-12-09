@@ -29,6 +29,7 @@ import { readReadyTerminalNoops } from './ready-terminal.js';
 import { readReadyLaunchHolds } from './ready-launch-hold.js';
 import { readReadyParks } from './ready-precheck-park.js';
 import { readReadyRecuts } from './ready-recut.js';
+import { readReadyTargetInflight } from './ready-target-inflight.js';
 import {
   currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides,
   foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, type UnfedReport,
@@ -114,7 +115,7 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     throw new Error('unfed-status-invalid');
   }
   const ready = await readOptional(join(root, 'queue', 'ready.tsv'));
-  const [slots, models, budget, adaptive, hold, routerQueue, batchSessions, claudeRecoveries, resourceLive, runEntries] = await Promise.all([
+  const [slots, models, budget, adaptive, hold, routerQueue, batchSessions, claudeRecoveries, resourceLive, runEntries, rootEntries] = await Promise.all([
     readOptional(join(root, 'queue', 'slots.json')),
     readOptional(join(root, 'models.json')),
     readOptional(join(root, 'queue', 'budget-overrides.json')),
@@ -132,6 +133,10 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     // unlistable queue/run degrades diskGuardedRows and the disk_guarded
     // blocked codes to null/absent, never to a guessed zero.
     listOptional(join(root, 'queue', 'run')),
+    // The runs-root listing carries the .base worktree records the
+    // fix_main/drain in-flight gate reads; unlistable degrades that gate's
+    // .base leg the same way.
+    listOptional(root),
   ]);
   const nowMs = (options.now ?? Date.now)();
   const unfedCapacity = typeof statusData === 'object' && statusData !== null
@@ -273,11 +278,24 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
   const recuts = publishedUnfed
     ? undefined
     : await readReadyRecuts(root, ready, routerQueue, jobsText, activeAttempts);
+  // dispatchd's fix_main/drain same-target in-flight deferrals — a ready
+  // RQ-FIX-MAIN row waits while another fix-main job for its repo still
+  // runs, and an RQ-DRAIN row while a drain job for its (repo, PR) does —
+  // rebuild both target sets from dispatchd's `alive` each tick. The replay
+  // approximates `alive` with the queue/run .dispatched grace marks and
+  // .reaping exclusions plus the runs-root .base records, filtered by the
+  // same .rc/RESULT completion evidence; the ps/lsof process legs stay
+  // unmodelled. Like the other per-row gates it matters only on the
+  // derived view: a published unfed_capacity verdict is dispatchd's own
+  // and never replays.
+  const targetWaits = publishedUnfed
+    ? undefined
+    : await readReadyTargetInflight(root, ready, routerQueue, rootEntries, runEntries);
   let current: ReturnType<typeof currentUnfed>;
   try {
     current = currentUnfed(status, ready, {
       slots, models, budget, adaptive, hold, routerQueue,
-      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, nowMs,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits, nowMs,
     },
       runEntries === null ? null : diskGuardedJobIds(runEntries), diskGate);
   } catch (error) {
@@ -289,7 +307,7 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     if (message === 'invalid status' || message === 'invalid lane') throw new Error('unfed-status-invalid');
     throw error;
   }
-  const advisory = capacity && ready !== null && current.statusFresh ? readyHints(ready, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts) : null;
+  const advisory = capacity && ready !== null && current.statusFresh ? readyHints(ready, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits) : null;
   const readyOpen = advisory?.byLane.get('') ?? 0;
   return {
     ...current,
