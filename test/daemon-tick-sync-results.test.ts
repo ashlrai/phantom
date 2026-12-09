@@ -375,3 +375,44 @@ it('settles model-race degraded when the journal or the race runner fails', asyn
   expect(second.reason).toBe('ok');
   expect(await settled('model-race')).toMatchObject({ lastStatus: 'degraded', lastError: 'model-race: race-error' });
 }, 30_000);
+
+it('settles auto-merge degraded when the merge pass throws', async () => {
+  clearCadence();
+  // runAutoMergePass's "never throws" contract does not cover its unguarded
+  // standing-merge-pass import — a rejection must degrade the phase, not
+  // record ok behind the wrapper's warn line. The tick still dispatches.
+  mocks.merge.mockRejectedValue(new Error('standing-merge-pass import failed'));
+  const result = await tickWithLedger();
+  expect(result.reason).toBe('ok');
+  expect(result.phases).toContainEqual(expect.objectContaining({
+    name: 'auto-merge', status: 'degraded', error: 'standing-merge-pass import failed',
+  }));
+}, 20_000);
+
+it('settles backlog-refresh degraded when the backlog scan throws', async () => {
+  clearCadence();
+  // buildBacklog never throws by contract, but the refresh also wraps outcome
+  // reconciliation and prompt materialization — a rejection must degrade the
+  // phase instead of hiding behind warn + an empty item list.
+  mocks.backlog.mockRejectedValue(new Error('backlog scan exploded'));
+  const result = await tickWithLedger();
+  const refreshes = result.phases?.filter((phase) => phase.name === 'backlog-refresh') ?? [];
+  expect(refreshes.length).toBeGreaterThan(0);
+  for (const phase of refreshes) {
+    expect(phase).toMatchObject({ status: 'degraded', error: 'backlog scan exploded' });
+  }
+}, 20_000);
+
+it('settles self-heal degraded when the heal cycle throws', async () => {
+  clearCadence();
+  // An empty first scan routes the tick through producer maintenance before
+  // selection; a throwing cycle must degrade 'self-heal' on the phase ledger.
+  mocks.backlog.mockImplementation(async () => ({
+    generatedAt: new Date().toISOString(), repos: [], items: [],
+  }));
+  mocks.heal.mockRejectedValue(new Error('heal cycle exploded'));
+  const result = await tickWithLedger();
+  expect(result.phases).toContainEqual(expect.objectContaining({
+    name: 'self-heal', status: 'degraded', error: 'heal cycle exploded',
+  }));
+}, 20_000);
