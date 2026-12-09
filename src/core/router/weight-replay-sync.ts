@@ -351,6 +351,8 @@ export interface WeightReplaySyncResult {
   appended: number;
   /** True when the newest journal row already carried this evidence hash. */
   duplicate: boolean;
+  /** Bounded failure text when state is 'error'; absent otherwise. */
+  error?: string;
 }
 
 function syncResult(
@@ -421,8 +423,8 @@ export async function syncWeightReplay(opts: WeightReplaySyncOptions = {}): Prom
     }
     await appendLedgerLine(journalPath, JSON.stringify(row), 'weight-replay row must be a JSON object');
     return syncResult('ok', { ...computed, journalState, journalTruncated, appended: 1 });
-  } catch {
-    return syncResult('error');
+  } catch (err) {
+    return syncResult('error', { error: err instanceof Error ? err.message : String(err) });
   }
 }
 

@@ -5343,7 +5343,30 @@ export async function tick(
       // content hash; best-effort; launchOffTickJob keeps it single-flight.
       launchOffTickJob('weight-replay-sync', async signal => {
         const { syncWeightReplay } = await import('../router/weight-replay-sync.js');
-        const result = await syncWeightReplay({ signal });
+        const { appendWeightReplayPass, appendWeightReplayPassError } = await import('../improve/weight-replay-pass-journal.js');
+        let result;
+        try {
+          result = await syncWeightReplay({ signal });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead fold leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendWeightReplayPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('weight-replay-sync: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a dark evidence
+        // pipeline (a missing jobs ledger, an unverifiable replay
+        // journal, an empty dataset fold, a reported failure) stops
+        // looking identical to a healthy pass over an unchanged
+        // evidence window. A journal problem must never surface as a
+        // pass failure.
+        try {
+          appendWeightReplayPass(result);
+        } catch { /* pass journal is observability only */ }
         // 'unavailable' collapses every unreadable-jobs-ledger state; only a
         // genuinely absent ledger is a designed absence — an unreadable or
         // oversized one is degraded evidence, named by ledgerState.
