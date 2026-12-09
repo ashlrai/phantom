@@ -649,8 +649,9 @@ from — `ok`, `signed-out`, `unknown` or `absent` per provider) and
 plus that checkout's dependency state — and, when the working directory
 sits outside one, `foundElsewhere` names a phantom clone discovered at a
 conventional location such as `~/phantom`, `~/Projects/phantom` or a
-`phantom` sibling of the directory status ran from, so the fix is `cd`
-into the clone that already exists rather than a second `git clone`),
+`phantom` sibling of the directory status ran from — preferring a tree
+that carries `.git` over a bare extraction when both match, so the fix is
+`cd` into the clone that already exists rather than a second `git clone`),
 `gitRepo` (whether git can run
 repository commands inside that checkout — `ok`, `unsafe`, `no-repo`,
 `blocked` or `unknown`, emitted only beside a present checkout since
