@@ -56,7 +56,7 @@ import {
 import { cloudBudgetView } from './budget.js';
 import { cloudOverview, launchCloudTask, runSelfImprove } from './service.js';
 import { listCloudTasks, readCloudTask, updateCloudBudget, writeCloudTask } from './store.js';
-import { refreshCloudTasks } from './tracker.js';
+import { refreshCloudTasks, type CloudRefreshPassStats } from './tracker.js';
 import {
   cachedCloudPrPreviews,
   closeCloudPr,
@@ -554,8 +554,38 @@ function guarded<T>(name: JobName, run: () => Promise<T>): Promise<T> {
   return next;
 }
 
+/**
+ * The refresh pass's {checked, updated} result plus the per-pass tallies
+ * refreshCloudTasks reports through CloudTrackerDeps.onPass journal one row
+ * to metrics/improve-cloud-refresh.jsonl so cloud-refresh-backlog folds
+ * recurring adverse signals and stalls — until now the result was returned
+ * to the tick wrapper and dropped, and the tracker is a total function that
+ * never throws, so a pass whose gh lookups, delivery evidence, pins or
+ * commits kept failing looked identical to a healthy one with nothing new
+ * to record. Best-effort like the improve job's journals: a journal problem
+ * never blocks the refresh, and a thrown pass still journals its
+ * 'pass-error' row before the tick logs the failure.
+ */
+async function journaledCloudRefresh(): Promise<{ checked: number; updated: number }> {
+  let stats: CloudRefreshPassStats | undefined;
+  try {
+    const result = await refreshCloudTasks({ onPass: (s) => { stats = s; } });
+    try {
+      const { appendCloudRefreshPass } = await import('../improve/cloud-refresh-pass-journal.js');
+      appendCloudRefreshPass({ ...result, ...stats });
+    } catch { /* journal best-effort */ }
+    return result;
+  } catch (err) {
+    try {
+      const { appendCloudRefreshPassError } = await import('../improve/cloud-refresh-pass-journal.js');
+      appendCloudRefreshPassError(errorText(err));
+    } catch { /* journal best-effort */ }
+    throw err;
+  }
+}
+
 function refreshCloudTasksGuarded(): Promise<{ checked: number; updated: number }> {
-  return guarded('refresh', () => refreshCloudTasks());
+  return guarded('refresh', journaledCloudRefresh);
 }
 
 /**

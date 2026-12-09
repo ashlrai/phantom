@@ -763,6 +763,36 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   while an unreadable one emits the degraded-source item alone,
   and items emit only for the fleet's own repository since the
   machinery is this install's scheduler —
+  and the cloud delivery refresh's own degraded states and stalls,
+  the per-pass rows `appendCloudRefreshPass` /
+  `appendCloudRefreshPassError` in
+  `src/core/improve/cloud-refresh-pass-journal.ts` append to
+  `metrics/improve-cloud-refresh.jsonl` under the runs dir for
+  every completed pass of the scheduler's ten-minute refresh job —
+  `refreshCloudTasks` in `src/core/cloud/tracker.ts`, the sweep
+  that asks GitHub whether each watched cloud task's branch produced
+  its PR (otherwise the pass's `{checked, updated}` result was
+  returned to the tick wrapper and dropped, and the tracker is a
+  total function that never throws, so a pass whose `gh pr list`
+  lookups kept failing, whose deliveries kept coming back ambiguous
+  or vanished, whose delivery pins kept being replaced by different
+  PRs, or whose task commits kept failing looked identical to a
+  healthy pass with nothing new to record, and the task store froze
+  while the tracker looked alive). The tallies come from
+  `CloudTrackerDeps.onPass`, which the tracker calls once per sweep
+  with the failure classes it counted at each site; a signal cell
+  becomes an item at three adverse rows across two distinct UTC
+  days inside the 7-day window AND only while the signal's last
+  sighting sits inside the 24-hour recency bound with no clean pass
+  after it — a recovered condition never queues a session — a stall
+  item emits when the newest row outlives the two-hour bound with
+  NO deliberate-silence gate (the refresh tick is bookkeeping — gh
+  reads and task-file writes — and runs under Stop/Pause by design,
+  so a live stall is always real evidence; the designed silences —
+  scheduler refusal, a down server — are named in the item text), a
+  missing journal reads as empty while an unreadable one emits the
+  degraded-source item alone, and items emit only for the fleet's
+  own repository since the machinery is this install's scheduler —
   and the typed-routing decision journal's recurring unavailability
   and degradation, the per-tick `route.explain.v1` rows dispatchd's
   observe_typed_route appends to `metrics/route.explain.jsonl` after

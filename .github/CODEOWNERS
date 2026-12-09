@@ -673,6 +673,8 @@
 /test/improve-claim-notice-state-backlog.test.ts @masonwyatt23
 /test/improve-claude-recovery-backlog.test.ts @masonwyatt23
 /test/improve-cli-boundary.test.ts @masonwyatt23
+/test/improve-cloud-refresh-backlog.test.ts @masonwyatt23
+/test/improve-cloud-refresh-pass-journal.test.ts @masonwyatt23
 /test/improve-codex-local-health-backlog.test.ts @masonwyatt23
 /test/improve-comms-requests-backlog.test.ts @masonwyatt23
 /test/improve-comms-run-backlog.test.ts @masonwyatt23
