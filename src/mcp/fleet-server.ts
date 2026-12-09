@@ -71,7 +71,7 @@ import {
 } from './fleet-bus-dead-letters.js';
 import { BUS_DEAD_LETTER_REASONS } from '../core/agents/bus-dead-letter.js';
 import { parseFleetSeatHandoffsArgs, readFleetSeatHandoffs, type FleetSeatHandoffsArgs } from './fleet-seat-handoffs.js';
-import { parseFleetBotSeatsArgs, readFleetBotSeats } from './fleet-bot-seats.js';
+import { parseFleetBotSeatsArgs, readFleetBotSeats, type FleetBotSeatsArgs } from './fleet-bot-seats.js';
 import { parseFleetChannelsOverviewArgs, readFleetChannelsOverview } from './fleet-channels-overview.js';
 import { parseFleetChannelsStatusArgs, readFleetChannelsStatus } from './fleet-channels-status.js';
 import { parseFleetChannelHealthArgs, readFleetChannelHealth } from './fleet-channel-health.js';
@@ -298,7 +298,7 @@ export interface FleetReaders {
   busBoardRead?: (input: FleetBusBoardReadArgs) => Promise<unknown>;
   busDeadLetters?: (input: FleetBusDeadLettersArgs) => Promise<unknown>;
   seatHandoffs?: (input: FleetSeatHandoffsArgs) => Promise<unknown>;
-  botSeats?: () => Promise<unknown>;
+  botSeats?: (input: FleetBotSeatsArgs) => Promise<unknown>;
   workFeed?: (input: FleetWorkFeedArgs) => Promise<unknown>;
   workBoard?: (input: FleetWorkBoardArgs) => Promise<unknown>;
   workTrace?: (input: FleetWorkTraceArgs) => Promise<unknown>;
@@ -1040,8 +1040,16 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_bot_seats',
-      description: 'Read the bot-seat roster — the same readBotSeats projection `phm bots seats --json` serves minus its persist-on-read lifecycle write, where fleet_seat_handoffs reports only the handoff plan (seatId, participantId, state, eligible, pending records) and fleet_agent_work narrows that plan to one agent\'s seats, so no existing tool answers "which seats can accept new work right now" — per-seat quota evidence, projected lifecycle state, acceptsNewWork and open claims/jobs — in one call. Takes no arguments — every seat, fleet, runs and node root stays server-owned and any argument is refused. Every roster seat reports its config seatId, kind, displayName, capabilities, bus participantId and participant view, projected lifecycle state (active, draining or idle), acceptsNewWork (active state plus measured quota — the same admission seatMayClaim applies), live quota evidence (measured usedPct/resetAt/asOf/source, or unknown with its reason — never an invented zero), its live coordination claims, in-flight node jobs and recent handoff records; handoffsSkipped is the verified count of damaged handoffs.jsonl rows the tolerant journal parse dropped — the per-seat handoff lists then cover only the records it verified, 0 on a clean or absent journal, never an estimate; seat secret-handle names and adapter internals stay out of the result. persisted stays false: the read shares listSeats\' seat-view projection but never writes the lifecycle transition `phm bots seats` persists, takes no lock and releases, claims or sends nothing. A throwing roster read reports status unavailable, never an invented empty roster; seat ids, participant ids, claim keys and owners are routing labels, never authenticated identities, and the roster grants no claim, release, dispatch or execution authority; no caller root, path or cwd is accepted.',
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      description: 'Read the bot-seat roster — the same readBotSeats projection `phm bots seats --json` serves minus its persist-on-read lifecycle write, where fleet_seat_handoffs reports only the handoff plan (seatId, participantId, state, eligible, pending records) and fleet_agent_work narrows that plan to one agent\'s seats, so no existing tool answers "which seats can accept new work right now" — per-seat quota evidence, projected lifecycle state, acceptsNewWork and open claims/jobs — in one call. `seat` and `key` are the only arguments, both optional and conjunctive — the same `phm bots seats --seat|--key` read filters: `seat` keeps only the roster rows whose config seat id or bus participantId exactly equals the ref, `key` keeps only seats holding at least one live claim whose key overlaps that v2 claim key under the shared claimKeysOverlap verdict `phm bots seats --key` applies, a value parseClaimKey rejects refused. Both narrow, never fabricate — a ref or key matching nothing returns the view with an empty seats list and the same handoffsSkipped the unfiltered read reports; with no arguments the whole roster answers exactly as before. Every other argument is refused and every seat, fleet, runs and node root stays server-owned. Every roster seat reports its config seatId, kind, displayName, capabilities, bus participantId and participant view, projected lifecycle state (active, draining or idle), acceptsNewWork (active state plus measured quota — the same admission seatMayClaim applies), live quota evidence (measured usedPct/resetAt/asOf/source, or unknown with its reason — never an invented zero), its live coordination claims, in-flight node jobs and recent handoff records; handoffsSkipped is the verified count of damaged handoffs.jsonl rows the tolerant journal parse dropped — the per-seat handoff lists then cover only the records it verified, 0 on a clean or absent journal, never an estimate; seat secret-handle names and adapter internals stay out of the result. persisted stays false: the read shares listSeats\' seat-view projection but never writes the lifecycle transition `phm bots seats` persists, takes no lock and releases, claims or sends nothing. A throwing roster read reports status unavailable, never an invented empty roster; seat ids, participant ids, claim keys and owners are routing labels, never authenticated identities, and the roster grants no claim, release, dispatch or execution authority; no caller root, path or cwd is accepted.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          seat: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only the roster seat this ref exactly names — a config seat id or bus participantId, the same exact match `phm bots seats --seat` applies.' },
+          key: { type: 'string', description: 'Keep only seats holding at least one live claim whose key overlaps this v2 claim key — a bus-claim ref on the shared claimKeysOverlap verdict, the `--key` rule; a value parseClaimKey rejects is refused.' },
+        },
+        required: [],
+        additionalProperties: false,
+      },
       annotations,
     },
     {
@@ -2548,7 +2556,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         : name === 'fleet_bus_board_read' ? await (readers.busBoardRead ?? readFleetBusBoardRead)(busBoardReadArgs as FleetBusBoardReadArgs)
         : name === 'fleet_bus_dead_letters' ? await (readers.busDeadLetters ?? readFleetBusDeadLetters)(busDeadLettersArgs as FleetBusDeadLettersArgs)
         : name === 'fleet_seat_handoffs' ? await (readers.seatHandoffs ?? readFleetSeatHandoffs)(seatHandoffsArgs as FleetSeatHandoffsArgs)
-        : name === 'fleet_bot_seats' ? await (readers.botSeats ?? readFleetBotSeats)()
+        : name === 'fleet_bot_seats' ? await (readers.botSeats ?? readFleetBotSeats)(botSeatsArgs as FleetBotSeatsArgs)
         : await (readers.busInbox ?? readFleetBusInbox)(inbox as FleetBusInboxArgs);
       // Scrub values before serialization: redaction regexes operate on prose
       // and may consume JSON quotes if applied to already serialized bytes.

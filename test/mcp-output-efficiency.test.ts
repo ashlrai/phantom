@@ -465,8 +465,9 @@ describe('native MCP tool inventory', () => {
     expect(agentBusChatBytes).toBeLessThanOrEqual(6182);
     const agentBusBotSeats = addedTools.find(tool => tool.name === 'ashlr_agent_bus_bot_seats')!;
     const agentBusBotSeatsBytes = Buffer.byteLength(JSON.stringify(agentBusBotSeats)) + 1;
-    // ashlr_agent_bus_bot_seats measured 2,482 bytes with its comma; no headroom.
-    expect(agentBusBotSeatsBytes).toBeLessThanOrEqual(2482);
+    // ashlr_agent_bus_bot_seats measured 3,497 bytes with its comma after
+    // its seat/key claim-overlap filter pair joined the argument set; no headroom.
+    expect(agentBusBotSeatsBytes).toBeLessThanOrEqual(3497);
     const agentBusSeatHandoffs = addedTools.find(tool => tool.name === 'ashlr_agent_bus_seat_handoffs')!;
     const agentBusSeatHandoffsBytes = Buffer.byteLength(JSON.stringify(agentBusSeatHandoffs)) + 1;
     // ashlr_agent_bus_seat_handoffs measured 4,051 bytes with its comma after
