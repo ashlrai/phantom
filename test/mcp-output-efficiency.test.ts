@@ -337,10 +337,10 @@ describe('native MCP tool inventory', () => {
     expect(commsInboxBytes).toBeLessThanOrEqual(4508);
     const agentBusWork = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work')!;
     const agentBusWorkBytes = Buffer.byteLength(JSON.stringify(agentBusWork)) + 1;
-    // ashlr_agent_bus_work measured 4,659 bytes with its comma after its
-    // description and seats argument gained the notice-debt disclosure; no
-    // headroom.
-    expect(agentBusWorkBytes).toBeLessThanOrEqual(4659);
+    // ashlr_agent_bus_work measured 4,819 bytes with its comma after its
+    // description and schema gained the claim-key `key` filter on top of the
+    // notice-debt disclosure; no headroom.
+    expect(agentBusWorkBytes).toBeLessThanOrEqual(4819);
     const agentBusWorkWrite = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work_write')!;
     const agentBusWorkWriteBytes = Buffer.byteLength(JSON.stringify(agentBusWorkWrite)) + 1;
     // ashlr_agent_bus_work_write measured 4,388 bytes with its comma; no headroom.
@@ -394,12 +394,14 @@ describe('native MCP tool inventory', () => {
     expect(agentBusPageBytes).toBeLessThanOrEqual(8967);
     const agentBusShow = addedTools.find(tool => tool.name === 'ashlr_agent_bus_show')!;
     const agentBusShowBytes = Buffer.byteLength(JSON.stringify(agentBusShow)) + 1;
-    // ashlr_agent_bus_show measured 2,106 bytes with its comma; no headroom.
-    expect(agentBusShowBytes).toBeLessThanOrEqual(2106);
+    // ashlr_agent_bus_show measured 2,379 bytes with its comma after its
+    // description gained the declared-claimKeys disclosure; no headroom.
+    expect(agentBusShowBytes).toBeLessThanOrEqual(2379);
     const agentBusWakes = addedTools.find(tool => tool.name === 'ashlr_agent_bus_wakes')!;
     const agentBusWakesBytes = Buffer.byteLength(JSON.stringify(agentBusWakes)) + 1;
-    // ashlr_agent_bus_wakes measured 9,699 bytes with its comma; no headroom.
-    expect(agentBusWakesBytes).toBeLessThanOrEqual(9699);
+    // ashlr_agent_bus_wakes measured 10,634 bytes with its comma after its
+    // description and schema gained the claim-key `key` filter; no headroom.
+    expect(agentBusWakesBytes).toBeLessThanOrEqual(10634);
     const agentBusGroup = addedTools.find(tool => tool.name === 'ashlr_agent_bus_group')!;
     const agentBusGroupBytes = Buffer.byteLength(JSON.stringify(agentBusGroup)) + 1;
     // ashlr_agent_bus_group measured 8,108 bytes with its comma; no headroom.
@@ -464,8 +466,9 @@ describe('native MCP tool inventory', () => {
     expect(agentBusBotSeatsBytes).toBeLessThanOrEqual(2482);
     const agentBusSeatHandoffs = addedTools.find(tool => tool.name === 'ashlr_agent_bus_seat_handoffs')!;
     const agentBusSeatHandoffsBytes = Buffer.byteLength(JSON.stringify(agentBusSeatHandoffs)) + 1;
-    // ashlr_agent_bus_seat_handoffs measured 3,340 bytes with its comma; no headroom.
-    expect(agentBusSeatHandoffsBytes).toBeLessThanOrEqual(3340);
+    // ashlr_agent_bus_seat_handoffs measured 3,726 bytes with its comma after
+    // its key claim-overlap filter joined the argument set; no headroom.
+    expect(agentBusSeatHandoffsBytes).toBeLessThanOrEqual(3726);
     const agentBusSeatMessage = addedTools.find(tool => tool.name === 'ashlr_agent_bus_seat_message')!;
     const agentBusSeatMessageBytes = Buffer.byteLength(JSON.stringify(agentBusSeatMessage)) + 1;
     // ashlr_agent_bus_seat_message measured 3,195 bytes with its comma; no headroom.
@@ -655,8 +658,9 @@ describe('native MCP tool inventory', () => {
     const commsStatusBytes = Buffer.byteLength(JSON.stringify(commsStatus)) + 1;
     // ashlr_comms_status measured 2,769 bytes with its comma; no headroom.
     expect(commsStatusBytes).toBeLessThanOrEqual(2769);
-    // ashlr_agent_bus_seat_handoffs measured 4,106 bytes with its comma; no headroom.
-    expect(agentBusSeatHandoffsBytes).toBeLessThanOrEqual(4106);
+    // ashlr_agent_bus_seat_handoffs measured 3,726 bytes with its comma after
+    // its key claim-overlap filter joined the argument set; no headroom.
+    expect(agentBusSeatHandoffsBytes).toBeLessThanOrEqual(3726);
     const verbs = addedTools.find(tool => tool.name === 'phantom_fleet_verbs')!;
     const verbsBytes = Buffer.byteLength(JSON.stringify(verbs)) + 1;
     expect(verbsBytes).toBeLessThanOrEqual(228);

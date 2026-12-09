@@ -7665,6 +7665,22 @@ carrying no outcome or one outside the vocabulary never matching,
 `matched` counting the proven matches on the resolved page, an
 unreadable bus store answering `unavailable`, and an outcome outside
 `WORK_RESULT_OUTCOMES` answering `invalid`;
+`filter.key` keeps only hints whose resolved referent provably declares
+a claim key overlapping that v2 claim key — the same
+`busBodyClaimKeyMatch`/`claimKeysOverlap` verdict every bus read's `key`
+filter applies: an ordinary `bus.send` hint matches when the live
+message it points at declares an overlapping key (a `work.post` body's
+`claimKeys` entry or a `work.claim`/`work.release`/`work.result` body's
+own `claimKey`), and a resolved claim-holder `wh-…` hint matches when
+the job its citing `work.status` names declares an overlapping key in
+the durable statuses registry — the same `claimKeys` `work statuses
+--key` reads, joined once per page only when the page holds a resolved
+holder hint — with `unresolved`/`unknown` holders and messages never
+matching, `matched` counting the proven matches on the resolved page,
+an unreadable bus store answering `unavailable` and an unreadable
+coordination store failing the read closed the same way when a
+resolved holder hint needs the statuses join, and a value
+`parseClaimKey` rejects answering `invalid`;
 `filter.referent` keeps only hints whose own resolution verdict equals
 the given state — the same verdict the row's `message` and `claimHolder`
 annotations report — a `bus.send` hint's verdict its `message` status
@@ -7698,7 +7714,7 @@ each row's own `to` naming its addressee; the ok page carries
 `scope:'fleet'`, `wakes`, `matched`, `truncated` and `skipped` under the
 same queue-tail semantics `readAgentWakes` documents — `skipped` the
 verified damaged-row count inside the observed window — and the same
-`job`/`from`/`excludeFrom`/`to`/`with`/`channel`/`topic`/`contains`/`priority`/`before`/`thread`/`inReplyTo`/`bodyKind`/`result`/`referent`/`id` filter set validates
+`job`/`from`/`excludeFrom`/`to`/`with`/`channel`/`topic`/`contains`/`priority`/`before`/`thread`/`inReplyTo`/`bodyKind`/`result`/`key`/`referent`/`id` filter set validates
 and resolves referents identically — sender matchers resolve through
 the registry with exact-label fallback, `with` names no addressee on
 the fleet read so the agent side of the pair can never be proven and

@@ -35,7 +35,7 @@
  * has pending hints in one call instead of one per identity.
  * `since`, `job`, `from`, `excludeFrom`, `to`, `with`, `channel`, `topic`,
  * `priority`, `contains`, `thread`, `inReplyTo`, `bodyKind`, `result`,
- * `referent` and `id` apply the same rules the `phm agents bus wakes`
+ * `key`, `referent` and `id` apply the same rules the `phm agents bus wakes`
  * flags share and are validated before any store read; the page always
  * reports `matched` (every hint the bounded queue tail accepted before
  * its row cap), `truncated` (the queue tail or cap cut matches beyond
@@ -55,14 +55,14 @@ import {
   type AllWakesPage, type WakePage, type WakeReferentState,
 } from './bus-unified.js';
 import { agentChannelNameSchema } from './bus-identity.js';
-import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
+import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { parseSince } from '../fleet/agent-messages.js';
 
 /** The printable-label rule `agent`, `job`, `from`, `excludeFrom` and `id` share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const WAKE_KEYS = new Set(['agent', 'since', 'before', 'job', 'from', 'excludeFrom', 'to', 'with', 'channel', 'topic', 'priority', 'contains', 'id', 'thread', 'inReplyTo', 'bodyKind', 'result', 'referent']);
+const WAKE_KEYS = new Set(['agent', 'since', 'before', 'job', 'from', 'excludeFrom', 'to', 'with', 'channel', 'topic', 'priority', 'contains', 'id', 'thread', 'inReplyTo', 'bodyKind', 'result', 'key', 'referent']);
 const LABEL_KEYS = ['job', 'from', 'excludeFrom', 'to', 'with', 'id', 'thread', 'inReplyTo', 'bodyKind'] as const;
 
 export interface AgentBusWakesArgs {
@@ -100,6 +100,8 @@ export interface AgentBusWakesArgs {
   bodyKind?: string;
   /** Keep only hints whose resolved referent is a `work.result` body reporting this outcome — the same `WORK_RESULT_OUTCOMES` codes and kind-scoped `busBodyResultOutcome` match `phm agents bus wakes --result` applies; a claim-holder hint's citing work.status receipt and unresolved/unknown referents never match. */
   result?: WorkResultOutcome;
+  /** Keep only hints whose resolved referent provably declares a claim key overlapping this v2 claim key — an ordinary bus.send hint through its live message's body, a resolved claim-holder hint through the job its citing status names in the durable statuses registry — the same `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict `phm agents bus wakes --key` applies; unresolved/unknown referents never match. */
+  key?: string;
   /** Keep only hints whose own resolution verdict equals this state — `resolved` when the referent is live evidence, `unresolved` when the store holds none — the same match `phm agents bus wakes --referent` applies; `unknown` is not a value because an unreadable store makes the read unavailable first. */
   referent?: WakeReferentState;
 }
@@ -113,7 +115,9 @@ export interface AgentBusWakesArgs {
  * `job`/`from`/`excludeFrom`/`to`/`with`/`id`/`thread`/`inReplyTo`/`bodyKind`
  * printable routing labels (`id` the exact hint-id match), `channel` and
  * `topic` the strict channel-name grammar, the P0–P3 priority enum, the
- * `WORK_RESULT_OUTCOMES` result-outcome enum, `since`/`before` the shared
+ * `WORK_RESULT_OUTCOMES` result-outcome enum, `key` the v2 claim-key
+ * grammar `parseClaimKey` owns (wider than the printable-label bound — a
+ * `path:` glob may carry spaces), `since`/`before` the shared
  * `15m`/`2h`/`1d`/epoch-ms/ISO grammar resolved to a safe non-negative
  * epoch-ms integer, and `contains` the bounded free-text needle
  * `busReadContains` normalizes. Unknown keys, wrong types, caller roots
@@ -151,6 +155,14 @@ export function parseAgentBusWakesArgs(args: Record<string, unknown>): AgentBusW
   if (result !== undefined) {
     if (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
     parsed.result = result as WorkResultOutcome;
+  }
+  const key = args.key;
+  if (key !== undefined) {
+    // The v2 claim-key grammar `parseClaimKey` owns — wider than the
+    // printable-label bound a `path:` glob needs — the same validation
+    // `ashlr_agent_bus_inbox`'s key filter applies.
+    if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
+    parsed.key = key;
   }
   const referent = args.referent;
   if (referent !== undefined) {
@@ -226,6 +238,7 @@ export async function readAgentBusWakes(
     ...(args.inReplyTo === undefined ? {} : { inReplyTo: args.inReplyTo }),
     ...(args.bodyKind === undefined ? {} : { bodyKind: args.bodyKind }),
     ...(args.result === undefined ? {} : { result: args.result }),
+    ...(args.key === undefined ? {} : { key: args.key }),
     ...(args.referent === undefined ? {} : { referent: args.referent }),
   };
   const page: WakePage | AllWakesPage = args.agent === undefined

@@ -1254,7 +1254,7 @@ dropping to a stdio stream or reaching for the isolated fleet server.
 `phm agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>]
 [--from <agent>] [--exclude-from <agent>] [--to <ref>] [--with <agent>] [--priority P0..P3]
 [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>]
-[--result <reserved|admitted|complete|failed>] [--referent <resolved|unresolved>]` lists wake
+[--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--referent <resolved|unresolved>]` lists wake
 [--from <agent>] [--exclude-from <agent>] [--to <ref>] [--priority P0..P3]
 [--channel <name>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>]
 [--result <reserved|admitted|complete|failed>]` lists wake
@@ -1428,7 +1428,31 @@ reports no result outcome, so those hints never match; an
 `unresolved`/`unknown` referent names no provable outcome and never
 matches either, the unreadable-store and `matched` rules are
 `--thread`'s, and an outcome outside `WORK_RESULT_OUTCOMES` answers
-`invalid`. `--referent` keeps only the hints whose own resolution
+`invalid`. `--key` keeps only the hints whose resolved referent
+provably declares a claim key overlapping the query — the same
+`busBodyClaimKeyMatch`/`claimKeysOverlap` verdict `inbox --key`,
+`channel read --key`, `comms bus read|watch --key`, `work statuses
+--key`, `claim list --key`, `work mine --key` and the work feed's
+`--key` apply: an ordinary `bus.send` hint matches when the live
+message it points at declares an overlapping key — a `work.post`
+body's `claimKeys` entry or a `work.claim`/`work.release`/
+`work.result` body's own `claimKey` — and a resolved claim-holder
+`wh-…` hint matches when the job its citing `work.status` names
+declares an overlapping key in the durable statuses registry, the
+same `claimKeys` `work statuses --key` reads, joined once per page
+only when the page holds a resolved holder hint — so "which wake
+hints touch this repo, path, queue or pull request" is one filtered
+read on a per-agent read or under `--all`. An `unresolved`/`unknown`
+holder or message names no provable scope and never matches; the
+verdict needs the resolved referent like every other
+resolved-referent filter — an unreadable bus store answers
+`unavailable`, and an unreadable coordination store fails the read
+closed the same way when a resolved holder hint needs the statuses
+join — `matched` counts the proven matches on the resolved page,
+the value takes the v2 claim-key grammar `parseClaimKey` owns (a
+malformed key is a usage error here and an `invalid` result inside
+the core read), and it composes with every other filter. `--referent`
+keeps only the hints whose own resolution
 verdict equals the given state — the same verdict the row's `message`
 and `claimHolder` annotations report — so "which hints still point at
 live mail" (`resolved`) and "which hints are dead noise" (`unresolved`)
@@ -1467,7 +1491,7 @@ cannot be read. Triage no longer costs one `agents bus show` per hint.
 same read off one shared implementation, with
 the same dimensions as arguments — `agent` optional (omitted, the
 fleet-wide `--all` read under `scope: 'fleet'`), `since`/`job`/`from`/
-`excludeFrom`/`to`/`with`/`channel`/`topic`/`priority`/`contains`/`thread`/`inReplyTo`/`bodyKind`/`result`/`referent`/`id` the same filters — under the identical
+`excludeFrom`/`to`/`with`/`channel`/`topic`/`priority`/`contains`/`thread`/`inReplyTo`/`bodyKind`/`result`/`key`/`referent`/`id` the same filters — under the identical
 `readAgentWakes`/`readAllWakes` validation, so an MCP-connected agent reads its wake
 hints, claim-holder citations and resolved referents — or the whole
 fleet's pending hints in one call — without shelling out
@@ -5049,7 +5073,7 @@ addressee's pending hints in one call. `since`/`before` bound queue time
 (`since` strictly after, `before` strictly before — one `(since, before)`
 window), and `job`, `from`, `excludeFrom`, `to`, `with`, `channel`,
 `topic`, `priority`, `contains`, `id`, `thread`, `inReplyTo`, `bodyKind`,
-`result` and `referent` apply the same rules the `agents bus wakes` flags
+`result`, `key` and `referent` apply the same rules the `agents bus wakes` flags
 and `fleet_agent_wakes` share — `with` meaningful only with `agent`, the
 fleet-wide read reporting an honest empty match. The page always reports
 `matched` (every hint the bounded queue tail accepted before its row
