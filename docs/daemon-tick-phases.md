@@ -673,7 +673,21 @@ in `retro-sweep.json` by any caller — so it and the Verse timer interleave
 rather than double up, attempts the self-gated nightly retro every pass, and
 honors the same `ASHLR_RETRO_SWEEP_TIMER` kill switch and test-runner
 default. It is best-effort, never throws, and writes only under
-`~/.ashlr/learn/`.
+`~/.ashlr/learn/`. Every completed pass also journals one bounded row to
+`metrics/improve-retro-sweep-sync.jsonl`
+(`src/core/improve/retro-sweep-pass-journal.ts`) — healthy and
+designed-absence passes included, so the journal doubles as the pass's
+heartbeat — carrying the pass state and, where the pass measured them, the
+sweptAt stamp, the nightly status and counts (counts print only on a
+`completed` night — every other status zero-fills them), the sweep tallies
+and its unavailable-source labels; a reported `error` now carries the
+sync's bounded failure text where the catch previously discarded it.
+Recurring adverse rows (`pass-error`, `sweep-busy` — a sweepRetros promise
+that never settled, deferring every later pass as `busy`/`skipped` while the
+learning pipeline starved; `fresh`, `disabled` and `stopped` are designed
+absences and emit no signal, and per-source sweep degradation stays owned by
+the retro-sweep and nightly-retro journals) fold into `improve discover`
+through `retro-sweep-pass-backlog.ts` at the sibling feeds' recurring bars.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;

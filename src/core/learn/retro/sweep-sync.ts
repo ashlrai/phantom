@@ -75,6 +75,8 @@ export interface RetroSweepSyncResult {
   nightly: NightlyRetroResult | null;
   /** The sweep outcome when state === 'swept'; null otherwise. */
   sweep: RetroSweepResult | null;
+  /** Bounded failure text when state is 'error'; absent otherwise. */
+  error?: string;
 }
 
 export interface RetroSweepSyncOptions {
@@ -126,7 +128,16 @@ export async function runRetroSweepSync(opts: RetroSweepSyncOptions = {}): Promi
     const deps = await (opts.loadDeps ?? loadDefaultRetroSweepDeps)(opts.cfg);
     const sweep = await (opts.sweep ?? sweepRetros)(deps);
     return { state: 'swept', lastSweptAt, nightly, sweep };
-  } catch {
-    return { state: 'error', lastSweptAt, nightly, sweep: null };
+  } catch (err) {
+    // The pass never reported — keep the bounded failure text the way
+    // syncWeightReplay does so the pass journal and the tick detail can
+    // say what died instead of recording a bare 'error'.
+    return {
+      state: 'error',
+      lastSweptAt,
+      nightly,
+      sweep: null,
+      error: (err instanceof Error ? err.message : String(err)).slice(0, 200),
+    };
   }
 }

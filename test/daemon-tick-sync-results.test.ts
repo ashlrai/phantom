@@ -8,6 +8,7 @@ import { evalPrsExportPassJournalPath } from '../src/core/improve/eval-prs-expor
 import { modelRacePassJournalPath } from '../src/core/improve/model-race-pass-journal.js';
 import { reflectionPassJournalPath } from '../src/core/improve/reflection-pass-journal.js';
 import { judgePlaybookPassJournalPath } from '../src/core/improve/judge-playbook-pass-journal.js';
+import { retroSweepPassJournalPath } from '../src/core/improve/retro-sweep-pass-journal.js';
 
 const healthyReflection = () => ({
   report: { swarmsAnalyzed: 4, swarmsDone: 3, swarmsFailed: 1, successRate: 0.75, totalCostUsd: 1.5 }, reportPath: '/learn/reports/1.json',
@@ -169,6 +170,12 @@ it('keeps a healthy reported state settling ok', async () => {
   expect(await settled('experiment-stamp')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('route-shadow-eval-sync')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('retro-sweep-sync')).toMatchObject({ lastStatus: 'ok' });
+  // ...and the completed pass journaled its heartbeat row — the pass
+  // verdict is recorded evidence, not silence.
+  const retroJournal = retroSweepPassJournalPath();
+  expect(existsSync(retroJournal)).toBe(true);
+  const retroRows = (await readFile(retroJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(retroRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
   expect(await settled('eval-prs-export')).toMatchObject({ lastStatus: 'ok' });
   // ...but the completed pass still journaled its heartbeat row — the
   // pass verdict is recorded evidence, not silence.
@@ -216,6 +223,10 @@ it('records degraded when the remaining syncs report failure states', async () =
   expect(await settled('prompt-eval-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'prompt-eval-sync: error' });
   expect(await settled('route-shadow-eval-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'route-shadow-eval-sync: deferred' });
   expect(await settled('retro-sweep-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'retro-sweep-sync: error' });
+  // ...and the journaled pass row carries the pass-error signal.
+  const retroJournal = retroSweepPassJournalPath();
+  const retroRows = (await readFile(retroJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(retroRows.at(-1)).toMatchObject({ state: 'error', signals: ['pass-error'] });
   expect(await settled('experiment-stamp')).toMatchObject({ lastStatus: 'degraded', lastError: 'experiment-stamp: journal=corrupt queue=not-read jobs=not-read' });
   // 'degraded'/'error' export reports are failures, not designed absences.
   expect(await settled('eval-prs-export')).toMatchObject({ lastStatus: 'degraded', lastError: 'one or more repo reads failed' });
