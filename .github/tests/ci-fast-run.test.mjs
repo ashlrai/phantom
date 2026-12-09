@@ -166,3 +166,35 @@ test('unlocated earlier TAP failure does not mispair its error with a later loca
     message: "error: 'second error with location'",
   });
 });
+
+test('checkout paths nested under /tmp/tests/phantom resolve to repo-relative scripts/ and .github/tests/ paths', () => {
+  const selected = plan({ paths: ['scripts/metrics-outcomes.sh'] });
+  const tap = [
+    'TAP version 13',
+    'not ok 1 - nested checkout parent directory named tests',
+    '  ---',
+    "  location: '/tmp/tests/phantom/scripts/metrics-outcomes.test.mjs:27:5'",
+    "  error: 'AssertionError: mismatch'",
+    '  ...',
+    'not ok 2 - nested checkout parent with .github/tests',
+    '  ---',
+    "  location: '/tmp/tests/phantom/.github/tests/release-train.test.mjs:189:1'",
+    "  error: 'boom'",
+    '  ...',
+    '1..2',
+  ].join('\n');
+
+  assert.deepEqual(failedTestFiles(tap, selected.node), [
+    '.github/tests/release-train.test.mjs',
+    'scripts/metrics-outcomes.test.mjs',
+  ]);
+  assert.deepEqual(failedTestFiles(tap), [
+    '.github/tests/release-train.test.mjs',
+    'scripts/metrics-outcomes.test.mjs',
+  ]);
+  assert.deepEqual(firstFailureLocation(tap, selected.node), {
+    file: 'scripts/metrics-outcomes.test.mjs',
+    line: '27',
+    message: "error: 'AssertionError: mismatch'",
+  });
+});

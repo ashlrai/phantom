@@ -5,20 +5,48 @@
 // select the same tests, but run in one worker pool. Failing files are written for merge-group
 // attribution. No reruns: a failure fails the job.
 import { spawn } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { proveReuse } from './ci-green-reuse.mjs';
 
-const TEST_FILE_AT = /(?:^|[/\\'"\s(])((?:test|tests|scripts|\.github\/tests|src\/web-ui)\/[^\s>'"():]+\.test\.(?:tsx|ts|mjs))(?::(\d+))?/;
+const REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const TEST_FILE_CANDIDATE = /(?:^|[/'"\s(])((?:test|tests|scripts|\.github\/tests|src\/web-ui)\/[^\s>'"():]+\.test\.(?:tsx|ts|mjs))(?::(\d+))?/g;
 
 function normalizeSlashes(line) {
   return line.replace(/\\\\/g, '/').replace(/\\/g, '/');
 }
 
-export function failedTestFiles(log) {
+function extractTestLocation(line, knownFiles = []) {
+  if (knownFiles.length > 0) {
+    const sorted = [...knownFiles].sort((a, b) => b.length - a.length);
+    for (const rel of sorted) {
+      const escaped = rel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const m = new RegExp(`(?:^|[/'"\\s(])${escaped}(?::(\\d+))?(?=$|[:'"\\s)])`).exec(line);
+      if (m) return { file: rel, line: m[1] ?? '' };
+    }
+  }
+  const matches = [];
+  for (let idx = 0; idx < line.length; ) {
+    TEST_FILE_CANDIDATE.lastIndex = idx;
+    const m = TEST_FILE_CANDIDATE.exec(line);
+    if (!m) break;
+    const file = m[1];
+    const start = m.index + (m[0].length - file.length - (m[2] ? m[2].length + 1 : 0));
+    const splitsGithubTests = file.startsWith('tests/') && line.slice(Math.max(0, start - 8), start) === '.github/';
+    if (!splitsGithubTests) matches.push({ file, line: m[2] ?? '' });
+    idx = start + 1;
+  }
+  if (matches.length === 0) return null;
+  for (let i = matches.length - 1; i >= 0; i -= 1) {
+    if (existsSync(resolve(REPO_ROOT, matches[i].file))) return matches[i];
+  }
+  return matches[matches.length - 1];
+}
+
+export function failedTestFiles(log, knownFiles = []) {
   const found = new Set();
   let inTapFailure = false;
   let blockIndent = -1;
@@ -34,8 +62,8 @@ export function failedTestFiles(log) {
     if (/^\s*not ok\s+\d+\b/.test(line)) {
       inTapFailure = true;
       blockIndent = -1;
-      const inline = TEST_FILE_AT.exec(line);
-      if (inline) found.add(inline[1]);
+      const inline = extractTestLocation(line, knownFiles);
+      if (inline) found.add(inline.file);
       continue;
     }
     if (/^\s*(?:ok\s+\d+\b|1\.\.\d+)/.test(line)) {
@@ -48,8 +76,8 @@ export function failedTestFiles(log) {
       if (keyMatch && /^[|>][+-]?$/.test(keyMatch[2].trim())) {
         blockIndent = keyMatch[1].length;
       } else if (/^\s*location:\s*/.test(line)) {
-        const loc = TEST_FILE_AT.exec(line);
-        if (loc) found.add(loc[1]);
+        const loc = extractTestLocation(line, knownFiles);
+        if (loc) found.add(loc.file);
       } else if (/^\s*\.\.\.\s*$/.test(line)) {
         inTapFailure = false;
         blockIndent = -1;
@@ -59,7 +87,7 @@ export function failedTestFiles(log) {
   return [...found].sort();
 }
 
-export function firstFailureLocation(log) {
+export function firstFailureLocation(log, knownFiles = []) {
   const lines = stripVTControlCharacters(log).split(/\r?\n/);
   let message = 'affected test failed';
   let file = '';
@@ -125,10 +153,10 @@ export function firstFailureLocation(log) {
           tapHasError = true;
         }
       } else if (/^\s*location:\s*/.test(line)) {
-        const loc = TEST_FILE_AT.exec(line);
-        if (loc && loc[2] && !file) {
-          file = loc[1];
-          lineNo = loc[2];
+        const loc = extractTestLocation(line, knownFiles);
+        if (loc && loc.line && !file) {
+          file = loc.file;
+          lineNo = loc.line;
         }
       } else if (/^\s*\.\.\.\s*$/.test(line)) {
         flushTapError();
@@ -138,10 +166,10 @@ export function firstFailureLocation(log) {
       continue;
     }
     if (/^\s*location:\s*/.test(line)) continue;
-    const at = /((?:test|tests|scripts|\.github\/tests|src\/web-ui)\/\S+\.test\.(?:tsx|ts|mjs)):(\d+)/.exec(line);
-    if (at && !file) {
-      file = at[1];
-      lineNo = at[2];
+    const at = extractTestLocation(line, knownFiles);
+    if (at && at.line && !file) {
+      file = at.file;
+      lineNo = at.line;
     }
   }
   flushTapError();
@@ -309,7 +337,8 @@ export async function main(planPath, outPath) {
     results.push(...await settleJobs(jobs));
   }
   const log = results.map((result) => result.log).join('\n');
-  const failed = failedTestFiles(log);
+  const knownFiles = [...(plan.tests ?? []), ...(plan.web ?? []), ...(plan.node ?? [])];
+  const failed = failedTestFiles(log, knownFiles);
   const bad = results.some((result) => result.code !== 0);
   writeFileSync(outPath, JSON.stringify({ failed, ok: !bad }, null, 2));
   if (bad) {
@@ -319,7 +348,7 @@ export async function main(planPath, outPath) {
       if (tapSummary) console.error(tapSummary);
       const tail = lastLog.trimEnd().split('\n').slice(-FAILURE_LOG_LINES).join('\n').slice(-FAILURE_LOG_CHARS);
       if (tail) console.error(tail);
-      const located = firstFailureLocation(log);
+      const located = firstFailureLocation(log, knownFiles);
       console.error(located ? failureAnnotation(located) : '::error::affected test failed');
     }
     console.error(`fast-gate tests failed${failed.length ? `: ${failed.join(', ')}` : ' (no file name parsed)'}`);
