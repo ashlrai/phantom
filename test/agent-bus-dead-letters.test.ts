@@ -197,6 +197,49 @@ describe('readBusDeadLetters', () => {
     }
   });
 
+  it('filters by the job id the retained ORIGINAL envelope body names', () => {
+    const options = setup();
+    register(options.root, 'atlas', 'nova');
+    // The feed jobId citation kinds: work.post, work.result and wake.
+    postLetter(options, 'dl-post', deadLetterBody({ id: 'orig-post',
+      envelopeBody: { kind: 'work.post', jobId: 'RQ-100', text: 'lost announcement' } }));
+    postLetter(options, 'dl-result', deadLetterBody({ id: 'orig-result',
+      envelopeBody: { kind: 'work.result', jobId: 'RQ-200', outcome: 'failed' } }));
+    postLetter(options, 'dl-wake', deadLetterBody({ id: 'orig-wake',
+      envelopeBody: { kind: 'wake', jobId: 'RQ-300' } }));
+    // A job:<id> thread label on a note body cites the same job.
+    postLetter(options, 'dl-note', deadLetterBody({ id: 'orig-note',
+      envelopeBody: { kind: 'note', thread: 'job:RQ-100', text: 'lost note' } }));
+    // A worker-handoff taskId cites its fleet job the same way.
+    postLetter(options, 'dl-handoff', deadLetterBody({ id: 'orig-handoff',
+      envelopeBody: { kind: 'worker-handoff', taskId: 'RQ-HANDOFF-1', prompt: 'pick up' } }));
+    // No job citation — never matches.
+    postLetter(options, 'dl-keyless', deadLetterBody({ id: 'orig-keyless' }));
+    // A dropped payload kept no envelope — unknown stays out, never a match.
+    postLetter(options, 'dl-dropped', deadLetterBody({ id: 'orig-dropped',
+      payloadDropped: true, withPayload: false }));
+    // A body the report cannot parse keeps no provable retained body either.
+    postLetter(options, 'dl-bare', deadLetterBody({ bare: true }));
+
+    const base = { root: options.root, now: options.now };
+    const ids = (job: string) => ok(readBusDeadLetters({ ...base, job })).letters.map(i => i.id);
+    // work.post's jobId and the note's job:<id> thread label both cite RQ-100.
+    expect(ids('RQ-100')).toEqual(['dl-post', 'dl-note']);
+    expect(ids('RQ-200')).toEqual(['dl-result']);
+    expect(ids('RQ-300')).toEqual(['dl-wake']);
+    expect(ids('RQ-HANDOFF-1')).toEqual(['dl-handoff']);
+    // A well-formed id nothing cites is an honest empty match, and the
+    // job:<id> bucket spelling is not itself a job id — exact match only.
+    expect(ids('RQ-999')).toEqual([]);
+    expect(ids('job:RQ-100')).toEqual([]);
+    // Filters compose: --to still narrows inside the job match.
+    expect(ok(readBusDeadLetters({ ...base, job: 'RQ-100', to: 'atlas' })).matched).toBe(2);
+    // Malformed values are invalid reads, never widened or empty pages.
+    for (const bad of ['has space', '', 'x'.repeat(129)]) {
+      expect(readBusDeadLetters({ ...base, job: bad }), bad).toMatchObject({ status: 'invalid' });
+    }
+  });
+
   it('keeps only the --to agent and --with peer exchange on the ORIGINAL endpoints, either direction', () => {
     const options = setup();
     register(options.root, 'atlas', 'nova', 'ghost');
@@ -402,6 +445,30 @@ describe('agents bus dead-letters (cli)', () => {
 
     const bad = await run(['dead-letters', '--key', 'bogus'], options.root);
     expect(bad.code).toBe(2);
+  });
+
+  it('filters by --job on the retained original body and refuses a malformed job', async () => {
+    const options = setup(Date.now());
+    register(options.root, 'atlas', 'nova');
+    postLetter(options, 'dl-post', deadLetterBody({ id: 'orig-post',
+      envelopeBody: { kind: 'work.post', jobId: 'RQ-100', text: 'lost announcement' } }));
+    postLetter(options, 'dl-note', deadLetterBody({ id: 'orig-note',
+      envelopeBody: { kind: 'note', thread: 'job:RQ-100', text: 'lost note' } }));
+    postLetter(options, 'dl-keyless', deadLetterBody({ id: 'orig-keyless' }));
+
+    const byJob = await run(['dead-letters', '--job', 'RQ-100'], options.root);
+    expect(byJob.code).toBe(0);
+    expect(byJob.json).toMatchObject({ matched: 2 });
+    expect(byJob.json.letters.map((item: { id: string }) => item.id)).toEqual(['dl-post', 'dl-note']);
+
+    // A well-formed id nothing cites is an honest empty match.
+    const none = await run(['dead-letters', '--job', 'RQ-999'], options.root);
+    expect(none.code).toBe(0);
+    expect(none.json).toMatchObject({ matched: 0, letters: [] });
+
+    const bad = await run(['dead-letters', '--job', 'has space'], options.root);
+    expect(bad.code).toBe(2);
+    expect(bad.json).toMatchObject({ status: 'invalid' });
   });
 
   it('filters to the --to/--with exchange and refuses --with without --to', async () => {

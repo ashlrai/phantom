@@ -4222,7 +4222,7 @@ tallies. `fleet_bus_dead_letters` (the isolated fleet MCP tool) serves the
 same read with the same filters as arguments — `reason`, `id`, the
 `from`/`excludeFrom`/`to` original-party matchers, the `with`↔`to`
 exchange pairwise, `channel`/`topic` on the
-original recipient's room address, `bodyKind`, `key`, `priority`,
+original recipient's room address, `bodyKind`, `job`, `key`, `priority`,
 `since`/`before`, `contains` and `limit` — under server-owned roots, where `fleet_bus_status`
 reports only the pending count by reason and `fleet_comms_inbox` keeps
 letters inside its capped mixed page. `ashlr_agent_bus_dead_letters` (the
@@ -4252,7 +4252,11 @@ ORIGINAL `to`/`from` in either direction, replacing the `--to` recipient
 narrowing so both legs of the exchange list, requiring `--to`, and never
 matching a report that proves no original endpoint pair —
 `--channel`/`--topic` on the original recipient's room address
-and `--body-kind` on the original kind — and `--key` on the claim keys
+and `--body-kind` on the original kind — `--job` on the job id the
+retained ORIGINAL envelope body names under the same `busBodyJobMatch`
+citation rule every bus read's `--job` applies (a `work.post`/`status`/
+`result` or wake `jobId`, a `worker-handoff` `taskId` or a `job:<id>`
+thread label), and `--key` on the claim keys
 the retained ORIGINAL envelope body declares, read from
 `payload.envelope.body` the sink keeps only when the payload fit the wire
 bound under the same `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict

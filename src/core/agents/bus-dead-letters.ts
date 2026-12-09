@@ -13,7 +13,7 @@
 import { scanBusInbox } from '../fleet/bus-inbox.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
-import { busReadContains } from './bus-unified.js';
+import { busBodyJobMatch, busReadContains } from './bus-unified.js';
 import { busDeadLetterRetainedBody, BUS_DEAD_LETTER_ADDRESS, BUS_DEAD_LETTER_REASONS, busDeadLetterContainsText, busDeadLetterReason,
   busDeadLetterReport, busDeadLetterSummary, type BusDeadLetterReason, type BusDeadLetterReport } from './bus-dead-letter.js';
 import { busBodyClaimKeyMatch, parseClaimKey } from './bus-v2-schema.js';
@@ -72,6 +72,18 @@ export interface BusDeadLettersOptions {
   topic?: string;
   /** Keep only letters whose ORIGINAL envelope kind equals the value. */
   bodyKind?: string;
+  /** Keep only letters whose retained ORIGINAL envelope body names this
+   * job id under the shared `busBodyJobMatch` rule every bus read's
+   * `--job` applies — a `work.post`/`work.status`/`work.result` or wake
+   * `jobId`, a `worker-handoff` `taskId`, or a `job:<id>` v2 thread
+   * label on a `note`/`context` body. The verdict reads the original
+   * body the letter retained (`payload.envelope.body`, kept only when
+   * the payload fit the wire bound): a `payloadDropped` letter, a
+   * report that kept no envelope, or a body naming no job never
+   * matches — unknown stays out, never a widened match. The value
+   * takes the same printable-label bound every bus `--job` validates;
+   * anything else is an invalid read. */
+  job?: string;
   /** Keep only letters whose retained ORIGINAL envelope body declares a
    * claim key overlapping this v2 claim key under `claimKeysOverlap` — the
    * same `busBodyClaimKeyMatch` verdict `claim list --key`, `work feed
@@ -209,6 +221,13 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
       parseClaimKey(options.key) === undefined)) {
     return invalid('--key must be a v2 claim key (repo:, path:, queue: or pr:).');
   }
+  // `job` takes the same printable-label bound every bus `--job` read
+  // validates (`bus-page-filters`' BUS_LABEL, the wakes THREAD bound) —
+  // a malformed id is an invalid read rather than an empty page.
+  if (options.job !== undefined && (typeof options.job !== 'string' ||
+      !/^[\x21-\x7e]{1,128}$/.test(options.job))) {
+    return invalid('--job takes a printable job id (1-128 chars).');
+  }
 
   // One tolerant snapshot scan replaces the strict page walk: it keeps every
   // live retained receipt in cursor order, skips and counts damaged rows,
@@ -306,8 +325,12 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
         (report?.to === null || report?.to === undefined || !toMatch(report.to))) return false;
     // The claim-key verdict reads the ORIGINAL envelope body the letter
     // retained, beside `bodyKind`'s transport-kind read: a dropped payload
-    // or a keyless body can never match, so unknown stays out.
+    // or a keyless body can never match, so unknown stays out. `job`
+    // reads the same retained body under the shared `busBodyJobMatch`
+    // citation rule — a dropped payload or a body naming no job never
+    // matches either.
     if (options.key !== undefined && !busBodyClaimKeyMatch(candidate.originalBody, options.key)) return false;
+    if (options.job !== undefined && !busBodyJobMatch(candidate.originalBody, options.job)) return false;
     return true;
   });
   // The same claim order `work mine`'s deadLetters section lists: priority
