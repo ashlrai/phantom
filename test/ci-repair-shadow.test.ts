@@ -13,6 +13,8 @@ const CODEMAP_SRC = 'test/codemap-drift.test.ts > source code map > tracks src d
 const CODEMAP_CORE = 'test/codemap-drift.test.ts > source code map > tracks src/core directories';
 const CAPS_BUNDLE = 'test/caps-registry.test.ts > adapter generator > the committed capabilities/generated output matches the registry';
 const CAPS_CHECK = 'test/caps-registry.test.ts > phm caps CLI > generate --check against the committed adapters passes (read-only)';
+const LLMS = 'docs/llms.txt > (generated)';
+const LAUNCHER_DIGESTS = 'scripts/canonical-launcher-digests.json > (generated)';
 const makeRun = (pr: number, head = pr.toString(16).padStart(40, '0'), runId = pr) => ({ pr, head, runId });
 const makeGroup = (testId = CLI, prs = [12, 2]): Group => ({
   testId, classification: 'shared-baseline', master: 'fail',
@@ -88,6 +90,40 @@ describe('CI repair shadow projection', () => {
     const candidate = projectCiRepairShadow(makeReport(makeGroup(CAPS_BUNDLE), makeGroup(CAPS_CHECK, [7, 3]))).candidates[0]!;
     expect(candidate.repairClass).toBe('refresh-generated-adapters');
     expect(candidate.surfaces).toEqual(['caps-adapters']);
+    expect(candidate.affectedPrs).toBe(4);
+  });
+
+  it('covers the clean-tree generated identities, splitting docs regen from manifest regen', () => {
+    const ids = parseBaselineFailures([
+      'canonical launcher digest list differs from bin/ashlr history; run npm run canonical-launcher-digests:regen',
+      'generated files are stale; commit the regenerated tree:',
+      ' M docs/llms.txt',
+    ].join('\n')).map(failure => failure.testId);
+    expect(ids).toEqual([LAUNCHER_DIGESTS, LLMS]);
+
+    const result = projectCiRepairShadow(makeReport(
+      makeGroup(LLMS, [12, 2]), makeGroup(LAUNCHER_DIGESTS, [7, 3]),
+    ));
+    expect(result.candidates.map(({ repairClass }) => repairClass)).toEqual([
+      'refresh-generated-docs', 'refresh-generated-manifest',
+    ]);
+    const [docs, manifest] = result.candidates;
+    expect(docs).toMatchObject({
+      repairClass: 'refresh-generated-docs', surfaces: ['docs-llms'], affectedPrs: 2,
+      examples: [2, 12].map(pr => ({ pr, head: makeRun(pr).head })),
+    });
+    expect(manifest).toMatchObject({
+      repairClass: 'refresh-generated-manifest', surfaces: ['launcher-digests'], affectedPrs: 2,
+      examples: [3, 7].map(pr => ({ pr, head: makeRun(pr).head })),
+    });
+  });
+
+  it('folds the clean-tree llms identity into the same docs candidate as the vitest guards', () => {
+    const candidate = projectCiRepairShadow(makeReport(
+      makeGroup(LLMS, [12, 2]), makeGroup(DOCS, [7, 3]),
+    )).candidates[0]!;
+    expect(candidate.repairClass).toBe('refresh-generated-docs');
+    expect(candidate.surfaces).toEqual(['docs-llms', 'versioned-docs']);
     expect(candidate.affectedPrs).toBe(4);
   });
 

@@ -9,8 +9,9 @@ type BaselineReport = Awaited<ReturnType<typeof analyzeCiBaseline>>;
 type Evidence = Pick<BaselineReport['groups'][number],
   'testId' | 'classification' | 'master' | 'unaffectedPrs' | 'runs'>;
 type Input = Pick<BaselineReport, 'repo' | 'master'> & { groups: readonly Evidence[] };
-type Surface = 'cli-docs' | 'cli-reference' | 'codemap' | 'versioned-docs' | 'caps-adapters';
-type RepairClass = 'refresh-generated-docs' | 'refresh-generated-adapters';
+type Surface = 'cli-docs' | 'cli-reference' | 'codemap' | 'versioned-docs' | 'caps-adapters'
+  | 'docs-llms' | 'launcher-digests';
+type RepairClass = 'refresh-generated-docs' | 'refresh-generated-adapters' | 'refresh-generated-manifest';
 
 const SHA = /^[a-f0-9]{40}$/;
 const MAX_EXAMPLES = 8;
@@ -22,6 +23,17 @@ const surfaces = new Map<string, { surface: Surface; repairClass: RepairClass }>
   ['test/docs-sync.test.ts > committed generated docs stay in sync > reports no drift across every local surface of the real checkout', { surface: 'versioned-docs', repairClass: 'refresh-generated-docs' }],
   ['test/caps-registry.test.ts > adapter generator > the committed capabilities/generated output matches the registry', { surface: 'caps-adapters', repairClass: 'refresh-generated-adapters' }],
   ['test/caps-registry.test.ts > phm caps CLI > generate --check against the committed adapters passes (read-only)', { surface: 'caps-adapters', repairClass: 'refresh-generated-adapters' }],
+  // The clean-tree job's own identities: `Check generated files` reruns the
+  // tracked-file generators and fails on the porcelain row or the digest
+  // check's own line, which ci-baseline groups as `<path> > (generated)` —
+  // the same drift the vitest guards above catch, seen one job earlier and
+  // on every PR at once. docs/llms.txt regenerates with the docs surfaces;
+  // the launcher digest manifest regenerates from bin/ashlr history under
+  // `canonical-launcher-digests.mjs --write`, its own repair like the caps
+  // adapters'. No other path can appear: the step writes only docs/llms.txt
+  // and reads the manifest.
+  ['docs/llms.txt > (generated)', { surface: 'docs-llms', repairClass: 'refresh-generated-docs' }],
+  ['scripts/canonical-launcher-digests.json > (generated)', { surface: 'launcher-digests', repairClass: 'refresh-generated-manifest' }],
 ]);
 
 export interface CiRepairShadow {
