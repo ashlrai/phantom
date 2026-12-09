@@ -1,6 +1,6 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdir, readFile, realpath } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { binaryCandidates, executableFile, type ProviderBinaryDeps } from '../drive/nodes/provider-binary.js';
@@ -208,8 +208,9 @@ export async function phantomCheckoutRoot(startDir: string): Promise<string | nu
  *  conventional spots, not a filesystem census: a clone outside these
  *  parents simply reports no find — the same absent-checkout answer the
  *  ancestor walk gave — and every candidate is one bounded package.json
- *  read, never a recursive walk. Shared by status's foundElsewhere hint
- *  and the supply command's unknown-source fix. */
+ *  read plus, only for a name match, one `.git` stat, never a recursive
+ *  walk. Shared by status's foundElsewhere hint and the supply command's
+ *  unknown-source fix. */
 export function checkoutElsewhereCandidates(home: string, cwd: string): string[] {
   const parents = [
     home,
@@ -240,8 +241,9 @@ export function checkoutElsewhereCandidates(home: string, cwd: string): string[]
  *  already has — when the real fix is `cd` into the existing one. On an
  *  absent ancestor verdict this bounded candidate read applies the same
  *  identity test the walk uses — a package.json naming @ashlr/phantom — over
- *  checkoutElsewhereCandidates and reports the first match sorted by its
- *  canonical (realpath'd) path, so case-variant spellings of one clone on
+ *  checkoutElsewhereCandidates and reports the first match, preferring a
+ *  candidate git can operate in over a bare source tree, sorted by its
+ *  canonical (realpath'd) path so case-variant spellings of one clone on
  *  a case-insensitive filesystem collapse to a single find. Every
  *  candidate failure (missing dir, unreadable or unparseable
  *  package.json, a foreign package name) is a non-match, never a verdict;
@@ -251,7 +253,7 @@ export function checkoutElsewhereCandidates(home: string, cwd: string): string[]
  *  verdict of its own. */
 export async function probeCheckoutElsewhere(home: string, cwd: string = process.cwd()): Promise<string | null> {
   const seen = new Set<string>();
-  const found: string[] = [];
+  const found: { dir: string; checkout: boolean }[] = [];
   for (const dir of checkoutElsewhereCandidates(home, cwd)) {
     try {
       const pkg: unknown = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
@@ -265,11 +267,28 @@ export async function probeCheckoutElsewhere(home: string, cwd: string = process
       try { real = await realpath(dir); } catch { /* keep the candidate spelling */ }
       if (seen.has(real)) continue;
       seen.add(real);
-      found.push(real);
+      // The package.json match proves a phantom tree, not a clone: a tarball
+      // extraction or copied directory carries the manifest but no `.git`,
+      // and every step the hint exists to shortcut — `git switch`,
+      // `git remote add`, commit, push — dead-ends there (`gitRepo` reads
+      // 'no-repo' once the contributor cd's in). The `.git` stat runs only
+      // on a name match — matches are rare — and covers the file form a
+      // worktree or submodule carries as well as a clone's directory. A
+      // stat failure is a bare tree, never a dropped find: when no
+      // candidate has `.git` the package.json match still names the tree
+      // that exists, exactly as before.
+      let checkout = false;
+      try { await stat(join(dir, '.git')); checkout = true; } catch { /* no .git entry — a bare tree */ }
+      found.push({ dir: real, checkout });
     } catch { /* not a readable phantom checkout at this candidate — keep looking */ }
   }
-  found.sort();
-  return found[0] ?? null;
+  // Git-bearing matches lead, each tier sorted by canonical path in the
+  // same code-unit order the plain string sort used, so the reported find
+  // is the most usable clone the machine already has; a lone bare tree
+  // still answers when it is the only phantom shape present.
+  found.sort((a, b) => Number(b.checkout) - Number(a.checkout) ||
+    (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
+  return found[0]?.dir ?? null;
 }
 
 const clean = (s: string) => Array.from(s, c => { const code = c.charCodeAt(0); return code < 32 || code === 127 ? ' ' : c; }).join('').replace(/\s+/g, ' ').trim();

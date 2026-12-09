@@ -2963,6 +2963,37 @@ describe('checkoutElsewhereCandidates and probeCheckoutElsewhere find a conventi
     await expect(probeCheckoutElsewhere(probeHome, cwd())).resolves.toBe(realpathSync(join(probeHome, 'code', 'phantom')));
   });
 
+  it('prefers a git-bearing clone over a bare tree that sorts first', async () => {
+    // 'code' sorts before 'dev', so the bare tree (a tarball extraction or
+    // copied directory — package.json but no .git) would win the plain path
+    // order while every git step the hint exists to shortcut dead-ends in
+    // it. The probe prefers the candidate git can operate in.
+    const probeHome = join(dir, 'probehome');
+    phantomPkg(join(probeHome, 'code', 'phantom'));
+    const clone = join(probeHome, 'dev', 'phantom');
+    phantomPkg(clone);
+    mkdirSync(join(clone, '.git'));
+    await expect(probeCheckoutElsewhere(probeHome, cwd())).resolves.toBe(realpathSync(clone));
+  });
+
+  it('counts a .git file — the worktree and submodule form — as a checkout', async () => {
+    const probeHome = join(dir, 'probehome');
+    phantomPkg(join(probeHome, 'code', 'phantom'));
+    const worktree = join(probeHome, 'dev', 'phantom');
+    phantomPkg(worktree);
+    writeFileSync(join(worktree, '.git'), 'gitdir: /elsewhere/.git/worktrees/phantom\n');
+    await expect(probeCheckoutElsewhere(probeHome, cwd())).resolves.toBe(realpathSync(worktree));
+  });
+
+  it('still answers a bare tree when no match carries .git', async () => {
+    // The fallback preserves the lone-tarball find: a phantom tree with no
+    // clone anywhere still names where it sits rather than answering null.
+    const probeHome = join(dir, 'probehome');
+    phantomPkg(join(probeHome, 'Downloads', 'phantom'));
+    phantomPkg(join(probeHome, 'code', 'phantom'));
+    await expect(probeCheckoutElsewhere(probeHome, cwd())).resolves.toBe(realpathSync(join(probeHome, 'Downloads', 'phantom')));
+  });
+
   it('dedupes case-variant spellings of one clone on a case-insensitive filesystem', async () => {
     // 'code' and 'Code' are the same directory on APFS: both candidates
     // match, realpath collapses them, and the report is one canonical path.
