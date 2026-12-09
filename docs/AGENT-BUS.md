@@ -2849,6 +2849,54 @@ single bounded directory read. Read-only like every section: markers
 coordinate the machine's environment and grant no execution, claim,
 merge, push or dispatch authority — `phm trail claim`/`resume` own the
 pickup.
+The `agentSessions` section is the digest's window into the resumable
+`agent-session.v1` sessions stuck in `rescheduling` — the last observed
+queue job sits BLOCKED awaiting `phm sessions resume <id>` — the
+pending-work class the unified inbox's `agent-sessions` source
+itemizes but the digest never carried, so an agent polling `work mine`
+had to run `phm sessions` or `phm comms inbox --source agent-sessions`
+to discover its own blocked turns. The read is the same
+`inspectAgentSessions` census `phm sessions list`, `agents bus
+status`'s `agentSessions` probe and the unified inbox's
+`agent-sessions` source share — read-only, no locks, no queue writes —
+so those surfaces can never disagree; only `rescheduling` lists
+(`idle`/`running` are live, `terminated` settled) and the slice is
+fleet-wide like `sessions`/`subagents`, a session naming an agent
+profile and environment, never a bus identity label. Each item carries
+the `sesn_…` `id` — the `phm sessions resume|show` act handle —
+`agentId`/`agentVersion`/`environmentId`, the last turn's `turn`/
+`jobId`/`queueStatus`, `at` (`updatedAt`), and `queueError` marking
+last-observed state when the queue could not be read. The section takes
+the filters a session can honestly answer — `job` on the last turn's
+`jobId` (a session with no recorded turn cites no job and never
+matches), `id` on the `sesn_…` id — the item's own id evidence, this
+store's analog of an envelope wire id — `contains` on the scrubbed
+agent/environment labels, last-turn job id and queue status, `since`/
+`before` on `updatedAt`, and `key` on the last turn's `jobId` naming a
+feed job the claim key provably blocks — the same
+`busWorkFeedJobIdsBlockedByKey` join the unified inbox's
+`agent-sessions` `jobIds` cite, resolved lazily over one feed read so a
+feed that cannot complete leaves every session unproven — while every
+other filter stays whole: a session record is not a bus envelope and
+carries no wire band, room, topic, sender pair, reply citation, body
+kind, result outcome, thread label or exchange endpoint. `matched`
+counts rescheduling sessions matching the filters, `source` is
+`missing` on a verified-absent sessions dir, `degraded` counts session
+logs that failed to fold plus sessions whose queue could not be read —
+each could hide a rescheduling verdict, so `matched` is a stated floor,
+never a proven total, while `degraded` is above zero — and `truncated`
+marks the 20-row cap, newest `updatedAt` first. An untrustworthy or
+throwing census reports `unavailable`, never an empty backlog. The
+session store is host-enrolled under `$ASHLR_HOME/agent-sessions` like
+the peer plane and never relocated by the digest's `root` override;
+`options.agentSessions.dir` is the scratch-root seam. Like `seats`,
+`forum`, `peers`, `peerDispatch` and `trail` the section rides the async
+digest read; the synchronous `readBusWorkMine` leaves it absent — and
+like them it is not gated by `--no-seats`, the census being a bounded
+session-log fold, not the seat plan's quota evidence. Read-only like
+every section: sessions coordinate resumable work and grant no
+execution, claim, merge, push or dispatch authority — `phm sessions
+resume` owns the retry.
 The `workBoard` section is the digest's window into the coordination
 work board — the same `listWorkBoard`/`classifyWorkItem` projection
 `phm fleet work-board`, `fleet_work_board` and the unified inbox's
@@ -3171,7 +3219,9 @@ expose none either; forum keeps only commitments whose `jobIds` job
 citation equals it — proposals carry no job citation and never
 match; peers keeps admitted envelopes whose body the `busBodyJobMatch`
 rule accepts, and peerDispatch keeps journal receipts whose `jobId`
-equals it. `claimDrift` stays whole: a drift row is a
+equals it; agentSessions keeps rescheduling sessions whose last
+recorded turn names that queue `jobId` — a session with no recorded
+turn cites no job and never matches. `claimDrift` stays whole: a drift row is a
 claim-store coordinate carrying no job citation the projection exposes
 — the same rule the unified inbox's claim-drift source applies, where
 `--job` never matches — and its `state` verdict describes the agent's
@@ -3219,7 +3269,9 @@ bus-envelope section searches, while the item's stored `summary` stays
 display-clipped, so a needle past the clip still lists the mail —
 and peerDispatch receipts match the journaled id fields (peer,
 consumer, job, queue and receipt ids, outcome, last-confirmed-sent
-outcome and reason). `channels` is
+outcome and reason); agentSessions match the scrubbed agent and
+environment labels, last-turn job id and queue status — never the
+session id, which keeps its own field and the `id` filter. `channels` is
 registry context, `sendGate` the outbound gate verdict and `claimDrift`
 rows carry only claim coordinates,
 owner labels and lease stamps — ids and routing labels the contains
@@ -3243,7 +3295,9 @@ while board tasks — which keep no timestamp — never match, sessions
 match the journal's latest revision `at`, coordination bounds each
 ledger record's own `at`, work-board requests bound `receivedAt` on
 the same inclusive `>=` rule, forum posts bound their `createdAt` on
-the same window, peer mail bounds the envelope receipt, and seats'
+the same window, peer mail bounds the envelope receipt, rescheduling
+agent sessions bound their `updatedAt` — the last observed turn stamp —
+on the same window, and seats'
 pending handoffs and peerDispatch receipts stay unfiltered — a pending
 handoff
 record's `createdAt` stamps the
@@ -3275,8 +3329,9 @@ match, and sessions bound the journal's latest revision `at` on the
 same `[since, before)` window, coordination bounding each ledger
 record's own `at` the same way, work-board requests bounding
 `receivedAt` on the same exclusive window, forum posts bounding
-their `createdAt` the same way, and peer mail bounding the envelope
-receipt the same way; peerDispatch receipts stay unfiltered on the
+their `createdAt` the same way, peer mail bounding the envelope
+receipt the same way, and rescheduling agent sessions bounding their
+`updatedAt` the same way; peerDispatch receipts stay unfiltered on the
 same unjournaled-outcome-move rule `--since` keeps, and seats'
 pending handoffs likewise keep no per-record recency while notice-debt
 records bound their journaled `createdAt` strictly below the cutoff on
@@ -3312,7 +3367,7 @@ requests keep those whose envelope reports that band — the same
 inside its bounded scan. Feed jobs,
 announced jobs, the three thread sections, board rows, `channels`,
 `sendGate`, `sessions`, `coordination`, `claimDrift`, `seats`,
-`forum` and `peerDispatch` carry no per-item band in their projections
+`forum`, `peerDispatch` and `agentSessions` carry no per-item band in their projections
 and stay
 unfiltered; every count stays the filtered total, the result echoes
 `priority` in JSON and the human header prints it, and a row whose
@@ -3341,7 +3396,7 @@ show), work-board requests keep those whose `to` carries the
 `group:<name>:` prefix — a request naming no provable `to` never
 listing — `board`, `channels`, `sendGate`, `sessions`, `coordination`,
 `claimDrift`,
-`seats`, `forum`, `peers` and `peerDispatch` carry
+`seats`, `forum`, `peers`, `peerDispatch` and `agentSessions` carry
 no per-item
 room in
 their projections and stay unfiltered, like they do under
@@ -3378,7 +3433,7 @@ convention the section's own `truncated` flag documents — while
 `inbox`'s `matched:true` read reports the true topic-filtered total
 across the retained store. `board`, `channels`, `sendGate`, `sessions`,
 `coordination`, `claimDrift`,
-`seats`, `forum`, `peers` and `peerDispatch` carry no per-item topic in their projections and stay
+`seats`, `forum`, `peers`, `peerDispatch` and `agentSessions` carry no per-item topic in their projections and stay
 unfiltered, like they do under `--channel`; every count stays the
 filtered total, the result echoes `topic` in JSON and the human
 header prints it, and a row whose topic cannot be proven never
@@ -3411,10 +3466,10 @@ exact-label rule `phm fleet coordination inbox --from` applies, never
 resolved through the bus registry, work-board requests keep those
 whose `from` label the matcher accepts — a request naming no provable
 `from` never listing — while `sessions` checkpoints,
-`seats` handoff records, `forum` posts, `peers` mail and
+`seats` handoff records, `forum` posts, `peers` mail,
 `peerDispatch` receipts — whose endpoint fields are
 peer callsigns and mapped topics, never registry agent identities —
-`claimDrift` rows, `channels` and
+`agentSessions` session records, `claimDrift` rows, `channels` and
 `sendGate` carry
 no per-record sender in
 their projections and stay unfiltered, like they do under
@@ -3439,7 +3494,7 @@ ledger records whose recorded sender label equals the excluded value
 work-board requests drop
 those whose `from` label resolves to the excluded ref — a request
 naming no provable `from` stays listed — and
-`sessions`/`seats`/`forum`/`peers`/`peerDispatch`/`channels`/`sendGate`/`claimDrift`
+`sessions`/`seats`/`forum`/`peers`/`peerDispatch`/`agentSessions`/`channels`/`sendGate`/`claimDrift`
 stay
 unfiltered like they do under `--from`. The two compose in the same
 include-then-exclude order every bus read applies — a sender both
@@ -3480,8 +3535,8 @@ requests keep only those whose recorded `from`/`to` endpoints pair
 the agent's own labels with the peer's in either direction — a
 request the agent meets only through a third party or a room names
 no agent↔peer pair and never lists. `sessions`,
-`channels`, `sendGate`, `claimDrift`, `seats`, `forum`, `peers` and
-`peerDispatch` —
+`channels`, `sendGate`, `claimDrift`, `seats`, `forum`, `peers`,
+`peerDispatch` and `agentSessions` —
 whose endpoint fields are peer callsigns, never registry agent
 identities —
 carry no exchange
@@ -3520,7 +3575,9 @@ receipts whose `pw-…` receipt id equals it, seats' notice-debt
 records keep the journaled handoff whose `handoffId` — the journal
 dedupe id and the bus notice's envelope id when posted — equals it
 (a pending handoff record names no retained envelope id and stays
-whole), and
+whole), agentSessions keeps the rescheduling session whose `sesn_…`
+id equals it — the session id is the item's own id evidence, this
+store's analog of an envelope wire id — and
 `channels`/`sendGate`/`sessions`/`coordination`/`forum` carry no
 per-item
 envelope, so all
@@ -3548,7 +3605,7 @@ field, and work-board requests report honestly empty the same way —
 every listed envelope is a request, which by the board's own request
 rule names no `inReplyTo`. Feed jobs, announced jobs, `board` rows,
 `channels`, `sendGate`, `sessions`, `coordination`, `claimDrift`,
-`seats`, `forum` and `peerDispatch`
+`seats`, `forum`, `peerDispatch` and `agentSessions`
 carry no retained
 body citation in
 their
@@ -3586,8 +3643,8 @@ body reports that kind, the same `busBodyKind` own-field match the
 board read's own `--body-kind` applies inside its bounded scan —
 peers keep admitted envelopes whose body reports that kind —
 while `board`, `channels`, `sendGate`,
-`sessions`, `coordination`, `claimDrift`, `seats`, `forum` and
-`peerDispatch` carry no
+`sessions`, `coordination`, `claimDrift`, `seats`, `forum`,
+`peerDispatch` and `agentSessions` carry no
 per-item retained
 body and stay
 whole; a kind
@@ -3621,7 +3678,7 @@ verified-proof or blocked-dependency evidence, never a wire outcome
 citation) — peers keep admitted envelopes whose body is a
 `work.result` reporting it, peerDispatch keeps receipts whose
 journaled `outcome` reports it — while `board`, `channels`, `sendGate`, `sessions`, `coordination`,
-`claimDrift`, `seats` and `forum` carry no per-item
+`claimDrift`, `seats`, `forum` and `agentSessions` carry no per-item
 result evidence
 the digest can
 prove and stay unfiltered; an outcome nothing
@@ -3651,7 +3708,7 @@ carry no per-item thread label — the feed's citing receipts are strict
 `board` post bodies are `{threadId, text}` records whose `threadId` is
 the shared board's own namespace, never a bus thread label,
 `workBoard` items expose no thread label in the board projection, and
-`channels`/`sendGate`/`sessions`/`coordination`/`claimDrift`/`seats`/`forum`/`peers`/`peerDispatch`
+`channels`/`sendGate`/`sessions`/`coordination`/`claimDrift`/`seats`/`forum`/`peers`/`peerDispatch`/`agentSessions`
 carry no
 per-item thread
 either — peer `peer.message` bodies carry no v2 thread label the
@@ -3684,8 +3741,12 @@ claim keys — and failing closed `unavailable` when either store cannot
 be read), `workBoard` forwards it to the board read's own key filter,
 `sessions` keeps handoffs whose cited claim key overlaps, `seats`
 keeps `bus-claim` refs whose `work.ref` IS the claim key while
-`node-job` refs never match, and `trail` keeps expired markers whose
-`claimKey` overlaps — while `board`, `coordination`, `orgOutbox`,
+`node-job` refs never match, `trail` keeps expired markers whose
+`claimKey` overlaps, and `agentSessions` keeps rescheduling sessions
+whose last turn's `jobId` names a feed job the key provably blocks —
+the same `busWorkFeedJobIdsBlockedByKey` join the unified inbox's
+`agent-sessions` `jobIds` cite — while `board`, `coordination`,
+`orgOutbox`,
 `subagents`, `forum` and `peerDispatch` carry no per-item claim-key
 evidence the digest can prove and report honestly empty, and
 `channels`/`sendGate` stay whole as the fleet-wide context sections

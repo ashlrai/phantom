@@ -5885,9 +5885,9 @@ no execution authority; the token returns only to its acquirer.
 
 `src/core/agents/bus-work-mine.ts` is the read-side per-agent digest behind
 `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--key <claimKey>] [--no-seats]`. `readBusWorkMine(agent, options?)`
-(`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `forum?`, `trail?`, `subagents?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `key?: string`, `now?: () => number` frozen once
+(`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `forum?`, `trail?`, `subagents?`, `agentSessions?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `key?: string`, `now?: () => number` frozen once
 across all reads) returns `BusWorkMineResult`: `{status:'ok', agent,
-asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, key?, claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, subagents, coordination, channels, sendGate, orgOutbox, seats?, forum?, peers?, peerDispatch?, trail?}` or `{status:'invalid',
+asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, key?, claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, subagents, coordination, channels, sendGate, orgOutbox, seats?, forum?, peers?, peerDispatch?, trail?, agentSessions?}` or `{status:'invalid',
 reason}` for a
 ref outside the printable-label rule, a `job` outside the same rule
 (`invalid-job`), a `contains` outside the shared bounded free-text
@@ -6921,6 +6921,59 @@ scratch-root seam. The read never claims, resumes, releases or sweeps —
 markers coordinate the machine's environment and grant no execution,
 claim, merge, push or dispatch authority; `phm trail claim`/`resume`
 own the pickup.
+
+`agentSessions` is the digest's window into the resumable
+`agent-session.v1` sessions stuck in `rescheduling` — the last observed
+queue job sits BLOCKED awaiting `phm sessions resume <id>` — the
+pending-work class the unified inbox's `agent-sessions` source
+itemizes but the digest never carried, so an agent polling `work mine`
+had to run `phm sessions` or `phm comms inbox --source agent-sessions`
+to discover its own blocked turns. It is present only on the async
+`readBusWorkMineWithSeats` read alongside `seats`/`forum`/`peers`/
+`peerDispatch`/`trail` — the synchronous `readBusWorkMine` leaves it
+absent the same way, and it is not gated by `includeSeats: false` (a
+bounded session-log fold, not the seat plan's quota evidence). The read
+is the same `inspectAgentSessions` census `phm sessions list`, `agents
+bus status`'s `agentSessions` probe and the unified inbox's
+`agent-sessions` source share — read-only, no locks, no queue writes —
+so the surfaces cannot disagree; only `rescheduling` lists (`idle`/
+`running` are live, `terminated` settled), and the slice is fleet-wide
+like `sessions`/`subagents` because a session names an agent profile and
+environment, never a bus identity label. A `BusWorkMineAgentSession`
+carries the `sesn_…` `id` — the `phm sessions resume|show` act handle —
+`agentId`/`agentVersion`/`environmentId`, the last turn's `turn`/
+`jobId`/`queueStatus` (the `--job` citation and the `--key` feed join's
+seat), `at` (`updatedAt`, the `since`/`before` bound) and `queueError`
+marking last-observed state when the queue could not be read. The
+section keeps the newest 20 by `updatedAt` (id breaks ties) with
+`matched` the filtered total and `truncated` the row cap; `source` is
+`missing` on a verified-absent sessions dir and `degraded` counts
+session logs that failed to fold plus sessions whose queue could not be
+read — each could hide a rescheduling verdict, so `matched` is a stated
+floor, never a proven total, while `degraded` is above zero (the same
+honesty the unified inbox's degraded state keeps). An untrustworthy or
+throwing census reports `{status:'unavailable'}`
+(`agent-sessions-unreadable`), never an empty list passed off as fact.
+It filters on `job` (the last turn's `jobId` equals it; a session with
+no recorded turn cites no job and never matches), `id` (the `sesn_…`
+id — the item's own id evidence, this store's analog of an envelope
+wire id), `contains` (the scrubbed agent/environment labels, last-turn
+job id and queue status — never the session id), `since`/`before`
+(`updatedAt` on the shared `[since, before)` window) and `key` (the
+last turn's `jobId` names a feed job the claim key provably blocks —
+the same `busWorkFeedJobIdsBlockedByKey` join the unified inbox's
+`agent-sessions` `jobIds` cite, resolved lazily over one feed read so a
+feed that cannot complete leaves every session unproven); every other
+filter leaves the section whole — a session record is not a bus
+envelope and carries no wire band, room, topic, sender pair, reply
+citation, body kind, result outcome, thread label or exchange endpoint.
+The session store is host-enrolled under
+`$ASHLR_HOME/agent-sessions` like the peer plane and never relocated by
+the digest's `root` override; `options.agentSessions.dir` (`{dir?:
+string}`) is the scratch-root seam. The read never resumes, terminates
+or rewrites a session — sessions coordinate resumable work and grant no
+execution, claim, merge, push or dispatch authority; `phm sessions
+resume` owns the retry.
 
 `options.job` narrows the whole digest to one job id under the same
 `busBodyJobMatch` citation rule the inbox/channel `job` filters apply —
