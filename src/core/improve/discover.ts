@@ -4641,6 +4641,7 @@ import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 import { telemetryCaptureBacklogItems } from './telemetry-capture-backlog.js';
 import { metricsProducerPassBacklogItems } from './metrics-producer-pass-backlog.js';
 import { telemetrySyncPassBacklogItems } from './telemetry-sync-pass-backlog.js';
+import { fleetEvidencePassBacklogItems } from './fleet-evidence-pass-backlog.js';
 import { telemetryFieldBacklogItems } from './telemetry-field-backlog.js';
 import { toolCalledBacklogItems } from './tool-called-backlog.js';
 import { decisionBacklogItems } from './decision-backlog.js';
@@ -9684,6 +9685,28 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items emit only for the fleet's own repository since the journal
   // describes this install's machinery.
   await feed('telemetrySyncPassBacklogItems', () => telemetrySyncPassBacklogItems({ repo }));
+
+  // Jobs-ledger finish-evidence producer passes (same runs dir, one
+  // journal per sync): the daemon's empty-tag-sync and model-cap-sync
+  // off-tick jobs fold the jobs.jsonl tail's current-attempt finishes
+  // plus worker-log and .base.meta evidence into empty-tags.jsonl +
+  // dupcheck outcome rows and model-caps.json — and until
+  // appendFleetEvidencePass journaled each pass the tick wrapper kept
+  // only the ok/error bit, so a dark jobs ledger, an unreadable
+  // secondary ledger that gates the sync's WHOLE pass while the phase
+  // records ok (first-write-wins dedup and cap read-modify-write both
+  // refuse blind writes), or a write-boundary failure all looked
+  // identical to a healthy pass over a quiet window.
+  // fleetEvidencePassBacklogItems folds each sync's own
+  // improve-<job>.jsonl journal and emits one item per (sync, signal)
+  // at the recurring bars — three adverse rows across two UTC days,
+  // still seen inside the last day, no clean pass from the same sync
+  // since — plus a degraded item per journal that cannot be read; a
+  // missing journal is a clean empty source, malformed rows are
+  // counted never guessed, and only the fleet's own repository
+  // inherits the items since the journals describe this install's
+  // machinery.
+  await feed('fleetEvidencePassBacklogItems', () => fleetEvidencePassBacklogItems({ repo }));
 
   // Agent tool-call telemetry (same $ASHLR_HOME/metrics/events.jsonl
   // journal): the tool.called kind records one row per attempted tool

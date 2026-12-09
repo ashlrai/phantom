@@ -5173,7 +5173,30 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('empty-tag-sync', async signal => {
         const { syncEmptyTagsFromJobsLedger } = await import('../fleet/empty-tag-sync.js');
-        const result = await syncEmptyTagsFromJobsLedger({ signal });
+        const { appendEmptyTagSyncPass, appendFleetEvidencePassError } = await import('../improve/fleet-evidence-pass-journal.js');
+        let result;
+        try {
+          result = await syncEmptyTagsFromJobsLedger({ signal });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead fold leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendFleetEvidencePassError('empty-tag-sync', err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('empty-tag-sync: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a dark evidence
+        // pipeline (a missing jobs ledger, an unreadable empty-tags
+        // dedup ledger that gates ALL recording while the phase records
+        // ok, write-boundary failures) stops looking identical to a
+        // healthy quiet window. A journal problem must never surface as
+        // a pass failure.
+        try {
+          appendEmptyTagSyncPass(result);
+        } catch { /* pass journal is observability only */ }
         return settleOffTickSyncState('empty-tag-sync', result.state);
       }, { deadlineMs: TICK_PHASE_EMPTY_TAG_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Model usage caps: fold the same tail's windowed finishes plus worker
@@ -5184,7 +5207,27 @@ export async function tick(
       // single-flight.
       launchOffTickJob('model-cap-sync', async signal => {
         const { syncModelCapsFromJobsLedger } = await import('../fleet/model-cap-sync.js');
-        const result = await syncModelCapsFromJobsLedger({ signal });
+        const { appendModelCapSyncPass, appendFleetEvidencePassError } = await import('../improve/fleet-evidence-pass-journal.js');
+        let result;
+        try {
+          result = await syncModelCapsFromJobsLedger({ signal });
+        } catch (err) {
+          try {
+            appendFleetEvidencePassError('model-cap-sync', err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('model-cap-sync: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a dark evidence
+        // pipeline (a missing jobs ledger, an unreadable model-caps
+        // document that gates ALL cap refresh while the phase records
+        // ok, writeModelCaps failures) stops looking identical to a
+        // healthy quiet window. A journal problem must never surface as
+        // a pass failure.
+        try {
+          appendModelCapSyncPass(result);
+        } catch { /* pass journal is observability only */ }
         return settleOffTickSyncState('model-cap-sync', result.state);
       }, { deadlineMs: TICK_PHASE_MODEL_CAP_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Queue station visits: fold the same jobs-ledger tail plus the
