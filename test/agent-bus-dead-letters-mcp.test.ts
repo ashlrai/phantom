@@ -108,7 +108,8 @@ describe('ashlr_agent_bus_dead_letters registration', () => {
         id: { type: 'string' }, from: { type: 'string' }, excludeFrom: { type: 'string' },
         to: { type: 'string' }, with: { type: 'string' }, channel: { type: 'string' },
         topic: { type: 'string' }, bodyKind: { type: 'string' }, job: { type: 'string' },
-        key: { type: 'string' },
+        key: { type: 'string' }, thread: { type: 'string' }, inReplyTo: { type: 'string' },
+        result: { type: 'string' },
         priority: { type: 'string' },
         since: { type: 'string' }, before: { type: 'string' }, contains: { type: 'string' },
       },
@@ -124,6 +125,9 @@ describe('ashlr_agent_bus_dead_letters argument gates', () => {
       { id: 'has space' }, { id: '' }, { id: 'x'.repeat(129) }, { from: 5 }, { to: null },
       { channel: 'Bad Channel' }, { channel: '-lead' }, { topic: 'has space' },
       { job: 'has space' }, { job: '' }, { job: 'x'.repeat(129) }, { job: 5 }, { job: null },
+      { thread: 'has space' }, { thread: '' }, { thread: 'x'.repeat(129) }, { thread: 5 }, { thread: null },
+      { inReplyTo: 'has space' }, { inReplyTo: '' }, { inReplyTo: 5 }, { inReplyTo: null },
+      { result: 'bogus' }, { result: 'FAILED' }, { result: '' }, { result: 5 }, { result: null },
       { since: 123 }, { since: '-1h' }, { before: 'soon' }, { contains: '' }, { contains: 'x'.repeat(513) },
       { key: 'bogus' }, { key: 'repo:' }, { key: 'queue:has space' }, { key: '' }, { key: 5 }, { key: null },
       { with: 'agent:peer' }, // `with` without `to` — no exchange to bind
@@ -311,6 +315,54 @@ describe('ashlr_agent_bus_dead_letters read', () => {
     // The job filter composes with the report filters.
     expect(await ids({ job: 'RQ-100', reason: 'expired' })).toEqual([]);
     expect(await ids({ job: 'RQ-100', to: 'agent:atlas' })).toEqual(['dl-post', 'dl-note']);
+  });
+
+  it('filters by thread label, reply citation and result outcome on the retained ORIGINAL body', async () => {
+    register('nova');
+    register('atlas');
+    postLetter('dl-note', deadLetterBody({ id: 'orig-note',
+      envelopeBody: { kind: 'note', thread: 'ops-alerts', text: 'lost note' } }));
+    postLetter('dl-context', deadLetterBody({ id: 'orig-context',
+      envelopeBody: { kind: 'context', thread: 'ops-alerts', text: 'lost context' } }));
+    postLetter('dl-post', deadLetterBody({ id: 'orig-post',
+      envelopeBody: { kind: 'work.post', thread: 'ops-alerts', text: 'lost post' } }));
+    postLetter('dl-reply', deadLetterBody({ id: 'orig-reply',
+      envelopeBody: { kind: 'note', inReplyTo: 'env-parent-1', text: 'lost reply' } }));
+    postLetter('dl-alias', deadLetterBody({ id: 'orig-alias',
+      envelopeBody: { kind: 'note', replyTo: 'env-parent-1', text: 'lost alias' } }));
+    postLetter('dl-failed', deadLetterBody({ id: 'orig-failed',
+      envelopeBody: { kind: 'work.result', outcome: 'failed', jobId: 'RQ-2' } }));
+    postLetter('dl-complete', deadLetterBody({ id: 'orig-complete',
+      envelopeBody: { kind: 'work.result', outcome: 'complete' } }));
+    postLetter('dl-release', deadLetterBody({ id: 'orig-release',
+      envelopeBody: { kind: 'work.release', outcome: 'complete' } }));
+    // No provable fields — a keyless body, a dropped payload and an
+    // unparseable report all stay out of every body-derived match.
+    postLetter('dl-keyless', deadLetterBody({ id: 'orig-keyless' }));
+    postLetter('dl-dropped', deadLetterBody({ id: 'orig-dropped', payloadDropped: true }));
+    postLetter('dl-bare', { not: 'a dead letter' });
+
+    const ids = async (args: Record<string, unknown>) => {
+      const page = payload(await callNativeTool(NAME, args));
+      expect(page['status'], JSON.stringify(args)).toBe('ok');
+      return (page['letters'] as LetterRow[]).map(letter => letter.id);
+    };
+    // --thread keeps note/context bodies carrying the label; the
+    // work.post body's own thread field is never read.
+    expect(await ids({ thread: 'ops-alerts' })).toEqual(['dl-note', 'dl-context']);
+    expect(await ids({ thread: 'job:RQ-1' })).toEqual([]);
+    // --inReplyTo is the own-property exact match — the replyTo alias
+    // body never lists.
+    expect(await ids({ inReplyTo: 'env-parent-1' })).toEqual(['dl-reply']);
+    expect(await ids({ inReplyTo: 'env-parent' })).toEqual([]);
+    // --result keeps work.result bodies reporting that outcome; the
+    // release body's 'complete' is not a result outcome.
+    expect(await ids({ result: 'failed' })).toEqual(['dl-failed']);
+    expect(await ids({ result: 'complete' })).toEqual(['dl-complete']);
+    expect(await ids({ result: 'reserved' })).toEqual([]);
+    // The filters compose with the report filters.
+    expect(await ids({ thread: 'ops-alerts', to: 'agent:atlas' })).toEqual(['dl-note', 'dl-context']);
+    expect(await ids({ result: 'failed', reason: 'expired' })).toEqual([]);
   });
 
   it('keeps unavailable honest — a damaged store never reads as an empty sink', async () => {

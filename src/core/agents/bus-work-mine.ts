@@ -208,9 +208,13 @@ export interface BusWorkMineOptions {
    * bodies, worker-handoff `taskId`s, `job:<id>` thread buckets) joined
    * with the feed-id and board `itemId` identity citations each section
    * already makes. Claimable work receipts name no job citation, so `next`
-   * comes back empty under a job filter; a dead letter's original is a
-   * transport envelope whose protocol-v1 bus body names no job citation
-   * either, so `deadLetters` is honestly empty the same way; `sessions`
+   * comes back empty under a job filter; `deadLetters` keeps reports
+   * whose ORIGINAL retained body names the job under the same
+   * `busBodyJobMatch` join `dead-letters --job` applies — the v2 bus
+   * body the sink kept, which can carry a `work.post`/`status`/`result`
+   * or wake `jobId`, a `worker-handoff` `taskId` or a `job:<id>` thread
+   * label, a dropped payload or a body naming no job never matching;
+   * `sessions`
    * keeps only the open
    * checkpoint whose journal job id equals it; `coordination` ledger
    * records carry no job citation the digest could prove, so the section
@@ -550,9 +554,12 @@ export interface BusWorkMineOptions {
    * three thread sections pass the value to their own reads' in-reply-to
    * filters (the inbox read matches the envelope body, the wakes read
    * the resolved referent body, the conversations read any member
-   * message's citation), `deadLetters` and `workBoard` come back
-   * honestly empty — the dead-lettered mail is a transport envelope
-   * whose protocol-v1 bus body carries no `inReplyTo` field, and every
+   * message's citation), `deadLetters` keeps reports whose ORIGINAL
+   * retained body cites the value through its own `inReplyTo` field —
+   * the same `busBodyInReplyToMatch` join `dead-letters --in-reply-to`
+   * applies, a dropped payload or a body citing none never matching —
+   * and `workBoard` comes back
+   * honestly empty — every
    * board item is a request envelope that by definition cites no
    * in-reply-to — `peers` keep admitted envelopes whose body the
    * `busBodyInReplyToMatch` rule accepts — while feed jobs, announced
@@ -638,9 +645,11 @@ export interface BusWorkMineOptions {
    * to the shared conversations read's own member-message result filter —
    * a thread survives when at least one member message is a `work.result`
    * receipt reporting that outcome, the same whole-thread member match
-   * `agents conversations --result` applies — `deadLetters` comes back
-   * honestly empty, a transport envelope's protocol-v1 bus body never
-   * being a `work.result`. `workBoard` keeps requests whose body is a
+   * `agents conversations --result` applies — `deadLetters` keeps
+   * reports whose ORIGINAL retained body is a `work.result` reporting
+   * it, the same `busBodyResultOutcome` join `dead-letters --result`
+   * applies, a dropped payload or a body that is no result receipt
+   * never matching. `workBoard` keeps requests whose body is a
    * `work.result` reporting it — the same `busBodyResultOutcome`
    * own-field match the board read's `--result` applies inside its
    * bounded scan, decided on the request envelope's body (the item's
@@ -690,8 +699,10 @@ export interface BusWorkMineOptions {
    * label under the peer-aware `peerBodyThread` rule `phm agentnet peers
    * read --thread` applies — a `note`/`context` body's v2 `thread` or a
    * `peer.message` payload's `threadId`, so the section agrees with the
-   * peer read it complements — `deadLetters` comes back honestly empty — a transport
-   * envelope's protocol-v1 bus body declares no thread label. `jobs`/`announced` keep no per-item thread evidence — the
+   * peer read it complements — `deadLetters` keeps reports whose
+   * ORIGINAL retained body carries the label, the same `busBodyThread`
+   * join `dead-letters --thread` applies, a dropped payload or a body
+   * declaring no thread never matching. `jobs`/`announced` keep no per-item thread evidence — the
    * feed's citing receipts are strict `work.post`/`work.status`/
    * `work.result` bodies that carry no `thread` field — `board` post
    * bodies are `{threadId, text}` records whose `threadId` is the shared
@@ -3125,15 +3136,20 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
   // ORIGINAL `to` is still the recipient the failed mail carried, and a
   // report whose summary lacks it names no provable room or exchange
   // endpoint, staying out of `--channel`/`--topic`/`--with` the same way.
-  // The job, in-reply-to, result and thread filters provably empty the
-  // section: the dead-lettered mail is a transport envelope whose bus body
-  // is the protocol-v1 wrap, which carries no job citation, reply
-  // citation, `work.result` outcome or thread label — the same honest
-  // empty `next` reports under `--job`.
+  // The job, in-reply-to, result and thread filters read the same
+  // retained ORIGINAL envelope body the `--key` join uses — the v2 bus
+  // body the sink kept inside `payload.envelope.body` is the mail that
+  // provably never landed, so a `note`/`context` body's thread label or
+  // reply citation, a `work.result` body's outcome and every body kind's
+  // job citation all answer under the shared own-field rules
+  // `dead-letters` applies — a dropped payload or a body carrying no
+  // such field never matches, the same "unknown stays out" rule.
   const deadLetterFiltered = deadLetterCandidates.filter(candidate => {
     const report = candidate.report;
-    if (options.job !== undefined || options.inReplyTo !== undefined ||
-        options.result !== undefined || options.thread !== undefined) return false;
+    if (options.job !== undefined && !busBodyJobMatch(candidate.originalBody, options.job)) return false;
+    if (options.inReplyTo !== undefined && !busBodyInReplyToMatch(candidate.originalBody, options.inReplyTo)) return false;
+    if (options.result !== undefined && busBodyResultOutcome(candidate.originalBody) !== options.result) return false;
+    if (options.thread !== undefined && busBodyThread(candidate.originalBody) !== options.thread) return false;
     // The claim-key verdict reads the ORIGINAL envelope body the letter
     // retained — the same `busDeadLetterRetainedBody` join
     // `dead-letters --key` applies: a dropped payload or a keyless body
