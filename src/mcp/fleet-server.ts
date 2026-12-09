@@ -1301,6 +1301,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         needs: { type: 'array', items: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$' }, maxItems: 32, description: 'Keep only checkpoints that declare every listed capability need — the dual of capabilities: that filter asks what a candidate could take, this one asks which checkpoints a capability is blocking; an empty list narrows nothing.' },
         since: { type: 'string', description: 'Keep only checkpoints whose latest revision time is at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time.' },
         before: { type: 'string', description: 'Keep only checkpoints whose latest revision time is strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with since into one [since, before) window.' },
+        key: { type: 'string', description: 'Keep only checkpoints whose resume claim keys — the queue:<job> and repo:<repo> pair planSessionResume emits and runSessionTurn acquires — overlap this v2 claim key under the shared claimKeysOverlap verdict every bus read\'s --key applies: a repo: or path: query matches on the checkpoint\'s repo, a queue:<job> query that job\'s journal, and a pr: query never matches since a checkpoint carries no PR evidence. The parseClaimKey grammar — wider than the printable-label bound since a path glob may carry spaces.' },
       }, additionalProperties: false },
       annotations,
     },

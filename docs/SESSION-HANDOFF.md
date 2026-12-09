@@ -75,7 +75,15 @@ provenance for which model wrote the checkpoint), `--tier
 exactly), `--needs <id>` (repeatable — keeps only checkpoints that
 declare every listed capability need, the dual of `--capabilities`: that
 filter asks what a candidate could take, this one asks which checkpoints a
-capability is blocking) and
+capability is blocking), `--key <claimKey>` (one v2 claim key under the
+`parseClaimKey` grammar, wider than the printable-label bound since a
+`path:` glob may carry spaces — keeps only checkpoints whose resume claim
+keys, the `queue:<job>`/`repo:<repo>` pair `planSessionResume` emits and
+`runSessionTurn` acquires, overlap it under the same `claimKeysOverlap`
+verdict every bus read's `--key` applies: a `repo:` or `path:` query
+matches on the checkpoint's repo, a `queue:<job>` query that job's
+journal, and a `pr:` query never matches since a checkpoint carries no
+PR evidence) and
 `--since`/`--before` on the 15m/2h/1d/epoch-ms/ISO grammar composing into one
 [since, before) window on each entry's revision time — so "which sessions await
 failover on this lane or repo" is one read instead of a client-side pass;

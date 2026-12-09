@@ -240,6 +240,33 @@ describe('listSessionHandoffs read filters', () => {
     expect(listSessionHandoffs(runs, { pressure: true }).unreadable).toEqual(['bad']);
   });
 
+  it('filters by the resume claim keys planSessionResume emits', () => {
+    const runs = filteredRuns();
+    // Every entry's resume claims are queue:<job> + repo:<repo> — the same
+    // pair planSessionResume reports, so repo:/path: queries match on the
+    // checkpoint's repo and queue:<job> on that journal alone.
+    expect(jobs(listSessionHandoffs(runs, { key: 'repo:test/fixture' })))
+      .toEqual(['done', 'open-budget-ok', 'open-checkpoint']);
+    expect(jobs(listSessionHandoffs(runs, { key: 'repo:TEST/FIXTURE' })))
+      .toEqual(['done', 'open-budget-ok', 'open-checkpoint']);
+    expect(jobs(listSessionHandoffs(runs, { key: 'repo:test/other' }))).toEqual(['open-pressure']);
+    expect(jobs(listSessionHandoffs(runs, { key: 'path:test/fixture:src/**' })))
+      .toEqual(['done', 'open-budget-ok', 'open-checkpoint']);
+    expect(jobs(listSessionHandoffs(runs, { key: 'path:test/other:**' }))).toEqual(['open-pressure']);
+    expect(jobs(listSessionHandoffs(runs, { key: 'queue:open-checkpoint' }))).toEqual(['open-checkpoint']);
+    expect(jobs(listSessionHandoffs(runs, { key: 'queue:done' }))).toEqual(['done']);
+    expect(jobs(listSessionHandoffs(runs, { key: 'queue:missing' }))).toEqual([]);
+    // A pr: claim never overlaps repo:/queue: evidence — a checkpoint carries
+    // no PR claim, so the honest verdict is no match, never a widened one.
+    expect(jobs(listSessionHandoffs(runs, { key: 'pr:test/fixture#1' }))).toEqual([]);
+    expect(jobs(listSessionHandoffs(runs, { key: 'repo:unrelated/repo' }))).toEqual([]);
+    expect(jobs(listSessionHandoffs(runs, { key: 'repo:test/fixture', state: 'open' })))
+      .toEqual(['open-budget-ok', 'open-checkpoint']);
+    // key narrows handoffs only — an unreadable journal proves no claim keys,
+    // so its diagnostic row stays whole like every non-job filter.
+    expect(listSessionHandoffs(runs, { key: 'repo:test/fixture' }).unreadable).toEqual(['bad']);
+  });
+
   it('parses the shared filter args once for CLI and MCP', () => {
     expect(parseSessionHandoffListArgs({})).toEqual({ ok: true });
     expect(parseSessionHandoffListArgs({ state: 'open', job: 'j', lane: 'l', repo: 'a/b',
@@ -261,8 +288,16 @@ describe('listSessionHandoffs read filters', () => {
       .toEqual({ ok: true, filter: { needs: ['typescript'] } });
     expect(parseSessionHandoffListArgs({ needs: ['a', 'a'] }))
       .toEqual({ ok: true, filter: { needs: ['a'] } });
+    expect(parseSessionHandoffListArgs({ key: 'repo:a/b' }))
+      .toEqual({ ok: true, filter: { key: 'repo:a/b' } });
+    expect(parseSessionHandoffListArgs({ key: 'path:a/b:src/**' }))
+      .toEqual({ ok: true, filter: { key: 'path:a/b:src/**' } });
+    expect(parseSessionHandoffListArgs({ key: 'queue:job-1' }))
+      .toEqual({ ok: true, filter: { key: 'queue:job-1' } });
     for (const bad of [{ bogus: 1 }, { state: 'x' }, { job: 'a b' }, { lane: 3 }, { repo: 'x' },
       { signal: 'x' }, { pressure: 1 }, { since: 'soon' }, { before: null },
+      { key: 3 }, { key: 'not-a-key' }, { key: '' }, { key: 'repo:' }, { key: 'repo:a' },
+      { key: 'path:a/b:/abs' }, { key: 'path:a/b:../x' }, { key: 'pr:a/b#0' }, { key: 'queue:' },
       { capabilities: 3 }, { capabilities: {} }, { capabilities: [3] }, { capabilities: ['bad id!'] },
       { capabilities: ['x'.repeat(97)] }, { capabilities: Array.from({ length: 33 }, (_, i) => `c${i}`) },
       { model: 3 }, { model: 'bad id!' }, { model: 'x'.repeat(129) }, { tier: 'x' }, { tier: 3 },
@@ -316,6 +351,16 @@ it('serves the list filters through the checkpoint handoff CLI', async () => {
   expect(await cmdSessionHandoff(['list', runs, '--model'])).toBe(2);
   expect(await cmdSessionHandoff(['list', runs, '--needs'])).toBe(2);
   expect(await cmdSessionHandoff(['list', runs, '--needs', 'bad id!'])).toBe(2);
+  expect(await cmdSessionHandoff(['list', runs, '--key', 'queue:open-job', '--json'])).toBe(0);
+  expect(JSON.parse(printed.at(-1)!).handoffs.map((entry: { job: string }) => entry.job))
+    .toEqual(['open-job']);
+  expect(await cmdSessionHandoff(['list', runs, '--key', 'repo:test/fixture', '--json'])).toBe(0);
+  expect(JSON.parse(printed.at(-1)!).handoffs.map((entry: { job: string }) => entry.job))
+    .toEqual(['done-job', 'fast-job', 'open-job', 'rust-job']);
+  expect(await cmdSessionHandoff(['list', runs, '--key', 'pr:test/fixture#1', '--json'])).toBe(0);
+  expect(JSON.parse(printed.at(-1)!).handoffs).toEqual([]);
+  expect(await cmdSessionHandoff(['list', runs, '--key', 'not-a-key'])).toBe(2);
+  expect(await cmdSessionHandoff(['list', runs, '--key'])).toBe(2);
 });
 
 describe('fleet_session_handoffs MCP tool', () => {
@@ -331,9 +376,14 @@ describe('fleet_session_handoffs MCP tool', () => {
       .toEqual({ model: 'model-a', tier: 'work', needs: ['typescript'] });
     expect(parseFleetSessionHandoffsArgs({ needs: 'typescript' }))
       .toEqual({ needs: ['typescript'] });
+    expect(parseFleetSessionHandoffsArgs({ key: 'repo:a/b' }))
+      .toEqual({ key: 'repo:a/b' });
+    expect(parseFleetSessionHandoffsArgs({ key: 'path:a/b:src/**' }))
+      .toEqual({ key: 'path:a/b:src/**' });
     for (const bad of [{ runs: '/x' }, { limit: 1 }, { state: 'bogus' }, { job: 'bad job!' },
       { lane: 'bad lane!' }, { repo: 'no-slash' }, { signal: 'bogus' }, { pressure: 'yes' },
-      { since: 'not-a-time' }, { before: 'also-not' }, { capabilities: 3 }, { capabilities: [3] },
+      { since: 'not-a-time' }, { before: 'also-not' }, { key: 3 }, { key: 'not-a-key' },
+      { key: 'repo:' }, { key: 'path:a/b:../x' }, { key: 'pr:a/b#0' }, { capabilities: 3 }, { capabilities: [3] },
       { capabilities: ['bad id!'] }, { capabilities: Array.from({ length: 33 }, (_, i) => `c${i}`) },
       { model: 3 }, { model: 'bad id!' }, { tier: 'bogus' }, { tier: 3 },
       { needs: 3 }, { needs: [3] }, { needs: ['bad id!'] },
