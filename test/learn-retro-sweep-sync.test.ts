@@ -137,6 +137,17 @@ describe('runRetroSweepSync single-flight and failure honesty', () => {
     expect(result.nightly).toEqual(NIGHTLY_OK);
   });
 
+  it('carries the bounded failure text on a reported error', async () => {
+    const h = harness({ loadDeps: vi.fn(async () => { throw new Error('deps exploded: detail'); }) });
+    const result = await runRetroSweepSync(h.opts);
+    expect(result.state).toBe('error');
+    expect(result.error).toContain('deps exploded');
+    const h2 = harness({ readSweptAt: vi.fn(async () => { throw new Error(`state read ${'x'.repeat(500)}`); }) });
+    const result2 = await runRetroSweepSync(h2.opts);
+    expect(result2.state).toBe('error');
+    expect(result2.error!.length).toBeLessThanOrEqual(200);
+  });
+
   it('reports a throwing nightly as unavailable and still sweeps', async () => {
     const h = harness({
       nightly: vi.fn(async () => { throw new Error('nightly exploded'); }),

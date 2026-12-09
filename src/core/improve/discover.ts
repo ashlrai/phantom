@@ -4654,6 +4654,7 @@ import { releaseAnnounceBacklogItems, releaseLiveBacklogItems } from './release-
 import { diskMaintBacklogItems } from './disk-maint-backlog.js';
 import { retroSweepBacklogItems } from './retro-sweep-backlog.js';
 import { nightlyRetroBacklogItems } from './nightly-retro-backlog.js';
+import { retroSweepSyncPassBacklogItems } from './retro-sweep-pass-backlog.js';
 import { spendBudgetBacklogItems } from './spend-budget-backlog.js';
 import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 import { telemetryCaptureBacklogItems } from './telemetry-capture-backlog.js';
@@ -9734,6 +9735,37 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // inherits the items since the journal describes this install's
   // learning machinery (nightlyRetroBacklogItems below).
   await feed('nightlyRetroBacklogItems', () => nightlyRetroBacklogItems({ repo }));
+
+  // Retro-sweep pass journal (<runs>/metrics/improve-retro-sweep-sync.jsonl
+  // — the {v:1, at, state, signals[], detail} rows appendRetroSweepPass
+  // writes per completed runRetroSweepSync pass): the daemon's
+  // retro-sweep-sync off-tick job — the self-improvement cadence's
+  // scheduler for the sweep that produces the retros and knowledge
+  // candidates withApprovedKnowledge injects into every dispatched
+  // prompt — used to reduce its whole {state, lastSweptAt, nightly,
+  // sweep} result to the tick ledger's ok/skipped/degraded verdict,
+  // where 'busy' settled 'skipped' on every pass (a wedged shared
+  // sweepRetros promise starving the pipeline forever), 'error'
+  // carried no failure text (the sync's catch discarded it), and a
+  // pass that threw before reporting left only the tick ledger's
+  // error bit. appendRetroSweepPass now journals every completed
+  // pass — healthy and designed-absence rows included, so the journal
+  // doubles as the pass's heartbeat — plus 'pass-error' rows for
+  // passes that reported or threw a failure; a signal cell ('pass-
+  // error', 'sweep-busy') emits only at the recurring bars of three
+  // adverse rows across two distinct UTC days inside the window AND
+  // only while the signal's last sighting sits inside the 24-hour
+  // recency bound with no clean pass after it — a recovered condition
+  // never queues a session. Per-source sweep degradation and nightly
+  // outcomes stay owned by retroSweepBacklogItems and
+  // nightlyRetroBacklogItems, whose journals this feed deliberately
+  // does not re-item; there is deliberately no stall item since the
+  // pass launches only while selfImprove is armed on the off-tick
+  // cadence; a missing journal reads as empty while an unreadable one
+  // emits the degraded-source item alone; and items emit only for the
+  // fleet's own repository since the machinery is this install's
+  // daemon (retroSweepSyncPassBacklogItems below).
+  await feed('retroSweepSyncPassBacklogItems', () => retroSweepSyncPassBacklogItems({ repo }));
 
   // Owner spend-budget audit journal: the {at, provider, period, fromUsd,
   // toUsd, by:'owner'} rows setSpendBudget appends to

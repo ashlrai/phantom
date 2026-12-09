@@ -5674,7 +5674,31 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('retro-sweep-sync', async signal => {
         const { runRetroSweepSync } = await import('../learn/retro/sweep-sync.js');
-        const result = await runRetroSweepSync({ cfg: liveCfg, signal });
+        const { appendRetroSweepPass, appendRetroSweepPassError } = await import('../improve/retro-sweep-pass-journal.js');
+        let result;
+        try {
+          result = await runRetroSweepSync({ cfg: liveCfg, signal });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead pass leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendRetroSweepPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('retro-sweep-sync: aborted');
+        // Journal every completed pass — healthy and designed-absence
+        // rows included, so the journal doubles as the pass's heartbeat
+        // and a wedged in-flight sweep ('busy' settling 'skipped' on
+        // every pass while the shared sweep promise never clears), a
+        // reported 'error' whose catch used to discard the failure
+        // text, or a starved learning pipeline stops looking identical
+        // to a healthy pass over a quiet window. A journal problem must
+        // never surface as a pass failure.
+        try {
+          appendRetroSweepPass(result);
+        } catch { /* pass journal is observability only */ }
         // Only 'swept' did work; fresh/busy/disabled/stopped are designed
         // absences (another scheduler holds the cadence, the env gate is
         // off, or the pass aborted); 'error' degrades.
