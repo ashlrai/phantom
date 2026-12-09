@@ -109,6 +109,11 @@ export function readBusWorkMinePeerDispatch(agent: string, options: BusWorkMineO
   const journal = readWorkDispatchJournal(busRoot);
   if (journal.status === 'unavailable') return unavailable('peer-dispatch-journal-unavailable');
   if (journal.status === 'missing') return { status: 'ok', matched: 0, items: [], truncated: false };
+  // A dispatch receipt records peer/consumer/job/queue ids and an outcome
+  // code — no claim-key citation exists anywhere in the journal schema,
+  // so a `--key` read comes back honestly empty, the same rule `job`'s
+  // absent-citation sections follow.
+  if (options.key !== undefined) return { status: 'ok', matched: 0, items: [], truncated: false };
 
   const containsNeedle = options.contains === undefined ? undefined
     : options.contains.toLowerCase().replace(/\s+/g, ' ').trim();

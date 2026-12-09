@@ -47,7 +47,7 @@
  * registry with the same handle/`agent:`/stable-id/alias refs
  * `resolveAgent` accepts; `job`, `since`, `before`, `contains`,
  * `priority`, `channel`, `topic`, `from`, `excludeFrom`, `with`, `id`,
- * `inReplyTo`, `bodyKind`, `result` and `thread` apply the same rules the
+ * `inReplyTo`, `bodyKind`, `result`, `thread` and `key` apply the same rules the
  * `phm agents bus work mine` flags share and are validated before any
  * store read. `seats` is the one non-filter key: `phm agents bus work
  * mine --no-seats`'s opt-out — `seats: false` maps onto the shared
@@ -64,7 +64,7 @@
  */
 import { busReadContains } from './bus-unified.js';
 import { agentChannelNameSchema } from './bus-identity.js';
-import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
+import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import type { BusWorkMineOptions, BusWorkMineResult } from './bus-work-mine.js';
 import { readBusWorkMineWithSeats } from './bus-work-mine-seats.js';
@@ -73,7 +73,7 @@ import { parseSince } from '../fleet/agent-messages.js';
 /** The printable-label rule `agent` and `job` share — the same bound every bus read applies. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_KEYS = new Set(['agent', 'job', 'contains', 'since', 'before', 'priority', 'channel', 'topic', 'from', 'excludeFrom', 'with', 'id', 'inReplyTo', 'bodyKind', 'result', 'thread', 'seats']);
+const WORK_KEYS = new Set(['agent', 'job', 'contains', 'since', 'before', 'priority', 'channel', 'topic', 'from', 'excludeFrom', 'with', 'id', 'inReplyTo', 'bodyKind', 'result', 'thread', 'key', 'seats']);
 
 export interface AgentBusWorkArgs {
   /** Agent ref — handle, `agent:<handle>`, stable `agt_` id or alias — resolved through the server-side registry. */
@@ -108,6 +108,8 @@ export interface AgentBusWorkArgs {
   result?: WorkResultOutcome;
   /** Keep only pending items tied to one v2 conversation thread label — the same `--thread` rule every bus read shares. */
   thread?: string;
+  /** Keep only pending items provably touching this v2 claim key — the same `--key` overlap rule every bus read shares. */
+  key?: string;
   /**
    * Include the bot-seat handoff section — the same seat plan read
    * `phm agents bus work mine` runs unless `--no-seats` is passed. Absent
@@ -203,6 +205,14 @@ export function parseAgentBusWorkArgs(args: Record<string, unknown>): AgentBusWo
       parsed[key] = value;
     }
   }
+  const claimKey = args.key;
+  if (claimKey !== undefined) {
+    // The v2 claim-key grammar `parseClaimKey` owns — wider than the
+    // printable-label bound a `path:` glob needs — the same rule every
+    // bus read's `key` argument validates.
+    if (typeof claimKey !== 'string' || parseClaimKey(claimKey) === undefined) return null;
+    parsed.key = claimKey;
+  }
   return parsed;
 }
 
@@ -241,6 +251,7 @@ export async function readAgentBusWork(
     ...(args.bodyKind === undefined ? {} : { bodyKind: args.bodyKind }),
     ...(args.result === undefined ? {} : { result: args.result }),
     ...(args.thread === undefined ? {} : { thread: args.thread }),
+    ...(args.key === undefined ? {} : { key: args.key }),
     ...(args.seats === false ? { includeSeats: false } : {}),
   });
 }

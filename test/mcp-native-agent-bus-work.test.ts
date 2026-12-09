@@ -106,6 +106,8 @@ describe('ashlr_agent_bus_work argument gates', () => {
     expect((await callNativeTool(NAME, { agent: 'worker-a', since: 'not-a-time' })).isError).toBe(true);
     expect((await callNativeTool(NAME, { agent: 'worker-a', channel: 'Bad Name' })).isError).toBe(true);
     expect((await callNativeTool(NAME, { agent: 'worker-a', contains: 42 })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', key: 'bogus' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', key: 'repo:a/b' })).isError).not.toBe(true);
   });
 
   it('keeps reading while the kill switch is engaged — reads are never KILL-gated', async () => {
@@ -156,6 +158,14 @@ describe('ashlr_agent_bus_work digest', () => {
     const next = filtered['next'] as { matched: number; items: { id: string }[] };
     expect(next.matched).toBe(1);
     expect(next.items[0]!.id).toBe('work-beta');
+
+    // `key` applies the shared claim-key overlap rule and echoes back —
+    // claimable work bodies declare no claim keys, so the pending-work
+    // sections come back honestly empty under it.
+    const keyed = payload(await callNativeTool(NAME, { agent: 'worker-a', key: 'repo:a/b' }));
+    expect(keyed['status']).toBe('ok');
+    expect(keyed['key']).toBe('repo:a/b');
+    expect((keyed['next'] as { matched: number }).matched).toBe(0);
   });
 
   it('maps seats:false onto includeSeats:false — the seat plan is skipped, forum stays', async () => {

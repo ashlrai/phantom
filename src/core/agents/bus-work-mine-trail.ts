@@ -56,6 +56,7 @@
  * claims, resumes, releases or sweeps.
  */
 import { agentLabels, agentRefAddressMatcher, readAgentRegistry, resolveAgent } from './bus-identity.js';
+import { claimKeysOverlap } from './bus-v2-schema.js';
 import { readTrailClaims, type TrailClaimsRead, type TrailClaimView } from '../stigmergy.js';
 import { scrubSecrets } from '../util/scrub.js';
 import type { BusWorkMineOptions } from './bus-work-mine.js';
@@ -148,6 +149,10 @@ export function readBusWorkMineTrail(agent: string, options: BusWorkMineOptions 
     if (claim.status !== 'expired') continue;
     if (options.job !== undefined && claim.jobId !== options.job) continue;
     if (options.id !== undefined && claim.claimKey !== options.id) continue;
+    // `--key` keeps only expired markers whose claimKey overlaps the value
+    // under the shared `claimKeysOverlap` verdict — the same match
+    // `phm trail list --key` applies; the marker's claimKey IS the scope.
+    if (options.key !== undefined && !claimKeysOverlap(options.key, claim.claimKey)) continue;
     if (fromMatch !== undefined && !fromMatch(claim.owner)) continue;
     if (excludeMatch !== undefined && excludeMatch(claim.owner)) continue;
     if (options.since !== undefined && !(claim.leaseUntil >= options.since)) continue;

@@ -41,7 +41,7 @@ import {
   busBodyFallbackSummary, busBodyInReplyToMatch, busBodyJobIds, busBodyJobMatch, busBodySummary,
   busReadContainsMatch,
 } from './bus-unified.js';
-import { busBodyKind, busBodyResultOutcome } from './bus-v2-schema.js';
+import { busBodyKind, busBodyClaimKeyMatch, busBodyResultOutcome } from './bus-v2-schema.js';
 import type { BusPriority } from '../fleet/bus-envelope.js';
 import { isClaimableWork } from '../fleet/bus-envelope.js';
 import { isWorkerHandoffBody } from '../fleet/handoff-body.js';
@@ -198,6 +198,11 @@ export function readBusWorkMinePeers(agent: string, options: BusWorkMineOptions 
     if (options.inReplyTo !== undefined && !busBodyInReplyToMatch(body, options.inReplyTo)) continue;
     if (options.bodyKind !== undefined && kind !== options.bodyKind) continue;
     if (options.result !== undefined && busBodyResultOutcome(body) !== options.result) continue;
+    // `--key` keeps only admitted envelopes whose body declares an
+    // overlapping claim key — the same `busBodyClaimKeyMatch` verdict
+    // every bus read's `--key` applies; `note`/`context`/`peer.message`
+    // bodies declare none and never match.
+    if (options.key !== undefined && !busBodyClaimKeyMatch(body, options.key)) continue;
     // `--thread` matches the peer-aware label `peers read --thread` applies —
     // a note/context body's v2 `thread` or a peer.message payload's
     // `threadId` — never the bus-only `busBodyThread`, which would miss the

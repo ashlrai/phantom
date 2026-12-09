@@ -5336,6 +5336,164 @@ describe('readBusWorkMine', () => {
     expect(readBusWorkMine('atlas', { ...options, thread: 'bad id' }))
       .toEqual({ status: 'invalid', reason: 'invalid-thread' });
   });
+
+  it('filters the digest to pending items touching one v2 claim key', async () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova', 'ghost');
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    registerAgentIdentity({ handle: 'nova', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+    registerAgentIdentity({ handle: 'ghost', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+
+    const post = (id: string, from: string, to: string, body: Record<string, unknown>,
+      priority: BusPriority = 'P2'): void => {
+      const posted = appendBusInbox({ id, from, to, priority, ttl: 120_000, body },
+        { root: options.root, now: options.now });
+      expect(posted.status).toBe('posted');
+    };
+
+    // Pending work of the kinds --key can never keep: claimable work and
+    // a worker-handoff assignment declare no claim keys.
+    postClaimable(options, 'work-free');
+    post('ho-plain', 'agent:nova', 'agent:atlas',
+      { kind: 'worker-handoff', taskId: 'RQ-K-H', prompt: 'plain handoff' }, 'P2');
+    // An unlabelled note the keyed result replies to — the pair forms one
+    // conversation thread the member-match key filter must keep.
+    post('note-free', 'agent:nova', 'agent:atlas', { kind: 'note', text: 'no claim keys' });
+    // A work.result receipt declaring repo:a/b — claim-key evidence on an
+    // inbox/wakes/mailbox body the pending-work kinds never carry.
+    post('res-keyed', 'agent:nova', 'agent:atlas',
+      { kind: 'work.result', jobId: 'RQ-K-J', claimKey: 'repo:a/b', inReplyTo: 'note-free',
+        queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome: 'complete' });
+    // Feed announcements: one declaring repo:a/b scope, one queue-scoped
+    // that can never overlap a repo: query.
+    await announce(options, 'ghost', 'RQ-K-MINE', ['repo:a/b', 'path:a/b:src/**'], 'agent:atlas');
+    await announce(options, 'atlas', 'RQ-K-OTHER', ['queue:RQ-K-OTHER'], 'agent:nova');
+    // Coordination claims: one whose own key overlaps, one that cannot.
+    claim(options, 'repo:a/b', 'atlas', 'test:k-match', options.clock.now);
+    claim(options, 'queue:elsewhere', 'atlas', 'test:k-other', options.clock.now);
+    // Message claims on the keyed result and on keyless envelopes — only
+    // a resolved leased body declaring an overlapping key may list.
+    takeWork(options, 'res-keyed', 'atlas');
+    takeWork(options, 'work-free', 'atlas');
+    takeWork(options, 'note-free', 'atlas');
+    // Wake hints whose bus.send ids are the envelopes they refer to.
+    const wake = (id: string): void => {
+      expect(enqueueBusWake({ kind: 'bus.send', id, from: 'agent:nova', to: 'agent:atlas' },
+        { root: options.runsRoot, now: options.now })).toBe('queued');
+    };
+    wake('res-keyed');
+    wake('note-free');
+    wake('work-free');
+    // Legacy mailbox mail in the same shapes.
+    const mailboxSend = (id: string, body: BusEnvelope['body']): void => {
+      expect(createBusMailbox(dirname(options.root), options.now).send({ id, from: 'agent:nova',
+        to: 'atlas', priority: 'P2', ttl: 120_000, body }).replayed).toBe(false);
+    };
+    mailboxSend('mb-keyed', { kind: 'work.result', jobId: 'RQ-K-J', claimKey: 'repo:a/b',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      receiptId: 'pw-cccccccccccccccccccccccccccccccc', outcome: 'complete' });
+    mailboxSend('mb-free', { text: 'legacy plain' });
+
+    const all = readBusWorkMine('atlas', options);
+    expect(all.status).toBe('ok');
+    if (all.status !== 'ok') throw new Error('unreachable');
+    if (all.next.status !== 'ok' || all.handoffs.status !== 'ok' || all.wakes.status !== 'ok' ||
+        all.claims.status !== 'ok' || all.jobs.status !== 'ok' || all.inbox.status !== 'ok' ||
+        all.mailbox.status !== 'ok') throw new Error('unreachable');
+    expect(all.next.matched).toBe(1);
+    expect(all.handoffs.matched).toBe(1);
+    expect(all.wakes.matched).toBe(3);
+    // work-free, ho-plain, note-free, res-keyed and the ghost work.post
+    // announcement all land in atlas's inbox; the atlas announcement
+    // goes to nova.
+    expect(all.inbox.matched).toBe(5);
+    expect(all.mailbox.matched).toBe(2);
+    expect(all.jobs.open).toBe(2);
+
+    // key=repo:a/b keeps only pending items provably touching that claim
+    // scope — the same busBodyClaimKeyMatch/claimKeysOverlap verdict every
+    // bus --key read applies.
+    const result = readBusWorkMine('atlas', { ...options, key: 'repo:a/b' });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.key).toBe('repo:a/b');
+    expect(formatBusWorkMine(result)[0]).toContain('key=repo:a/b');
+    // Claimable work and worker-handoff bodies declare no claim keys, so
+    // the pending-work sections are provably empty under the filter.
+    expect(result.next).toMatchObject({ status: 'ok', matched: 0 });
+    expect(result.handoffs).toMatchObject({ status: 'ok', matched: 0 });
+    // claims keep the repo:a/b coordination claim and the message claim
+    // whose resolved leased body declares it; the queue:elsewhere claim
+    // and the claims on keyless envelopes never list.
+    expect(result.claims.status).toBe('ok');
+    if (result.claims.status !== 'ok') throw new Error('unreachable');
+    const claimKeys = result.claims.claims.map(row => row.key);
+    expect(claimKeys).toContain('repo:a/b');
+    expect(claimKeys).not.toContain('queue:elsewhere');
+    expect(result.claims.claims).toHaveLength(2);
+    // The feed keeps only the job whose announced claimKeys overlap —
+    // repo:a/b and the path: key inside it — while the queue-scoped
+    // announcement drops.
+    expect(result.jobs).toMatchObject({ status: 'ok', open: 1 });
+    if (result.jobs.status !== 'ok') throw new Error('unreachable');
+    expect(result.jobs.jobs.map(job => job.id)).toEqual(['RQ-K-MINE']);
+    // announced keeps the agent's own announcements — atlas announced only
+    // the queue-scoped job, which can never overlap a repo: query.
+    expect(result.announced).toMatchObject({ status: 'ok', matched: 0 });
+    // inbox keeps the work.result receipt and the work.post announcement
+    // whose bodies declare overlapping keys; the keyless note, claimable
+    // work and handoff drop.
+    expect(result.inbox.status).toBe('ok');
+    if (result.inbox.status !== 'ok') throw new Error('unreachable');
+    expect(result.inbox.matched).toBe(2);
+    expect(result.inbox.messages.map(message => message.id).sort())
+      .toEqual(['post-RQ-K-MINE', 'res-keyed']);
+    // mailbox keeps only the legacy mail whose body declares the key.
+    expect(result.mailbox).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.mailbox.status !== 'ok') throw new Error('unreachable');
+    expect(result.mailbox.messages.map(message => message.id)).toEqual(['mb-keyed']);
+    // wakes keep only the hint whose resolved referent body declares an
+    // overlapping key.
+    expect(result.wakes).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.wakes.status !== 'ok') throw new Error('unreachable');
+    expect(result.wakes.wakes.map(row => row.id)).toEqual(['res-keyed']);
+    // The note-free/res-keyed thread survives on its keyed member while
+    // keyless exchanges drop.
+    expect(result.threads.status).toBe('ok');
+    // The fleet-wide context sections stay whole; the no-citation
+    // pending sections report honestly empty — 'ok' or the verified-empty
+    // 'missing' each section's own read state uses.
+    expect(result.channels).toEqual(all.channels);
+    for (const section of [result.board, result.coordination, result.forum,
+        result.peers, result.peerDispatch, result.orgOutbox, result.subagents,
+        result.sessions, result.workBoard, result.claimDrift, result.trail,
+        result.deadLetters, result.contextReplies]) {
+      if (section === undefined) continue;
+      expect(['ok', 'missing']).toContain(section.status);
+    }
+
+    // A key nothing on the bus declares is an honest empty match on the
+    // key-bearing sections.
+    const none = readBusWorkMine('atlas', { ...options, key: 'queue:no-such-scope' });
+    expect(none.status).toBe('ok');
+    if (none.status !== 'ok') throw new Error('unreachable');
+    if (none.next.status !== 'ok' || none.jobs.status !== 'ok' || none.wakes.status !== 'ok' ||
+        none.inbox.status !== 'ok' || none.mailbox.status !== 'ok' ||
+        none.claims.status !== 'ok' || none.handoffs.status !== 'ok') throw new Error('unreachable');
+    expect(none.next.matched).toBe(0);
+    expect(none.handoffs.matched).toBe(0);
+    expect(none.wakes.matched).toBe(0);
+    expect(none.inbox.matched).toBe(0);
+    expect(none.mailbox.matched).toBe(0);
+    expect(none.claims.claims).toEqual([]);
+    expect(none.jobs.open).toBe(0);
+    expect(none.announced).toMatchObject({ status: 'ok', matched: 0 });
+
+    // A value outside the v2 claim-key grammar is invalid, never a read.
+    expect(readBusWorkMine('atlas', { ...options, key: 'bad key' }))
+      .toEqual({ status: 'invalid', reason: 'invalid-key' });
+  });
 });
 
 describe('mailbox section', () => {
@@ -7104,6 +7262,19 @@ describe('phm agents bus work mine', () => {
     const bad = await run(['work', 'mine', '--thread', 'bad id'], env);
     expect(bad.code).toBe(2);
     expect(bad.json).toMatchObject({ status: 'invalid', reason: 'invalid-thread' });
+  });
+
+  it('accepts --key, echoes the applied claim key and rejects a bad value', async () => {
+    const env = { PHM_AGENT_ID: 'atlas' };
+    await run(['id', 'register', 'atlas', '--cli', 'claude'], env);
+    const result = await run(['work', 'mine', '--key', 'repo:a/b'], env);
+    expect(result.code).toBe(0);
+    expect(result.json).toMatchObject({ status: 'ok', key: 'repo:a/b',
+      next: { status: 'ok', matched: 0 },
+      jobs: { status: 'ok', open: 0 } });
+    const bad = await run(['work', 'mine', '--key', 'bogus'], env);
+    expect(bad.code).toBe(2);
+    expect(bad.json).toMatchObject({ error: 'invalid-argument' });
   });
 });
 

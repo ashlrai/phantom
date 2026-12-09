@@ -2270,7 +2270,7 @@ otherwise — `capped` included, since the budget stop is not the proven dry
 well. Claims still coordinate scope only — holding one never permits
 a merge, a push, or spending.
 
-**Per-agent work view.** `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--no-seats] [--frame <cli>]` is the read-only
+**Per-agent work view.** `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--key <claimKey>] [--no-seats] [--frame <cli>]` is the read-only
 digest that answers "what is pending for this agent" in one call: the live
 coordination claims it holds under any of its labels (with the
 announced jobs each claim's keys block — the reverse of `work feed --claims`,
@@ -3635,7 +3635,38 @@ all — so those
 sections
 stay unfiltered; a label nothing on the bus carries is an honest empty
 match, every count stays the filtered total, the result echoes `thread`
-in JSON and the human header prints it. The agent defaults to
+in JSON and the human header prints it. `--key <claimKey>` narrows the
+whole digest the same way — "what is still pending for me that touches
+this repo, path, queue or pull request" — under the same
+`busBodyClaimKeyMatch`/`claimKeysOverlap` verdict every bus `--key`
+read applies, a value `parseClaimKey` rejects a usage error: `claims`
+keep rows whose coordination key overlaps the value or whose resolved
+leased message's body declares an overlapping key (a claim naming no
+resolved message, a scope key citing nothing or an unresolvable lease
+names no provable scope and never lists — the same "unknown stays out"
+rule `--priority` applies), `claimDrift` forwards the value to the
+drift read so an unavailable key source degrades only that section,
+`jobs`/`announced`/`statuses` keep feed rows whose declared claim keys
+overlap, `next`/`handoffs`/`mailbox`/`contextReplies`/`deadLetters` and
+`peers` keep envelopes whose body declares an overlapping key —
+claimable `work`, `task` and `worker-handoff` bodies declare no claim
+keys, so the pending-work sections come back honestly empty while a
+dead letter still matches on the ORIGINAL body its report retained —
+`inbox`/`wakes`/the three thread sections pass it to their own reads'
+key filters (wakes resolving each hint's referent — a `bus.send` hint's
+retained envelope body or a claim-holder `wh-…` hint's status-registry
+claim keys — and failing closed `unavailable` when either store cannot
+be read), `workBoard` forwards it to the board read's own key filter,
+`sessions` keeps handoffs whose cited claim key overlaps, `seats`
+keeps `bus-claim` refs whose `work.ref` IS the claim key while
+`node-job` refs never match, and `trail` keeps expired markers whose
+`claimKey` overlaps — while `board`, `coordination`, `orgOutbox`,
+`subagents`, `forum` and `peerDispatch` carry no per-item claim-key
+evidence the digest can prove and report honestly empty, and
+`channels`/`sendGate` stay whole as the fleet-wide context sections
+every filter leaves alone; a key nothing on the bus declares is an
+honest empty match, every count stays the filtered total, the result
+echoes `key` in JSON and the human header prints it. The agent defaults to
 `PHM_AGENT_ID`; an unresolvable ref keeps
 exact-label claim matching, reports `identity: null`, answers `unknown-agent`
 for inbox rather than an empty list, and reads wakes under `scope: 'label'`
@@ -3650,7 +3681,7 @@ read, 2 on an invalid agent ref. `fleet_agent_work` (the isolated fleet
 MCP tool) and `ashlr_agent_bus_work` (the native `phm mcp` gateway, read)
 serve the same `readBusWorkMineWithSeats` projection off one shared
 parser — `agent`
-required, `job`/`since`/`before`/`contains`/`priority`/`channel`/`topic`/`from`/`excludeFrom`/`with`/`id`/`inReplyTo`/`bodyKind`/`result`/`thread`/`seats` the same
+required, `job`/`since`/`before`/`contains`/`priority`/`channel`/`topic`/`from`/`excludeFrom`/`with`/`id`/`inReplyTo`/`bodyKind`/`result`/`thread`/`key`/`seats` the same
 filters — under the same
 validation, so an MCP-connected agent reads its whole pending digest
 on either surface without shelling out to `phm`; it accepts no caller root or path and

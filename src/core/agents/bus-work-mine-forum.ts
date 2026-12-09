@@ -97,6 +97,11 @@ interface ForumSectionFilters {
   /** Stored pending-capable rows `pendingForumPosts` already counted as
    * unclassifiable — added to this shape's own malformed-row count. */
   skipped?: number;
+  /** Present under a `--key` read: no forum item kind carries a claim-key
+   * citation its payload schema defines, so every item drops — the same
+   * honest-empty rule `job` already gives proposals, review-requests and
+   * mentions. */
+  key?: string;
 }
 
 /** The per-item filter every forum section kind applies: a `job` filter
@@ -108,9 +113,15 @@ function forumItemListed(
   item: BusWorkMineForumItem,
   createdMs: number,
   needle: string | undefined,
-  filters: { job?: string; since?: number; before?: number },
+  filters: { job?: string; since?: number; before?: number; key?: string },
 ): boolean {
-  const { job, since, before } = filters;
+  const { job, since, before, key } = filters;
+  // A forum post's payload schema defines no claim-key field — a
+  // commitment cites job ids, a proposal/review-request/mention cites
+  // none — so under `--key` every item provably names no overlapping
+  // scope and drops, the same honest-empty rule `job` gives the kinds
+  // carrying no job citation.
+  if (key !== undefined) return false;
   if (job !== undefined && !item.jobIds.includes(job)) return false;
   if (needle !== undefined && needle !== '') {
     const haystack = [item.text, item.deadline ?? ''].join(' ').toLowerCase();
@@ -138,7 +149,7 @@ function pendingForumSectionItems(
   denotes: (forumId: string) => boolean,
   filters: ForumSectionFilters = {},
 ): { items: BusWorkMineForumItem[]; skipped: number } {
-  const { job, since, before } = filters;
+  const { job, since, before, key } = filters;
   const needle = filters.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
   const matched: BusWorkMineForumItem[] = [];
   let skipped = 0;
@@ -170,7 +181,7 @@ function pendingForumSectionItems(
         authorId: fields.authorId, decision: 'open', jobIds: [], createdAt: post.createdAt,
       };
     } else continue;
-    if (!forumItemListed(item, fields.createdMs, needle, { job, since, before })) continue;
+    if (!forumItemListed(item, fields.createdMs, needle, { job, since, before, key })) continue;
     matched.push(item);
   }
   return { items: matched, skipped };
@@ -250,7 +261,7 @@ function forumWakeSuppressionUnfiltered(options: BusWorkMineOptions): boolean {
     options.excludeFrom === undefined && options.with === undefined &&
     options.id === undefined && options.inReplyTo === undefined &&
     options.bodyKind === undefined && options.result === undefined &&
-    options.thread === undefined;
+    options.thread === undefined && options.key === undefined;
 }
 
 /**
@@ -432,7 +443,8 @@ export async function readBusWorkMineForum(agent: string, options: BusWorkMineOp
   names.add(agentName(agent).toLowerCase());
   const denotes = (forumId: string): boolean => isAgentId(forumId) && names.has(agentName(forumId).toLowerCase());
 
-  const filters = { job: options.job, contains: options.contains, since: options.since, before: options.before };
+  const filters = { job: options.job, contains: options.contains, since: options.since, before: options.before,
+    key: options.key };
   const pending = pendingForumSectionItems(cut.posts, denotes, filters);
   const requests = reviewRequestForumItems(loaded.state.posts, denotes, filters);
   const mentions = mentionForumItems(loaded.state.posts, new Set(cut.posts), denotes,
