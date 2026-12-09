@@ -5,6 +5,7 @@ import { cmdCommsBus } from '../src/cli/comms-bus.js';
 import * as inbox from '../src/core/fleet/bus-inbox.js';
 import { appendBusInbox, type BusInboxOptions } from '../src/core/fleet/bus-inbox.js';
 import { BUS_READ_CONTAINS_MAX } from '../src/core/agents/bus-unified.js';
+import { assurePrivateStoragePath } from '../src/core/util/private-storage.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -128,6 +129,9 @@ it('binds --contains into checkpoint filter identity', async () => {
   // Checkpoint parent must be a private directory under the trust anchor (the
   // worker HOME), since os.tmpdir() is outside it on macOS/Windows.
   const dir = mkdtempSync(join(process.env['HOME']!, 'bus-contains-ck-')); roots.push(dir);
+  if (process.platform === 'win32') {
+    expect(assurePrivateStoragePath(dir, 'directory', 'secure-new', { anchorPath: process.env['HOME']! }).ok).toBe(true);
+  }
   post(options, 'k-a', { kind: 'note', text: 'alpha one' });
   const checkpoint = join(dir, 'checkpoint.json');
   const state = () => JSON.parse(readFileSync(checkpoint, 'utf8')) as { filters: string };
