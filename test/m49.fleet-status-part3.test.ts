@@ -117,6 +117,8 @@ import {
   ensurePrivateAshlrDir,
   ensurePrivateFleetDir,
   ensurePrivateSubdir,
+  writePrivateEvidenceFixtures,
+  withWindowsWrongOwnerFile,
   writeEnrollmentFixture,
   writeBacklogSnapshot,
   createSignedProposal,
@@ -162,24 +164,18 @@ describe(
   });
 
   it('counts the complete bounded evidence corpus instead of truncating totals at the recent display limit', async () => {
-    const evidenceDir = join(harness.getTmpHome(), '.ashlr', 'evidence');
-    // Each file runs 6+ Windows PowerShell ACL inspections; 9 > 8
-    // exercises the same display-limit truncation contract within the 8m CI cap.
+    // Provision all synthetic evidence fixtures with exact private ACLs in a
+    // single pass rather than invoking the full durable writer repeatedly; 9 > 8
+    // still exercises the full display-limit truncation contract on Windows
+    // while `includes autonomy evidence summary when packs exist` tests the
+    // real durable writer end to end.
     const corpusCount = process.platform === 'win32' ? 9 : 205;
-    if (process.platform === 'win32') {
-      for (let index = 0; index < corpusCount; index++) {
-        const id = `prop-corpus-${String(index).padStart(3, '0')}`;
-        const pack = makeEvidencePack(id, `2026-07-02T00:${String(index % 60).padStart(2, '0')}:00.000Z`);
-        expect(persistAutonomyEvidencePack(pack)).toBe(true);
-      }
-    } else {
-      mkdirSync(evidenceDir, { recursive: true, mode: 0o700 });
-      for (let index = 0; index < corpusCount; index++) {
-        const id = `prop-corpus-${String(index).padStart(3, '0')}`;
-        const pack = makeEvidencePack(id, `2026-07-02T00:${String(index % 60).padStart(2, '0')}:00.000Z`);
-        writeFileSync(join(evidenceDir, `${id}.json`), `${JSON.stringify(pack, null, 2)}\n`, { mode: 0o600 });
-      }
-    }
+    const fixtures = Array.from({ length: corpusCount }, (_, index) => {
+      const id = `prop-corpus-${String(index).padStart(3, '0')}`;
+      const pack = makeEvidencePack(id, `2026-07-02T00:${String(index % 60).padStart(2, '0')}:00.000Z`);
+      return { name: `${id}.json`, content: `${JSON.stringify(pack, null, 2)}\n` };
+    });
+    writePrivateEvidenceFixtures(harness.getTmpHome(), fixtures);
 
     const status = await buildFleetStatus(baseConfig());
     expect(status.autonomy).toMatchObject({
@@ -190,6 +186,31 @@ describe(
     });
     expect(status.autonomy?.recent).toHaveLength(8);
   });
+
+  it.runIf(process.platform === 'win32')(
+    'rejects a wrong-owner Windows evidence file while trusting a real writer pack',
+    async () => {
+      const trustedPack = makeEvidencePack('prop-trusted-writer', '2026-07-02T00:00:00.000Z');
+      expect(persistAutonomyEvidencePack(trustedPack)).toBe(true);
+      const foreignPack = makeEvidencePack('prop-wrong-owner', '2026-07-02T00:01:00.000Z');
+      const [foreignPath] = writePrivateEvidenceFixtures(harness.getTmpHome(), [
+        { name: `${foreignPack.proposalId}.json`, content: `${JSON.stringify(foreignPack, null, 2)}\n` },
+      ]);
+      await withWindowsWrongOwnerFile(foreignPath!, async () => {
+        expect(
+          assurePrivateStoragePath(foreignPath!, 'file', 'inspect-existing', {
+            anchorPath: harness.getTmpHome(),
+          }),
+        ).toEqual({ ok: false, reason: 'wrong-owner' });
+        const status = await buildFleetStatus(baseConfig());
+        expect(status.autonomy).toMatchObject({
+          authorityState: 'degraded',
+          sourceQuality: { sourceState: 'degraded', complete: false },
+        });
+        expect(status.autonomy?.recent.map((row) => row.proposalId)).not.toContain('prop-wrong-owner');
+      });
+    },
+  );
 
   it('surfaces degraded signed evidence as merge authority instead of a healthy zero', async () => {
     const repo = join(harness.getTmpHome(), 'signed-evidence-degraded-repo');
@@ -206,18 +227,9 @@ describe(
       engineTier: 'frontier',
     });
     expect(proposal.status).toBe('pending');
-    const evidenceDir = process.platform === 'win32'
-      ? ensurePrivateSubdir(harness.getTmpHome(), 'evidence')
-      : join(harness.getTmpHome(), '.ashlr', 'evidence');
-    mkdirSync(evidenceDir, { recursive: true, mode: 0o700 });
-    const corruptPath = join(evidenceDir, 'corrupt.json');
-    writeFileSync(corruptPath, '{not-json\n', { mode: 0o600 });
-    if (process.platform === 'win32') {
-      const assurance = assurePrivateStoragePath(corruptPath, 'file', 'secure-created', {
-        anchorPath: harness.getTmpHome(),
-      });
-      expect(assurance.ok, assurance.reason).toBe(true);
-    }
+    writePrivateEvidenceFixtures(harness.getTmpHome(), [
+      { name: 'corrupt.json', content: '{not-json\n' },
+    ]);
 
     const status = await buildFleetStatus(withFoundry({
       autoMerge: { enabled: true, trustBasis: 'verification', maxRisk: 'low' },

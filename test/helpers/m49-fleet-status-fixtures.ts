@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 
 import type { AshlrConfig, DaemonTick, EngineId, Goal, WorkItem } from '../../src/core/types.js';
@@ -35,7 +35,7 @@ import { SharedStore } from '../../src/core/fleet/shared-store.js';
 import { buildAutonomyEvidencePack, persistAutonomyEvidencePack } from '../../src/core/autonomy/evidence-pack.js';
 import { evaluateAutonomyPolicy } from '../../src/core/autonomy/policy.js';
 import { createProposal, setStatus } from '../../src/core/inbox/store.js';
-import { assurePrivateStoragePath } from '../../src/core/util/private-storage.js';
+import { assurePrivateStoragePath, assurePrivateStoragePaths } from '../../src/core/util/private-storage.js';
 import {
   hashDiff,
   signJudgeAttestation,
@@ -682,6 +682,111 @@ export function ensurePrivateSubdir(home: string, name: string): string {
 
 export function ensurePrivateFleetDir(home: string): string {
   return ensurePrivateSubdir(home, 'fleet');
+}
+
+function windowsPowerShellExe(): string {
+  const root = process.env.SystemRoot ?? 'C:\\Windows';
+  return join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
+/**
+ * Provision one or more synthetic evidence fixture files with exact private
+ * Windows ACLs in a single PowerShell pass, then verify them via the real
+ * production batch verifier (`assurePrivateStoragePaths`).
+ */
+export function writePrivateEvidenceFixtures(
+  home: string,
+  files: ReadonlyArray<{ name: string; content: string }>,
+): string[] {
+  const evidenceDir = process.platform === 'win32'
+    ? ensurePrivateSubdir(home, 'evidence')
+    : join(home, '.ashlr', 'evidence');
+  mkdirSync(evidenceDir, { recursive: true, mode: 0o700 });
+  const writtenPaths: string[] = [];
+  for (const file of files) {
+    const filePath = join(evidenceDir, file.name);
+    writeFileSync(filePath, file.content, { mode: 0o600 });
+    writtenPaths.push(filePath);
+  }
+  if (process.platform === 'win32' && writtenPaths.length > 0) {
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      '$paths = [Console]::In.ReadToEnd() | ConvertFrom-Json',
+      '$current = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
+      '$rule = [System.Security.AccessControl.FileSystemAccessRule]::new(',
+      '  $current,',
+      '  [System.Security.AccessControl.FileSystemRights]::FullControl,',
+      '  [System.Security.AccessControl.InheritanceFlags]::None,',
+      '  [System.Security.AccessControl.PropagationFlags]::None,',
+      '  [System.Security.AccessControl.AccessControlType]::Allow',
+      ')',
+      'foreach ($p in @($paths)) {',
+      '  $acl = [System.Security.AccessControl.FileSecurity]::new()',
+      '  $acl.SetOwner($current)',
+      '  $acl.SetAccessRuleProtection($true, $false)',
+      '  $acl.SetAccessRule($rule)',
+      '  [System.IO.File]::SetAccessControl($p, $acl)',
+      '}',
+    ].join('\n');
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
+    const res = spawnSync(
+      windowsPowerShellExe(),
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+      { input: JSON.stringify(writtenPaths), encoding: 'utf8', timeout: 30_000 },
+    );
+    expect(res.error).toBeUndefined();
+    expect(res.status, res.stderr).toBe(0);
+    const verified = assurePrivateStoragePaths(writtenPaths, { anchorPath: home });
+    expect(verified.ok, verified.reason).toBe(true);
+  }
+  return writtenPaths;
+}
+
+/**
+ * Temporarily assign a Windows fixture file's owner to BUILTIN\Administrators
+ * (S-1-5-32-544), read back and assert it differs from the current user SID,
+ * run `fn`, and fail-closed restore current-user ownership in `finally`.
+ */
+export async function withWindowsWrongOwnerFile(
+  filePath: string,
+  fn: () => Promise<void>,
+): Promise<void> {
+  if (process.platform !== 'win32') {
+    await fn();
+    return;
+  }
+  const setOwnerScript = [
+    "$ErrorActionPreference = 'Stop'",
+    '$req = [Console]::In.ReadToEnd() | ConvertFrom-Json',
+    '$current = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
+    '$target = if ($req.owner -eq "current") { $current } else { $req.owner }',
+    '$sid = [System.Security.Principal.SecurityIdentifier]::new($target)',
+    '$acl = (Get-Item -LiteralPath $req.path -Force).GetAccessControl()',
+    '$acl.SetOwner($sid)',
+    '[System.IO.File]::SetAccessControl($req.path, $acl)',
+    '$actual = (Get-Item -LiteralPath $req.path -Force).GetAccessControl().GetOwner([System.Security.Principal.SecurityIdentifier]).Value',
+    '[Console]::Out.Write((@{ current = $current; actual = $actual } | ConvertTo-Json -Compress))',
+  ].join('\n');
+  const encoded = Buffer.from(setOwnerScript, 'utf16le').toString('base64');
+  const runOwner = (owner: string): { current: string; actual: string } => {
+    const res = spawnSync(
+      windowsPowerShellExe(),
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+      { input: JSON.stringify({ path: filePath, owner }), encoding: 'utf8', timeout: 30_000 },
+    );
+    expect(res.error).toBeUndefined();
+    expect(res.status, res.stderr).toBe(0);
+    return JSON.parse(res.stdout) as { current: string; actual: string };
+  };
+  const before = runOwner('S-1-5-32-544');
+  expect(before.actual).toBe('S-1-5-32-544');
+  expect(before.actual).not.toBe(before.current);
+  try {
+    await fn();
+  } finally {
+    const restored = runOwner('current');
+    expect(restored.actual).toBe(restored.current);
+  }
 }
 
 export function writeEnrollmentFixture(home: string, repos: string[]): void {
