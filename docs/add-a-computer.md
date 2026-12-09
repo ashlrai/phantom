@@ -102,7 +102,12 @@ advertises the corrected caps: a job requiring the corrected name will not
 route to a node still advertising the misspelling. Capability names are
 open, so the join stands as typed — the suggestion is advice for a likely
 typo, never a refusal, and exact known spellings, `phm-<version>` stamps,
-short prefixes and custom names never appear. `phm node status` and
+short prefixes and custom names never appear. A `phm-<version>` stamp in
+`--caps` is join-managed — the node always advertises the build it runs — so
+a requested spelling the advertisement does not carry is reported under
+`replacedVersionCaps` in `--json` and named in text, the same adjusted-input
+honesty as the fields above; a stamp matching the running build, or any
+request when the build's version cannot be named, earns no field. `phm node status` and
 `phm node list` re-run the same file-presence check on every read and tag the
 node's line `unverified-caps=<cap>` for any advertised agent CLI still missing
 a binary — a cap installed (or removed) after the join reads correctly, and

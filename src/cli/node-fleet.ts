@@ -849,6 +849,16 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       lines.push(`  phm node leave --node ${String(out['nodeId'])} --session ${String(out['session'])}`,
         `  ${joinHintCommand(String(out['nodeId']), { owners, caps: corrected }, { watch: true })}`);
     }
+    // join manages the phm-<version> build stamp — it always reports this
+    // build's own version, so a --caps spelling it did not carry is named
+    // rather than silently dropped: the same adjusted-input honesty
+    // unverifiedCaps and capSuggestions give. The advertised stamp rides
+    // caps already, so the line names only what the request lost.
+    const replacedVersions = out['replacedVersionCaps'] as string[] | undefined;
+    if (replacedVersions !== undefined && replacedVersions.length > 0) {
+      const stamp = caps.find(isVersionCap) ?? 'unreported';
+      lines.push(`The phm-<version> cap reports the build this node runs — join advertised ${stamp} and did not carry --caps ${replacedVersions.join(', ')}.`);
+    }
     // The join names the other owner scopes this store already knows, minus
     // the ones this node joined: a mistyped --owner is otherwise silent until
     // a later status on the empty scope corrects it, and jobs under the other
@@ -1435,9 +1445,16 @@ async function standaloneNodesStore(deps: NodeFleetDeps): Promise<NodesStore> {
  * sign-in-free compute path a bare join's reply points at; null otherwise.
  * `laneReport` is what the reply says once local-lanes.json exists — the
  * advertised model/slots or the held reason — null when there is nothing to
- * say (absent or disabled config, failed probe). */
+ * say (absent or disabled config, failed probe).
+ * `replacedVersionCaps` names the `phm-<version>` spellings --caps carried
+ * that this build's stamp replaced: join owns the marker, so a requested
+ * spelling the advertisement does not carry is reported rather than silently
+ * dropped — the same adjusted-input honesty `dropped`, `unverifiedCaps` and
+ * `capSuggestions` give. Empty when the build version is unknown (requested
+ * caps pass through untouched) or every requested stamp matches the build's. */
 async function standaloneJoinCaps(requested: readonly string[], deps: NodeFleetDeps,
-  laneProbe?: LocalLaneProbe | null): Promise<{ caps: string[]; laneError: string | null; laneInit: string | null; laneReport: LocalLaneJoinReport | null }> {
+  laneProbe?: LocalLaneProbe | null): Promise<{ caps: string[]; laneError: string | null; laneInit: string | null; laneReport: LocalLaneJoinReport | null;
+    replacedVersionCaps: string[] }> {
   const [{ localPhmVersion, versionCap, versionFromCaps }, { probeLocalLanePlan, localLaneInitCommand, localLaneJoinReport }] = await Promise.all([
     import('../core/drive/nodes/phm-version.js'), import('../core/drive/nodes/local-model-caps.js')]);
   const reported = versionCap((deps.phmVersion ?? localPhmVersion)());
@@ -1448,10 +1465,17 @@ async function standaloneJoinCaps(requested: readonly string[], deps: NodeFleetD
   // could straddle a headroom flip and union a stale set back in.
   const probe = laneProbe === undefined ? probeLocalLanePlan(deps.localLanes) : laneProbe;
   const localCaps = probe?.plan.caps ?? [];
+  // A requested version cap survives verbatim only when it spells this
+  // build's own stamp — the filter above drops every version marker and the
+  // reported one is appended in its place, so `c !== reported` is exactly
+  // "the operator's spelling is not what the node advertises".
+  const replacedVersionCaps = reported === null ? []
+    : [...new Set(requested.filter(c => versionFromCaps([c]) !== null && c !== reported))].sort();
   return { caps: localCaps.length ? [...new Set([...caps, ...localCaps])] : caps,
     laneError: probe?.configError ?? null,
     laneInit: probe === null ? null : localLaneInitCommand(probe),
-    laneReport: localLaneJoinReport(probe) };
+    laneReport: localLaneJoinReport(probe),
+    replacedVersionCaps };
 }
 
 /** The watch keep-alive's session-expired recovery on the standalone registry:
@@ -1763,6 +1787,12 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // the standalone path sets it — the SSH endpoint's join leaves auth to
     // worker beats.
     let joinAuth: NodeAuth | undefined;
+    // The phm-<version> spellings --caps carried that this build's stamp
+    // replaced, kept for the reply: join owns the marker, so a requested
+    // spelling the advertisement does not carry is named under
+    // replacedVersionCaps rather than silently dropped — the same
+    // adjusted-input honesty dropped/unverifiedCaps/capSuggestions give.
+    let joinReplacedVersionCaps: string[] | undefined;
     if (verb === 'join') {
       // Join is the first command every new node runs, so an unsupported
       // runtime is refused here — before the hostname default, the sign-in
@@ -1850,6 +1880,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       localLaneError = advertised.laneError;
       localLaneInit = advertised.laneInit;
       localLaneReport = advertised.laneReport;
+      joinReplacedVersionCaps = advertised.replacedVersionCaps.length > 0 ? advertised.replacedVersionCaps : undefined;
       flags.set('--caps', advertised.caps.join(','));
       // --caps is final here, so the gh verdict the reply reports can be paid
       // once and stamped on the node record by the join itself: an `ok` routes
@@ -2082,6 +2113,13 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         const { capSpellSuggestions } = await import('../core/drive/nodes/cap-suggest.js');
         const capSuggestions = capSpellSuggestions(caps as string[]);
         if (Object.keys(capSuggestions).length > 0) out['capSuggestions'] = capSuggestions;
+        // join owns the phm-<version> build stamp: standaloneJoinCaps swaps
+        // every version cap --caps carried for this build's own, so a
+        // requested spelling the advertisement does not carry is named here
+        // — the same adjusted-input honesty the fields above give. Only an
+        // explicit --caps can carry one (a bare join's detected lanes never
+        // do), which is also why this rides the same gate.
+        if (joinReplacedVersionCaps !== undefined) out['replacedVersionCaps'] = joinReplacedVersionCaps;
       }
       // A join into a scope already holding routable work names it: the
       // keep-alive line says how to stay live, but a first-run node also needs
