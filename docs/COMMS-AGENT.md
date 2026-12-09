@@ -248,16 +248,18 @@ partial journal never passes as the complete pass history. `--since` and
 `--before` window the page on each record's `at` stamp under the same
 `[since, before)` rule `drafts` keeps on `createdAt` — a record whose `at`
 does not parse as a date proves no membership and stays out rather than
-guessing a time. With no pass ever completed the journal is verified-empty
-and the page is an honest empty list — `matched` 0 — never an error and
-never a fabricated count, and an unfiltered page's `runs[0]` is the same
-record `status.lastRun` reports.
+guessing a time. `ashlr_comms_agent_runs` and `fleet_comms_agent_runs`
+accept the same set. With no pass ever completed the journal is
+verified-empty and the page is an honest empty list — `matched` 0 — never
+an error and never a fabricated count, and an unfiltered page's `runs[0]`
+is the same record `status.lastRun` reports.
 
 MCP tools: `ashlr_comms_agent_status`, `ashlr_comms_agent_drafts`,
-`ashlr_comms_agent_inbox`, `ashlr_comms_agent_run`, and
-`ashlr_comms_agent_intake`. The isolated fleet server serves the status
-and pending-inbox reads as `fleet_comms_agent_status` and
-`fleet_comms_agent_inbox`; `run` and `intake` stay native-gateway
+`ashlr_comms_agent_inbox`, `ashlr_comms_agent_runs`,
+`ashlr_comms_agent_run`, and `ashlr_comms_agent_intake`. The isolated
+fleet server serves the status, pending-inbox and run-journal reads as
+`fleet_comms_agent_status`, `fleet_comms_agent_inbox` and
+`fleet_comms_agent_runs`; `run` and `intake` stay native-gateway
 mutations.
 
 The inbox, archive, send log, owner-thread notices and run journal live under

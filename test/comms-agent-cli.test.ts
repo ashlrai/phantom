@@ -1401,7 +1401,69 @@ describe('phm comms-agent', () => {
     }
   });
 
-  it('exposes status, drafts, inbox and run as native MCP tools', async () => {
+  it('ashlr_comms_agent_runs serves the same paged journal read and refuses bad filters', async () => {
+    const runsDir = temp();
+    const record = (at: string, kept: number): CommsRunRecord => ({
+      at,
+      schema: 'comms-agent.run.v1',
+      lane: 'local',
+      laneReason: 'The router selected an available lane.',
+      triage: { kept, archived: 0, drafted: kept, deleted: 0 },
+      sends: [{ transport: 'email', recipient: 'ada@example.com', status: 'drafted', reason: 'Needs owner approval.' }],
+    });
+    await appendRunRecord(runsDir, record('2026-01-01T00:00:00.000Z', 1));
+    await appendRunRecord(runsDir, record('2026-01-02T00:00:00.000Z', 2));
+    await appendRunRecord(runsDir, record('2026-01-03T00:00:00.000Z', 3));
+    // A damaged row could be a completed pass: skipped names it, never silent.
+    writeFileSync(join(runsDir, 'comms-agent', 'runs.jsonl'), '{ not json\n', { flag: 'a', mode: 0o600 });
+
+    const previous = process.env.ASHLR_RUNS_DIR;
+    process.env.ASHLR_RUNS_DIR = runsDir;
+    try {
+      const text = (result: { content: Array<{ type: string; text?: string }> }): string =>
+        result.content.map(part => part.type === 'text' ? part.text ?? '' : '').join('');
+      const all = await callNativeTool('ashlr_comms_agent_runs', {});
+      expect(all.isError).toBeUndefined();
+      const parsed = JSON.parse(text(all)) as {
+        schema: string; matched: number; truncated: boolean; skipped: number;
+        runs: Array<{ at: string; kept: number }>;
+      };
+      expect(parsed.schema).toBe('comms-agent.runs.v1');
+      expect(parsed.matched).toBe(3);
+      expect(parsed.truncated).toBe(false);
+      expect(parsed.skipped).toBe(1);
+      // Newest first — the same page `phm comms-agent runs` prints.
+      expect(parsed.runs.map(row => row.at)).toEqual([
+        '2026-01-03T00:00:00.000Z', '2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+      ]);
+      expect(parsed.runs.map(row => row.kept)).toEqual([3, 2, 1]);
+
+      // limit clips the page while matched keeps the true total; since/before
+      // window each record's at stamp in one [since, before) window.
+      const clipped = await callNativeTool('ashlr_comms_agent_runs', { limit: 2 });
+      expect(clipped.isError).toBeUndefined();
+      const clippedParsed = JSON.parse(text(clipped)) as { matched: number; truncated: boolean; runs: unknown[] };
+      expect(clippedParsed.matched).toBe(3);
+      expect(clippedParsed.truncated).toBe(true);
+      expect(clippedParsed.runs).toHaveLength(2);
+
+      const windowed = await callNativeTool('ashlr_comms_agent_runs', {
+        since: '2026-01-02T00:00:00.000Z', before: '2026-01-03T00:00:00.000Z',
+      });
+      expect(windowed.isError).toBeUndefined();
+      expect((JSON.parse(text(windowed)) as { runs: Array<{ at: string }> }).runs.map(row => row.at))
+        .toEqual(['2026-01-02T00:00:00.000Z']);
+
+      expect((await callNativeTool('ashlr_comms_agent_runs', { since: 'bogus' })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_runs', { limit: 0 })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_runs', { path: '/tmp/x' })).isError).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.ASHLR_RUNS_DIR;
+      else process.env.ASHLR_RUNS_DIR = previous;
+    }
+  });
+
+  it('exposes status, drafts, inbox, runs and run as native MCP tools', async () => {
     const runsDir = temp();
     const previous = process.env.ASHLR_RUNS_DIR;
     process.env.ASHLR_RUNS_DIR = runsDir;
@@ -1414,6 +1476,8 @@ describe('phm comms-agent', () => {
       expect(drafts.isError).toBeUndefined();
       const inbox = await callNativeTool('ashlr_comms_agent_inbox', {});
       expect(inbox.isError).toBeUndefined();
+      const runs = await callNativeTool('ashlr_comms_agent_runs', {});
+      expect(runs.isError).toBeUndefined();
       const ran = await callNativeTool('ashlr_comms_agent_run', { lanes: 'local' });
       expect(ran.isError).toBeUndefined();
     } finally {

@@ -1818,6 +1818,23 @@ const TOOLS: NativeToolImpl[] = [
     },
   },
   {
+    name: 'ashlr_comms_agent_runs',
+    description: 'Page the Comms role\'s run journal — the `phm comms-agent runs` read; status reports only lastRun, the newest completed pass. Every verified comms-agent.run.v1 record, newest first, each carrying the same projection lastRun.run serves — completion at, lane and laneReason, triage depth, per-status send outcome counts and the pass\'s per-message triage summaries (null on records written before the field existed — the decisions are unknown, never reported as none). since/before window the page on each record\'s at stamp in one [since, before) window (15m, 2h, 1d, epoch ms or an ISO time — a record whose at does not parse proves no membership and stays out) and limit caps the page (1–200) while matched still reports the true filtered total, truncated marks a clipped page and skipped counts the damaged runs.jsonl rows the tolerant read could not use, so a partial journal never passes as the complete pass history. Read-only: writes nothing, sends nothing, drafts nothing and runs no pass.',
+    inputSchema: { type: 'object', properties: {
+      since: { type: 'string', description: 'Keep passes whose at stamp parses at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm comms-agent runs --since` takes; a record whose at does not parse never matches.' },
+      before: { type: 'string', description: 'Keep passes whose at stamp parses strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window.' },
+      limit: { type: 'integer', minimum: 1, maximum: 200 },
+    }, additionalProperties: false },
+    safety: 'read',
+    handler: async args => {
+      const { commsRuns, parseCommsAgentRunsArgs } = await import('./comms-agent/run.js');
+      const { commsRunsRoot } = await import('./comms-agent/store.js');
+      const parsed = parseCommsAgentRunsArgs(args);
+      if (!parsed.ok) throw new Error(parsed.error);
+      return commsRuns(commsRunsRoot(), parsed.filter);
+    },
+  },
+  {
     name: 'ashlr_comms_agent_run',
     description: 'Triage the Comms inbox and draft replies. The router picks a lane only from the lanes argument. Sends follow the Comms send policy. The report lists each inbox message\'s class and scrubbed summary alongside the triage counts and send outcomes.',
     inputSchema: {
