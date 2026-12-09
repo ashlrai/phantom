@@ -810,6 +810,8 @@
 /test/improve-metrics-producer-pass-journal.test.ts @masonwyatt23
 /test/improve-mirror-state-backlog.test.ts @masonwyatt23
 /test/improve-model-caps-backlog.test.ts @masonwyatt23
+/test/improve-model-race-pass-backlog.test.ts @masonwyatt23
+/test/improve-model-race-pass-journal.test.ts @masonwyatt23
 /test/improve-model-radar-backlog.test.ts @masonwyatt23
 /test/improve-model-radar-run-backlog.test.ts @masonwyatt23
 /test/improve-multimodel-outcomes-backlog.test.ts @masonwyatt23

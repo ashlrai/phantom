@@ -83,7 +83,23 @@ adds — settle `degraded`, so a wedged racing journal or a throwing race
 runner cannot record `ok` forever. Before this mapping the
 result was discarded and every pass recorded `ok`, so a persistently
 failing evidence pipeline looked healthy; recurring `degraded` runs are
-what the tick-health backlog feed counts into work.
+what the tick-health backlog feed counts into work. Every completed
+pass also journals one bounded `{v:1, at, state, signals[], detail}`
+row to `metrics/improve-model-race.jsonl` under the runs dir
+(`src/core/improve/model-race-pass-journal.ts`) — healthy and
+designed-absence passes included, so the journal doubles as the
+pass's heartbeat — carrying the sync's own `reason` plus the race
+tallies when one ran; a pass that throws before reporting journals a
+`pass-error` row instead. The starving gate reasons (`no-judge`,
+`engine-unavailable:*`, `journal-incomplete`, `no-candidates`,
+`race-error`) signal on their rows, and
+`model-race-pass-backlog.ts` folds recurring ones — three adverse
+rows across two UTC days, the signal still seen inside the last day,
+no clean pass since — into `improve discover`, so a sampler starving
+on an unresolvable judge or a wedged racing journal stops looking
+identical to a healthy quiet window. There is no stall item: the job
+launches only while `foundry.modelRacing.enabled` is set on the
+cadence, so silence is a designed absence.
 
 `reflection` reports through `runReflectionCycle`'s result object rather
 than a `state` string, and likewise never throws — each stage's failure
@@ -679,7 +695,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `weight-replay-sync` | 2 min        | `TICK_PHASE_WEIGHT_REPLAY_SYNC_MS`; resident off-tick learned-weight replay feed |
 | `prompt-eval-sync` | 2 min          | `TICK_PHASE_PROMPT_EVAL_SYNC_MS`; resident off-tick prompt-arm eval → promotions-registry refresh feed |
 | `retro-sweep-sync` | 5 min           | `TICK_PHASE_RETRO_SWEEP_SYNC_MS`; resident off-tick retro sweep + nightly retro, freshness-gated |
-| `model-race`      | 30 min           | `TICK_PHASE_MODEL_RACE_MS`; sampled local-vs-frontier race, `foundry.modelRacing`-gated |
+| `model-race`      | 30 min           | `TICK_PHASE_MODEL_RACE_MS`; sampled local-vs-frontier race, `foundry.modelRacing`-gated; journals each pass to `metrics/improve-model-race.jsonl` |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |
