@@ -255,7 +255,10 @@ record `status.lastRun` reports.
 
 MCP tools: `ashlr_comms_agent_status`, `ashlr_comms_agent_drafts`,
 `ashlr_comms_agent_inbox`, `ashlr_comms_agent_run`, and
-`ashlr_comms_agent_intake`.
+`ashlr_comms_agent_intake`. The isolated fleet server serves the status
+and pending-inbox reads as `fleet_comms_agent_status` and
+`fleet_comms_agent_inbox`; `run` and `intake` stay native-gateway
+mutations.
 
 The inbox, archive, send log, owner-thread notices and run journal live under
 `~/.ashlr-runs/comms-agent/`
