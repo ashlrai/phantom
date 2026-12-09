@@ -14,7 +14,10 @@ export interface FleetWaitingRow {
 export interface FleetWaitingReaders {
   queue(): Promise<string>;
   jobs(): Promise<string>;
-  events(): Promise<string>;
+  /** Dispatch-events lines, yielded one at a time: the log is append-only and
+   *  never compacted, so the reader streams it instead of holding the whole
+   *  file — the same discipline queue stuck's reader applies. */
+  events(): AsyncIterable<string>;
 }
 const USAGE = 'Usage: ashlr fleet waiting [--json]\nRead-only: list READY leader jobs without a launch or precheck skip in the last 3000 metric lines. Age is seconds since the first dispatch event, or unknown.';
 // The runs root resolves exactly as the sibling fleet reads do —
@@ -53,14 +56,53 @@ async function jobsTail(): Promise<string> {
   const start = count > 3000 ? count % 3000 : 0;
   return [...ring.slice(start), ...ring.slice(0, start)].join('\n');
 }
+/** Stream dispatch-events.log line by line; the log is append-only and never
+ *  compacted, so the fold keeps memory flat however large it grows — the same
+ *  discipline queue stuck's reader applies. A missing file yields no lines;
+ *  any other read failure rejects like readFile did. */
+async function* eventLines(path: string): AsyncGenerator<string> {
+  const lines = createInterface({ input: createReadStream(path, { encoding: 'utf8' }), crlfDelay: Infinity });
+  try {
+    for await (const line of lines) yield line;
+  } catch (err) {
+    if (!isAbsent(err)) throw err;
+  } finally {
+    lines.close();
+  }
+}
 const readers: FleetWaitingReaders = {
   queue: () => readEvidence(join(root(), 'queue/router-queue.md')),
   jobs: jobsTail,
-  events: () => readEvidence(join(root(), 'dispatch-events.log')),
+  events: () => eventLines(join(root(), 'dispatch-events.log')),
 };
+
+/** Fold one dispatch-events line into job-id → first-mention stamp: the line's
+ *  own leading timestamp, NaN when absent or unparseable, recorded once per id
+ *  at its first mention in file order. */
+function foldEventLine(line: string, first: Map<string, number>): void {
+  const stamp = line.match(/^\[?(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)/)?.[1];
+  const at = stamp === undefined ? NaN : Date.parse(stamp);
+  for (const id of line.match(/\bRQ-[A-Za-z0-9_-]+\b/g) ?? []) {
+    if (!first.has(id)) first.set(id, at);
+  }
+}
+
+/** Fold streamed dispatch-events lines into the same first-mention map the
+ *  string form builds, so the unbounded log never sits in memory whole. */
+async function eventFirstStamps(events: AsyncIterable<string>): Promise<Map<string, number>> {
+  const first = new Map<string, number>();
+  for await (const line of events) foldEventLine(line, first);
+  return first;
+}
 
 /** Project only queue metadata; never copy prompts or log bodies into output. */
 export function explainFleetWaiting(queue: string, jobs: string, events: string, now = Date.now()): FleetWaitingRow[] {
+  const first = new Map<string, number>();
+  for (const line of events.split(/\r?\n/)) foldEventLine(line, first);
+  return explainFleetWaitingStamps(queue, jobs, first, now);
+}
+
+function explainFleetWaitingStamps(queue: string, jobs: string, first: ReadonlyMap<string, number>, now: number): FleetWaitingRow[] {
   const started = new Set<string>();
   const metricLines = jobs.split(/\r?\n/);
   if (metricLines.at(-1) === '') metricLines.pop();
@@ -72,15 +114,6 @@ export function explainFleetWaiting(queue: string, jobs: string, events: string,
         if (typeof id === 'string') started.add(id);
       }
     } catch { /* Partial or malformed ledger rows provide no evidence. */ }
-  }
-  const first = new Map<string, number>();
-  for (const line of events.split(/\r?\n/)) {
-    for (const id of line.match(/\bRQ-[A-Za-z0-9_-]+\b/g) ?? []) {
-      if (!first.has(id)) {
-        const stamp = line.match(/^\[?(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)/)?.[1];
-        first.set(id, stamp ? Date.parse(stamp) : NaN);
-      }
-    }
   }
   const waiting = new Map<string, FleetWaitingRow>();
   for (const line of queue.split(/\r?\n/)) {
@@ -108,8 +141,8 @@ export async function cmdFleetWaiting(args: string[], input: FleetWaitingReaders
     return 2;
   }
   try {
-    const [queue, jobs, events] = await Promise.all([input.queue(), input.jobs(), input.events()]);
-    const rows = explainFleetWaiting(queue, jobs, events, now);
+    const [queue, jobs, first] = await Promise.all([input.queue(), input.jobs(), eventFirstStamps(input.events())]);
+    const rows = explainFleetWaitingStamps(queue, jobs, first, now);
     if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.waiting.v1', readOnly: true, rows }));
     else for (const row of rows) console.log(`${row.id} pool=${row.pool} repo=${row.repo} age=${row.ageSeconds === 'unknown' ? 'unknown' : `${row.ageSeconds}s`}`);
     return 0;

@@ -8,7 +8,8 @@ import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.j
 const now = Date.parse('2026-11-04T12:00:00Z');
 const ready = (id: string, extra = 'src=leader') => `- READY ${id} pool=codex-personal repo=phantom ${extra} private prompt`;
 const input = (queue = ready('RQ-A'), jobs = '', events = ''): FleetWaitingReaders => ({
-  queue: vi.fn(async () => queue), jobs: vi.fn(async () => jobs), events: vi.fn(async () => events),
+  queue: vi.fn(async () => queue), jobs: vi.fn(async () => jobs),
+  events: vi.fn(() => (async function* () { yield* events.split('\n'); })()),
 });
 const dirs: string[] = [];
 /** Point the production readers at a scratch runs root for one call, then
@@ -89,10 +90,30 @@ describe('fleet waiting', () => {
     const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     for (const key of ['queue', 'jobs', 'events'] as const) {
       const readers = input();
-      readers[key] = async () => { throw new Error('private contents'); };
+      if (key === 'events') readers.events = () => ({ [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(new Error('private contents')) }) });
+      else readers[key] = async () => { throw new Error('private contents'); };
       expect(await cmdFleetWaiting(['--json'], readers, now)).toBe(2);
       expect(JSON.parse(String(output.mock.calls.at(-1)![0]))).toEqual({ schema: 'fleet.waiting.v1', readOnly: true, error: 'Waiting-job evidence is unreadable.' });
     }
+  });
+  it('folds streamed dispatch-events lines, never buffering the log whole', async () => {
+    const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    // The events reader yields lines lazily: the same first-mention stamps the
+    // string form builds, consumed one line at a time so the append-only log
+    // stays flat in memory however large it grows.
+    const events = ['2026-11-04T11:00:00Z RQ-A-RETRY', '2026-11-04T11:58:00Z RQ-A',
+      'undated RQ-B', '2026-11-04T11:00:00Z RQ-B'].join('\n');
+    const readers: FleetWaitingReaders = {
+      queue: async () => [ready('RQ-A'), ready('RQ-B')].join('\n'),
+      jobs: async () => '',
+      events: () => (async function* () { yield* events.split('\n'); })(),
+    };
+    expect(await cmdFleetWaiting(['--json'], readers, now)).toBe(0);
+    expect(JSON.parse(String(output.mock.calls[0]![0]))).toEqual({ schema: 'fleet.waiting.v1', readOnly: true,
+      rows: [
+        { id: 'RQ-A', pool: 'codex-personal', repo: 'phantom', ageSeconds: 120 },
+        { id: 'RQ-B', pool: 'codex-personal', repo: 'phantom', ageSeconds: 'unknown' },
+      ] });
   });
   it('reads the runs root ASHLR_RUNS_DIR names, like the sibling fleet reads', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'fleet-waiting-'));
