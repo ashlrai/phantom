@@ -10,7 +10,7 @@
  */
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -670,13 +670,23 @@ function ensurePrivateAshlrDir(home: string): string {
   return ashlrDir;
 }
 
+let winEnrollmentFixtureActive = false;
+
 function writeEnrollmentFixture(home: string, repos: string[]): void {
   const ashlrDir = ensurePrivateAshlrDir(home);
   const path = join(ashlrDir, 'enrollment.json');
+  const stash = join(home, '.secured-enrollment.json');
+  if (process.platform === 'win32' && !existsSync(path) && existsSync(stash)) {
+    renameSync(stash, path);
+    writeFileSync(path, JSON.stringify({ repos }), 'utf8');
+    winEnrollmentFixtureActive = true;
+    return;
+  }
   writeFileSync(path, JSON.stringify({ repos }), 'utf8');
   if (process.platform === 'win32') {
     const assurance = assurePrivateStoragePath(path, 'file', 'secure-created', { anchorPath: ashlrDir });
     expect(assurance.ok, assurance.reason).toBe(true);
+    winEnrollmentFixtureActive = true;
   }
 }
 
@@ -932,11 +942,12 @@ describe(
   }
 
   beforeEach(() => {
+    winEnrollmentFixtureActive = false;
     if (process.platform === 'win32') {
       if (!sharedWinHome || !existsSync(sharedWinHome)) {
         sharedWinHome = realpathSync.native(mkdtempSync(join(tmpdir(), 'ashlr-m49-')));
       } else {
-        cleanDirContents(sharedWinHome, new Set(['.ashlr']));
+        cleanDirContents(sharedWinHome, new Set(['.ashlr', '.secured-enrollment.json']));
         cleanDirContents(join(sharedWinHome, '.ashlr'));
       }
       tmpHome = sharedWinHome;
@@ -959,6 +970,18 @@ describe(
       setKill(false);
     } catch {
       // best-effort
+    }
+    if (process.platform === 'win32' && winEnrollmentFixtureActive && sharedWinHome) {
+      const activePath = join(sharedWinHome, '.ashlr', 'enrollment.json');
+      const stashPath = join(sharedWinHome, '.secured-enrollment.json');
+      try {
+        if (existsSync(activePath) && !existsSync(stashPath)) {
+          renameSync(activePath, stashPath);
+        }
+      } catch {
+        // best-effort
+      }
+      winEnrollmentFixtureActive = false;
     }
     if (prevHome === undefined) delete process.env.HOME;
     else process.env.HOME = prevHome;
