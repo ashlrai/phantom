@@ -70,8 +70,16 @@ export function buildImportGraph(rootDir: string): ImportGraph {
   return { files, importers };
 }
 
-/** Non-test files that statically import the module at repo-relative `moduleFile` (extension optional). */
+/**
+ * Non-test files that statically import the module at repo-relative `moduleFile` (extension optional).
+ * A module is never its own importer: SPEC_RE also matches quoted specifiers
+ * inside comments, so a usage example like `from '../improve/api.js'` in the
+ * module's own doc block resolves back to the module and would otherwise count
+ * as the wiring edge that keeps it off the unwired inventory.
+ */
 export function nonTestImporters(graph: ImportGraph, moduleFile: string): string[] {
   const target = normalizeModulePath(moduleFile);
-  return [...(graph.importers.get(target) ?? [])].filter((f) => !isTestPath(f)).sort();
+  return [...(graph.importers.get(target) ?? [])]
+    .filter((f) => !isTestPath(f) && normalizeModulePath(f) !== target)
+    .sort();
 }
