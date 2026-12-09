@@ -1883,21 +1883,25 @@
  *     record and carries no repository column;
  *   - the route shadow journal's recurring adverse divergence: the
  *     advisory route.shadow.v1 records `phm route shadow eval
- *     --record` appends to metrics/route.shadow.jsonl under the fleet
- *     runs directory — each carrying the live router's pick, the
- *     class-failure-avoidance policy's pick, the support verdict and
- *     the per-lane outcome stats it ranked on
- *     (shadowRouteBacklogItems below). Until now the journal's only
- *     readers were `phm route shadow report` and the shadow_comparison
- *     inside `phm route explain` — reports someone had to run — so a
- *     (repo, task_class, work_class) cell where the two routers kept disagreeing
- *     and the live lane's resolved picks kept failing never became
- *     work. A cell emits only at the recurring bars of supported
- *     disagreements across distinct UTC days inside the 7-day window
- *     with resolved live failures at the adverse bar, truncated tails
- *     are stated as lower bounds, and only the fleet's own repository
- *     inherits the items since the journal describes this install's
- *     routing;
+ *     --record` and the daemon's route-shadow-eval-sync off-tick job
+ *     append to metrics/route.shadow.jsonl under the fleet runs
+ *     directory — each carrying the live router's pick, the named
+ *     policy's pick, the support verdict and the per-lane outcome
+ *     stats it ranked on (shadowRouteBacklogItems below). Until now
+ *     the journal's only readers were `phm route shadow report` and
+ *     the shadow_comparison inside `phm route explain` — reports
+ *     someone had to run — so a (policy, repo, task_class,
+ *     work_class) cell where a registered shadow policy kept
+ *     disagreeing with live and the live lane's resolved picks kept
+ *     failing never became work; tune-weights' replay of the
+ *     recorded `phm router tune --apply` weight proposals was
+ *     visible only through `phm route shadow report --policy
+ *     tune-weights`, a report someone had to run. A cell emits only
+ *     at the recurring bars of supported disagreements across
+ *     distinct UTC days inside the 7-day window with resolved live
+ *     failures at the adverse bar, truncated tails are stated as
+ *     lower bounds, and only the fleet's own repository inherits
+ *     the items since the journal describes this install's routing;
  *   - the community feedback pipeline's recurring adverse submission
  *     classes: the {at, job, source, ref, kind} admission rows
  *     recordFeedbackQueued appends to feedback/feedback-queued.jsonl
@@ -4313,6 +4317,7 @@ import { emptyTagBacklogItems } from './empty-tag-backlog.js';
 import { scannerCoverageBacklogItems } from './scanner-coverage-backlog.js';
 import { compressorOutcomesBacklogItems } from './compressor-outcomes-backlog.js';
 import { postMergeBacklogItems } from './postmerge-backlog.js';
+import { proofOutcomeBacklogItems } from './proof-outcome-backlog.js';
 import { postMergeWatchBacklogItems } from './post-merge-watch-backlog.js';
 import { ciBoundarySyncBacklogItems } from './ci-boundary-sync-backlog.js';
 import { cutoffCaptureBacklogItems } from './cutoff-capture-backlog.js';
@@ -4935,6 +4940,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // for the fleet's own repository, and repo cells only when the fold's
   // recorded repo name matches the target.
   await feed('postMergeBacklogItems', () => postMergeBacklogItems({ repo }));
+
+  // Publisher proof ↔ outcome join: the digest-bound fleet.proof.v1
+  // envelopes publish.sh's mandatory `fleet proof capture` writes into
+  // each <job>.publish, folded against the same eval-report cohort the
+  // post-merge feed builds (plus the eval-prs export when dispatchd's
+  // probe has written one, so 'stable' durability is reachable). Proof
+  // verdicts that keep disagreeing with realized durability, publish
+  // records whose marker or envelope fails validation, and merged jobs
+  // with no .publish record at all become items too. Until now they only
+  // ever reached `phm fleet proof outcomes`, a report someone had to run
+  // and read. The same bounded jobs-ledger tail, verified observation
+  // read and bounded export read feed the join; each cell emits only at
+  // the recurring bar inside the window, scoped to merges into the
+  // target repository.
+  await feed('proofOutcomeBacklogItems', () => proofOutcomeBacklogItems({ repo }));
 
   // Post-merge watch store health: the watch store's own machinery
   // evidence — a store the writer's reader rejects (every pass fails
@@ -9264,21 +9284,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // $ASHLR_HOME/metrics/events.jsonl journal): recordEvent's closed kind
   // vocabulary was designed for auto-ingest — session lifecycle, usage,
   // tool.called and the pr.* lifecycle/rating kinds. Producers have
-  // since landed for every kind but pr.rated — the daemon's
-  // session-telemetry-sync, tool-telemetry-sync, pr-telemetry-sync and
-  // outside-pr-telemetry-sync off-tick jobs fold jobs.jsonl, the
-  // outside-PR outcomes journal and the Verse session event logs into
-  // session.*, usage, tool.called and pr.opened/pr.merged/pr.reverted,
-  // and `phm decide` writes decision rows — while gradeBatch has no
-  // caller for pr.rated. A designed
+  // since landed for every kind — the daemon's
+  // session-telemetry-sync, tool-telemetry-sync, pr-telemetry-sync,
+  // outside-pr-telemetry-sync and pr-rating-sync off-tick jobs fold
+  // jobs.jsonl, the outside-PR outcomes journal, the Verse session
+  // event logs and unjudged pr.merged rows into
+  // session.*, usage, tool.called and pr.opened/pr.merged/pr.reverted/
+  // pr.rated, and `phm decide` writes decision rows while `phm metrics
+  // rate` rates on demand — while a designed
   // family at zero rows is indistinguishable in the journal whether
-  // its auto-ingest was never wired or a wired producer stopped
-  // producing, and telemetryQualityBacklogItems folds only the pr.*
+  // its wired producer stopped producing or its source is legitimately
+  // empty, and telemetryQualityBacklogItems folds only the pr.*
   // rows that arrive (telemetryCaptureBacklogItems below). The feed
   // tallies contract-valid events per kind family inside the retained
   // tail and emits one item naming the families with zero recorded
-  // rows, with per-family guidance distinguishing a silent wired
-  // producer from a never-wired kind; rows count only under
+  // rows, with per-family guidance naming each family's wired producer
+  // and what a zero-row family means; rows count only under
   // recordEvent's own validInput contract (the same
   // parseTelemetryQualityText the sibling feed uses), the item needs at
   // least TELEMETRY_CAPTURE_MIN_ROWS contract-valid rows before absent

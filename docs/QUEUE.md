@@ -490,10 +490,14 @@ the `queue/run/<job>.diskguard` mark names the gate, the same evidence
 gate is live, and the report totals the carried marks as `diskGuardedRows`
 (null when `queue/run` cannot be listed). The gate writes a mark only while
 it is active but leaves it in place after the volume recovers until the job
-launches, so a carried mark counts as live evidence only while the runs
-volume still reads below the reuse-only threshold: the report's `diskGate`
-carries the measured `freeGb`, `reuseOnlyBelowGb` and `reuseOnly` verdict
-(the same `statvfs`/`DISK_REUSE_ONLY_GB` read dispatchd applies), and on a
+launches, so a carried mark counts as live evidence only while the volume
+still reads below the reuse-only threshold: the report's `diskGate`
+carries the `freeGb`, `reuseOnlyBelowGb` and `reuseOnly` verdict —
+dispatchd's own published `admission.disk_free_gb` sample when
+status.json carries it (the frozen figure its `disk_reuse_only` verdict
+derives from, since the daemon's verdict stays frozen while the volume
+moves), else the same live `statvfs`/`DISK_REUSE_ONLY_GB` read dispatchd
+applies — and on a
 recovered volume the marks are stale leftovers that record ordinary market
 codes and can count as feedable. An unmeasured volume keeps marks as
 evidence rather than guessing. An unfed lane
@@ -711,6 +715,30 @@ matches — the job's prompt body read from its `queue/prompts/` path (or
 the canonical `queue/prompts/<job>.md`, with the runs-root `<job>.prompt`
 serving an empty read), so an envelope-less row with no declaration
 anywhere reads as unbounded, never as a guessed pass. The derived view also
+replays dispatchd's post-choose in-flight deferral: right after the market
+chooses a lane — ahead of the omlx, pacing, codex-local, worktree,
+launch-hold, parked, freshness, empty-gate, batch and precheck legs — the
+launch fill re-checks `j in alive or j in reaping or j in publishing` and
+defers (`rest.append`) a market-chosen row whose OWN job is still live,
+recording `job_in_flight` instead of `deferred_after_selection` on every
+lane view where the row would otherwise defer, so it never counts as
+feedable or launchable there. The replay folds the same runs-root
+evidence the sibling target gate reads — the queue/run `*.reaping`
+markers and `*.dispatched` launch-grace marks verbatim (raw membership,
+no completion filter: a relaunch's grace mark must not be filtered by
+the previous attempt's publish receipt, which claim archives to
+`.publish.prev-*`), plus runs-root `*.base` records still lacking publish
+evidence — a `.publish` receipt whose last RESULT line exists drops the
+job, matching dispatchd's worktree-account retain leg. The ps/lsof
+process legs, the publishing set and the retain legs' merge-fold and
+artifact-freshness conditions stay unmodelled, so the verdict is the
+same bounded approximation the sibling carries: it can miss a job alive
+only through its process and can keep a released one whose `.base` the
+reaper has not collected yet. A row carrying market rejections was never
+chosen and keeps them; absent evidence keeps the gate unmodelled.
+`phm fleet lane-starve`, `phm fleet launchable`, `phm fleet autopilot`
+and `phm fleet unfed` feed the same evidence into their market replays.
+The derived view also
 replays dispatchd's weekly-quota pacing gate (`usage_verdict` /
 `lane_admission`, RQ-PACE-TO-RESET): once the market passes a row, a lane
 whose `queue/budget-overrides.json` `weekly_used_pct` sits ahead of its
@@ -1768,13 +1796,16 @@ market-evaluated ready rows carry the dispatcher's `.diskguard` mark in
 `queue/run/`: dispatchd writes `<job>.diskguard` when its disk reuse-only
 gate defers a non-reuse job before market selection, and removes it when
 the job launches, so a waiting row that still carries the mark was
-deferred by the disk gate — live evidence only while the runs volume still
+deferred by the disk gate — live evidence only while the volume still
 reads below the reuse-only threshold. The report totals the
 marks across every market-evaluated row — lane-open supply included — as
-`disk_guarded_rows`, and carries the measured runs-volume reading behind
-them as `disk_gate` (`free_gb`, `reuse_only_below_gb`, `reuse_only` — the
-same `statvfs`/`DISK_REUSE_ONLY_GB` verdict `phm fleet unfed` reports as
-`diskGate`; null fields when the volume cannot be measured, null when no
+`disk_guarded_rows`, and carries the runs-volume reading behind
+them as `disk_gate` (`free_gb`, `reuse_only_below_gb`, `reuse_only` —
+dispatchd's own published `admission.disk_free_gb` sample when
+status.json carries it, the frozen figure its verdict derives from, else
+the same live `statvfs`/`DISK_REUSE_ONLY_GB` verdict `phm fleet unfed`
+reports as `diskGate`; null fields when the volume cannot be measured,
+null when no
 reading is supplied). On a recovered volume the marks are stale leftovers,
 not a live block, and the text output says so; an unmeasured volume keeps
 marks as evidence. The text output adds a per-lane `disk-guarded N`
@@ -1838,6 +1869,19 @@ falls back to the global `openRows` — the status-quo approximation,
 never a guessed zero. An unreadable optional input never fails the
 report; the text output adds a `blocked <codes>` clause when a lane has
 rejections.
+Inside the measured replay the same `.diskguard` evidence `phm fleet
+unfed` and `phm fleet lane-starve` weigh also applies: a surviving row
+whose `queue/run/<job>.diskguard` mark is live under dispatchd's disk
+reuse-only gate was deferred before market selection, so it cannot start
+on any lane — it never counts as `launchable` or `openSupply`, and its
+post-selection deferral codes record the observed `disk_guarded` verdict
+in `blocked` instead. The mark is live evidence only while the volume
+still reads below the reuse-only threshold — status.json's published
+`admission.disk_free_gb` sample when it carries one, else the live
+`statvfs`/`DISK_REUSE_ONLY_GB` read — so a mark on a recovered volume is
+a stale leftover and its row counts normally again, while an unmeasured
+gate keeps marks as evidence. An unlistable `queue/run` leaves the marks
+unweighed, the same optional-evidence degradation the other gates use.
 
 `launchable` reports zero free slots for a lane with `held: true`, while
 keeping its published occupancy, launch target and ready supply visible.

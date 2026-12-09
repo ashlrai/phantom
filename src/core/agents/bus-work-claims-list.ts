@@ -34,6 +34,14 @@
  * claims cover envelopes declaring claim scope colliding with mine" is
  * one filtered journal read; a row whose message cannot be resolved
  * names no provable claim keys and never matches either. The leased
+ * body's own kind discriminator feeds the same `--body-kind` match every
+ * sibling bus read applies — `busBodyKind`'s v2 `kind` field, a
+ * `worker-handoff` assignment, a notice kind, a bus-transport v1
+ * `protocol.kind` or a `type`/`schema` notice discriminator, exact and
+ * case-sensitive — so "which of my claims leased work.post announcements"
+ * is one filtered journal read; a row whose message cannot be resolved
+ * or whose body carries no discriminator names no provable kind and
+ * never matches either. The leased
  * envelope's own
  * routing labels feed the same sender, recipient, channel/topic and
  * exchange dims every sibling bus read applies — `--from`,
@@ -174,6 +182,22 @@ export interface BusWorkClaimsListOptions {
    * routing-label bound `id`/`job` validate under.
    */
   key?: string;
+  /**
+   * When set, keep only rows whose leased envelope's body carries this
+   * exact kind discriminator under the shared `busBodyKind` match every
+   * bus read's `--body-kind` applies — the v2 `kind` field, a
+   * `worker-handoff` assignment, a notice kind, a bus-transport v1
+   * `protocol.kind` or a `type`/`schema` notice discriminator, matched
+   * exactly and case-sensitively so "which of my claims leased work.post
+   * announcements" or "which leased result receipts" is one filtered
+   * journal read. The value takes the printable routing-label bound
+   * `id`/`job` validate under. A row whose message cannot be resolved,
+   * or whose resolved body carries no discriminator, names no provable
+   * kind and never matches — unknown stays out of the match rather than
+   * being counted as kindless, the same rule `--job`'s citation match
+   * keeps.
+   */
+  bodyKind?: string;
   /**
    * When set, keep only rows whose leased envelope's `from` routing label
    * matches this ref — a handle, `agent:<handle>`, stable id or alias
@@ -405,6 +429,11 @@ function busWorkClaimRowKey(row: BusWorkClaimRow, key: string): boolean {
     row.message.claimKeys?.some(declared => claimKeysOverlap(key, declared)) === true;
 }
 
+/** The `--body-kind` verdict: only a resolved message's own kind discriminator can prove the match; unresolved rows and kindless bodies never match. */
+function busWorkClaimRowBodyKind(row: BusWorkClaimRow, bodyKind: string): boolean {
+  return row.message.status === 'resolved' && row.message.bodyKind === bodyKind;
+}
+
 /** The matchers the leased-envelope routing filters share, built once per read. */
 interface BusWorkClaimRouteMatch {
   from?: (value: string) => boolean;
@@ -462,6 +491,11 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   // not the printable routing-label bound `id`/`job` validate under.
   const key = options.key;
   if (key !== undefined && parseClaimKey(key) === undefined) return { status: 'invalid', asOf };
+  // `bodyKind` takes the same printable routing-label bound `id`/`job`
+  // validate under — the kind discriminator is matched verbatim, never
+  // parsed into a closed enum, so any printable value is a legal needle.
+  const bodyKind = options.bodyKind;
+  if (bodyKind !== undefined && !ID_LABEL.test(bodyKind)) return { status: 'invalid', asOf };
   // The leased-envelope routing refs take the same printable routing-label
   // bound `id`/`job` validate under; `channel`/`topic` the strict
   // channel-name grammar every bus read's room filters share, and `with`
@@ -557,6 +591,7 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   if (state !== undefined) rows = rows.filter(row => row.state === state);
   if (job !== undefined) rows = rows.filter(row => busWorkClaimRowJob(row, job));
   if (key !== undefined) rows = rows.filter(row => busWorkClaimRowKey(row, key));
+  if (bodyKind !== undefined) rows = rows.filter(row => busWorkClaimRowBodyKind(row, bodyKind));
   if (routeFiltered) rows = rows.filter(row => busWorkClaimRowRoute(row, route));
   if (containsNeedle !== undefined) rows = rows.filter(row => busWorkClaimRowContains(row, containsNeedle));
   if (since !== undefined || before !== undefined) {

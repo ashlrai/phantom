@@ -133,7 +133,7 @@ market's hint resolves to — requirements `preferred_lane`, else the lane
 column — while an explicit `null` or empty lane cell is lane-open shared
 supply reported once as `openRows`, and a row the market would reject is
 dead work, never counted; rows in other ready.tsv dialects keep the
-tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?, emptySkips?, deadJobs?, worktrees?, activeAttempts?, duplicateRequests?, repoPauses?, recoveryWaits?, terminalNoops?, precheckSkips?, launchHolds?, parks?, recuts?, targetWaits?)`
+tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?, emptySkips?, deadJobs?, worktrees?, activeAttempts?, duplicateRequests?, repoPauses?, recoveryWaits?, terminalNoops?, precheckSkips?, launchHolds?, parks?, recuts?, targetWaits?, inflight?)`
 (`src/core/fleet/unfed-market.ts`) is the shared per-line verdict behind
 `parseReadyMarketRows`: `null` when the line is not a dispatcher market row,
 `'invalid'` when the market would reject it, else the resolved row whose
@@ -325,6 +325,24 @@ precedes — a live `.diskguard` mark still rewrites it to the observed
 `disk_guarded` — beside any genuine market rejections, so
 same-target work never counts as feedable or launchable while its
 sibling runs; absent keeps the gate unmodelled.
+`inflight` optionally carries dispatchd's post-choose own-job in-flight
+deferrals (`readReadyInflight`, a job id -> `job_in_flight` map) onto
+each row's `inflightCode` field. dispatchd re-checks
+`j in alive or j in reaping or j in publishing` right after the market
+chooses a lane — ahead of the omlx, pacing, codex-local, worktree,
+launch-hold, parked, freshness, empty-gate, batch and precheck legs —
+and defers a chosen row whose own job is still live. The replay folds
+the queue/run `*.reaping` markers and `*.dispatched` grace marks
+verbatim plus runs-root `*.base` records still lacking a RESULT publish
+line; the ps/lsof process legs, the publishing set and the retain
+legs' merge-fold and artifact-freshness conditions stay unmodelled, so
+the verdict is the same bounded approximation the sibling target gate
+carries. A live verdict makes `derivedRowCodes` emit the recorded code
+on every lane view instead of `deferred_after_selection` — only on
+rows the market passed, ahead of the pacing, worktree, launch-hold and
+park verdicts dispatchd consults after the check clears — beside any
+genuine market rejections, so in-flight work never counts as feedable
+or launchable; absent keeps the gate unmodelled.
 `readReadyAdmission(root, ready, routerQueue?, options?)`
 (`src/core/fleet/ready-admission.ts`) computes those verdicts from the live
 filesystem and returns `undefined` off the dispatchd host (no
@@ -502,12 +520,14 @@ mark (lane-open supply counts only in the total), the result exposes
 `diskGuardedRows` across all market-evaluated rows, and the
 `fleet.lane-starve.v1` CLI report exposes `disk_guarded_rows`; all stay
 `null` when the `queue/run` listing cannot be read. The CLI report also
-exposes `disk_gate` — the measured runs-volume reading behind the marks
-(`free_gb`, `reuse_only_below_gb`, `reuse_only`, the same `statvfs` /
-`DISK_REUSE_ONLY_GB` / `DISKGUARD_TEST` verdict `fleet.unfed.v1` reports as
-`diskGate`, read through the shared `readRunsDiskGate` in
-`src/core/fleet/disk-gate.ts`), null when the caller supplies no reading
-and null fields when the volume cannot be measured. A carried mark is live
+exposes `disk_gate` — the runs-volume reading behind the marks
+(`free_gb`, `reuse_only_below_gb`, `reuse_only`): dispatchd's own
+published `admission.disk_free_gb` sample when status.json carries it —
+the frozen figure its reuse-only verdict derives from — else the live
+`statvfs`/`DISK_REUSE_ONLY_GB`/`DISKGUARD_TEST` reading, both through
+`src/core/fleet/disk-gate.ts` and matching the `diskGate` verdict
+`fleet.unfed.v1` reports — null when neither source measured and null
+fields when the volume cannot be measured. A carried mark is live
 deferral evidence only while `reuse_only` is not false — on a recovered
 volume the marks are stale leftovers, not a live block, and the text
 footer says so; an unmeasured or absent gate keeps marks as evidence,
@@ -601,6 +621,13 @@ Exports:
   `readSeatHandoffsPlan`'s `seat` filter applies. It narrows, never fabricates:
   a ref matching nothing returns the view with an empty `seats` list and the
   same `handoffsSkipped` the unfiltered read reports.
+- `filterBotSeatsRosterByClaimKey(view: BotSeatsRoster, key: string): BotSeatsRoster`
+  is the `phm bots seats --key` read filter: keeps only seats holding at least
+  one live claim whose key overlaps the validated v2 claim key under the
+  shared `claimKeysOverlap` verdict every bus read's `--key` applies. It
+  selects seats, never narrows a seat's own claims, in-flight jobs, handoffs,
+  quota evidence or lifecycle state; a key no seat's claims touch returns the
+  view with an empty `seats` list and the same `handoffsSkipped`.
 - `seatMayClaim(id: string, opts?): Promise<boolean>` accepts only active seats
   with measured quota. The module acquires no claims.
 - `seatParticipants(opts?): Promise<Participant[]>` projects poll participants;
@@ -1343,7 +1370,12 @@ ledger. `DaemonTickPhaseStatus` includes `off-tick`, excluded from tick outcomes
 `launchOffTickJob(name, run, opts)` synchronously records an off-tick launch or
 existing run. Jobs are single-flight until both bounded and inner work settle.
 `offTickJobsSnapshot()` returns metadata only; `cancelOffTickJobs(graceMs?)`
-aborts running jobs and bounds shutdown waiting.
+aborts running jobs and bounds shutdown waiting. `settleOffTickSyncState(sync,
+state, detail?)` maps a state-reporting producer sync's result onto the phase
+outcome for the job's run function to return: `read`/`ok` settles clean,
+`missing`/`skipped` settles `skipped` with the detail or `<sync>: <state>` as
+the reason, and every other state throws so the run records `degraded` with
+the detail as `lastError`.
 Resident non-once ticks enable `offTickMaintenance` (ignored for dry runs):
 self-heal and ancillary run single-flight in the background, and auto-merge
 precedes backlog refresh. Direct and once ticks retain in-tick maintenance.
@@ -2714,6 +2746,43 @@ service evidence only. `explainRoutes(root, nowSeconds)` adds the digest as
 here routes, weights or applies anything. See
 [typed routing](docs/ROUTING.md#dispatcher-observation).
 
+`router/lane-auto-decisions.ts` exports `foldLaneAutoDecisions(texts, path, truncated)`,
+`readLaneAutoDecisions({journalPath?, limit?})` and
+`laneAutoReceiptFrom(raw)`, producing a `route.lane-auto-decisions.v1`
+digest of the resident fleet's lane-auto receipt stream — the
+`route.lane-auto.v1` `autoModel` receipts the runtime dispatch journal
+(`~/.ashlr/fleet/runtime/runs.jsonl`, `runsJournalPath()`) carries when a
+lane's `models.json` entry resolves `auto`. `laneAutoReceiptFrom` validates
+one parsed `autoModel` value against the producer contract — schema
+`route.lane-auto.v1`, lane in `FLEET_ENGINES`, tier in the routing-tier
+vocabulary, `via` a bounded `models.json` key, `reason` in
+`scored`/`threshold-fallback`/`held`, positive finite `minimumSamples`,
+`model` null or bounded text (a non-string value folds as unnamed, never
+fails the receipt), and a `candidates` array — returning null for anything
+the producer could not have written. The read retains the newest
+`LANE_AUTO_JOURNAL_LIMIT` (`RUNS_JOURNAL_MAX_BYTES`, 2 MiB) of the current
+journal and its `.1.jsonl` rotation predecessor via `readLedgerTail` —
+symlink and non-file refusals included, combined so any successful tail
+reads — and reports `state` (`read`/`missing`/`unreadable`/`not-file`),
+`truncated`, `dispatch_rows`, `receipts`, `invalid_rows`, per-config
+(`lane`/`tier`/`via`) cells capped at 32 most-receipts-first with
+`configs_omitted`, and the `oldest_at`/`newest_at` ISO window over
+receipt-carrying rows (null when none recorded). A dispatch row counts
+only under the writer's contract (`v: 1`, `type: 'dispatch'`, parseable
+`at`, item id, `dispatched` boolean); `landing` rows are skipped as the
+journal's other record kind. Each cell tallies `scored`,
+`threshold_fallback` and `held` receipts and carries the newest valid
+receipt's detail — `at`, `reason`, `model`, `minimum_samples`, up to
+sixteen validated `candidates` score rows (`model`, `samples`,
+`held_merge_rate`, `first_pass_ci_rate`, `usd_per_held_merge`) with
+`candidates_omitted` for validated entries beyond the bound. Malformed
+candidate entries drop while the receipt stands. `explainRoutes(root,
+nowSeconds, journalPath?)` adds the digest as `lane_auto` on both the
+available and unavailable reports; `journalPath` is the test seam since
+the journal lives under the ASHLR home, not the runs dir. Nothing here
+routes, weights or applies anything. See
+[lane-auto scoring](docs/ROUTER-CATALOG.md).
+
 `run/model-mode-data.ts` owns `ModeTier = lite|normal|ultra|fusion`, the exact
 model classifications and their capability order. `ModelEntry.modeTier` is
 required and excludes fusion (a composition). `RouteRequest.mode?` requests a
@@ -3280,7 +3349,12 @@ and stays null when the listing or ready.tsv is unavailable; published
 `unfed_capacity` verdicts are the dispatcher's own and are not folded with
 the live mark set. `currentUnfed`'s optional fifth argument is the
 `UnfedDiskGate` reading (`freeGb`, `reuseOnlyBelowGb`, `reuseOnly`) of the
-runs volume behind those marks: dispatchd writes a mark only while its
+runs volume behind those marks — the fallback live read, since the report
+prefers dispatchd's own published `admission.disk_free_gb` sample when
+status.json carries it (the frozen figure its `disk_reuse_only` verdict
+derives from; a fresh `statvfs` can disagree with that frozen verdict in
+both directions while the daemon keeps applying it): dispatchd writes a
+mark only while its
 reuse-only gate is active but leaves it in place after the volume recovers
 until the job launches, so a carried mark is live evidence only while
 `reuseOnly` is not false — on a recovered volume the mark is a stale
@@ -3288,7 +3362,8 @@ leftover that records ordinary market codes and can count as `feedable`,
 while `diskGuardedRows` still totals the carried marks. An unmeasured gate
 (`null`, or `reuseOnly: null`) keeps marks as evidence, matching dispatchd's
 fail-closed disk read. The report exposes the reading as `diskGate` (null
-when the caller supplies none); `readUnfedReport` measures the runs root
+when neither the published sample nor the caller's read measured);
+`readUnfedReport` measures the runs root
 with the same `statvfs`/`DISK_REUSE_ONLY_GB`/`DISKGUARD_TEST` +
 `DISKGUARD_FREE_GB` seams dispatchd applies.
 `unfedExitCode(report)` returns 2 when freshness
@@ -5526,7 +5601,8 @@ as-of=…` summary — exit 0 ok, 2 invalid, 1 unavailable; `--frame` renders th
 lines as one bounded block under BEGIN/END UNTRUSTED AGENT BUS WORK
 STATUSES markers, carried as `framed` beside the JSON result.
 `listBusWorkClaims(BusWorkClaimsListOptions)` (`root?`, `now?`, `state?`,
-`id?`, `owner?`, `excludeOwner?`, `job?`, `key?`, `since?`, `before?`,
+`id?`, `owner?`, `excludeOwner?`, `job?`, `key?`, `bodyKind?`, `from?`,
+`excludeFrom?`, `to?`, `with?`, `channel?`, `topic?`, `since?`, `before?`,
 `contains?`, `limit?`) is the read-side companion over the `bus-work-claims` journal —
 the durable per-envelope table `mutateBusWorkClaim` writes one row per
 claimed bus receipt into (`BusWorkClaimView` `{id, cursor, receivedAt,
@@ -5565,7 +5641,8 @@ the rows sorted newest `receivedAt` first — the claimed envelope's
 arrival, id then cursor breaking ties — with `source` of `missing`
 (verified empty), `available` or `unavailable` (claims unknown, not
 absent), plus `asOf`. A malformed `id`, `owner`, `excludeOwner`, `job`,
-`key`, `state`,
+`key`, `bodyKind`, `from`, `excludeFrom`, `to`, `with`, `channel`,
+`topic`, `state`,
 `contains`, `since`, `before` or `limit` answers `invalid`; a set `id`
 keeps one exact bus envelope id, `job` one printable routing label
 matched against the leased body's job citations — a row whose message
@@ -5576,6 +5653,13 @@ against the leased body's declared claim keys under `claimKeysOverlap`
 apply, a `repo:` query matching declared `repo:`/`path:` keys in that
 repo and same-kind keys only otherwise — a row whose message cannot be
 resolved naming no provable claim keys and never matching —
+`bodyKind` one printable routing label matched verbatim against the
+leased body's own kind discriminator under the shared `busBodyKind`
+rule every bus `--body-kind` read applies — the v2 `kind` field, a
+`worker-handoff` assignment, a notice kind, a bus-transport v1
+`protocol.kind` or a `type`/`schema` notice discriminator, exact and
+case-sensitive — a row whose message cannot be resolved or whose body
+carries no discriminator never matching —
 `state` one `BUS_WORK_CLAIM_STATES`
 member, `since`/`before` bound `receivedAt` as the same `[since, before)`
 window every bus read's time filters share. A set `owner`/`excludeOwner`
@@ -5599,7 +5683,9 @@ pair `claim list --limit` and `work statuses --limit` report;
 `BUS_WORK_CLAIM_STATES` exports the state vocabulary and
 `BUS_WORK_CLAIMS_LIMIT_MAX` that bound.
 `phm agents bus work claims [--state] [--id] [--owner] [--exclude-owner]
-[--job] [--key] [--since] [--before] [--contains] [--limit] [--frame <cli>]`
+[--job] [--key] [--body-kind <kind>] [--from <agent>]
+[--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>]
+[--topic <topic>] [--since] [--before] [--contains] [--limit] [--frame <cli>]`
 prints it —
 one line per row (`id owner=… state=… cursor=… received=<iso>
 leaseUntil=<iso> [completed=<iso>]` plus the `msg=<id> <kind> "<summary>"
@@ -7274,6 +7360,12 @@ match, never an error and never a widened one.
 
 `src/core/agents/bus-identity.ts`: `stableAgentId(handle): string` (`agt_` + 20 hex),
 `agentAddress(handle)`, `resolveAgent(registry, ref)`, `agentLabels(identity)`,
+`agentIdentityRunsOnProvider(identity, provider)` (the `phm agents bus id
+list --provider` read predicate: true when any runtime the identity recorded
+runs on the provider — the whole card stays, never a narrowed runtime list —
+so an identity that ran on several providers answers under each; seat
+participants match on their own `provider` field and registry channels stay
+unfiltered context),
 `agentIdentityKeys(options?)`, `agentAddressMatcher(identityOf, label)`,
 `agentRefAddressMatcher(ref, registry, identityOf?)` (the read-filter
 predicate every caller-supplied agent ref shares — `inbox`/`channel read`
@@ -8344,7 +8436,19 @@ print but never authenticated, while the VERIFIED/DRIFT/UNKNOWN verdict
 stays on the exit code no frame can forge and an unreadable store frames
 its own `state:`/`missing=` line rather than an invented verified pair;
 `--json` carries the block as `framed` beside the full
-`fleet.claim-drift.v1` result the same way.
+`fleet.claim-drift.v1` result the same way. `readClaimStoreDrift`'s
+`ClaimDriftDeps` gains an optional `key` claim-key filter and a
+`scanInbox` seam (default `scanBusInbox`): a drift row names an envelope
+id and no body, so `--key` joins each candidate id through the tolerant
+retained-store scan and keeps a row only when its id resolves to a live
+receipt whose body declares a claim key overlapping the query under the
+same `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict every bus read's
+`--key` applies; the filter narrows only `busOnly`/`coordOnly`/
+`ownerMismatch` — `matched`, `state`, `bus`, `coordination`, `missing`
+and `asOf` stay the unfiltered two-store verdict — and the report echoes
+`key` with `keySource` (`available`/`missing`/`unavailable`/`invalid`)
+and `keySkippedRows` coverage qualifiers, emptying the row lists rather
+than passing an unproven join off as the scoped answer.
 `src/core/fleet/claim-store-reconcile.ts` exports
 `resolveClaimStoreDrift(deps?)` (`ClaimDriftResolveDeps` extends
 `ClaimDriftDeps` with injectable `releaseJournal`/`releaseCoordination`),
@@ -8811,7 +8915,15 @@ original endpoint pair never matches,
 `group:<room>:<topic>` address carrying that exact topic component — the
 same `groupAddressTopicOf` match every bus read's `--topic` applies,
 composing with `channel` into one room and one topic — `bodyKind` the
-original envelope kind, `key` keeps letters whose retained ORIGINAL
+original envelope kind, `job` keeps letters whose retained ORIGINAL
+envelope body names that job id under the same `busBodyJobMatch`
+citation rule every bus read's `--job` applies — a `work.post`/
+`status`/`result` or wake `jobId`, a `worker-handoff` `taskId` or a
+`job:<id>` thread label, read off the same `payload.envelope.body` the
+sink retains only when the payload fit the wire bound, so a
+`payloadDropped` letter, a report that kept no envelope or a body
+naming no job never matches and unknown stays out — `key` keeps
+letters whose retained ORIGINAL
 envelope body (`payload.envelope.body`, present only when the sink kept
 the full original transport envelope) declares a claim key overlapping
 the value under the same `busBodyClaimKeyMatch`/`claimKeysOverlap`

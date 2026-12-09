@@ -7,7 +7,7 @@
  */
 import { parseLedgerTs } from '../metrics/loop.js';
 import { foldRouterOutcomes } from '../router/outcomes.js';
-import { diskGateReading, type RunsDiskGate } from './disk-gate.js';
+import { diskGateFromPublished, diskGateReading, publishedDiskFreeGb, type RunsDiskGate } from './disk-gate.js';
 import { laneLaunchTarget, validDispatcherAdmissionDecision } from './lane-launch-target.js';
 import { DRAIN_IN_FLIGHT, FIX_MAIN_IN_FLIGHT } from './ready-target-inflight.js';
 import { parsePauseFile } from './pause-state.js';
@@ -283,7 +283,11 @@ interface UnfedReroutes {
  * still reads below the reuse-only threshold (`reuseOnly` is that live
  * verdict at read time; all three fields stay null when the volume could
  * not be measured — an unmeasured gate keeps marks as evidence, the same
- * fail-closed read dispatchd applies to its own statvfs).
+ * fail-closed read dispatchd applies to its own statvfs). The report's
+ * `diskGate` prefers dispatchd's own published sample — status.json's
+ * `admission.disk_free_gb`, the frozen figure its verdict derives from —
+ * over the caller's live read, which is the fallback when the snapshot
+ * carries no usable figure.
  */
 type UnfedDiskGate = RunsDiskGate;
 
@@ -360,8 +364,11 @@ export interface UnfedReport {
    * The runs-volume disk reading behind the `.diskguard` evidence (see
    * `UnfedDiskGate`): whether the volume still reads below dispatchd's
    * reuse-only threshold, with the free space and threshold it was computed
-   * from. Null when the caller supplies no reading; an unmeasured reading
-   * keeps marks as evidence rather than guessing the gate state.
+   * from — dispatchd's own published `admission.disk_free_gb` sample when
+   * status.json carries it (the frozen figure its verdict derives from),
+   * else the caller's live read. Null when neither source measured;
+   * an unmeasured reading keeps marks as evidence rather than guessing
+   * the gate state.
    */
   diskGate: UnfedDiskGate | null;
   unfedLanes: string[];
@@ -426,9 +433,10 @@ export function readyHints(readyTsv: string, routerQueue?: string | null,
   launchHolds?: ReadonlyMap<string, string> | null,
   parks?: ReadonlyMap<string, string> | null,
   recuts?: ReadonlyMap<string, string> | null,
-  targetWaits?: ReadonlyMap<string, string> | null):
+  targetWaits?: ReadonlyMap<string, string> | null,
+  inflight?: ReadonlyMap<string, string> | null):
   { waiting: number; byLane: Map<string, number>; rows: ReadyMarketRow[]; invalid: number } {
-  const { rows: parsed, invalid } = parseReadyMarketRows(readyTsv, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits);
+  const { rows: parsed, invalid } = parseReadyMarketRows(readyTsv, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits, inflight);
   const jobs = new Set<string>();
   const rows: ReadyMarketRow[] = [];
   const byLane = new Map<string, number>();
@@ -559,8 +567,15 @@ function stopWhy(data: Record<string, unknown>): string | null {
  * gate writes the mark when it defers a job but leaves it in place after the
  * volume recovers until the job launches, so on a recovered volume the mark
  * is a stale leftover that records ordinary market codes and can count as
- * `feedable`. An unmeasured gate (`null`/`reuseOnly: null`) keeps marks as
- * evidence, matching dispatchd's fail-closed disk read.
+ * `feedable`. The reading prefers dispatchd's own published
+ * `admission.disk_free_gb` — the sample it froze at process start, the
+ * figure its `disk_reuse_only` verdict derives from — over the caller's
+ * live `statvfs`, which stays the fallback when the snapshot carries no
+ * usable figure: the daemon's verdict is frozen while the volume moves, so
+ * a fresh read can call a live mark stale (or a stale mark live) against a
+ * verdict dispatchd is not applying. An unmeasured gate (`null`/`reuseOnly:
+ * null`) keeps marks as evidence, matching dispatchd's fail-closed disk
+ * read.
  * Published `unfed_capacity` blocks stay the dispatcher's own verdict: the
  * live mark set is not folded into them.
  */
@@ -586,18 +601,25 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
   const stop = fleetStopVerdict(data);
   // An admission-stopped tick never ran the market: the dispatcher's own
   // _waiting then uses the raw lane column from JID+tier-valid rows.
-  const strict = readyTsv === null ? null : readyHints(readyTsv, market?.routerQueue, market?.promptTexts, market?.admission, market?.retryBlocks, market?.emptySkips, market?.deadJobs, market?.worktrees, market?.activeAttempts, market?.duplicateRequests, market?.repoPauses, market?.recoveryWaits, market?.terminalNoops, market?.precheckSkips, market?.launchHolds, market?.parks, market?.recuts, market?.targetWaits);
+  const strict = readyTsv === null ? null : readyHints(readyTsv, market?.routerQueue, market?.promptTexts, market?.admission, market?.retryBlocks, market?.emptySkips, market?.deadJobs, market?.worktrees, market?.activeAttempts, market?.duplicateRequests, market?.repoPauses, market?.recoveryWaits, market?.terminalNoops, market?.precheckSkips, market?.launchHolds, market?.parks, market?.recuts, market?.targetWaits, market?.inflight);
   const hints = strict !== null && readyTsv !== null && published === null && stop === 'admission_stopped'
     ? { ...stoppedReadyHints(readyTsv), rows: strict.rows, invalid: strict.invalid }
     : strict;
   const publishedLanes = published && isRecord(published.lanes) ? published.lanes : {};
-  // A `.diskguard` mark is live deferral evidence only while the runs volume
-  // still reads below dispatchd's reuse-only threshold: the gate writes the
-  // mark when it defers a job but leaves it in place after recovery until the
-  // job launches, so a mark on a recovered volume is a stale leftover, not a
-  // current block. An unmeasured gate keeps marks as evidence — the same
-  // fail-closed read dispatchd applies when its own statvfs fails.
-  const marksLive = diskGate?.reuseOnly !== false;
+  // A `.diskguard` mark is live deferral evidence only while dispatchd's
+  // reuse-only gate is still active. The gate froze its disk_free_gb at
+  // process start and publishes it on every status.json admission block —
+  // the figure the verdict derives from — so that published sample is the
+  // better evidence: the daemon's verdict stays frozen while the volume
+  // moves, and a fresh statvfs can call a live mark stale (or a stale mark
+  // live) against a verdict dispatchd is not applying. The gate writes the
+  // mark when it defers a job but leaves it in place after recovery until
+  // the job launches, so a mark under an inactive verdict is a stale
+  // leftover, not a current block. An unmeasured gate keeps marks as
+  // evidence — the same fail-closed read dispatchd applies when its own
+  // statvfs fails.
+  const gate = diskGateFromPublished(publishedDiskFreeGb(data.admission)) ?? diskGate ?? null;
+  const marksLive = gate?.reuseOnly !== false;
   const waiting = published === null ? hints?.waiting ?? null
     : count(published.waiting) ? published.waiting : null;
   const resources: UnfedResource[] = [];
@@ -724,7 +746,7 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
     invalidRows: strict?.invalid ?? null,
     diskGuardedRows: diskGuarded == null || hints === null ? null
       : hints.rows.reduce((n, row) => n + (diskGuarded.has(row.id) ? 1 : 0), 0),
-    diskGate: diskGate ?? null,
+    diskGate: gate,
     unfedLanes: unfed.map(r => r.lane),
     unfedSlots: resources.some(r => r.unfed === null) ? null
       : waiting === null ? (slotBound === 0 ? 0 : null) : Math.min(waiting, slotBound),
@@ -1337,7 +1359,7 @@ export function renderUnfed(report: UnfedReport): string[] {
   if (report.diskGuardedRows !== null && report.diskGuardedRows > 0) {
     const gate = report.diskGate;
     lines.push(gate?.reuseOnly === false
-      ? `Disk guard: ${report.diskGuardedRows} waiting row(s) still carry queue/run/*.diskguard marks${diskGateReading(gate)}, but the runs volume is at/above the reuse-only threshold — the marks are stale leftovers, not a live block; each clears when its job launches.`
+      ? `Disk guard: ${report.diskGuardedRows} waiting row(s) still carry queue/run/*.diskguard marks${diskGateReading(gate)}, but that reading is at/above the reuse-only threshold — the marks are stale leftovers, not a live block; each clears when its job launches.`
       : `Disk guard: ${report.diskGuardedRows} waiting row(s) carry queue/run/*.diskguard — dispatchd's disk reuse-only gate deferred them before market selection; the mark clears when the job launches.`);
   }
   if (report.statusFresh === false) {

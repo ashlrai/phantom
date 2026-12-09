@@ -137,7 +137,8 @@ async function fixture(t, remoteRepo, version = '3.29.17') {
     ownerLogin: 'ashlrai', ownerId: 258113726, ownerNodeId: 'O_kgDOD2KAvg'}, channel: 'stable', platform: 'darwin-aarch64'};
 
   const candidate = join(dir, 'candidate'); fs.mkdirSync(candidate, {mode: 0o700});
-  const git = args => execFileSync('git', args, {cwd: candidate, encoding: 'utf8', env: {HOME: dir, PATH: '/usr/bin:/bin', GIT_CONFIG_NOSYSTEM: '1'}});
+  const gitPath = process.platform === 'win32' ? (process.env.PATH || process.env.Path || '') : '/usr/bin:/bin';
+  const git = args => execFileSync('git', args, {cwd: candidate, encoding: 'utf8', env: {HOME: dir, PATH: gitPath, ...(process.platform === 'win32' ? {SystemRoot: process.env.SystemRoot || 'C:\\Windows'} : {}), GIT_CONFIG_NOSYSTEM: '1'}});
   git(['init', '-q', '-b', 'master']); git(['config', 'user.email', 'fixture@example.com']); git(['config', 'user.name', 'fixture']);
   fs.writeFileSync(join(candidate, 'package.json'), JSON.stringify({name: '@ashlr/phantom', version}));
   git(['add', '-A']); git(['commit', '-qm', `release ${version}`]);
@@ -185,7 +186,7 @@ const transport = (remoteRepo) => ({
   downloadRead: (url) => remoteRepo.downloadRead(url),
 });
 
-test('release train dry run: merged PR -> tag -> draft -> published feed -> update available for 3.29.15', async t => {
+test('release train dry run: merged PR -> tag -> draft -> published feed -> update available for 3.29.15', { skip: typeof process.getuid !== 'function' }, async t => {
   const remoteRepo = remote(), f = await fixture(t, remoteRepo);
   // Prior world: v3.29.15 shipped — the installed app's last known good feed.
   const old = {id: 99, tag_name: 'v3.29.15', draft: false, prerelease: false, target_commitish: '0'.repeat(40),
@@ -245,7 +246,40 @@ test('release train dry run: merged PR -> tag -> draft -> published feed -> upda
   assert.equal(f.guard.compareReleaseVersions(installed, latest), -1, 'installed 3.29.15 must see 3.29.17 as newer');
 });
 
-test('inspection refuses a live release, a foreign tag target and tampered bytes', async t => {
+test('portable release progression, tampered-byte and foreign-tag refusal run on all platforms', async t => {
+  const remoteRepo = remote(), f = await fixture(t, remoteRepo);
+  const old = {id: 99, tag_name: 'v3.29.15', draft: false, prerelease: false, target_commitish: '0'.repeat(40),
+    name: 'Phantom 3.29.15', published_at: '2026-10-14T00:00:00Z'};
+  remoteRepo.releases.set(99, old); remoteRepo.assets.set(99, new Map());
+  remoteRepo.refs.set('tags/v3.29.15', {ref: 'refs/tags/v3.29.15', object: {type: 'commit', sha: '0'.repeat(40)}});
+
+  // 1. Tag + draft progression never disturbs prior published latest release.
+  const leg = await createTagAndDraftRelease({repo: REPO, version: '3.29.17', sha: f.revision,
+    read: async ep => { try { return remoteRepo.read(ep); } catch (e) { if (e.status === 404) return null; throw e; } },
+    write: (m, ep, fields) => remoteRepo.write(m, ep, fields)});
+  assert.equal(leg.release, 'draft-created');
+  assert.equal(remoteRepo.latestRelease().tag_name, 'v3.29.15');
+
+  // 2. Signed discovery feed verifies and orders strictly newer than installed 3.29.15.
+  const discovery = JSON.parse(f.feed);
+  const checked = f.manifestModule.verifyCompatibleUpdateManifest(discovery.phantom, f.primitives.trust);
+  assert.equal(checked.manifest.version, '3.29.17');
+  assert.equal(f.guard.compareReleaseVersions(f.guard.parseReleaseVersion('3.29.15'), f.guard.parseReleaseVersion(checked.manifest.version)), -1);
+
+  // 3. Tampered manifest bytes or signature fail closed.
+  const tamperedText = discovery.phantom.manifestText.replace('3.29.17', '3.29.18');
+  assert.throws(() => f.manifestModule.verifyCompatibleUpdateManifest({manifestText: tamperedText, signature: discovery.phantom.signature}, f.primitives.trust));
+
+  // 4. Foreign tag target is refused with exact reason and zero writes.
+  remoteRepo.refs.set('tags/v3.29.18', {ref: 'refs/tags/v3.29.18', object: {type: 'commit', sha: '9'.repeat(40)}});
+  const callsBeforeForeign = remoteRepo.calls.length;
+  await assert.rejects(createTagAndDraftRelease({repo: REPO, version: '3.29.18', sha: f.revision,
+    read: async ep => { try { return remoteRepo.read(ep); } catch (e) { if (e.status === 404) return null; throw e; } },
+    write: (m, ep, fields) => remoteRepo.write(m, ep, fields)}), /existing tag points at a different commit/);
+  assert.equal(remoteRepo.calls.slice(callsBeforeForeign).every(c => c[0] === 'read'), true, 'foreign tag refusal must perform zero writes');
+});
+
+test('inspection refuses a live release, a foreign tag target and tampered bytes', { skip: typeof process.getuid !== 'function' }, async t => {
   const remoteRepo = remote(), f = await fixture(t, remoteRepo);
   const deps = {primitives: f.primitives, transport: transport(remoteRepo),
     verifySource: async () => ({}), verifyPublication: async () => {}};

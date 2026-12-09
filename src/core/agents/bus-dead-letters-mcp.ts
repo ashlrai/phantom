@@ -7,8 +7,8 @@
  * "which sends provably never landed, fleet-wide, and why" with the report's
  * own filter set — the classified `reason`, the ORIGINAL envelope's
  * sender/recipient labels, the `to`↔`with` exchange pairwise, channel/topic,
- * kind, priority, the retained body's claim-key overlap and the receipt
- * window — none of which the raw
+ * kind, priority, the retained body's job citation and claim-key overlap
+ * and the receipt window — none of which the raw
  * `fleet_bus_inbox` page or the status probe computes, and
  * `fleet_agent_work`'s deadLetters section narrows to one agent's
  * addressed mail only.
@@ -56,14 +56,14 @@ import { parseSince } from '../fleet/agent-messages.js';
 export const AGENT_BUS_DEAD_LETTERS_LIMIT_MAX = BUS_DEAD_LETTERS_LIMIT_MAX;
 export const AGENT_BUS_DEAD_LETTERS_LIMIT_DEFAULT = 50;
 
-/** The printable-label rule `id`, `from`, `excludeFrom`, `to`, `with` and `bodyKind` share. */
+/** The printable-label rule `id`, `from`, `excludeFrom`, `to`, `with`, `bodyKind` and `job` share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const DEAD_LETTER_KEYS = new Set([
   'limit', 'since', 'before', 'contains', 'priority', 'id', 'reason',
-  'from', 'excludeFrom', 'to', 'with', 'channel', 'topic', 'bodyKind', 'key',
+  'from', 'excludeFrom', 'to', 'with', 'channel', 'topic', 'bodyKind', 'job', 'key',
 ]);
-const LABEL_KEYS = ['id', 'from', 'excludeFrom', 'to', 'with', 'bodyKind'] as const;
+const LABEL_KEYS = ['id', 'from', 'excludeFrom', 'to', 'with', 'bodyKind', 'job'] as const;
 
 /** The `readBusDeadLetters` option fields the MCP arguments fill. */
 export interface AgentBusDeadLettersFilters {
@@ -80,6 +80,7 @@ export interface AgentBusDeadLettersFilters {
   channel?: string;
   topic?: string;
   bodyKind?: string;
+  job?: string;
   key?: string;
 }
 

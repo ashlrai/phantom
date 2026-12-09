@@ -1,6 +1,6 @@
 import { setTimeout, clearTimeout } from 'node:timers';
 import { execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectChangedPaths, selectChangedFiles } from './verify-changed.mjs';
@@ -90,14 +90,26 @@ export function acquireSlot(cacheDir, slots, now = Date.now()) {
   return null;
 }
 
-function runProject(root, project, local, timeoutSeconds, setChild) {
+export function resolveTypecheckCompiler(root, env = process.env, platform = process.platform) {
+  if (env.PHANTOM_TYPECHECK_COMPILER !== 'tsc') {
+    const binName = platform === 'win32' ? 'tsgo.cmd' : 'tsgo';
+    const tsgoPath = resolve(root, 'node_modules/.bin', binName);
+    if (existsSync(tsgoPath)) {
+      return { engine: 'tsgo', cmd: tsgoPath, prefixArgs: [] };
+    }
+  }
+  return { engine: 'tsc', cmd: process.execPath, prefixArgs: ['node_modules/typescript/bin/tsc'] };
+}
+
+function runProject(root, project, local, timeoutSeconds, compiler, addChild, removeChild) {
   return new Promise((done) => {
     const start = Date.now();
     const cache = mtime(local) == null ? 'cold' : 'warm';
     const config = project === 'backend' ? 'tsconfig.json' : project === 'desktop' ? 'desktop/tsconfig.json' : 'src/web-ui/tsconfig.json';
     // Tee diagnostics unchanged while counting TypeScript diagnostic codes.
-    const child = spawn(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit', '--incremental', '--tsBuildInfoFile', local, '-p', config], { cwd: root, detached: true, stdio: ['inherit', 'pipe', 'pipe'] });
-    setChild(child);
+    const spawnOpts = { cwd: root, detached: process.platform !== 'win32', stdio: ['inherit', 'pipe', 'pipe'] };
+    const child = spawn(compiler.cmd, [...compiler.prefixArgs, '--noEmit', '--incremental', '--tsBuildInfoFile', local, '-p', config], spawnOpts);
+    addChild(child);
     let errors = 0;
     const tails = { stdout: '', stderr: '' };
     for (const stream of ['stdout', 'stderr']) child[stream].on('data', (chunk) => {
@@ -112,7 +124,7 @@ function runProject(root, project, local, timeoutSeconds, setChild) {
     child.on('error', () => {});
     child.on('close', (code) => {
       clearTimeout(timer);
-      setChild(null);
+      removeChild(child);
       for (const tail of Object.values(tails)) errors += tail.match(/error TS\d+:/g)?.length ?? 0;
       done({ project, status: timedOut ? 'TIMEOUT' : code === 0 ? 'PASS' : 'FAIL', seconds: timedOut ? timeoutSeconds : Math.round((Date.now() - start) / 100) / 10, cache, errors, completed: code !== null });
     });
@@ -140,9 +152,14 @@ async function main() {
     if (!notes.has(message)) { notes.add(message); console.error(message); }
   };
   const print = (result) => console.log(options.json ? JSON.stringify({ project: result.project ?? null, status: result.status, seconds: result.seconds ?? 0, cache: result.cache ?? null, errors: result.errors ?? 0 }) : verdictLine(result));
+  const compiler = resolveTypecheckCompiler(root);
   let release;
-  let child;
-  const interrupt = (signal) => { killGroup(child); release?.(); process.exit(signal === 'SIGINT' ? 130 : 143); };
+  const activeChildren = new Set();
+  const interrupt = (signal) => {
+    for (const active of activeChildren) killGroup(active);
+    release?.();
+    process.exit(signal === 'SIGINT' ? 130 : 143);
+  };
   const onInt = () => interrupt('SIGINT');
   const onTerm = () => interrupt('SIGTERM');
   process.on('SIGINT', onInt);
@@ -155,15 +172,23 @@ async function main() {
       await new Promise((done) => setTimeout(done, Math.min(5000, deadline - Date.now())));
     }
     if (!release) { print({ status: 'DEFER', slots: options.slots }); process.exitCode = 3; return; }
-    for (const project of projects) {
-      const name = `phantom-${project}.tsbuildinfo`;
+    const executeOne = async (project) => {
+      const name = compiler.engine === 'tsgo' ? `phantom-${project}.tsgo.tsbuildinfo` : `phantom-${project}.tsbuildinfo`;
       const local = resolve(root, 'node_modules/.cache', name);
       const target = resolve(shared, name);
       mkdirSync(dirname(local), { recursive: true });
       if (options.seed && local !== target) {
         try { if (seedDecision({ localMtimeMs: mtime(local), sharedMtimeMs: mtime(target) }) === 'copy-in') copyFileSync(target, local); } catch (error) { note(error); }
       }
-      const result = await runProject(root, project, local, options.timeoutSeconds, (value) => { child = value; });
+      const result = await runProject(
+        root,
+        project,
+        local,
+        options.timeoutSeconds,
+        compiler,
+        (value) => { activeChildren.add(value); },
+        (value) => { activeChildren.delete(value); },
+      );
       if (options.seed && local !== target && result.status !== 'TIMEOUT' && (result.status === 'PASS' || result.errors > 0) && result.completed) {
         const temp = resolve(shared, `.${name}.${process.pid}.tmp`);
         try {
@@ -176,9 +201,24 @@ async function main() {
         } catch (error) { note(error); }
         finally { try { rmSync(temp, { force: true }); } catch (error) { note(error); } }
       }
-      print(result);
-      if (result.status === 'TIMEOUT') { process.exitCode = 4; return; }
-      if (result.status === 'FAIL') process.exitCode = 1;
+      return result;
+    };
+    const results = compiler.engine === 'tsgo' && projects.length > 1
+      ? await Promise.all(projects.map((project) => executeOne(project)))
+      : [];
+    if (results.length === 0) {
+      for (const project of projects) {
+        const result = await executeOne(project);
+        print(result);
+        if (result.status === 'TIMEOUT') { process.exitCode = 4; return; }
+        if (result.status === 'FAIL') process.exitCode = 1;
+      }
+    } else {
+      for (const result of results) {
+        print(result);
+        if (result.status === 'TIMEOUT') { process.exitCode = 4; return; }
+        if (result.status === 'FAIL') process.exitCode = 1;
+      }
     }
   } finally {
     release?.();

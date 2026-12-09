@@ -28,10 +28,12 @@ import {
   type BusWorkClaimsInspection,
   type BusWorkClaimView,
 } from './bus-work-claims.js';
+import { scanBusInbox } from './bus-inbox.js';
 import {
   listCoordination,
   type CoordinationView,
 } from '../agents/claim-store.js';
+import { busBodyClaimKeyMatch, parseClaimKey } from '../agents/bus-v2-schema.js';
 
 export const CLAIM_DRIFT_SCHEMA = 'fleet.claim-drift.v1';
 const QUEUE_PREFIX = 'queue:';
@@ -69,6 +71,18 @@ export interface ClaimStoreDrift {
   state: ClaimDriftState;
   /** Sources that read 'unavailable' ('bus', 'coordination'). */
   missing: string[];
+  /** The claim-key filter echoed when `key` was supplied — absent otherwise. */
+  key?: string;
+  /** Join coverage behind the `key` filter: 'available' the retained bus
+   * receipts scanned, 'missing' a verified-absent bus inbox — every drift
+   * row's envelope id then provably resolves to nothing — 'unavailable'
+   * the message store could not be read and 'invalid' a value
+   * `parseClaimKey` rejects. Present only alongside `key`. */
+  keySource?: 'available' | 'missing' | 'unavailable' | 'invalid';
+  /** Damaged retained rows the join's tolerant scan dropped — the same
+   * verified count every bus read reports; present only when the scan ran
+   * far enough to prove one. */
+  keySkippedRows?: number;
 }
 
 export interface ClaimDriftDeps {
@@ -76,6 +90,25 @@ export interface ClaimDriftDeps {
   now?: number;
   inspectBus?: typeof inspectBusWorkClaims;
   listCoord?: typeof listCoordination;
+  /** V2 claim key narrowing the three drift row lists to rows whose
+   * envelope id resolves to a live retained bus receipt whose body declares
+   * a claim key overlapping it — the same `busBodyClaimKeyMatch`/
+   * `claimKeysOverlap` verdict every bus read's `--key` applies, joined the
+   * way the hop-log `--key` read joins its id-only rows. A drift row names
+   * no body of its own, so the verdict reads the retained receipt its
+   * claim leases: a `work.post` body's `claimKeys` entry or a
+   * `work.claim`/`work.release`/`work.result` body's own `claimKey`, every
+   * other body kind and a body declaring no key never matching, and an id
+   * no live receipt resolves — never posted, expired or pruned — naming no
+   * provable scope and never matching. The filter narrows only the row
+   * lists: `matched`, `state`, `bus`, `coordination`, `missing` and `asOf`
+   * stay the unfiltered two-store verdict, so a scoped read can never pass
+   * a partial join off as the store's own verdict. A value
+   * `parseClaimKey` rejects answers `keySource:'invalid'` with empty rows —
+   * never a widened read. */
+  key?: string;
+  /** Retained-store scan seam for the key join; default `scanBusInbox`. */
+  scanInbox?: typeof scanBusInbox;
 }
 
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
@@ -177,8 +210,37 @@ export function readClaimStoreDrift(opts: ClaimDriftDeps = {}): ClaimStoreDrift 
 
   const state: ClaimDriftState = missing.length > 0 ? 'UNKNOWN'
     : busOnly.length + coordOnly.length + ownerMismatch.length > 0 ? 'DRIFT' : 'VERIFIED';
-  return {
+  const report: ClaimStoreDrift = {
     schema: CLAIM_DRIFT_SCHEMA, asOf: iso(now), bus: busSource, coordination: coordSource,
     matched, busOnly, coordOnly, ownerMismatch, state, missing,
+  };
+  if (opts.key === undefined) return report;
+  // The claim-key filter narrows only the row lists — the verdict fields
+  // above stay the unfiltered two-store comparison. A drift row carries an
+  // envelope id and no body, so the overlap verdict joins each candidate
+  // id through the tolerant retained-store scan, the same live-receipt
+  // join the hop-log and wakes `--key` reads run: a row matches only when
+  // its id resolves to a receipt whose body declares an overlapping key.
+  // An unproven join — an unreadable store or a value the claim-key
+  // grammar rejects — empties the rows under its own keySource rather than
+  // passing unfiltered or partially proven rows off as the scoped answer.
+  if (parseClaimKey(opts.key) === undefined) {
+    return { ...report, key: opts.key, keySource: 'invalid', busOnly: [], coordOnly: [], ownerMismatch: [] };
+  }
+  const scan = (opts.scanInbox ?? scanBusInbox)({
+    ...(opts.root === undefined ? {} : { root: opts.root }), now: () => now,
+  });
+  if (scan.source === 'unavailable') {
+    return { ...report, key: opts.key, keySource: 'unavailable', busOnly: [], coordOnly: [], ownerMismatch: [] };
+  }
+  const matchIds = new Set<string>();
+  for (const row of scan.rows) {
+    if (busBodyClaimKeyMatch(row.envelope.body, opts.key)) matchIds.add(row.envelope.id);
+  }
+  return {
+    ...report, key: opts.key, keySource: scan.source, keySkippedRows: scan.skipped,
+    busOnly: busOnly.filter(row => matchIds.has(row.id)),
+    coordOnly: coordOnly.filter(row => matchIds.has(row.id)),
+    ownerMismatch: ownerMismatch.filter(row => matchIds.has(row.id)),
   };
 }

@@ -83,7 +83,7 @@ describe('fleet_bus_dead_letters argument parsing', () => {
     const parsed = parseFleetBusDeadLettersArgs({
       limit: 10, reason: 'expired', id: 'dl-abc', from: 'agent:boss', excludeFrom: 'agent:spammer',
       to: 'agent:worker', with: 'agent:peer', channel: 'ops', topic: 'alerts', bodyKind: 'task',
-      key: 'repo:acme/app', priority: 'P0', since: '1800000000000', before: '1700000000000',
+      job: 'RQ-100', key: 'repo:acme/app', priority: 'P0', since: '1800000000000', before: '1700000000000',
       contains: '  Exhausted   Report ',
     });
     expect(parsed).toMatchObject({
@@ -91,7 +91,7 @@ describe('fleet_bus_dead_letters argument parsing', () => {
       filters: {
         reason: 'expired', id: 'dl-abc', from: 'agent:boss', excludeFrom: 'agent:spammer',
         to: 'agent:worker', with: 'agent:peer', channel: 'ops', topic: 'alerts', bodyKind: 'task',
-        key: 'repo:acme/app', priority: 'P0', since: 1800000000000, before: 1700000000000,
+        job: 'RQ-100', key: 'repo:acme/app', priority: 'P0', since: 1800000000000, before: 1700000000000,
         contains: 'exhausted report',
       },
     });
@@ -121,6 +121,7 @@ describe('fleet_bus_dead_letters argument parsing', () => {
       { reason: 'bogus' }, { reason: 'dead-lettered' }, { reason: '' }, { reason: 5 },
       { id: 'has space' }, { id: '' }, { id: 5 }, { id: 'x'.repeat(129) },
       { from: 5 }, { excludeFrom: null }, { to: 'has space' }, { bodyKind: '' }, { bodyKind: 5 },
+      { job: 'has space' }, { job: '' }, { job: 'x'.repeat(129) }, { job: 5 }, { job: null },
       { with: 'has space', to: 'agent:a' }, { with: 5, to: 'agent:a' }, { with: 'agent:peer' },
       { priority: 'P9' }, { priority: 1 }, { priority: 'p0' },
       { channel: 'Has Space' }, { channel: '' }, { channel: 'UPPER' }, { channel: 'x'.repeat(33) }, { channel: 5 },
@@ -195,6 +196,8 @@ describe('fleet_bus_dead_letters MCP tool', () => {
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     expect(tool?.inputSchema.properties?.['with'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['job'])
+      .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     expect(tool?.inputSchema.properties?.['before']).toMatchObject({ type: 'string' });
   });
 
@@ -205,6 +208,7 @@ describe('fleet_bus_dead_letters MCP tool', () => {
     [{ priority: 'P9' }], [{ channel: 'Has Space' }], [{ topic: 'Bad Topic!' }],
     [{ since: 'never' }], [{ before: 'never' }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
     [{ id: 'has space' }], [{ from: 5 }], [{ extra: 1 }], [{ agent: 'worker' }],
+    [{ job: 'has space' }], [{ job: '' }], [{ job: 5 }],
     [{ key: 'bogus' }], [{ key: 'repo:' }], [{ key: 'queue:has space' }], [{ key: '' }], [{ key: 5 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const busDeadLetters = vi.fn();

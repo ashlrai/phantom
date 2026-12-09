@@ -4598,6 +4598,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "bodyKind": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
         "channel": {
           "description": "<description>",
           "type": "string",
@@ -6393,6 +6398,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "type": "string",
         },
         "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "job": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",

@@ -45,6 +45,35 @@ For `off-tick`, `durationMs: 0` is handoff metadata, not a work result.
 previous settlement's `lastStatus`, `lastDurationMs`, `lastSettledAt` and
 `lastError` when available. These entries do not affect the tick outcome.
 
+The state-reporting producer syncs — `reward-sync`, `pr-telemetry-sync`,
+`session-telemetry-sync`, `outside-pr-telemetry-sync`, `tool-telemetry-sync`,
+`telemetry-sync`, `skill-nudge`, `empty-tag-sync`, `model-cap-sync`,
+`swapout-sync`, `visit-sync`, `ci-boundary-sync`, `learn-propose`,
+`weight-replay-sync`, `prompt-eval-sync`, `judge-playbook-sync`,
+`experiment-stamp`, `route-shadow-eval-sync`, `retro-sweep-sync` and
+`eval-prs-export` — never throw; they return a `state` (or, for
+`experiment-stamp` and `visit-sync`, per-source read states) describing the
+health of the ledger or journal they folded. Each job settles its off-tick
+phase from that report through `settleOffTickSyncState`
+(`src/core/daemon/off-tick-jobs.ts`) or an equivalent translation at the
+launch site: `read`/`ok` settles clean, a designed absence (`missing`,
+`skipped`) settles `skipped` with its reason, and every degraded state
+(`unreadable`, `not-file`, `not-dir`, `too-large`, `telemetry-unreadable`)
+or `error` throws inside the job so the run records `degraded` with the
+detail as `lastError`. Bespoke vocabularies translate first:
+`swapout-sync`'s `no-sample` skips only when the memstat read was `missing`
+or `healthy` (a `degraded` memstat throws), `weight-replay-sync`'s
+`unavailable` skips only when the jobs ledger is genuinely `missing`,
+`prompt-eval-sync`'s `empty`, `judge-playbook-sync`'s `disabled` and
+`retro-sweep-sync`'s `fresh`/`busy`/`disabled`/`stopped` are designed
+absences, `visit-sync` and `experiment-stamp` derive the verdict from their
+secondary read states (an unreadable dedup journal or queue degrades even
+when the jobs ledger read fine), and `eval-prs-export` treats `error` and
+`degraded` reports as failures rather than skips. Before this mapping the
+result was discarded and every pass recorded `ok`, so a persistently
+failing evidence pipeline looked healthy; recurring `degraded` runs are
+what the tick-health backlog feed counts into work.
+
 Resident non-dry-run ticks keep self-heal and ancillary maintenance in-tick.
 Self-heal holds the outward mutation fence while verifying repositories, and
 its post-heal backlog refresh runs before selection. Ancillary's regression

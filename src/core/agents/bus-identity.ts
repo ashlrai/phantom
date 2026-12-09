@@ -155,6 +155,22 @@ export function agentLabels(identity: AgentIdentity): string[] {
     ...identity.aliases.filter(alias => aliasSchema.safeParse(alias).success)];
 }
 
+/**
+ * The `agents bus id list --provider` match on one registered identity:
+ * true when any runtime the identity recorded runs on `provider`. An
+ * identity that ran on several providers answers under each of them — the
+ * filter keeps the whole identity card, never a narrowed runtime list —
+ * and an identity with no runtimes never matches, so unknown stays out of
+ * a provider read the same way it stays out of every other bus filter.
+ * Seat participants carry `provider` on the row itself and match by
+ * equality; registry channels carry no provider and stay unfiltered
+ * context, the same registry-context rule `work mine`'s channels section
+ * follows under `--job`/`--contains`.
+ */
+export function agentIdentityRunsOnProvider(identity: AgentIdentity, provider: BusProvider): boolean {
+  return identity.runtimes.some(runtime => runtime.provider === provider);
+}
+
 function emptyRegistry(): AgentRegistry {
   return { version: AGENT_REGISTRY_VERSION, identities: [], channels: [] };
 }

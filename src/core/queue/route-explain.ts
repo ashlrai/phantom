@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { defaultRunsDir } from '../fleet/landed-closes-read.js';
 import { decidePairing, type PairingLane } from '../routing/pairing.js';
 import { readTypedDecisions } from '../router/typed-decisions.js';
+import { readLaneAutoDecisions } from '../router/lane-auto-decisions.js';
 import { buildShadowPolicyReport, DEFAULT_SHADOW_POLICY } from '../router/shadow-policy.js';
 import { validResetCalendarPool } from '../routing/reset-pressure.js';
 import { loadRouteSources } from '../routing/decision-candidates.js';
@@ -71,13 +72,18 @@ export async function postureEvidence(root: string) {
 }
 
 /** Counts accepted pool changes, excluding initial assignment and held proposals. */
-export async function explainRoutes(root = defaultRunsDir(), now = Date.now() / 1000) {
+export async function explainRoutes(root = defaultRunsDir(), now = Date.now() / 1000, journalPath?: string) {
   // Quality receipts are independent of per-job route residency and its move count.
   let laneQuality: unknown[] | null = null;
   let pairing: ReturnType<typeof decidePairing> | null = null;
   let decision: Awaited<ReturnType<typeof decideRoute>> | null = null;
   const posture = await postureEvidence(root);
   const typed_decisions = await readTypedDecisions({ runsDir: root });
+  // lane_auto is the resident fleet's own lane-auto receipt stream — the
+  // route.lane-auto.v1 verdicts the runtime dispatch journal carries when a
+  // lane's models.json entry resolves 'auto'. Its journal lives under the
+  // ASHLR home, not this runs dir, so the path override is the only test seam.
+  const lane_auto = await readLaneAutoDecisions(journalPath === undefined ? {} : { journalPath });
   // shadow_comparison is the class-failure-avoidance policy's report —
   // the comparison explain has always surfaced; other registered
   // policies' records would otherwise blend into its agreed/disagreed
@@ -116,8 +122,8 @@ export async function explainRoutes(root = defaultRunsDir(), now = Date.now() / 
       return { job, pool: receipt.pool, decidedAt: receipt.decided_at, wasteReason: typeof receipt.waste_reason === 'string' ? receipt.waste_reason : null,
         'route-moves-per-hour': receipt.moves.filter(t => t > now - 3600 && t <= now).length };
     });
-    return { available: true, 'route-moves-per-hour': lines.reduce((sum, line) => sum + line['route-moves-per-hour'], 0), lines, laneQuality, pairing, decision, posture, typed_decisions, fallback_chain, fallback_used, shadow_comparison };
+    return { available: true, 'route-moves-per-hour': lines.reduce((sum, line) => sum + line['route-moves-per-hour'], 0), lines, laneQuality, pairing, decision, posture, typed_decisions, lane_auto, fallback_chain, fallback_used, shadow_comparison };
   } catch {
-    return { available: false, 'route-moves-per-hour': null, lines: [], laneQuality, pairing, decision, posture, typed_decisions, fallback_chain, fallback_used, shadow_comparison };
+    return { available: false, 'route-moves-per-hour': null, lines: [], laneQuality, pairing, decision, posture, typed_decisions, lane_auto, fallback_chain, fallback_used, shadow_comparison };
   }
 }

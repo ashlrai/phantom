@@ -4,7 +4,7 @@ import { statfsSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorBlockers, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalLaneEndpoint, contributorLocalLaneStaleness, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorPnpmVersion, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorPnpmVersion, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorTreeVerdict, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorAutoCapsHint, contributorBlockers, contributorCapsHint, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalLaneEndpoint, contributorLocalLaneStaleness, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorPnpmVersion, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorPnpmVersion, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorTreeVerdict, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import type { HostHeadroom } from '../core/run/host-headroom.js';
 import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
@@ -2001,15 +2001,29 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
  *  list as ready lanes. The clause also spells the community-CLI `--caps`
  *  value the way the join reply's capsHint does — a --json consumer joins
  *  installedClis itself, but a text reader gets the paste-ready spelling
- *  here. Status cannot print the join's full capsHint (it does not run the
- *  bare join's lane probe, so it cannot union the sign-in lanes), so the
- *  value names only the community CLIs and warns that `--caps` replaces the
- *  whole set: dropping a probed lane's name drops its lane. An empty list
- *  adds nothing — "no community CLIs installed" is not worth a clause on
- *  every status. */
-function installedClisLine(installedClis: readonly string[] | undefined): string {
+ *  here. `capsHint` is contributorCapsHint's answer — the keep-set plus the
+ *  installed CLIs — so the suggested `--caps` can never silently drop a lane
+ *  the way naming only the CLIs would: with joined nodes it keeps their
+ *  advertised lanes, with none it keeps the lanes a bare join auto-detects,
+ *  and `joined` picks the join/re-join wording to match. The hint stays
+ *  absent only when the registry cannot be reported — the joined-node
+ *  keep-set is then unknown — and the clause falls back to
+ *  contributorAutoCapsHint's answer: the auto-detected lanes (which never
+ *  depend on the registry) plus these CLIs, still under "plus any lanes to
+ *  keep" for the joined lanes that stay unknown, so the paste cannot drop
+ *  the auto-detect lanes the way naming only the CLIs would. autoCapsHint
+ *  always resolves beside a non-empty installedClis, so the CLIs-alone
+ *  spelling survives only as the defensive last resort. An empty list adds
+ *  nothing — "no community CLIs installed" is not worth a clause on every
+ *  status. */
+function installedClisLine(installedClis: readonly string[] | undefined, capsHint: string | undefined, autoCapsHint: string | undefined, joined: boolean): string {
   if (installedClis === undefined || installedClis.length === 0) return '';
-  return ` Agent CLIs installed on this machine that \`phm node join --caps\` could advertise: ${installedClis.join(', ')} — installed is not signed in; each CLI still needs its own login. To advertise them, re-join with \`--caps ${installedClis.join(',')}\` plus any lanes to keep (\`--caps\` replaces the whole set).`;
+  const advertise = capsHint !== undefined
+    ? `To advertise them, ${joined ? 're-join' : 'join'} with \`--caps ${capsHint}\` — it keeps ${joined ? "the lanes this machine's nodes already advertise" : 'the lanes a bare join auto-detects'} and adds these CLIs (\`--caps\` ${joined ? 'replaces the whole set' : 'replaces auto-detection'}).`
+    : autoCapsHint !== undefined
+      ? `To advertise them, re-join with \`--caps ${autoCapsHint}\` plus any lanes to keep (\`--caps\` replaces the whole set) — it keeps the lanes a bare join auto-detects and adds these CLIs.`
+      : `To advertise them, re-join with \`--caps ${installedClis.join(',')}\` plus any lanes to keep (\`--caps\` replaces the whole set).`;
+  return ` Agent CLIs installed on this machine that \`phm node join --caps\` could advertise: ${installedClis.join(', ')} — installed is not signed in; each CLI still needs its own login. ${advertise}`;
 }
 
 /** status's local-model lane clause: the sign-in-free compute path — the
@@ -3135,9 +3149,29 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const localNodesFinal = v === 'status' && localNodesEndpointChecked !== undefined && localNodesEndpointChecked !== null
     ? contributorNodeDrift(localNodesEndpointChecked, phm?.running ?? null)
     : localNodesEndpointChecked;
+  // status's capsHint is the --caps value that keeps this machine's current
+  // advertisement and adds the installed community CLIs — the join reply's
+  // field name and meaning — computed from verdicts status already paid for:
+  // the joined nodes' lanes (or, with none, the sign-in lanes a bare join
+  // auto-detects), providerSignIn, ghAuth and installedClis. An
+  // unreportable registry (localNodes null) leaves it absent — the
+  // joined-node keep-set is unknown, never guessed — and so does an empty
+  // installedClis (nothing to add). autoCapsHint then names the keep-set
+  // that never depended on the registry — the auto-detected lanes plus the
+  // installed CLIs — so the --caps fallback can still keep them; it emits
+  // only beside an absent capsHint, the same "no safe joined-node value"
+  // rule. join and leave never compute either.
+  const capsHint = v === 'status'
+    ? contributorCapsHint(localNodesFinal ?? null, providerSignIn, ghAuth, installedClis ?? [])
+    : undefined;
+  const autoCapsHint = v === 'status' && capsHint === undefined
+    ? contributorAutoCapsHint(providerSignIn, ghAuth, installedClis ?? [])
+    : undefined;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
     ...(localNodesFinal === undefined ? {} : { localNodes: localNodesFinal === null ? null : [...localNodesFinal] }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
+    ...(capsHint === undefined ? {} : { capsHint }),
+    ...(autoCapsHint === undefined ? {} : { autoCapsHint }),
     ...(laneReply?.localLanes === undefined ? {} : { localLanes: laneReply.localLanes }),
     ...(laneReply?.localLaneInit === undefined ? {} : { localLaneInit: laneReply.localLaneInit }),
     ...(git === undefined ? {} : { git }),
@@ -3177,7 +3211,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // paragraph; empty clauses drop out and the pointer footer closes it.
   else if (v === 'status') console.log([
     'No contributor enrollment: the public broker is not deployed (enrolled:false).',
-    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), installedClisLine(installedClis), localLaneLine(laneReply),
+    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), installedClisLine(installedClis, capsHint, autoCapsHint, (localNodesFinal?.length ?? 0) > 0), localLaneLine(laneReply),
     gitLine(git ?? 'unknown', gitVersion), gitIdentityLine(gitIdentity ?? 'unknown'), gitSigningLine(gitSigning ?? 'unknown'),
     npmLine(npm), pnpmLine(pnpm, pnpmVersion), npmRegistryLine(npmRegistry),
     githubGitLine(githubGit), githubApiLine(githubApi), ghAuthLine(ghAuth ?? 'unknown'), ghScopesLine(ghScopes),

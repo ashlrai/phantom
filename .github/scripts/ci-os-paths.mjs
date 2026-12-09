@@ -8,7 +8,7 @@ import { changedPaths } from './ci-changed-paths.mjs';
 
 const SCRIPT = /\.(?:sh|bash|zsh|ps1|bat|cmd)$/i;
 const MANIFEST = /(?:^|\/)(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|Cargo\.toml|Cargo\.lock|pnpm-lock\.yaml|yarn\.lock|bun\.lockb)$/;
-const WORKFLOW = /^\.github\/workflows\//;
+const WORKFLOW = /^\.github\/(?:workflows|tests)\//;
 const INSTALLER = /(?:^|\/)[^/]*install[^/]*$/i;
 const BIN = /(?:^|\/)bin\//;
 const PATH_CODE = /(?:^|\/)[^/]*path[^/]*\.(?:ts|tsx|js|mjs|cjs)$/i;

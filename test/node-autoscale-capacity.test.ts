@@ -640,6 +640,33 @@ describe('capacity model', () => {
     expect(parseNodeCapacityDoc(null)).toBeNull();
   });
 
+  it('rejects documents whose basis evidence block is absent or malformed', () => {
+    const doc = JSON.parse(JSON.stringify(computeNodeCapacity(snap())));
+    // basis is the recorded evidence behind every runnable/limiting verdict:
+    // nodeCapacityText prints process_source and notes and indexes limiting
+    // per harness, and the router's capacityHold reads limiting's values —
+    // a document without a well-formed basis is malformed, not sparse.
+    const { basis: _basis, ...noBasis } = doc;
+    expect(parseNodeCapacityDoc(noBasis)).toBeNull();
+    expect(parseNodeCapacityDoc({ ...doc, basis: null })).toBeNull();
+    expect(parseNodeCapacityDoc({ ...doc, basis: 'unmeasured' })).toBeNull();
+    expect(parseNodeCapacityDoc({ ...doc, basis: { ...doc.basis, process_source: 42 } })).toBeNull();
+    expect(parseNodeCapacityDoc({ ...doc, basis: { ...doc.basis, live_sessions: -1 } })).toBeNull();
+    expect(parseNodeCapacityDoc({ ...doc, basis: { ...doc.basis, live_sessions: 1.5 } })).toBeNull();
+    expect(parseNodeCapacityDoc({ ...doc, basis: { ...doc.basis, live_sessions: 'x' } })).toBeNull();
+    expect(parseNodeCapacityDoc({ ...doc, basis: { ...doc.basis, limiting: null } })).toBeNull();
+    expect(parseNodeCapacityDoc({ ...doc, basis: { ...doc.basis, limiting: ['pressure'] } })).toBeNull();
+    expect(parseNodeCapacityDoc({ ...doc, basis: { ...doc.basis, limiting: { codex: 4 } } })).toBeNull();
+    expect(parseNodeCapacityDoc({ ...doc, basis: { ...doc.basis, notes: 'none' } })).toBeNull();
+    expect(parseNodeCapacityDoc({ ...doc, basis: { ...doc.basis, notes: ['ok', 7] } })).toBeNull();
+    expect(parseNodeCapacityDoc({ ...doc, basis: { ...doc.basis, policy: null } })).toBeNull();
+    expect(parseNodeCapacityDoc({ ...doc, basis: { ...doc.basis, policy: ['x'] } })).toBeNull();
+    // The same document with its real basis still parses — the gate rejects
+    // malformed evidence, never a legitimately sparse reading.
+    expect(parseNodeCapacityDoc(doc)).toEqual(doc);
+    expect(parseNodeCapacityDoc({ ...doc, basis: { ...doc.basis, live_sessions: null } })).not.toBeNull();
+  });
+
   it('requires valid routing measurements and accepts explicit unknowns', () => {
     const doc = computeNodeCapacity(snap());
     expect(parseNodeCapacityDoc({ ...doc, cpu: {} })).toBeNull();

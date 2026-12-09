@@ -17,7 +17,8 @@
  * until the receipt TTL sweeps them, narrowed by the same `state`
  * lifecycle filter, `owner`/`excludeOwner` identity-label match, `id`
  * exact-envelope match, `job` leased-body citation match, `key`
- * leased-body claim-key-overlap match, the leased
+ * leased-body claim-key-overlap match, `bodyKind` leased-body
+ * kind-discriminator match, the leased
  * envelope's own `from`/`excludeFrom`/`to`/`with`/`channel`/`topic`
  * routing dims every sibling bus read applies, `since`/`before`
  * receivedAt window, `contains` row-text search and
@@ -87,7 +88,7 @@ const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
  * refs all validate under it. */
 const ENVELOPE_ID = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'job', 'key', 'from', 'excludeFrom', 'to', 'with',
+const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'job', 'key', 'bodyKind', 'from', 'excludeFrom', 'to', 'with',
   'channel', 'topic', 'since', 'before', 'contains', 'limit']);
 
 export interface AgentBusWorkClaimsArgs {
@@ -103,6 +104,8 @@ export interface AgentBusWorkClaimsArgs {
   job?: string;
   /** Keep only rows whose leased envelope declares a claim key overlapping this v2 claim key under `claimKeysOverlap` — the same overlap verdict `claim list --key` and claim acquire apply; a row whose message cannot be resolved names no provable claim keys and never matches. */
   key?: string;
+  /** Keep only rows whose leased envelope's body carries this exact kind discriminator under the shared `busBodyKind` match every bus read's `--body-kind` applies — the v2 `kind` field, a worker-handoff assignment, a notice kind, a bus-transport v1 `protocol.kind` or a `type`/`schema` notice discriminator, exact and case-sensitive; a row whose message cannot be resolved or whose body carries no discriminator names no provable kind and never matches. */
+  bodyKind?: string;
   /** Keep only rows whose leased envelope's `from` routing label matches this ref — a handle, agent:<handle>, stable id or alias resolved through the server-side registry into every label of that identity, exact-label fallback when unresolvable; a row whose message cannot be resolved names no provable sender and never matches. */
   from?: string;
   /** Drop rows whose leased envelope's `from` routing label matches this ref — the same identity-label resolution `from` applies, inverted; composes with `from`. */
@@ -129,8 +132,9 @@ export interface AgentBusWorkClaimsArgs {
  * Runtime argument validation: low-level SDK servers never check the
  * tools/list schema, so the server re-validates on every call. `state`
  * takes the BUS_WORK_CLAIM_STATES lifecycle enum, `owner` and
- * `excludeOwner` the claim store's printable-label bound, `id` the
- * printable routing-label bound bus envelope ids share, `contains` the
+ * `excludeOwner` the claim store's printable-label bound, `id`, `job`,
+ * `bodyKind` and the leased-envelope `from`/`excludeFrom`/`to`/`with`
+ * refs the printable routing-label bound bus envelope ids share, `contains` the
  * shared bus `--contains` bound (non-empty, at most `BUS_READ_CONTAINS_MAX`),
  * `since`/`before` the shared bus time grammar resolved through
  * `parseSince` — `since` inclusive and `before` exclusive on the row's
@@ -193,6 +197,14 @@ export function parseAgentBusWorkClaimsArgs(args: Record<string, unknown>): Agen
   if (claimKey !== undefined) {
     if (typeof claimKey !== 'string' || parseClaimKey(claimKey) === undefined) return null;
     parsed.key = claimKey;
+  }
+  // `bodyKind` takes the same printable routing-label bound `id`/`job`
+  // validate under — the kind discriminator is matched verbatim, never
+  // parsed into a closed enum, so any printable value is a legal needle.
+  const bodyKind = args.bodyKind;
+  if (bodyKind !== undefined) {
+    if (typeof bodyKind !== 'string' || !ENVELOPE_ID.test(bodyKind)) return null;
+    parsed.bodyKind = bodyKind;
   }
   const since = args.since;
   if (since !== undefined) {
@@ -260,6 +272,7 @@ export async function readAgentBusWorkClaims(
     ...(args.id === undefined ? {} : { id: args.id }),
     ...(args.job === undefined ? {} : { job: args.job }),
     ...(args.key === undefined ? {} : { key: args.key }),
+    ...(args.bodyKind === undefined ? {} : { bodyKind: args.bodyKind }),
     ...(args.from === undefined ? {} : { from: args.from }),
     ...(args.excludeFrom === undefined ? {} : { excludeFrom: args.excludeFrom }),
     ...(args.to === undefined ? {} : { to: args.to }),

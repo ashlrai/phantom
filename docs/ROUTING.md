@@ -339,6 +339,41 @@ fleet-level service evidence only — it describes what the typed layer
 decided and how the call behaved, never which job it decided for, and it
 routes, weights and applies nothing.
 
+The report's `lane_auto` field is the sibling digest for the resident
+fleet's own lane-auto verdicts: a bounded `route.lane-auto-decisions.v1`
+fold (`src/core/router/lane-auto-decisions.ts`,
+`readLaneAutoDecisions({journalPath?, limit?})` /
+`foldLaneAutoDecisions(texts, path, truncated)`) over the dispatch
+journal's `route.lane-auto.v1` `autoModel` receipts — the evidence
+`chooseLaneAuto` attaches when a lane's `models.json` entry resolves
+`auto`. The journal lives at `~/.ashlr/fleet/runtime/runs.jsonl`, outside
+the runs directory the rest of the report reads, and rotates at
+`RUNS_JOURNAL_MAX_BYTES` keeping one `.1.jsonl` predecessor; both tails
+fold oldest-first so the retained window reaches back across a rotation,
+each bounded by `readLedgerTail` with `truncated` marking a cut tail. A
+dispatch row counts only under the writer's contract (`v: 1`,
+`type: 'dispatch'`, parseable `at`, item id, `dispatched` boolean);
+`landing` rows are skipped as the journal's other record kind, and a
+receipt counts only under the exact `route.lane-auto.v1` producer contract
+— closed lane/tier/reason vocabularies, the `models.json`-key `via` shape,
+a positive finite `minimumSamples`, and a `candidates` array whose
+entries validate field by field (bounded model, non-negative sample
+count, rates in `[0, 1]`, non-negative finite cost). Anything less is
+`invalid_rows`, never a partial pick; malformed candidate entries drop
+while the receipt stands, matching the runtime-journal backlog's
+`parseAutoReceipt` semantics (a non-string `model` folds as unnamed).
+Per `lane`/`tier`/`via` config cell the digest reports receipt and
+`scored`/`threshold-fallback`/`held` tallies plus the newest receipt's
+recorded detail — `at`, `reason`, picked `model`, `minimum_samples` and
+up to sixteen validated candidate score rows with `candidates_omitted`
+accounting for the rest — capped at 32 cells most-receipts-first, with
+`configs_omitted` for the remainder and `oldest_at`/`newest_at` bounding
+the receipt-carrying rows (null when none recorded). A missing journal is
+`state: missing` — an absent append-only journal means no recorded
+lane-auto verdicts, not an error — while `unreadable`/`not-file` mean
+evidence exists but cannot be trusted, and every tally stays empty rather
+than zeroed. The digest routes, weights and applies nothing.
+
 ### Advisory lead/sidekick pairing
 
 The report's `pairing` field is a typed `route.pairing.v1` advisory decision,
@@ -4626,7 +4661,11 @@ class-scoped proposal — the journal's first consumer — and
 by hand. Every consumer that documents one policy scopes to it:
 `phm route shadow report --policy <name>` filters, `phm route explain`'s
 `shadow_comparison` and the router-tune cohort `shadow` block read only
-`class-failure-avoidance` records, and the shadow-route and
-shadow-starvation backlog feeds watch that policy's promotion channel —
-other policies' records accrue for the per-policy report rather than
-mixing into evidence that names a different policy.
+`class-failure-avoidance` records, and the shadow-starvation backlog
+feed watches that policy's promotion channel. The shadow-route backlog
+feed is the exception: it folds every registered policy into its own
+(policy, repo, task_class, work_class) cells, so a tune-weights
+disagreement — a recorded weight proposal strictly outranking live's
+own weight evidence where live keeps failing — emits its own item
+naming the replay, never blending into the class-failure-avoidance
+cell on the same request shape.

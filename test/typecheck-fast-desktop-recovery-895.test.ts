@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -28,7 +28,8 @@ describe('desktop typecheck recovery', () => {
     try {
       mkdirSync(resolve(root, 'scripts'), { recursive: true });
       mkdirSync(resolve(root, 'node_modules/typescript/bin'), { recursive: true });
-      for (const file of ['typecheck-fast.mjs', 'verify-changed.mjs']) copyFileSync(resolve('scripts', file), resolve(root, 'scripts', file));
+      cpSync(resolve('test/config'), resolve(root, 'test/config'), { recursive: true });
+      for (const file of ['typecheck-fast.mjs', 'verify-changed.mjs', 'realio-lane-inventory.mjs']) copyFileSync(resolve('scripts', file), resolve(root, 'scripts', file));
       writeFileSync(resolve(root, 'node_modules/typescript/bin/tsc'), "require('node:fs').appendFileSync('args.jsonl', JSON.stringify(process.argv.slice(2)) + '\\n');\n");
       execFileSync('git', ['init', '-q'], { cwd: root });
       execFileSync(process.execPath, ['scripts/typecheck-fast.mjs', '--project', 'all', '--no-seed', '--slots', '1'], {

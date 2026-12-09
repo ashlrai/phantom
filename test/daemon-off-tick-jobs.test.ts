@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { launchOffTickJob, offTickJobsSnapshot, cancelOffTickJobs, resetOffTickJobsForTests } from '../src/core/daemon/off-tick-jobs.js';
+import { launchOffTickJob, offTickJobsSnapshot, cancelOffTickJobs, resetOffTickJobsForTests, settleOffTickSyncState } from '../src/core/daemon/off-tick-jobs.js';
 import { beginTickPhases, endTickPhases, runTickPhase, skipTickPhase, tickPhasesSnapshot, deriveTickOutcome, resetTickPhasesForTests, TICK_PHASE_NODE_BRIDGE_MS } from '../src/core/daemon/tick-phases.js';
 import { freshDaemonState, saveDaemonState, loadDaemonState } from '../src/core/daemon/state.js';
 
@@ -118,5 +118,34 @@ describe('resident off-tick jobs', () => {
     const phases = loadDaemonState().lastTickPhases;
     expect(phases?.[0]).toEqual({ ...row, offTick: { ...row.offTick, lastError: 'x'.repeat(300) } });
     expect(phases?.[1]?.offTick).toBeUndefined();
+  });
+});
+
+describe('settleOffTickSyncState', () => {
+  it('maps clean and designed-absence states without throwing', () => {
+    expect(settleOffTickSyncState('reward-sync', 'read')).toBeNull();
+    expect(settleOffTickSyncState('telemetry-sync', 'ok')).toBeNull();
+    expect(settleOffTickSyncState('reward-sync', 'missing')).toEqual({ skipped: true, reason: 'reward-sync: missing' });
+    expect(settleOffTickSyncState('telemetry-sync', 'skipped', 'aborted')).toEqual({ skipped: true, reason: 'aborted' });
+  });
+
+  it('throws on degraded states, preferring the reported detail', () => {
+    for (const state of ['error', 'unreadable', 'not-file', 'not-dir', 'too-large', 'telemetry-unreadable']) {
+      expect(() => settleOffTickSyncState('pr-telemetry-sync', state)).toThrow(`pr-telemetry-sync: ${state}`);
+    }
+    expect(() => settleOffTickSyncState('telemetry-sync', 'error', 'marker journal exceeds read cap'))
+      .toThrow('marker journal exceeds read cap');
+  });
+
+  it('settles launched jobs ok, skipped or degraded from the reported state', async () => {
+    vi.useFakeTimers();
+    launchOffTickJob('feed-ok', async () => settleOffTickSyncState('feed-ok', 'read'), { deadlineMs: 10 });
+    launchOffTickJob('feed-missing', async () => settleOffTickSyncState('feed-missing', 'missing'), { deadlineMs: 10 });
+    launchOffTickJob('feed-error', async () => settleOffTickSyncState('feed-error', 'error', 'journal cap'), { deadlineMs: 10 });
+    await vi.advanceTimersByTimeAsync(0);
+    const snapshot = Object.fromEntries(offTickJobsSnapshot().map((job) => [job.name, job]));
+    expect(snapshot['feed-ok']).toMatchObject({ running: false, lastStatus: 'ok' });
+    expect(snapshot['feed-missing']).toMatchObject({ running: false, lastStatus: 'skipped', lastError: 'feed-missing: missing' });
+    expect(snapshot['feed-error']).toMatchObject({ running: false, lastStatus: 'degraded', lastError: 'journal cap' });
   });
 });

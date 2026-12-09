@@ -379,6 +379,7 @@
 /test/daemon-tick-budget.test.ts @masonwyatt23
 /test/daemon-tick-loop.test.ts @masonwyatt23
 /test/daemon-tick-offload.test.ts @masonwyatt23
+/test/daemon-tick-sync-results.test.ts @masonwyatt23
 /test/daemon-tick-unblock.test.ts @masonwyatt23
 /test/decide-critics-315.test.ts @masonwyatt23
 /test/decide-judge-manager-315.test.ts @masonwyatt23
@@ -835,6 +836,7 @@
 /test/improve-producer-maintenance-backlog.test.ts @masonwyatt23
 /test/improve-promote-redteam.test.ts @masonwyatt23
 /test/improve-prompt-variant-backlog.test.ts @masonwyatt23
+/test/improve-proof-outcome-backlog.test.ts @masonwyatt23
 /test/improve-proposal-cost.test.ts @masonwyatt23
 /test/improve-proposal-funnel-backlog.test.ts @masonwyatt23
 /test/improve-proposal-outcome-backlog.test.ts @masonwyatt23
@@ -1626,6 +1628,7 @@
 /test/router-gateway.test.ts @masonwyatt23
 /test/router-handoff-outcomes.test.ts @masonwyatt23
 /test/router-hint-block-outcomes.test.ts @masonwyatt23
+/test/router-lane-auto-decisions.test.ts @masonwyatt23
 /test/router-lane-outcomes.test.ts @masonwyatt23
 /test/router-lane-override-outcomes.test.ts @masonwyatt23
 /test/router-launch-cost-outcomes.test.ts @masonwyatt23

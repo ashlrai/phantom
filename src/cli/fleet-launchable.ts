@@ -12,10 +12,13 @@ import { readReadyLaunchHolds } from '../core/fleet/ready-launch-hold.js';
 import { readReadyParks } from '../core/fleet/ready-precheck-park.js';
 import { readReadyRecuts } from '../core/fleet/ready-recut.js';
 import { readReadyTargetInflight } from '../core/fleet/ready-target-inflight.js';
+import { readReadyInflight } from '../core/fleet/ready-inflight.js';
 import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
 import { readReadyAdmission } from '../core/fleet/ready-admission.js';
 import { readReadyWorktrees } from '../core/fleet/ready-worktree.js';
+import { readRunsDiskGate } from '../core/fleet/disk-gate.js';
+import { diskGuardedJobIds } from '../core/fleet/lane-starve.js';
 import { queueStatusFailureMessage } from '../core/fleet/queue-status-read.js';
 
 const SCHEMA = 'fleet.launchable.v1';
@@ -33,7 +36,10 @@ inputs (queue/slots.json, models.json, queue/budget-overrides.json,
 queue/adaptive.json, HOLD) are readable, each lane replays its surviving
 ready rows through the shared market: launchable counts only rows the
 market would not reject there, openSupply counts the lane-open rows it
-would take, and blocked/scored name the rejection codes — a lane whose
+would take, and blocked/scored name the rejection codes — a row whose
+queue/run/<job>.diskguard mark is live under dispatchd's disk reuse-only
+gate was deferred before market selection, so it never counts and records
+the observed disk_guarded code instead — a lane whose
 rows the market rejects reads blocked, not supplied, and a hold the
 market can see zeroes free before the next status tick. When slots.json
 is absent or unreadable the market stays unmeasured: launchable keeps the
@@ -191,6 +197,13 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
     : null;
   const targetWaits = await readReadyTargetInflight(runsDir, ready || null, routerQueue || null,
     rootEntries, runEntries);
+  // dispatchd's post-choose in-flight deferral — a market-chosen row whose
+  // OWN job still sits in alive/reaping/publishing defers every tick;
+  // folds the same .reaping/.dispatched marks and .base records the sibling
+  // target gate reads, minus jobs whose .publish receipt already carries a
+  // RESULT line; the ps/lsof process legs stay unmodelled.
+  const inflight = await readReadyInflight(runsDir, ready || null, routerQueue || null,
+    rootEntries, runEntries);
   // dispatchd's DONE-NOOP candidate gate — a ready row whose work already
   // landed (a merged_jobs receipt or a terminal_target source/target PR
   // fresh in admission_history's pr_states fold) is removed from the
@@ -221,12 +234,23 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   // (merged_jobs) and ACTIVE_LAUNCHES, undefined without ready text.
   const recuts = await readReadyRecuts(runsDir, ready || null, routerQueue || null,
     jobsRead?.text ?? null, activeAttempts);
+  // dispatchd's disk reuse-only mark — queue/run/<job>.diskguard defers a job
+  // before market selection, so a surviving row still carrying a live mark is
+  // not launchable supply. The same queue/run listing the sibling gates read
+  // names the marks; the live runs-volume reading is the fallback gate
+  // verdict, with status.json's published disk_free_gb preferred inside the
+  // plan. Optional like the market inputs — an unlistable queue/run or an
+  // unmeasurable volume leaves the marks unweighed or kept as evidence,
+  // never a wrong verdict.
+  const diskGuarded = runEntries === null ? null : diskGuardedJobIds(runEntries);
+  const diskGate = runEntries === null ? null : await readRunsDiskGate(runsDir).catch(() => null);
   let plan: LaunchablePlan;
   try {
     plan = await planLaunchable(
       {
         statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped,
-        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits },
+        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits, inflight },
+        diskGuarded, diskGate,
       },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
     );

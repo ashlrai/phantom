@@ -107,7 +107,8 @@ describe('ashlr_agent_bus_dead_letters registration', () => {
         limit: { type: 'integer' }, reason: { type: 'string' },
         id: { type: 'string' }, from: { type: 'string' }, excludeFrom: { type: 'string' },
         to: { type: 'string' }, with: { type: 'string' }, channel: { type: 'string' },
-        topic: { type: 'string' }, bodyKind: { type: 'string' }, key: { type: 'string' },
+        topic: { type: 'string' }, bodyKind: { type: 'string' }, job: { type: 'string' },
+        key: { type: 'string' },
         priority: { type: 'string' },
         since: { type: 'string' }, before: { type: 'string' }, contains: { type: 'string' },
       },
@@ -122,6 +123,7 @@ describe('ashlr_agent_bus_dead_letters argument gates', () => {
       { reason: 'bogus' }, { reason: 7 }, { priority: 'P9' }, { priority: 'p1' },
       { id: 'has space' }, { id: '' }, { id: 'x'.repeat(129) }, { from: 5 }, { to: null },
       { channel: 'Bad Channel' }, { channel: '-lead' }, { topic: 'has space' },
+      { job: 'has space' }, { job: '' }, { job: 'x'.repeat(129) }, { job: 5 }, { job: null },
       { since: 123 }, { since: '-1h' }, { before: 'soon' }, { contains: '' }, { contains: 'x'.repeat(513) },
       { key: 'bogus' }, { key: 'repo:' }, { key: 'queue:has space' }, { key: '' }, { key: 5 }, { key: null },
       { with: 'agent:peer' }, // `with` without `to` — no exchange to bind
@@ -280,6 +282,35 @@ describe('ashlr_agent_bus_dead_letters read', () => {
     // The key filter composes with the report filters.
     expect(await ids({ key: 'repo:acme/app', to: 'agent:atlas' })).toEqual(['dl-post']);
     expect(await ids({ key: 'repo:acme/app', reason: 'expired' })).toEqual([]);
+  });
+
+  it('filters by the job id the retained ORIGINAL envelope body names', async () => {
+    register('nova');
+    register('atlas');
+    postLetter('dl-post', deadLetterBody({ id: 'orig-post',
+      envelopeBody: { kind: 'work.post', jobId: 'RQ-100', text: 'lost announcement' } }));
+    postLetter('dl-note', deadLetterBody({ id: 'orig-note',
+      envelopeBody: { kind: 'note', thread: 'job:RQ-100', text: 'lost note' } }));
+    postLetter('dl-other', deadLetterBody({ id: 'orig-other',
+      envelopeBody: { kind: 'work.result', jobId: 'RQ-200', outcome: 'failed' } }));
+    // No job citation — never matches, and neither does a body the
+    // report cannot parse.
+    postLetter('dl-keyless', deadLetterBody({ id: 'orig-keyless' }));
+    postLetter('dl-bare', { not: 'a dead letter' });
+
+    const ids = async (args: Record<string, unknown>) => {
+      const page = payload(await callNativeTool(NAME, args));
+      expect(page['status'], JSON.stringify(args)).toBe('ok');
+      return (page['letters'] as LetterRow[]).map(letter => letter.id);
+    };
+    // work.post's jobId and the note's job:<id> thread label both cite RQ-100.
+    expect(await ids({ job: 'RQ-100' })).toEqual(['dl-post', 'dl-note']);
+    expect(await ids({ job: 'RQ-200' })).toEqual(['dl-other']);
+    // A well-formed id nothing cites is an honest empty match.
+    expect(await ids({ job: 'RQ-999' })).toEqual([]);
+    // The job filter composes with the report filters.
+    expect(await ids({ job: 'RQ-100', reason: 'expired' })).toEqual([]);
+    expect(await ids({ job: 'RQ-100', to: 'agent:atlas' })).toEqual(['dl-post', 'dl-note']);
   });
 
   it('keeps unavailable honest — a damaged store never reads as an empty sink', async () => {

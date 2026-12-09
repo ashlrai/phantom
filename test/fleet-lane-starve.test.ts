@@ -545,6 +545,38 @@ describe('cmdFleetLaneStarve', () => {
     expect(text).toContain('still carry queue/run/*.diskguard marks (reads 5000.0 GB free, reuse-only below 100 GB)');
     expect(text).toContain('stale leftovers, not a live block');
   });
+  it('prefers dispatchd\'s published disk_free_gb over the live seam for disk_gate', async () => {
+    // dispatchd froze disk_free_gb at process start and republishes it on
+    // the admission block — the figure its reuse-only verdict derives
+    // from. The live seam can disagree with that frozen verdict in both
+    // directions; the published sample is the evidence the marks answer to.
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), 'RQ-D1\tphantom\tclaude\twork\t/prompt');
+    mkdirSync(join(dir, 'queue', 'run'), { recursive: true });
+    writeFileSync(join(dir, 'queue', 'run', 'RQ-D1.diskguard'), '');
+    const status = (freeGb: number) => JSON.stringify({
+      last_tick: new Date(NOW).toISOString(),
+      lanes: { claude: { running: 1, target: 3, queued: 2 } },
+      admission: { disk_free_gb: freeGb },
+    });
+    // Published high over a live-low seam: dispatchd is not disk-gating,
+    // so the carried mark is a stale leftover even though the volume
+    // reads below threshold now.
+    writeFileSync(join(dir, 'queue', 'status.json'), status(5000));
+    diskGuardSeam(5);
+    const stale = JSON.parse((await run()).lines[0]!);
+    expect(stale.disk_gate).toEqual({ free_gb: 5000, reuse_only_below_gb: 100, reuse_only: false });
+    const staleText = (await run([])).lines.join('\n');
+    expect(staleText).toContain('stale leftovers, not a live block');
+    // Published low over a live-high seam: the daemon's frozen verdict
+    // still holds — the mark is live evidence, not a stale leftover.
+    writeFileSync(join(dir, 'queue', 'status.json'), status(5));
+    diskGuardSeam(5000);
+    const live = JSON.parse((await run()).lines[0]!);
+    expect(live.disk_gate).toEqual({ free_gb: 5, reuse_only_below_gb: 100, reuse_only: true });
+    const liveText = (await run([])).lines.join('\n');
+    expect(liveText).toContain('Disk guard: 1 waiting row(s) carry queue/run/*.diskguard');
+    expect(liveText).not.toContain('stale leftovers');
+  });
   it('keeps marks as evidence and disk_gate null when no gate reading is supplied', async () => {
     writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
       last_tick: new Date(NOW).toISOString(),

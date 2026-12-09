@@ -1,6 +1,6 @@
 import { nodeRuntimeSupported } from '../../util/node-runtime.js';
 import { assessHostHeadroom, type HostHeadroom } from '../../run/host-headroom.js';
-import type { OmlxLanePlan } from '../../local-runtime/omlx/models.js';
+import { isLocalModelCap, type OmlxLanePlan } from '../../local-runtime/omlx/models.js';
 import { compareReleaseVersions, isVersionCap, versionFromCaps, type DriftStatus } from './phm-version.js';
 import { joinHintCommand } from './commands.js';
 import { localLaneCaps, localLaneNodeState, type OmlxEndpointState } from './local-model-caps.js';
@@ -176,7 +176,7 @@ export function contributorPlan(): ContributorPlan {
     ],
     verbs: {
       join: 'Enroll this machine\'s node key into a public-only scope. Not deployed: exits 1 today.',
-      status: 'Show this principal\'s own scope, limits and liveness. Not deployed: reports enrolled:false.',
+      status: 'Show this principal\'s own scope, limits and liveness once enrolled. Not deployed: reports enrolled:false plus this machine\'s contributor-readiness verdicts — the readiness check that runs today.',
       leave: 'Retire the local session and drop its leases. Not deployed: reports left:false.',
     },
     today: [
@@ -813,6 +813,83 @@ export function contributorProviderSignIn(
     out[p.provider] = p.signIn === 'failed' ? 'signed-out' : p.signIn;
   }
   return out;
+}
+
+/** The caps a bare `phm node join` auto-detects from verdicts status already
+ *  paid for — each provider whose providerSignIn reads 'ok' plus 'gh' on an
+ *  'ok' gh verdict, the same filter joinSignInLanes applies — factored out so
+ *  contributorCapsHint's never-joined keep-set and contributorAutoCapsHint's
+ *  unreportable-registry fallback share one spelling. */
+function autoDetectCaps(
+  providerSignIn: Readonly<Record<string, ContributorProviderVerdict>> | undefined,
+  ghAuth: 'ok' | 'missing' | 'unknown' | 'absent' | undefined,
+): Set<string> {
+  const keep = new Set<string>();
+  for (const provider of NODE_PROVIDERS) {
+    if (providerSignIn?.[provider] === 'ok') keep.add(provider);
+  }
+  if (ghAuth === 'ok') keep.add('gh');
+  return keep;
+}
+
+/** status's capsHint — the `--caps` value that keeps this machine's current
+ *  advertisement and adds the installed community CLIs, under the same field
+ *  name and meaning the join reply's capsHint carries so a --json consumer
+ *  reads one vocabulary across surfaces. `--caps` replaces the whole set, so
+ *  the hint must name every lane the next join or re-join should keep or the
+ *  paste drops it silently. The keep-set depends on what the standalone
+ *  registry proves: with joined nodes it is the union of their advertised
+ *  lanes minus the plan-owned local-model caps (join re-derives those from
+ *  local-lanes.json every time — joinHintCommand's rule — and the
+ *  `phm-<version>` build marker never reaches `lanes`), because every node
+ *  on this machine shares the same binaries, sign-ins and endpoint; with an
+ *  empty list — a verified never-joined or all-left machine — it is the
+ *  lanes a bare join auto-detects, the providers whose providerSignIn reads
+ *  'ok' plus 'gh' on an 'ok' gh verdict, since an explicit --caps skips that
+ *  probe and would otherwise lose them. installedClis joins either way —
+ *  the hint exists to advertise them. Undefined when the registry cannot be
+ *  reported (null: a pool witness or unreadable store — the keep-set is
+ *  unknown, never guessed) or when nothing would be advertised; an absent
+ *  field reads "no safe value to name", matching the clause's own
+ *  lanes-to-keep warning. */
+export function contributorCapsHint(
+  localNodes: readonly ContributorLocalNode[] | null,
+  providerSignIn: Readonly<Record<string, ContributorProviderVerdict>> | undefined,
+  ghAuth: 'ok' | 'missing' | 'unknown' | 'absent' | undefined,
+  installedClis: readonly string[],
+): string | undefined {
+  if (installedClis.length === 0 || localNodes === null) return undefined;
+  const keep = localNodes.length === 0
+    ? autoDetectCaps(providerSignIn, ghAuth)
+    : new Set(localNodes.flatMap(node => node.lanes.filter(cap => !isLocalModelCap(cap))));
+  for (const cli of installedClis) keep.add(cli);
+  const caps = [...keep].sort();
+  return caps.length === 0 ? undefined : caps.join(',');
+}
+
+/** status's autoCapsHint — the `--caps` value that keeps only the lanes a
+ *  bare `phm node join` auto-detects (autoDetectCaps) plus the installed
+ *  community CLIs, emitted beside an absent capsHint when the standalone
+ *  registry cannot be reported. capsHint stays absent there because the
+ *  joined-node keep-set is unknown and naming auto-detect lanes alone could
+ *  still drop a lane a joined node advertises — but the auto-detected lanes
+ *  do not depend on the registry at all, so leaving them out of the --caps
+ *  fallback would let a paste silently lose them the same way naming only
+ *  the CLIs would. autoCapsHint names exactly the knowable keep-set; the
+ *  text clause and a --json consumer still append "plus any lanes to keep"
+ *  for the joined lanes that stay unknown. Undefined under the same rule as
+ *  capsHint — an empty installedClis leaves nothing to advertise, so the
+ *  field stays absent rather than printing a bare auto-detect list. */
+export function contributorAutoCapsHint(
+  providerSignIn: Readonly<Record<string, ContributorProviderVerdict>> | undefined,
+  ghAuth: 'ok' | 'missing' | 'unknown' | 'absent' | undefined,
+  installedClis: readonly string[],
+): string | undefined {
+  if (installedClis.length === 0) return undefined;
+  const keep = autoDetectCaps(providerSignIn, ghAuth);
+  for (const cli of installedClis) keep.add(cli);
+  const caps = [...keep].sort();
+  return caps.length === 0 ? undefined : caps.join(',');
 }
 
 /** status's GitHub-fork verdict — whether the gh-signed-in account already

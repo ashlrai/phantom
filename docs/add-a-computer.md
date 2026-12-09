@@ -555,7 +555,20 @@ transient hold correctly keeps the caps, so this liveness leg is the one
 nothing) and `recovery` (the command that
 restores routing — the profile-restoring rejoin for an expired session,
 `beat --watch` for a stale heartbeat — absent on a routing-live node)),
-`installedClis`, `localLanes`/`localLaneInit` (the
+`installedClis`, `capsHint` (the `--caps` value that keeps this machine's
+current advertisement while adding the `installedClis` — the joined
+nodes' advertised lanes minus the plan-owned local-model caps the join
+re-derives, or the lanes a bare join auto-detects when the registry
+proves no joined node, unioned with `installedClis` and sorted; emitted
+only beside a non-empty `installedClis` and a reportable registry, so an
+absent field means no community CLI is installed or the keep-set could
+not be named), `autoCapsHint` (the `--caps` fallback for the
+unreportable-registry case `capsHint` stays absent on — the lanes a
+bare join auto-detects, which never read the registry, unioned with
+`installedClis` and sorted; emitted only beside an absent `capsHint`
+and a non-empty `installedClis`, so a `--caps` paste still keeps the
+auto-detected lanes while "plus any lanes to keep" covers the joined
+lanes that stay unknown)), `localLanes`/`localLaneInit` (the
 local-model lane state — the sign-in-free compute path a bare join
 merges omlx caps from: `localLaneInit` names `phm node lanes --init`
 on a supported machine with no local-lanes.json yet, and
@@ -642,8 +655,9 @@ from — `ok`, `signed-out`, `unknown` or `absent` per provider) and
 plus that checkout's dependency state — and, when the working directory
 sits outside one, `foundElsewhere` names a phantom clone discovered at a
 conventional location such as `~/phantom`, `~/Projects/phantom` or a
-`phantom` sibling of the directory status ran from, so the fix is `cd`
-into the clone that already exists rather than a second `git clone`),
+`phantom` sibling of the directory status ran from — preferring a tree
+that carries `.git` over a bare extraction when both match, so the fix is
+`cd` into the clone that already exists rather than a second `git clone`),
 `gitRepo` (whether git can run
 repository commands inside that checkout — `ok`, `unsafe`, `no-repo`,
 `blocked` or `unknown`, emitted only beside a present checkout since

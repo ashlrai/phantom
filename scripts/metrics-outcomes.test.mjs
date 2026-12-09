@@ -1,11 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
-const script = new URL('./metrics-outcomes.sh', import.meta.url);
+const scriptPath = fileURLToPath(new URL('./metrics-outcomes.sh', import.meta.url));
+const bashBin = process.platform === 'win32'
+  ? (['C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe'].find(existsSync) ?? 'bash')
+  : 'bash';
 const repos = ['phantom', 'phantom-secrets', 'locus', 'lexicon', 'ashlr-md', 'ashlr-stack', 'ashlr-plugin'];
 function run(args = [], mode = '') {
   const home = mkdtempSync(join(tmpdir(), 'merge-metrics-'));
@@ -23,12 +27,15 @@ case "$*" in
 esac
 echo 2
 `, { mode: 0o700 });
-    const result = spawnSync('bash', [script.pathname, ...args], {
-      encoding: 'utf8', env: { PATH: `${home}:/usr/bin:/bin`, HOME: home, MODE: mode },
+    const envPath = process.platform === 'win32'
+      ? [home, process.env.PATH ?? ''].filter(Boolean).join(delimiter)
+      : `${home}:/usr/bin:/bin`;
+    const result = spawnSync(bashBin, [scriptPath, ...args], {
+      encoding: 'utf8', env: { PATH: envPath, HOME: home, MODE: mode },
     });
     let calls = '';
-    try { calls = readFileSync(join(home, 'calls'), 'utf8'); } catch { /* No search on invalid arguments. */ }
-    return { ...result, calls };
+    try { calls = readFileSync(join(home, 'calls'), 'utf8').replace(/\r\n/g, '\n'); } catch { /* No search on invalid arguments. */ }
+    return { ...result, stdout: (result.stdout ?? '').replace(/\r\n/g, '\n'), stderr: (result.stderr ?? '').replace(/\r\n/g, '\n'), calls };
   } finally { rmSync(home, { recursive: true, force: true }); }
 }
 test('counts merge-time searches across exactly the seven repositories', () => {

@@ -481,7 +481,7 @@ test('an explicit cap can keep more than the fast-gate maximum', (t) => {
 });
 
 function fastGateSparsePatterns() {
-  const yml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../workflows/ci.yml'), 'utf8');
+  const yml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../workflows/ci.yml'), 'utf8').replace(/\r\n/g, '\n');
   const start = yml.indexOf('\n  fast-gate:\n');
   assert.ok(start > 0, 'fast-gate job');
   const rest = yml.slice(start + 1);
