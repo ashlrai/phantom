@@ -92,7 +92,14 @@ direct advertised-cap match. If none qualifies, it falls back to this computer o
 when ready. JSON adds `placement` with `lane`, `node` (null when none is ready),
 `target` (`remote`, `local`, `none`), `reason` (`remote-ready`, `local-only`,
 `local-fallback`, `no-ready-node`) and a plain explanation. Unknown reachability
-or slots, stale mirrors and expired lane advertisements cannot qualify a node.
+or slots, stale mirrors and expired lane advertisements cannot qualify a node —
+with one exception the router itself makes: on this computer's standalone
+registry, a live node that joined without `--slots` and has not yet reported a
+measured beat advertises no bound (`slots=unbounded` in `phm node status`),
+and the router's slot check treats that as eligible, so the row carries
+`slotsUnbounded` and still qualifies while its free-slot count stays `unknown`.
+A pool record without slots is unmeasured evidence, not unbounded routing, and
+never qualifies this way.
 `--can-take gh` applies the router's own login fence: a computer advertising
 the `gh` cap counts only while a live session reports `gh auth ok` — a missing
 or unverified login can never take gh work, so it is not listed.
