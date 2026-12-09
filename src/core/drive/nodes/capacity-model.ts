@@ -245,6 +245,23 @@ export function parseNodeCapacityDoc(value: unknown): NodeCapacityDoc | null {
       !d.mem_free || typeof d.mem_free !== 'object' || !d.swap || typeof d.swap !== 'object' || !d.cpu || typeof d.cpu !== 'object' ||
       !d.per_harness_footprint || typeof d.per_harness_footprint !== 'object' || Array.isArray(d.per_harness_footprint) ||
       !d.agents_runnable_now || typeof d.agents_runnable_now !== 'object' || Array.isArray(d.agents_runnable_now)) return null;
+  // The basis block is the recorded evidence behind every runnable and
+  // limiting verdict — the honest-capacity answer to "why does this harness
+  // read 0 or unknown". `nodeCapacityText` prints process_source and notes
+  // and indexes limiting per harness, and the router's capacityHold reads
+  // limiting's values, so a document whose basis is absent or malformed is
+  // not a sparse reading but a broken one: it would print `undefined` or
+  // silently drop the pressure/swap-growth limit cross-check. Require the
+  // block and the fields consumers dereference; policy is echoed provenance
+  // no consumer reads, so only its presence as an object is checked.
+  const basis = d.basis;
+  if (!basis || typeof basis !== 'object' || Array.isArray(basis) ||
+      typeof basis.process_source !== 'string' ||
+      !(basis.live_sessions === null || (Number.isSafeInteger(basis.live_sessions) && basis.live_sessions >= 0)) ||
+      !basis.limiting || typeof basis.limiting !== 'object' || Array.isArray(basis.limiting) ||
+      Object.values(basis.limiting).some(limiter => typeof limiter !== 'string') ||
+      !Array.isArray(basis.notes) || basis.notes.some(note => typeof note !== 'string') ||
+      !basis.policy || typeof basis.policy !== 'object' || Array.isArray(basis.policy)) return null;
   if (!nullableNonnegative(d.cpu.headroom_cores) || !nullableNonnegative(d.mem_free.headroom_bytes) ||
       ![null, 1, 2, 4].includes(d.mem_free.pressure_level) ||
       !(d.swap.growing === null || typeof d.swap.growing === 'boolean')) return null;
