@@ -686,6 +686,7 @@
     "src/core/agents/bus-stream-mcp.ts",
     "src/core/agents/bus-thread-mcp.ts",
     "src/core/agents/bus-trail-mcp.ts",
+    "src/core/agents/bus-trail-write-mcp.ts",
     "src/core/agents/bus-unified.ts",
     "src/core/agents/bus-v2-schema.ts",
     "src/core/agents/bus-wakes-mcp.ts",
