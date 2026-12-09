@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   failedTestFiles,
   firstFailureLocation,
+  runEnv,
   tapFailureSummary,
 } from '../scripts/ci-fast-run.mjs';
 import { plan } from '../scripts/ci-fast-select.mjs';
@@ -197,4 +198,11 @@ test('checkout paths nested under /tmp/tests/phantom resolve to repo-relative sc
     line: '27',
     message: "error: 'AssertionError: mismatch'",
   });
+});
+
+test('runEnv injects the 30000ms Windows Vitest timeout default without altering POSIX or explicit overrides', () => {
+  assert.equal(runEnv({}, 'win32').ASHLR_VITEST_TEST_TIMEOUT_MS, '30000');
+  assert.equal(runEnv({ ASHLR_VITEST_TEST_TIMEOUT_MS: '12000' }, 'win32').ASHLR_VITEST_TEST_TIMEOUT_MS, '12000');
+  assert.equal(runEnv({}, 'linux').ASHLR_VITEST_TEST_TIMEOUT_MS, undefined);
+  assert.equal(runEnv({}, 'darwin').ASHLR_VITEST_TEST_TIMEOUT_MS, undefined);
 });

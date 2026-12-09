@@ -246,11 +246,18 @@ function withBail(args) {
   return [args[0], BAIL, ...args.slice(1)];
 }
 
+export function runEnv(baseEnv = process.env, platform = process.platform) {
+  if (platform === 'win32' && !baseEnv.ASHLR_VITEST_TEST_TIMEOUT_MS) {
+    return { ...baseEnv, ASHLR_VITEST_TEST_TIMEOUT_MS: '30000' };
+  }
+  return baseEnv;
+}
+
 export function run(command, args, signal) {
   return new Promise((done) => {
     let log = '';
     let settled = false;
-    const child = spawn(command, args, { env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { env: runEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
     const finish = (result) => { if (!settled) { settled = true; done(result); } };
     const stop = () => { child.kill('SIGTERM'); };
     if (signal) {
