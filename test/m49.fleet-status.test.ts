@@ -2793,12 +2793,25 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     const retry = makeTrustedProposalRepairItem(repo, 'repo:proposal-repair:dddddddddddd');
     writeBacklogSnapshot(tmpHome, repo, [retry]);
     writeRunningDaemon(tmpHome);
-    recordGeneratedRepairLifecycle(retry, {
+    if (process.platform === 'win32') {
+      const fleetDir = join(tmpHome, '.ashlr', 'fleet');
+      mkdirSync(fleetDir, { recursive: true, mode: 0o700 });
+      const assurance = assurePrivateStoragePath(
+        fleetDir,
+        'directory',
+        'secure-created',
+        { anchorPath: tmpHome },
+      );
+      expect(assurance.ok, assurance.reason).toBe(true);
+    }
+    const recorded = recordGeneratedRepairLifecycle(retry, {
       kind: 'empty-diff',
       attemptId: 'attempt-12345678-1234-4123-8123-123456789abc',
       backend: 'local-coder',
       tier: 'mid',
     });
+    expect(recorded.available).toBe(true);
+    expect(recorded.recorded).toBe(true);
 
     const status = await buildFleetStatus(withFoundry({
       autoMerge: { enabled: true, trustBasis: 'verification' },
