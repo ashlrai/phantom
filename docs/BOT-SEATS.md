@@ -132,9 +132,15 @@ shows), `--pending` keeps only seats still carrying pending handoff
 records, `--job <id>` keeps only records whose held work is that job — a
 `node-job` ref equal to the id, or a `bus-claim` key the work feed proves
 blocks it, the same overlap verdict `phm agents bus work mine --job`
-applies — and `--contains <text>` keeps only records whose scrubbed
-ref/branch/pr text carries the substring, case-insensitive. `job` and
-`contains` narrow each entry's records and drop seats left with none;
+applies — `--key <claimKey>` keeps only records whose held work provably
+overlaps that v2 claim key — a `bus-claim` ref on the shared
+`claimKeysOverlap` verdict `phm bots seats --key` applies (a
+`team:`/`board:`-shaped ref parses to no bus claim key and never
+matches), a `node-job` ref through the feed jobs the key blocks, the same
+lazily-joined work-feed citation `--job` runs — and `--contains <text>`
+keeps only records whose scrubbed
+ref/branch/pr text carries the substring, case-insensitive. `job`, `key`
+and `contains` narrow each entry's records and drop seats left with none;
 filters never fabricate rows and `apply:false` stays; a filtered read echoes the applied predicates as `filter` (absent on an unfiltered read, and a needle that normalizes to nothing is no predicate). The filters belong to
 the dry-run read only: `phm bots handoffs --apply` refuses them, since a
 filtered apply would silently skip seats the filter hid — drain the whole
@@ -153,7 +159,7 @@ first failure, so one command drains the whole roster and a re-run resumes
 where a partial apply stopped. The isolated fleet
 MCP server serves the same plan as `fleet_seat_handoffs` — the
 `phm bots handoffs` dry-run filters (`seat`, `state`, `pending`,
-`job`, `contains`) as its only optional arguments, server-owned roots,
+`job`, `key`, `contains`) as its only optional arguments, server-owned roots,
 `apply` always false — and the native `phm mcp` gateway serves the
 identical read as `ashlr_agent_bus_seat_handoffs`, both running the one
 shared adapter in `src/core/agents/bus-seat-handoffs-mcp.ts` which the

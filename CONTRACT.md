@@ -694,13 +694,21 @@ Exports:
   satisfy — a notice record carries no branch/pr, so its haystack is the
   work ref alone; `needle` arrives already lowercased and
   whitespace-collapsed.
-- `seatHandoffRecordMatch(handoff, job, needle, blockedJobIds?)` is the
-  shared per-record `--job`/`--contains` verdict `filterSeatHandoffsPlan`,
+- `seatHandoffRecordMatch(handoff, job, needle, blockedJobIds?, key?,
+  keyBlockedJobIds?)` is the
+  shared per-record `--job`/`--contains`/`--key` verdict `filterSeatHandoffsPlan`,
   `work mine`'s seats section and its notice-debt slice all apply — a
   `node-job` ref matches the
   job id by equality, a `bus-claim` ref matches through the caller's
   claim-key citation (absent `blockedJobIds` it cites nothing and never
-  matches), and `needle` is the same pre-normalized contains text.
+  matches), `key` matches a `bus-claim` ref on the shared
+  `claimKeysOverlap` verdict — the ref is itself a claim key, so a
+  `team:`/`board:`-shaped ref parses to no bus claim key and never
+  matches — and a `node-job` ref through the caller's `keyBlockedJobIds`
+  thunk of the feed job ids the key provably blocks (absent it a
+  node-job cites nothing and never matches; the thunk runs lazily, only
+  when a `node-job` record is evaluated), and `needle` is the same
+  pre-normalized contains text.
 - `seatHandoffFeedCitation({root?, now?, readFeed?})` is the shared lazy
   work-feed join every seat-handoff job citation runs — `phm bots
   handoffs`, `work mine`'s seats section and the unified inbox's seats
@@ -711,23 +719,30 @@ Exports:
   caller's own fleet root and frozen clock, and a feed that cannot complete
   leaves every citation absent — unproven stays out — rather than failing
   the read.
-- `filterSeatHandoffsPlan(plan, filter?, blockedJobIds?)` narrows a
+- `filterSeatHandoffsPlan(plan, filter?, blockedJobIds?, keyBlockedJobIds?)`
+  narrows a
   `SeatHandoffsPlan` without re-reading stores: `seat`, `state` and
   `pending` select whole entries (a selected entry keeps its honest
-  `eligible`/`handoffs` fields), while `job` and `contains` narrow each
+  `eligible`/`handoffs` fields), while `job`, `key` and `contains` narrow
+  each
   entry's pending records through `seatHandoffRecordMatch` and drop entries
   left with none. `job` matches a
   `node-job` ref by equality or a `bus-claim` ref through the caller's
   claim-key citation — absent `blockedJobIds` a bus-claim cites nothing and
-  never matches. The plan's `schema`/`apply:false` pass through untouched.
+  never matches; `key` matches a `bus-claim` ref on `claimKeysOverlap`
+  directly and a `node-job` ref through `keyBlockedJobIds`, the caller's
+  lazy thunk of the feed job ids the filter's claim key provably blocks —
+  absent it a node-job cites nothing and never matches. The plan's
+  `schema`/`apply:false` pass through untouched.
 - `readSeatHandoffsPlan(filter?, opts?)` is the `phm bots handoffs`
   dry-run read: `planSeatHandoffs` under one frozen clock — the plan
   snapshot and the lazy work-feed join share the instant — then
-  `filterSeatHandoffsPlan`. Under `job` the feed read
+  `filterSeatHandoffsPlan`. Under `job` or `key` one shared feed citation
   (`seatHandoffFeedCitation` against the seat
-  fleet root) runs once, on the first bus-claim ref the filter meets; a
-  feed that cannot complete leaves those citations absent — unproven stays
-  out. Read-only like the plan: no locks, no writes.
+  fleet root) runs once, on the first record the filter cannot decide on
+  key text alone — a bus-claim ref for `job`, a node-job ref for `key`;
+  a feed that cannot complete leaves those citations absent — unproven
+  stays out. Read-only like the plan: no locks, no writes.
 - `readSeatHandoffNotices(opts?: SeatOptions)` is the notice-debt read:
   `{status:'ok', owed, skipped}` lists every journaled `handoffs.jsonl`
   record whose bus or owner notice never reached a confirmed receipt status
