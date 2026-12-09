@@ -494,7 +494,25 @@ healthy, complete trace read produces lessons; recurring evidence bars
 applies) gate each lesson, `addDelta`'s near-duplicate dedupe bumps hits
 on re-derived lessons, and the same pass runs the only `curate('judge')`
 call. It is best-effort, never throws, and writes only under the user's
-`~/.ashlr/vision` playbook store.
+`~/.ashlr/vision` playbook store. Every completed pass also journals one
+bounded row to `metrics/improve-judge-playbook-sync.jsonl`
+(`src/core/improve/judge-playbook-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying the
+pass state and, on a `read`, the trace/engine/resolved/lesson tallies; a
+reported `error` now carries the sync's bounded failure text where the
+catch previously discarded it. A dark evidence pipeline (an
+untrustworthy bounded trace read that writes no lessons and leaves
+judge-backlog reading the same degraded source as empty, a reported or
+thrown failure) now leaves recurring adverse rows (`pass-error`,
+`src-traces-degraded`; `disabled` and `missing` are designed absences —
+the acePlaybook gate closing mid-tick and a fleet that has never recorded
+a judge verdict — and emit no signal) that
+`judge-playbook-pass-backlog.ts` folds into `improve discover` — three
+adverse rows across two UTC days, still seen inside the last day, no
+clean pass since — instead of looking identical to a healthy pass over a
+quiet judge window. There is no stall item: the job launches only while
+self-improvement is armed and acePlaybook is enabled on the cadence, so
+silence is a designed absence.
 A `scorecard-snapshot` off-tick job on the same `selfImprove` cadence
 calls `snapshotScorecardIfDue`
 (`src/core/fleet/scorecard.ts`), which appends the daily '7d' and '30d'
