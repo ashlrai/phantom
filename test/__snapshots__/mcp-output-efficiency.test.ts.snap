@@ -7481,6 +7481,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$",
           "type": "string",
         },
+        "key": {
+          "description": "<description>",
+          "type": "string",
+        },
         "lane": {
           "description": "<description>",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$",

@@ -100,7 +100,7 @@ describe('session-handoff native registration', () => {
     expect(indexSchema.required).toEqual([]);
     expect(indexSchema.additionalProperties).toBe(false);
     expect(Object.keys(indexSchema.properties).sort()).toEqual(
-      ['before', 'capabilities', 'job', 'lane', 'model', 'needs', 'pressure', 'repo', 'signal', 'since', 'state', 'tier'].sort(),
+      ['before', 'capabilities', 'job', 'key', 'lane', 'model', 'needs', 'pressure', 'repo', 'signal', 'since', 'state', 'tier'].sort(),
     );
   });
 });
@@ -119,18 +119,21 @@ describe('adapter argument parsing', () => {
     expect(parseAgentBusSessionHandoffsArgs({
       state: 'open', job: 'job-1', lane: 'lane-a', repo: 'Fake/Repo', signal: 'rate-limit',
       pressure: true, capabilities: 'git', model: 'fake-model', tier: 'mid', needs: ['git', 'ts'],
-      since: '2h', before: '2026-11-15T00:00:00.000Z',
+      key: 'repo:fake/repo', since: '2h', before: '2026-11-15T00:00:00.000Z',
     })).toEqual({
       state: 'open', job: 'job-1', lane: 'lane-a', repo: 'Fake/Repo', signal: 'rate-limit',
       pressure: true, capabilities: ['git'], model: 'fake-model', tier: 'mid', needs: ['git', 'ts'],
-      since: expect.any(Number), before: expect.any(Number),
+      key: 'repo:fake/repo', since: expect.any(Number), before: expect.any(Number),
     });
+    expect(parseAgentBusSessionHandoffsArgs({ key: 'path:a/b:src/**' }))
+      .toEqual({ key: 'path:a/b:src/**' });
     for (const bad of [
       { runs: '/x' }, { root: '/tmp' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { home: '/tmp' },
       { state: 'bogus' }, { state: 'OPEN' }, { job: 'a/b' }, { lane: 4 }, { repo: 'no-slash' },
       { repo: 'a/b/c' }, { signal: 'bogus' }, { pressure: 'yes' }, { pressure: 1 },
       { capabilities: 7 }, { capabilities: ['a', 3] }, { capabilities: Array(33).fill('x') },
       { model: 'has space' }, { tier: 'huge' }, { needs: {} }, { needs: 'x'.repeat(97) },
+      { key: 3 }, { key: 'not-a-key' }, { key: 'repo:' }, { key: 'path:a/b:../x' }, { key: 'pr:a/b#0' },
       { since: 5 }, { before: 'not a time' }, { extra: 1 },
     ]) expect(parseAgentBusSessionHandoffsArgs(bad)).toBeNull();
   });

@@ -12,6 +12,7 @@ import { handoffRepoState } from './session-handoff-repo.js';
 import { HANDOFF_LOG_BYTES, HANDOFF_SIGNAL_KINDS, handoffId, handoffModel, handoffTier, handoffPressure, handoffSignalSchema, parseHandoff, refuseHandoff,
   scrubHandoffDraft, type HandoffDraft, type HandoffSignal, type SessionHandoff } from './session-handoff-schema.js';
 import { parseSince } from '../fleet/agent-messages.js';
+import { claimKeysOverlap, parseClaimKey } from './bus-v2-schema.js';
 
 function directory(runs: string, create = false): string {
   const root = realpathSync(runs);
@@ -43,6 +44,15 @@ function journal(dir: string, job: string): { text: string; records: SessionHand
 
 export function readSessionHandoff(runs: string, job: string): SessionHandoff {
   return journal(directory(runs), job).records.at(-1) ?? refuseHandoff('No checkpoint available.');
+}
+
+/** The claim keys resuming this checkpoint acquires — the same pair
+ * `planSessionResume` reports and `runSessionTurn` claims through
+ * `acquireCoordination`, so the list filter's overlap verdict and the
+ * plan's claim set can never disagree. `repo` compares lowercased, the
+ * same rule `parseClaimKey` applies to every repo claim. */
+export function sessionHandoffClaimKeys(job: string, repo: string): string[] {
+  return [`queue:${job}`, `repo:${repo.toLowerCase()}`];
 }
 
 export interface SessionHandoffListEntry {
@@ -110,11 +120,19 @@ export interface SessionHandoffListFilter {
   since?: number;
   /** Keep only checkpoints whose latest revision `at` is strictly before this epoch-ms cutoff — the exclusive upper bound composing with `since` into one [since, before) window. */
   before?: number;
+  /** Keep only checkpoints whose resume claim keys overlap this v2 claim key —
+   * the same `queue:<job>`/`repo:<repo>` keys `planSessionResume` emits and
+   * `runSessionTurn` acquires, decided by the shared `claimKeysOverlap`
+   * verdict every bus read's `--key` applies. A `repo:` or `path:` query
+   * matches on the checkpoint's repo (a repo claim overlaps any path claim
+   * in that repo); a `queue:<job>` query matches that job's journal; a
+   * `pr:` query never matches — a checkpoint carries no PR evidence. */
+  key?: string;
 }
 
 /** Every filter key `parseSessionHandoffListArgs` accepts. */
 export const SESSION_HANDOFF_LIST_FILTER_KEYS = [
-  'state', 'job', 'lane', 'repo', 'signal', 'pressure', 'capabilities', 'model', 'tier', 'needs', 'since', 'before',
+  'state', 'job', 'lane', 'repo', 'signal', 'pressure', 'capabilities', 'model', 'tier', 'needs', 'since', 'before', 'key',
 ] as const;
 
 /** The owner/name slug rule `handoffDraftSchema.repo` enforces, shared by the filter's `repo` value. */
@@ -136,8 +154,10 @@ export type SessionHandoffListArgsResult =
  * `model` the recorded model id grammar, `tier` one of the wire union's tier
  * values matched against the entry's recorded `minTier`, `needs` a capability
  * id or list of them (a checkpoint matches when it declares every listed
- * need), and `since`/`before` the shared `parseSince` grammar resolved against
- * `options.now` into epoch-ms cutoffs on each entry's `at`. Unknown keys and
+ * need), `key` the v2 claim-key grammar `parseClaimKey` owns (wider than the
+ * printable-label bound — a `path:` glob may carry spaces), `since`/`before`
+ * the shared `parseSince` grammar resolved against `options.now` into epoch-ms
+ * cutoffs on each entry's `at`. Unknown keys and
  * malformed values are usage errors, never a silently empty index.
  */
 export function parseSessionHandoffListArgs(
@@ -227,6 +247,13 @@ export function parseSessionHandoffListArgs(
     }
     filter.needs = [...seenNeeds];
   }
+  const claimKey = args.key;
+  if (claimKey !== undefined) {
+    if (typeof claimKey !== 'string' || parseClaimKey(claimKey) === undefined) {
+      return { ok: false, error: 'key takes a v2 claim key (repo:, path:, queue: or pr:).' };
+    }
+    filter.key = claimKey;
+  }
   for (const key of ['since', 'before'] as const) {
     const value = args[key];
     if (value === undefined) continue;
@@ -261,6 +288,9 @@ function sessionHandoffEntryMatches(entry: SessionHandoffListEntry, filter: Sess
     if (filter.since !== undefined && at < filter.since) return false;
     if (filter.before !== undefined && at >= filter.before) return false;
   }
+  const claimKey = filter.key;
+  if (claimKey !== undefined &&
+      !sessionHandoffClaimKeys(entry.job, entry.repo).some(key => claimKeysOverlap(claimKey, key))) return false;
   return true;
 }
 
@@ -391,7 +421,7 @@ export async function planSessionResume(options: ResumeOptions) {
   const current = await handoffRepoState(options.worktree);
   if (JSON.stringify(current) !== JSON.stringify(record.repoState)) return refuseHandoff('Repository changed; reconcile and checkpoint before resuming.');
   return { advisory: true as const, record, packet: join(directory(options.runs), `${record.job}.jsonl`),
-    nextAction: record.nextAction, claimKeys: [`queue:${record.job}`, `repo:${record.repo.toLowerCase()}`],
+    nextAction: record.nextAction, claimKeys: sessionHandoffClaimKeys(record.job, record.repo),
     target: { lane: options.lane, model: options.model, tier: options.tier } };
 }
 
