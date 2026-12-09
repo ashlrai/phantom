@@ -703,11 +703,12 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       console.log('The issue scan reported incomplete results — the item list and available count are a lower bound on open supply; a retry may return the full set.');
     }
     // The timeline scan's partial mark is the same lower-bound reading: the
-    // mergedRefs entries it did return are a lower bound on the merged
-    // references that exist, and mergedRefsUnknown names the issues whose
-    // check did not finish — an absent mark there is unverified, not clean.
+    // mergedRefs and unmergedRefs entries it did return are a lower bound
+    // on the references that exist, and mergedRefsUnknown names the issues
+    // whose check did not finish — an absent mark there is unverified, not
+    // clean.
     if (sources.timelines?.partial === true) {
-      console.log('The merged-reference check completed for only some issues — merged PR marks are a lower bound on possibly-landed work, and an issue with no mark may still have landed work; the per-item caveats name which checks did not finish.');
+      console.log('The merged-reference check completed for only some issues — merged and unmerged PR marks are a lower bound on possibly-landed work and prior attempts; an issue with no mark may still have either; the per-item caveats name which checks did not finish.');
     }
     // An empty page is the moment a first-time contributor decides whether
     // the project has pickable work at all, so a verified-empty tracker scan
@@ -866,7 +867,18 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     const issue = supplyIssueNumber(candidate.source);
     if (issue === null) return candidate;
     const res = mergedByIssue.get(issue);
-    return res !== undefined && res.refs.length > 0 ? { ...candidate, landedRefs: res.refs } : candidate;
+    // Both timeline halves project onto the candidate: merged references
+    // become landedRefs (the demotion evidence) and closed-unmerged
+    // references become unmergedRefs (the prior-attempt evidence the
+    // emitted line's in-band note reads). Neither changes the candidate's
+    // tier by itself — planSupply ranks on landedRefs alone, and
+    // unmergedRefs only annotates the line.
+    if (res === undefined || (res.refs.length === 0 && (res.unmerged?.length ?? 0) === 0)) return candidate;
+    return {
+      ...candidate,
+      ...(res.refs.length > 0 ? { landedRefs: res.refs } : {}),
+      ...(res.unmerged !== undefined && res.unmerged.length > 0 ? { unmergedRefs: res.unmerged } : {}),
+    };
   });
   applySourceFixes(sources, checkout, checkoutElsewhere, deps);
   const mergedRefs = [...mergedByIssue.entries()].flatMap(([issue, res]) => res.refs.length === 0 ? [] : [{
@@ -877,6 +889,21 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     ...(res.truncated ? { truncated: true as const } : {}),
   }]).sort((a, b) => a.issue - b.issue);
   const mergedRefsUnknown = [...new Set(mergedUnknown)].sort((a, b) => a - b);
+  // The same timeline walk's closed-unmerged half --contributor reports as
+  // unmergedRefs: a pull request that referenced the issue and closed
+  // without merging is a completed attempt that landed nothing — for a
+  // still-open issue the work either arrived another way or the approach
+  // was rejected, so it is check-first evidence, never a landed-work
+  // verdict and never a demotion. The report names every checked candidate
+  // carrying one under `unmergedRefs` — the same coverage mergedRefs
+  // keeps — so the attempt evidence stays inspectable even for issues
+  // planSupply's page bound kept off the lines; each entry's `truncated`
+  // flag admits a page-bound walk found only part of the reference set.
+  const unmergedRefs = [...mergedByIssue.entries()].flatMap(([issue, res]) =>
+    res.unmerged === undefined || res.unmerged.length === 0 ? [] : [{
+      issue, prs: [...res.unmerged].sort((a, b) => a - b),
+      ...(res.truncated ? { truncated: true as const } : {}),
+    }]).sort((a, b) => a.issue - b.issue);
   // The tracker vetting marks --contributor reports also vet the lane
   // suggestions: an issue the tracker has assigned, locked, triage-held or
   // labelled not-workable is weaker supply than verified-clean or
@@ -911,7 +938,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   const report = { schema: 'fleet.supply-work.v1', requested: n, emitted: lines.length, gap: n - lines.length,
     promoted: planned.promoted,
     ...(checkoutElsewhere === null ? {} : { checkoutElsewhere }), sources, lines, inFlight: inFlightList,
-    mergedRefs, mergedRefsUnknown, flagged };
+    mergedRefs, mergedRefsUnknown, unmergedRefs, flagged };
   if (json) console.log(JSON.stringify(report));
   else {
     for (const line of lines) console.log(line);
@@ -935,6 +962,17 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
         .map(e => `issue #${e.issue} (PR${e.prs.length === 1 ? '' : 's'} ${e.prs.slice(0, 3).join(', ')}${e.prs.length > 3 ? ` +${e.prs.length - 3} more` : ''})`)
         .join(', ');
       console.log(`Possibly-landed work ranks last, never dropped — ${mergedRefs.length} issue candidate${mergedRefs.length === 1 ? '' : 's'} a merged pull request referenced: ${shown}${mergedRefs.length > 3 ? ` +${mergedRefs.length - 3} more` : ''}. Emitted lines name the PRs to verify against.`);
+    }
+    // The prior-attempt evidence is named once the same way --contributor
+    // names it: unmergedRefs covers every checked candidate, so the notice
+    // can name issues the page bound kept off the lines too. Unlike the
+    // landed set it changes no ranking — a closed-unmerged reference is
+    // check-first evidence — and emitted lines carry the note in-band.
+    if (unmergedRefs.length > 0) {
+      const shown = unmergedRefs.slice(0, 3)
+        .map(e => `issue #${e.issue} (PR${e.prs.length === 1 ? '' : 's'} ${e.prs.slice(0, 3).join(', ')}${e.prs.length > 3 ? ` +${e.prs.length - 3} more` : ''})`)
+        .join(', ');
+      console.log(`Prior attempts closed unmerged — ${unmergedRefs.length} issue candidate${unmergedRefs.length === 1 ? '' : 's'} a pull request referenced but closed without merging: ${shown}${unmergedRefs.length > 3 ? ` +${unmergedRefs.length - 3} more` : ''}. Emitted lines name the PRs to check — nothing landed through them, so they never demote.`);
     }
     // And the check that could not finish is named the same way
     // --contributor names it: an absent mergedRefs entry for these issues
@@ -983,10 +1021,10 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       console.log('The issue scan reported incomplete results — the candidate pool may be larger than reported; a retry may return the full set.');
     }
     // The same partial coverage the mergedRefsUnknown count above names:
-    // the landed-work demotion and merged PR marks are lower bounds when
-    // some timelines could not be fully read.
+    // the landed-work demotion and merged PR marks, and the prior-attempt
+    // marks, are lower bounds when some timelines could not be fully read.
     if (sources.timelines?.partial === true) {
-      console.log('The merged-reference check completed for only some issues — landed-work marks and demotions are a lower bound; a candidate with no mark may still carry landed work.');
+      console.log('The merged-reference check completed for only some issues — landed-work marks and demotions, and prior-attempt marks, are a lower bound; a candidate with no mark may still carry landed work or a closed-unmerged attempt.');
     }
     console.log(`Suggestions only — nothing was written. Paste READY lines into ${queuePath} to queue them.`);
   }

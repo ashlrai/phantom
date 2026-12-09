@@ -138,6 +138,25 @@ export interface SupplyCandidate {
    * page bound kept off the list.
    */
   landedRefs?: readonly number[];
+  /**
+   * The pull requests that referenced this issue and closed without merging —
+   * the prior-attempt evidence --contributor surfaces as `unmergedRefs`
+   * marks. Only the --lane command sets it, from the same per-issue timeline
+   * read: a closed-unmerged reference is a completed attempt that landed
+   * nothing through that PR, so for a still-open issue the work either
+   * arrived another way or the approach was rejected — check-first evidence,
+   * never a demotion (nothing landed, so the candidate keeps its tier).
+   * planSupply reads it for the emitted line's in-band note only: a line
+   * naming the PRs appends a prior-attempt note so the worker checks master
+   * and the closed PR before assuming untouched supply. A candidate whose
+   * timeline check did not complete carries none — unknown stays unknown,
+   * never a guessed verdict. The contributor item path does not read the
+   * field: supplyContributorItems never emits it — the command repeats the
+   * references on the emitted item as `unmergedRefs` and keeps the
+   * report-wide `unmergedRefs` coverage for checked candidates the page
+   * bound kept off the list.
+   */
+  unmergedRefs?: readonly number[];
 }
 export type SupplySource = {
   status: 'ok' | 'unknown';
@@ -307,6 +326,18 @@ function landedPrs(candidate: SupplyCandidate): number[] {
   return [...new Set(refs.filter(pr => Number.isInteger(pr) && pr > 0))].sort((a, b) => a - b);
 }
 
+/** The deduped, sorted, positive-integer closed-unmerged PR numbers a
+ *  candidate's unmergedRefs carries — the prior-attempt evidence the
+ *  emitted-line note reads, under the same validation landedPrs applies:
+ *  an absent or empty list is no attempt verdict and entries that are not
+ *  positive integers never count, so unknown stays unknown rather than a
+ *  guessed note. */
+function unmergedPrs(candidate: SupplyCandidate): number[] {
+  const refs = candidate.unmergedRefs;
+  if (refs === undefined) return [];
+  return [...new Set(refs.filter(pr => Number.isInteger(pr) && pr > 0))].sort((a, b) => a - b);
+}
+
 export function planSupply(candidates: SupplyCandidate[], queue: string, lane: string, n: number) {
   const seen = new Set<string>();
   for (const line of queue.split(/\r?\n/)) {
@@ -398,7 +429,16 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
     const marks = supplyVettingMarks(candidate);
     const flaggedNote = marks === null ? ''
       : ` Note: tracker vetting marks (${vettingMarksSummary(marks)}) may be stale — verify the issue is still open, unowned and workable before implementing.`;
-    lines.push(`- READY RQ-SUPPLY-${hash} (P1, ${laneAttrs}, tier=work, repo=phantom${dataClass}, size<=200): ${title} Acceptance: Complete the work described in ${clean(candidate.source)} and add or update relevant tests.${guidance}${landedNote}${flaggedNote}`);
+    // An emitted prior-attempt line names its evidence in-band the same
+    // way: pull requests that referenced the issue and closed without
+    // merging are completed attempts that landed nothing through them —
+    // check-first evidence, never a demotion, so the candidate keeps its
+    // tier and the note tells the worker to check whether the work landed
+    // another way or the approach was rejected before implementing.
+    const attempted = unmergedPrs(candidate);
+    const unmergedNote = attempted.length === 0 ? ''
+      : ` Note: pull request${attempted.length === 1 ? '' : 's'} ${attempted.slice(0, 3).map(pr => `#${pr}`).join(', ')}${attempted.length > 3 ? ` +${attempted.length - 3} more` : ''} referenced this issue but closed without merging — a prior attempt that landed nothing; check whether the work landed another way or was rejected before implementing.`;
+    lines.push(`- READY RQ-SUPPLY-${hash} (P1, ${laneAttrs}, tier=work, repo=phantom${dataClass}, size<=200): ${title} Acceptance: Complete the work described in ${clean(candidate.source)} and add or update relevant tests.${guidance}${landedNote}${flaggedNote}${unmergedNote}`);
     if (isStarter(candidate)) {
       promoted++;
       // The leading tier is the unlanded, unflagged partition `ranked`

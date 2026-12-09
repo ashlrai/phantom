@@ -202,6 +202,7 @@ describe('fleet supply work', () => {
       inFlight: { issue: number; prs: number[]; claimActivity?: string }[];
       mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
       mergedRefsUnknown: number[];
+      unmergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
       flagged: { issue: number; assigned?: true; locked?: true; triageHold?: string[]; notWorkable?: string[] }[];
     } };
   };
@@ -717,6 +718,49 @@ describe('fleet supply work', () => {
     expect(clean.lines.join('\n')).not.toContain('merged pull request');
   });
 
+  it('notes prior-attempt candidates in-band without demoting them', () => {
+    // The same closed-unmerged evidence --contributor marks: a pull request
+    // that referenced the issue and closed without merging is a completed
+    // attempt that landed nothing. planSupply keeps the candidate in its
+    // tier — nothing landed, so there is no landed-work verdict to verify
+    // against — and an emitted line carries the check-first note naming
+    // the PRs so the worker checks master and the closed PR first.
+    const { lines } = planSupply([
+      { title: 'Attempted ordinary work', source: 'GitHub issue #1', unmergedRefs: [9001] },
+      { title: 'Clean starter work', source: 'GitHub issue #2', labels: ['good first issue'] },
+      { title: 'Clean ordinary work', source: 'GitHub issue #3' },
+      { title: 'Attempted landed work', source: 'GitHub issue #4', landedRefs: [9002], unmergedRefs: [9003, 9004] },
+    ], '', 'codex-personal', 5);
+    expect(lines).toHaveLength(4);
+    // Clean tier keeps starter-first order, then the landed tier: the
+    // attempted-only candidate keeps its clean position ahead of the
+    // landed one — the unmerged evidence never demotes.
+    const order = ['Clean starter work', 'Attempted ordinary work', 'Clean ordinary work', 'Attempted landed work'];
+    const positions = order.map(title => lines.findIndex(l => l.includes(title)));
+    expect(positions.every((p, i) => p >= 0 && (i === 0 || p > positions[i - 1]!))).toBe(true);
+    // The attempted line names the closed-unmerged PR and the check-first
+    // instruction; clean lines carry no such note.
+    expect(lines[0]).not.toContain('closed without merging');
+    expect(lines[2]).not.toContain('closed without merging');
+    expect(lines[1]).toContain('pull request #9001 referenced this issue but closed without merging');
+    expect(lines[1]).toContain('a prior attempt that landed nothing');
+    expect(lines[1]).toContain('check whether the work landed another way or was rejected before implementing');
+    // A candidate carrying both outcomes names both notes — the landed
+    // verify-first evidence and the prior-attempt evidence are
+    // independent doubts on the same line.
+    expect(lines[3]).toContain('merged pull request #9002 referenced this issue');
+    expect(lines[3]).toContain('pull requests #9003, #9004 referenced this issue but closed without merging');
+    // An absent or invalid refs list is no attempt verdict: the candidate
+    // stays unmarked, the same unknown-stays-unknown rule landedRefs keeps.
+    const clean = planSupply([
+      { title: 'Empty refs', source: 'GitHub issue #8', unmergedRefs: [] },
+      { title: 'Bad refs', source: 'GitHub issue #9', unmergedRefs: [0, -4] },
+    ], '', 'codex-personal', 5);
+    expect(clean.lines[0]).toContain('Empty refs');
+    expect(clean.lines[1]).toContain('Bad refs');
+    expect(clean.lines.join('\n')).not.toContain('closed without merging');
+  });
+
   it('demotes issue candidates a merged pull request referenced and names them in mergedRefs', async () => {
     const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
     try {
@@ -830,6 +874,81 @@ describe('fleet supply work', () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  it('reports closed-unmerged attempts under unmergedRefs and notes emitted lines without demoting', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const issueCandidate = (n: number, title: string) => ({
+        title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+        guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+      });
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        readIssues: async () => [
+          issueCandidate(8585, 'Attempted issue work'),
+          issueCandidate(8586, 'Clean issue work'),
+        ],
+        readMergedRefs: async (issue: number) => issue === 8585
+          ? { refs: [], truncated: false, unmerged: [8587] }
+          : { refs: [], truncated: false },
+      });
+      expect(code).toBe(0);
+      // The report names the attempt in the same {issue, prs} shape
+      // mergedRefs keeps — the same coverage every checked candidate gets,
+      // not just the emitted page.
+      expect(report.unmergedRefs).toEqual([{ issue: 8585, prs: [8587] }]);
+      expect(report.mergedRefs).toEqual([]);
+      expect(report.mergedRefsUnknown).toEqual([]);
+      // Nothing landed through the closed PR, so the candidate keeps its
+      // clean-tier position — scan order puts the attempted issue first —
+      // and the emitted line names the PR in-band as check-first evidence.
+      const attemptedAt = report.lines.findIndex(l => l.includes('Attempted issue work'));
+      const cleanAt = report.lines.findIndex(l => l.includes('Clean issue work'));
+      expect(attemptedAt).toBeGreaterThanOrEqual(0);
+      expect(attemptedAt).toBeLessThan(cleanAt);
+      expect(report.lines[attemptedAt]).toContain('pull request #8587 referenced this issue but closed without merging');
+      expect(report.lines[attemptedAt]).toContain('a prior attempt that landed nothing');
+      expect(report.lines[attemptedAt]).toContain('check whether the work landed another way or was rejected before implementing');
+      expect(report.lines.filter(l => l.includes('closed without merging'))).toHaveLength(1);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('flags a page-bound-truncated unmerged walk as partial evidence in the lane report', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const issueCandidate = (n: number, title: string) => ({
+        title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+        guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+      });
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        readIssues: async () => [
+          issueCandidate(8585, 'Attempted issue work'),
+          issueCandidate(8586, 'Clean issue work'),
+        ],
+        readMergedRefs: async (issue: number) => issue === 8585
+          ? { refs: [], truncated: true, unmerged: [8700] }
+          : { refs: [], truncated: false },
+      });
+      expect(code).toBe(0);
+      // The walk found a real closed-unmerged reference inside the bound,
+      // so the entry carries it — flagged truncated, a lower bound on the
+      // attempts that exist — and the issue joins mergedRefsUnknown like
+      // the merged half's truncated reads: pages past the bound were never
+      // read, so the check stays open alongside the found evidence.
+      expect(report.unmergedRefs).toEqual([{ issue: 8585, prs: [8700], truncated: true }]);
+      expect(report.mergedRefsUnknown).toEqual([8585]);
+      expect(report.sources.timelines).toEqual({ status: 'ok', count: 2, partial: true });
+      // The found attempt is still real evidence: the emitted line names
+      // it in-band even though the walk was partial.
+      const attemptedAt = report.lines.findIndex(l => l.includes('Attempted issue work'));
+      expect(report.lines[attemptedAt]).toContain('pull request #8700 referenced this issue but closed without merging');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   it('reads no timelines and reports the source ok-empty when no issue candidates exist', async () => {
     const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
     try {
@@ -886,7 +1005,46 @@ describe('fleet supply work', () => {
       // The source line and its caveat carry the same partial reading: one
       // timeline read returned, so the marks are a lower bound, not a miss.
       expect(text).toContain('timelines: 1 (partial)');
-      expect(text).toContain('landed-work marks and demotions are a lower bound');
+      expect(text).toContain('prior-attempt marks, are a lower bound');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('prints the prior-attempt notice and the check-first line note in text mode', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const issueCandidate = (n: number, title: string) => ({
+        title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+        guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+      });
+      const out: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+      expect(await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5'], {
+        ...supplyDeps(root),
+        readIssues: async () => [issueCandidate(8585, 'Attempted work'), issueCandidate(8586, 'Clean work')],
+        readMergedRefs: async (issue: number) => issue === 8585
+          ? { refs: [], truncated: false, unmerged: [8587] }
+          : { refs: [], truncated: false },
+      })).toBe(0);
+      const text = out.join('\n');
+      // The attempted candidate's own line carries the check-first note
+      // naming the closed-unmerged PR — the instruction reaches the
+      // worker in-band, the same way the landed note does.
+      expect(text).toContain('pull request #8587 referenced this issue but closed without merging');
+      expect(text).toContain('a prior attempt that landed nothing');
+      // The evidence is named once in a summary notice like the landed
+      // ranking's — and it claims no demotion, because none happens.
+      expect(text.match(/Prior attempts closed unmerged/g)).toHaveLength(1);
+      expect(text).toContain('issue #8585 (PR 8587)');
+      expect(text).toContain('never demote');
+      // The notice sits between the READY lines and the counts, after the
+      // landed ranking block — the attempted issue emitted first in scan
+      // order, proving the suggestion kept its clean-tier position.
+      const attemptedLine = text.indexOf('READY RQ-SUPPLY-');
+      const noticeAt = text.indexOf('Prior attempts closed unmerged');
+      expect(attemptedLine).toBeGreaterThanOrEqual(0);
+      expect(noticeAt).toBeGreaterThan(attemptedLine);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
@@ -3037,7 +3195,7 @@ describe('fleet supply work', () => {
         // the mergedRefs marks it produced are a lower bound on the
         // references that exist — and the source block names the doubt.
         expect(text).toContain('timelines: 1 (partial)');
-        expect(text).toContain('merged PR marks are a lower bound');
+        expect(text).toContain('merged and unmerged PR marks are a lower bound');
         const item8585 = text.indexOf('GitHub issue #8585');
         const item8582 = text.indexOf('GitHub issue #8582');
         const caveatAt = text.indexOf('merged-refs unknown');
@@ -3149,7 +3307,7 @@ describe('fleet supply work', () => {
         // Both reads returned so the source reports ok — flagged partial,
         // since the found references are a lower bound on what exists.
         expect(text).toContain('timelines: 2 (partial)');
-        expect(text).toContain('merged PR marks are a lower bound');
+        expect(text).toContain('merged and unmerged PR marks are a lower bound');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
