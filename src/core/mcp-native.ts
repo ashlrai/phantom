@@ -53,9 +53,6 @@ import { desktopOperatorTools } from './desktop/operator-mcp.js';
 import { selfSurfaceTools } from './desktop/self-surface-mcp.js';
 import { fixedOwnerConfigDir, fixedOwnerRunsDir, type OwnerThreadSettings } from './comms/owner-channel.js';
 import type { OwnerThreadReadFilter } from './comms/owner-thread.js';
-import type { CommsDraftsFilter, CommsDraftStatusFilter, CommsInboxFilter } from './comms-agent/run.js';
-import type { CommsTransport } from './comms-agent/policy.js';
-import type { MailClass } from './comms-agent/triage.js';
 
 // Handler-only dependencies are imported lazily inside each handler so
 // `tools/list` pays for schemas and the safety gate only — not the ~300-file
@@ -1791,51 +1788,11 @@ const TOOLS: NativeToolImpl[] = [
     }, additionalProperties: false },
     safety: 'read',
     handler: async args => {
-      const { commsDrafts, COMMS_DRAFTS_CONTAINS_MAX, COMMS_DRAFTS_LIMIT_MAX, COMMS_DRAFTS_TO_MAX } = await import('./comms-agent/run.js');
+      const { commsDrafts, parseCommsAgentDraftsArgs } = await import('./comms-agent/run.js');
       const { commsRunsRoot } = await import('./comms-agent/store.js');
-      const { COMMS_TRANSPORTS, isCommsTransport } = await import('./comms-agent/policy.js');
-      const { parseSince } = await import('./fleet/agent-messages.js');
-      const transport = args.transport;
-      if (transport !== undefined && (typeof transport !== 'string' || !isCommsTransport(transport))) {
-        throw new Error(`transport must be one of: ${COMMS_TRANSPORTS.join(', ')}.`);
-      }
-      const to = args.to;
-      if (to !== undefined && (typeof to !== 'string' || to.trim() === '' || to.length > COMMS_DRAFTS_TO_MAX)) {
-        throw new Error(`to must be a non-empty recipient of at most ${COMMS_DRAFTS_TO_MAX} characters.`);
-      }
-      const contains = args.contains;
-      if (contains !== undefined && (typeof contains !== 'string' || contains.trim() === '' || contains.length > COMMS_DRAFTS_CONTAINS_MAX)) {
-        throw new Error(`contains must be a non-empty needle of at most ${COMMS_DRAFTS_CONTAINS_MAX} characters.`);
-      }
-      const id = args.id;
-      if (id !== undefined && (typeof id !== 'string' || id.trim() === '' || id.length > 128)) {
-        throw new Error('id must be a non-empty draft id of at most 128 characters.');
-      }
-      const messageId = args.messageId;
-      if (messageId !== undefined && (typeof messageId !== 'string' || messageId.trim() === '' || messageId.length > 128)) {
-        throw new Error('messageId must be a non-empty inbox message id of at most 128 characters.');
-      }
-      const limit = args.limit;
-      if (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > COMMS_DRAFTS_LIMIT_MAX)) {
-        throw new Error(`limit must be an integer between 1 and ${COMMS_DRAFTS_LIMIT_MAX}.`);
-      }
-      const filter: CommsDraftsFilter = {};
-      if (args.status !== undefined) filter.status = args.status as CommsDraftStatusFilter;
-      if (transport !== undefined) filter.transport = transport;
-      if (to !== undefined) filter.to = to.trim();
-      if (contains !== undefined) filter.contains = contains;
-      if (id !== undefined) filter.id = id.trim();
-      if (messageId !== undefined) filter.messageId = messageId.trim();
-      if (limit !== undefined) filter.limit = limit;
-      for (const key of ['since', 'before'] as const) {
-        const raw = args[key];
-        if (raw === undefined) continue;
-        if (typeof raw !== 'string') throw new Error(`${key} must be 15m, 2h, 1d, epoch ms or an ISO time.`);
-        const resolved = parseSince(raw);
-        if (resolved === null) throw new Error(`${key} must be 15m, 2h, 1d, epoch ms or an ISO time.`);
-        filter[key] = resolved;
-      }
-      return commsDrafts(commsRunsRoot(), filter);
+      const parsed = parseCommsAgentDraftsArgs(args);
+      if (!parsed.ok) throw new Error(parsed.error);
+      return commsDrafts(commsRunsRoot(), parsed.filter);
     },
   },
   {
@@ -1853,51 +1810,11 @@ const TOOLS: NativeToolImpl[] = [
     }, additionalProperties: false },
     safety: 'read',
     handler: async args => {
-      const { commsInbox, COMMS_DRAFTS_CONTAINS_MAX, COMMS_DRAFTS_LIMIT_MAX, COMMS_INBOX_FROM_MAX } = await import('./comms-agent/run.js');
+      const { commsInbox, parseCommsAgentInboxArgs } = await import('./comms-agent/run.js');
       const { commsRunsRoot } = await import('./comms-agent/store.js');
-      const { isCommsTransport } = await import('./comms-agent/policy.js');
-      const { MAIL_CLASSES } = await import('./comms-agent/triage.js');
-      const { parseSince } = await import('./fleet/agent-messages.js');
-      const transport = args.transport;
-      if (transport !== undefined && (typeof transport !== 'string' || !isCommsTransport(transport))) {
-        throw new Error('transport must be a Comms transport.');
-      }
-      const mailClass = args.class;
-      if (mailClass !== undefined && (typeof mailClass !== 'string' || !(MAIL_CLASSES as readonly string[]).includes(mailClass))) {
-        throw new Error(`class must be one of: ${MAIL_CLASSES.join(', ')}.`);
-      }
-      const from = args.from;
-      if (from !== undefined && (typeof from !== 'string' || from.trim() === '' || from.length > COMMS_INBOX_FROM_MAX)) {
-        throw new Error(`from must be a non-empty sender of at most ${COMMS_INBOX_FROM_MAX} characters.`);
-      }
-      const id = args.id;
-      if (id !== undefined && (typeof id !== 'string' || id.trim() === '' || id.length > 128)) {
-        throw new Error('id must be a non-empty message id of at most 128 characters.');
-      }
-      const contains = args.contains;
-      if (contains !== undefined && (typeof contains !== 'string' || contains.trim() === '' || contains.length > COMMS_DRAFTS_CONTAINS_MAX)) {
-        throw new Error('contains must be a non-empty string.');
-      }
-      const limit = args.limit;
-      if (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > COMMS_DRAFTS_LIMIT_MAX)) {
-        throw new Error(`limit must be an integer between 1 and ${COMMS_DRAFTS_LIMIT_MAX}.`);
-      }
-      const filter: CommsInboxFilter = {};
-      if (transport !== undefined) filter.transport = transport as CommsTransport;
-      if (mailClass !== undefined) filter.class = mailClass as MailClass;
-      if (from !== undefined) filter.from = from.trim();
-      if (id !== undefined) filter.id = id.trim();
-      if (contains !== undefined) filter.contains = contains;
-      if (limit !== undefined) filter.limit = limit;
-      for (const key of ['since', 'before'] as const) {
-        const raw = args[key];
-        if (raw === undefined) continue;
-        if (typeof raw !== 'string') throw new Error(`${key} must be 15m, 2h, 1d, epoch ms or an ISO time.`);
-        const resolved = parseSince(raw);
-        if (resolved === null) throw new Error(`${key} must be 15m, 2h, 1d, epoch ms or an ISO time.`);
-        filter[key] = resolved;
-      }
-      return commsInbox(commsRunsRoot(), {}, filter);
+      const parsed = parseCommsAgentInboxArgs(args);
+      if (!parsed.ok) throw new Error(parsed.error);
+      return commsInbox(commsRunsRoot(), {}, parsed.filter);
     },
   },
   {
