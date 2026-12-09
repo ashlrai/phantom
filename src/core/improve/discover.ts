@@ -2194,6 +2194,21 @@
  *     rather than counted, and only the fleet's own repository
  *     inherits the items since the ledgers describe this install's
  *     learned memory;
+ *   - the skill-nudge producer's own pass journal: the per-pass
+ *     {v:1, at, state, signals[], detail} rows
+ *     appendSkillNudgePass writes to
+ *     <runs>/metrics/improve-skill-nudge.jsonl on every completed
+ *     daemon skill-nudge off-tick pass (healthy passes included, so
+ *     the journal doubles as the pass's heartbeat) — a dark jobs
+ *     ledger, an unreadable termination journal, an empty fold over
+ *     readable ones or a reported failure recurring across days
+ *     becomes an item (skillNudgeBacklogItems below). Until now the
+ *     pass's whole result was dropped except for the tick ledger's
+ *     ok/error bit and the fold's private tail reads collapsed
+ *     missing, unreadable and not-file into one null, so a starved
+ *     drafting pipeline looked identical to a healthy quiet window.
+ *     Cells emit only at the recurring bars inside the window and
+ *     only for the fleet's own repository;
  *   - the learned-routing policy-assignment receipt store's own
  *     verdicts: the complete bounded read's sourceState
  *     (readPolicyAssignmentReceipts over
@@ -4393,6 +4408,7 @@ import { trajectoryRouteDiagnosticsBacklogItems } from './trajectory-route-diagn
 import { attemptCoverageBacklogItems } from './attempt-coverage-backlog.js';
 import { skillEvidenceBacklogItems } from './skill-evidence-backlog.js';
 import { skillJobsBacklogItems } from './skill-jobs-backlog.js';
+import { skillNudgeBacklogItems } from './skill-nudge-pass-backlog.js';
 import { learnedRoutingBacklogItems } from './learned-routing-backlog.js';
 import { precheckSkipBacklogItems } from './precheck-skip-backlog.js';
 import { precheckParkBacklogItems } from './precheck-park-backlog.js';
@@ -5262,6 +5278,38 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // read-only jobs fold; pending and unseen coverage is quoted, never
   // counted, and only the fleet's own repository inherits the items.
   await feed('skillJobsBacklogItems', () => skillJobsBacklogItems({ repo }));
+
+  // Skill-nudge producer pass journal
+  // (<runs>/metrics/improve-skill-nudge.jsonl): the daemon's
+  // skill-nudge off-tick job — syncSkillNudgesFromJobsLedger on the
+  // self-improvement cadence, folding the tail of metrics/jobs.jsonl
+  // plus the synthesized job_terminated rows the runs-root
+  // dispatch-events.log, queue/job-stops.jsonl and
+  // queue/stuck-jobs.jsonl carry into candidate shadow skill cards,
+  // the only scheduled producer feeding the card ledger while the
+  // verified pipeline stays dormant — ended in a {state, folded,
+  // candidates} result the tick wrapper computed then dropped except
+  // for the ok/error bit, and the fold underneath collapsed the three
+  // termination journals' missing, unreadable and not-file reads into
+  // the same null a healthy empty one gave: a dark evidence pipeline
+  // or a starved drafting fold looked identical to a healthy quiet
+  // window. appendSkillNudgePass now journals every completed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that reported or
+  // threw a failure; a signal cell (a dark ledger's
+  // 'src-<name>-<state>', 'empty-fold', 'pass-error') emits only at
+  // the recurring bars of three adverse rows across two distinct UTC
+  // days inside the window AND only while the signal's last sighting
+  // sits inside the 24-hour recency bound with no clean pass after it
+  // — a recovered condition never queues a session. There is
+  // deliberately no stall item: the pass launches only while
+  // self-improvement is armed on the off-tick cadence, so silence is
+  // a designed absence this fold cannot distinguish from a dead
+  // daemon. A missing journal reads as empty while an unreadable one
+  // emits the degraded-source item alone, and items emit only for
+  // the fleet's own repository since the machinery is this install's
+  // daemon.
+  await feed('skillNudgeBacklogItems', () => skillNudgeBacklogItems({ repo }));
 
   // Learned-routing assignment receipts: the causal admission channel's
   // own store verdict — degraded bounded reads, the armed-but-missing

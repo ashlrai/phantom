@@ -1,5 +1,5 @@
 /** Inert fixtures only. No provider calls, real home or credentials. */
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -933,5 +933,63 @@ describe('syncSkillNudgesFromJobsLedger', () => {
     const result = await syncSkillNudgesFromJobsLedger({ runsDir, now: NOW });
     expect(result).toMatchObject({ state: 'missing', folded: 0, candidates: 0 });
     expect(result.jobsPath).toBe(join(runsDir, 'metrics', 'jobs.jsonl'));
+  });
+
+  it('reports every evidence ledger\'s read state — the per-source map the pass journal folds', async () => {
+    const runsDir = join(directory, 'runs-sources');
+    mkdirSync(join(runsDir, 'metrics'), { recursive: true });
+    mkdirSync(join(runsDir, 'queue'), { recursive: true });
+    writeFileSync(join(runsDir, 'metrics', 'jobs.jsonl'),
+      [launch('RQ-A'), outcome('RQ-A', 'MERGED')].join('\n'));
+    writeFileSync(join(runsDir, 'queue', 'job-stops.jsonl'),
+      line({ at: '2026-10-28T14:10:00Z', id: 'RQ-K1', pids: [11], outcome: 'stopped', by: 'stuck-jobs' }));
+    // A directory at the dispatch log path reports 'not-file', never 'missing'.
+    mkdirSync(join(runsDir, 'dispatch-events.log'), { recursive: true });
+    // queue/stuck-jobs.jsonl stays absent — a designed-absence 'missing'.
+    const result = await syncSkillNudgesFromJobsLedger({ runsDir, now: NOW });
+    expect(result.state).toBe('read');
+    expect(result.sources).toEqual({
+      jobs: { state: 'read', truncated: false },
+      dispatchEvents: { state: 'not-file', truncated: false },
+      jobStops: { state: 'read', truncated: false },
+      stuckJobs: { state: 'missing', truncated: false },
+    });
+  });
+
+  it('reports supplied text overrides as reads and explicit null overrides as missing', async () => {
+    const result = await syncSkillNudgesFromJobsLedger({
+      jobsText: [launch('RQ-A'), outcome('RQ-A', 'MERGED')].join('\n'),
+      eventsText: '2026-10-28T14:50:00Z REAP TIMEOUT RQ-T1 lane=codex age=3700s limit=3600s',
+      stopsText: null,
+      ghostsText: null,
+      now: NOW,
+    });
+    expect(result.state).toBe('read');
+    expect(result.sources).toEqual({
+      jobs: { state: 'read', truncated: false },
+      dispatchEvents: { state: 'read', truncated: false },
+      jobStops: { state: 'missing', truncated: false },
+      stuckJobs: { state: 'missing', truncated: false },
+    });
+  });
+
+  it('reports only the jobs source when the jobs ledger itself is dark', async () => {
+    const runsDir = join(directory, 'runs-dark');
+    const result = await syncSkillNudgesFromJobsLedger({ runsDir, now: NOW });
+    expect(result.state).toBe('missing');
+    // The fold never reached the termination reads — they stay
+    // unreported rather than guessed.
+    expect(result.sources).toEqual({ jobs: { state: 'missing', truncated: false } });
+  });
+
+  it('reports only the jobs source on an aborted pass — the fold never ran', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const result = await syncSkillNudgesFromJobsLedger({
+      jobsText: [launch('RQ-A'), outcome('RQ-A', 'MERGED')].join('\n'),
+      signal: controller.signal, now: NOW,
+    });
+    expect(result).toMatchObject({ state: 'read', folded: 0, candidates: 0 });
+    expect(result.sources).toEqual({ jobs: { state: 'read', truncated: false } });
   });
 });

@@ -930,6 +930,8 @@
 /test/improve-shadow-route-backlog.test.ts @masonwyatt23
 /test/improve-skill-evidence-backlog.test.ts @masonwyatt23
 /test/improve-skill-jobs-backlog.test.ts @masonwyatt23
+/test/improve-skill-nudge-pass-backlog.test.ts @masonwyatt23
+/test/improve-skill-nudge-pass-journal.test.ts @masonwyatt23
 /test/improve-skill-outcome-backlog.test.ts @masonwyatt23
 /test/improve-slack-bridge-backlog.test.ts @masonwyatt23
 /test/improve-slack-outbound-backlog.test.ts @masonwyatt23

@@ -20,7 +20,13 @@ import { readSkillCardCorpus, recordSkillCard, sanitizeSkillCard } from './skill
 import { hasRevertEvidence } from './slot-yield.js';
 import {
   readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE, type LedgerReadState,
+  type LedgerTailRead, type LedgerTailState,
 } from '../router/outcomes.js';
+import type { SkillNudgeSourceName, SkillNudgeSourceRead } from './skill-nudge-sources.js';
+
+/** The source contract lives in skill-nudge-sources.ts — a leaf module so discovery feeds can name the sources without this module's graph; re-exported here for consumers. */
+export { SKILL_NUDGE_SOURCE_NAMES } from './skill-nudge-sources.js';
+export type { SkillNudgeSourceName, SkillNudgeSourceRead } from './skill-nudge-sources.js';
 
 export type SkillNudgeJob = Pick<MetricsJob,
   'id' | 'lane' | 'outcome' | 'reverted' | 'retries' | 'recuts' | 'failureClass'>;
@@ -645,12 +651,44 @@ export interface SkillNudgeSyncResult {
   folded: number;
   /** Candidate cards nudgeSkillsFromJobs actually persisted this pass. */
   candidates: number;
+  /**
+   * Per-ledger read states — which of the four evidence sources the
+   * fold read and what each reported (SKILL_NUDGE_SOURCE_NAMES order).
+   * Present on every pass that reached a source read; absent on the
+   * error path, where a pass that threw measured nothing — unknown
+   * stays unknown, never a guessed 'read'.
+   */
+  sources?: Partial<Record<SkillNudgeSourceName, SkillNudgeSourceRead>>;
+  /** Bounded failure text when state is 'error'; absent otherwise. */
+  error?: string;
 }
 
-/** Bounded tail text for one evidence file; any non-read state folds as absent. */
-async function tailText(path: string): Promise<string | null> {
-  const read = await readLedgerTail(path);
-  return read.state === 'read' ? read.text : null;
+type SourceRead =
+  | { state: 'read'; truncated: boolean; text: string }
+  | { state: Exclude<LedgerTailState, 'read'>; truncated: boolean; text: null };
+
+/**
+ * Read one evidence ledger for the fold. A supplied *Text override
+ * reports 'read' — the evidence reached the fold by injection; an
+ * explicit null override reports 'missing' — the caller asserted no
+ * evidence, the same answer an absent file gives. Real reads go
+ * through readLedgerTail — the shared bounded no-follow tail every
+ * outcome consumer uses — so missing, unreadable and not-file stay
+ * distinct instead of collapsing into the private tailText's single
+ * null.
+ */
+async function readSource(
+  supplied: string | null | undefined,
+  read: () => Promise<LedgerTailRead>,
+): Promise<SourceRead> {
+  if (supplied !== undefined) {
+    return supplied === null
+      ? { state: 'missing', truncated: false, text: null }
+      : { state: 'read', truncated: false, text: supplied };
+  }
+  const tail = await read();
+  if (tail.state !== 'read') return { state: tail.state, truncated: false, text: null };
+  return { state: 'read', truncated: tail.truncated, text: tail.text };
 }
 
 /**
@@ -667,31 +705,43 @@ export async function syncSkillNudgesFromJobsLedger(
   const empty = { jobsPath, truncated: false, folded: 0, candidates: 0 };
   try {
     const now = (opts.now ?? (() => new Date()))();
-    const jobs = opts.jobsText !== undefined
-      ? { state: 'read' as const, text: opts.jobsText, truncated: false }
-      : await readLedgerTail(jobsPath);
-    if (jobs.state !== 'read') return { state: jobs.state, ...empty };
-    if (opts.signal?.aborted) return { state: 'read', ...empty, truncated: jobs.truncated };
+    const jobs = await readSource(opts.jobsText, () => readLedgerTail(jobsPath));
+    const jobsSource: SkillNudgeSourceRead = { state: jobs.state, truncated: jobs.truncated };
+    if (jobs.state !== 'read') return { state: jobs.state, ...empty, sources: { jobs: jobsSource } };
+    if (opts.signal?.aborted) {
+      return { state: 'read', ...empty, truncated: jobs.truncated, sources: { jobs: jobsSource } };
+    }
     const nowMs = now.getTime();
     // Termination evidence jobs.jsonl never gets — the watchdog's reap
     // kills and the stray-stop reaper's kill/ghost-close audit rows —
     // synthesized into the same outcome-row dialect learn-propose folds.
     // They precede the jobs tail so a recorded jobs.jsonl verdict stays
-    // authoritative: the fold is last-outcome-row-wins.
-    const [eventsText, stopsText, ghostsText] = await Promise.all([
-      opts.eventsText !== undefined ? opts.eventsText : tailText(join(runsDir, DISPATCH_EVENTS_LEDGER)),
-      opts.stopsText !== undefined ? opts.stopsText : tailText(join(runsDir, JOB_STOPS_LEDGER)),
-      opts.ghostsText !== undefined ? opts.ghostsText : tailText(join(runsDir, STUCK_JOBS_LEDGER)),
+    // authoritative: the fold is last-outcome-row-wins. Each read now
+    // reports its own state — a dark termination journal used to fold
+    // as the same null a healthy empty one gave.
+    const [eventsRead, stopsRead, ghostsRead] = await Promise.all([
+      readSource(opts.eventsText, () => readLedgerTail(join(runsDir, DISPATCH_EVENTS_LEDGER))),
+      readSource(opts.stopsText, () => readLedgerTail(join(runsDir, JOB_STOPS_LEDGER))),
+      readSource(opts.ghostsText, () => readLedgerTail(join(runsDir, STUCK_JOBS_LEDGER))),
     ]);
-    const synthesized = terminationOutcomeLedgerRows(jobs.text, eventsText, stopsText, ghostsText, nowMs);
+    const synthesized = terminationOutcomeLedgerRows(jobs.text, eventsRead.text, stopsRead.text, ghostsRead.text, nowMs);
     const folded = skillNudgeJobsFromLedger(
       synthesized === null ? jobs.text : `${synthesized}\n${jobs.text}`,
       opts.revertedPrKeys,
       nowMs,
     );
     const candidates = nudgeSkillsFromJobs(folded, now.toISOString());
-    return { state: 'read', jobsPath, truncated: jobs.truncated, folded: folded.length, candidates: candidates.length };
-  } catch {
-    return { state: 'error', ...empty };
+    return {
+      state: 'read', jobsPath, truncated: jobs.truncated,
+      folded: folded.length, candidates: candidates.length,
+      sources: {
+        jobs: jobsSource,
+        dispatchEvents: { state: eventsRead.state, truncated: eventsRead.truncated },
+        jobStops: { state: stopsRead.state, truncated: stopsRead.truncated },
+        stuckJobs: { state: ghostsRead.state, truncated: ghostsRead.truncated },
+      },
+    };
+  } catch (err) {
+    return { state: 'error', ...empty, error: err instanceof Error ? err.message : String(err) };
   }
 }
