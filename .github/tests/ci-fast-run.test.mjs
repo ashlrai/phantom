@@ -103,6 +103,7 @@ test('indented YAML error text starting with ok/not ok is preserved inside block
     '1..1',
   ].join('\r\n');
 
+  assert.deepEqual(failedTestFiles(tap), ['test/nested-tap.test.mjs']);
   assert.deepEqual(firstFailureLocation(tap), {
     file: 'test/nested-tap.test.mjs',
     line: '44',

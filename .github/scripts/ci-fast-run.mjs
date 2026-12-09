@@ -21,26 +21,38 @@ function normalizeSlashes(line) {
 export function failedTestFiles(log) {
   const found = new Set();
   let inTapFailure = false;
+  let blockIndent = -1;
   for (const raw of stripVTControlCharacters(log).split(/\r?\n/)) {
     const line = normalizeSlashes(raw);
+    if (inTapFailure && blockIndent >= 0) {
+      const indent = raw.match(/^(\s*)/)[1].length;
+      if (raw.trim() === '' || indent > blockIndent) continue;
+      blockIndent = -1;
+    }
     const vitest = /^\s*(?:FAIL|×|✗)\s+(?:(?:\|[^|]*\||[^\s/|]+)\s+)?((?:test|\.github\/tests|src\/web-ui)\/[^\s>]+\.test\.(?:tsx|ts|mjs))/.exec(line);
     if (vitest) found.add(vitest[1]);
     if (/^\s*not ok\s+\d+\b/.test(line)) {
       inTapFailure = true;
+      blockIndent = -1;
       const inline = TEST_FILE_AT.exec(line);
       if (inline) found.add(inline[1]);
       continue;
     }
     if (/^\s*(?:ok\s+\d+\b|1\.\.\d+)/.test(line)) {
       inTapFailure = false;
+      blockIndent = -1;
       continue;
     }
     if (inTapFailure) {
-      if (/^\s*location:\s*/.test(line)) {
+      const keyMatch = /^(\s*)(?:error|actual|expected):\s*(.*)$/.exec(raw);
+      if (keyMatch && /^[|>][+-]?$/.test(keyMatch[2].trim())) {
+        blockIndent = keyMatch[1].length;
+      } else if (/^\s*location:\s*/.test(line)) {
         const loc = TEST_FILE_AT.exec(line);
         if (loc) found.add(loc[1]);
       } else if (/^\s*\.\.\.\s*$/.test(line)) {
         inTapFailure = false;
+        blockIndent = -1;
       }
     }
   }
