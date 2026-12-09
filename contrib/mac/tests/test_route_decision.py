@@ -40,7 +40,59 @@ class TypedRouteObservation(unittest.TestCase):
         self.assertEqual(records[0]['duration_ms'], 20)
         request = json.loads((home / 'observed-request.json').read_text())
         self.assertEqual(request['task_class'], 'other')
+        # The sampled ready row's job id rides the request: it is the
+        # route.shadow-request.v1 -> route.shadow.v1 -> outcome join key
+        # every shadow fold resolves by. The fixture spec declares no
+        # work_class, so the tier-derived default stays.
+        self.assertEqual(request['job'], 'RQ-GATE-0')
+        self.assertNotIn('work_class', request)
         self.assertNotIn('prompt', json.dumps(request))
+
+    def test_request_carries_declared_work_class(self):
+        home = self.fixture({'schema': 'route.decision.v1', 'advisory': True,
+                             'lane': None, 'model': None, 'effort': None, 'speed_tier': None,
+                             'reason_codes': ['deterministic-fallback']})
+        q = home / '.ashlr-runs' / 'queue'
+        prompt = q / 'prompts' / 'RQ-SHADOW-1.md'
+        prompt.write_text('fixture prompt')
+        spec = json.dumps({'work_class': 'judgment'})
+        (q / 'ready.tsv').write_text(f'RQ-SHADOW-1\tphantom\tdevin\twork\t{prompt}\t{spec}\n')
+        result = tick(home)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        request = json.loads((home / 'observed-request.json').read_text())
+        self.assertEqual(request['job'], 'RQ-SHADOW-1')
+        self.assertEqual(request['work_class'], 'judgment')
+
+    def test_parked_row_carries_no_job(self):
+        home = self.fixture({'schema': 'route.decision.v1', 'advisory': True,
+                             'lane': None, 'model': None, 'effort': None, 'speed_tier': None,
+                             'reason_codes': ['deterministic-fallback']})
+        q = home / '.ashlr-runs' / 'queue'
+        prompt = q / 'prompts' / 'RQ-PARKED-1.md'
+        prompt.write_text('fixture prompt')
+        # Dispatcher parked-row shape: the lane column carries PARKED-DEP.<lane>.
+        (q / 'ready.tsv').write_text(f'RQ-PARKED-1\tphantom\tPARKED-DEP.devin\twork\t{prompt}\n')
+        result = tick(home)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        request = json.loads((home / 'observed-request.json').read_text())
+        self.assertNotIn('job', request)
+        self.assertEqual(self.records(home)[0]['status'], 'observed')
+
+    def test_malformed_job_id_is_omitted_not_fatal(self):
+        home = self.fixture({'schema': 'route.decision.v1', 'advisory': True,
+                             'lane': None, 'model': None, 'effort': None, 'speed_tier': None,
+                             'reason_codes': ['deterministic-fallback']})
+        q = home / '.ashlr-runs' / 'queue'
+        prompt = q / 'prompts' / 'bad-job!.md'
+        prompt.write_text('fixture prompt')
+        # An id outside the request schema's alphabet must not fail the
+        # whole decide call — the observation survives without a job.
+        (q / 'ready.tsv').write_text(f'bad job!\tphantom\tdevin\twork\t{prompt}\n')
+        result = tick(home)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        request = json.loads((home / 'observed-request.json').read_text())
+        self.assertNotIn('job', request)
+        self.assertEqual(self.records(home)[0]['status'], 'observed')
 
     def test_unavailable_cli_does_not_hold_launches(self):
         home = self.fixture(exit_code=1)

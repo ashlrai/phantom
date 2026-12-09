@@ -385,6 +385,11 @@ export async function buildShadowPolicyReport(opts: { runsDir?: string; policy?:
  * the shadow policy ranks is the one the request actually carried. Outcome
  * and quality evidence is evaluation-time, which is the point — the shadow
  * comparison asks what the policy would pick on accumulated evidence.
+ * dispatchd's probe also forwards the sampled ready row's job id as
+ * request.job (route-id-shaped, non-parked rows only) and its declared
+ * spec work_class as request.work_class — the fields every outcome join
+ * downstream resolves records by; a job-less request produces records
+ * that can never match an outcome.
  */
 export const SHADOW_REQUEST_SCHEMA = 'route.shadow-request.v1' as const;
 export const SHADOW_REQUESTS_LEDGER_RELATIVE = join('metrics', 'route.shadow-requests.jsonl');
