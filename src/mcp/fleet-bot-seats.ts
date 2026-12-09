@@ -13,24 +13,28 @@ import {
   parseAgentBusBotSeatsArgs, readAgentBusBotSeats,
 } from '../core/agents/bus-bot-seats-mcp.js';
 import type {
-  AgentBusBotSeatsDeps, AgentBusBotSeatsResult, AgentBusBotSeatEntry,
+  AgentBusBotSeatsArgs, AgentBusBotSeatsDeps, AgentBusBotSeatsResult, AgentBusBotSeatEntry,
 } from '../core/agents/bus-bot-seats-mcp.js';
 
+export type FleetBotSeatsArgs = AgentBusBotSeatsArgs;
 export type FleetBotSeatsDeps = AgentBusBotSeatsDeps;
 export type FleetBotSeatEntry = AgentBusBotSeatEntry;
 export type FleetBotSeatsResult = AgentBusBotSeatsResult;
 
 /** Validate MCP arguments into the shared roster read — the shared core parser. */
-export function parseFleetBotSeatsArgs(args: Record<string, unknown>): Record<string, never> | null {
+export function parseFleetBotSeatsArgs(args: Record<string, unknown>): FleetBotSeatsArgs | null {
   return parseAgentBusBotSeatsArgs(args);
 }
 
 /**
  * One fleet-wide seat roster through the shared `readBotSeats` read —
- * the shared core read `ashlr_agent_bus_bot_seats` runs identically.
+ * the shared core read `ashlr_agent_bus_bot_seats` runs identically,
+ * `seat`/`key` narrowing the same rows the CLI's `--seat`/`--key`
+ * flags keep.
  */
 export function readFleetBotSeats(
+  args: FleetBotSeatsArgs = {},
   deps: FleetBotSeatsDeps = {},
 ): Promise<FleetBotSeatsResult> {
-  return readAgentBusBotSeats(deps);
+  return readAgentBusBotSeats(args, deps);
 }
