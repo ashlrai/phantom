@@ -148,7 +148,13 @@
  *     silently going dark — job-latency's ci/merge phases, visit-sync's
  *     pr-ci and merge-queue stations and reward-feed's ciWallMs staying
  *     unknown — becomes work instead of sitting in a state file only
- *     the sync itself reads;
+ *     the sync itself reads; the pass journal beside it
+ *     (ciBoundarySyncPassBacklogItems below) carries the same job's
+ *     per-pass outcomes — an unreadable jobs ledger, a degraded dedup
+ *     state file, an all-failing gh budget, a saturated read cap or
+ *     malformed ledger lines recurring across days — so a producer
+ *     that keeps reporting ok while stamping nothing becomes work
+ *     instead of looking identical to a healthy quiet pass;
  *   - the cutoff-observation capture's own machinery health: the
  *     scheduler state and authenticated checkpoint ledger the daemon's
  *     daily enrollment-cutoff forensics capture keeps under the
@@ -4390,6 +4396,7 @@ import { postMergeBacklogItems } from './postmerge-backlog.js';
 import { proofOutcomeBacklogItems } from './proof-outcome-backlog.js';
 import { postMergeWatchBacklogItems } from './post-merge-watch-backlog.js';
 import { ciBoundarySyncBacklogItems } from './ci-boundary-sync-backlog.js';
+import { ciBoundarySyncPassBacklogItems } from './ci-boundary-pass-backlog.js';
 import { cutoffCaptureBacklogItems } from './cutoff-capture-backlog.js';
 import { ideationOutcomeBacklogItems } from './ideation-outcome-backlog.js';
 import { ideationTickBacklogItems } from './ideation-tick-backlog.js';
@@ -5069,6 +5076,39 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // state bound; a missing file is a clean empty source, and every cell
   // emits only for the fleet's own repository.
   await feed('ciBoundarySyncBacklogItems', () => ciBoundarySyncBacklogItems({ repo }));
+
+  // CI-boundary producer pass journal
+  // (<runs>/metrics/improve-ci-boundary-sync.jsonl): the daemon's
+  // ci-boundary-sync off-tick job — syncCiBoundaries on the
+  // self-improvement cadence, scanning the bounded jobs-ledger tail
+  // for published PRs, polling each candidate's check suite via gh
+  // and appending the real ci_start/ci_complete boundaries — ended
+  // in a {state, ledgerState, stateFile, ghReads, ghFailures,
+  // stampedStart, stampedComplete, pending, malformed} result the
+  // tick wrapper reduced to the ok/degraded/skipped verdict, and a
+  // reported 'error' carried no failure text at all: an unreadable
+  // jobs ledger, a degraded dedup state file, an all-failing gh
+  // budget, a saturated read cap or malformed ledger lines looked
+  // identical to a healthy pass stamping nothing new.
+  // appendCiBoundaryPass now journals every completed pass — healthy
+  // passes included, so the journal doubles as the pass's heartbeat —
+  // plus 'pass-error' rows for passes that reported or threw a
+  // failure; a signal cell (a dark ledger's 'src-ledger-<state>' or
+  // 'ledger-blocked', a degraded dedup file's 'src-statefile-<state>',
+  // 'gh-all-failed', 'gh-cap-saturated', 'ledger-malformed',
+  // 'pass-error') emits only
+  // at the recurring bars of three adverse rows across two distinct
+  // UTC days inside the window AND only while the signal's last
+  // sighting sits inside the 24-hour recency bound with no clean pass
+  // after it — a recovered condition never queues a session. There
+  // is deliberately no stall item: the pass launches only while
+  // self-improvement is armed on the off-tick cadence, so silence is
+  // a designed absence this fold cannot distinguish from a dead
+  // daemon. A missing journal reads as empty while an unreadable one
+  // emits the degraded-source item alone, and items emit only for
+  // the fleet's own repository since the machinery is this install's
+  // daemon.
+  await feed('ciBoundarySyncPassBacklogItems', () => ciBoundarySyncPassBacklogItems({ repo }));
 
   // Cutoff-observation capture health: the daemon's daily enrollment-cutoff
   // forensics capture keeps two durable files under the ASHLR_HOME fleet

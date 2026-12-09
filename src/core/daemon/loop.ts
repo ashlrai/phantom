@@ -5271,8 +5271,35 @@ export async function tick(
       // by state file plus ledger tail; launchOffTickJob keeps it single-flight.
       launchOffTickJob('ci-boundary-sync', async signal => {
         const { syncCiBoundaries } = await import('../fleet/ci-boundary-sync.js');
-        const result = await syncCiBoundaries({ signal });
-        return settleOffTickSyncState('ci-boundary-sync', result.state);
+        const { appendCiBoundaryPass, appendCiBoundaryPassError } = await import('../improve/ci-boundary-pass-journal.js');
+        let result;
+        try {
+          result = await syncCiBoundaries({ signal });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead fold leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendCiBoundaryPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('ci-boundary-sync: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a dark evidence
+        // pipeline (an unreadable jobs ledger, a degraded dedup state
+        // file, an all-failing gh budget, a saturated read cap,
+        // malformed ledger lines, a reported failure) stops looking
+        // identical to a healthy pass stamping nothing new. A journal
+        // problem must never surface as a pass failure.
+        try {
+          appendCiBoundaryPass(result);
+        } catch { /* pass journal is observability only */ }
+        // 'ledger-blocked' collapses every non-readable ledger state;
+        // name the read state so the degraded verdict says why.
+        const detail = result.state === 'ledger-blocked' && typeof result.ledgerState === 'string'
+          ? `ci-boundary-sync: jobs ledger ${result.ledgerState}` : undefined;
+        return settleOffTickSyncState('ci-boundary-sync', result.state, detail);
       }, { deadlineMs: TICK_PHASE_CI_BOUNDARY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Harness proposals: fold the same jobs-ledger tail plus the dispatch
       // event log into failure clusters and record the surviving

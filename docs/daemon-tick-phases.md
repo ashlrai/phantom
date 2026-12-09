@@ -388,7 +388,26 @@ timestamp, never the sync clock; dedup is the `metrics/ci-boundaries.json`
 state file plus the ledger tail, first stamp wins per job even when the
 PR head moves, gh reads per pass and per-job misses are capped, and an
 unreadable jobs ledger blocks every append. It is best-effort, never
-throws, and writes only under the runs dir.
+throws, and writes only under the runs dir. Every completed pass also
+journals one bounded row to `metrics/improve-ci-boundary-sync.jsonl`
+(`src/core/improve/ci-boundary-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the jobs-ledger tail read state, the dedup state file's read state and
+the pass's gh/stamp/settle/pending/malformed tallies; a dark evidence
+pipeline (a ledger the pass cannot read — blocking every append — or
+one missing under an armed fleet, a degraded dedup state file, gh
+reads failing wholesale or saturating the per-pass budget with work
+still pending, malformed ledger lines, a reported failure) now leaves
+recurring adverse rows (`pass-error`, `src-ledger-<state>`,
+`ledger-blocked`, `src-statefile-<state>`, `gh-all-failed`,
+`gh-cap-saturated`, `ledger-malformed`; 'missing' on the dedup state
+file is a designed first-run absence and emits no signal) that
+`ci-boundary-pass-backlog.ts` folds into `improve discover` — three
+adverse rows across two UTC days, still seen inside the last day, no
+clean pass since — instead of looking identical to a healthy pass over
+a quiet fleet. There is no stall item: the job launches only while
+self-improvement is armed on the cadence, so silence is a designed
+absence.
 A `judge-playbook-sync` off-tick job on the same `selfImprove` cadence —
 launched only while `foundry.acePlaybook` is enabled — folds the
 judge-trace ledger's qualified verdict/outcome record into `judge`
