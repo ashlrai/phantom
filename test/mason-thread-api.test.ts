@@ -10,14 +10,14 @@ import { createOwnerThreadApi, VERSE_MASON_THREAD_PATH as PATH } from '../src/co
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 
 const NOW = Date.parse('2026-11-19T12:00:00Z');
-const settings = { owners: { desktop: 'local-owner' }, secretHandles: {}, confirmed: true, team: [{ channel: 'bus' as const, id: 'local-owner' }] };
+const settings = { owners: { desktop: 'local-owner' }, secretHandles: {}, imessageBridge: 'off' as const, confirmed: true, team: [{ channel: 'bus' as const, id: 'local-owner' }] };
 let runsDir: string;
 beforeEach(() => { runsDir = mkdtempSync(join(tmpdir(), 'mason-api-')); });
 afterEach(() => { rmSync(runsDir, { recursive: true, force: true }); });
 
 async function call(query = '', method = 'GET', allowDispatch = true) {
   let status = 0, text = '';
-  const req = Object.assign(new PassThrough(), { url: PATH + query, method }) as IncomingMessage;
+  const req = Object.assign(new PassThrough(), { url: PATH + query, method }) as unknown as IncomingMessage;
   const res = { writeHead(code: number) { status = code; return this; }, end(body: string) { text = body; } } as unknown as ServerResponse;
   const api = createOwnerThreadApi({ runsDir, busRoot: join(runsDir, 'bus'), settings, now: () => NOW });
   const handled = await api({ cfg: {}, allowDispatch } as VerseApiContext, req, res, PATH, method);
@@ -68,4 +68,15 @@ it('slices the thread by channel, direction and contains query params', async ()
   expect((await call('?channel=Bad Channel')).status).toBe(400);
   expect((await call('?direction=sideways')).status).toBe(400);
   expect((await call('?contains=%20%20%20')).status).toBe(400);
+});
+
+it('validates the job query param on the shared printable-label rule', async () => {
+  expect((await call('?job=has%20space')).status).toBe(400);
+  expect((await call('?job=')).status).toBe(400);
+  expect((await call(`?job=${'x'.repeat(129)}`)).status).toBe(400);
+  // Owner-thread items carry no order-trace job links, so a valid job id is
+  // an honest empty slice — never an error and never a fabricated match.
+  const ok = await call('?job=RQ-ONE');
+  expect(ok.status).toBe(200);
+  expect(ok.body.items).toEqual([]);
 });

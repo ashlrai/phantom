@@ -67,6 +67,34 @@ it('links jobs from the inbox order trace and reports their state', async () => 
   expect(thread.items[0]).toMatchObject({ channel: 'telegram', also_on: ['slack'], state: 'RUNNING', job_ids: ['RQ-ONE'] });
 });
 
+it('slices the merged thread by job, keeping only items the order trace links to it', async () => {
+  const f = fixture();
+  const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const text = `${iso(NOW - 300_000)} [src:telegram id:job-link-a] fix the login page\n` +
+    `${iso(NOW - 200_000)} [src:telegram id:job-link-b] check the queue depth\n` +
+    `${iso(NOW - 100_000)} [src:telegram id:job-link-c] unrelated chatter\n`;
+  writeFileSync(join(dir, 'MASON-INBOX.md'), text);
+  const { parseInbox } = await import('../src/core/fleet/mason-inbox.js');
+  const entries = parseInbox(text);
+  // parseInbox answers newest-first — key each order by entry id, never by position.
+  const byId = (id: string) => entries.find(e => e.id === id)!;
+  const trace = async (): Promise<OrderTraceV1> => ({
+    ...(await noTrace()),
+    orders: [
+      { at: byId('job-link-a').at, source: byId('job-link-a').source, key: 'ka', jobs: [{ id: 'RQ-ONE', lane: null, state: 'launched', url: null }] },
+      { at: byId('job-link-b').at, source: byId('job-link-b').source, key: 'kb', jobs: [{ id: 'RQ-TWO', lane: null, state: 'queued', url: null }] },
+    ],
+  });
+  const base = { runsDir: f.runsDir, busRoot: join(f.runsDir, 'bus'), owner: f.owner, sinceMs: NOW - 86_400_000, now: NOW, trace };
+  const byJob = await readMasonThread({ ...base, job: 'RQ-ONE' });
+  expect(byJob.items.map(i => i.text)).toEqual(['fix the login page']);
+  expect(byJob.items[0]).toMatchObject({ job_ids: ['RQ-ONE'], state: 'RUNNING' });
+  expect((await readMasonThread({ ...base, job: 'RQ-TWO' })).items.map(i => i.text)).toEqual(['check the queue depth']);
+  // An item with no order-trace link and an unmatched job id are both honest empty slices.
+  expect((await readMasonThread({ ...base, job: 'RQ-MISSING' })).items).toEqual([]);
+});
+
 it('keeps jobs and skips the unknown gap when the trace inbox read was only tail-truncated', async () => {
   const f = fixture();
   const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
@@ -241,6 +269,31 @@ it('parses --before on the thread command and refuses a bad value', async () => 
   expect(thread.before).toBe('2026-11-19T11:58:00.000Z');
   expect(thread.items.map((i: { text: string }) => i.text)).toEqual(['cli older note']);
   expect(await cmdMason(['thread', '--before', 'soon'], deps)).toBe(2);
+});
+
+it('parses --job on the thread command, filters by linked jobs and refuses bad values', async () => {
+  const f = fixture();
+  const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  const iso = new Date(NOW - 300_000).toISOString();
+  writeFileSync(join(dir, 'MASON-INBOX.md'), `${iso} [src:telegram id:cli-job] fix the login page\n`);
+  const [entry] = (await import('../src/core/fleet/mason-inbox.js')).parseInbox(`${iso} [src:telegram id:cli-job] fix the login page\n`);
+  const trace = async (): Promise<OrderTraceV1> => ({
+    ...(await noTrace()),
+    orders: [{ at: entry!.at, source: entry!.source, key: 'k', jobs: [{ id: 'RQ-CLI', lane: null, state: 'launched', url: null }] }],
+  });
+  const deps = { runsDir: f.runsDir, busRoot: join(f.runsDir, 'bus'), owner: f.owner, now: NOW, trace };
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  // An explicit --since keeps the read inside the fixture window whatever the real clock says.
+  expect(await cmdMason(['thread', '--json', '--since', '2026-11-18T00:00:00.000Z', '--job', 'RQ-CLI'], deps)).toBe(0);
+  const thread = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
+  expect(thread.items.map((i: { text: string }) => i.text)).toEqual(['fix the login page']);
+  expect(await cmdMason(['thread', '--json', '--since', '2026-11-18T00:00:00.000Z', '--job', 'RQ-MISSING'], deps)).toBe(0);
+  expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).items).toEqual([]);
+  expect(await cmdMason(['thread', '--job', 'has space'], deps)).toBe(2);
+  expect(await cmdMason(['thread', '--job', 'x'.repeat(129)], deps)).toBe(2);
+  expect(await cmdMason(['thread', '--job'], deps)).toBe(2);
+  expect(await cmdMason(['thread', '--job', '--json'], deps)).toBe(2);
 });
 
 it('parses --channel, --direction and --contains on the thread command and refuses bad values', async () => {

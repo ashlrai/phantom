@@ -1,25 +1,25 @@
 /** `phm mason thread`: Mason's one thread across every channel, with each
  * message's reply state and linked jobs, sliced by --since/--before window,
- * --channel, --direction and --contains. Read-only: it never calls a channel
- * transport and sends nothing. Logic lives in core/comms/mason-thread.ts. */
+ * --channel, --direction, --contains and --job. Read-only: it never calls a
+ * channel transport and sends nothing. Logic lives in core/comms/mason-thread.ts. */
 import { join } from 'node:path';
 import { rejectUnknownOptions } from './args.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameOwnerThread } from '../core/agents/bus-cli-adapters.js';
 import { ashlrHome } from '../core/cloud/store.js';
 import { fixedOwnerConfigDir, fixedOwnerRunsDir, loadOwnerThreadSettings } from '../core/comms/owner-channel.js';
-import { MASON_THREAD_CHANNEL, masonThreadText, readMasonThread, type MasonThreadOptions } from '../core/comms/mason-thread.js';
+import { MASON_THREAD_CHANNEL, MASON_THREAD_JOB, masonThreadText, readMasonThread, type MasonThreadOptions } from '../core/comms/mason-thread.js';
 import { OWNER_THREAD_CONTAINS_MAX } from '../core/comms/owner-thread.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { cmdFleetMasonDigest, type MasonDigestCliDeps } from './fleet-mason-digest.js';
 
-const USAGE = 'usage: phm mason thread [--since <15m|2h|1d>] [--before <15m|2h|1d>] [--channel <name>] [--direction <inbound|outbound>] [--contains <text>] [--frame <cli>] [--json]\n       phm mason digest [--since 1h] [--post] [--json]';
+const USAGE = 'usage: phm mason thread [--since <15m|2h|1d>] [--before <15m|2h|1d>] [--channel <name>] [--direction <inbound|outbound>] [--contains <text>] [--job <id>] [--frame <cli>] [--json]\n       phm mason digest [--since 1h] [--post] [--json]';
 const DEFAULT_SINCE = '1d';
 
 export async function cmdMason(args: string[], overrides: Partial<MasonThreadOptions> = {}, digestDeps: MasonDigestCliDeps = {}): Promise<number> {
   if (args[0] === 'digest') return cmdFleetMasonDigest(args.slice(1), { runsDir: overrides.runsDir, ...digestDeps });
   if (args.includes('--help') || args.includes('-h')) { console.log(USAGE); return 0; }
-  const bad = args[0] !== 'thread' ? { message: `unknown mason command: ${args[0] ?? '(none)'}` } : rejectUnknownOptions(args.slice(1), { flags: ['--json'], values: ['--since', '--before', '--channel', '--direction', '--contains', '--frame'] });
+  const bad = args[0] !== 'thread' ? { message: `unknown mason command: ${args[0] ?? '(none)'}` } : rejectUnknownOptions(args.slice(1), { flags: ['--json'], values: ['--since', '--before', '--channel', '--direction', '--contains', '--job', '--frame'] });
   if (bad) { console.error(bad.message); console.error(USAGE); return 2; }
   const at = args.indexOf('--since');
   const beforeAt = args.indexOf('--before');
@@ -57,6 +57,16 @@ export async function cmdMason(args: string[], overrides: Partial<MasonThreadOpt
     }
     contains = raw;
   }
+  const jobAt = args.indexOf('--job');
+  let job: string | undefined;
+  if (jobAt >= 0) {
+    const raw = args[jobAt + 1];
+    // The same printable-label rule every bus read's --job shares.
+    if (raw === undefined || raw.startsWith('--') || !MASON_THREAD_JOB.test(raw)) {
+      console.error('--job takes a job id (printable label, 1-128 chars).'); console.error(USAGE); return 2;
+    }
+    job = raw;
+  }
   // The same --frame rule `phm comms thread` applies: one of the session
   // CLIs; a missing or unknown value is a usage error, and the first
   // occurrence wins like every other flag on this read.
@@ -75,6 +85,7 @@ export async function cmdMason(args: string[], overrides: Partial<MasonThreadOpt
     ...(channel === undefined ? {} : { channel }),
     ...(direction === undefined ? {} : { direction }),
     ...(contains === undefined ? {} : { contains }),
+    ...(job === undefined ? {} : { job }),
     owner: { runsDir, settings: loadOwnerThreadSettings(fixedOwnerConfigDir()) },
     ...overrides,
   });
