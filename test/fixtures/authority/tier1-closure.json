@@ -1916,6 +1916,7 @@
     "src/core/learning/policy-assignment-identity.ts",
     "src/core/learning/policy-assignment-receipts.ts",
     "src/core/learning/routing-assignment-receipt.ts",
+    "src/core/learning/selection-propensity.ts",
     "src/core/local-eval/classify.ts",
     "src/core/local-eval/compare.ts",
     "src/core/local-eval/configuration.ts",
