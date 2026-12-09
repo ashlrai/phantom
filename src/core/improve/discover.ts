@@ -4464,6 +4464,7 @@ import { reapEventsBacklogItems } from './reap-events-backlog.js';
 import { gapProposalBacklogItems } from './gap-proposal-backlog.js';
 import { recutLoopBacklogItems } from './recut-loop-backlog.js';
 import { judgeBacklogItems } from './judge-backlog.js';
+import { judgePlaybookPassBacklogItems } from './judge-playbook-pass-backlog.js';
 import { decisionsBacklogItems } from './decisions-backlog.js';
 import { autolandBacklogItems } from './autoland-backlog.js';
 import { loadBacklogItems } from './load-backlog.js';
@@ -6082,6 +6083,37 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // fleet's own repository inherits the items since every
   // judgeProposal call site is this install's merge path.
   await feed('judgeBacklogItems', () => judgeBacklogItems({ repo }));
+
+  // Judge-playbook producer pass journal
+  // (<runs>/metrics/improve-judge-playbook-sync.jsonl): the daemon's
+  // judge-playbook-sync off-tick job — syncJudgePlaybookLessons on the
+  // self-improvement cadence, launched only while foundry.acePlaybook
+  // is enabled, folding the judge-trace ledger's qualified
+  // verdict↔outcome record into 'judge' playbook lessons, the only
+  // scheduled producer feeding the channel manager.ts renders into
+  // every judgeProposal prompt under the same flag — ended in a
+  // {state, traces, engines, resolved, lessons, written, curated}
+  // result the tick wrapper reduced to the ok/skipped/degraded
+  // verdict, and a reported 'error' carried no failure text at all:
+  // an untrustworthy bounded trace read — which writes no lessons AND
+  // leaves judge-backlog reading the same degraded source as empty —
+  // looked identical to a healthy pass over a quiet judge window.
+  // appendJudgePlaybookPass now journals every completed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that reported or
+  // threw a failure; a signal cell ('src-traces-degraded',
+  // 'pass-error') emits only at the recurring bars of three adverse
+  // rows across two distinct UTC days inside the window AND only
+  // while the signal's last sighting sits inside the 24-hour recency
+  // bound with no clean pass after it — a recovered condition never
+  // queues a session. There is deliberately no stall item: the pass
+  // launches only while self-improvement is armed and acePlaybook is
+  // enabled on the off-tick cadence, so silence is a designed absence
+  // this fold cannot distinguish from a dead daemon. A missing journal
+  // reads as empty while an unreadable one emits the degraded-source
+  // item alone, and items emit only for the fleet's own repository
+  // since the machinery is this install's daemon.
+  await feed('judgePlaybookPassBacklogItems', () => judgePlaybookPassBacklogItems({ repo }));
 
   // Fleet decisions ledger: the merge machinery's own lifecycle record —
   // per (failure kind, engine), the 'judged' rows whose

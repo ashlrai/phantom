@@ -268,6 +268,8 @@ export interface JudgePlaybookSyncResult {
   written: number;
   /** Whether curate('judge') ran this pass. */
   curated: boolean;
+  /** Bounded failure text when state is 'error'; absent otherwise. */
+  error?: string;
 }
 
 export interface JudgePlaybookSyncOptions {
@@ -366,7 +368,7 @@ export async function syncJudgePlaybookLessons(
       written,
       curated,
     };
-  } catch {
-    return emptyResult('error');
+  } catch (err) {
+    return { ...emptyResult('error'), error: err instanceof Error ? err.message : String(err) };
   }
 }

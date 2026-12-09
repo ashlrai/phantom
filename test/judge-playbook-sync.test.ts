@@ -371,6 +371,9 @@ describe('syncJudgePlaybookLessons', () => {
       readTraces: () => { throw new Error('boom'); },
     });
     expect(result.state).toBe('error');
+    // The bounded failure text rides the result so the pass journal can
+    // record what the catch-all discarded before.
+    expect(result.error).toContain('boom');
   });
 });
 

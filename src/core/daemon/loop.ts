@@ -5554,7 +5554,28 @@ export async function tick(
       if ((liveCfg.foundry as Record<string, unknown>)?.['acePlaybook'] === true) {
         launchOffTickJob('judge-playbook-sync', async signal => {
           const { syncJudgePlaybookLessons } = await import('../fleet/judge-playbook-sync.js');
-          const result = await syncJudgePlaybookLessons({ signal });
+          const { appendJudgePlaybookPass, appendJudgePlaybookPassError } = await import('../improve/judge-playbook-pass-journal.js');
+          let result;
+          try {
+            result = await syncJudgePlaybookLessons({ signal });
+          } catch (err) {
+            // The pass never reported — journal the throw before the
+            // tick wrapper settles it, so a dead fold leaves a durable
+            // trace instead of only the tick ledger's error bit.
+            try {
+              appendJudgePlaybookPassError(err instanceof Error ? err.message : String(err));
+            } catch { /* pass journal is observability only */ }
+            throw err;
+          }
+          if (signal.aborted) return skipTickPhase('judge-playbook-sync: aborted');
+          // Journal every completed pass — healthy rows included, so the
+          // journal doubles as the pass's heartbeat and an untrustworthy
+          // trace-ledger read or a reported failure stops looking
+          // identical to a healthy pass over a quiet judge window. A
+          // journal problem must never surface as a pass failure.
+          try {
+            appendJudgePlaybookPass(result);
+          } catch { /* pass journal is observability only */ }
           // 'disabled' is the designed absence — the acePlaybook gate closed
           // between launch check and sync; 'degraded'/'error' throw below.
           return settleOffTickSyncState('judge-playbook-sync',

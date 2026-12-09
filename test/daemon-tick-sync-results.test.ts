@@ -7,6 +7,7 @@ import { metricsProducerPassJournalPath } from '../src/core/improve/metrics-prod
 import { evalPrsExportPassJournalPath } from '../src/core/improve/eval-prs-export-pass-journal.js';
 import { modelRacePassJournalPath } from '../src/core/improve/model-race-pass-journal.js';
 import { reflectionPassJournalPath } from '../src/core/improve/reflection-pass-journal.js';
+import { judgePlaybookPassJournalPath } from '../src/core/improve/judge-playbook-pass-journal.js';
 
 const healthyReflection = () => ({
   report: { swarmsAnalyzed: 4, swarmsDone: 3, swarmsFailed: 1, successRate: 0.75, totalCostUsd: 1.5 }, reportPath: '/learn/reports/1.json',
@@ -314,6 +315,11 @@ it('settles judge-playbook-sync designed absences and failures under acePlaybook
   const first = await tickAcePlaybook();
   expect(first.reason).toBe('ok');
   expect(await settled('judge-playbook-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'judge-playbook-sync: disabled' });
+  // ...but the completed pass still journaled its heartbeat row — the
+  // designed absence is recorded evidence, not silence.
+  const judgeJournal = async () => (await readFile(judgePlaybookPassJournalPath(), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect((await judgeJournal()).at(-1)).toMatchObject({ state: 'ok', signals: [] });
+  expect((await judgeJournal()).at(-1)!.detail).toContain('state=disabled');
 
   resetOffTickJobsForTests();
   clearCadence();
@@ -321,6 +327,10 @@ it('settles judge-playbook-sync designed absences and failures under acePlaybook
   const second = await tickAcePlaybook();
   expect(second.reason).toBe('ok');
   expect(await settled('judge-playbook-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'judge-playbook-sync: degraded' });
+  // The untrustworthy trace read journals its own adverse row — the
+  // zero-filled tallies stay unprinted.
+  expect((await judgeJournal()).at(-1)).toMatchObject({ state: 'degraded', signals: ['src-traces-degraded'] });
+  expect((await judgeJournal()).at(-1)!.detail).toBe('state=degraded');
 }, 20_000);
 
 const tickCiRerun = async (): Promise<DaemonTick> => {
