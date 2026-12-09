@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -84,8 +84,9 @@ describe('phm lanes held', () => {
       return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
     };
     try {
-      await mkdir(join(dir, 'queue'), { recursive: true });
-      await writeFile(join(dir, 'queue', 'dispatch-events.log'), [
+      // dispatchd's ev() journal is the runs-ROOT dispatch-events.log; the
+      // queue/ namesake is the planner stream and is never read here.
+      await writeFile(join(dir, 'dispatch-events.log'), [
         `${stamp(9)} LAUNCH RQ-HLD1A1102X8 phantom heldlane mid`,
         `${stamp(8)} LAUNCH_DEFERRED RQ-HLD1A1102X8 HELD (requeued, backoff 1800s)`,
         `${stamp(7)} LAUNCH RQ-HLD2A1102X8 phantom heldlane mid`,

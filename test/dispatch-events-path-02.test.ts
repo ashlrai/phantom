@@ -1,8 +1,10 @@
 /**
- * dispatch-events-path-02 — the lane-streaks route reads the canonical
- * candidate order from dispatch-events-path.ts with real files and the
- * default reader: queue-only works, root-only works, queue wins when both
- * exist, and neither answers `unavailable`. Fake lanes only.
+ * dispatch-events-path-02 — the lane-streaks route reads the runs-ROOT
+ * dispatch journal with real files and the default reader: the root log
+ * works, the planner journal at queue/dispatch-events.log is a different
+ * stream and is never served, and a missing root answers `unavailable`.
+ * dispatchEventsCandidates keeps its queue-first order for planner-journal
+ * readers. Fake lanes only.
  */
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -27,6 +29,8 @@ const extraDirs: string[] = [];
 /** `YYYY-MM-DD HH:MM:SS` five minutes ago in the log's wall-clock convention. */
 const stamp = () => new Date(Date.now() - 5 * 60_000).toISOString().slice(0, 19).replace('T', ' ');
 const log = (lane: string) => `${stamp()} LAUNCH RQ-FX1A1102X8 fixture-repo ${lane} mid\n`;
+/** A planner-journal row: the queue stream's own vocabulary, never a dispatch event. */
+const plannerLog = () => `${stamp()} PLANNER_TICK run reason=idle free=2\n`;
 
 async function relocate(): Promise<string> {
   home = await mkdtemp(join(tmpdir(), 'runs-'));
@@ -42,8 +46,13 @@ async function envRunsDir(): Promise<string> {
 }
 
 async function writeEventsLog(runsDir: string, lane: string): Promise<void> {
+  await mkdir(runsDir, { recursive: true });
+  await writeFile(join(runsDir, 'dispatch-events.log'), log(lane));
+}
+
+async function writePlannerLog(runsDir: string): Promise<void> {
   await mkdir(join(runsDir, 'queue'), { recursive: true });
-  await writeFile(join(runsDir, 'queue', 'dispatch-events.log'), log(lane));
+  await writeFile(join(runsDir, 'queue', 'dispatch-events.log'), plannerLog());
 }
 
 afterEach(async () => {
@@ -89,19 +98,30 @@ describe('lane-streaks route with real files', () => {
     await writeFile(file, log(lane));
   };
 
-  it('reads the queue log when only queue/dispatch-events.log exists', async () => {
+  it('reads the runs-root journal when only dispatch-events.log exists', async () => {
     await relocate();
-    await writeLog('queue/dispatch-events.log', 'queue-fx-lane');
+    await writeLog('dispatch-events.log', 'root-fx-lane');
     const result = await call();
     expect(result.handled).toBe(true);
     expect(result.json).toMatchObject({ v: 1, source: 'ok', windowMinutes: 60 });
     expect(result.json.lanes).toEqual([
-      expect.objectContaining({ lane: 'queue-fx-lane', launches: 1 }),
+      expect.objectContaining({ lane: 'root-fx-lane', launches: 1 }),
     ]);
   });
 
-  it('falls back to the root log when only dispatch-events.log exists', async () => {
+  it('never serves the planner journal: queue/dispatch-events.log alone is unavailable', async () => {
     await relocate();
+    const runsDir = join(process.env.HOME!, '.ashlr-runs');
+    await writePlannerLog(runsDir);
+    const result = await call();
+    expect(result.status).toBe(200);
+    expect(result.json).toMatchObject({ v: 1, source: 'unavailable', lanes: [] });
+  });
+
+  it('reads the runs-root journal when both logs exist', async () => {
+    await relocate();
+    const runsDir = join(process.env.HOME!, '.ashlr-runs');
+    await writePlannerLog(runsDir);
     await writeLog('dispatch-events.log', 'root-fx-lane');
     const result = await call();
     expect(result.json).toMatchObject({ source: 'ok' });
@@ -110,28 +130,23 @@ describe('lane-streaks route with real files', () => {
     ]);
   });
 
-  it('prefers the queue log when both exist', async () => {
-    await relocate();
-    await writeLog('queue/dispatch-events.log', 'queue-fx-lane');
-    await writeLog('dispatch-events.log', 'root-fx-lane');
-    const result = await call();
-    expect(result.json.lanes).toEqual([
-      expect.objectContaining({ lane: 'queue-fx-lane', launches: 1 }),
-    ]);
-  });
-
-  it('answers unavailable when neither candidate exists', async () => {
+  it('answers unavailable when neither log exists', async () => {
     await relocate();
     const result = await call();
     expect(result.status).toBe(200);
     expect(result.json).toMatchObject({ v: 1, source: 'unavailable', lanes: [] });
   });
 
-  it('the CLI reader follows the same order on an explicit runs dir', async () => {
+  it('the CLI reader resolves the runs-root journal on an explicit runs dir', async () => {
     const runsDir = await relocate();
-    await mkdir(join(runsDir, 'queue'), { recursive: true });
-    await writeFile(join(runsDir, 'queue', 'dispatch-events.log'), log('queue-fx-lane'));
-    expect(await readDispatchEventsLog(runsDir)).toContain('queue-fx-lane');
+    await writeEventsLog(runsDir, 'root-fx-lane');
+    expect(await readDispatchEventsLog(runsDir)).toContain('root-fx-lane');
+  });
+
+  it('the CLI reader ignores the planner journal even when it exists', async () => {
+    const runsDir = await relocate();
+    await writePlannerLog(runsDir);
+    expect(await readDispatchEventsLog(runsDir)).toBeNull();
   });
 
   it('the default reader and the route honor ASHLR_RUNS_DIR outside the stubbed home', async () => {
@@ -139,8 +154,7 @@ describe('lane-streaks route with real files', () => {
     const previous = process.env.ASHLR_RUNS_DIR;
     try {
       await relocate();
-      await mkdir(join(runsDir, 'queue'), { recursive: true });
-      await writeFile(join(runsDir, 'queue', 'dispatch-events.log'), log('env-fx-lane'));
+      await writeEventsLog(runsDir, 'env-fx-lane');
       process.env.ASHLR_RUNS_DIR = runsDir;
       expect(await readDispatchEventsLog()).toContain('env-fx-lane');
       const result = await call();
