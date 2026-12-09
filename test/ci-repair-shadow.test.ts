@@ -6,6 +6,7 @@ type Input = Parameters<typeof projectCiRepairShadow>[0];
 type Group = Input['groups'][number];
 
 const HEAD = 'a'.repeat(40);
+const CLI_DOCS = 'test/cli-docs-drift.test.ts > docs/cli.md drift guard > committed doc matches fresh `phm --help` output byte-for-byte';
 const CLI = 'test/cli-reference-drift.test.ts > generated CLI reference > matches every current registry row byte-for-byte';
 const DOCS = 'test/docs-sync.test.ts > committed generated docs stay in sync > reports no drift across every local surface of the real checkout';
 const makeRun = (pr: number, head = pr.toString(16).padStart(40, '0'), runId = pr) => ({ pr, head, runId });
@@ -39,6 +40,16 @@ describe('CI repair shadow projection', () => {
       }],
     });
     expect(projectCiRepairShadow(makeReport(first, second))).toEqual(result);
+  });
+
+  it('covers the cli-docs generated surface alongside the other two assertions', () => {
+    const ids = parseBaselineFailures(`FAIL  |unit| ${CLI_DOCS}\nAssertionError: sanitized excerpt`).map(failure => failure.testId);
+    expect(ids).toEqual([CLI_DOCS]);
+    const candidate = projectCiRepairShadow(makeReport(makeGroup(CLI_DOCS))).candidates[0]!;
+    expect(candidate.repairClass).toBe('refresh-generated-docs');
+    expect(candidate.surfaces).toEqual(['cli-docs']);
+    const all = projectCiRepairShadow(makeReport(makeGroup(CLI_DOCS), makeGroup(CLI), makeGroup(DOCS))).candidates[0]!;
+    expect(all.surfaces).toEqual(['cli-docs', 'cli-reference', 'versioned-docs']);
   });
 
   it('never projects unrecognized, protected, PR-caused, or unconfirmed failures', () => {
