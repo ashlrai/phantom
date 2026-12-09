@@ -998,9 +998,10 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     expect(s.autonomousShipReadiness?.evidenceMatrix?.sources.find(
       (source) => source.id === 'post-merge',
     )).toMatchObject({ evidenceRole: 'forensics', eligibility: 'observational' });
+    const win = process.platform === 'win32';
     expect(s.cutoffCheckpoints).toMatchObject({
-      state: 'missing', freshness: 'unknown', releasedCheckpoints: 0,
-      captureScheduler: { sourceState: 'missing', state: 'due' },
+      state: win ? 'unsupported' : 'missing', freshness: win ? 'unsupported' : 'unknown', releasedCheckpoints: 0,
+      captureScheduler: { sourceState: win ? 'unsupported' : 'missing', state: win ? 'unsupported' : 'due' },
       authority: 'observation-only', evidenceRole: 'forensics', eligibility: 'observational',
       cutoffAuthority: false, denominatorComplete: false, policyEligible: false,
       rollbackProtected: false, historicalAuthority: false,
