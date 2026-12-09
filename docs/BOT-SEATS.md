@@ -186,7 +186,10 @@ gateway — both run the one shared adapter in
 `src/core/agents/bus-bot-seats-mcp.ts`, which the
 `src/mcp/fleet-bot-seats.ts` shim re-exports for the fleet surface —
 the same seat views `phm bots seats --json` computes minus the
-persist-on-read lifecycle write (`persisted: false`), with
+persist-on-read lifecycle write (`persisted: false`), narrowed by the
+same `phm bots seats --seat|--key` read filters (`seat` keeps rows
+whose seat id or participantId exactly equals the ref, `key` keeps
+seats holding a live claim whose key overlaps the v2 claim key), with
 secret-handle names and adapter internals kept out of the result, so a
 native-MCP agent reads the same roster, sees the same `unavailable`
 verdict and never reaches for the isolated fleet server or shells out

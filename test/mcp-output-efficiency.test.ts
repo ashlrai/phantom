@@ -327,9 +327,10 @@ describe('native MCP tool inventory', () => {
     expect(agentBusWorkClaimsBytes).toBeLessThanOrEqual(8252);
     const agentBusWorkStatuses = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work_statuses')!;
     const agentBusWorkStatusesBytes = Buffer.byteLength(JSON.stringify(agentBusWorkStatuses)) + 1;
-    // ashlr_agent_bus_work_statuses measured 7,283 bytes with its comma after
-    // its key claim-overlap filter joined the argument set; no headroom.
-    expect(agentBusWorkStatusesBytes).toBeLessThanOrEqual(7283);
+    // ashlr_agent_bus_work_statuses measured 8,247 bytes with its comma
+    // after its holder and open/claimable candidate filters joined the
+    // argument set; no headroom.
+    expect(agentBusWorkStatusesBytes).toBeLessThanOrEqual(8247);
     const commsInbox = addedTools.find(tool => tool.name === 'ashlr_comms_inbox')!;
     const commsInboxBytes = Buffer.byteLength(JSON.stringify(commsInbox)) + 1;
     // ashlr_comms_inbox measures 4,508 bytes with its comma after its key
@@ -361,11 +362,10 @@ describe('native MCP tool inventory', () => {
     expect(agentBusJoinBytes).toBeLessThanOrEqual(4969);
     const agentBusWorkFeed = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work_feed')!;
     const agentBusWorkFeedBytes = Buffer.byteLength(JSON.stringify(agentBusWorkFeed)) + 1;
-    // ashlr_agent_bus_work_feed measures 9,190 bytes with its comma — the
-    // 8,437 ceiling was outgrown by the claim-key overlap `key` filter's
-    // description clause and schema property without a re-measure; this
-    // restores the honest bound. No headroom.
-    expect(agentBusWorkFeedBytes).toBeLessThanOrEqual(9190);
+    // ashlr_agent_bus_work_feed measures 9,602 bytes with its comma after
+    // its holder and open/claimable candidate filters joined the argument
+    // set; no headroom.
+    expect(agentBusWorkFeedBytes).toBeLessThanOrEqual(9602);
     const agentBusInbox = addedTools.find(tool => tool.name === 'ashlr_agent_bus_inbox')!;
     const agentBusInboxBytes = Buffer.byteLength(JSON.stringify(agentBusInbox)) + 1;
     // ashlr_agent_bus_inbox measures 8,658 bytes with its comma after its
@@ -423,8 +423,10 @@ describe('native MCP tool inventory', () => {
     expect(agentBusConversationsBytes).toBeLessThanOrEqual(11168);
     const agentBusMessages = addedTools.find(tool => tool.name === 'ashlr_agent_bus_messages')!;
     const agentBusMessagesBytes = Buffer.byteLength(JSON.stringify(agentBusMessages)) + 1;
-    // ashlr_agent_bus_messages measured 10,250 bytes with its comma; no headroom.
-    expect(agentBusMessagesBytes).toBeLessThanOrEqual(10250);
+    // ashlr_agent_bus_messages measured 10,326 bytes with its comma after
+    // its description gained the live held/holder evidence annotation;
+    // no headroom.
+    expect(agentBusMessagesBytes).toBeLessThanOrEqual(10326);
     const agentBusBoard = addedTools.find(tool => tool.name === 'ashlr_agent_bus_board')!;
     const agentBusBoardBytes = Buffer.byteLength(JSON.stringify(agentBusBoard)) + 1;
     // ashlr_agent_bus_board measured 6,028 bytes with its comma; no headroom.
@@ -462,8 +464,9 @@ describe('native MCP tool inventory', () => {
     expect(agentBusChatBytes).toBeLessThanOrEqual(6182);
     const agentBusBotSeats = addedTools.find(tool => tool.name === 'ashlr_agent_bus_bot_seats')!;
     const agentBusBotSeatsBytes = Buffer.byteLength(JSON.stringify(agentBusBotSeats)) + 1;
-    // ashlr_agent_bus_bot_seats measured 2,482 bytes with its comma; no headroom.
-    expect(agentBusBotSeatsBytes).toBeLessThanOrEqual(2482);
+    // ashlr_agent_bus_bot_seats measured 3,898 bytes with its comma after
+    // its seat/key roster filters joined the argument set; no headroom.
+    expect(agentBusBotSeatsBytes).toBeLessThanOrEqual(3898);
     const agentBusSeatHandoffs = addedTools.find(tool => tool.name === 'ashlr_agent_bus_seat_handoffs')!;
     const agentBusSeatHandoffsBytes = Buffer.byteLength(JSON.stringify(agentBusSeatHandoffs)) + 1;
     // ashlr_agent_bus_seat_handoffs measured 3,726 bytes with its comma after

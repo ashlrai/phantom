@@ -3,8 +3,9 @@
  * readBotSeats, the same seat-view projection `phm bots seats --json`
  * serves minus its persist-on-read lifecycle write. fleet_seat_handoffs
  * reports only the handoff plan and fleet_agent_work narrows it per agent;
- * this is the whole-roster quota/lifecycle/open-work read, with no
- * arguments accepted, secret handles and adapter internals stripped, and
+ * this is the whole-roster quota/lifecycle/open-work read, with `seat`
+ * and `key` — the same `phm bots seats --seat|--key` filters — as its
+ * only arguments, secret handles and adapter internals stripped, and
  * the non-persisting contract proven against a temp home.
  *
  * Hermetic: injected readers, in-memory MCP transports, temp-home seat
@@ -83,14 +84,19 @@ async function callBotSeats(client: Client, args?: Record<string, unknown>) {
 }
 
 describe('fleet_bot_seats argument parsing', () => {
-  it('accepts only an empty argument object — every seat, fleet, runs and node root stays server-owned', () => {
+  it('accepts the seat/key filters and an empty argument object — every seat, fleet, runs and node root stays server-owned', () => {
     expect(parseFleetBotSeatsArgs({})).toEqual({});
+    expect(parseFleetBotSeatsArgs({ seat: 'helper' })).toEqual({ seat: 'helper' });
+    expect(parseFleetBotSeatsArgs({ key: 'repo:ashlrai/phantom' })).toEqual({ key: 'repo:ashlrai/phantom' });
+    expect(parseFleetBotSeatsArgs({ seat: 'helper', key: 'pr:ashlrai/phantom#12' })).toEqual({ seat: 'helper', key: 'pr:ashlrai/phantom#12' });
   });
 
-  it('rejects every key before any roster read runs', () => {
+  it('rejects every other key and malformed filter values before any roster read runs', () => {
     for (const bad of [
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { home: '/tmp' },
-      { seat: 'helper' }, { limit: 1 }, { extra: 1 }, { json: true }, { agent: 'x' },
+      { limit: 1 }, { extra: 1 }, { json: true }, { agent: 'x' }, { state: 'active' },
+      { seat: 'has space' }, { seat: '' }, { seat: 7 }, { key: 'not-a-claim-key' }, { key: 'team:x' }, { key: 3 },
+      { seat: 'helper', bogus: 1 },
     ]) expect(parseFleetBotSeatsArgs(bad)).toBeNull();
   });
 });
@@ -102,7 +108,7 @@ describe('fleet_bot_seats reader', () => {
       seen.push([]);
       return roster();
     };
-    const result = await readFleetBotSeats({ seats: read });
+    const result = await readFleetBotSeats({}, { seats: read });
     expect(seen).toEqual([[]]);
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
@@ -120,7 +126,7 @@ describe('fleet_bot_seats reader', () => {
   });
 
   it('reports an unreadable roster as unavailable — never an invented empty roster', async () => {
-    const result = await readFleetBotSeats({
+    const result = await readFleetBotSeats({}, {
       seats: async () => { throw new Error('seat store unreadable'); },
     });
     expect(result).toMatchObject({
@@ -136,7 +142,7 @@ describe('fleet_bot_seats reader', () => {
       root: join(home, '.ashlr', 'fleet'), origin: 'resource', key: 'pr:o/r#20', owner: 'helper',
       sourceId: 'fleet-claim', leaseMs: 3_600_000, leaseUntil: now + 3_600_000, now,
     });
-    const result = await readFleetBotSeats({
+    const result = await readFleetBotSeats({}, {
       seats: () => readBotSeats({
         home, now: () => now,
         readQuota: async seat => seat.id === 'helper' ? exhaustedQuota : measuredQuota,
@@ -161,7 +167,7 @@ describe('fleet_bot_seats reader', () => {
 
   it('keeps unknown quota evidence unknown — never an invented measured zero', async () => {
     const { home } = await fixture();
-    const result = await readFleetBotSeats({
+    const result = await readFleetBotSeats({}, {
       seats: () => readBotSeats({ home, now: () => now, readQuota: async () => unknownQuota }),
     });
     const seats = (result as { seats: FleetBotSeatEntry[] }).seats;
@@ -174,7 +180,7 @@ describe('fleet_bot_seats reader', () => {
   it('carries the verified damaged-journal count through handoffsSkipped', async () => {
     const { home, root } = await fixture();
     await writeFile(join(root, 'handoffs.jsonl'), '{corrupt\nnull\n');
-    const result = await readFleetBotSeats({
+    const result = await readFleetBotSeats({}, {
       seats: () => readBotSeats({ home, now: () => now }),
     });
     expect(result).toMatchObject({ schema: 'phantom-bot-seats.v1', persisted: false, handoffsSkipped: 2 });
@@ -182,7 +188,7 @@ describe('fleet_bot_seats reader', () => {
 });
 
 describe('fleet_bot_seats MCP tool', () => {
-  it('is advertised read-only beside the seat reads with an empty argument schema', async () => {
+  it('is advertised read-only beside the seat reads with the seat/key filter schema', async () => {
     const client = await connect();
     const { tools } = await client.listTools();
     expect(tools.map(tool => tool.name)).toEqual([...FLEET_MCP_TOOL_NAMES]);
@@ -192,12 +198,20 @@ describe('fleet_bot_seats MCP tool', () => {
     });
     expect(tool?.description).toContain('no caller root, path or cwd is accepted');
     expect(tool?.description).toContain('readBotSeats');
-    expect(tool?.inputSchema).toMatchObject({ type: 'object', properties: {}, additionalProperties: false });
+    expect(tool?.inputSchema).toMatchObject({
+      type: 'object',
+      properties: {
+        seat: { type: 'string' },
+        key: { type: 'string' },
+      },
+      additionalProperties: false,
+    });
   });
 
   it.each([
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }],
-    [{ home: '/tmp' }], [{ seat: 'helper' }], [{ limit: 5 }], [{ extra: 1 }],
+    [{ home: '/tmp' }], [{ limit: 5 }], [{ extra: 1 }], [{ state: 'active' }],
+    [{ seat: 'has space' }], [{ key: 'not-a-claim-key' }], [{ key: 'team:x' }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const botSeats = vi.fn();
     const client = await connect({ status: async () => ({}), loop: async () => ({}), botSeats });
@@ -206,7 +220,7 @@ describe('fleet_bot_seats MCP tool', () => {
     expect(botSeats).not.toHaveBeenCalled();
   });
 
-  it('calls the injected reader with no arguments and returns its projection', async () => {
+  it('calls the injected reader with the parsed filters and returns its projection', async () => {
     const payload = {
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       generatedAt: '2026-01-01T00:00:00.000Z',
@@ -216,17 +230,23 @@ describe('fleet_bot_seats MCP tool', () => {
     const botSeats = vi.fn(async () => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), botSeats });
     const { parsed } = await callBotSeats(client, {});
-    expect(botSeats).toHaveBeenCalledWith();
+    expect(botSeats).toHaveBeenCalledWith({});
     expect(parsed).toEqual(payload);
     const seats = parsed.seats as FleetBotSeatEntry[];
     expect(seats[0]).toMatchObject({ id: 'idler', state: 'idle', acceptsNewWork: false });
+
+    // The seat/key filters reach the reader as parsed args — the shared
+    // read applies the same roster narrowing the CLI flags do.
+    const filtered = await callBotSeats(client, { seat: 'idler', key: 'repo:o/r' });
+    expect(botSeats).toHaveBeenLastCalledWith({ seat: 'idler', key: 'repo:o/r' });
+    expect(filtered.parsed).toEqual(payload);
   });
 
   it('accepts an omitted arguments object', async () => {
     const botSeats = vi.fn(async () => ({ ok: true }));
     const client = await connect({ status: async () => ({}), loop: async () => ({}), botSeats });
     const { parsed } = await callBotSeats(client);
-    expect(botSeats).toHaveBeenCalledWith();
+    expect(botSeats).toHaveBeenCalledWith({});
     expect(parsed).toEqual({ ok: true });
   });
 
