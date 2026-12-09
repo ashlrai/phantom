@@ -144,3 +144,25 @@ test('selected scripts/*.test.mjs and tests/*.test.mjs Windows TAP failures are 
     message: "error: 'AssertionError: expected match'",
   });
 });
+
+test('unlocated earlier TAP failure does not mispair its error with a later located failure', () => {
+  const tap = [
+    'TAP version 13',
+    'not ok 1 - unlocated failure before real test',
+    '  ---',
+    "  error: 'first error without location'",
+    '  ...',
+    'not ok 2 - located failure in windows suite',
+    '  ---',
+    "  error: 'second error with location'",
+    "  location: 'D:\\\\a\\\\phantom\\\\phantom\\\\test\\\\second-only.test.mjs:88:1'",
+    '  ...',
+    '1..2',
+  ].join('\r\n');
+
+  assert.deepEqual(firstFailureLocation(tap), {
+    file: 'test/second-only.test.mjs',
+    line: '88',
+    message: "error: 'second error with location'",
+  });
+});

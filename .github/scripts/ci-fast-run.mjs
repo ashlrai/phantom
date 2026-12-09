@@ -65,16 +65,26 @@ export function firstFailureLocation(log) {
   let file = '';
   let lineNo = '';
   let inTapFailure = false;
-  let firstTapError = false;
+  let tapMessage = '';
+  let tapHasError = false;
   let tapErrorIndent = -1;
   let tapErrorLines = [];
   const flushTapError = () => {
     if (tapErrorLines.length > 0) {
-      message = tapErrorLines.join(' | ').slice(0, 300);
-      firstTapError = true;
+      tapMessage = tapErrorLines.join(' | ').slice(0, 300);
+      tapHasError = true;
       tapErrorLines = [];
     }
     tapErrorIndent = -1;
+  };
+  const resetTapFailure = (nextMessage = '') => {
+    inTapFailure = Boolean(nextMessage);
+    tapMessage = nextMessage;
+    tapHasError = false;
+    tapErrorIndent = -1;
+    tapErrorLines = [];
+    file = '';
+    lineNo = '';
   };
   for (const raw of lines) {
     const line = normalizeSlashes(raw);
@@ -87,35 +97,32 @@ export function firstFailureLocation(log) {
       }
       flushTapError();
     }
-    if (!file && !firstTapError && tapErrorIndent < 0) {
+    if (!inTapFailure && !file) {
       if (/^\s*(?:FAIL|×|✗)\s+\S/.test(line)) message = line.trim().slice(0, 300);
       if (/AssertionError:/.test(line)) message = line.trim().slice(0, 300);
     }
     if (/^\s*not ok\s+\d+\s*-?\s*(.+)/.test(line)) {
       flushTapError();
-      if (file && lineNo) return { file, line: lineNo, message };
-      inTapFailure = true;
-      if (message === 'affected test failed') {
-        message = line.trim().slice(0, 300);
-      }
+      if (file && lineNo) return { file, line: lineNo, message: tapMessage || message };
+      resetTapFailure(line.trim().slice(0, 300));
       continue;
     }
     if (/^\s*(?:ok\s+\d+\b|1\.\.\d+)/.test(line)) {
       flushTapError();
-      if (inTapFailure && file && lineNo) return { file, line: lineNo, message };
-      inTapFailure = false;
+      if (inTapFailure && file && lineNo) return { file, line: lineNo, message: tapMessage || message };
+      if (inTapFailure) resetTapFailure();
       continue;
     }
     if (inTapFailure) {
       const errMatch = /^(\s*)error:\s*(.*)$/.exec(raw);
-      if (errMatch && !firstTapError) {
+      if (errMatch && !tapHasError) {
         const val = errMatch[2].trim();
         if (/^[|>][+-]?$/.test(val)) {
           tapErrorIndent = errMatch[1].length;
           tapErrorLines = [];
         } else if (val) {
-          message = raw.trim().slice(0, 300);
-          firstTapError = true;
+          tapMessage = raw.trim().slice(0, 300);
+          tapHasError = true;
         }
       } else if (/^\s*location:\s*/.test(line)) {
         const loc = TEST_FILE_AT.exec(line);
@@ -125,8 +132,8 @@ export function firstFailureLocation(log) {
         }
       } else if (/^\s*\.\.\.\s*$/.test(line)) {
         flushTapError();
-        if (file && lineNo) return { file, line: lineNo, message };
-        inTapFailure = false;
+        if (file && lineNo) return { file, line: lineNo, message: tapMessage || message };
+        resetTapFailure();
       }
       continue;
     }
@@ -139,7 +146,7 @@ export function firstFailureLocation(log) {
   }
   flushTapError();
   if (!file || !lineNo) return null;
-  return { file, line: lineNo, message };
+  return { file, line: lineNo, message: inTapFailure ? (tapMessage || message) : message };
 }
 
 export function tapFailureSummary(log) {
