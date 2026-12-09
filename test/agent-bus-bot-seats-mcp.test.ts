@@ -6,13 +6,14 @@
  * the handoff plan and `ashlr_agent_bus_identities` joins only the seat
  * participant labels; this is the whole-roster quota/lifecycle/
  * open-work read — "which seats can accept new work right now" — with
- * no arguments accepted, secret handles and adapter internals stripped,
- * and the non-persisting contract proven against a temp home.
+ * the `seat`/`key` read filters `phm bots seats --seat|--key` shares,
+ * secret handles and adapter internals stripped, and the
+ * non-persisting contract proven against a temp home.
  *
  * Two layers are covered: `callNativeTool` proves the gated pipeline —
- * the zero-argument schema that refuses every key before any store
- * read, the read-class KILL exemption and the shared secret scrub every
- * native result passes — while the read itself runs against the
+ * the schema that refuses every unknown key before any store read, the
+ * read-class KILL exemption and the shared secret scrub every native
+ * result passes — while the read itself runs against the
  * hermetic ASHLR_HOME/HOME exactly as `phm` resolves it: the seat store
  * (`~/.phantom/bots`), coordination root, runs dir and node store all
  * stay server-owned under the stubbed roots.
@@ -30,6 +31,7 @@ import {
   parseAgentBusBotSeatsArgs, readAgentBusBotSeats, type AgentBusBotSeatEntry,
 } from '../src/core/agents/bus-bot-seats-mcp.js';
 import type { BotSeatsRoster, QuotaEvidence } from '../src/core/bots/seats.js';
+import { acquireCoordination } from '../src/core/agents/claim-store.js';
 
 const NAME = 'ashlr_agent_bus_bot_seats';
 
@@ -79,25 +81,36 @@ const roster = (over: Partial<BotSeatsRoster> = {}): BotSeatsRoster => ({
 });
 
 describe('ashlr_agent_bus_bot_seats registration', () => {
-  it('is a read-class native tool that takes no arguments', () => {
+  it('is a read-class native tool whose schema admits only the seat/key filters', () => {
     expect(nativeToolSafety(NAME)).toBe('read');
     const tool = listNativeTools().find(candidate => candidate.name === NAME);
     expect(tool).toBeDefined();
     expect(tool!.inputSchema).toEqual({
-      type: 'object', properties: {}, additionalProperties: false,
+      type: 'object',
+      properties: {
+        seat: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: expect.any(String) },
+        key: { type: 'string', description: expect.any(String) },
+      },
+      required: [],
+      additionalProperties: false,
     });
   });
 });
 
 describe('adapter argument parsing', () => {
-  it('accepts only an empty argument object — every seat, fleet, runs and node root stays server-owned', () => {
+  it('accepts an empty argument object and the seat/key filters — every other key stays server-owned', () => {
     expect(parseAgentBusBotSeatsArgs({})).toEqual({});
+    expect(parseAgentBusBotSeatsArgs({ seat: 'helper' })).toEqual({ seat: 'helper' });
+    expect(parseAgentBusBotSeatsArgs({ key: 'pr:o/r#20' })).toEqual({ key: 'pr:o/r#20' });
+    expect(parseAgentBusBotSeatsArgs({ seat: 'helper', key: 'repo:o/r' })).toEqual({ seat: 'helper', key: 'repo:o/r' });
   });
 
-  it('rejects every key before any roster read runs', () => {
+  it('rejects unknown keys, caller roots and malformed filter values before any roster read runs', () => {
     for (const bad of [
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { home: '/tmp' },
-      { seat: 'helper' }, { limit: 1 }, { extra: 1 }, { json: true }, { agent: 'x' },
+      { limit: 1 }, { extra: 1 }, { json: true }, { agent: 'x' }, { state: 'active' },
+      { seat: 1 }, { seat: '' }, { seat: 'has space' }, { seat: 'line\nbreak' },
+      { key: 1 }, { key: 'not a claim key' }, { key: 'repo:' }, { key: '' },
     ]) expect(parseAgentBusBotSeatsArgs(bad)).toBeNull();
   });
 });
@@ -109,7 +122,7 @@ describe('adapter reader', () => {
       seen.push([]);
       return roster();
     };
-    const result = await readAgentBusBotSeats({ seats: read });
+    const result = await readAgentBusBotSeats({}, { seats: read });
     expect(seen).toEqual([[]]);
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
@@ -126,8 +139,44 @@ describe('adapter reader', () => {
     expect('adapter' in seats[0]!).toBe(false);
   });
 
+  it('narrows the roster by seat ref — seat id or participantId, the `phm bots seats --seat` exact match', async () => {
+    const view = roster({
+      seats: [
+        { ...roster().seats[0]!, id: 'helper', participantId: 'helper.bot:1' },
+        { ...roster().seats[0]!, id: 'backup', participantId: 'backup' },
+      ] as BotSeatsRoster['seats'],
+    });
+    const byId = await readAgentBusBotSeats({ seat: 'helper' }, { seats: async () => view });
+    expect((byId as { seats: AgentBusBotSeatEntry[] }).seats.map(s => s.id)).toEqual(['helper']);
+    // A participantId outside the seat-id grammar still filters — the
+    // printable-label bound covers the whole match domain.
+    const byParticipant = await readAgentBusBotSeats({ seat: 'helper.bot:1' }, { seats: async () => view });
+    expect((byParticipant as { seats: AgentBusBotSeatEntry[] }).seats.map(s => s.id)).toEqual(['helper']);
+    const none = await readAgentBusBotSeats({ seat: 'absent' }, { seats: async () => view });
+    expect((none as { seats: AgentBusBotSeatEntry[] }).seats).toEqual([]);
+    expect(none).toMatchObject({ schema: 'phantom-bot-seats.v1', persisted: false, handoffsSkipped: 0 });
+  });
+
+  it('narrows the roster by claim-key overlap — only seats holding a live claim the key touches', async () => {
+    const claim = { origin: 'resource', key: 'pr:o/r#20', owner: 'helper', leaseUntil: 9e15, sourceId: 's', live: true, repo: 'o/r', branch: null, path: null, started: null };
+    const view = roster({
+      seats: [
+        { ...roster().seats[0]!, id: 'helper', participantId: 'helper', claims: [claim] },
+        { ...roster().seats[0]!, id: 'idle', participantId: 'idle', claims: [] },
+      ] as BotSeatsRoster['seats'],
+    });
+    const hit = await readAgentBusBotSeats({ key: 'pr:o/r#20' }, { seats: async () => view });
+    expect((hit as { seats: AgentBusBotSeatEntry[] }).seats.map(s => s.id)).toEqual(['helper']);
+    // A repo: query never overlaps a pr: claim — unknown stays out.
+    const miss = await readAgentBusBotSeats({ key: 'repo:o/r' }, { seats: async () => view });
+    expect((miss as { seats: AgentBusBotSeatEntry[] }).seats).toEqual([]);
+    // seat and key compose conjunctively.
+    const both = await readAgentBusBotSeats({ seat: 'idle', key: 'pr:o/r#20' }, { seats: async () => view });
+    expect((both as { seats: AgentBusBotSeatEntry[] }).seats).toEqual([]);
+  });
+
   it('reports an unreadable roster as unavailable — never an invented empty roster', async () => {
-    const result = await readAgentBusBotSeats({
+    const result = await readAgentBusBotSeats({}, {
       seats: async () => { throw new Error('seat store unreadable'); },
     });
     expect(result).toMatchObject({
@@ -139,10 +188,11 @@ describe('adapter reader', () => {
 });
 
 describe('ashlr_agent_bus_bot_seats argument gates', () => {
-  it('refuses every key — filters, roots and limits alike — before any store read', async () => {
+  it('refuses unknown keys, roots, limits and malformed filter values before any store read', async () => {
     for (const args of [
-      { agent: 'helper' }, { seat: 'helper' }, { limit: 10 }, { extra: 1 },
+      { agent: 'helper' }, { limit: 10 }, { extra: 1 }, { state: 'active' },
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { runsDir: '/tmp' }, { home: '/tmp' },
+      { seat: '' }, { seat: 'has space' }, { key: 'bogus' }, { key: 'repo:' },
     ]) {
       const result = await callNativeTool(NAME, args);
       expect(result.isError, JSON.stringify(args)).toBe(true);
@@ -208,6 +258,26 @@ describe('ashlr_agent_bus_bot_seats read', () => {
     writeFileSync(join(botsDir, 'handoffs.jsonl'), '{corrupt\nnull\n', { mode: 0o600 });
     const page = payload(await callNativeTool(NAME, {}));
     expect(page['handoffsSkipped']).toBe(2);
+  });
+
+  it('filters the live roster by seat ref and claim-key overlap exactly like `phm bots seats --seat|--key`', async () => {
+    writeSeats([localSeat(), localSeat({ id: 'backup', participantId: 'backup' })]);
+    const bySeat = payload(await callNativeTool(NAME, { seat: 'backup' }));
+    expect((bySeat['seats'] as AgentBusBotSeatEntry[]).map(s => s.id)).toEqual(['backup']);
+    const absent = payload(await callNativeTool(NAME, { seat: 'absent' }));
+    expect(absent['seats']).toEqual([]);
+    expect(absent['handoffsSkipped']).toBe(0);
+
+    // A live coordination claim owned by the seat's participantId joins
+    // the roster; the key filter keeps only seats whose claims overlap.
+    acquireCoordination({
+      root: join(home, '.ashlr', 'fleet'), origin: 'resource', key: 'pr:o/r#20', owner: 'helper',
+      sourceId: 'fleet-claim', leaseMs: 3_600_000, leaseUntil: Date.now() + 3_600_000,
+    });
+    const byKey = payload(await callNativeTool(NAME, { key: 'pr:o/r#20' }));
+    expect((byKey['seats'] as AgentBusBotSeatEntry[]).map(s => s.id)).toEqual(['helper']);
+    const repoMiss = payload(await callNativeTool(NAME, { key: 'repo:o/r' }));
+    expect(repoMiss['seats']).toEqual([]);
   });
 
   it('keeps unavailable honest — an unreadable roster never reads as an empty roster', async () => {

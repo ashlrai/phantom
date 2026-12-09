@@ -7211,7 +7211,18 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
   {
     "inputSchema": {
       "additionalProperties": false,
-      "properties": {},
+      "properties": {
+        "key": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "seat": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+      },
+      "required": [],
       "type": "object",
     },
     "name": "ashlr_agent_bus_bot_seats",
