@@ -297,7 +297,11 @@ demand-driven calls and never backfills — gaps still mean neither driver
 was active, and the stall-window projection's 150-second continuity rule
 still limits stall evidence to densely sampled stretches. It is
 best-effort and single-flight; an append failure degrades the phase
-record rather than the tick.
+record rather than the tick. A pass inside the sampler's own throttle —
+`sampleIfDue` answering false because a sample already landed under a
+minute ago — settles the phase `skipped` ("not due"), a designed absence
+like the sibling syncs', never `ok`; only an appended sample records a
+completed pass.
 A `ci-boundary-sync` off-tick job on the same `selfImprove` cadence
 polls each published fleet job's pull request via
 `gh pr view --json statusCheckRollup` and appends the check suite's real

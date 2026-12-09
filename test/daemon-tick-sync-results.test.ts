@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   evalPrsExport: vi.fn(async (): Promise<{ state: string; detail?: string }> => ({ state: 'written' })),
   ciRerun: vi.fn(async (): Promise<{ lastRunAt: string; status: string; repos: Record<string, { passError?: string }> }> => ({ lastRunAt: '2026-01-01T00:00:00.000Z', status: 'ok', repos: {} })),
   modelRaceSync: vi.fn(async (): Promise<{ raced: boolean; reason: string }> => ({ raced: false, reason: 'no-candidates' })),
+  runsHistorySample: vi.fn(async (): Promise<boolean> => true),
 }));
 vi.mock('../src/core/daemon/activation-permit.js', () => ({ consumeDaemonActivationPermit: () => ({ authorized: true, required: false, reason: 'test-authorized' }), isDaemonActivationCapability: () => true }));
 vi.mock('../src/core/fleet/self-heal.js', () => ({ runSelfHealCycle: mocks.heal, runSelfHealCycleForRepos: mocks.heal, queueSelfHealItem: () => true, pruneQueuedSelfHealItems: () => ({ scanned: 0, removed: 0, failed: false }) }));
@@ -58,6 +59,7 @@ vi.mock('../src/core/learn/retro/sweep-sync.js', async (importOriginal) => ({ ..
 vi.mock('../src/core/fleet/eval-prs-export.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/fleet/eval-prs-export.js')>()), exportEvalPrs: mocks.evalPrsExport }));
 vi.mock('../src/core/fleet/ci-rerun.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/fleet/ci-rerun.js')>()), runCiRerunMaintenance: mocks.ciRerun }));
 vi.mock('../src/core/fleet/model-race-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/fleet/model-race-sync.js')>()), syncModelRaceSample: mocks.modelRaceSync }));
+vi.mock('../src/core/fleet/runs-history.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/fleet/runs-history.js')>()), sampleIfDue: mocks.runsHistorySample }));
 import { tick } from '../src/core/daemon/loop.js';
 import { loadDaemonState, saveDaemonState } from '../src/core/daemon/state.js';
 import { cancelOffTickJobs, offTickJobsSnapshot, resetOffTickJobsForTests } from '../src/core/daemon/off-tick-jobs.js';
@@ -93,6 +95,7 @@ beforeEach(() => {
   mocks.ciRerun.mockResolvedValue({ lastRunAt: '2026-01-01T00:00:00.000Z', status: 'ok', repos: {} });
   mocks.modelRaceSync.mockResolvedValue({ raced: false, reason: 'no-candidates' });
   mocks.scorecard.mockReturnValue({ wrote: false, state: 'fresh' });
+  mocks.runsHistorySample.mockResolvedValue(true);
 });
 afterEach(async () => {
   await cancelOffTickJobs(1000);
@@ -159,6 +162,8 @@ it('keeps a healthy reported state settling ok', async () => {
   expect(await settled('learn-propose')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('reflection')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('scorecard-snapshot')).toMatchObject({ lastStatus: 'ok' });
+  // sampleIfDue appended a sample: a completed pass settles ok.
+  expect(await settled('runs-history-sample')).toMatchObject({ lastStatus: 'ok' });
 }, 20_000);
 
 it('records degraded when the remaining syncs report failure states', async () => {
@@ -206,6 +211,8 @@ it('records skipped when the remaining syncs report designed absences', async ()
   mocks.retroSweepSync.mockResolvedValue({ state: 'fresh' });
   mocks.experimentStamp.mockResolvedValue({ journalState: 'missing', queueState: 'not-read', jobsState: 'not-read' });
   mocks.evalPrsExport.mockResolvedValue({ state: 'missing', detail: 'gh not available' });
+  // Inside the sampler's own 60s throttle: a designed absence, not work.
+  mocks.runsHistorySample.mockResolvedValue(false);
 
   const result = await tickWithLedger();
   expect(result.reason).toBe('ok');
@@ -220,6 +227,8 @@ it('records skipped when the remaining syncs report designed absences', async ()
   expect(await settled('eval-prs-export')).toMatchObject({ lastStatus: 'skipped', lastError: 'gh not available' });
   // 'fresh' (both windows inside the 24h interval) is a designed absence.
   expect(await settled('scorecard-snapshot')).toMatchObject({ lastStatus: 'skipped', lastError: 'scorecard-snapshot: fresh' });
+  // A throttled sampler pass is a designed absence too — skipped, never ok.
+  expect(await settled('runs-history-sample')).toMatchObject({ lastStatus: 'skipped', lastError: 'runs-history-sample: not due' });
 }, 20_000);
 
 it('settles reflection degraded on the stage failures the cycle swallows', async () => {
