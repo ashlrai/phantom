@@ -22,6 +22,7 @@ test('failedTestFiles parses Windows and POSIX node:test TAP failures without co
     '  ---',
     "  location: '/home/runner/work/phantom/phantom/.github/tests/release-train.test.mjs:140:5'",
     "  error: 'spawnSync git ENOENT'",
+    '  AssertionError: later unrelated failure must not overwrite first TAP message',
     '  ...',
     'ok 4 - later pass',
     '  ---',

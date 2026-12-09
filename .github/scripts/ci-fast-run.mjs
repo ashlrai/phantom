@@ -56,9 +56,12 @@ export function firstFailureLocation(log) {
   let firstTapError = false;
   for (const raw of lines) {
     const line = normalizeSlashes(raw);
-    if (/^\s*(?:FAIL|×|✗)\s+\S/.test(line)) message = line.trim().slice(0, 300);
-    if (/AssertionError:/.test(line)) message = line.trim().slice(0, 300);
+    if (!file && !firstTapError) {
+      if (/^\s*(?:FAIL|×|✗)\s+\S/.test(line)) message = line.trim().slice(0, 300);
+      if (/AssertionError:/.test(line)) message = line.trim().slice(0, 300);
+    }
     if (/^\s*not ok\s+\d+\s*-?\s*(.+)/.test(line)) {
+      if (file && lineNo) return { file, line: lineNo, message };
       inTapFailure = true;
       if (message === 'affected test failed') {
         message = line.trim().slice(0, 300);
@@ -66,6 +69,7 @@ export function firstFailureLocation(log) {
       continue;
     }
     if (/^\s*(?:ok\s+\d+\b|1\.\.\d+)/.test(line)) {
+      if (inTapFailure && file && lineNo) return { file, line: lineNo, message };
       inTapFailure = false;
       continue;
     }
@@ -80,6 +84,7 @@ export function firstFailureLocation(log) {
           lineNo = loc[2];
         }
       } else if (/^\s*\.\.\.\s*$/.test(line)) {
+        if (file && lineNo) return { file, line: lineNo, message };
         inTapFailure = false;
       }
       continue;
