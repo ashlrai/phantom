@@ -846,6 +846,8 @@
 /test/improve-postmerge-backlog.test.ts @masonwyatt23
 /test/improve-postrun-backlog.test.ts @masonwyatt23
 /test/improve-pr-delta-backlog.test.ts @masonwyatt23
+/test/improve-pr-rating-pass-backlog.test.ts @masonwyatt23
+/test/improve-pr-rating-pass-journal.test.ts @masonwyatt23
 /test/improve-precheck-park-backlog.test.ts @masonwyatt23
 /test/improve-precheck-skip-backlog.test.ts @masonwyatt23
 /test/improve-process-snapshot-backlog.test.ts @masonwyatt23

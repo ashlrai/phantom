@@ -4330,6 +4330,28 @@
  *     check read tolerantly with absent staying absent, and items emit
  *     only for the fleet's own repository since the journal describes
  *     this install's routing machinery;
+ *   - the PR-rating pass journal's recurring adverse signals: the
+ *     {v:1, at, state, signals[], detail} rows
+ *     appendPrRatingPass writes to
+ *     <runs>/metrics/improve-pr-rating-sync.jsonl on every completed
+ *     daemon pr-rating-sync off-tick pass (healthy passes included,
+ *     so the journal doubles as the pass's heartbeat) — the sampled
+ *     pr.merged → pr.rated fold whose whole {state, detail, rating}
+ *     result the tick wrapper kept only as
+ *     skipped/degraded/ok while discarding the producer's tallies,
+ *     and whose unreadable telemetry journal surfaced only as the
+ *     producer's INNER 'journal-unreadable' state wrapped inside an
+ *     outer 'ok' (prRatingBacklogItems below). A signal cell
+ *     ('pass-error', 'producer-missing', 'producer-shape',
+ *     'src-journal-unreadable', 'gh-fetch-failed',
+ *     'ratings-dropped') emits only at three adverse rows across two
+ *     distinct UTC days inside the window with the signal still seen
+ *     inside 24h and no clean pass after it; there is no stall item —
+ *     the pass launches only while self-improvement is armed on the
+ *     cadence, so silence is a designed absence — a missing journal
+ *     reads as empty while an unreadable one emits the
+ *     degraded-source item alone, and items emit only for the
+ *     fleet's own repository;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -4567,6 +4589,7 @@ import { scheduledSyncBacklogItems } from './scheduled-sync-backlog.js';
 import { improveLaunchBacklogItems } from './improve-launch-backlog.js';
 import { revertSyncBacklogItems } from './revert-sync-backlog.js';
 import { learnProposeBacklogItems } from './learn-propose-pass-backlog.js';
+import { prRatingBacklogItems } from './pr-rating-pass-backlog.js';
 import { cloudRefreshBacklogItems } from './cloud-refresh-backlog.js';
 import { ciBaselinePassBacklogItems } from './ci-baseline-pass-backlog.js';
 import { resetReleaseBacklogItems } from './reset-release-backlog.js';
@@ -8385,6 +8408,36 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // emit only for the fleet's own repository since the machinery is
   // this install's daemon.
   await feed('learnProposeBacklogItems', () => learnProposeBacklogItems({ repo }));
+
+  // PR-rating pass journal (<runs>/metrics/improve-pr-rating-sync.jsonl):
+  // the daemon's pr-rating-sync off-tick job — syncPrRating resolving
+  // the metrics/pr-rating.ts producer lazily and running rateMergedPrs
+  // on the self-improvement cadence, folding unjudged pr.merged keys of
+  // metrics/events.jsonl through bounded gh fetches and the router
+  // rater into the pr.rated rows scoring.quality() blends into agent
+  // quality — ended in a {state, detail, rating} result the tick
+  // wrapper kept only as skipped/degraded/ok, discarding the
+  // producer's whole tally record, and an unreadable telemetry
+  // journal surfaced only as the producer's INNER
+  // 'journal-unreadable' state wrapped inside an outer 'ok': a dark
+  // events.jsonl made every pass a silent no-op that recorded ok.
+  // appendPrRatingPass now journals every completed pass — healthy
+  // passes included, so the journal doubles as the pass's heartbeat —
+  // plus 'pass-error' rows for passes that reported or threw a
+  // failure; a signal cell ('pass-error', 'producer-missing',
+  // 'producer-shape', 'src-journal-unreadable', 'gh-fetch-failed',
+  // 'ratings-dropped') emits only at the recurring bars of three
+  // adverse rows across two distinct UTC days inside the window AND
+  // only while the signal's last sighting sits inside the 24-hour
+  // recency bound with no clean pass after it — a recovered condition
+  // never queues a session. There is deliberately no stall item: the
+  // pass launches only while self-improvement is armed on the
+  // off-tick cadence, so silence is a designed absence this fold
+  // cannot distinguish from a dead daemon. A missing journal reads as
+  // empty while an unreadable one emits the degraded-source item
+  // alone, and items emit only for the fleet's own repository since
+  // the machinery is this install's daemon.
+  await feed('prRatingBacklogItems', () => prRatingBacklogItems({ repo }));
 
   // Lane-capacity audit journal (<runs>/queue/lane-target-changes.log):
   // the guarded slots.json writers' append-only audit trail —

@@ -208,7 +208,21 @@ counted by the producer, never fabricated. The producer module is resolved
 lazily: until it ships the job settles `skipped` rather than failing, and a
 producer error settles `degraded` — both visible in the off-tick history,
 never a tick outcome. It is best-effort, never throws, and writes only
-under `~/.ashlr/metrics`. A
+under `~/.ashlr/metrics`. Every completed pass also journals one bounded
+row to `metrics/improve-pr-rating-sync.jsonl`
+(`src/core/improve/pr-rating-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the producer's inner state and fold tallies the tick wrapper used to
+drop: an unresolvable producer (`producer-missing`), a telemetry
+journal the producer could not read (the inner `journal-unreadable`
+state the sync wraps inside an outer `ok`), every gh fetch failing
+(`gh-fetch-failed`), every fetched grade or `pr.rated` write being
+refused (`ratings-dropped`), or a producer result the sync cannot
+read (`producer-shape`) now leaves recurring adverse rows that
+`pr-rating-pass-backlog.ts` folds into `improve discover` instead of
+looking identical to a healthy quiet window. There is no stall item:
+the job launches only while self-improvement is armed on the cadence,
+so silence is a designed absence. A
 `tool-telemetry-sync`
 off-tick job on the same cadence folds the Verse session event logs
 (`~/.ashlr/verse/sessions/<id>.events.jsonl` tails and their whole-turn
