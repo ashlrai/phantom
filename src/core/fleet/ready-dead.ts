@@ -97,14 +97,24 @@ export function publishResultPr(text: string): boolean {
 /**
  * dispatchd's `drain_target()`: only the refix producer's exact id —
  * `RQ-DRAIN-<repo>-<pr>-<sha7>`, optionally `-CR1` — identifies a PR drain
- * job; every other id returns no target. `repo` is the ready row's raw
- * repo column (f[1]); an empty cell yields no target like dispatchd's
- * `if repo` guard.
+ * job; every other id returns no target. `repo` is the caller's repo cell
+ * (a ready row's raw f[1], or an in-flight job's `_job_repo`); an empty
+ * cell yields no target like dispatchd's `if repo` guard. Returns the PR
+ * number digits exactly as dispatchd's capture group spells them.
+ */
+export function drainTargetPr(job: string, repo: string | null | undefined): string | null {
+  if (!repo) return null;
+  const base = job.endsWith('-CR1') ? job.slice(0, -'-CR1'.length) : job;
+  const match = new RegExp(`^RQ-DRAIN-${escapeRe(repo)}-([1-9][0-9]*)-[0-9a-fA-F]{7}$`).exec(base);
+  return match === null ? null : match[1]!;
+}
+
+/**
+ * Boolean form of `drainTargetPr` for the RESULT EMPTY dead-supply leg,
+ * whose check is `target and res.startswith("RESULT EMPTY")`.
  */
 export function drainTargetRepo(job: string, repo: string | null | undefined): boolean {
-  if (!repo) return false;
-  const base = job.endsWith('-CR1') ? job.slice(0, -'-CR1'.length) : job;
-  return new RegExp(`^RQ-DRAIN-${escapeRe(repo)}-[1-9][0-9]*-[0-9a-fA-F]{7}$`).test(base);
+  return drainTargetPr(job, repo) !== null;
 }
 
 /**

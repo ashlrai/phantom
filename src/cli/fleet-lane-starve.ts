@@ -11,6 +11,7 @@ import { readReadyTerminalNoops } from '../core/fleet/ready-terminal.js';
 import { readReadyLaunchHolds } from '../core/fleet/ready-launch-hold.js';
 import { readReadyParks } from '../core/fleet/ready-precheck-park.js';
 import { readReadyRecuts } from '../core/fleet/ready-recut.js';
+import { readReadyTargetInflight } from '../core/fleet/ready-target-inflight.js';
 import { DISPATCHER_MAX_AGE_MS, StaleDispatcherTickError, diskGuardedJobIds, findStarvedLanes, type StarvedLane } from '../core/fleet/lane-starve.js';
 import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
@@ -168,7 +169,7 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
   } catch {
     return fail('Cannot read the runs directory HOLD file.');
   }
-  const [ready, routerQueue, slots, models, budget, adaptive, batchSessions, claudeRecoveries, resourceLive, runEntries, gate] = await Promise.all([
+  const [ready, routerQueue, slots, models, budget, adaptive, batchSessions, claudeRecoveries, resourceLive, runEntries, rootEntries, gate] = await Promise.all([
     optional(join(queue, 'ready.tsv')),
     optional(join(queue, 'router-queue.md'), ROUTER_QUEUE_MAX_BYTES),
     optional(join(queue, 'slots.json')),
@@ -183,6 +184,10 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
     // The .diskguard marks are optional diagnostics like the market
     // inputs: an unlistable queue/run degrades the counts to null.
     io.list ? io.list(join(queue, 'run')).catch(() => null) : Promise.resolve(null),
+    // The runs-root listing carries the .base worktree records the
+    // fix_main/drain in-flight gate reads; unlistable degrades that leg
+    // the same way.
+    io.list ? io.list(root).catch(() => null) : Promise.resolve(null),
     // The runs-volume reading behind the marks is optional evidence too:
     // a caller without the capability reports disk_gate null, and a failed
     // read degrades the same way rather than guessing the gate state.
@@ -270,11 +275,17 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
   // tick; folds queue/recut-loop.jsonl plus the same jobs tail
   // (merged_jobs) and ACTIVE_LAUNCHES, undefined without ready text.
   const recuts = await readReadyRecuts(root, ready, routerQueue, jobsRead?.text ?? null, activeAttempts);
+  // dispatchd's fix_main/drain same-target in-flight deferrals rebuild both
+  // target sets from `alive` each tick; the replay approximates it with the
+  // queue/run .dispatched grace marks and .reaping exclusions plus the
+  // runs-root .base records, filtered by the same .rc/RESULT completion
+  // evidence; the ps/lsof process legs stay unmodelled.
+  const targetWaits = await readReadyTargetInflight(root, ready, routerQueue, rootEntries, runEntries);
   let report: LaneStarveReport;
   try {
     const { lanes, openRows, openFiller, openReal, diskGuardedRows } = findStarvedLanes(status, ready, routerQueue, Date.now(), {
       slots, models, budget, adaptive, hold: operatorHold,
-      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits,
     }, runEntries === null ? null : diskGuardedJobIds(runEntries));
     report = {
       schema: FLEET_LANE_STARVE_SCHEMA,

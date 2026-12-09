@@ -133,7 +133,7 @@ market's hint resolves to — requirements `preferred_lane`, else the lane
 column — while an explicit `null` or empty lane cell is lane-open shared
 supply reported once as `openRows`, and a row the market would reject is
 dead work, never counted; rows in other ready.tsv dialects keep the
-tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?, emptySkips?, deadJobs?, worktrees?, activeAttempts?, duplicateRequests?, repoPauses?, recoveryWaits?, terminalNoops?, precheckSkips?, launchHolds?, parks?)`
+tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?, emptySkips?, deadJobs?, worktrees?, activeAttempts?, duplicateRequests?, repoPauses?, recoveryWaits?, terminalNoops?, precheckSkips?, launchHolds?, parks?, recuts?, targetWaits?)`
 (`src/core/fleet/unfed-market.ts`) is the shared per-line verdict behind
 `parseReadyMarketRows`: `null` when the line is not a dispatcher market row,
 `'invalid'` when the market would reject it, else the resolved row whose
@@ -289,6 +289,42 @@ pacing, worktree, launch_hold and every earlier verdict keep their
 precedence. The verdict is null both when the caller supplied no
 evidence and when the key no longer matches or the backoff is due —
 absent keeps the gate unmodelled.
+`recuts` optionally carries dispatchd's recut admission verdicts
+(`readReadyRecuts`, a job id -> `recut_already_merged`/
+`recut_in_flight` map folded from queue/recut-loop.jsonl plus the
+jobs-ledger merged_jobs receipts and ACTIVE_LAUNCHES) onto each row's
+`recutCode` field — only the literal `phantom` repo column reaches
+dispatchd's `RecutAdmission.decide`, and a job never defers against
+itself. A live verdict makes `derivedRowCodes` emit the recorded code
+on every lane view instead of `deferred_after_selection`, after
+`retired()` and before the duplicate-request, RESULT/lease and
+empty-gate verdicts dispatchd evaluates only after the check passes,
+so merged or still-owned recut work never counts as feedable or
+launchable; absent keeps the gate unmodelled.
+`targetWaits` optionally carries dispatchd's fix_main/drain
+same-target in-flight deferrals (`readReadyTargetInflight`, a job id
+-> `fix_main_in_flight`/`drain_in_flight` map) onto each row's
+`targetWaitCode` field. dispatchd rebuilds `fix_main_repos` and
+`drain_targets` from its `alive` process set each tick — alive
+`RQ-FIX-MAIN-*` jobs hold their `_job_repo`, other alive jobs hold
+their `drain_target` `(repo, pr)` — filtered to jobs with no `.rc`
+exit status and no RESULT publish line, then defers a ready
+fix-main row whose repo joins the first set and a ready drain row
+whose `(repo, pr)` joins the second before the market chooses. The
+replay approximates `alive` from the queue/run `.dispatched` grace
+marks and `.reaping` exclusions plus the runs-root `.base` records —
+the ps/lsof process legs, the publishing set and the retain legs'
+recency/merge conditions stay unmodelled — so the wait sets can miss
+a job only its process proves and can keep a released one whose
+`.base` the reaper has not collected yet; `ACTIVE_LAUNCHES` is not a
+member source, matching dispatchd. A live verdict makes
+`derivedRowCodes` emit the recorded code on every lane view instead
+of `deferred_after_selection`, after the dead-supply codes and before
+the empty-gate, pacing and worktree verdicts the pre-market check
+precedes — a live `.diskguard` mark still rewrites it to the observed
+`disk_guarded` — beside any genuine market rejections, so
+same-target work never counts as feedable or launchable while its
+sibling runs; absent keeps the gate unmodelled.
 `readReadyAdmission(root, ready, routerQueue?, options?)`
 (`src/core/fleet/ready-admission.ts`) computes those verdicts from the live
 filesystem and returns `undefined` off the dispatchd host (no

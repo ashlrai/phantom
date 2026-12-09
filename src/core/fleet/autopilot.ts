@@ -46,6 +46,7 @@ import { readReadyTerminalNoops } from './ready-terminal.js';
 import { readReadyLaunchHolds } from './ready-launch-hold.js';
 import { readReadyParks } from './ready-precheck-park.js';
 import { readReadyRecuts } from './ready-recut.js';
+import { readReadyTargetInflight } from './ready-target-inflight.js';
 import { readyHints } from './unfed-capacity.js';
 import { readFleetQueue, readSource, type FleetQueueV1, type Source } from './runs-parked-queue.js';
 import { clampLocalTarget, LOCAL_LANE } from './local-capacity.js';
@@ -375,6 +376,19 @@ export async function readFleetAutopilotState(
     ? await readReadyRecuts(runsDir, readyMarket.text, routerQueueMd.text || null,
         jobsMarket.state === 'healthy' ? jobsMarket.text : null, activeAttempts)
     : null;
+  // dispatchd's fix_main/drain same-target in-flight deferrals rebuild both
+  // target sets from `alive` each tick; the replay approximates it with the
+  // queue/run .dispatched grace marks and .reaping exclusions plus the
+  // runs-root .base records — both listings optional like the market
+  // inputs — filtered by the same .rc/RESULT completion evidence; the
+  // ps/lsof process legs stay unmodelled.
+  const rootEntries = readyMarket.state === 'healthy'
+    ? await readdir(runsDir).catch(() => null)
+    : null;
+  const targetWaits = readyMarket.state === 'healthy'
+    ? await readReadyTargetInflight(runsDir, readyMarket.text, routerQueueMd.text || null,
+        rootEntries, runEntries)
+    : null;
   // The replay runs only on a verified-complete ready.tsv read: a degraded or
   // missing read would parse as zero supply and could silence real starvation.
   const market: FleetAutopilotMarket | null = readyMarket.state === 'healthy'
@@ -403,10 +417,11 @@ export async function readFleetAutopilotState(
           launchHolds: launchHolds ?? null,
           parks: parks ?? null,
           recuts: recuts ?? null,
+          targetWaits: targetWaits ?? null,
           nowMs: generatedAt.getTime(),
           ...(status.localGates ?? {}),
         },
-        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts, duplicateRequests ?? null, repoPauses ?? null, recoveryWaits ?? null, terminalNoops ?? null, precheckSkips, launchHolds ?? null, parks ?? null, recuts ?? null).rows,
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts, duplicateRequests ?? null, repoPauses ?? null, recoveryWaits ?? null, terminalNoops ?? null, precheckSkips, launchHolds ?? null, parks ?? null, recuts ?? null, targetWaits ?? null).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
       }
     : null;

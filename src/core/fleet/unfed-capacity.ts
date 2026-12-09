@@ -9,6 +9,7 @@ import { parseLedgerTs } from '../metrics/loop.js';
 import { foldRouterOutcomes } from '../router/outcomes.js';
 import { diskGateReading, type RunsDiskGate } from './disk-gate.js';
 import { laneLaunchTarget, validDispatcherAdmissionDecision } from './lane-launch-target.js';
+import { DRAIN_IN_FLIGHT, FIX_MAIN_IN_FLIGHT } from './ready-target-inflight.js';
 import { parsePauseFile } from './pause-state.js';
 import { admissionLocalGates, derivedRowCodes, marketContext, marketLaneView, marketBlockedCodes as codes, MARKET_REASON_CODE as CODE, MARKET_RECORDED_LANE as LANE, MAX_MARKET_CODES as MAX_CODES, unfedTickLanes, parseReadyMarketRows, stoppedReadyHints, type ReadyAdmission, type ReadyMarketRow, type UnfedMarketInputs } from './unfed-market.js';
 
@@ -16,6 +17,14 @@ export const FLEET_UNFED_SCHEMA = 'fleet.unfed.v1';
 
 /** Same freshness rule as the spend projection: a dispatcher tick in the last two minutes. */
 const STATUS_FRESH_MS = 120_000;
+
+/** The pre-market deferral verdicts dispatchd's disk reuse-only mark
+ * precedes: the post-selection deferral and the fix_main/drain
+ * same-target waits all sit behind the `.diskguard` check in the launch
+ * fill, so a live mark rewrites any of them to the observed disk verdict. */
+const DISK_DEFER_CODES: ReadonlySet<string> = new Set([
+  'deferred_after_selection', FIX_MAIN_IN_FLIGHT, DRAIN_IN_FLIGHT,
+]);
 
 interface UnfedResource {
   lane: string;
@@ -416,9 +425,10 @@ export function readyHints(readyTsv: string, routerQueue?: string | null,
   precheckSkips?: ReadonlySet<string> | null,
   launchHolds?: ReadonlyMap<string, string> | null,
   parks?: ReadonlyMap<string, string> | null,
-  recuts?: ReadonlyMap<string, string> | null):
+  recuts?: ReadonlyMap<string, string> | null,
+  targetWaits?: ReadonlyMap<string, string> | null):
   { waiting: number; byLane: Map<string, number>; rows: ReadyMarketRow[]; invalid: number } {
-  const { rows: parsed, invalid } = parseReadyMarketRows(readyTsv, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts);
+  const { rows: parsed, invalid } = parseReadyMarketRows(readyTsv, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits);
   const jobs = new Set<string>();
   const rows: ReadyMarketRow[] = [];
   const byLane = new Map<string, number>();
@@ -576,7 +586,7 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
   const stop = fleetStopVerdict(data);
   // An admission-stopped tick never ran the market: the dispatcher's own
   // _waiting then uses the raw lane column from JID+tier-valid rows.
-  const strict = readyTsv === null ? null : readyHints(readyTsv, market?.routerQueue, market?.promptTexts, market?.admission, market?.retryBlocks, market?.emptySkips, market?.deadJobs, market?.worktrees, market?.activeAttempts, market?.duplicateRequests, market?.repoPauses, market?.recoveryWaits, market?.terminalNoops, market?.precheckSkips, market?.launchHolds, market?.parks, market?.recuts);
+  const strict = readyTsv === null ? null : readyHints(readyTsv, market?.routerQueue, market?.promptTexts, market?.admission, market?.retryBlocks, market?.emptySkips, market?.deadJobs, market?.worktrees, market?.activeAttempts, market?.duplicateRequests, market?.repoPauses, market?.recoveryWaits, market?.terminalNoops, market?.precheckSkips, market?.launchHolds, market?.parks, market?.recuts, market?.targetWaits);
   const hints = strict !== null && readyTsv !== null && published === null && stop === 'admission_stopped'
     ? { ...stoppedReadyHints(readyTsv), rows: strict.rows, invalid: strict.invalid }
     : strict;
@@ -651,17 +661,25 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
           // Rows hinting this lane answer "why did my hinted work not run
           // here"; every other row keeps feeding `blocked`/`feedable`.
           const map = row.hint === lane ? hintedBlocked : blocked;
+          // dispatchd consults the disk reuse-only mark before the market
+          // and before its fix_main/drain same-target deferrals, so a
+          // guarded row the replay would otherwise defer pre-market
+          // records the observed disk verdict instead — the same masking
+          // deferred_after_selection already gets.
+          let masked = false;
           for (const code of rowCodes) {
             // A disk-guarded row the market would have passed did not wait on
             // a post-selection gate — dispatchd's disk reuse-only mark
             // deferred it before the market ran. Name the observed gate so
             // feedable does not count a row that cannot launch.
-            const effective = guarded && code === 'deferred_after_selection' ? 'disk_guarded' : code;
+            const effective = guarded && DISK_DEFER_CODES.has(code) ? 'disk_guarded' : code;
+            if (effective !== code) masked = true;
             map[effective] = (map[effective] ?? 0) + 1;
           }
           // The mark is observed evidence independent of the market replay:
-          // a guarded row this lane would reject anyway still records it.
-          if (guarded && !rowCodes.includes('deferred_after_selection')) {
+          // a guarded row this lane would reject anyway still records it —
+          // unless a masked verdict already counted the mark once.
+          if (guarded && !masked) {
             map['disk_guarded'] = (map['disk_guarded'] ?? 0) + 1;
           }
         }
