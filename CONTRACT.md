@@ -8095,8 +8095,9 @@ shared validation `GET /api/verse/comms/inbox`
 `kind`, `severity`, `priority` (`now`/`today`/`this-week`/`whenever` — the
 item's computed attention priority, the `[priority]` tag and rank-order
 value, never a bus envelope's `P0..P3` band), `blocking` (`true`/`false`),
-`id`, `job`, `since`, `before`, `contains` and `channel`, each at most
-once — `channel` requires an exact channel name in the item's `channels`
+`id`, `job`, `key`, `since`, `before`, `contains` and `channel`, each at
+most once — `channel` requires an exact channel name in the item's
+`channels`
 citations, derived from recorded bus `group:<name>:<topic>` recipients
 rather than display labels or owner-thread channels — `id` (`UnifiedInboxFilter.id`,
 `comms inbox --id`, `isUnifiedInboxItemId` bounded by
@@ -8109,7 +8110,13 @@ lower bound, `before` (`UnifiedInboxFilter.before`, `comms inbox --before`)
 the exclusive `<` upper bound composing with it into one
 `[since, before)` window under the same `parseSince` grammar every bus
 read applies, an item exactly on a boundary or unable to prove its time
-staying out of the match — so the HTTP read narrows by exactly the
+staying out of the match — `key` (`UnifiedInboxFilter.key`,
+`comms inbox --key`, validated by `parseClaimKey`) keeps only items that
+provably cite a job whose feed-declared claim keys overlap the v2 claim
+key under the same `claimKeysOverlap` verdict every bus read's key
+filter applies, an item naming no job, a job the feed no longer
+projects or a feed that could not be read staying out — so the HTTP
+read narrows by exactly the
 rules `phm comms inbox` and `fleet_comms_inbox` apply and passes the
 resulting `filter` to `readUnifiedInbox`, echoing the report's applied
 `filter` on the response; an unknown, repeated or malformed parameter or

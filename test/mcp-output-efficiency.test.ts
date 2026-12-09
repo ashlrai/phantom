@@ -332,9 +332,9 @@ describe('native MCP tool inventory', () => {
     expect(agentBusWorkStatusesBytes).toBeLessThanOrEqual(7283);
     const commsInbox = addedTools.find(tool => tool.name === 'ashlr_comms_inbox')!;
     const commsInboxBytes = Buffer.byteLength(JSON.stringify(commsInbox)) + 1;
-    // ashlr_comms_inbox measures 3,651 bytes with its comma after its topic
-    // filter joined the unified-inbox argument set; no headroom.
-    expect(commsInboxBytes).toBeLessThanOrEqual(3651);
+    // ashlr_comms_inbox measures 4,508 bytes with its comma after its key
+    // claim-overlap filter joined the unified-inbox argument set; no headroom.
+    expect(commsInboxBytes).toBeLessThanOrEqual(4508);
     const agentBusWork = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work')!;
     const agentBusWorkBytes = Buffer.byteLength(JSON.stringify(agentBusWork)) + 1;
     // ashlr_agent_bus_work measured 4,659 bytes with its comma after its

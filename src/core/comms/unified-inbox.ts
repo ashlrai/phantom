@@ -1978,7 +1978,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { busWorkFeedHoldIndex, busWorkJobDivergedResult, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
+import { busWorkFeedHoldIndex, busWorkFeedJobIdsBlockedByKey, busWorkJobDivergedResult, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
 import { busBodyFallbackSummary, busBodyForumMention, busBodyInReplyTo, busBodyJobIds, busBodySummary, readAllWakes,
   type AgentWakeRow, type AllWakesPage } from '../agents/bus-unified.js';
 import { coordinationRowBlocks, listCoordination, COORDINATION_MAX_ROWS, type WorkStatusView } from '../agents/claim-store.js';
@@ -2030,7 +2030,7 @@ import { classifyNeedsYou } from '../needs-you/classify.js';
 import { planSeatHandoffs, readSeatHandoffNotices, seatHandoffFeedCitation,
   type SeatHandoffNoticeOwed, type SeatHandoffNoticesRead, type SeatHandoffsPlan } from '../bots/seats.js';
 import type { WorkDispatchJournal } from '../agentnet/work-dispatch-journal.js';
-import { busBodyKind, workResultBodySchema } from '../agents/bus-v2-schema.js';
+import { busBodyKind, parseClaimKey, workResultBodySchema } from '../agents/bus-v2-schema.js';
 import { buildPeerInboxAdmission, peerInboxAdmittedCallsigns, peerInboxLiveCallsigns } from '../agents/peer-inbox-admission.js';
 import { realHome } from '../real-home.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
@@ -2352,6 +2352,17 @@ export interface UnifiedInboxFilter {
    * `channel`'s room prefix. An item no well-formed group address names
    * never matches. */
   topic?: string;
+  /** Keep only items that provably cite a job whose feed-declared claim
+   * keys overlap this `repo:`/`path:`/`queue:`/`pr:` claim key — the same
+   * `claimKeysOverlap` verdict `agents bus work feed --key`,
+   * `agents bus claim list --key` and the seat-handoff plan's
+   * bus-claim join apply, decided on the `jobIds` citation set every
+   * source already records: an item naming a feed job the key provably
+   * overlaps stays, an item naming no job, a job the feed no longer
+   * projects, or a feed that could not be read stays out — unknown claim
+   * scope never counts as a match. Callers validate the key through
+   * `parseClaimKey` before it reaches the read. */
+  key?: string;
 }
 
 export interface UnifiedInbox {
@@ -4238,7 +4249,7 @@ const STATUS_DETAIL_MAX = 160;
  */
 function busFeedJobItems(options: UnifiedInboxOptions, now: number,
   posts: ReadonlyMap<string, BusFeedPost>,
-  statuses: ReadonlyMap<string, BusFeedStatus>): { state: 'ok' | 'degraded' | 'unavailable'; items: Omit<UnifiedInboxItem, 'priority'>[]; jobIds: ReadonlySet<string> } {
+  statuses: ReadonlyMap<string, BusFeedStatus>): { state: 'ok' | 'degraded' | 'unavailable'; items: Omit<UnifiedInboxItem, 'priority'>[]; jobIds: ReadonlySet<string>; keyJobs?: ReadonlySet<string> } {
   const jobIds = new Set<string>();
   let feed: BusWorkFeedReadResult;
   try { feed = (options.readFeed ?? readBusWorkFeed)({ root: options.busRoot, claims: true, now: () => now }); }
@@ -4269,6 +4280,12 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
   }
   if (feed.status !== 'ok') return { state: 'degraded', items: [], jobIds };
   for (const job of feed.jobs) jobIds.add(job.id);
+  // A --key read needs the feed's declared claim scope once: the job ids
+  // whose claimKeys overlap the query, so every source's jobIds citation
+  // resolves to the same verdict `claim list --key` joins on. Absent on an
+  // unfiltered read — no key was asked, so no overlap set is computed.
+  const key = options.filter?.key;
+  const keyJobs = key === undefined ? undefined : new Set(busWorkFeedJobIdsBlockedByKey(feed.jobs, key));
 
   const { coverage, heldByJob: heldKeys } = busWorkFeedHoldIndex(feed.claims);
   const holdsKnown = coverage === 'complete';
@@ -4452,7 +4469,8 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
       ],
     });
   }
-  return { state: holdsKnown ? 'ok' : 'degraded', items, jobIds };
+  return { state: holdsKnown ? 'ok' : 'degraded', items, jobIds,
+    ...(keyJobs === undefined ? {} : { keyJobs }) };
 }
 
 /** Pending bus items a waiting conversation thread must not repeat: the envelope ids behind `bus:`/`bus-handoff:` items and the job ids behind `bus-feed:`/`bus-status:` items. */
@@ -4529,7 +4547,7 @@ function deadLetterFacts(body: unknown): DeadLetterFacts | null {
   };
 }
 
-function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[]; covered: BusItemCoverage } {
+function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[]; covered: BusItemCoverage; keyJobs?: ReadonlySet<string> } {
   const covered: { envelopes: Set<string>; feedJobs: Set<string>; posts: Set<string>; mentionWakes: Map<string, Set<string>> } = { envelopes: new Set(), feedJobs: new Set(), posts: new Set(), mentionWakes: new Map() };
   const now = (options.now ?? Date.now)();
   // One tolerant snapshot scan is the whole retained-store read: every live
@@ -4833,7 +4851,8 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
   // report — but only when nothing at all was found: a degraded or
   // unavailable sibling store keeps its own verdict instead.
   if (scan.source === 'missing' && items.length === 0 && state === 'healthy') state = 'missing';
-  return { report: { state, pending: pendingCount(state, items.length) }, items, covered };
+  return { report: { state, pending: pendingCount(state, items.length) }, items, covered,
+    ...(feed.keyJobs === undefined ? {} : { keyJobs: feed.keyJobs }) };
 }
 
 /**
@@ -10903,7 +10922,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
       requested.job !== undefined ||
       requested.since !== undefined || requested.before !== undefined ||
       requested.contains !== undefined || requested.channel !== undefined ||
-      requested.topic !== undefined)
+      requested.topic !== undefined || requested.key !== undefined)
     ? requested : undefined;
   // --contains is a case-insensitive substring over the item's scrubbed
   // title/detail — the text the row actually shows, so a match is always
@@ -10929,6 +10948,11 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     // A job filter keeps only items whose own citation set names the job —
     // an item with no provable job relation stays out of the match.
     (filter.job === undefined || item.jobIds?.includes(filter.job) === true) &&
+    // A key filter keeps only items citing a feed job whose declared claim
+    // keys overlap the query — the keyJobs set the bus source computed once
+    // from the same feed read; an item with no job citation, a job the feed
+    // does not project, or a feed that could not be read never matches.
+    (filter.key === undefined || item.jobIds?.some(jobId => bus.keyJobs?.has(jobId)) === true) &&
     (filter.channel === undefined || item.channels?.includes(filter.channel) === true) &&
     // A topic filter keeps only items whose recorded `group:<room>:<topic>`
     // recipient cites that topic — the same groupAddressTopicOf verdict every
@@ -10970,7 +10994,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
 
 /** The job-id rule every bus read surface shares: a printable label, 1-128 chars. */
 const INBOX_TOOL_JOB_ID = /^[\x21-\x7e]{1,128}$/;
-const INBOX_TOOL_KEYS = new Set(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'since', 'before', 'contains', 'channel', 'topic']);
+const INBOX_TOOL_KEYS = new Set(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'since', 'before', 'contains', 'channel', 'topic', 'key']);
 
 export interface UnifiedInboxToolArgs {
   limit: number;
@@ -11043,6 +11067,12 @@ export function parseUnifiedInboxToolArgs(args: Record<string, unknown>): Unifie
     // read validates under — a malformed value refuses the whole call.
     if (typeof args.topic !== 'string' || !agentChannelNameSchema.safeParse(args.topic).success) return null;
     filter.topic = args.topic;
+  }
+  if (args.key !== undefined) {
+    // The same claim-key grammar every bus read's --key validates under —
+    // a malformed key refuses the whole call rather than matching nothing.
+    if (typeof args.key !== 'string' || parseClaimKey(args.key) === undefined) return null;
+    filter.key = args.key;
   }
   return { limit, ...(Object.keys(filter).length === 0 ? {} : { filter }) };
 }

@@ -3412,6 +3412,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "key": {
+          "description": "<description>",
+          "type": "string",
+        },
         "kind": {
           "description": "<description>",
           "type": "string",
