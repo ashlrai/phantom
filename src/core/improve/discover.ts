@@ -2471,6 +2471,26 @@
  *     missing journal reads as empty while an unreadable one emits
  *     the degraded-source item alone, and items emit only for the
  *     fleet's own repository;
+ *   - the improve launch pick pass journal's recurring adverse
+ *     signals and stalled pick: the {v:1, at, state, signals[],
+ *     detail, launched, skipped} rows the cloud scheduler's improve
+ *     job appends to metrics/improve-launch-passes.jsonl for
+ *     runSelfImprove's {launched, skipped} result — the scheduled
+ *     producer that turns backlog items into cloud sessions — until
+ *     now the pick's result was returned to the tick wrapper and
+ *     dropped, so a pick that kept refusing every item (seat,
+ *     auth, entitlement, provider limit, checkout, timeout, parse or
+ *     uncoded refusal) looked identical to a healthy idle one
+ *     (improveLaunchBacklogItems below). Rows count only under the
+ *     writer's contract; a signal cell emits only at three adverse
+ *     rows across two distinct UTC days inside the window with the
+ *     signal still seen inside 24h and no clean pick after it, a
+ *     stall emits past the six-hour bound gated on no unattended
+ *     hold (the improve job journals its pick even with
+ *     self-improvement off — budget refusals and satisfied skips are
+ *     designed, never adverse), a missing journal reads as empty
+ *     while an unreadable one emits the degraded-source item alone,
+ *     and items emit only for the fleet's own repository;
  *   - the lane-capacity audit journal's recurring hold and churn
  *     cells: the `<iso>\t<lane>\t<old>-><target>\t<by>` retarget,
  *     `<iso>\t<lane>\thold <minutes>m\t<by>: <reason>` hold and
@@ -4512,6 +4532,7 @@ import { diskSweepBacklogItems } from './disk-sweep-backlog.js';
 import { outcomeLedgerBacklogItems } from './outcome-ledger-backlog.js';
 import { outcomeSyncBacklogItems } from './outcome-sync-backlog.js';
 import { scheduledSyncBacklogItems } from './scheduled-sync-backlog.js';
+import { improveLaunchBacklogItems } from './improve-launch-backlog.js';
 import { resetReleaseBacklogItems } from './reset-release-backlog.js';
 import { nodesOffloadBacklogItems } from './nodes-offload-backlog.js';
 import { nodeBridgeBacklogItems } from './node-bridge-backlog.js';
@@ -8154,6 +8175,33 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // emit only for the fleet's own repository since the machinery is
   // this install's scheduler.
   await feed('scheduledSyncBacklogItems', () => scheduledSyncBacklogItems({ repo }));
+
+  // Improve launch pick pass journal
+  // (<runs>/metrics/improve-launch-passes.jsonl): the cloud
+  // scheduler's improve job ends in runSelfImprove — the scheduled
+  // producer that turns backlog items into cloud sessions on the
+  // hourly tick — whose {launched, skipped} result the tick wrapper
+  // computed then dropped. A pick that kept refusing every item (a
+  // missing or signed-out seat, sessions disabled on the account, a
+  // provider limit, a checkout that never prepares, launches that
+  // time out or parse nothing, or an uncoded refusal) looked
+  // identical to a healthy idle one, and a permanently-refused or
+  // starved lane left no durable record. appendImproveLaunchPass
+  // journals every completed pick (healthy rows included, so the
+  // journal doubles as the pick's heartbeat) plus 'pass-error' rows
+  // for thrown picks; a signal cell emits only at the recurring bars
+  // of three adverse rows across two distinct UTC days inside the
+  // window AND only while the signal's last sighting sits inside the
+  // 24-hour recency bound with no clean pick after it — a recovered
+  // condition never queues a session — a stall emits when the newest
+  // row outlives the six-hour bound (gated on no unattended hold
+  // only: the improve job runs and journals its pick even with
+  // self-improvement off — budget refusals are designed, not
+  // adverse), a missing journal reads as empty while an unreadable
+  // one emits the degraded-source item alone, and items emit only
+  // for the fleet's own repository since the machinery is this
+  // install's scheduler.
+  await feed('improveLaunchBacklogItems', () => improveLaunchBacklogItems({ repo }));
 
   // Lane-capacity audit journal (<runs>/queue/lane-target-changes.log):
   // the guarded slots.json writers' append-only audit trail —

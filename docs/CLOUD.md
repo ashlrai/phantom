@@ -736,6 +736,33 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   an unreadable one emits the degraded-source item alone, and
   items emit only for the fleet's own repository since the
   machinery is this install's scheduler —
+  and the improve launch pick's own degraded states and stalls,
+  the per-pick rows `appendImproveLaunchPass` /
+  `appendImproveLaunchPassError` in
+  `src/core/improve/improve-launch-pass-journal.ts` append to
+  `metrics/improve-launch-passes.jsonl` under the runs dir for
+  every completed pick of the scheduler's hourly improve job —
+  `runSelfImprove`'s `{launched, skipped}` result, the scheduled
+  producer that turns backlog items into cloud sessions (otherwise
+  the pick's result was returned to the tick wrapper and dropped,
+  so a pick that kept refusing every item — a missing or
+  signed-out seat, sessions disabled on the account, a provider
+  limit, a checkout that never prepares, launches that time out
+  or parse nothing, or an uncoded refusal — looked identical to a
+  healthy idle one, and a permanently-refused or starved lane left
+  no durable record). A signal cell becomes an item at three
+  adverse rows across two distinct UTC days inside the 7-day
+  window AND only while the signal's last sighting sits inside
+  the 24-hour recency bound with no clean pick after it — a
+  recovered condition never queues a session — a stall item emits
+  when the newest row outlives the six-hour bound and only while
+  no unattended hold is active (the improve job runs and journals
+  its pick even with self-improvement off — budget refusals and
+  satisfied skips are designed, never adverse; deliberate silence
+  is expected, not a stall), a missing journal reads as empty
+  while an unreadable one emits the degraded-source item alone,
+  and items emit only for the fleet's own repository since the
+  machinery is this install's scheduler —
   and the typed-routing decision journal's recurring unavailability
   and degradation, the per-tick `route.explain.v1` rows dispatchd's
   observe_typed_route appends to `metrics/route.explain.jsonl` after

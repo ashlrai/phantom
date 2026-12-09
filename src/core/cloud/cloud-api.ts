@@ -102,6 +102,10 @@ import {
   appendLoopReportSyncPass,
   appendScheduledSyncPassError,
 } from '../improve/scheduled-sync-pass-journal.js';
+import {
+  appendImproveLaunchPass,
+  appendImproveLaunchPassError,
+} from '../improve/improve-launch-pass-journal.js';
 
 // ---------------------------------------------------------------------------
 // Input validation (pure, exported for tests)
@@ -700,7 +704,22 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
     } catch (err) {
       try { appendOutcomeSyncPassError('observation', errorText(err)); } catch { /* journal best-effort */ }
     }
-    return improveGuarded({ count: 1, auto: true });
+    // The launch pick's {launched, skipped} result journals one row to
+    // metrics/improve-launch-passes.jsonl so improve-launch-backlog
+    // folds recurring refusals and stalls — until now the pick's
+    // result was returned to the tick wrapper and dropped, so a
+    // permanently-refused or starved lane looked identical to a
+    // healthy idle one. Best-effort like the syncs above: a journal
+    // problem never blocks the pick, and a thrown pick still journals
+    // its 'pass-error' row before the tick logs the failure.
+    try {
+      const picked = await improveGuarded({ count: 1, auto: true });
+      try { appendImproveLaunchPass(picked); } catch { /* journal best-effort */ }
+      return picked;
+    } catch (err) {
+      try { appendImproveLaunchPassError(errorText(err)); } catch { /* journal best-effort */ }
+      throw err;
+    }
   });
   // Measure registered proposals' declared metrics on the fleet mirrors and
   // append 'measured' events — the third outcome-ledger sync, so

@@ -265,7 +265,7 @@ export async function runSelfImprove(opts: { count?: number; auto: boolean }, de
     // would only come back "no-change"; skip it without spending a launch slot.
     if (item.doneWhen && await doneCheck(item, item.repo ?? repo) === 'satisfied') {
       satisfied.add(item.id);
-      skipped.push({ itemId: item.id, reason: 'Already satisfied on the default branch.' });
+      skipped.push({ itemId: item.id, reason: 'Already satisfied on the default branch.', failure: null, satisfied: true });
       i -= 1;
       continue;
     }
@@ -281,7 +281,7 @@ export async function runSelfImprove(opts: { count?: number; auto: boolean }, de
       launched.push(res.task);
       continue;
     }
-    skipped.push({ itemId: item.id, reason: res.error ?? 'The launch did not start.' });
+    skipped.push({ itemId: item.id, reason: res.error ?? 'The launch did not start.', failure: res.failure, satisfied: false });
     // A refusal or a failed launch will refuse the next item for the same
     // reason (budget, seat, auth); stop instead of burning through the backlog.
     break;
