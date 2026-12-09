@@ -689,6 +689,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_agent_bus_trail_write",
+      "safety": "append",
+    },
+    {
       "name": "ashlr_subagent",
       "safety": "read",
     },
@@ -7591,6 +7595,63 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_trail",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "claimKey": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "jobId": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "leaseMs": {
+          "description": "<description>",
+          "type": "integer",
+        },
+        "note": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "op": {
+          "description": "<description>",
+          "enum": [
+            "claim",
+            "beat",
+            "release",
+          ],
+          "type": "string",
+        },
+        "outcome": {
+          "description": "<description>",
+          "enum": [
+            "released",
+            "completed",
+          ],
+          "type": "string",
+        },
+        "owner": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "token": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "worktree": {
+          "description": "<description>",
+          "type": "string",
+        },
+      },
+      "required": [
+        "op",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_trail_write",
   },
   {
     "inputSchema": {
