@@ -1105,3 +1105,48 @@ test('moving master retries when a new commit changes Release-As without changin
     ciRunAttempt: 1,
   });
 });
+
+test('compare with >250 commits paginates ordered evidence for Release-As and fails closed if incomplete', async () => {
+  const b64 = value => ({ encoding: 'base64', content: Buffer.from(JSON.stringify(value)).toString('base64') });
+  const ordinary = n => Array.from({ length: n }, (_, i) => ({ commit: { message: `fix: commit ${i}` } }));
+  const page1 = ordinary(100);
+  const page2 = ordinary(100);
+  const page3 = [...ordinary(59), { commit: { message: 'chore(release): nominate 4.0.0\n\nRelease-As: 4.0.0' } }];
+  const paginated = fixture({
+    [`/contents/package.json?ref=${revision}`]: b64({ name: '@ashlr/phantom', version: '3.30.137' }),
+    [`/contents/.release-please-manifest.json?ref=${revision}`]: b64({ '.': '3.30.137' }),
+    '/git/ref/tags/v3.30.137': null,
+    '/git/ref/tags/v3.30.136': { ref: 'refs/tags/v3.30.136', object: { type: 'commit', sha: tagged } },
+    [`/compare/${tagged}...${revision}`]: { status: 'ahead', ahead_by: 260, commits: ordinary(250) },
+    [`/compare/${tagged}...${revision}?per_page=100&page=1`]: { status: 'ahead', ahead_by: 260, commits: page1 },
+    [`/compare/${tagged}...${revision}?per_page=100&page=2`]: { status: 'ahead', ahead_by: 260, commits: page2 },
+    [`/compare/${tagged}...${revision}?per_page=100&page=3`]: { status: 'ahead', ahead_by: 260, commits: page3 },
+  });
+  const due = await planReleaseCadence(paginated.input);
+  assert.deepEqual(due, {
+    due: true,
+    reason: 'green-master-cadence-due',
+    version: '4.0.0',
+    revision,
+    ciRunId: 123,
+    ciRunAttempt: 1,
+    supersededVersion: '3.30.137',
+    baselineTag: 'v3.30.136',
+  });
+
+  // Incomplete paginated history must fail closed instead of silently dropping the nomination
+  const truncated = fixture({
+    [`/contents/package.json?ref=${revision}`]: b64({ name: '@ashlr/phantom', version: '3.30.137' }),
+    [`/contents/.release-please-manifest.json?ref=${revision}`]: b64({ '.': '3.30.137' }),
+    '/git/ref/tags/v3.30.137': null,
+    '/git/ref/tags/v3.30.136': { ref: 'refs/tags/v3.30.136', object: { type: 'commit', sha: tagged } },
+    [`/compare/${tagged}...${revision}`]: { status: 'ahead', ahead_by: 260, commits: ordinary(250) },
+    [`/compare/${tagged}...${revision}?per_page=100&page=1`]: { status: 'ahead', ahead_by: 260, commits: page1 },
+    [`/compare/${tagged}...${revision}?per_page=100&page=2`]: { status: 'ahead', ahead_by: 260, commits: page2 },
+    [`/compare/${tagged}...${revision}?per_page=100&page=3`]: { status: 'ahead', ahead_by: 260, commits: [] },
+  });
+  assert.deepEqual(await planReleaseCadence(truncated.input), {
+    due: false,
+    reason: 'release-nomination-incomplete',
+  });
+});

@@ -292,6 +292,26 @@ async function releasePrChecksInFlight(read, base, repository, requiredNames, no
  * exhausting it simply waits for the next scheduled wake.
  */
 export const CADENCE_MAX_ATTEMPTS = 3;
+const COMPARE_PAGE_SIZE = 100;
+const COMPARE_MAX_PAGES = 10;
+
+async function readCompareCommits(read, base, fromSha, toSha, compare) {
+  const aheadBy = compare.ahead_by;
+  if (aheadBy <= 250) {
+    return { complete: true, commits: Array.isArray(compare.commits) ? compare.commits : [] };
+  }
+  if (Array.isArray(compare.commits) && compare.commits.length >= aheadBy) {
+    return { complete: true, commits: compare.commits };
+  }
+  const collected = [];
+  for (let page = 1; page <= COMPARE_MAX_PAGES; page += 1) {
+    const pageData = await read(`${base}/compare/${fromSha}...${toSha}?per_page=${COMPARE_PAGE_SIZE}&page=${page}`);
+    if (!pageData || !Array.isArray(pageData.commits) || pageData.commits.length === 0) break;
+    collected.push(...pageData.commits);
+    if (collected.length >= aheadBy || pageData.commits.length < COMPARE_PAGE_SIZE) break;
+  }
+  return { complete: collected.length >= aheadBy, commits: collected };
+}
 
 /**
  * One evaluation pass pinned to a single observed master tip. Returns the
@@ -352,7 +372,11 @@ async function planAtLiveTip({ base, repository, minutes, now, read, requiredNam
   ]);
   assert.equal(compare.status, 'ahead', 'current version tag is not an ancestor of master');
   assert.ok(Number.isSafeInteger(compare.ahead_by) && compare.ahead_by > 0);
-  version = expectedReleaseVersion(pkg.version, Array.isArray(compare.commits) ? compare.commits : []);
+  const compared = await readCompareCommits(read, base, tagSha, tip, compare);
+  if (!compared.complete) {
+    return { due: false, reason: 'release-nomination-incomplete' };
+  }
+  version = expectedReleaseVersion(pkg.version, compared.commits);
   if (supersededVersion !== null && version !== nextMajor(pkg.version)) {
     return { due: false, reason: 'current-version-awaits-tag' };
   }
@@ -428,8 +452,8 @@ async function planAtLiveTip({ base, repository, minutes, now, read, requiredNam
   const manifestLive = content(manifestLiveResponse);
   if (pkgLive?.name !== '@ashlr/phantom' || pkgLive.version !== pkg.version) return null;
   assert.equal(manifestLive?.['.'], pkgLive.version, 'source and release-please manifest differ');
-  const movedCommits = Array.isArray(move.commits) ? move.commits : [];
-  if (expectedReleaseVersion(pkgLive.version, [...(compare.commits ?? []), ...movedCommits]) !== version) {
+  const moved = await readCompareCommits(read, base, tip, live, move);
+  if (!moved.complete || expectedReleaseVersion(pkgLive.version, [...compared.commits, ...moved.commits]) !== version) {
     return null;
   }
   return { due: true, reason: 'green-master-cadence-due', version, revision: live, ciRunId: latest.id, ciRunAttempt: latest.run_attempt , ...(supersededVersion ? { supersededVersion, baselineTag: `v${baselineVersion}` } : {}) };
