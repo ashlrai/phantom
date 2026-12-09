@@ -83,6 +83,10 @@ describe('fleetSupply', () => {
       expect(r.nodeJoin).toBe(CONTRIBUTOR_NODE_JOIN_COMMAND);
       expect(r.guide).toBe(CONTRIBUTOR_GUIDE);
       expect(r.guideUrl).toBe(`${CONTRIBUTOR_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}`);
+      // The unknown verdict stays honest — names the report like every
+      // sibling metrics report and points at the --contributor mode that
+      // lists pickable work on a machine with no fleet to report.
+      expect(formatSupply(r)).toBe('Supply: unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`');
     }
   });
 
@@ -109,7 +113,7 @@ describe('formatSupply', () => {
   });
 
   it('says so when a readable file has nothing in the window', async () => {
-    expect(formatSupply(await fleetSupply(reader([]), now))).toBe('no batch activity in the last 24 hours');
+    expect(formatSupply(await fleetSupply(reader([]), now))).toBe('Supply: no batch activity in the last 24 hours');
   });
 });
 
@@ -128,7 +132,7 @@ describe('cmdFleetSupply', () => {
       nodeJoin: CONTRIBUTOR_NODE_JOIN_COMMAND, guide: CONTRIBUTOR_GUIDE,
       guideUrl: `${CONTRIBUTOR_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}` });
     await cmdFleetSupply([], async () => null, now);
-    expect(log.mock.calls[1]![0]).toBe('unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`');
+    expect(log.mock.calls[1]![0]).toBe('Supply: unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`');
   });
 
   it('prints help and rejects bad arguments with 2', async () => {
