@@ -410,8 +410,9 @@ describe('native MCP tool inventory', () => {
     expect(agentBusPresenceBytes).toBeLessThanOrEqual(3787);
     const agentBusDeadLetters = addedTools.find(tool => tool.name === 'ashlr_agent_bus_dead_letters')!;
     const agentBusDeadLettersBytes = Buffer.byteLength(JSON.stringify(agentBusDeadLetters)) + 1;
-    // ashlr_agent_bus_dead_letters measured 7,806 bytes with its comma; no headroom.
-    expect(agentBusDeadLettersBytes).toBeLessThanOrEqual(7806);
+    // ashlr_agent_bus_dead_letters measured 8,922 bytes with its comma after
+    // its description and schema gained the claim-key `key` filter; no headroom.
+    expect(agentBusDeadLettersBytes).toBeLessThanOrEqual(8922);
     const agentBusConversations = addedTools.find(tool => tool.name === 'ashlr_agent_bus_conversations')!;
     const agentBusConversationsBytes = Buffer.byteLength(JSON.stringify(agentBusConversations)) + 1;
     // ashlr_agent_bus_conversations measured 11,168 bytes with its comma

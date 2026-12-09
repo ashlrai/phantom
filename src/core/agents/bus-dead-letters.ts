@@ -14,8 +14,9 @@ import { scanBusInbox } from '../fleet/bus-inbox.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { busReadContains } from './bus-unified.js';
-import { BUS_DEAD_LETTER_ADDRESS, BUS_DEAD_LETTER_REASONS, busDeadLetterContainsText, busDeadLetterReason,
+import { busDeadLetterRetainedBody, BUS_DEAD_LETTER_ADDRESS, BUS_DEAD_LETTER_REASONS, busDeadLetterContainsText, busDeadLetterReason,
   busDeadLetterReport, busDeadLetterSummary, type BusDeadLetterReason, type BusDeadLetterReport } from './bus-dead-letter.js';
+import { busBodyClaimKeyMatch, parseClaimKey } from './bus-v2-schema.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 
 /** Letters one page returns at most — the same bound `agents bus inbox --limit` keeps. */
@@ -71,6 +72,18 @@ export interface BusDeadLettersOptions {
   topic?: string;
   /** Keep only letters whose ORIGINAL envelope kind equals the value. */
   bodyKind?: string;
+  /** Keep only letters whose retained ORIGINAL envelope body declares a
+   * claim key overlapping this v2 claim key under `claimKeysOverlap` — the
+   * same `busBodyClaimKeyMatch` verdict `claim list --key`, `work feed
+   * --key` and every other bus read's `--key` apply: a `work.post` body's
+   * `claimKeys` entries or a `work.claim`/`work.release`/`work.result`
+   * body's own `claimKey`. The verdict reads the original body the letter
+   * retained (`payload.envelope.body`, kept only when the payload fit the
+   * wire bound): a `payloadDropped` letter, a report that kept no
+   * envelope, or a body declaring no key never matches — unknown stays
+   * out, never a widened match. The value takes the `parseClaimKey`
+   * grammar; anything else is an invalid read. */
+  key?: string;
   /** Cap the returned `letters`; `matched` still reports the filtered total
    * and `omitted` the filtered rows beyond the shown page. */
   limit?: number;
@@ -125,6 +138,11 @@ interface DeadLetterCandidate {
   id: string;
   expiresAt: number;
   report: BusDeadLetterReport | null;
+  /** The ORIGINAL envelope body the letter retained — `payload.
+   * envelope.body` — or null when the payload was dropped or the
+   * retained shape cannot be proven; the only claim-key evidence a
+   * dead-letter item can carry. */
+  originalBody: unknown;
   summary: string;
   containsText: string;
 }
@@ -184,6 +202,13 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
       !/^[\x21-\x7e]{1,128}$/.test(options.with) || options.to === undefined)) {
     return invalid('--with takes a printable routing label and requires --to.');
   }
+  // `key` takes the same v2 claim-key grammar `claim list --key` and every
+  // bus read's `--key` validates — repo/path/queue/pr only, so a malformed
+  // value is an invalid read rather than an empty page.
+  if (options.key !== undefined && (typeof options.key !== 'string' ||
+      parseClaimKey(options.key) === undefined)) {
+    return invalid('--key must be a v2 claim key (repo:, path:, queue: or pr:).');
+  }
 
   // One tolerant snapshot scan replaces the strict page walk: it keeps every
   // live retained receipt in cursor order, skips and counts damaged rows,
@@ -235,6 +260,11 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
     candidates.push({
       cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
       id: envelope.id,
+      // The retained original body is claim-key evidence even when the
+      // report itself never parsed — it is read straight off the letter's
+      // `payload.envelope.body`, the same defensive extraction the
+      // retained-report parse uses.
+      originalBody: busDeadLetterRetainedBody(envelope.body),
       // Expiry is the receipt's own deadline — receivedAt plus the wire TTL
       // the scan keeps unrewritten — the same `receivedAt + ttl` bound the
       // feed's liveness rule and `work mine`'s next/handoffs/deadLetters
@@ -274,6 +304,10 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
           report?.from === undefined || !withExchange(report.to, report.from)) return false;
     } else if (toMatch !== undefined &&
         (report?.to === null || report?.to === undefined || !toMatch(report.to))) return false;
+    // The claim-key verdict reads the ORIGINAL envelope body the letter
+    // retained, beside `bodyKind`'s transport-kind read: a dropped payload
+    // or a keyless body can never match, so unknown stays out.
+    if (options.key !== undefined && !busBodyClaimKeyMatch(candidate.originalBody, options.key)) return false;
     return true;
   });
   // The same claim order `work mine`'s deadLetters section lists: priority

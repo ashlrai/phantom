@@ -8773,7 +8773,15 @@ original endpoint pair never matches,
 `group:<room>:<topic>` address carrying that exact topic component — the
 same `groupAddressTopicOf` match every bus read's `--topic` applies,
 composing with `channel` into one room and one topic — `bodyKind` the
-original envelope kind, `limit` (1..100, default the max)
+original envelope kind, `key` keeps letters whose retained ORIGINAL
+envelope body (`payload.envelope.body`, present only when the sink kept
+the full original transport envelope) declares a claim key overlapping
+the value under the same `busBodyClaimKeyMatch`/`claimKeysOverlap`
+verdict every bus read's `--key` applies — a `work.post` body's
+`claimKeys` entries or a `work.claim`/`work.release`/`work.result`
+body's own `claimKey`, so a `payloadDropped` letter, a report that kept
+no envelope or a keyless body never matches and unknown stays out —
+`limit` (1..100, default the max)
 caps `letters` while `matched` reports the filtered total, `omitted` the
 filtered rows beyond the shown page and `truncated` marks the cut — the
 same honest-truncation pair `work feed --limit` and the claims list

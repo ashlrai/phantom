@@ -7,7 +7,8 @@
  * "which sends provably never landed, fleet-wide, and why" with the report's
  * own filter set — the classified `reason`, the ORIGINAL envelope's
  * sender/recipient labels, the `to`↔`with` exchange pairwise, channel/topic,
- * kind, priority and receipt window — none of which the raw
+ * kind, priority, the retained body's claim-key overlap and the receipt
+ * window — none of which the raw
  * `fleet_bus_inbox` page or the status probe computes, and
  * `fleet_agent_work`'s deadLetters section narrows to one agent's
  * addressed mail only.
@@ -48,6 +49,7 @@ import {
   type BusDeadLettersOptions, type BusDeadLettersResult,
 } from './bus-dead-letters.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
+import { parseClaimKey } from './bus-v2-schema.js';
 import { parseSince } from '../fleet/agent-messages.js';
 
 /** Largest `limit` the tool accepts — the same bound `phm agents bus dead-letters --limit` keeps. */
@@ -59,7 +61,7 @@ const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const DEAD_LETTER_KEYS = new Set([
   'limit', 'since', 'before', 'contains', 'priority', 'id', 'reason',
-  'from', 'excludeFrom', 'to', 'with', 'channel', 'topic', 'bodyKind',
+  'from', 'excludeFrom', 'to', 'with', 'channel', 'topic', 'bodyKind', 'key',
 ]);
 const LABEL_KEYS = ['id', 'from', 'excludeFrom', 'to', 'with', 'bodyKind'] as const;
 
@@ -78,6 +80,7 @@ export interface AgentBusDeadLettersFilters {
   channel?: string;
   topic?: string;
   bodyKind?: string;
+  key?: string;
 }
 
 export interface AgentBusDeadLettersArgs {
@@ -150,6 +153,15 @@ export function parseAgentBusDeadLettersArgs(args: Record<string, unknown>): Age
   const contains = busReadContains(args.contains);
   if (contains === null) return null;
   if (contains !== undefined) filters.contains = contains;
+  // `key` takes the v2 claim-key grammar every bus read's `--key` shares —
+  // wider than the printable-label bound (a path glob may carry spaces and
+  // run to 256 chars), so it validates through `parseClaimKey`, never
+  // BUS_LABEL, before the store is touched.
+  const claimKey = args.key;
+  if (claimKey !== undefined) {
+    if (typeof claimKey !== 'string' || parseClaimKey(claimKey) === undefined) return null;
+    filters.key = claimKey;
+  }
 
   return { limit, filters };
 }
