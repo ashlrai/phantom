@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   retroSweepSync: vi.fn(async () => ({ state: 'swept' })),
   evalPrsExport: vi.fn(async (): Promise<{ state: string; detail?: string }> => ({ state: 'written' })),
   ciRerun: vi.fn(async (): Promise<{ lastRunAt: string; status: string; repos: Record<string, { passError?: string }> }> => ({ lastRunAt: '2026-01-01T00:00:00.000Z', status: 'ok', repos: {} })),
+  modelRaceSync: vi.fn(async (): Promise<{ raced: boolean; reason: string }> => ({ raced: false, reason: 'no-candidates' })),
 }));
 vi.mock('../src/core/daemon/activation-permit.js', () => ({ consumeDaemonActivationPermit: () => ({ authorized: true, required: false, reason: 'test-authorized' }), isDaemonActivationCapability: () => true }));
 vi.mock('../src/core/fleet/self-heal.js', () => ({ runSelfHealCycle: mocks.heal, runSelfHealCycleForRepos: mocks.heal, queueSelfHealItem: () => true, pruneQueuedSelfHealItems: () => ({ scanned: 0, removed: 0, failed: false }) }));
@@ -56,6 +57,7 @@ vi.mock('../src/core/router/shadow-request-sync.js', async (importOriginal) => (
 vi.mock('../src/core/learn/retro/sweep-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/learn/retro/sweep-sync.js')>()), runRetroSweepSync: mocks.retroSweepSync }));
 vi.mock('../src/core/fleet/eval-prs-export.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/fleet/eval-prs-export.js')>()), exportEvalPrs: mocks.evalPrsExport }));
 vi.mock('../src/core/fleet/ci-rerun.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/fleet/ci-rerun.js')>()), runCiRerunMaintenance: mocks.ciRerun }));
+vi.mock('../src/core/fleet/model-race-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/fleet/model-race-sync.js')>()), syncModelRaceSample: mocks.modelRaceSync }));
 import { tick } from '../src/core/daemon/loop.js';
 import { loadDaemonState, saveDaemonState } from '../src/core/daemon/state.js';
 import { cancelOffTickJobs, offTickJobsSnapshot, resetOffTickJobsForTests } from '../src/core/daemon/off-tick-jobs.js';
@@ -89,6 +91,7 @@ beforeEach(() => {
   mocks.retroSweepSync.mockResolvedValue({ state: 'swept' });
   mocks.evalPrsExport.mockResolvedValue({ state: 'written' });
   mocks.ciRerun.mockResolvedValue({ lastRunAt: '2026-01-01T00:00:00.000Z', status: 'ok', repos: {} });
+  mocks.modelRaceSync.mockResolvedValue({ raced: false, reason: 'no-candidates' });
   mocks.scorecard.mockReturnValue({ wrote: false, state: 'fresh' });
 });
 afterEach(async () => {
@@ -316,3 +319,59 @@ it('keeps a clean ci-rerun pass settling ok', async () => {
   expect(result.reason).toBe('ok');
   expect(await settled('ci-rerun')).toMatchObject({ lastStatus: 'ok' });
 }, 20_000);
+
+const tickModelRace = async (): Promise<DaemonTick> => {
+  const raceCfg = makeCfg({
+    foundry: {
+      counterfactual: false, outcomeWatcher: false, selfImprove: true,
+      modelRacing: { enabled: true },
+    } as AshlrConfig['foundry'],
+  });
+  const result = await tick(raceCfg, { dryRun: false, offTickMaintenance: true });
+  return { ...result, phases: tickPhasesSnapshot() };
+};
+
+it('settles model-race ok on a raced pass and skipped on designed absences', async () => {
+  clearCadence();
+  // syncModelRaceSample never throws — every outcome rides `reason`. A raced
+  // pass is real work; a gate that decided not to spend is a designed
+  // absence, recorded skipped with the reason.
+  mocks.modelRaceSync.mockResolvedValue({ raced: true, reason: 'raced' });
+  const first = await tickModelRace();
+  expect(first.reason).toBe('ok');
+  expect(await settled('model-race')).toMatchObject({ lastStatus: 'ok' });
+
+  resetOffTickJobsForTests();
+  clearCadence();
+  mocks.modelRaceSync.mockResolvedValue({ raced: false, reason: 'daily-cap' });
+  const second = await tickModelRace();
+  expect(second.reason).toBe('ok');
+  expect(await settled('model-race')).toMatchObject({ lastStatus: 'skipped', lastError: 'model-race: daily-cap' });
+
+  resetOffTickJobsForTests();
+  clearCadence();
+  mocks.modelRaceSync.mockResolvedValue({ raced: false, reason: 'engine-unavailable:claude' });
+  const third = await tickModelRace();
+  expect(third.reason).toBe('ok');
+  expect(await settled('model-race')).toMatchObject({ lastStatus: 'skipped', lastError: 'model-race: engine-unavailable:claude' });
+}, 30_000);
+
+it('settles model-race degraded when the journal or the race runner fails', async () => {
+  clearCadence();
+  // 'journal-incomplete' means the bounded racing-journal read could not
+  // prove the dedup window or daily cap — the sampler refuses to race, and
+  // the phase must not record ok while the evidence store is wedged.
+  mocks.modelRaceSync.mockResolvedValue({ raced: false, reason: 'journal-incomplete' });
+  const first = await tickModelRace();
+  expect(first.reason).toBe('ok');
+  expect(await settled('model-race')).toMatchObject({ lastStatus: 'degraded', lastError: 'model-race: journal-incomplete' });
+
+  resetOffTickJobsForTests();
+  clearCadence();
+  // 'race-error' is the sync's catch-all for a throwing stage — degraded,
+  // never a designed absence.
+  mocks.modelRaceSync.mockResolvedValue({ raced: false, reason: 'race-error' });
+  const second = await tickModelRace();
+  expect(second.reason).toBe('ok');
+  expect(await settled('model-race')).toMatchObject({ lastStatus: 'degraded', lastError: 'model-race: race-error' });
+}, 30_000);

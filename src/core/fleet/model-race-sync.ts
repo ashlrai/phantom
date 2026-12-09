@@ -63,6 +63,25 @@ export interface ModelRaceSyncResult {
   scoreDelta?: number;
 }
 
+/**
+ * Whether a non-raced `reason` is a designed absence — a pre-spend gate
+ * that decided not to race, never a failure. The daemon's off-tick settle
+ * maps these to 'skipped'; 'raced' settles ok and every other reason
+ * ('journal-incomplete', 'race-error', anything a future revision adds)
+ * degrades the run, so a wedged journal or a throwing race runner cannot
+ * record 'ok' forever. 'engine-unavailable:<id>' carries the engine id, so
+ * the family matches by prefix.
+ */
+export function isModelRaceDesignedAbsence(reason: string): boolean {
+  return reason === 'disabled'
+    || reason === 'aborted'
+    || reason === 'daily-cap'
+    || reason === 'min-interval'
+    || reason === 'no-candidates'
+    || reason === 'no-judge'
+    || reason.startsWith('engine-unavailable:');
+}
+
 export interface ModelRaceSyncOptions {
   /** Caller-owned cancellation (off-tick deadline / daemon shutdown). */
   signal?: AbortSignal;

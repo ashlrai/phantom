@@ -74,7 +74,13 @@ per-repo status object rather than a `state`: an aborted pass settles
 `skipped`, and any repo whose maintenance threw — marked `passError` on
 its status record, distinct from the analyzer's own `errors`
 partial-input markers — settles the run `degraded` naming each failed
-repo. Before this mapping the
+repo. `model-race` reports a `ModelRaceSyncResult` `reason` rather than a
+`state`: a `raced` pass settles ok, the pre-spend gate reasons
+(`disabled`, `aborted`, `daily-cap`, `min-interval`, `no-candidates`,
+`no-judge`, `engine-unavailable:*`) settle `skipped`, and
+`journal-incomplete`/`race-error` — plus any reason a future revision
+adds — settle `degraded`, so a wedged racing journal or a throwing race
+runner cannot record `ok` forever. Before this mapping the
 result was discarded and every pass recorded `ok`, so a persistently
 failing evidence pipeline looked healthy; recurring `degraded` runs are
 what the tick-health backlog feed counts into work.
@@ -546,6 +552,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `weight-replay-sync` | 2 min        | `TICK_PHASE_WEIGHT_REPLAY_SYNC_MS`; resident off-tick learned-weight replay feed |
 | `prompt-eval-sync` | 2 min          | `TICK_PHASE_PROMPT_EVAL_SYNC_MS`; resident off-tick prompt-arm eval → promotions-registry refresh feed |
 | `retro-sweep-sync` | 5 min           | `TICK_PHASE_RETRO_SWEEP_SYNC_MS`; resident off-tick retro sweep + nightly retro, freshness-gated |
+| `model-race`      | 30 min           | `TICK_PHASE_MODEL_RACE_MS`; sampled local-vs-frontier race, `foundry.modelRacing`-gated |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |
