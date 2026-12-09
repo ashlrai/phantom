@@ -6,9 +6,10 @@ import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
 import { metricsProducerPassJournalPath } from '../src/core/improve/metrics-producer-pass-journal.js';
 import { evalPrsExportPassJournalPath } from '../src/core/improve/eval-prs-export-pass-journal.js';
 import { modelRacePassJournalPath } from '../src/core/improve/model-race-pass-journal.js';
+import { reflectionPassJournalPath } from '../src/core/improve/reflection-pass-journal.js';
 
 const healthyReflection = () => ({
-  report: {}, reportPath: '/learn/reports/1.json',
+  report: { swarmsAnalyzed: 4, swarmsDone: 3, swarmsFailed: 1, successRate: 0.75, totalCostUsd: 1.5 }, reportPath: '/learn/reports/1.json',
   playbooks: { playbooks: [], persisted: [], local: true, didPersist: true },
   tuning: { suggestions: 0, hypothesesAccepted: [] as string[] },
 });
@@ -176,6 +177,13 @@ it('keeps a healthy reported state settling ok', async () => {
   expect(evalPrsRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
   expect(await settled('learn-propose')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('reflection')).toMatchObject({ lastStatus: 'ok' });
+  // ...and the completed cycle journaled its heartbeat row — the pass
+  // verdict is recorded evidence, not silence.
+  const reflectionJournal = reflectionPassJournalPath();
+  expect(existsSync(reflectionJournal)).toBe(true);
+  const reflectionRows = (await readFile(reflectionJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(reflectionRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
+  expect(reflectionRows.at(-1)!.detail).toContain('swarms=4');
   expect(await settled('scorecard-snapshot')).toMatchObject({ lastStatus: 'ok' });
 }, 20_000);
 
@@ -250,7 +258,7 @@ it('settles reflection degraded on the stage failures the cycle swallows', async
   // pass that never completed, a short genome append count and a thrown
   // tuning derivation all ride the result — the job must not record ok.
   mocks.reflection.mockResolvedValue({
-    report: {}, reportPath: null,
+    report: { swarmsAnalyzed: 4, swarmsDone: 3, swarmsFailed: 1, successRate: 0.75, totalCostUsd: 1.5 }, reportPath: null,
     playbooks: { playbooks: [{}, {}], persisted: [{}], local: true, didPersist: true },
   });
 
@@ -261,6 +269,13 @@ it('settles reflection degraded on the stage failures the cycle swallows', async
     lastStatus: 'degraded',
     lastError: 'reflection: report snapshot not persisted; playbook persist 1/2; tuning derivation failed',
   });
+  // ...and the journaled pass row names each failed stage, not just the
+  // aggregated throw the tick ledger keeps.
+  const reflectionRows = (await readFile(reflectionPassJournalPath(), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[] });
+  expect(reflectionRows.at(-1)).toMatchObject({
+    state: 'degraded',
+    signals: ['report-not-persisted', 'playbook-persist-partial', 'tuning-failed'],
+  });
 }, 20_000);
 
 it('settles reflection degraded when the playbook pass never completes', async () => {
@@ -268,7 +283,7 @@ it('settles reflection degraded when the playbook pass never completes', async (
   // didPersist:false under persist:true means distillAndPersist threw — the
   // cycle substitutes its empty default, which the count check cannot see.
   mocks.reflection.mockResolvedValue({
-    report: {}, reportPath: '/learn/reports/1.json',
+    report: { swarmsAnalyzed: 4, swarmsDone: 3, swarmsFailed: 1, successRate: 0.75, totalCostUsd: 1.5 }, reportPath: '/learn/reports/1.json',
     playbooks: { playbooks: [], persisted: [], local: true, didPersist: false },
     tuning: { suggestions: 0, hypothesesAccepted: [] },
   });
@@ -280,6 +295,11 @@ it('settles reflection degraded when the playbook pass never completes', async (
     lastStatus: 'degraded',
     lastError: 'reflection: playbook distillation failed',
   });
+  const reflectionRows = (await readFile(reflectionPassJournalPath(), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(reflectionRows.at(-1)).toMatchObject({ state: 'degraded', signals: ['playbook-distill-failed'] });
+  // The discarded distillation's zero counts are untrusted — the detail
+  // marks them unreported rather than printing measured zeros.
+  expect(reflectionRows.at(-1)!.detail).toContain('pb=unreported');
 }, 20_000);
 
 const tickAcePlaybook = async (): Promise<DaemonTick> => {
