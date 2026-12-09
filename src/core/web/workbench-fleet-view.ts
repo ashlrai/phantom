@@ -326,7 +326,11 @@ async function jobsSection(queueDir: string): Promise<WorkbenchJobsSection> {
   if (readyTsv.state === 'ok') {
     const parsed = parseReadyTsv(readyTsv.text!, routerQueue.state === 'ok' ? routerQueue.text! : null);
     dropped += parsed.dropped;
-    for (const row of parsed.rows) {
+    // A truncated parse serves only a prefix: mark the source invalid so the
+    // section answers from queue.v1 alone — or unknown — rather than report
+    // partial job counts as the whole queue.
+    if (parsed.truncated) sources.readyTsv = 'invalid';
+    else for (const row of parsed.rows) {
       // queue.v1 is authoritative where present: its ids win, and id-less TSV
       // rows cannot be deduplicated against it so they stay out.
       if (row.id === null ? sources.queueV1 === 'ok' : seen.has(row.id)) continue;

@@ -35,7 +35,7 @@ export async function readRebaseStatus(repos: string[], runsDir: string, now = n
     readSource(join(runsDir, 'queue/router-queue.md'), ROUTER_QUEUE_MAX_BYTES, false),
   ]);
   const parsed = parseReadyTsv(queue.text, router.state === 'healthy' ? router.text : null);
-  const queueSource = queue.state === 'healthy' && (parsed.dropped || parsed.rows.length >= 50_000) ? 'degraded' : queue.state;
+  const queueSource = queue.state === 'healthy' && (parsed.dropped || parsed.truncated) ? 'degraded' : queue.state;
   const jobs: QueueRow[] = [...parsed.rows, ...parsed.unhintedRows.map(({ id }) => ({ id, status: 'READY' }))];
   const results = [];
   for (const repo of repos) {

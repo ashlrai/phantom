@@ -77,9 +77,19 @@ export async function readDepGate(opts: { runsDir?: string; now?: () => number }
   ]);
   const merged = mergedJobsFromJsonl(jobsSource.text);
   const rows: ReadyRow[] = [];
-  for (const raw of readySource.text.split('\n')) {
-    if (rows.length >= MAX_ROWS) break;
-    const line = raw.replace(/\r$/, '');
+  const readyLines = readySource.text.split('\n');
+  for (let i = 0; i < readyLines.length; i++) {
+    if (rows.length >= MAX_ROWS) {
+      // The bound stopped the scan early: rows past it are unseen, so the
+      // gated/unmet counts below cover only a prefix — flag the source.
+      const truncated = readyLines.slice(i).some(rest => {
+        const line = rest.replace(/\r$/, '');
+        return line.trim() !== '' && !line.trimStart().startsWith('#');
+      });
+      if (truncated) readySource.state = 'degraded';
+      break;
+    }
+    const line = readyLines[i]!.replace(/\r$/, '');
     if (!line.trim() || line.trimStart().startsWith('#')) continue;
     const row = readyRow(line);
     if (row) rows.push(row);

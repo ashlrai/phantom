@@ -114,9 +114,25 @@ describe('readQueueOrder', () => {
       '  5  RQ-BARE  phantom  claude  mid  age unknown',
     ]);
   });
+  it('marks the launch field truncated when ready.tsv exceeds the parser row bound', async () => {
+    const big = Array.from({ length: 50_001 }, (_, i) => `RQ-T${i}\tphantom\tclaude\tmid\t/p`).join('\n') + '\n';
+    await writeFile(ready, big);
+    const order = await readQueueOrder(opts());
+    expect(order.truncated).toBe(true);
+    expect(order.count).toBe(50_000);
+  });
 });
 
 describe('steerQueue', () => {
+  it('refuses queue-too-large on a truncated parse rather than drop the tail', async () => {
+    const big = Array.from({ length: 50_001 }, (_, i) => `RQ-T${i}\tphantom\tclaude\tmid\t/p`).join('\n') + '\n';
+    await writeFile(ready, big);
+    const before = await read('ready.tsv');
+    await expect(steerQueue({ action: 'top', id: 'RQ-T0' }, opts())).rejects.toMatchObject({ code: 'queue-too-large', status: 503 });
+    await expect(steerQueue({ action: 'drop', id: 'RQ-T0', dryRun: true }, opts())).rejects.toMatchObject({ code: 'queue-too-large' });
+    expect(await read('ready.tsv')).toBe(before);
+    expect(await readdir(queue)).not.toContain('ready.tsv.bak');
+  });
   it('top moves the row to the front, keeps a backup and logs the change', async () => {
     const report = await steerQueue({ action: 'top', id: 'RQ-TWO' }, opts({ by: 'desktop' }));
     expect(isQueueAction(report)).toBe(true);

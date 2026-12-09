@@ -145,6 +145,16 @@ describe('parseReadyTsv', () => {
     expect(rows.every(r => r.status !== 'READY')).toBe(true);
   });
 
+  it('flags a parse the row bound cut short as truncated', () => {
+    const ready = (n: number) => Array.from({ length: n }, (_, i) =>
+      `RQ-PHX-T${String(i).padStart(6, '0')}\tphantom\tclaude\twork\t/p/${i}.md`).join('\n');
+    const parsed = parseReadyTsv(`${ready(50_001)}\n`);
+    expect(parsed.rows).toHaveLength(50_000);
+    expect(parsed.truncated).toBe(true);
+    // Exactly at the bound is whole; a tail of blanks and comments adds nothing.
+    expect(parseReadyTsv(`${ready(50_000)}\n# tail\n\n`).truncated).toBe(false);
+  });
+
   it('counts lane-open dispatcher rows as unhinted instead of guessing a lane', () => {
     // An empty lane cell is the market's open hint (work_market.requirements
     // maps fields[2] or None). The generic positional reader used to steal
@@ -389,6 +399,25 @@ describe('launchQuotaSpent', () => {
 // ---------------------------------------------------------------------------
 
 describe('getFleetLaneSnapshot (fixture)', () => {
+  it('degrades the queue source and nulls lane depth when ready.tsv exceeds the parser row bound', async () => {
+    const dir = join(scratch, 'queue');
+    await mkdir(dir, { recursive: true });
+    // 50,000 claude rows fill the bound; the devin row past it is never seen,
+    // so no devin lane may appear and every queue-derived count stays unknown.
+    const ready = [
+      ...Array.from({ length: 50_000 }, (_, i) => `RQ-PHX-T${String(i).padStart(6, '0')}\tphantom\tclaude\twork\t/p/${i}.md`),
+      'RQ-PHX-PAST\tphantom\tdevin\twork\t/p/past.md',
+    ].join('\n');
+    await writeFile(join(dir, 'ready.tsv'), ready);
+    const snapshot = await getFleetLaneSnapshot({
+      queueDir: dir, budgetsDir: join(scratch, 'budgets'), usageLogPaths: [], now: () => ANCHOR,
+    });
+    expect(snapshot.sources.queue).toMatchObject({ state: 'degraded', truncated: true });
+    // Lanes may still be rostered, but no queue-derived depth may be reported
+    // from a parse that never saw the tail.
+    expect(snapshot.lanes.every(l => l.queueDepth === null)).toBe(true);
+  });
+
   it('counts unique PR outcomes by event time across observations and queue rows', async () => {
     const dir = join(scratch, 'queue');
     await mkdir(dir, { recursive: true });

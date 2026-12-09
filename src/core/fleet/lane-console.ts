@@ -166,6 +166,8 @@ export interface FleetLaneSnapshot {
       invalid: number;
       /** READY rows the market may place anywhere: no lane hint in the row or its requirements. */
       unhinted: number;
+      /** True when ready.tsv exceeded the parser's row bound — rows, dropped, invalid and unhinted count only the parsed prefix. */
+      truncated: boolean;
     };
     queueState: { state: FleetLaneSourceState; file: string; jobs: number };
     dispatcher: { state: FleetLaneSourceState; file: string };
@@ -337,6 +339,8 @@ interface ParsedTsv {
   unhinted: number;
   /** The validated job id, repo and tier of each lane-open row. */
   unhintedRows: { id: string; repo: string; tier: string }[];
+  /** True when the row bound cut the parse short — every count above covers only the parsed prefix, never the whole file. */
+  truncated: boolean;
 }
 
 /** A recognized dispatcher row: attributed to a lane, lane-open, or market-invalid. */
@@ -442,8 +446,20 @@ export function parseReadyTsv(text: string, routerQueue?: string | null, uniqueR
   let header: (keyof FleetLaneQueueRow)[] | null = null;
 
   const lines = text.split('\n');
-  for (const rawLine of lines) {
-    if (rows.length >= MAX_ROWS) break;
+  let truncated = false;
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i]!;
+    if (rows.length >= MAX_ROWS) {
+      // The bound stopped the parse early: any content line left unread could
+      // be supply the counts below would silently miss, so mark the parse
+      // truncated and let callers degrade instead of reporting a prefix.
+      truncated = lines.slice(i).some(rest => {
+        const restLine = rest.replace(/\r$/, '');
+        const restTrimmed = restLine.trim();
+        return restTrimmed !== '' && !restTrimmed.startsWith('#');
+      });
+      break;
+    }
     const line = rawLine.replace(/\r$/, '');
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
@@ -527,7 +543,7 @@ export function parseReadyTsv(text: string, routerQueue?: string | null, uniqueR
     }
     if (row.status !== 'READY' || PARKED_MARKER.test(row.pool) || keepReady(row.id)) rows.push(row);
   }
-  return { rows, dropped, invalid, unhinted, unhintedRows };
+  return { rows, dropped, invalid, unhinted, unhintedRows, truncated };
 }
 
 // ---------------------------------------------------------------------------
@@ -864,7 +880,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   const dispatcherHealthy = currentDispatch && dispatchLanes.size > 0 && dispatchLanes.size === dispatchEntries.length &&
     [...dispatchLanes.values()].every(fields => count(record(fields)?.running) !== null);
   const sources: FleetLaneSnapshot['sources'] = {
-    queue: { state: 'missing', file: 'ready.tsv', rows: 0, dropped: 0, invalid: 0, unhinted: 0 },
+    queue: { state: 'missing', file: 'ready.tsv', rows: 0, dropped: 0, invalid: 0, unhinted: 0, truncated: false },
     queueState: { state: 'missing', file: 'queue.v1.json', jobs: 0 },
     dispatcher: { state: dispatcherHealthy ? 'healthy' : statusText === null ? 'missing' : 'degraded', file: 'status.json' },
     ledger: { state: 'missing', file: 'jobs.jsonl', events: 0, dropped: 0, mergeWindow: 'absent' },
@@ -880,6 +896,10 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   // work waits; rows the market itself rejected are dead work that proves
   // nothing either way and leave the count exact.
   let openQueueRows: number | null = null;
+  // True when ready.tsv exceeded the parser's row bound: the parsed rows are
+  // a prefix, so per-lane ready/live counts stay unknown rather than report
+  // partial totals as exact.
+  let queueTsvTruncated = false;
   try {
     const text = await readBounded(join(queueDir, 'ready.tsv'), MAX_QUEUE_FILE_BYTES);
     if (text !== null) {
@@ -889,17 +909,20 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
       });
       const parsed = parseReadyTsv(text, routerQueue, true);
       queueRows = parsed.rows;
+      queueTsvTruncated = parsed.truncated;
       // `invalid` rows are invalid_requirements — the market rejects them
       // before launch, so they are supply for no lane and cannot make the
       // parsed counts unproven. Only a drop the market verdict did not
       // explain (dropped beyond invalid) may hide real supply, and only
-      // then do open rows and per-lane ready stay unknown.
-      openQueueRows = parsed.dropped === parsed.invalid ? parsed.unhinted : null;
+      // then do open rows and per-lane ready stay unknown. A truncated parse
+      // hides whatever sits past the bound, so its counts are never exact.
+      openQueueRows = parsed.truncated || parsed.dropped !== parsed.invalid ? null : parsed.unhinted;
       sources.queue = {
-        state: parsed.dropped > 0 ? 'degraded' : 'healthy',
+        state: parsed.dropped > 0 || parsed.truncated ? 'degraded' : 'healthy',
         file: 'ready.tsv', rows: parsed.rows.length, dropped: parsed.dropped,
         invalid: parsed.invalid,
         unhinted: parsed.unhinted,
+        truncated: parsed.truncated,
       };
     }
   } catch (error) {
@@ -1114,7 +1137,9 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
 
   const readyCounts = new Map<string, number>();
   const liveFromTsv = new Map<string, number>();
-  for (const row of queueRows) {
+  // A truncated parse counts only a prefix — the per-lane maps stay empty so
+  // queueDepth/liveJobs report unknown instead of partial totals as exact.
+  for (const row of queueTsvTruncated ? [] : queueRows) {
     if (row.status === 'READY') readyCounts.set(row.pool, (readyCounts.get(row.pool) ?? 0) + 1);
     else if (LIVE_STATUSES.has(row.status)) liveFromTsv.set(row.pool, (liveFromTsv.get(row.pool) ?? 0) + 1);
   }

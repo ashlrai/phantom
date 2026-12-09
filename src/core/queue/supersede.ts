@@ -24,7 +24,7 @@ import { constants } from 'node:fs';
 import { open, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultRunsDir } from '../fleet/landed-closes-read.js';
-import { parseReadyRows, readReadyText, rewriteReadyRows, type RewriteReadyRowsOptions } from '../fleet/ready-row-edit.js';
+import { parseReadyRowsReport, readReadyText, rewriteReadyRows, type RewriteReadyRowsOptions } from '../fleet/ready-row-edit.js';
 import { replaceQueueText } from './dedupe.js';
 import { isEnoent } from './schema.js';
 
@@ -108,7 +108,11 @@ export async function supersedeQueue(opts: SupersedeOptions = {}): Promise<Super
   const routerPath = join(queueDir, 'router-queue.md');
   const [readyText, routerText] = await Promise.all([readReadyText(join(queueDir, 'ready.tsv')).catch(absent), readFile(routerPath, 'utf8').catch(absent)]);
   if (readyText === null && routerText === null) throw new Error('Queue unavailable');
-  const ready = parseReadyRows(readyText ?? '').filter(row => !parked(row));
+  const readyParsed = parseReadyRowsReport(readyText ?? '');
+  // A truncated parse is only a prefix: the plan would miss older cycles past
+  // the bound and --apply would archive and mark them sight-unseen. Refuse.
+  if (readyParsed.truncated) throw new Error('ready.tsv exceeds the 50000-row bound; the queue cannot be planned safely');
+  const ready = readyParsed.rows.filter(row => !parked(row));
   const router = routerJobs(routerText ?? '');
   const jobs: QueueJob[] = [...ready.map(row => ({ id: row.id, repo: row.repo, queued: true })), ...router];
   const superseded = planSupersede(jobs);

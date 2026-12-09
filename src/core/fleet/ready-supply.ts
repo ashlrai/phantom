@@ -84,7 +84,8 @@ export async function readReadySupply(opts: { runsDir?: string; now?: () => Date
     return summarizeReadySupply(parsed.rows, {
       dropped: parsed.dropped,
       unhinted: { total: parsed.unhinted, phantom: unhintedPhantom, filler: parsed.unhinted - unhintedPhantom },
-      sourceState: source.state, now,
+      // A truncated parse counts only a prefix — degrade like an over-bound read.
+      sourceState: source.state === 'healthy' && parsed.truncated ? 'degraded' : source.state, now,
     });
   } catch {
     // Even a faulty injected clock or invalid path cannot make the reader throw.

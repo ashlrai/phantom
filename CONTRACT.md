@@ -107,6 +107,17 @@ job IDs deduplicated by the parser. Its optional second argument passes
 `queue/router-queue.md` text to the same requirements resolver.
 An unreadable or oversized router queue leaves the tier tally unknown; a
 missing file does not.
+
+`parseReadyTsv` also returns `truncated`: true when its row bound stopped the
+scan before the file's end, so every count it returns covers only a prefix of
+the queue. Consumers must degrade — a `degraded` source state or an `unknown`
+read — never present the prefix totals as exact. `readyRowsForDepthReport`
+returns `{ rows, truncated }` for the tier tally, which reports
+`queueDepthByTier` null on a truncated parse. `parseReadyRowsReport`
+(`src/core/fleet/ready-row-edit.ts`) is the positional queue parser's report
+form with the same flag; `rewriteReadyRows` refuses to commit a truncated
+parse rather than drop unparsed rows, `phm queue` steering refuses with
+`queue-too-large`, and `phm fleet reassign` refuses with the same code.
 `readyTsvHeader(cells)` returns the canonical column map for a recognized
 queue TSV header, or `null` for a data row. `conflictingPrIds(readyTsvText)`
 reads rebase identifiers from the job ID field, including parked rows.

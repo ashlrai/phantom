@@ -3021,7 +3021,9 @@ change and writes nothing, and `--json` (schema `queue.action.v1`):
 Every write holds `queue/ready.lock`, edits a fresh read of `queue/ready.tsv` and
 keeps the earlier text in `queue/ready.tsv.bak`. If the dispatcher was in the
 middle of a run and wrote the old queue back, the command says so and exits 1;
-run it again. The Queue pane in the desktop app uses the same calls through
+run it again. A `ready.tsv` past the parser's row bound is refused with
+`queue-too-large` — the command never rewrites a partial parse. The Queue
+pane in the desktop app uses the same calls through
 `GET` and `POST /api/verse/fleet/queue/order`.
 
 ## Batch session results
