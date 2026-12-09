@@ -754,6 +754,34 @@ observations following the ledger. Holds/cooldown writes and post-merge watch
 remain serial, outside these groups. Timeouts still audit and continue without
 waiting for detached work; these limits do not cancel those producers.
 
+The ancillary `outcome-watcher` stage — `scanRealWorldOutcomes`
+(`src/core/fleet/outcome-watcher.ts`) under the `foundry.outcomeWatcher` gate,
+DEFAULT ON — used to discard its whole `OutcomeScan` result: only a thrown
+pass reached `noteAncillaryFailure`, so a scan whose judge-trace,
+proposals-inbox, enrollment or monitoring-cursor reads kept reporting degraded
+(its own `sourceComplete: false`), a candidate set pressing the per-pass bound,
+or detected reverts/follow-ups the post-merge observations ledger refused with
+its `failed` disposition looked identical to a healthy quiet window — and
+because a degraded pass never refreshes the 6h throttle, the watcher re-scans
+every eligible maintenance tick until a clean pass lands. `OutcomeScan` now
+carries `incompleteSources` (the bounded identifiers of the degraded evidence
+channels) and `recordFailures` (observation writes the ledger refused), and
+every completed scan journals one bounded `{v:1, at, state, signals[], detail}`
+row to `metrics/improve-outcome-watcher.jsonl` under the runs dir
+(`src/core/improve/outcome-watcher-pass-journal.ts`) — healthy scans included,
+so the journal doubles as the pass's heartbeat — plus a `pass-error` row for a
+pass that threw before reporting. Throttled passes (the designed 6h cadence)
+and budget-interrupted passes (`skippedReason` — already recorded by the tick
+phase ledger and its `daemon:ancillary-skip` audit) journal nothing, and
+per-candidate skips stay detail tallies, never signals. Recurring adverse
+signals — `src-enrollment`, `src-judge-traces`, `src-proposals`,
+`src-monitoring-cursor`, `src-cursor-persist`, `src-observations-ledger`,
+`candidate-limit`, `pass-error` — fold into `improve discover` through
+`outcome-watcher-pass-backlog.ts` at the sibling bars: three adverse rows
+across two UTC days, still seen inside the last day, no clean scan since. There
+is no stall item: the stage launches only while the daemon runs producer
+maintenance with the gate on, so silence is a designed absence.
+
 Ancillary observation work shares `ANCILLARY_OBSERVATION_BUDGET_MS` (60 seconds):
 counterfactual replay, real-world outcome scanning and rejection learning check
 the same deadline and phase cancellation. Exhausted stages audit

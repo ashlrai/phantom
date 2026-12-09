@@ -136,6 +136,16 @@
  *     dead or stalled watch pass — merges that went red after landing
  *     silently losing their verify, revert and repair evidence —
  *     becomes work instead of rendering "unknown" on the Fleet API;
+ *   - the outcome-watcher pass journal's recurring adverse scan
+ *     signals: the resident daemon's ancillary outcome detector
+ *     (scanRealWorldOutcomes, the foundry.outcomeWatcher gate) whose
+ *     whole OutcomeScan result the stage used to discard — degraded
+ *     judge-trace/proposals/enrollment/cursor reads, a saturated
+ *     candidate bound, refused observation-ledger writes and thrown
+ *     passes recurring across days while the daemon looked healthy
+ *     (outcomeWatcherPassBacklogItems below), so censored post-merge
+ *     outcome evidence becomes work instead of sitting in a result
+ *     nobody read;
  *   - the ci-boundary-sync state file's own machinery health: the
  *     metrics/ci-boundaries.json dedup map the daemon's
  *     ci-boundary-sync off-tick job writes under the runs dir — a file
@@ -4402,6 +4412,7 @@ import { compressorOutcomesBacklogItems } from './compressor-outcomes-backlog.js
 import { postMergeBacklogItems } from './postmerge-backlog.js';
 import { proofOutcomeBacklogItems } from './proof-outcome-backlog.js';
 import { postMergeWatchBacklogItems } from './post-merge-watch-backlog.js';
+import { outcomeWatcherPassBacklogItems } from './outcome-watcher-pass-backlog.js';
 import { ciBoundarySyncBacklogItems } from './ci-boundary-sync-backlog.js';
 import { ciBoundarySyncPassBacklogItems } from './ci-boundary-pass-backlog.js';
 import { cutoffCaptureBacklogItems } from './cutoff-capture-backlog.js';
@@ -5076,6 +5087,39 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // writer's own store bound; a missing store is a clean empty source,
   // and every cell emits only for the fleet's own repository.
   await feed('postMergeWatchBacklogItems', () => postMergeWatchBacklogItems({ repo }));
+
+  // Outcome-watcher pass journal
+  // (<runs>/metrics/improve-outcome-watcher.jsonl): the resident
+  // daemon's ancillary outcome-watcher stage — scanRealWorldOutcomes
+  // under the foundry.outcomeWatcher gate (DEFAULT ON) — ended in an
+  // OutcomeScan result the stage discarded whole: only a thrown pass
+  // reached noteAncillaryFailure, so a scan whose judge-trace,
+  // proposals-inbox, enrollment or monitoring-cursor reads kept
+  // reporting degraded (its own sourceComplete:false), a candidate
+  // set pressing the per-pass bound, or detected reverts/follow-ups
+  // the observations ledger refused with 'failed' looked identical to
+  // a healthy quiet window — and because a degraded pass never
+  // refreshes the 6h throttle, the watcher re-scans every eligible
+  // maintenance tick until a clean pass lands. appendOutcomeWatcherPass
+  // now journals every completed scan — healthy scans included, so
+  // the journal doubles as the pass's heartbeat — plus 'pass-error'
+  // rows for passes that threw before reporting; throttled and
+  // budget-interrupted passes journal nothing (designed absences). A
+  // signal cell ('src-enrollment', 'src-judge-traces', 'src-proposals',
+  // 'src-monitoring-cursor', 'src-cursor-persist',
+  // 'src-observations-ledger', 'candidate-limit', 'pass-error') emits
+  // only at the recurring bars of three adverse rows across two
+  // distinct UTC days inside the window AND only while the signal's
+  // last sighting sits inside the 24-hour recency bound with no clean
+  // scan after it — a recovered condition never queues a session.
+  // There is deliberately no stall item: the stage launches only
+  // while the daemon runs producer maintenance with the gate on, so
+  // silence is a designed absence this fold cannot distinguish from
+  // a dead daemon. A missing journal reads as empty while an
+  // unreadable one emits the degraded-source item alone, and items
+  // emit only for the fleet's own repository since the machinery is
+  // this install's daemon.
+  await feed('outcomeWatcherPassBacklogItems', () => outcomeWatcherPassBacklogItems({ repo }));
 
   // CI-boundary sync state: the metrics/ci-boundaries.json dedup map the
   // ci-boundary-sync off-tick job writes under the runs dir — a file the

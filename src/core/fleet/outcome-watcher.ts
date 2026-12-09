@@ -30,7 +30,7 @@ import type { AshlrConfig, Proposal } from '../types.js';
 import { readJudgeTraces } from './judge-trace.js';
 import { listProposals, listProposalsDetailed } from '../inbox/store.js';
 import { realizedMergeOf } from '../inbox/realized-merge.js';
-import { recordPostMergeObservation, type PostMergeOutcome } from './post-merge-observations.js';
+import { recordPostMergeObservation, type PostMergeObservationWriteResult, type PostMergeOutcome } from './post-merge-observations.js';
 import { inspectPostMergeWindow } from './post-merge-window.js';
 import { canonicalEnrollmentPath } from '../sandbox/policy.js';
 import {
@@ -54,6 +54,20 @@ export interface OutcomeScan {
   /** False when proposal/trace enumeration or candidate bounds were incomplete. */
   sourceComplete: boolean;
   candidateLimitReached: boolean;
+  /**
+   * Bounded identifiers of the evidence channels that reported degraded
+   * state this pass — 'enrollment', 'judge-traces', 'proposals',
+   * 'monitoring-cursor', 'cursor-persist' — deduplicated, source-level
+   * only: per-candidate skips stay in `skipped` and never name a source.
+   * Absent when every evidence read was healthy.
+   */
+  incompleteSources?: string[];
+  /**
+   * Post-merge observation writes the ledger refused with its 'failed'
+   * disposition — detected reverts/follow-ups that never persisted.
+   * Absent at zero.
+   */
+  recordFailures?: number;
   skippedReason?: AncillarySkipReason;
 }
 
@@ -125,9 +139,9 @@ function recordRealizedOutcome(
   outcome: PostMergeOutcome,
   basis: 'git-revert-reference' | 'overlapping-fix',
   now: number,
-): boolean {
-  if (!proposal.repo) return false;
-  const result = recordPostMergeObservation({
+): PostMergeObservationWriteResult | null {
+  if (!proposal.repo) return null;
+  return recordPostMergeObservation({
     observedAt: new Date(now).toISOString(),
     outcome,
     basis,
@@ -143,7 +157,6 @@ function recordRealizedOutcome(
       ? { commandKinds: [...new Set(proposal.verifyResult.ran.map((command) => command.kind))].sort() }
       : {}),
   });
-  return result.recorded + result.upgraded + result.replayed > 0;
 }
 
 /**
@@ -176,6 +189,22 @@ export async function scanRealWorldOutcomes(
     scan.sourceComplete = false;
     return true;
   };
+  // Source-level degradations name their channel so the pass journal can
+  // signal WHICH evidence went dark; per-candidate skips stay unscoped.
+  const markSourceIncomplete = (source: string): void => {
+    scan.sourceComplete = false;
+    const sources = scan.incompleteSources ?? (scan.incompleteSources = []);
+    if (!sources.includes(source)) sources.push(source);
+  };
+  // A write the ledger refused with 'failed' is detected outcome evidence
+  // that never persisted — counted separately from semantic non-acceptance
+  // (obsolete/conflicted/invalid) so the pass journal can signal it.
+  const noteRealizedWrite = (write: PostMergeObservationWriteResult | null): boolean => {
+    if (write !== null && write.failed > 0) {
+      scan.recordFailures = (scan.recordFailures ?? 0) + write.failed;
+    }
+    return write !== null && write.recorded + write.upgraded + write.replayed > 0;
+  };
   try {
     if (interrupted()) return scan;
     const now = opts?.nowMs ?? Date.now();
@@ -185,7 +214,7 @@ export async function scanRealWorldOutcomes(
       : exactCanonicalEnrolledRepos(opts.enrolledRepos);
     if (enrollmentSelection?.missingExact) {
       scan.skipped++;
-      scan.sourceComplete = false;
+      markSourceIncomplete('enrollment');
       return scan;
     }
     const enrollment = enrollmentSelection?.repos;
@@ -236,7 +265,7 @@ export async function scanRealWorldOutcomes(
       (traceQuality.sourceState !== 'degraded' && traceQuality.complete === true);
     if (!traceSourceHealthy) {
       scan.skipped++;
-      scan.sourceComplete = false;
+      markSourceIncomplete('judge-traces');
     }
     // M338 (review fix): only 'reverted' is TERMINAL. A 'followed-up' link
     // must not block a later real revert — the proposal stays scannable for
@@ -274,7 +303,7 @@ export async function scanRealWorldOutcomes(
       (!detailed.complete || detailed.sourceState === 'degraded' ||
         (productionCursorMode && detailed.sourceState !== 'healthy')));
     if (proposalSourceIncomplete) {
-      scan.sourceComplete = false;
+      markSourceIncomplete('proposals');
       scan.skipped++;
     }
     const appliedProposals = detailed?.proposals ?? (typeof listProposals === 'function'
@@ -331,7 +360,7 @@ export async function scanRealWorldOutcomes(
       const cursorRead = loadMonitoringCursor(enrollment ?? []);
       if (cursorRead.sourceState === 'degraded') {
         scan.skipped++;
-        scan.sourceComplete = false;
+        markSourceIncomplete('monitoring-cursor');
         return scan;
       }
       const current = cursorRead.cursor ?? buildMonitoringCursor(enrollment ?? []);
@@ -350,7 +379,7 @@ export async function scanRealWorldOutcomes(
         expectedCursor: cursorRead.storedCursor,
       })) {
         scan.skipped++;
-        scan.sourceComplete = false;
+        markSourceIncomplete('cursor-persist');
         return scan;
       }
       if (!completed.outcome.hadIncomplete) recordCompletedScan(stateFile, now, completed);
@@ -364,7 +393,7 @@ export async function scanRealWorldOutcomes(
     if (productionCursorMode) {
       const cursorRead = loadMonitoringCursor(enrollment ?? []);
       if (cursorRead.sourceState === 'degraded') {
-        scan.sourceComplete = false;
+        markSourceIncomplete('monitoring-cursor');
         scan.skipped++;
         return scan;
       }
@@ -421,7 +450,7 @@ export async function scanRealWorldOutcomes(
           expectedCursor: monitoringCursorExpected,
         })) {
           scan.skipped++;
-          scan.sourceComplete = false;
+          markSourceIncomplete('cursor-persist');
           return scan;
         }
         monitoringCursorExpected = monitoringCursor;
@@ -469,7 +498,7 @@ export async function scanRealWorldOutcomes(
           continue;
         }
         if (inspection.adverse?.outcome === 'reverted') {
-          if (!recordRealizedOutcome(
+          if (!noteRealizedWrite(recordRealizedOutcome(
             candidate.proposalId,
             proposal,
             inspection.mergeCommit,
@@ -477,7 +506,7 @@ export async function scanRealWorldOutcomes(
             'reverted',
             'git-revert-reference',
             now,
-          )) {
+          ))) {
             scan.skipped++;
             continue;
           }
@@ -489,7 +518,7 @@ export async function scanRealWorldOutcomes(
         // deterministic revert, but never emits the same heuristic twice.
         if (followedUpPids.has(candidate.proposalId)) continue;
         if (inspection.adverse?.outcome === 'followed-up') {
-          if (!recordRealizedOutcome(
+          if (!noteRealizedWrite(recordRealizedOutcome(
             candidate.proposalId,
             proposal,
             inspection.mergeCommit,
@@ -497,7 +526,7 @@ export async function scanRealWorldOutcomes(
             'followed-up',
             'overlapping-fix',
             now,
-          )) {
+          ))) {
             scan.skipped++;
             continue;
           }
@@ -527,7 +556,7 @@ export async function scanRealWorldOutcomes(
             expectedCursor: monitoringCursorExpected,
           })) {
             scan.skipped++;
-            scan.sourceComplete = false;
+            markSourceIncomplete('cursor-persist');
             cursorPersistFailed = true;
           } else {
             monitoringCursorExpected = monitoringCursor;
