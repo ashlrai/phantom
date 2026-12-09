@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  failedTestFiles,
+  firstFailureLocation,
+  tapFailureSummary,
+} from '../scripts/ci-fast-run.mjs';
+
+test('failedTestFiles parses Windows and POSIX node:test TAP failures without counting passing tests', () => {
+  const tap = [
+    'TAP version 13',
+    'ok 1 - passing test',
+    '  ---',
+    "  location: 'D:\\\\a\\\\phantom\\\\phantom\\\\test\\\\passing.test.mjs:10:1'",
+    '  ...',
+    'not ok 2 - windows failure',
+    '  ---',
+    "  location: 'D:\\\\a\\\\phantom\\\\phantom\\\\test\\\\deletion-sweep.test.mjs:27:1'",
+    "  error: 'EPERM: operation not permitted'",
+    '  ...',
+    'not ok 3 - workflow test failure',
+    '  ---',
+    "  location: '/home/runner/work/phantom/phantom/.github/tests/release-train.test.mjs:140:5'",
+    "  error: 'spawnSync git ENOENT'",
+    '  AssertionError: later unrelated failure must not overwrite first TAP message',
+    '  ...',
+    'ok 4 - later pass',
+    '  ---',
+    "  location: 'D:\\\\a\\\\phantom\\\\phantom\\\\test\\\\other-pass.test.mjs:5:1'",
+    '  ...',
+    '1..4',
+  ].join('\r\n');
+
+  assert.deepEqual(failedTestFiles(tap), [
+    '.github/tests/release-train.test.mjs',
+    'test/deletion-sweep.test.mjs',
+  ]);
+  assert.deepEqual(firstFailureLocation(tap), {
+    file: 'test/deletion-sweep.test.mjs',
+    line: '27',
+    message: "error: 'EPERM: operation not permitted'",
+  });
+});
+
+test('tapFailureSummary preserves early TAP failures hidden before a passing tail', () => {
+  const lines = [
+    'not ok 1 - early windows failure',
+    '  ---',
+    "  location: 'D:\\\\a\\\\phantom\\\\phantom\\\\test\\\\early-win.test.mjs:42:3'",
+    "  error: 'expected true, got false'",
+    '  ...',
+  ];
+  for (let i = 2; i <= 250; i += 1) {
+    lines.push(`ok ${i} - passing test ${i}`);
+  }
+  const summary = tapFailureSummary(lines.join('\n'));
+  assert.match(summary, /not ok 1 - early windows failure/);
+  assert.match(summary, /early-win\.test\.mjs:42:3/);
+  assert.match(summary, /expected true, got false/);
+  assert.doesNotMatch(summary, /ok 250/);
+});
+
+test('failedTestFiles preserves Vitest FAIL line parsing', () => {
+  const vitest = ' FAIL  unit  test/bot-seats.test.ts > cites a node-job handoff\n';
+  assert.deepEqual(failedTestFiles(vitest), ['test/bot-seats.test.ts']);
+});
+
+test('firstFailureLocation and tapFailureSummary preserve bounded multiline TAP error: |- blocks', () => {
+  const tap = [
+    'TAP version 13',
+    'not ok 1 - multiline windows assertion',
+    '  ---',
+    "  location: 'D:\\\\a\\\\phantom\\\\phantom\\\\test\\\\multiline-win.test.mjs:88:5'",
+    '  error: |-',
+    '    Expected values to be strictly equal:',
+    '    true !== false',
+    "  code: 'ERR_ASSERTION'",
+    '  ...',
+    '1..1',
+  ].join('\r\n');
+
+  assert.deepEqual(firstFailureLocation(tap), {
+    file: 'test/multiline-win.test.mjs',
+    line: '88',
+    message: 'Expected values to be strictly equal: | true !== false',
+  });
+  const summary = tapFailureSummary(tap);
+  assert.match(summary, /error: \|-/);
+  assert.match(summary, /Expected values to be strictly equal:/);
+  assert.match(summary, /true !== false/);
+});
+
+test('indented YAML error text starting with ok/not ok is preserved inside block rather than ending TAP failure', () => {
+  const tap = [
+    'TAP version 13',
+    'not ok 1 - nested tap output in error block',
+    '  ---',
+    '  error: |-',
+    '    ok 1 - child assertion passed',
+    '    not ok 2 - child assertion failed',
+    "  location: 'D:\\\\a\\\\phantom\\\\phantom\\\\test\\\\nested-tap.test.mjs:44:3'",
+    '  ...',
+    '1..1',
+  ].join('\r\n');
+
+  assert.deepEqual(failedTestFiles(tap), ['test/nested-tap.test.mjs']);
+  assert.deepEqual(firstFailureLocation(tap), {
+    file: 'test/nested-tap.test.mjs',
+    line: '44',
+    message: 'ok 1 - child assertion passed | not ok 2 - child assertion failed',
+  });
+  const summary = tapFailureSummary(tap);
+  assert.match(summary, /ok 1 - child assertion passed/);
+  assert.match(summary, /not ok 2 - child assertion failed/);
+  assert.match(summary, /nested-tap\.test\.mjs:44:3/);
+});

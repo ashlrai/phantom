@@ -12,31 +12,182 @@ import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { proveReuse } from './ci-green-reuse.mjs';
 
+const TEST_FILE_AT = /(?:^|[/\\'"\s(])((?:test|\.github\/tests|src\/web-ui)\/[^\s>'"():]+\.test\.(?:tsx|ts|mjs))(?::(\d+))?/;
+
+function normalizeSlashes(line) {
+  return line.replace(/\\\\/g, '/').replace(/\\/g, '/');
+}
+
 export function failedTestFiles(log) {
   const found = new Set();
-  for (const line of stripVTControlCharacters(log).split('\n')) {
-    const m = /^\s*(?:FAIL|×|✗)\s+(?:(?:\|[^|]*\||[^\s/|]+)\s+)?((?:test|\.github\/tests|src\/web-ui)\/[^\s>]+\.test\.(?:tsx|ts|mjs))/.exec(line);
-    if (m) found.add(m[1]);
+  let inTapFailure = false;
+  let blockIndent = -1;
+  for (const raw of stripVTControlCharacters(log).split(/\r?\n/)) {
+    const line = normalizeSlashes(raw);
+    if (inTapFailure && blockIndent >= 0) {
+      const indent = raw.match(/^(\s*)/)[1].length;
+      if (raw.trim() === '' || indent > blockIndent) continue;
+      blockIndent = -1;
+    }
+    const vitest = /^\s*(?:FAIL|×|✗)\s+(?:(?:\|[^|]*\||[^\s/|]+)\s+)?((?:test|\.github\/tests|src\/web-ui)\/[^\s>]+\.test\.(?:tsx|ts|mjs))/.exec(line);
+    if (vitest) found.add(vitest[1]);
+    if (/^\s*not ok\s+\d+\b/.test(line)) {
+      inTapFailure = true;
+      blockIndent = -1;
+      const inline = TEST_FILE_AT.exec(line);
+      if (inline) found.add(inline[1]);
+      continue;
+    }
+    if (/^\s*(?:ok\s+\d+\b|1\.\.\d+)/.test(line)) {
+      inTapFailure = false;
+      blockIndent = -1;
+      continue;
+    }
+    if (inTapFailure) {
+      const keyMatch = /^(\s*)(?:error|actual|expected):\s*(.*)$/.exec(raw);
+      if (keyMatch && /^[|>][+-]?$/.test(keyMatch[2].trim())) {
+        blockIndent = keyMatch[1].length;
+      } else if (/^\s*location:\s*/.test(line)) {
+        const loc = TEST_FILE_AT.exec(line);
+        if (loc) found.add(loc[1]);
+      } else if (/^\s*\.\.\.\s*$/.test(line)) {
+        inTapFailure = false;
+        blockIndent = -1;
+      }
+    }
   }
   return [...found].sort();
 }
 
 export function firstFailureLocation(log) {
-  const lines = stripVTControlCharacters(log).split('\n');
+  const lines = stripVTControlCharacters(log).split(/\r?\n/);
   let message = 'affected test failed';
   let file = '';
   let lineNo = '';
-  for (const line of lines) {
-    if (/^\s*(?:FAIL|×|✗)\s+\S/.test(line)) message = line.trim().slice(0, 300);
-    if (/AssertionError:/.test(line)) message = line.trim().slice(0, 300);
+  let inTapFailure = false;
+  let firstTapError = false;
+  let tapErrorIndent = -1;
+  let tapErrorLines = [];
+  const flushTapError = () => {
+    if (tapErrorLines.length > 0) {
+      message = tapErrorLines.join(' | ').slice(0, 300);
+      firstTapError = true;
+      tapErrorLines = [];
+    }
+    tapErrorIndent = -1;
+  };
+  for (const raw of lines) {
+    const line = normalizeSlashes(raw);
+    if (inTapFailure && tapErrorIndent >= 0) {
+      const indent = raw.match(/^(\s*)/)[1].length;
+      if (raw.trim() === '' || indent > tapErrorIndent) {
+        const text = raw.trim();
+        if (text && tapErrorLines.length < 4) tapErrorLines.push(text);
+        continue;
+      }
+      flushTapError();
+    }
+    if (!file && !firstTapError && tapErrorIndent < 0) {
+      if (/^\s*(?:FAIL|×|✗)\s+\S/.test(line)) message = line.trim().slice(0, 300);
+      if (/AssertionError:/.test(line)) message = line.trim().slice(0, 300);
+    }
+    if (/^\s*not ok\s+\d+\s*-?\s*(.+)/.test(line)) {
+      flushTapError();
+      if (file && lineNo) return { file, line: lineNo, message };
+      inTapFailure = true;
+      if (message === 'affected test failed') {
+        message = line.trim().slice(0, 300);
+      }
+      continue;
+    }
+    if (/^\s*(?:ok\s+\d+\b|1\.\.\d+)/.test(line)) {
+      flushTapError();
+      if (inTapFailure && file && lineNo) return { file, line: lineNo, message };
+      inTapFailure = false;
+      continue;
+    }
+    if (inTapFailure) {
+      const errMatch = /^(\s*)error:\s*(.*)$/.exec(raw);
+      if (errMatch && !firstTapError) {
+        const val = errMatch[2].trim();
+        if (/^[|>][+-]?$/.test(val)) {
+          tapErrorIndent = errMatch[1].length;
+          tapErrorLines = [];
+        } else if (val) {
+          message = raw.trim().slice(0, 300);
+          firstTapError = true;
+        }
+      } else if (/^\s*location:\s*/.test(line)) {
+        const loc = TEST_FILE_AT.exec(line);
+        if (loc && loc[2] && !file) {
+          file = loc[1];
+          lineNo = loc[2];
+        }
+      } else if (/^\s*\.\.\.\s*$/.test(line)) {
+        flushTapError();
+        if (file && lineNo) return { file, line: lineNo, message };
+        inTapFailure = false;
+      }
+      continue;
+    }
+    if (/^\s*location:\s*/.test(line)) continue;
     const at = /((?:test|\.github\/tests|src\/web-ui)\/\S+\.test\.(?:tsx|ts|mjs)):(\d+)/.exec(line);
     if (at && !file) {
       file = at[1];
       lineNo = at[2];
     }
   }
+  flushTapError();
   if (!file || !lineNo) return null;
   return { file, line: lineNo, message };
+}
+
+export function tapFailureSummary(log) {
+  const out = [];
+  let inTapFailure = false;
+  let blockIndent = -1;
+  let blockLines = 0;
+  for (const raw of stripVTControlCharacters(log).split(/\r?\n/)) {
+    if (inTapFailure && blockIndent >= 0) {
+      const indent = raw.match(/^(\s*)/)[1].length;
+      if (raw.trim() === '' || indent > blockIndent) {
+        if (raw.trim() && blockLines < 6) {
+          out.push(raw.trimEnd());
+          blockLines += 1;
+        }
+        continue;
+      }
+      blockIndent = -1;
+      blockLines = 0;
+    }
+    if (/^\s*not ok\s+\d+\b/.test(raw)) {
+      inTapFailure = true;
+      blockIndent = -1;
+      blockLines = 0;
+      out.push(raw.trimEnd());
+      continue;
+    }
+    if (/^\s*(?:ok\s+\d+\b|1\.\.\d+)/.test(raw)) {
+      inTapFailure = false;
+      blockIndent = -1;
+      continue;
+    }
+    if (inTapFailure) {
+      const keyMatch = /^(\s*)(location|error|code|failureType|actual|expected):\s*(.*)$/.exec(raw);
+      if (keyMatch) {
+        out.push(raw.trimEnd());
+        if (keyMatch[2] === 'error' && /^[|>][+-]?$/.test(keyMatch[3].trim())) {
+          blockIndent = keyMatch[1].length;
+          blockLines = 0;
+        }
+      } else if (/^\s*\.\.\.\s*$/.test(raw)) {
+        inTapFailure = false;
+        blockIndent = -1;
+      }
+    }
+  }
+  if (out.length === 0) return '';
+  return out.slice(0, FAILURE_LOG_LINES).join('\n').slice(0, FAILURE_LOG_CHARS);
 }
 
 export function failureAnnotation(failure) {
@@ -156,7 +307,10 @@ export async function main(planPath, outPath) {
   writeFileSync(outPath, JSON.stringify({ failed, ok: !bad }, null, 2));
   if (bad) {
     if (bail) {
-      const tail = results.at(-1).log.trimEnd().split('\n').slice(-FAILURE_LOG_LINES).join('\n').slice(-FAILURE_LOG_CHARS);
+      const lastLog = results.at(-1).log;
+      const tapSummary = tapFailureSummary(lastLog);
+      if (tapSummary) console.error(tapSummary);
+      const tail = lastLog.trimEnd().split('\n').slice(-FAILURE_LOG_LINES).join('\n').slice(-FAILURE_LOG_CHARS);
       if (tail) console.error(tail);
       const located = firstFailureLocation(log);
       console.error(located ? failureAnnotation(located) : '::error::affected test failed');
