@@ -1,4 +1,5 @@
 /** Pure authoring tests: real capture codec/projection, inert storage and artifact snapshots. */
+import { join, resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ImmutablePrivateRecordStoreConfig } from '../src/core/util/immutable-private-record-store.js';
 import type { PreparationCaptureRecord } from '../src/core/universe/preparation-measurement-capture-store.js';
@@ -14,7 +15,7 @@ import { calibratePreparationMeasurements, parsePreparationMeasurementCalibratio
 import { compareCapturedPreparationMeasurement } from '../src/core/universe/preparation-measurement-candidate-comparison.js';
 
 const TARGET = 'src/core/resources/engineering-preparation.ts';
-const root = '/private/calibration'; const directory = `${root}/universes/baseline`;
+const root = resolve('/private/calibration'); const directory = join(root, 'universes', 'baseline');
 const request: PreparationMeasurementCalibrationRequest = { root, universeId: 'baseline', captureIds: ['first', 'second', 'third'], expectedSourceDigest: digest('baseline source') };
 let rows: PreparationCaptureRecord[];
 function report() {
@@ -59,14 +60,14 @@ function parse(value: unknown) { return parsePreparationMeasurementCalibration(J
 beforeEach(() => {
   vi.clearAllMocks(); rows = [];
   for (const [index, captureId] of request.captureIds.entries()) {
-    const git = { path: '/Library/Developer/CommandLineTools/usr/bin/git', digest: 'a'.repeat(64) };
+    const git = { path: resolve('/Library/Developer/CommandLineTools/usr/bin/git'), digest: 'a'.repeat(64) };
     const intent: PreparationMeasurementCaptureIntent = { schemaVersion: 1, captureId, universeId: 'baseline',
       startedAt: `2026-09-12T00:00:0${index}.000Z`, deadlineAt: `2026-09-12T00:00:0${index + 1}.000Z`, timeoutMs: 1000,
-      manifestDigest: 'b'.repeat(64), comparatorDigest: 'c'.repeat(64), artifact: { path: `${directory}/seed`, digest: artifact().digest, revision: 'd'.repeat(40) },
+      manifestDigest: 'b'.repeat(64), comparatorDigest: 'c'.repeat(64), artifact: { path: join(directory, 'seed'), digest: artifact().digest, revision: 'd'.repeat(40) },
       evaluator: { id: 'preparation-measurement-v1', digest: 'e'.repeat(64), executableDigest: 'f'.repeat(64),
-        command: ['/private/node', '--experimental-vm-modules', '--no-warnings',
-          '/private/installed/preparation-verification.mjs', '/private/installed/preparation-bridge.mjs'],
-        files: PREPARATION_CALIBRATION_IMPLEMENTATION_FILES.map(name => ({ name, path: `/private/installed/${name}`, digest: 'a'.repeat(64) })),
+        command: [resolve('/private/node'), '--experimental-vm-modules', '--no-warnings',
+          resolve('/private/installed/preparation-verification.mjs'), resolve('/private/installed/preparation-bridge.mjs')],
+        files: PREPARATION_CALIBRATION_IMPLEMENTATION_FILES.map(name => ({ name, path: resolve('/private/installed', name), digest: 'a'.repeat(64) })),
         tools: [git], git } };
     const stdout = JSON.stringify(report()) + '\n';
     rows.push({ id: `${captureId}.intent`, kind: 'intent', intent, receipt: null },

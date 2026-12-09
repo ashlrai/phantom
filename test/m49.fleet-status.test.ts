@@ -1248,7 +1248,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
     const inbox = join(tmpHome, '.ashlr', 'inbox');
     mkdirSync(inbox, { recursive: true });
     const observed = createProposal({
-      repo: '/tmp/repo',
+      repo: join(tmpHome, 'repo'),
       origin: 'agent',
       kind: 'patch',
       title: 'Observed proposal from degraded source',
