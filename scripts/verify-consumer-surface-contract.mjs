@@ -10,6 +10,35 @@ import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const CANONICAL_DESKTOP_PLATFORM = 'darwin-aarch64';
+const SEMVER_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+
+export function parseContractCliArgs(argv) {
+  const opts = { version: null, strict: false, out: null };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--strict') {
+      opts.strict = true;
+    } else if (arg === '--version') {
+      const val = argv[++i];
+      if (!val || !SEMVER_RE.test(val)) {
+        throw new Error(`Invalid --version value: ${val || '(missing)'} (expected canonical x.y.z)`);
+      }
+      opts.version = val;
+    } else if (arg === '--out') {
+      const val = argv[++i];
+      if (!val) throw new Error('Missing value for --out');
+      opts.out = val;
+    } else {
+      throw new Error(`Unknown argument: ${arg}`);
+    }
+  }
+  return opts;
+}
+
+export function resolveContractExitCode(contractCheck, opts) {
+  if (!opts.strict) return 0;
+  return contractCheck.ok ? 0 : 1;
+}
 
 export function evaluateConsumerSurfaceContract(observed, expected) {
   const failures = [];
@@ -84,12 +113,12 @@ async function fetchHead(url, follow = true) {
 }
 
 async function main() {
-  const outIdx = process.argv.indexOf('--out');
-  const outPath = outIdx !== -1 ? process.argv[outIdx + 1] : null;
+  const opts = parseContractCliArgs(process.argv.slice(2));
+  const outPath = opts.out;
   const observedAt = new Date().toISOString();
 
   const npmLatest = await fetchJson('https://registry.npmjs.org/@ashlr%2Fphantom/latest');
-  const ver = npmLatest.version;
+  const ver = opts.version || npmLatest.version;
   const latestHead = await fetchHead('https://github.com/ashlrai/phantom/releases/latest', false);
   const updater = await fetchJson('https://github.com/ashlrai/phantom/releases/latest/download/latest.json');
   const baseDl = `https://github.com/ashlrai/phantom/releases/download/v${ver}`;
@@ -118,7 +147,7 @@ async function main() {
   const contractCheck = evaluateConsumerSurfaceContract(
     {
       releasesLatestLocation: latestHead.location,
-      npmLatestVersion: ver,
+      npmLatestVersion: npmLatest.version,
       updater,
       manifest,
       actualAppBytes: appHead.contentLength,
@@ -151,7 +180,7 @@ async function main() {
       npmLatest: {
         url: 'https://registry.npmjs.org/@ashlr/phantom/latest',
         expectedVersion: ver,
-        observedVersion: ver,
+        observedVersion: npmLatest.version,
         evidenceClass: 'cryptographic-digest-and-attestation',
         shasum: npmLatest.dist.shasum,
         sriSha512Verified: npmSriActual === npmLatest.dist.integrity,
@@ -226,6 +255,7 @@ async function main() {
   const json = `${JSON.stringify(record, null, 2)}\n`;
   if (outPath) writeFileSync(outPath, json, 'utf8');
   process.stdout.write(json);
+  process.exitCode = resolveContractExitCode(contractCheck, opts);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
