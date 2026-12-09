@@ -288,6 +288,18 @@ export interface UnfedMarketInputs {
    * chooses, deferring (`rest.append`) on every lane; absent or null keeps
    * the gate unmodelled and rows count exactly like before. */
   targetWaits?: ReadonlyMap<string, string> | null;
+  /** dispatchd's post-choose in-flight deferral — the job id ->
+   * `job_in_flight` code each ready row carries while its OWN job still
+   * sits in dispatchd's alive/reaping/publishing sets
+   * (readReadyInflight). dispatchd re-checks that membership right after
+   * the market chooses a lane — ahead of the omlx, pacing, codex-local,
+   * worktree, launch-hold, parked, freshness, empty-gate, batch and
+   * precheck legs — so a live verdict makes derivedRowCodes emit the code
+   * instead of `deferred_after_selection` on every lane view where the
+   * row would otherwise defer, and the row never counts as feedable or
+   * launchable there. Absent or null keeps the gate unmodelled and rows
+   * count exactly like before. */
+  inflight?: ReadonlyMap<string, string> | null;
   /** Evaluation instant (epoch ms); adaptive signals older than 300 s are ignored, status.json's last_tick freshness is judged against it, and the weekly-quota pacing gate measures each lane's reset_at window from it. */
   nowMs?: number;
   /** status.json admission.local_mid — codex-local mid-tier jobs holding slots at the tick; absent or null stays unknown. */
@@ -457,6 +469,14 @@ export interface ReadyMarketRow extends ReadyMarketFields {
    * the caller supplied no evidence or no sibling holds the target —
    * unmodelled and clean read the same. */
   targetWaitCode?: string | null;
+  /** dispatchd's post-choose in-flight deferral code for this job —
+   * `job_in_flight` while the row's own job still sits in dispatchd's
+   * alive/reaping/publishing sets (readReadyInflight: the `.reaping`
+   * markers and `.dispatched` grace marks verbatim, plus `.base` records
+   * still lacking publish evidence). Null/absent when the caller supplied
+   * no evidence or the job is not in flight — unmodelled and clean read
+   * the same. */
+  inflightCode?: string | null;
 }
 
 const parseJson = (text: string | null | undefined): unknown => {
@@ -672,6 +692,7 @@ export function readyMarketLine(
   parks?: ReadonlyMap<string, string> | null,
   recuts?: ReadonlyMap<string, string> | null,
   targetWaits?: ReadonlyMap<string, string> | null,
+  inflight?: ReadonlyMap<string, string> | null,
 ): ReadyMarketRow | 'invalid' | null {
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
@@ -736,6 +757,7 @@ export function readyMarketLine(
     parkedLane: parks?.get(job) ?? null,
     recutCode: recuts?.get(job) ?? null,
     targetWaitCode: targetWaits?.get(job) ?? null,
+    inflightCode: inflight?.get(job) ?? null,
   };
 }
 
@@ -788,6 +810,10 @@ export function readyMarketLine(
  * (readReadyRecuts) — the job id -> `recut_already_merged`/
  * `recut_in_flight` code decide() records for phantom-column rows; absent
  * keeps that gate unmodelled.
+ * `inflight` carries dispatchd's post-choose own-job in-flight verdicts
+ * the same way (readReadyInflight) — the job id -> `job_in_flight` code
+ * for rows whose own job still sits in alive/reaping/publishing; absent
+ * keeps that gate unmodelled.
  */
 export function parseReadyMarketRows(
   readyTsv: string, routerQueue?: string | null, promptTexts?: ReadonlyMap<string, string> | null,
@@ -806,11 +832,12 @@ export function parseReadyMarketRows(
   parks?: ReadonlyMap<string, string> | null,
   recuts?: ReadonlyMap<string, string> | null,
   targetWaits?: ReadonlyMap<string, string> | null,
+  inflight?: ReadonlyMap<string, string> | null,
 ): { rows: ReadyMarketRow[]; invalid: number } {
   const rows: ReadyMarketRow[] = [];
   let invalid = 0;
   for (const line of readyTsv.split('\n')) {
-    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits);
+    const row = readyMarketLine(line, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits, inflight);
     if (row === 'invalid') invalid++;
     else if (row !== null) rows.push(row);
   }
@@ -1441,6 +1468,17 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
   // gate's earlier verdict when both stand.
   if (row.precheckSkip === true) {
     return reasons.length ? [...reasons, 'precheck_skip'] : ['precheck_skip'];
+  }
+  // dispatchd's post-choose admission re-check runs right after the market
+  // chooses a lane and before every later per-job leg: a market-chosen row
+  // whose OWN job still sits in alive/reaping/publishing defers
+  // (`rest.append`) on every lane — "never double up" on an attempt that
+  // is still live. Like pacing and the worktree mark it only sees rows
+  // the market passed, so it replaces deferred_after_selection alone and
+  // precedes the pacing, worktree, launch-hold and park verdicts dispatchd
+  // consults only after this check clears.
+  if (reasons.length === 0 && row.inflightCode != null) {
+    reasons.push(row.inflightCode);
   }
   // dispatchd's lane_admission pacing gate runs after the market chooses a
   // lane: routine claims defer while weekly_used_pct is ahead of its reset

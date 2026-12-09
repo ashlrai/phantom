@@ -12,6 +12,7 @@ import { readReadyLaunchHolds } from '../core/fleet/ready-launch-hold.js';
 import { readReadyParks } from '../core/fleet/ready-precheck-park.js';
 import { readReadyRecuts } from '../core/fleet/ready-recut.js';
 import { readReadyTargetInflight } from '../core/fleet/ready-target-inflight.js';
+import { readReadyInflight } from '../core/fleet/ready-inflight.js';
 import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
 import { readReadyAdmission } from '../core/fleet/ready-admission.js';
@@ -191,6 +192,13 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
     : null;
   const targetWaits = await readReadyTargetInflight(runsDir, ready || null, routerQueue || null,
     rootEntries, runEntries);
+  // dispatchd's post-choose in-flight deferral — a market-chosen row whose
+  // OWN job still sits in alive/reaping/publishing defers every tick;
+  // folds the same .reaping/.dispatched marks and .base records the sibling
+  // target gate reads, minus jobs whose .publish receipt already carries a
+  // RESULT line; the ps/lsof process legs stay unmodelled.
+  const inflight = await readReadyInflight(runsDir, ready || null, routerQueue || null,
+    rootEntries, runEntries);
   // dispatchd's DONE-NOOP candidate gate — a ready row whose work already
   // landed (a merged_jobs receipt or a terminal_target source/target PR
   // fresh in admission_history's pr_states fold) is removed from the
@@ -226,7 +234,7 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
     plan = await planLaunchable(
       {
         statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped,
-        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits },
+        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits, inflight },
       },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
     );

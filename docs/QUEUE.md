@@ -711,6 +711,30 @@ matches — the job's prompt body read from its `queue/prompts/` path (or
 the canonical `queue/prompts/<job>.md`, with the runs-root `<job>.prompt`
 serving an empty read), so an envelope-less row with no declaration
 anywhere reads as unbounded, never as a guessed pass. The derived view also
+replays dispatchd's post-choose in-flight deferral: right after the market
+chooses a lane — ahead of the omlx, pacing, codex-local, worktree,
+launch-hold, parked, freshness, empty-gate, batch and precheck legs — the
+launch fill re-checks `j in alive or j in reaping or j in publishing` and
+defers (`rest.append`) a market-chosen row whose OWN job is still live,
+recording `job_in_flight` instead of `deferred_after_selection` on every
+lane view where the row would otherwise defer, so it never counts as
+feedable or launchable there. The replay folds the same runs-root
+evidence the sibling target gate reads — the queue/run `*.reaping`
+markers and `*.dispatched` launch-grace marks verbatim (raw membership,
+no completion filter: a relaunch's grace mark must not be filtered by
+the previous attempt's publish receipt, which claim archives to
+`.publish.prev-*`), plus runs-root `*.base` records still lacking publish
+evidence — a `.publish` receipt whose last RESULT line exists drops the
+job, matching dispatchd's worktree-account retain leg. The ps/lsof
+process legs, the publishing set and the retain legs' merge-fold and
+artifact-freshness conditions stay unmodelled, so the verdict is the
+same bounded approximation the sibling carries: it can miss a job alive
+only through its process and can keep a released one whose `.base` the
+reaper has not collected yet. A row carrying market rejections was never
+chosen and keeps them; absent evidence keeps the gate unmodelled.
+`phm fleet lane-starve`, `phm fleet launchable`, `phm fleet autopilot`
+and `phm fleet unfed` feed the same evidence into their market replays.
+The derived view also
 replays dispatchd's weekly-quota pacing gate (`usage_verdict` /
 `lane_admission`, RQ-PACE-TO-RESET): once the market passes a row, a lane
 whose `queue/budget-overrides.json` `weekly_used_pct` sits ahead of its

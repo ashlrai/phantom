@@ -133,7 +133,7 @@ market's hint resolves to — requirements `preferred_lane`, else the lane
 column — while an explicit `null` or empty lane cell is lane-open shared
 supply reported once as `openRows`, and a row the market would reject is
 dead work, never counted; rows in other ready.tsv dialects keep the
-tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?, emptySkips?, deadJobs?, worktrees?, activeAttempts?, duplicateRequests?, repoPauses?, recoveryWaits?, terminalNoops?, precheckSkips?, launchHolds?, parks?, recuts?, targetWaits?)`
+tolerant lane-column read. `readyMarketLine(line, routerQueue?, promptTexts?, admission?, retryBlocks?, emptySkips?, deadJobs?, worktrees?, activeAttempts?, duplicateRequests?, repoPauses?, recoveryWaits?, terminalNoops?, precheckSkips?, launchHolds?, parks?, recuts?, targetWaits?, inflight?)`
 (`src/core/fleet/unfed-market.ts`) is the shared per-line verdict behind
 `parseReadyMarketRows`: `null` when the line is not a dispatcher market row,
 `'invalid'` when the market would reject it, else the resolved row whose
@@ -325,6 +325,24 @@ precedes — a live `.diskguard` mark still rewrites it to the observed
 `disk_guarded` — beside any genuine market rejections, so
 same-target work never counts as feedable or launchable while its
 sibling runs; absent keeps the gate unmodelled.
+`inflight` optionally carries dispatchd's post-choose own-job in-flight
+deferrals (`readReadyInflight`, a job id -> `job_in_flight` map) onto
+each row's `inflightCode` field. dispatchd re-checks
+`j in alive or j in reaping or j in publishing` right after the market
+chooses a lane — ahead of the omlx, pacing, codex-local, worktree,
+launch-hold, parked, freshness, empty-gate, batch and precheck legs —
+and defers a chosen row whose own job is still live. The replay folds
+the queue/run `*.reaping` markers and `*.dispatched` grace marks
+verbatim plus runs-root `*.base` records still lacking a RESULT publish
+line; the ps/lsof process legs, the publishing set and the retain
+legs' merge-fold and artifact-freshness conditions stay unmodelled, so
+the verdict is the same bounded approximation the sibling target gate
+carries. A live verdict makes `derivedRowCodes` emit the recorded code
+on every lane view instead of `deferred_after_selection` — only on
+rows the market passed, ahead of the pacing, worktree, launch-hold and
+park verdicts dispatchd consults after the check clears — beside any
+genuine market rejections, so in-flight work never counts as feedable
+or launchable; absent keeps the gate unmodelled.
 `readReadyAdmission(root, ready, routerQueue?, options?)`
 (`src/core/fleet/ready-admission.ts`) computes those verdicts from the live
 filesystem and returns `undefined` off the dispatchd host (no

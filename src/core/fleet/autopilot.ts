@@ -47,6 +47,7 @@ import { readReadyLaunchHolds } from './ready-launch-hold.js';
 import { readReadyParks } from './ready-precheck-park.js';
 import { readReadyRecuts } from './ready-recut.js';
 import { readReadyTargetInflight } from './ready-target-inflight.js';
+import { readReadyInflight } from './ready-inflight.js';
 import { readyHints } from './unfed-capacity.js';
 import { readFleetQueue, readSource, type FleetQueueV1, type Source } from './runs-parked-queue.js';
 import { clampLocalTarget, LOCAL_LANE } from './local-capacity.js';
@@ -389,6 +390,15 @@ export async function readFleetAutopilotState(
     ? await readReadyTargetInflight(runsDir, readyMarket.text, routerQueueMd.text || null,
         rootEntries, runEntries)
     : null;
+  // dispatchd's post-choose in-flight deferral — a market-chosen row whose
+  // OWN job still sits in alive/reaping/publishing defers every tick; folds
+  // the same .reaping/.dispatched marks and .base records the sibling target
+  // gate reads, minus jobs whose .publish receipt already carries a RESULT
+  // line; the ps/lsof process legs stay unmodelled.
+  const inflight = readyMarket.state === 'healthy'
+    ? await readReadyInflight(runsDir, readyMarket.text, routerQueueMd.text || null,
+        rootEntries, runEntries)
+    : null;
   // The replay runs only on a verified-complete ready.tsv read: a degraded or
   // missing read would parse as zero supply and could silence real starvation.
   const market: FleetAutopilotMarket | null = readyMarket.state === 'healthy'
@@ -418,10 +428,11 @@ export async function readFleetAutopilotState(
           parks: parks ?? null,
           recuts: recuts ?? null,
           targetWaits: targetWaits ?? null,
+          inflight: inflight ?? null,
           nowMs: generatedAt.getTime(),
           ...(status.localGates ?? {}),
         },
-        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts, duplicateRequests ?? null, repoPauses ?? null, recoveryWaits ?? null, terminalNoops ?? null, precheckSkips, launchHolds ?? null, parks ?? null, recuts ?? null, targetWaits ?? null).rows,
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null, promptTexts, admission, retryBlocks, emptySkips, deadJobs ?? null, worktrees ?? null, activeAttempts, duplicateRequests ?? null, repoPauses ?? null, recoveryWaits ?? null, terminalNoops ?? null, precheckSkips, launchHolds ?? null, parks ?? null, recuts ?? null, targetWaits ?? null, inflight ?? null).rows,
         ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
       }
     : null;

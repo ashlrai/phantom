@@ -12,6 +12,7 @@ import { readReadyLaunchHolds } from '../core/fleet/ready-launch-hold.js';
 import { readReadyParks } from '../core/fleet/ready-precheck-park.js';
 import { readReadyRecuts } from '../core/fleet/ready-recut.js';
 import { readReadyTargetInflight } from '../core/fleet/ready-target-inflight.js';
+import { readReadyInflight } from '../core/fleet/ready-inflight.js';
 import { DISPATCHER_MAX_AGE_MS, StaleDispatcherTickError, diskGuardedJobIds, findStarvedLanes, type StarvedLane } from '../core/fleet/lane-starve.js';
 import { readTail } from '../core/metrics/loop-collect.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
@@ -281,11 +282,17 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
   // runs-root .base records, filtered by the same .rc/RESULT completion
   // evidence; the ps/lsof process legs stay unmodelled.
   const targetWaits = await readReadyTargetInflight(root, ready, routerQueue, rootEntries, runEntries);
+  // dispatchd's post-choose in-flight deferral — a market-chosen row whose
+  // OWN job still sits in alive/reaping/publishing defers every tick;
+  // folds the same .reaping/.dispatched marks and .base records the sibling
+  // target gate reads, minus jobs whose .publish receipt already carries a
+  // RESULT line; the ps/lsof process legs stay unmodelled.
+  const inflight = await readReadyInflight(root, ready, routerQueue, rootEntries, runEntries);
   let report: LaneStarveReport;
   try {
     const { lanes, openRows, openFiller, openReal, diskGuardedRows } = findStarvedLanes(status, ready, routerQueue, Date.now(), {
       slots, models, budget, adaptive, hold: operatorHold,
-      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits,
+      batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits, inflight,
     }, runEntries === null ? null : diskGuardedJobIds(runEntries));
     report = {
       schema: FLEET_LANE_STARVE_SCHEMA,
