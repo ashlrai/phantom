@@ -8692,6 +8692,25 @@ can never forge a boundary. `--json` carries the block as `framed` beside
 the full read the same way, and the write verbs (`claim`, `release`,
 `return`, `handoff`, `post`, `assign`) take no frame.
 
+`frameTrailClaims(cli, result)`, `frameTrailClaim(cli, claim)` and
+`frameTrailResume(cli, result)` render the three `phm trail` reads —
+`list`, `show` and `resume --frame <cli>` — through the same shared line
+renderer under BEGIN/END UNTRUSTED STIGMERGY TRAIL markers: every marker's
+owner label, job citation, note, worktree and checkpoint paths and the
+saved checkpoint's goal/done/next/evidence/openQuestions items are
+agent-authored data a resuming claimant is told to act on, so a host
+feeding the read to a CLI's next turn must see it marked exactly like a
+bus page. Each marker row carries the claim key, owner, status, rounded
+lease/heartbeat ages, the `leaseUntil` citation and whichever optional
+fields the marker holds; the list tail reports the read's own
+`claims`/`state`/`unreadable`/`truncated`/`matched`/`omitted`/owner-match
+and `as-of` honesty fields, and a resume with no readable checkpoint
+renders `checkpoint=none` beside the claim row's own slot citation, never
+an invented handoff. Only a completed read is framed — `invalid`,
+`unavailable` and refused results answer their own verdicts — `--json`
+carries the block as `framed` beside the full read the same way, and the
+write verbs (`claim`, `beat`, `release`, `save`, `sweep`) take no frame.
+
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the twenty-nine dependencies the unified verbs touch — the
 message store (the tolerant `inspectBusInbox` read every sibling probe
