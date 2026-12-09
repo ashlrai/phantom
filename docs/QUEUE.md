@@ -2379,17 +2379,30 @@ merged references is weaker supply than a verified-clean one — the work
 may already be partly or fully on master — so it ranks behind every clean
 candidate instead of dropping: when clean supply runs short the landed
 candidate still emits, last, and its READY line appends a verify-first
-note naming up to three of the merged PRs to check against.
+note naming up to three of the merged PRs to check against. The same
+walk's closed-unmerged half is reported separately as `unmergedRefs`: a
+pull request that referenced the issue, closed, and never merged is a
+completed attempt that landed nothing — for a still-open issue the work
+either arrived another way or the approach was rejected, so it is
+check-first evidence, never a landed-work verdict and never a demotion.
+A candidate carrying only closed-unmerged references keeps its tier, and
+its READY line appends a prior-attempt note naming up to three of the PRs
+to check before assuming untouched supply.
 `sources.timelines` reports that read (`ok` with the issue timelines read,
-`unknown` when none could be read — in which case `mergedRefs` stays empty
-rather than guessing nothing merged), the report's `mergedRefs` names every
-checked candidate found with merged references as `{issue, prs}` pairs —
-`truncated: true` when the walk hit its page bound, the found set a lower
-bound on what referenced the issue — and `mergedRefsUnknown` names the
-checked issues whose timeline did not complete, so an absent `mergedRefs`
-entry is an unrun check, never a verified-clean one. Text mode names the
-landed set once when the check finds merged references and the incomplete
-checks once, beside the in-flight skip notice.
+`unknown` when none could be read — in which case `mergedRefs` and
+`unmergedRefs` stay empty rather than guessing nothing referenced), the
+report's `mergedRefs` names every checked candidate found with merged
+references as `{issue, prs}` pairs — `truncated: true` when the walk hit
+its page bound, the found set a lower bound on what referenced the issue —
+`unmergedRefs` names every checked candidate found with closed-unmerged
+references in the same `{issue, prs}` shape under the same `truncated`
+rule, covering candidates the page bound kept off the list too, and
+`mergedRefsUnknown` names the checked issues whose timeline did not
+complete, so an absent `mergedRefs` or `unmergedRefs` entry is an unrun
+check, never a verified-clean one. Text mode names the landed set once
+when the check finds merged references, the prior-attempt set once when
+it finds closed-unmerged references, and the incomplete checks once,
+beside the in-flight skip notice.
 The same tracker vetting marks `--contributor` reports also vet the lane
 suggestions, here as a ranking verdict rather than a per-item caveat: an
 issue the tracker has assigned, whose conversation is locked, or that
@@ -2422,13 +2435,15 @@ the issue on merge instead of leaving completed work listed as open supply.
 The suggestion order is ranked before the bound: landed candidates —
 issue work the timeline check found a merged pull request referencing —
 trail every verified-clean candidate regardless of marks, tracker-flagged
-candidates trail both tiers, and within each of those three tiers a
+candidates trail both tiers, closed-unmerged attempts change no tier and
+only annotate the emitted line, and within each of those three tiers a
 candidate whose issue carries the maintainer's
 `good first issue` label — the small, well-scoped starter mark — is
 suggested ahead of the tier's other candidates, which keep scan order
 behind it, so bounded starter work is not crowded off the page by tracker
 rank and possibly-landed or tracker-flagged work never leads it; text mode names the landed
-ranking once when the check finds merged references, the flagged set
+ranking once when the check finds merged references, the prior-attempt
+set once when it finds closed-unmerged references, the flagged set
 once when any candidate carries vetting marks, and the starter
 ranking once when an emitted line in the leading tier carries the mark —
 a starter that only reached the landed or flagged tiers still counts
