@@ -205,14 +205,20 @@ export function queueDepthByTier(rows: readonly { status: string; tier?: string 
  * depth — left in, a PARKED cell lands in the positional id or pool slot and
  * would inflate the READY count.
  */
-export function readyRowsForDepthReport(text: string, routerQueue?: string): { rows: { status: string; tier?: string }[]; truncated: boolean } {
+export function readyRowsForDepthReport(text: string, routerQueue?: string): { rows: { status: string; tier?: string }[]; truncated: boolean; unexplainedDrops: boolean } {
   const kept = text.split('\n').filter((line) => {
     if (!line.trim() || line.trimStart().startsWith('#')) return true;
     const cells = line.split('\t');
     return !parkedCell(cells[0]) && !parkedCell(cells[2]);
   });
   const parsed = parseReadyTsv(kept.join('\n'), routerQueue, true);
-  return { rows: [...parsed.rows, ...parsed.unhintedRows.map(({ tier }) => ({ status: 'READY', tier }))], truncated: parsed.truncated };
+  return {
+    rows: [...parsed.rows, ...parsed.unhintedRows.map(({ tier }) => ({ status: 'READY', tier }))],
+    truncated: parsed.truncated,
+    // A drop the market verdict did not explain may hide a READY row, so the
+    // tier tally cannot call its counts exact either.
+    unexplainedDrops: parsed.dropped !== parsed.invalid,
+  };
 }
 
 export function readyRowsForDepth(text: string, routerQueue?: string): { status: string; tier?: string }[] {
@@ -402,8 +408,9 @@ async function buildLeaderBoard(runsDir: string, nowMs: number, previous: Leader
 
   const depthRead = readySource.state === 'healthy' && routerQueue.state !== 'degraded'
     ? readyRowsForDepthReport(readySource.text, routerQueue.text) : null;
-  // A truncated parse counts only a prefix — the tier tally reports unknown.
-  const depthRows = depthRead !== null && !depthRead.truncated ? depthRead.rows : null;
+  // A truncated parse counts only a prefix, and an unexplained drop may hide
+  // a queued row — the tier tally reports unknown rather than partial totals.
+  const depthRows = depthRead !== null && !depthRead.truncated && !depthRead.unexplainedDrops ? depthRead.rows : null;
   const lanes: LeaderBoardLane[] = (counts.report?.lanes ?? []).map((row) => ({
     lane: row.lane,
     ready: row.ready,

@@ -107,6 +107,19 @@ test('repo queue depth resolves spec-less ready rows through router-queue envelo
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('repo queue depth reports unknown when ready.tsv drops a row no dialect could read', async () => {
+  const runsDir = mkdtempSync(join(tmpdir(), 'repos-runs-'));
+  mkdirSync(join(runsDir, 'queue'), { recursive: true });
+  writeFileSync(join(runsDir, 'queue', 'ready.tsv'),
+    'READY\tRQ-DUP-1\tcodex\twork\tashlrai/phantom\tone\n' +
+    'READY\tRQ-BAD\tbad pool!\twork\tashlrai/phantom\tcorrupted lane cell\n');
+  const run: GitRunner = async () => ({ code: 0, stdout: '{"data":{}}', stderr: '', timedOut: false, truncated: false, missing: false });
+  const result = await listManagedRepos({ runsDir, now: Date.now(), run });
+  // The unexplained drop may hide a READY row for any repo, so depth stays
+  // unknown rather than report the parsed prefix as exact.
+  expect(result.repos.find(row => row.repo === 'ashlrai/phantom')?.queueDepth).toBeNull();
+});
+
 test('only current or previous weekly findings add to the estimate before the owner multiplier', () => {
   const period = Math.floor(+now / (7 * 86400000));
   const report = { schema: 'repo-freshness.v1', repos: {

@@ -431,6 +431,11 @@ the tier tally falls back to the row's own fields.
 `phm fleet ready-supply` uses the same rule for hinted and lane-open jobs.
 The fleet truth `queued` count and the repos manager's per-repo `queueDepth`
 follow it too, so repeated READY rows cannot inflate either.
+A ready.tsv row neither dialect can read — beyond the market-invalid dead
+work — may hide supply, so the fleet truth totals, the repos manager depth,
+the Leader board's `queueDepthByTier`, `phm fleet ready-supply` and
+`phm fleet queue-shape` report unknown or degraded rather than a partial
+total.
 The planner uses those counts for its supply floor, so repeated READY rows
 cannot inflate the backlog. Parked rows are counted separately.
 Planner autorun measures lane headroom against the configured target capped

@@ -233,9 +233,10 @@ async function readQueue(root: string): Promise<{ ready: number; blocked: number
     // launches jobs, not lines: queued counts each job once (uniqueReady).
     // Spec-less rows resolve through router-queue.md; lane-open rows still count.
     const parsed = parseReadyTsv(text, router.state === 'healthy' ? router.text : null, true);
-    // A truncated parse counts only a prefix — the ready/blocked totals
-    // would understate the queue, so the read reports unknown instead.
-    if (parsed.truncated) return null;
+    // A truncated parse counts only a prefix, and a drop the market verdict
+    // did not explain may hide a queued row — the ready/blocked totals would
+    // understate the queue, so the read reports unknown instead.
+    if (parsed.truncated || parsed.dropped !== parsed.invalid) return null;
     const rows = parsed.rows;
     const parked = (pool: string): boolean => /^PARKED[^.]*\./i.test(pool);
     return {

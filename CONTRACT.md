@@ -110,10 +110,15 @@ missing file does not.
 
 `parseReadyTsv` also returns `truncated`: true when its row bound stopped the
 scan before the file's end, so every count it returns covers only a prefix of
-the queue. Consumers must degrade — a `degraded` source state or an `unknown`
-read — never present the prefix totals as exact. `readyRowsForDepthReport`
-returns `{ rows, truncated }` for the tier tally, which reports
-`queueDepthByTier` null on a truncated parse. `parseReadyRowsReport`
+the queue. `dropped` counts every content line the parse could not turn into
+a row, including the `invalid` subset the work market itself rejected
+(`invalid_requirements`) — dead work that is supply for no lane. A `dropped`
+count beyond `invalid` means a row may hide real supply. Consumers must
+degrade — a `degraded` source state or an `unknown` read — never present
+counts the parse cannot prove exact. `readyRowsForDepthReport`
+returns `{ rows, truncated, unexplainedDrops }` for the tier tally, which
+reports `queueDepthByTier` null on a truncated parse or unexplained drops.
+`parseReadyRowsReport`
 (`src/core/fleet/ready-row-edit.ts`) is the positional queue parser's report
 form with the same flag; `rewriteReadyRows` refuses to commit a truncated
 parse rather than drop unparsed rows, `phm queue` steering refuses with

@@ -111,6 +111,18 @@ describe('recordLeaderBoard', () => {
     expect(result).toMatchObject({ wrote: true, board: { queueDepthByTier: null, sources: { readyTsv: 'healthy' } } });
   });
 
+  it('reports unknown tier depth when ready.tsv drops a row no dialect could read', async () => {
+    await writeFile(join(queueDir, 'ready.tsv'), [
+      'RQ-JOB\tphantom\tcodex\twork\tprompts/job.md',
+      'READY\tRQ-BAD\tbad pool!\twork\texample/phantom\tcorrupted lane cell',
+    ].join('\n'));
+
+    const result = await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS });
+    // The unexplained drop may hide a READY row in any tier, so the tally
+    // stays unknown rather than report the parsed prefix as exact.
+    expect(result).toMatchObject({ wrote: true, board: { queueDepthByTier: null } });
+  });
+
   it('writes a fleet.leader-board.v1 snapshot covering lanes, tiers, merges, conflicts and needs-Mason', async () => {
     await seed();
     const result = await recordLeaderBoard({ runsDir: root, nowMs: NOW_MS });

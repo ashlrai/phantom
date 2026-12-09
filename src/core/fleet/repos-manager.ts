@@ -85,9 +85,10 @@ async function readyDepth(runsDir: string): Promise<Map<string, number> | null> 
   // READY rows for one job are one unit of ready work (uniqueReady).
   // Spec-less rows resolve through router-queue.md; a rejected envelope is not depth.
   const parsed = parseReadyTsv(source.text, router.state === 'healthy' ? router.text : null, true);
-  // A truncated parse counts only a prefix — repo depth would understate the
-  // queue, so the read reports unknown instead of partial totals.
-  if (parsed.truncated) return null;
+  // A truncated parse counts only a prefix, and a drop the market verdict did
+  // not explain may hide a READY row — repo depth would understate the queue,
+  // so the read reports unknown instead of partial totals.
+  if (parsed.truncated || parsed.dropped !== parsed.invalid) return null;
   const depths = new Map<string, number>();
   const rows = [...parsed.rows.filter(row => row.status === 'READY'), ...parsed.unhintedRows];
   for (const row of rows) {
