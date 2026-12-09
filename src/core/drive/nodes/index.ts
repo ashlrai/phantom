@@ -1,7 +1,7 @@
 import type { JobClaim, LeaderLease, NodeSession, QueueJobV1, QueueV1 } from './queue-v1.js';
 import { validNodeTask, type EmbeddedNodeTask } from './task.js';
 import { NODE_OFFLINE_MS, actionableClaim, fencedJobsForNode, jobBlockers, nodeCapacityView, nodeCanAcceptWork, openJobsForNode, planRoutes, routable, type RouteAssignment } from './router.js';
-import { validCap, validId, validSecretName, type NodeAuth, type NodesState, type NodesStore } from './state.js';
+import { validCap, validId, validJobId, validSecretName, type NodeAuth, type NodesState, type NodesStore } from './state.js';
 import { isLocalModelCap } from '../../local-runtime/omlx/models.js';
 import { isVersionCap } from './phm-version.js';
 import { isNodeCapacity, isHostStats, NODE_HEARTBEAT_MS, type NodeCapacitySample, type HostStats } from './state.js';
@@ -401,7 +401,7 @@ export class DriveNodes implements QueueV1 {
 
   enqueue(jobId: string, spec?: JobSpec): boolean {
     if (spec?.task !== undefined && (spec.pack !== 'codex-file' || !validNodeTask(spec.task))) throw new Error('Invalid embedded node task');
-    if (!validId(jobId)) throw new Error('Invalid drive job ID');
+    if (!validJobId(jobId)) throw new Error('Invalid drive job ID');
     if (spec && !validId(spec.owner)) throw new Error('Invalid drive owner scope');
     if (spec?.pack !== undefined && !validId(spec.pack)) throw new Error('Invalid drive pack reference');
     const extra = spec && {

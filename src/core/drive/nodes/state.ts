@@ -61,6 +61,21 @@ export function validId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,199}$/.test(value);
 }
 
+/** The job-id charset the node runner can execute: a plain id becomes
+ * `node-work/<id>/` and `node-results/<id>.json` on the node that runs it,
+ * so it must satisfy the runner's JOB_DIR shape — no '/' and no ':' — while
+ * the `ready:<key>:<attempt>` ids the node bridge mints carry ':' only as
+ * structure around a path-safe key. validId's wider charset (namespaced
+ * node/owner ids) would store a job the runner then refuses as
+ * invalid-request after it routes and pulls, leaving dead supply that
+ * looks enqueued. parseState keeps validId for stored jobs: a legacy id
+ * this narrower rule would refuse must still read so it can be withdrawn. */
+const JOB_ID = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,119}$/;
+const READY_JOB_ID = /^ready:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}:[0-9]{1,16}$/;
+export function validJobId(value: unknown): value is string {
+  return validId(value) && (JOB_ID.test(value) || READY_JOB_ID.test(value));
+}
+
 export function validCap(value: unknown): value is string {
   return typeof value === 'string' && /^[a-z0-9][a-z0-9_.:-]{0,63}$/.test(value);
 }
