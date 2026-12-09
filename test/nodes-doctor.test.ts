@@ -549,6 +549,19 @@ describe('advertised-scope verdicts', () => {
     expect(self.ready).toBe(true);
   });
 
+  it('an advertised local-model lane with no oMLX binary names oMLX and its commissioning doc', async () => {
+    // home-mac advertises the omlx cap but the probe found no `omlx` binary:
+    // the fix names the software and its doc — "Install it" would not say
+    // what the lane needs. The endpoint answers so only the install gap fires.
+    const upFetch = async () => new Response(JSON.stringify({ data: [{ id: 'm' }] }), { status: 200 });
+    const report = await readNodesDoctor({ view: selfView(poolWithSelf(['omlx'])),
+      probe: fake({ 'home-mac': healthy({ 'local-model': { installed: false, signedIn: false } }) }),
+      omlxEndpoint: { fetch: upFetch as unknown as typeof fetch } });
+    const self = report.nodes[0]!;
+    expect(self.gaps).toContain('home-mac: local-model is not installed. Install oMLX (docs/OMLX-SMALL-MACS.md) on that computer.');
+    expect(self.gaps.filter(g => g.includes('oMLX server'))).toEqual([]);
+  });
+
   it('a community CLI the probe finds installed but the node never advertised gets a lane row and a --caps caveat', async () => {
     // home-mac joined advertising aider only; the probe also found goose
     // installed. The unadvertised lane is real capacity — listed honestly —
@@ -648,6 +661,26 @@ describe('localProbe lane verdicts', () => {
     const reply = localProbe(runFn(() => ({ status: 0 })), home);
     expect(reply.lanes['droid']).toMatchObject({ installed: true, signedIn: 'unknown' });
     expect(reply.lanes['droid']!.reason).toBeUndefined();
+  });
+
+  it('local-model is the oMLX lane: ollama or llama-server alone is not installed, the commissioning venv is', () => {
+    // The lane's caps are the oMLX family capServesLane maps to local-model —
+    // only `omlx`, the CLI `omlx serve` runs from, backs them, so an
+    // ollama/llama-server install must not read as this lane ready. The
+    // documented commissioning venv sits outside binaryCandidates' allowlist
+    // but is still a real install. homeOnly scopes presence to the scratch
+    // home so host binaries cannot leak a verdict.
+    const homeOnly = (path: string) => path.startsWith(home) && executableFile(path);
+    touch('ollama');
+    touch('llama-server');
+    let reply = localProbe(runFn(() => ({ status: 0 })), home, homeOnly);
+    expect(reply.lanes['local-model']).toMatchObject({ installed: false, signedIn: false });
+
+    const venvBin = join(home, '.local', 'share', 'ashlr', 'omlx-venv', 'bin');
+    mkdirSync(venvBin, { recursive: true });
+    writeFileSync(join(venvBin, 'omlx'), '#!/bin/sh\n', { mode: 0o755 });
+    reply = localProbe(runFn(() => ({ status: 0 })), home, homeOnly);
+    expect(reply.lanes['local-model']).toMatchObject({ installed: true, signedIn: true });
   });
 
   it('a community CLI path that is not an executable file is not installed', () => {

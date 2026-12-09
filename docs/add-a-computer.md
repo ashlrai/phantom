@@ -271,7 +271,10 @@ the row advertises a local-model cap: install and sign-in can both pass while
 `omlx serve` is stopped, so a proven-down read (`down` — nothing listening)
 is a fix line naming `omlx serve`, while `up`, `unknown` and an unrun probe
 mark nothing; a peer's endpoint is loopback on that machine and is never
-probed from here.
+probed from here. For the local-model lane, installed means the `omlx` CLI
+itself — at the shared CLI install paths or the commissioning venv
+`~/.local/share/ashlr/omlx-venv` — since only it runs `omlx serve` behind
+the advertised caps; an ollama or llama-server install does not count.
 On this computer the probe also lists any community agent CLI it finds
 installed even when the node never advertised the cap — real capacity a
 re-join naming it in `--caps` could claim; once joined it prints as a
