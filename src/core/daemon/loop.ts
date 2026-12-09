@@ -5387,7 +5387,13 @@ export async function tick(
       // single-flight.
       launchOffTickJob('runs-history-sample', async () => {
         const { sampleIfDue } = await import('../fleet/runs-history.js');
-        await sampleIfDue({});
+        const wrote = await sampleIfDue({});
+        // sampleIfDue self-throttles to one append per minute against the
+        // persisted journal and returns false inside that window — a
+        // designed absence, not a completed pass. Recording it 'ok' let a
+        // stretch of throttled passes read as produced work in the off-tick
+        // history; settle it skipped like the sibling syncs' absences.
+        if (!wrote) return skipTickPhase('runs-history-sample: not due');
       }, { deadlineMs: TICK_PHASE_RUNS_HISTORY_SAMPLE_MS, parentSignal: opts.signal, log: phaseLog });
       // CI boundary producer: poll each published job's PR check suite via
       // gh and append the real ci_start/ci_complete rows job-latency,
