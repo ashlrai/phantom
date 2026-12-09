@@ -15,7 +15,7 @@ import { readTail, runsRoot } from '../metrics/loop-collect.js';
 import { readFleetResourcePlan } from '../usage/resource-live/fleet-plan.js';
 import { readRunsDiskGate } from './disk-gate.js';
 import { diskGuardedJobIds } from './lane-starve.js';
-import { LOCAL_LANES } from './unfed-market.js';
+import { LOCAL_LANES, marketHintIsOpen } from './unfed-market.js';
 import { readPromptTexts } from './prompt-texts.js';
 import { readReadyAdmission } from './ready-admission.js';
 import { emptyGateSkips, precheckGateSkips, readReadyRetryBlocks } from './empty-retry.js';
@@ -321,7 +321,19 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     throw error;
   }
   const advisory = capacity && ready !== null && current.statusFresh ? readyHints(ready, routerQueue, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits, inflight) : null;
-  const readyOpen = advisory?.byLane.get('') ?? 0;
+  // Lane-open rows are potential supply for every lane that accepts them.
+  // A hint naming no lane the dispatcher runs is open-equivalent supply —
+  // the market routes it under an unknown_preference override with open
+  // work's eligibility — so it joins the open count rather than hiding in
+  // a byLane bucket no resource lane reads. Local-execution hints stay
+  // out: with their lane absent they are dead supply everywhere.
+  const unfedLanes = new Set(current.resources.map(r => r.lane));
+  let readyOpen = advisory?.byLane.get('') ?? 0;
+  if (advisory !== null) {
+    for (const [hint, n] of advisory.byLane) {
+      if (hint !== '' && marketHintIsOpen(hint, unfedLanes)) readyOpen += n;
+    }
+  }
   return {
     ...current,
     resourcePlan: capacity?.lanes.map(({ lane, running, target_concurrency, additional_slots }) => {

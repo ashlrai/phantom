@@ -201,6 +201,26 @@ describe('findStarvedLanes', () => {
       diskGuardedRows: null,
     });
   });
+  it('counts a market hint naming no status lane as lane-open supply', () => {
+    const ready = [
+      // The market routes an unknown-lane hint like open work
+      // (unknown_preference override, identical eligibility): shared supply.
+      'RQ-GHOST\tphantom\tclaude-api\twork\t/prompt\t{"preferred_lane":"ghost"}',
+      // A local-execution hint whose lane is not running is dead supply on
+      // every lane (local_execution_required), never open work.
+      'RQ-LOCALGHOST\tphantom\tclaude-api\twork\t/prompt\t{"preferred_lane":"omlx"}',
+      'RQ-KEEP-A123456Q8\tphantom\tclaude-api\twork\t/prompt',
+    ].join('\n');
+    expect(findStarvedLanes(STATUS, ready)).toEqual({
+      lanes: [
+        { lane: 'claude-api', running: 1, target: 3, queued: 4, ready: 1, filler: 1, real: 0, blocked: null, scored: null, diskguarded: null },
+      ],
+      openRows: 1,
+      openFiller: 0,
+      openReal: 1,
+      diskGuardedRows: null,
+    });
+  });
   it('splits lane-open rows into filler and real under the same FILLER_ID rule', () => {
     const ready = [
       // Lane-open filler: the id marks autopilot padding, so it lands in openFiller.
