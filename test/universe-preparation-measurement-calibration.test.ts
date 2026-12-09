@@ -129,7 +129,7 @@ describe('read-only preparation calibration authoring', () => {
     expect(value).not.toHaveProperty('accepted'); expect(parse(value)).toEqual(value);
     expect(calibratePreparationMeasurements({ ...request, captureIds: ['third', 'first', 'second'] })).toEqual(value);
     expect(author()).toEqual(value); expect(io.write).not.toHaveBeenCalled();
-    expect(io.snapshot).toHaveBeenCalledWith(`${directory}/seed`);
+    expect(io.snapshot).toHaveBeenCalledWith(join(directory, 'seed'));
   });
   it.each([['first', 'first', 'third'], ['first', 'second'], ['first', 'second', 'third', 'fourth'], ['first', 'second', 'missing']].map(ids => ({ ids })))('refuses repeated, missing or incorrectly bounded capture IDs $ids', ({ ids }) => {
     expect(() => calibratePreparationMeasurements({ ...request, captureIds: ids as PreparationMeasurementCalibrationRequest['captureIds'] })).toThrow();
