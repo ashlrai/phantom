@@ -1620,6 +1620,28 @@ const TOOLS: NativeToolImpl[] = [
     },
   },
   {
+    name: 'ashlr_comms_leader_network',
+    description: 'Read the leader network\'s durable route/digest ledger — the same readLeaderNetworkState projection `phm comms leader-network` and the isolated fleet server\'s fleet_leader_network serve through the one shared adapter, where ashlr_comms_inbox\'s leader-network source flattens the ledger into ranked pending items — an unanswered leader-bound request, an unconfirmed reply or away-digest, a route whose inbox-append/bus-mirror/bus-publish leg is unproven — and drops every route that already delivered cleanly, ashlr_comms_leader_thread merges the conversation journals and ashlr_comms_leader_replies the ranked reply digest — none answers "what did the leader network record across every owner channel, and what is each route\'s delivery-leg and reply state" in one call, so an MCP-connected agent that sent a request to `leader` or watched an owner message route could not verify the route\'s inbox append, bus mirror, bus publish or reply outcome, and the completed routes the pending-items slice never lists stayed invisible. `requests` lists every owner→leader/agent route newest-first — requestId (the route\'s `sha256:`-prefixed digest key, never an owner id — the labeled form is what lets it survive the shared output scrub a bare hex blob would not), channel, the `to` routing label, receivedAt, the scrubbed request text, the inbox/bus delivery-leg booleans, the reply receipt (delivered/attempted/at, null while unanswered) and the job ids the body cites; `digests` lists every away-digest receipt newest-first — key (the same `sha256:`-prefixed digest), channel, covered day, at, sent and attempted. `channel` keeps only routes recorded on that one bus channel and `to` keeps only requests addressed to that one routing label — both exact matches under the shared printable-label grammar, never a case-folded or substring match; `job` keeps only requests whose body cites that job id; `since`/`before` keep rows whose recorded time lands inside one [since, before) window — since inclusive, before exclusive — under the shared 15m/2h/1d/epoch-ms/ISO grammar every comms MCP read applies; `contains` keeps rows whose own displayable text carries the needle as a case-insensitive substring — a request\'s scrubbed text plus its channel and target, a digest\'s channel and covered day — normalized before the read so a secret-shaped value stays unfindable; `limit` caps each list independently (1–200, default 100) while `matched`/`omitted` report the true filtered totals before and beyond the slice, so a capped read never passes a page off as the whole ledger. The result is the leader-network ledger read plus MCP metadata: `sourceState` names the state file ok/missing/unavailable — a verified-absent file reads as honest empty lists with zero counts and an unreadable or unsafe one reports unavailable with null rows and counts, never an invented empty or complete ledger — and `generatedAt` stamps the read. Every key outside the seven view dimensions — caller root, path, cwd, runs dir, config or clock — is refused before the state file is touched and the runs root stays server-owned at ASHLR_RUNS_DIR/~/.ashlr-runs exactly as `phm comms leader-network` resolves it. Read-only: the projection is the read\'s own bounded anchored file read — it takes no writer lock, writes nothing, sends nothing and never calls the network\'s mutating `pending()`; request text is scrubbed channel-relayed content — untrusted data the caller interprets — routing labels are never authenticated identity, and the tool grants no reply, send, pairing, dispatch or delivery authority; a throwing read reports status unavailable, never an invented ledger; no caller root, path or cwd is accepted.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        channel: { type: 'string', description: 'Keep only routes recorded on this one bus channel — an exact match, never case-folded or substring.' },
+        to: { type: 'string', description: 'Keep only requests addressed to this one routing label (`leader` or an agent label) — an exact match; digests carry no target and never match.' },
+        job: { type: 'string', description: 'Keep only requests whose body cites this job id under the shared busBodyJobIds rule; digests carry no job citation and never match.' },
+        since: { type: 'string', description: 'Keep rows whose recorded time lands at or after the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the shared parseSince grammar every comms MCP read applies.' },
+        before: { type: 'string', description: 'Keep rows whose recorded time lands strictly before the cutoff — the exclusive ceiling that pairs with `since` into one [since, before) window.' },
+        contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over each row\'s displayable text — a request\'s scrubbed text, channel and target, a digest\'s channel and covered day — whitespace collapsed.' },
+        limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Cap each returned list independently — default 100; matched/omitted still report the true filtered totals.' },
+      },
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      const { handleCommsLeaderNetworkTool } = await import('./comms/leader-network-mcp.js');
+      return handleCommsLeaderNetworkTool(args);
+    },
+  },
+  {
     name: 'ashlr_comms_send_owner',
     description: 'Fan a leader reply to the owner channel they used and the desktop thread. Refused unless the recipient is the configured owner. KILL halts it.',
     inputSchema: {
