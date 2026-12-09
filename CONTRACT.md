@@ -721,9 +721,11 @@ Exports:
   the read.
 - `filterSeatHandoffsPlan(plan, filter?, blockedJobIds?, keyBlockedJobIds?)`
   narrows a
-  `SeatHandoffsPlan` without re-reading stores: `seat`, `state` and
-  `pending` select whole entries (a selected entry keeps its honest
-  `eligible`/`handoffs` fields), while `job`, `key` and `contains` narrow
+  `SeatHandoffsPlan` without re-reading stores: `seat`, `state`, `pending`
+  and `eligible` select whole entries (a selected entry keeps its honest
+  `eligible`/`handoffs` fields — `eligible` keeps only seats carrying that
+  apply verdict, the `--eligible`/`--ineligible` pair), while `job`, `key`
+  and `contains` narrow
   each
   entry's pending records through `seatHandoffRecordMatch` and drop entries
   left with none. `job` matches a
