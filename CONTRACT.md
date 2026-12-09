@@ -8431,7 +8431,19 @@ print but never authenticated, while the VERIFIED/DRIFT/UNKNOWN verdict
 stays on the exit code no frame can forge and an unreadable store frames
 its own `state:`/`missing=` line rather than an invented verified pair;
 `--json` carries the block as `framed` beside the full
-`fleet.claim-drift.v1` result the same way.
+`fleet.claim-drift.v1` result the same way. `readClaimStoreDrift`'s
+`ClaimDriftDeps` gains an optional `key` claim-key filter and a
+`scanInbox` seam (default `scanBusInbox`): a drift row names an envelope
+id and no body, so `--key` joins each candidate id through the tolerant
+retained-store scan and keeps a row only when its id resolves to a live
+receipt whose body declares a claim key overlapping the query under the
+same `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict every bus read's
+`--key` applies; the filter narrows only `busOnly`/`coordOnly`/
+`ownerMismatch` — `matched`, `state`, `bus`, `coordination`, `missing`
+and `asOf` stay the unfiltered two-store verdict — and the report echoes
+`key` with `keySource` (`available`/`missing`/`unavailable`/`invalid`)
+and `keySkippedRows` coverage qualifiers, emptying the row lists rather
+than passing an unproven join off as the scoped answer.
 `src/core/fleet/claim-store-reconcile.ts` exports
 `resolveClaimStoreDrift(deps?)` (`ClaimDriftResolveDeps` extends
 `ClaimDriftDeps` with injectable `releaseJournal`/`releaseCoordination`),

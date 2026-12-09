@@ -4476,7 +4476,23 @@ coordination table — reporting every live row one store holds without the
 other (`busOnly`, `coordOnly`) and every joined pair whose owners disagree
 (`ownerMismatch`) as `fleet.claim-drift.v1`; `agents bus status`'s
 `claimDrift` probe, `work mine`'s `claimDrift` section and the unified
-inbox's `claim-drift` source serve the same read. `--resolve` is the write
+inbox's `claim-drift` source serve the same read. `--key <claimKey>`
+narrows the three row lists to drift rows whose claimed envelope id
+resolves to a live retained bus receipt whose body declares a claim key
+overlapping it — the same `busBodyClaimKeyMatch`/`claimKeysOverlap`
+verdict every bus read's `--key` applies, joined through the tolerant
+`scanBusInbox` retained-store scan the hop-log `--key` read runs; a body
+declaring no key and an id no live receipt resolves never match.
+`matched`, `state`, `bus`, `coordination`, `missing` and `asOf` stay the
+unfiltered two-store verdict, so the scoped row lists can never pass a
+partial join off as the store's own verdict; the report echoes `key` and
+names the join's coverage as `keySource` (`available`, `missing` on a
+verified-absent bus inbox, `unavailable` when the message store cannot
+be read — rows empty, never widened — or `invalid` for a value
+`parseClaimKey` rejects) plus `keySkippedRows` when the scan proves a
+damaged-row count, and the text `state:` line prints the same
+`key=`/`keySource=`/`keySkipped=` qualifiers. `--key` never combines with
+`--resolve`, which heals every reported row. `--resolve` is the write
 path (`resolveClaimStoreDrift` in `src/core/fleet/claim-store-reconcile.ts`,
 reported as `fleet.claim-drift-resolve.v1`): each reported row is healed
 through the same owner-authorized primitives a seat handoff uses — a
