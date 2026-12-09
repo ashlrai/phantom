@@ -5,6 +5,7 @@ import {
   firstFailureLocation,
   tapFailureSummary,
 } from '../scripts/ci-fast-run.mjs';
+import { plan } from '../scripts/ci-fast-select.mjs';
 
 test('failedTestFiles parses Windows and POSIX node:test TAP failures without counting passing tests', () => {
   const tap = [
@@ -113,4 +114,33 @@ test('indented YAML error text starting with ok/not ok is preserved inside block
   assert.match(summary, /ok 1 - child assertion passed/);
   assert.match(summary, /not ok 2 - child assertion failed/);
   assert.match(summary, /nested-tap\.test\.mjs:44:3/);
+});
+
+test('selected scripts/*.test.mjs and tests/*.test.mjs Windows TAP failures are parsed', () => {
+  const selected = plan({ paths: ['scripts/metrics-outcomes.sh'] });
+  assert.ok(selected.node.includes('scripts/metrics-outcomes.test.mjs'));
+  const tap = [
+    'TAP version 13',
+    'not ok 1 - metrics-outcomes handles CRLF on Windows',
+    '  ---',
+    "  location: 'D:\\\\a\\\\phantom\\\\phantom\\\\scripts\\\\metrics-outcomes.test.mjs:27:5'",
+    "  error: 'AssertionError: expected match'",
+    '  ...',
+    'not ok 2 - merge-drain-q9 regression',
+    '  ---',
+    "  location: 'D:\\\\a\\\\phantom\\\\phantom\\\\tests\\\\merge-drain-q9.test.mjs:14:3'",
+    "  error: 'boom'",
+    '  ...',
+    '1..2',
+  ].join('\r\n');
+
+  assert.deepEqual(failedTestFiles(tap), [
+    'scripts/metrics-outcomes.test.mjs',
+    'tests/merge-drain-q9.test.mjs',
+  ]);
+  assert.deepEqual(firstFailureLocation(tap), {
+    file: 'scripts/metrics-outcomes.test.mjs',
+    line: '27',
+    message: "error: 'AssertionError: expected match'",
+  });
 });

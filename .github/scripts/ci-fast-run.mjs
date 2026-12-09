@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { proveReuse } from './ci-green-reuse.mjs';
 
-const TEST_FILE_AT = /(?:^|[/\\'"\s(])((?:test|\.github\/tests|src\/web-ui)\/[^\s>'"():]+\.test\.(?:tsx|ts|mjs))(?::(\d+))?/;
+const TEST_FILE_AT = /(?:^|[/\\'"\s(])((?:test|tests|scripts|\.github\/tests|src\/web-ui)\/[^\s>'"():]+\.test\.(?:tsx|ts|mjs))(?::(\d+))?/;
 
 function normalizeSlashes(line) {
   return line.replace(/\\\\/g, '/').replace(/\\/g, '/');
@@ -29,7 +29,7 @@ export function failedTestFiles(log) {
       if (raw.trim() === '' || indent > blockIndent) continue;
       blockIndent = -1;
     }
-    const vitest = /^\s*(?:FAIL|×|✗)\s+(?:(?:\|[^|]*\||[^\s/|]+)\s+)?((?:test|\.github\/tests|src\/web-ui)\/[^\s>]+\.test\.(?:tsx|ts|mjs))/.exec(line);
+    const vitest = /^\s*(?:FAIL|×|✗)\s+(?:(?:\|[^|]*\||[^\s/|]+)\s+)?((?:test|tests|scripts|\.github\/tests|src\/web-ui)\/[^\s>]+\.test\.(?:tsx|ts|mjs))/.exec(line);
     if (vitest) found.add(vitest[1]);
     if (/^\s*not ok\s+\d+\b/.test(line)) {
       inTapFailure = true;
@@ -131,7 +131,7 @@ export function firstFailureLocation(log) {
       continue;
     }
     if (/^\s*location:\s*/.test(line)) continue;
-    const at = /((?:test|\.github\/tests|src\/web-ui)\/\S+\.test\.(?:tsx|ts|mjs)):(\d+)/.exec(line);
+    const at = /((?:test|tests|scripts|\.github\/tests|src\/web-ui)\/\S+\.test\.(?:tsx|ts|mjs)):(\d+)/.exec(line);
     if (at && !file) {
       file = at[1];
       lineNo = at[2];
