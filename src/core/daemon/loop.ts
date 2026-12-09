@@ -5134,8 +5134,28 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('learn-propose', async signal => {
         const { syncHarnessProposals } = await import('../learn/propose-sync.js');
-        const result = await syncHarnessProposals({ signal });
+        const { appendLearnProposePass, appendLearnProposePassError } = await import('../improve/learn-propose-pass-journal.js');
+        let result;
+        try {
+          result = await syncHarnessProposals({ signal });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead fold leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendLearnProposePassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
         if (signal.aborted) return skipTickPhase('learn-propose: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a dark evidence
+        // pipeline (missing/unreadable ledgers, an empty fold) stops
+        // looking identical to a healthy empty window. A journal
+        // problem must never surface as a pass failure.
+        try {
+          appendLearnProposePass(result);
+        } catch { /* pass journal is observability only */ }
         return settleOffTickSyncState('learn-propose', result.state, result.error);
       }, { deadlineMs: TICK_PHASE_LEARN_PROPOSE_MS, parentSignal: opts.signal, log: phaseLog });
       // Fleet scorecard history producer: snapshotScorecardIfDue's only

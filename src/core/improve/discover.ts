@@ -4549,6 +4549,7 @@ import { outcomeSyncBacklogItems } from './outcome-sync-backlog.js';
 import { scheduledSyncBacklogItems } from './scheduled-sync-backlog.js';
 import { improveLaunchBacklogItems } from './improve-launch-backlog.js';
 import { revertSyncBacklogItems } from './revert-sync-backlog.js';
+import { learnProposeBacklogItems } from './learn-propose-pass-backlog.js';
 import { cloudRefreshBacklogItems } from './cloud-refresh-backlog.js';
 import { ciBaselinePassBacklogItems } from './ci-baseline-pass-backlog.js';
 import { resetReleaseBacklogItems } from './reset-release-backlog.js';
@@ -8301,6 +8302,37 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // alone, and items emit only for the fleet's own repository since
   // the machinery is this install's scheduler.
   await feed('cloudRefreshBacklogItems', () => cloudRefreshBacklogItems({ repo }));
+
+  // Learn-propose pass journal
+  // (<runs>/metrics/improve-learn-propose.jsonl): the daemon's
+  // learn-propose off-tick job — syncHarnessProposals on the
+  // self-improvement cadence, the `phm learn propose` dry-run fold
+  // over eight fleet ledgers that records surviving harness patch
+  // hypotheses as OPEN, the hypothesis pool's only scheduled
+  // producer — ended in a {state, jobs, failed, merged, clusters,
+  // proposed, recorded, refused} result the tick wrapper computed
+  // then dropped except for the ok/error bit, and the fold
+  // underneath collapsed missing, unreadable, non-file and empty
+  // ledgers into one null: a dark evidence pipeline reported
+  // state:'ok' with all-zero tallies, indistinguishable from a
+  // healthy empty window, and the OPEN pool starved silently.
+  // appendLearnProposePass now journals every completed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that reported or
+  // threw a failure; a signal cell (a dark ledger's
+  // 'src-<name>-<state>', 'empty-fold', 'pass-error') emits only at
+  // the recurring bars of three adverse rows across two distinct
+  // UTC days inside the window AND only while the signal's last
+  // sighting sits inside the 24-hour recency bound with no clean
+  // pass after it — a recovered condition never queues a session.
+  // There is deliberately no stall item: the pass launches only
+  // while self-improvement is armed on the off-tick cadence, so
+  // silence is a designed absence this fold cannot distinguish from
+  // a dead daemon. A missing journal reads as empty while an
+  // unreadable one emits the degraded-source item alone, and items
+  // emit only for the fleet's own repository since the machinery is
+  // this install's daemon.
+  await feed('learnProposeBacklogItems', () => learnProposeBacklogItems({ repo }));
 
   // Lane-capacity audit journal (<runs>/queue/lane-target-changes.log):
   // the guarded slots.json writers' append-only audit trail —

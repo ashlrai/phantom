@@ -54,6 +54,9 @@ describe('learn propose sync: daemon cadence feed', () => {
     expect(first.proposed).toBeGreaterThan(0);
     expect(first.recorded).toBe(first.proposed);
     expect(first.refused).toBe(0);
+    // The fold's per-source read states ride the result for the pass journal.
+    expect(first.sources?.jobs).toEqual({ state: 'read', truncated: false });
+    expect(first.sources?.dispatchEvents).toEqual({ state: 'missing', truncated: false });
     // The sync is a dry run: it must never hand a hypothesis to --apply.
     expect(seenApply).toEqual([false]);
 
@@ -113,6 +116,8 @@ describe('learn propose sync: daemon cadence feed', () => {
     expect(res.error).toContain('ledger exploded');
     expect(res.jobs).toBe(0);
     expect(res.recorded).toBe(0);
+    // A pass that never reached the fold reports no source states — unknown stays unknown.
+    expect(res.sources).toBeUndefined();
   });
 
   it('honors an aborted signal before reading anything', async () => {

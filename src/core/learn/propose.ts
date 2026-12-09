@@ -31,8 +31,6 @@
  * a cluster below MIN_CLUSTER_FAILURES is evidence too thin to act on.
  */
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
@@ -42,8 +40,9 @@ import { DISPATCH_EVENTS_LEDGER, dispatchEventOutcomeRows, isNodePoolLedgerRow, 
 import { redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../improve/merge-bisect-backlog.js';
 import { revertedPrKeys as resolveRevertedPrKeys } from '../improve/reverted.js';
 import { firstLedgerString, isPlainRecord, LEDGER_EVENT_KEYS, LEDGER_JOB_KEYS, LEDGER_LANE_KEYS, LEDGER_URL_KEYS, parseLedgerTs } from '../metrics/loop.js';
-import { foldCrossReviewDecisions, foldCrossReviews, foldEmptyTags, foldMergeEvents, foldMergeQueueStages, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE, ROUTER_EMPTY_TAGS_LEDGER_RELATIVE, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE } from '../router/outcomes.js';
+import { foldCrossReviewDecisions, foldCrossReviews, foldEmptyTags, foldMergeEvents, foldMergeQueueStages, readLedgerTail, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE, ROUTER_EMPTY_TAGS_LEDGER_RELATIVE, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE, tailTruncated, type LedgerTailRead } from '../router/outcomes.js';
 import { LOCAL_EVAL_EXERCISABLE, startExperiment, unexercisableReason } from './experiments.js';
+import type { ProposeSourceName, ProposeSourceRead } from './propose-sources.js';
 import {
   activeHarnessConfig,
   applyHarnessPatch,
@@ -90,12 +89,24 @@ export interface ProposedHypothesis {
   exercisable: boolean;
 }
 
+/** The source contract lives in propose-sources.ts — a leaf module so discovery feeds can name the sources without this module's graph; re-exported here for consumers. */
+export { PROPOSE_SOURCE_NAMES } from './propose-sources.js';
+export type { ProposeSourceName, ProposeSourceRead } from './propose-sources.js';
+
 export interface ProposeReport {
   schema: typeof PROPOSE_SCHEMA;
   generatedAt: string;
   window: { days: number; since: string; until: string };
   applied: boolean;
   totals: { jobs: number; merged: number; failed: number };
+  /**
+   * Per-ledger read states — which of the eight evidence sources
+   * actually reached the fold. A 'read' source with zero in-window
+   * rows is a healthy empty window; a 'missing'/'unreadable'/'not-file'
+   * source is evidence that never joined, and the tallies alone cannot
+   * tell the two apart. Always complete: every source is accounted for.
+   */
+  sources: Record<ProposeSourceName, ProposeSourceRead>;
   /** False when no lane-health snapshot was supplied: lane error rates are unknown (clusters then weight by the engine's in-window failure share), not zero. */
   laneHealthKnown: boolean;
   clusters: ClusterSummary[];
@@ -1289,24 +1300,37 @@ export interface ProposeOptions {
   base?: HarnessConfigV1;
 }
 
-async function readTail(path: string): Promise<string | null> {
-  try {
-    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const info = await file.stat();
-      if (!info.isFile() || info.size <= 0) return null;
-      const length = Math.min(info.size, LEDGER_TAIL_BYTES);
-      const bytes = Buffer.alloc(length);
-      let offset = 0;
-      while (offset < length) {
-        const { bytesRead } = await file.read(bytes, offset, length - offset, info.size - length + offset);
-        if (!bytesRead) break;
-        offset += bytesRead;
-      }
-      const text = bytes.subarray(0, offset).toString('utf8');
-      return info.size > length ? text.slice(text.indexOf('\n') + 1) : text;
-    } finally { await file.close(); }
-  } catch { return null; }
+interface SourceRead extends ProposeSourceRead {
+  /** Fold input: the ledger text, or null when no evidence was read — the same null the fold always saw for an absent ledger. */
+  text: string | null;
+}
+
+/**
+ * Read one evidence ledger for the fold. A supplied *Text override
+ * reports 'read' — the evidence reached the fold by injection, the
+ * same answer the weight-replay journal gives injected text; an
+ * explicit null override reports 'missing' — the caller asserted no
+ * evidence, the same answer an absent file gives. Real reads go
+ * through readLedgerTail — the shared bounded no-follow tail every
+ * outcome consumer uses — so missing, unreadable, non-file and a
+ * truncated 'read' stay distinct instead of collapsing into the
+ * private readTail's single null.
+ */
+async function readSource(
+  supplied: string | null | undefined,
+  read: () => Promise<LedgerTailRead>,
+): Promise<SourceRead> {
+  if (supplied !== undefined) {
+    return supplied === null
+      ? { state: 'missing', truncated: false, text: null }
+      : { state: 'read', truncated: false, text: supplied };
+  }
+  const tail = await read();
+  if (tail.state !== 'read') return { state: tail.state, truncated: false, text: null };
+  // A zero-byte file reads as '' where every fold caller expects the
+  // same null an absent ledger gave; the source still reports 'read'
+  // honestly — the file exists and was read, it carried no rows.
+  return { state: 'read', truncated: tailTruncated(tail), text: tail.text === '' ? null : tail.text };
 }
 
 /**
@@ -1411,29 +1435,47 @@ function crossReviewDecisionThemes(text: string): Map<string, ReviewDecisionThem
 export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<ProposeReport> {
   const now = opts.now ?? new Date();
   const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
-  const [jobsText, eventsText, stopsText, ghostsText, redMasterText, crossReviewText, mergeEventsText, emptyTagsText] = await Promise.all([
-    opts.jobsText !== undefined ? opts.jobsText : readTail(join(runsDir, 'metrics', 'jobs.jsonl')),
+  const [jobsRead, eventsRead, stopsRead, ghostsRead, redMasterRead, crossReviewRead, mergeEventsRead, emptyTagsRead] = await Promise.all([
+    readSource(opts.jobsText, () => readLedgerTail(join(runsDir, 'metrics', 'jobs.jsonl'), LEDGER_TAIL_BYTES)),
     // The job-verdict stream is the runs-ROOT log dispatchd/restock ev() appends to —
     // never queue/dispatch-events.log, the planner's separate stream.
-    opts.eventsText !== undefined ? opts.eventsText : readTail(join(runsDir, DISPATCH_EVENTS_LEDGER)),
+    readSource(opts.eventsText, () => readLedgerTail(join(runsDir, DISPATCH_EVENTS_LEDGER), LEDGER_TAIL_BYTES)),
     // The stray-stop reaper's audit ledgers — the termination records
     // jobs.jsonl never gets for killed and ghost-closed jobs.
-    opts.stopsText !== undefined ? opts.stopsText : readTail(join(runsDir, JOB_STOPS_LEDGER)),
-    opts.ghostsText !== undefined ? opts.ghostsText : readTail(join(runsDir, STUCK_JOBS_LEDGER)),
+    readSource(opts.stopsText, () => readLedgerTail(join(runsDir, JOB_STOPS_LEDGER), LEDGER_TAIL_BYTES)),
+    readSource(opts.ghostsText, () => readLedgerTail(join(runsDir, STUCK_JOBS_LEDGER), LEDGER_TAIL_BYTES)),
     // The merge pipeline's red-master journal — the standing culprit set
     // a fix-forward breakage leaves no ledger row for.
-    opts.redMasterText !== undefined ? opts.redMasterText : readTail(join(runsDir, RED_MASTER_JOURNAL_RELATIVE)),
+    readSource(opts.redMasterText, () => readLedgerTail(join(runsDir, RED_MASTER_JOURNAL_RELATIVE), LEDGER_TAIL_BYTES)),
     // The cross-review ledger under the ASHLR home — the recorded reject
     // verdicts and merge-decision records a closed-unmerged PR's 'other'
     // theme cannot name itself.
-    opts.crossReviewText !== undefined ? opts.crossReviewText : readTail(join(ashlrHome(), ROUTER_CROSS_REVIEW_LEDGER_RELATIVE)),
+    readSource(opts.crossReviewText, () => readLedgerTail(join(ashlrHome(), ROUTER_CROSS_REVIEW_LEDGER_RELATIVE), LEDGER_TAIL_BYTES)),
     // The merge queue's sampled check ledger — the recorded check
     // failures a closed-unmerged PR's 'other' theme cannot name itself.
-    opts.mergeEventsText !== undefined ? opts.mergeEventsText : readTail(join(runsDir, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE)),
+    readSource(opts.mergeEventsText, () => readLedgerTail(join(runsDir, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE), LEDGER_TAIL_BYTES)),
     // The empty-job WHY ledger — the recorded tags a generic 'empty'
     // failure's own rows cannot name (a quota wall reads 'empty').
-    opts.emptyTagsText !== undefined ? opts.emptyTagsText : readTail(join(runsDir, ROUTER_EMPTY_TAGS_LEDGER_RELATIVE)),
+    readSource(opts.emptyTagsText, () => readLedgerTail(join(runsDir, ROUTER_EMPTY_TAGS_LEDGER_RELATIVE), LEDGER_TAIL_BYTES)),
   ]);
+  const jobsText = jobsRead.text;
+  const eventsText = eventsRead.text;
+  const stopsText = stopsRead.text;
+  const ghostsText = ghostsRead.text;
+  const redMasterText = redMasterRead.text;
+  const crossReviewText = crossReviewRead.text;
+  const mergeEventsText = mergeEventsRead.text;
+  const emptyTagsText = emptyTagsRead.text;
+  const sources: ProposeReport['sources'] = {
+    jobs: { state: jobsRead.state, truncated: jobsRead.truncated },
+    dispatchEvents: { state: eventsRead.state, truncated: eventsRead.truncated },
+    jobStops: { state: stopsRead.state, truncated: stopsRead.truncated },
+    stuckJobs: { state: ghostsRead.state, truncated: ghostsRead.truncated },
+    redMaster: { state: redMasterRead.state, truncated: redMasterRead.truncated },
+    crossReview: { state: crossReviewRead.state, truncated: crossReviewRead.truncated },
+    mergeEvents: { state: mergeEventsRead.state, truncated: mergeEventsRead.truncated },
+    emptyTags: { state: emptyTagsRead.state, truncated: emptyTagsRead.truncated },
+  };
   const windowMs = PROPOSE_WINDOW_DAYS * DAY_MS;
   // The standing revert set every sibling outcome consumer joins —
   // resolved through the same fail-closed rule retro/feed.ts applies:
@@ -1482,6 +1524,7 @@ export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<
     window: { days: PROPOSE_WINDOW_DAYS, since: new Date(now.getTime() - windowMs).toISOString(), until: now.toISOString() },
     applied: opts.apply === true,
     totals: { jobs: jobs.size, merged, failed },
+    sources,
     laneHealthKnown: health !== null,
     clusters,
     hypotheses,
