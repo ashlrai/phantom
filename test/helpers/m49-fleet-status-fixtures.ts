@@ -694,17 +694,18 @@ function windowsPowerShellExe(): string {
  * Windows ACLs in a single PowerShell pass, then verify them via the real
  * production batch verifier (`assurePrivateStoragePaths`).
  */
-export function writePrivateEvidenceFixtures(
+function writePrivateJsonFixtures(
   home: string,
+  subdir: string,
   files: ReadonlyArray<{ name: string; content: string }>,
 ): string[] {
-  const evidenceDir = process.platform === 'win32'
-    ? ensurePrivateSubdir(home, 'evidence')
-    : join(home, '.ashlr', 'evidence');
-  mkdirSync(evidenceDir, { recursive: true, mode: 0o700 });
+  const targetDir = process.platform === 'win32'
+    ? ensurePrivateSubdir(home, subdir)
+    : join(home, '.ashlr', subdir);
+  mkdirSync(targetDir, { recursive: true, mode: 0o700 });
   const writtenPaths: string[] = [];
   for (const file of files) {
-    const filePath = join(evidenceDir, file.name);
+    const filePath = join(targetDir, file.name);
     writeFileSync(filePath, file.content, { mode: 0o600 });
     writtenPaths.push(filePath);
   }
@@ -745,6 +746,33 @@ export function writePrivateEvidenceFixtures(
     expect(verified.ok, verified.reason).toBe(true);
   }
   return writtenPaths;
+}
+
+export function writePrivateEvidenceFixtures(
+  home: string,
+  files: ReadonlyArray<{ name: string; content: string }>,
+): string[] {
+  return writePrivateJsonFixtures(home, 'evidence', files);
+}
+
+/**
+ * Seed synthetic proposal JSON fixtures in `~/.ashlr/inbox` with private
+ * Windows ACLs provisioned in a single PowerShell pass and verified by the
+ * production batch checker, avoiding repeated `createProposal` + `setStatus`
+ * subprocess overhead in read-only reader tests.
+ */
+export function writePrivateProposalFixtures(
+  home: string,
+  proposals: ReadonlyArray<Proposal>,
+): string[] {
+  return writePrivateJsonFixtures(
+    home,
+    'inbox',
+    proposals.map((proposal) => ({
+      name: `${proposal.id}.json`,
+      content: `${JSON.stringify(proposal, null, 2)}\n`,
+    })),
+  );
 }
 
 /**

@@ -121,6 +121,7 @@ import {
   ensurePrivateAshlrDir,
   writeEnrollmentFixture,
   writeBacklogSnapshot,
+  writePrivateProposalFixtures,
   createSignedProposal,
   recordFrontierShipDecision,
   writeRunningDaemon,
@@ -1119,43 +1120,42 @@ describe(
   it('surfaces read-only lane locks from active goals, host handoffs, and unverified applied proposals', { timeout: process.platform === 'win32' ? 90_000 : 15_000 }, async () => {
     const repo = join(harness.getTmpHome(), 'repo-lanes');
     const cfg = baseConfig();
-    const applied = createProposal(
-      {
-        repo,
-        origin: 'agent',
-        kind: 'patch',
-        title: 'Applied without verification',
-        summary: 'applied without verification',
-        diff: docsDiff('unverified'),
-      },
-      cfg,
-    );
-    setStatus(applied.id, 'applied');
-    const handoff = createProposal(
-      {
-        repo,
-        origin: 'agent',
-        kind: 'patch',
-        title: 'Awaiting host merge',
-        summary: 'remote handoff',
-        diff: docsDiff('handoff'),
-      },
-      cfg,
-    );
-    setStatus(handoff.id, 'awaiting-host-merge');
     const outsideRepo = join(harness.getTmpHome(), 'outside-repo');
-    const outsideApplied = createProposal(
-      {
-        repo: outsideRepo,
-        origin: 'agent',
-        kind: 'patch',
-        title: 'Outside unverified applied',
-        summary: 'outside repo',
-        diff: docsDiff('outside'),
-      },
-      cfg,
-    );
-    setStatus(outsideApplied.id, 'applied');
+    const createdAt = '2026-07-03T00:00:00.000Z';
+    const applied: Proposal = {
+      id: 'p_0000000000000001',
+      repo,
+      origin: 'agent',
+      kind: 'patch',
+      title: 'Applied without verification',
+      summary: 'applied without verification',
+      diff: docsDiff('unverified'),
+      status: 'applied',
+      createdAt,
+    };
+    const handoff: Proposal = {
+      id: 'p_0000000000000002',
+      repo,
+      origin: 'agent',
+      kind: 'patch',
+      title: 'Awaiting host merge',
+      summary: 'remote handoff',
+      diff: docsDiff('handoff'),
+      status: 'awaiting-host-merge',
+      createdAt,
+    };
+    const outsideApplied: Proposal = {
+      id: 'p_0000000000000003',
+      repo: outsideRepo,
+      origin: 'agent',
+      kind: 'patch',
+      title: 'Outside unverified applied',
+      summary: 'outside repo',
+      diff: docsDiff('outside'),
+      status: 'applied',
+      createdAt,
+    };
+    writePrivateProposalFixtures(harness.getTmpHome(), [applied, handoff, outsideApplied]);
 
     const staleGoal = makeGoalRecord(repo, 'goal-lane-a', 'active', 'in-progress');
     staleGoal.milestones[0]!.updatedAt = '2026-07-03T00:00:00.000Z';
