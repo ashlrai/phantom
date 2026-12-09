@@ -323,9 +323,12 @@ worker, so a pooled beat carries no count) — so the `beat --watch`
 keep-alive stays readable yet still tells an alive-but-held node apart from a
 fed one and names when fed work is waiting; `status`/`list` name
 the node holding each running claim (`claimed by`, or `no live claim` once the
-claim lapsed or was fenced), show each node's advertised slot bound (`slots=N`,
-or `slots=unbounded` when no bound was ever reported — an absent bound is
-legacy routing, not a measured zero) and its last measured hold as
+claim lapsed or was fenced), show each node's slot bound (`slots=N` — the
+effective admission bound while the session lives, a measured hold reporting
+0, and the durable advertised `--slots` a rejoin restores once it expires, so
+a dead node's stale measurement never reads as its capacity; `slots=unbounded`
+when no bound was ever reported — an absent bound is legacy routing, not a
+measured zero) and its last measured hold as
 `held=<reason>` while one is reported, show each node's open-work count as
 `open=N` — the same eligibility count `beat`'s `open` and an empty `pull`
 report (routable jobs in the intersection of the node's owner scopes and the

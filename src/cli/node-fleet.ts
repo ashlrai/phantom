@@ -982,7 +982,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   }
   if (verb === 'status' || verb === 'list') {
     const nodes = out['nodes'] as { nodeId: string; live: boolean; routingLive?: boolean; session?: number; usage: number | null; auth: string; caps: string[]; lanes?: string[];
-      slots?: number; capacity?: { held?: string | null }; openJobs?: number;
+      slots?: number; slotsBound?: number; capacity?: { held?: string | null }; openJobs?: number;
       fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[] } }[];
     const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true; secrets?: string[]; enqueuedAt?: number; requires?: string[]; pack?: string }[];
     const asOf = out['asOf'];
@@ -1000,13 +1000,19 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     const dests = new Map(routes
       .filter((r): r is { jobId: string; nodeId: string; fix?: string } => r.nodeId !== null)
       .map(r => [r.jobId, r.nodeId]));
-    // slots is the advertised admission bound: a reported number (0 holds
+    // slots is the effective admission bound: a reported number (0 holds
     // admission), or 'unbounded' when none was reported — an absent bound is
     // legacy unbounded routing, not a measured zero. held is the last measured
-    // capacity hold, shown only while one is reported. An expired node names
-    // the rejoin command that restores its last advertised profile — the same
-    // hint a session-expired error prints — so the diagnostic command also
-    // says how to bring the node back.
+    // capacity hold, shown only while one is reported. For a live node the
+    // effective bound is the honest read — a hold really does admit zero
+    // right now — but an expired record's session is dead, so its effective
+    // bound is stale measured state (a hold's 0, or an unbounded join's last
+    // sample) that would read as the node's capacity when it is only history.
+    // The expired line names slotsBound instead: the --slots the join or last
+    // rejoin advertised, the same profile the rejoin hint restores. An expired
+    // node names the rejoin command that restores its last advertised
+    // profile — the same hint a session-expired error prints — so the
+    // diagnostic command also says how to bring the node back.
     const rejoinFor = (nodeId: string): string => {
       const cmd = notes?.rejoin?.get(nodeId);
       return cmd === undefined ? '' : ` — rejoin: ${cmd}`;
@@ -1140,8 +1146,15 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // --json `usage` field keeps the raw permille the router seeds with.
     const usageText = (usage: number | null): string =>
       typeof usage === 'number' ? `${usage / 10}%` : 'unknown';
+    // A live node reads its effective admission bound — a hold's 0 is the
+    // truth right now. An expired node's effective bound is stale measured
+    // state, so it reads slotsBound: the --slots profile a rejoin restores,
+    // 'unbounded' when the join declared none (an absent bound is legacy
+    // unbounded routing, never a measured zero).
+    const slotsText = (n: { live: boolean; slots?: number; slotsBound?: number }): string =>
+      String((n.live ? n.slots : n.slotsBound) ?? 'unbounded');
     const lines = [`Owner scope: ${scope}`,
-      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${usageText(n.usage)} auth=${n.auth} slots=${n.slots ?? 'unbounded'}${n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`}${fencedFor(n)} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${endpointFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
+      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${usageText(n.usage)} auth=${n.auth} slots=${slotsText(n)}${n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`}${fencedFor(n)} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${endpointFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
       ...jobs.map(j => {
         // A secrets job awaiting a taker — pending, or running on a claim no
         // live session can act on — completes only through a manual pull, so

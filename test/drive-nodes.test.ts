@@ -2797,19 +2797,32 @@ describe('text output names outcomes in plain words', () => {
         '--capacity', sample('old.local', 0, 'memory-pressure')], nodes());
       executeNodeFleet('beat', ['--node', 'new', '--session', String(newJoin['session']),
         '--capacity', sample('new.local', 3, null)], nodes());
+      // While the sessions live, status reports each node's effective slots —
+      // the hold's zero and the measured three — the admission bound in force
+      // right now.
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      const live = last(lines);
+      expect(live.split('\n').find(l => l.startsWith('node old '))).toContain('slots=0');
+      expect(live.split('\n').find(l => l.startsWith('node new '))).toContain('slots=3');
       advance(31_000);
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
       const out = last(lines);
-      // The status line still reports each node's live effective slots — the
-      // hold's zero and the measured three — but the rejoin command restores
-      // the profile join advertised: the operator's --slots 4, and no --slots
-      // at all for the unbounded join. A sample's number must never be pinned
-      // as if the operator had chosen it.
-      expect(out).toContain('node old expired');
-      expect(out).toContain('slots=0');
-      expect(out).toContain('rejoin: phm node join --node old --owner acme --slots 4 --watch');
-      expect(out).toContain('node new expired');
-      expect(out).toContain('rejoin: phm node join --node new --owner acme --watch');
+      const oldLine = out.split('\n').find(l => l.startsWith('node old ')) ?? '';
+      const newLine = out.split('\n').find(l => l.startsWith('node new ')) ?? '';
+      // Once the sessions expire their effective bounds are stale measured
+      // state — a hold's zero and a capacity sample — so the line names the
+      // advertised profile bound a rejoin restores instead: the operator's
+      // --slots 4 for 'old', and unbounded for 'new' whose join declared none.
+      // A sample's number must never be pinned as the node's bound once the
+      // session is dead, the same rule the rejoin command already follows.
+      expect(oldLine).toContain('node old expired');
+      expect(oldLine).toContain('slots=4');
+      expect(oldLine).not.toContain('slots=0');
+      expect(oldLine).toContain('rejoin: phm node join --node old --owner acme --slots 4 --watch');
+      expect(newLine).toContain('node new expired');
+      expect(newLine).toContain('slots=unbounded');
+      expect(newLine).not.toContain('slots=3');
+      expect(newLine).toContain('rejoin: phm node join --node new --owner acme --watch');
       expect(out).not.toContain('rejoin: phm node join --node new --owner acme --slots');
       expect(out).not.toContain('rejoin: phm node join --node old --owner acme --slots 0');
     } finally { vi.restoreAllMocks(); }
