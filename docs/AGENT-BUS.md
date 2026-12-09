@@ -2600,6 +2600,34 @@ ledger `at` on the `[since, before)` window; every other filter leaves
 it whole — an org event is not yet a posted bus envelope, so it carries
 no band, room, sender label, body kind, result or thread the digest
 could prove.
+The `busMirror` section is the digest's window into the dispatch→bus
+mirror's durable lag — the same `probeBusMirrorLagSync` verdict
+`agents bus status`'s `busMirror` section serves, so the digest, the
+health probe and the unified inbox's `bus-mirror` source can never
+disagree on whether launches, publishes, lane holds, incidents and
+inbox arrivals are reaching the bus. The mirror only runs inside the
+verse server's bus API and its run state is in-process — until this
+section existed, a stopped server, a crashed loop or a host that never
+armed it left recent dispatch events silently absent from every bus
+read the agent polls, with the lag visible only behind `agents bus
+status` or the unified inbox. The digest answers "what is pending for
+me"; this section answers "can the events that work depends on still
+be heard" — an agent polling `work mine` sees its pending work beside
+the mirror backlog that would hide its own replies' results from the
+bus. It joins `<runsRoot>/dispatch-events.log` against
+`<runsRoot>/queue/bus-mirror.cursor` — the same runs root the wakes and
+sessions sections resolve (`runsRoot`, else `ASHLR_RUNS_DIR`, else
+`~/.ashlr-runs`) — and reports `state` (`ok` with `pending`/`stale`
+counts of feed events the persisted cursor has not covered inside the
+scanned window, `missing` on a verified feed with no complete dispatch
+events reporting real zeros, or `unavailable` when the feed or its
+coverage cannot be proven — every count null, never a guessed 0), the
+cursor file's own `present`/`missing`/`unreadable` state, the oldest
+pending event's `pendingSince` instant and the feed's
+`omitted`/`windowed` coverage qualifiers. Counts and cursor state only —
+never event text, job ids or envelope ids. Fleet-wide bus-health context
+like `sendGate`, not pending work: every filter leaves the section
+whole.
 The `seats` section is the digest's window into bot-seat handoff work —
 the same `planSeatHandoffs` read `phm bots handoffs` and `phm comms
 inbox --source seats` serve, so the digest, that verb and the unified

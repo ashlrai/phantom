@@ -696,7 +696,12 @@ verdict, never collapsed to a boolean) — the org-plane outbox's pending
 org.membership bus deliveries (the same readAgentPlane undelivered-ledger
 read phm fleet org-sync/org-board, agents bus status's orgOutbox probe
 and the unified inbox's org-outbox source serve, in ledger replay order)
-—
+— the dispatch→bus mirror's lag verdict (the same probeBusMirrorLagSync
+read agents bus status's busMirror section serves — pending and stale
+counts plus the cursor's own state over <runsRoot>/dispatch-events.log
+joined against queue/bus-mirror.cursor, never event text, job ids or
+envelope ids, so a stopped mirror server or a host that never armed the
+pass shows here beside the pending work its events have not reached) —
 plus
 the bot-seat handoff work the agent's seats
 still hold — the same planSeatHandoffs read phm bots handoffs serves,
