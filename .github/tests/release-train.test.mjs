@@ -270,11 +270,13 @@ test('portable release progression, tampered-byte and foreign-tag refusal run on
   const tamperedText = discovery.phantom.manifestText.replace('3.29.17', '3.29.18');
   assert.throws(() => f.manifestModule.verifyCompatibleUpdateManifest({manifestText: tamperedText, signature: discovery.phantom.signature}, f.primitives.trust));
 
-  // 4. Foreign tag target is refused without mutating remote state.
+  // 4. Foreign tag target is refused with exact reason and zero writes.
   remoteRepo.refs.set('tags/v3.29.18', {ref: 'refs/tags/v3.29.18', object: {type: 'commit', sha: '9'.repeat(40)}});
+  const callsBeforeForeign = remoteRepo.calls.length;
   await assert.rejects(createTagAndDraftRelease({repo: REPO, version: '3.29.18', sha: f.revision,
     read: async ep => { try { return remoteRepo.read(ep); } catch (e) { if (e.status === 404) return null; throw e; } },
-    write: (m, ep, fields) => remoteRepo.write(m, ep, fields)}));
+    write: (m, ep, fields) => remoteRepo.write(m, ep, fields)}), /existing tag points at a different commit/);
+  assert.equal(remoteRepo.calls.slice(callsBeforeForeign).every(c => c[0] === 'read'), true, 'foreign tag refusal must perform zero writes');
 });
 
 test('inspection refuses a live release, a foreign tag target and tampered bytes', { skip: typeof process.getuid !== 'function' }, async t => {
