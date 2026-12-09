@@ -395,7 +395,30 @@ thresholds injected, each `memoryGuard` share reports how often a
 MEMORY_GUARD condition would have fired across the samples carrying that
 field — the calibration denominator the constants' tune-from-the-ledger
 note asks for, advisory only and never a routing input; unknown stays
-unknown.
+unknown. Every completed pass also journals one bounded row to
+`metrics/improve-swapout-sync.jsonl`
+(`src/core/improve/swapout-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat (this job
+launches on every resident tick, so the row cadence is the tick
+cadence, not the self-improvement cadence the sibling pass journals
+keep) — carrying the pass's state, the memstat and dedup-ledger
+read states and the sampledAt/appended/duplicate tallies, plus a
+`pass-error` row for a pass that reported or threw a failure; a
+reported `error` now carries the sync's bounded failure text where
+the result previously discarded it. A dark evidence pipeline (a
+missing or degraded memstat producer file, a parsed document with no
+usable measurement, an unreadable dedup ledger refusing every
+append, a sample timestamp stalled past a day while passes keep
+recording ok on the same deduped sample, a reported failure) now
+leaves recurring adverse rows (`pass-error`, `src-memstat-<state>`,
+`memstat-no-measurement`, `src-ledger-<state>`, `ledger-blocked`,
+`sample-stale`; a missing first-run ledger, a truncated tail and an
+already-recorded duplicate emit no signal) that
+`swapout-pass-backlog.ts` folds into `improve discover` — three
+adverse rows across two UTC days, still seen inside the last day, no
+clean pass since. There is no stall item: the job launches on every
+resident tick while off-tick maintenance is enabled, so silence is a
+designed absence.
 A `runs-history-sample` off-tick job on the same `selfImprove` cadence
 offers `sampleIfDue` (`src/core/fleet/runs-history.ts`), which appends one
 counts-only `RunsSample` — per-lane running/target/queued/held plus worker,

@@ -4868,7 +4868,32 @@ export async function tick(
     if (offTickMaintenance && !stopRequested()) {
       launchOffTickJob('swapout-sync', async signal => {
         const { syncSwapoutSamples } = await import('../fleet/swapout-sync.js');
-        const result = await syncSwapoutSamples({ signal });
+        const { appendSwapoutPass, appendSwapoutPassError } = await import('../improve/swapout-pass-journal.js');
+        let result;
+        try {
+          result = await syncSwapoutSamples({ signal });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead fold leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendSwapoutPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('swapout-sync: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat (this job launches on
+        // every resident tick, not the self-improvement cadence) and a
+        // dark evidence pipeline — a missing or degraded memstat
+        // producer file, a hollow sample document, an unreadable dedup
+        // ledger refusing every append, a stalled sample timestamp
+        // recording 'ok' on duplicates — stops looking identical to a
+        // healthy pass folding the bridge's cadence. A journal problem
+        // must never surface as a pass failure.
+        try {
+          appendSwapoutPass(result);
+        } catch { /* pass journal is observability only */ }
         // 'no-sample' splits on why nothing folded: a missing memstat or a
         // healthy file with no usable measurement is a designed absence,
         // but a degraded/unparseable memstat means the swapout evidence
