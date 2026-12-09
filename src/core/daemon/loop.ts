@@ -5127,10 +5127,41 @@ export async function tick(
       // 'producer-missing' — surfaced here as skipped, never a tick
       // failure — if the module is absent. Bounded fetch limit,
       // deterministic sampled() gate, llm-judge dedup; best-effort;
-      // launchOffTickJob keeps it single-flight.
+      // launchOffTickJob keeps it single-flight. Every completed pass
+      // also journals one bounded row to
+      // metrics/improve-pr-rating-sync.jsonl
+      // (src/core/improve/pr-rating-pass-journal.ts) — healthy passes
+      // included, so the journal doubles as the pass's heartbeat —
+      // carrying the producer's inner state and fold tallies the tick
+      // wrapper used to drop: an unresolvable producer, a telemetry
+      // journal the producer could not read (wrapped inside an outer
+      // 'ok'), every gh fetch or every fetched grade failing now
+      // leaves recurring adverse rows that
+      // pr-rating-pass-backlog.ts folds into `improve discover`
+      // instead of looking identical to a healthy quiet window.
       launchOffTickJob('pr-rating-sync', async signal => {
         const { syncPrRating } = await import('../metrics/pr-rating-sync.js');
-        const result = await syncPrRating({ signal });
+        const { appendPrRatingPass, appendPrRatingPassError } = await import('../improve/pr-rating-pass-journal.js');
+        let result;
+        try {
+          result = await syncPrRating({ signal });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead fold leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendPrRatingPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('pr-rating-sync: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a dark evidence
+        // pipeline stops looking identical to a healthy quiet window.
+        // A journal problem must never surface as a pass failure.
+        try {
+          appendPrRatingPass(result);
+        } catch { /* pass journal is observability only */ }
         if (result.state === 'producer-missing') return skipTickPhase(result.detail ?? 'pr-rating producer not shipped');
         if (result.state === 'error') throw new Error(result.detail ?? 'pr-rating sync failed');
       }, { deadlineMs: TICK_PHASE_PR_RATING_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
