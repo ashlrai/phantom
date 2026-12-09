@@ -69,9 +69,13 @@ type Launch = LaunchOutcome;
 /** Same wall-time-as-UTC convention as parseDispatchEvents: the log's local
  *  timestamps carry no zone, so `...Z` keeps every row on one clock. */
 function eventMs(date: string, clock: string): number {
-  if (!CLOCK.test(clock)
-    || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) return NaN;
-  return Date.parse(`${date}T${clock}Z`);
+  if (!CLOCK.test(clock)) return NaN;
+  // An impossible date (month 99, day 00) is an Invalid Date and toISOString
+  // throws on it — guard the instant before formatting, the same rule
+  // dispatchTimestampMs applies.
+  const midnight = new Date(`${date}T00:00:00Z`);
+  return Number.isFinite(midnight.getTime()) && midnight.toISOString().slice(0, 10) === date
+    ? Date.parse(`${date}T${clock}Z`) : NaN;
 }
 
 /**

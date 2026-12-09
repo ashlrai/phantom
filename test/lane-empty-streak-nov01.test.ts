@@ -92,6 +92,21 @@ describe('laneEmptyStreaks over the Nov 1 dispatch-events.log', () => {
     expect(report.malformedLines).toBe(1);
   });
 
+  it('counts an impossible calendar date as malformed instead of throwing', () => {
+    // `2026-99-99` matches the event shape but is no real date: Date.parse
+    // yields NaN and the old round-trip check called toISOString on the
+    // Invalid Date, crashing the whole report. It is a bad timestamp like
+    // any other — counted, skipped, and the lane still folds.
+    const log = [
+      '2026-11-01 05:34:12 LAUNCH RQ-PS9A103123Q8 phantom-secrets claude-api mid',
+      '2026-99-99 12:00:00 EMPTY_DONE RQ-PS9A103123Q8',
+      '2026-11-01 05:44:12 EMPTY_DONE RQ-PS9A103123Q8',
+    ].join('\n');
+    const streaks = laneEmptyStreaks(log, NOW);
+    expect(streaks.malformedLines).toBe(1);
+    expect(lane(streaks.lanes, 'claude-api')).toMatchObject({ launches: 1, ended: 1, empties: 1 });
+  });
+
   it('answers an empty lane list on an empty log', () => {
     expect(laneEmptyStreaks('', NOW)).toMatchObject({ source: 'ok', lanes: [], malformedLines: 0 });
   });
