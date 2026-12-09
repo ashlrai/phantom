@@ -4550,6 +4550,7 @@ import { scheduledSyncBacklogItems } from './scheduled-sync-backlog.js';
 import { improveLaunchBacklogItems } from './improve-launch-backlog.js';
 import { revertSyncBacklogItems } from './revert-sync-backlog.js';
 import { cloudRefreshBacklogItems } from './cloud-refresh-backlog.js';
+import { ciBaselinePassBacklogItems } from './ci-baseline-pass-backlog.js';
 import { resetReleaseBacklogItems } from './reset-release-backlog.js';
 import { nodesOffloadBacklogItems } from './nodes-offload-backlog.js';
 import { nodeBridgeBacklogItems } from './node-bridge-backlog.js';
@@ -10435,6 +10436,33 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // unavailable outnumbers observed inside the window, a code only at
   // the recurring bar, and only for the fleet's own repository.
   await feed('routeExplainBacklogItems', () => routeExplainBacklogItems({ repo }));
+
+  // CI baseline pass journal (<runs>/metrics/improve-ci-baseline.jsonl):
+  // one bounded row per completed `phm ci baseline` analysis — the
+  // on-demand analyzer whose {groups, freshness, master, updates}
+  // report, repairShadow candidates and queued/applied tallies
+  // previously lived only in the process's stdout and were forgotten
+  // at exit. Until now a shared-baseline group blocking PRs had to be
+  // re-derived from scratch by whoever ran the analyzer next, and the
+  // repair shadow's projected repairs could never be evaluated for
+  // persistence because the projection evaporated with the process.
+  // appendCiBaselinePass now journals every completed analysis —
+  // healthy passes included — plus 'pass-error' rows for analyses
+  // that threw. A 'bg-<slug>' cell emits per shared-baseline failure
+  // group (master not 'pass') and a 'shadow-<class>' cell per repair
+  // class only at the recurring bars of three adverse rows across two
+  // distinct UTC days inside the 504-hour window AND only while no
+  // completed analysis for the same repo has omitted the signal
+  // since its last sighting — per-signal recovery, so a cleared group
+  // or a superseded error streak never queues a session — rows fold
+  // only on an exact repo match since an analysis of another
+  // repository describes that repo's CI, there is deliberately no
+  // stall item (the analyzer runs on demand: silence is a designed
+  // absence), a missing journal reads as empty while an unreadable
+  // one emits the degraded-source item alone, and items emit only for
+  // the fleet's own repository since the journal describes this
+  // install's analyzer runs.
+  await feed('ciBaselinePassBacklogItems', () => ciBaselinePassBacklogItems({ repo }));
   return { items, errors };
 }
 
