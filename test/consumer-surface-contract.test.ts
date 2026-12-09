@@ -83,3 +83,35 @@ describe('publish-to-consumer surface contract', () => {
     expect(res.failures.some((f: string) => f.startsWith('missing-manifest-signature:'))).toBe(true);
   });
 });
+
+describe('consumer surface contract CLI options and strict exit code', () => {
+  it('defaults to advisory mode with exit 0 even when contract fails', async () => {
+    const { parseContractCliArgs, resolveContractExitCode } = await import(
+      '../scripts/verify-consumer-surface-contract.mjs'
+    );
+    const opts = parseContractCliArgs([]);
+    expect(opts).toEqual({ version: null, strict: false, out: null });
+    expect(resolveContractExitCode({ ok: false, failures: ['stale-npm-latest: expected 4.0.0, got 3.30.135'] }, opts)).toBe(0);
+  });
+
+  it('supports explicit --version target with --strict returning exit 1 on mismatch and 0 on match', async () => {
+    const { parseContractCliArgs, resolveContractExitCode } = await import(
+      '../scripts/verify-consumer-surface-contract.mjs'
+    );
+    const opts = parseContractCliArgs(['--version', '4.0.0', '--strict', '--out', 'proof.json']);
+    expect(opts).toEqual({ version: '4.0.0', strict: true, out: 'proof.json' });
+    const mismatch = evaluateConsumerSurfaceContract(validObserved('3.30.135'), { version: '4.0.0' });
+    expect(mismatch.ok).toBe(false);
+    expect(resolveContractExitCode(mismatch, opts)).toBe(1);
+    const match = evaluateConsumerSurfaceContract(validObserved('4.0.0'), { version: '4.0.0' });
+    expect(match.ok).toBe(true);
+    expect(resolveContractExitCode(match, opts)).toBe(0);
+  });
+
+  it('rejects malformed --version values and unknown flags before network access', async () => {
+    const { parseContractCliArgs } = await import('../scripts/verify-consumer-surface-contract.mjs');
+    expect(() => parseContractCliArgs(['--version', 'v4.0.0'])).toThrow(/Invalid --version/);
+    expect(() => parseContractCliArgs(['--version', '4.0'])).toThrow(/Invalid --version/);
+    expect(() => parseContractCliArgs(['--bogus'])).toThrow(/Unknown argument/);
+  });
+});
