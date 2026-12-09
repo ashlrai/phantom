@@ -842,7 +842,10 @@ the same priority order, each as `{verdict, fix}` where `verdict` names
 the readiness field that produced it, so an agent fixes the whole
 prerequisite set in one pass and re-checks once instead of discovering
 each blocker only after re-running status; an empty array when nothing
-blocks, the same "no blocker" `nextStep`'s `null` reads). The plan's JSON output also
+blocks, the same "no blocker" `nextStep`'s `null` reads; text mode
+prints the same verdict order as a `Blocking, in fix order:` clause
+when more than one verdict blocks — a single blocker needs no list
+since `Next:` already names it). The plan's JSON output also
 includes `workDiscovery` and `readiness`.
 Every verb's `--json` answer carries `plan` (the command that prints this
 plan), `workDiscovery` (`phm fleet supply --contributor
