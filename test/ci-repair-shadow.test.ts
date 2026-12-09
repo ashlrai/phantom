@@ -11,6 +11,8 @@ const CLI = 'test/cli-reference-drift.test.ts > generated CLI reference > matche
 const DOCS = 'test/docs-sync.test.ts > committed generated docs stay in sync > reports no drift across every local surface of the real checkout';
 const CODEMAP_SRC = 'test/codemap-drift.test.ts > source code map > tracks src directories';
 const CODEMAP_CORE = 'test/codemap-drift.test.ts > source code map > tracks src/core directories';
+const CAPS_BUNDLE = 'test/caps-registry.test.ts > adapter generator > the committed capabilities/generated output matches the registry';
+const CAPS_CHECK = 'test/caps-registry.test.ts > phm caps CLI > generate --check against the committed adapters passes (read-only)';
 const makeRun = (pr: number, head = pr.toString(16).padStart(40, '0'), runId = pr) => ({ pr, head, runId });
 const makeGroup = (testId = CLI, prs = [12, 2]): Group => ({
   testId, classification: 'shared-baseline', master: 'fail',
@@ -72,6 +74,38 @@ describe('CI repair shadow projection', () => {
       makeGroup(CLI_DOCS), makeGroup(CLI), makeGroup(CODEMAP_SRC), makeGroup(DOCS),
     )).candidates[0]!;
     expect(all.surfaces).toEqual(['cli-docs', 'cli-reference', 'codemap', 'versioned-docs']);
+  });
+
+  it('covers both caps adapter freshness assertions as one caps-adapters surface under its own repair class', () => {
+    const ids = parseBaselineFailures([
+      `FAIL  |unit| ${CAPS_BUNDLE}`,
+      'AssertionError: sanitized excerpt',
+      `FAIL  |unit| ${CAPS_CHECK}`,
+      'AssertionError: sanitized excerpt',
+    ].join('\n')).map(failure => failure.testId);
+    expect(ids).toEqual([CAPS_BUNDLE, CAPS_CHECK]);
+
+    const candidate = projectCiRepairShadow(makeReport(makeGroup(CAPS_BUNDLE), makeGroup(CAPS_CHECK, [7, 3]))).candidates[0]!;
+    expect(candidate.repairClass).toBe('refresh-generated-adapters');
+    expect(candidate.surfaces).toEqual(['caps-adapters']);
+    expect(candidate.affectedPrs).toBe(4);
+  });
+
+  it('emits one candidate per repair class when docs and adapter drift coincide', () => {
+    const result = projectCiRepairShadow(makeReport(
+      makeGroup(CLI), makeGroup(DOCS, [5, 9]), makeGroup(CAPS_BUNDLE, [4, 8]),
+    ));
+    expect(result.candidates.map(({ repairClass }) => repairClass)).toEqual([
+      'refresh-generated-adapters', 'refresh-generated-docs',
+    ]);
+    const [adapters, docs] = result.candidates;
+    expect(adapters).toMatchObject({ surfaces: ['caps-adapters'], affectedPrs: 2 });
+    expect(docs).toMatchObject({ surfaces: ['cli-reference', 'versioned-docs'], affectedPrs: 4 });
+    // A PR proven on two different heads across classes still empties the
+    // whole projection — the conflict bail stays global.
+    const conflict = makeGroup(CAPS_CHECK, [12, 6]);
+    conflict.runs[0] = makeRun(12, 'b'.repeat(40));
+    expect(projectCiRepairShadow(makeReport(makeGroup(), conflict)).candidates).toEqual([]);
   });
 
   it('never projects unrecognized, protected, PR-caused, or unconfirmed failures', () => {
