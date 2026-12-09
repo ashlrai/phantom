@@ -1,5 +1,5 @@
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { main } from '../examples/bus-consumer-restart.js';
@@ -9,7 +9,9 @@ const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach(root => rmSync(root, { recursive: true, force: true })));
 
 function workspace(): string {
-  const root = mkdtempSync(join(realpathSync(tmpdir()), 'bus-restart-recipe-'));
+  const base = process.env['ASHLR_HOME'] ?? join(homedir(), '.ashlr');
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  const root = mkdtempSync(join(realpathSync(base), 'bus-restart-recipe-'));
   if (process.platform !== 'win32') chmodSync(root, 0o700);
   roots.push(root);
   return root;
