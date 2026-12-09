@@ -1869,6 +1869,19 @@ falls back to the global `openRows` — the status-quo approximation,
 never a guessed zero. An unreadable optional input never fails the
 report; the text output adds a `blocked <codes>` clause when a lane has
 rejections.
+Inside the measured replay the same `.diskguard` evidence `phm fleet
+unfed` and `phm fleet lane-starve` weigh also applies: a surviving row
+whose `queue/run/<job>.diskguard` mark is live under dispatchd's disk
+reuse-only gate was deferred before market selection, so it cannot start
+on any lane — it never counts as `launchable` or `openSupply`, and its
+post-selection deferral codes record the observed `disk_guarded` verdict
+in `blocked` instead. The mark is live evidence only while the volume
+still reads below the reuse-only threshold — status.json's published
+`admission.disk_free_gb` sample when it carries one, else the live
+`statvfs`/`DISK_REUSE_ONLY_GB` read — so a mark on a recovered volume is
+a stale leftover and its row counts normally again, while an unmeasured
+gate keeps marks as evidence. An unlistable `queue/run` leaves the marks
+unweighed, the same optional-evidence degradation the other gates use.
 
 `launchable` reports zero free slots for a lane with `held: true`, while
 keeping its published occupancy, launch target and ready supply visible.
