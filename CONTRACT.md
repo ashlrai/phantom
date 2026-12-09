@@ -8925,6 +8925,8 @@ spawn|list|result`, `fleet live-sessions` and the unified inbox
 `readSubagentStoreSource` applies — the private-storage gate, the
 `sa-<16 hex>.json` name rule, per-file and cumulative byte bounds and
 the strict record validation mirrored locally because the canonical
+reader's honest-empty contract cannot report this probe's
+missing/unavailable/truncated/unreadable states and
 `src/core/subagent/spawn.ts` sits outside the Tier-1 authority import
 closure; `source` plus retained `records` and `unsettled` counts —
 records still owing work, `planned`/`held`/`running` — an `unreadable`
@@ -9327,6 +9329,14 @@ Options: `home`, `runsRoot`, `nowMs`, `kill:()=> 'active'|'inactive'|'unknown'`,
 `repo`, `apply`. Defaults and subset rules: [Subagents](docs/SUBAGENTS.md).
 Refusals are values, not exceptions. Storage failures may throw.
 
+The record store itself — `subagentRecordSchema`, `SubagentRecord`,
+`SubagentOptions`, `readSubagentRecord`, `writeSubagentRecord`,
+`readSubagentRecords` and `listSubagents` — lives in
+`src/core/subagent/store.ts` and is re-exported through `spawn.js`, so the
+read-only MCP adapter (`subagent-mcp.ts`) serves the list/result reads
+without pulling `planSubagentSpawn`'s routing graph into the Tier-1
+authority import closure.
+
 Strict record fields: `schema:'subagent.v1'`, `id` (`sa-` + 16 random hex),
 `parent_id` (bounded session/job identifier), `depth` (positive integer),
 `tier` (`fast|mid|work|frontier`), `lane:string|null`, `model:string|null`,
@@ -9360,6 +9370,21 @@ plus existing router reason codes (including `admission-blocked`). Result
 updates may refuse with `not-found`, `state-transition-invalid`,
 `result-ref-invalid`. CLI uses sanitized public JSON and exit 0/1/2 for
 success/refusal-or-missing/usage.
+
+`src/core/subagent/subagent-mcp.ts` exports the read-only MCP adapter both
+surfaces share — `SUBAGENT_OPS` (`['list','result']`), `SubagentArgs`,
+`SubagentDeps`, `SubagentResult`, `parseSubagentArgs(args)`,
+`readSubagentRecordTool(args, deps?)` and `handleSubagentTool(args, deps?)`.
+`op` is required: `list` requires `parent` (the `parent_id` grammar) and
+returns the `subagent.list.v1` projection; `result` requires `id` (the
+`sa-<16 lowercase hex>` record-id grammar) and returns the
+`subagent.result.v1` projection. Unknown keys — including every caller
+root, path, cwd, home, runs-root or clock override — are refused before
+any store read; the store root stays server-owned under `homedir()`'s
+`<home>/.ashlr/subagents`, exactly as `phm subagent` resolves it. Served as
+`fleet_subagent` on the isolated fleet server and `ashlr_subagent` on the
+native `phm mcp` gateway; reads only — spawn, apply and
+`recordSubagentResult` stay CLI/API-only writes.
 
 ### PR append-union conflict resolution
 

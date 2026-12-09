@@ -1238,6 +1238,10 @@ export function agentDocsText(): string {
   lines.push('read-only, status/type/kind/id/since/before/contains/limit');
   lines.push('filters, missing stays a verified-empty ledger and');
   lines.push('unavailable stays unavailable — never an invented list.');
+  lines.push('Subagent records: ashlr_subagent — the `phm subagent');
+  lines.push('list|result` record reads (`fleet_subagent`) over MCP;');
+  lines.push('read-only, op list takes parent, op result takes the sa- id,');
+  lines.push('server-owned store, found:false stays a proven miss.');
   lines.push('Comms health: ashlr_comms_health — the comms transport health');
   lines.push('read (`phm comms health`/`fleet_comms_health`) over MCP; read-only,');
   lines.push('no arguments, token presence only, unknown stays unknown.');
