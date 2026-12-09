@@ -619,6 +619,13 @@ Exports:
   `readSeatHandoffsPlan`'s `seat` filter applies. It narrows, never fabricates:
   a ref matching nothing returns the view with an empty `seats` list and the
   same `handoffsSkipped` the unfiltered read reports.
+- `filterBotSeatsRosterByClaimKey(view: BotSeatsRoster, key: string): BotSeatsRoster`
+  is the `phm bots seats --key` read filter: keeps only seats holding at least
+  one live claim whose key overlaps the validated v2 claim key under the
+  shared `claimKeysOverlap` verdict every bus read's `--key` applies. It
+  selects seats, never narrows a seat's own claims, in-flight jobs, handoffs,
+  quota evidence or lifecycle state; a key no seat's claims touch returns the
+  view with an empty `seats` list and the same `handoffsSkipped`.
 - `seatMayClaim(id: string, opts?): Promise<boolean>` accepts only active seats
   with measured quota. The module acquires no claims.
 - `seatParticipants(opts?): Promise<Participant[]>` projects poll participants;

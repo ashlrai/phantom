@@ -331,6 +331,37 @@ it('CLI seats --seat narrows the roster by seat id or participant label, never f
   expect(await runBotsCli(['seats', '--seat', 'missing', '--json'], emit, o.home)).toBe(0);
   expect(JSON.parse(out.pop()!)).toMatchObject({ schema: 'phantom-bot-seats.v1', seats: [], handoffsSkipped: 0 });
 });
+it('CLI seats --key keeps only seats whose live claims overlap the v2 claim key', async () => {
+  const o = await fixture([seat(), { ...seat(), id: 'reviewer', participantId: 'devin-review', displayName: 'Reviewer' }]);
+  const root = join(o.home, '.ashlr', 'fleet');
+  // The CLI read stamps claims against the real clock, so lease against it —
+  // the fixture's fixed `now` would already be expired by the time the verb runs.
+  const t = Date.now();
+  for (const [owner, key, sourceId] of [
+    ['helper', 'pr:o/r#1', 'helper-claim'],
+    ['devin-review', 'pr:o/r#2', 'reviewer-claim'],
+  ] as const) {
+    expect(acquireCoordination({ root, origin: 'resource', key, owner, sourceId, leaseMs: 3_600_000, leaseUntil: t + 3_600_000, now: t }).status).toBe('acquired');
+  }
+  const out: string[] = [], emit = (text: string) => out.push(text);
+  expect(await runBotsCli(['seats', '--json'], emit, o.home)).toBe(0);
+  expect(JSON.parse(out.pop()!).seats.map((s: { id: string }) => s.id)).toEqual(['helper', 'reviewer']);
+  // The shared claimKeysOverlap verdict every bus read's --key applies:
+  // same repo+number matches, a different number on the same repo does not,
+  // and a repo: query never reaches pr: claims — unknown stays out.
+  expect(await runBotsCli(['seats', '--key', 'pr:o/r#1', '--json'], emit, o.home)).toBe(0);
+  expect(JSON.parse(out.pop()!).seats.map((s: { id: string }) => s.id)).toEqual(['helper']);
+  expect(await runBotsCli(['seats', '--key', 'pr:o/r#2', '--json'], emit, o.home)).toBe(0);
+  expect(JSON.parse(out.pop()!).seats.map((s: { id: string }) => s.id)).toEqual(['reviewer']);
+  expect(await runBotsCli(['seats', '--key', 'pr:o/r#3', '--json'], emit, o.home)).toBe(0);
+  expect(JSON.parse(out.pop()!).seats).toEqual([]);
+  expect(await runBotsCli(['seats', '--key', 'repo:o/r', '--json'], emit, o.home)).toBe(0);
+  expect(JSON.parse(out.pop()!).seats).toEqual([]);
+  // --key composes with --seat, and a malformed key refuses before any read.
+  expect(await runBotsCli(['seats', '--seat', 'reviewer', '--key', 'pr:o/r#1', '--json'], emit, o.home)).toBe(0);
+  expect(JSON.parse(out.pop()!).seats).toEqual([]);
+  expect(await runBotsCli(['seats', '--key', 'bogus', '--json'], emit, o.home)).toBe(1);
+});
 it('recovers a crash after the durable journal append without duplicate release or notices', async () => {
   const o = await fixture({ ...seat(), nodeId: 'helper-node' });
   const state = emptyState();

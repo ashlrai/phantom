@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { BOT_ID_PATTERN } from '../agents/bot-templates.js';
-import { parseClaimKey, participantSchema, providerSchema, type Participant } from '../agents/bus-v2-schema.js';
+import { claimKeysOverlap, parseClaimKey, participantSchema, providerSchema, type Participant } from '../agents/bus-v2-schema.js';
 import { readAgentRegistry, resolveAgent, type AgentIdentityKeyFor } from '../agents/bus-identity.js';
 import { coordinationRoot, coordinationRowBlocks, listCoordination, releaseCoordinationBySource, type CoordinationView } from '../agents/claim-store.js';
 import { busWorkFeedJobIdsBlockedByKey, readBusWorkFeed, type BusWorkFeedJob } from '../agents/bus-work-feed-read.js';
@@ -269,6 +269,26 @@ export function listSeats(o: SeatOptions = {}) {
  */
 export function filterBotSeatsRoster(view: BotSeatsRoster, seat: string): BotSeatsRoster {
   return { ...view, seats: view.seats.filter(row => row.id === seat || row.participantId === seat) };
+}
+/**
+ * The `--key` read filter `phm bots seats` applies to the roster view:
+ * keep only seats holding at least one live claim whose key overlaps the
+ * validated v2 claim key under the shared `claimKeysOverlap` verdict every
+ * bus read's `--key` applies — the same overlap `claim list --key`, `work
+ * statuses --key` and the seat-handoff plan's `key` filter share, so "which
+ * seats hold work touching this repo, path, queue or pull request" is one
+ * roster read. The filter selects seats, never narrows a seat's own work
+ * lists: a kept seat still reports its full claims, in-flight jobs,
+ * handoffs, quota evidence and lifecycle state, and a seat whose claims
+ * name no overlapping key drops out entirely — a claim row that cannot be
+ * proven to overlap (a `team:`/`board:`-shaped key that parses as no bus
+ * claim key) never matches, so unknown stays out. Like `--seat` it narrows,
+ * never fabricates: a key no seat's claims touch returns the view with an
+ * empty `seats` list and the same `handoffsSkipped` the unfiltered read
+ * reports.
+ */
+export function filterBotSeatsRosterByClaimKey(view: BotSeatsRoster, key: string): BotSeatsRoster {
+  return { ...view, seats: view.seats.filter(row => row.claims.some(claim => claimKeysOverlap(key, claim.key))) };
 }
 /**
  * The same seat views `listSeats` computes — quota evidence, projected
