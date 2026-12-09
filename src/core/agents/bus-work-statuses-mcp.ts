@@ -15,7 +15,8 @@
  * WORK_STATUSES-member, `provider` PROVIDERS-member, `repo`
  * owner/name-slug, `key` claim-key-overlap, `owner`/`excludeOwner`
  * identity-label, `since`/`before` updatedAt window, `contains` row-text
- * search and `limit` honest page the CLI flags apply, with `source`
+ * search, `open`/`claimable` candidate filters and `limit` honest page
+ * the CLI flags apply, with `source`
  * keeping a missing table verified-empty and an unreadable one
  * `unavailable` — never an invented empty registry. `claims` joins the
  * same live coordination holds `fleet_work_feed --claims` annotates —

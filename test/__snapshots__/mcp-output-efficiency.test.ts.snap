@@ -4698,6 +4698,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "claimable": {
+          "description": "<description>",
+          "type": "boolean",
+        },
         "claims": {
           "description": "<description>",
           "type": "boolean",
@@ -4727,6 +4731,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "maximum": 512,
           "minimum": 1,
           "type": "integer",
+        },
+        "open": {
+          "description": "<description>",
+          "type": "boolean",
         },
         "owner": {
           "description": "<description>",
