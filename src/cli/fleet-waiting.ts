@@ -149,6 +149,11 @@ export async function cmdFleetWaiting(args: string[], input: FleetWaitingReaders
     const [queue, jobs, first] = await Promise.all([input.queue(), input.jobs(), eventFirstStamps(input.events())]);
     const rows = explainFleetWaitingStamps(queue, jobs, first, now);
     if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.waiting.v1', readOnly: true, rows }));
+    // An empty report still says so in text mode — every sibling fleet read
+    // prints its own "nothing" line (fleet pr-wait's "No PR-OPEN jobs
+    // waiting."), and bare silence cannot be told apart from a command that
+    // never ran. --json keeps the typed {rows: []} envelope.
+    else if (rows.length === 0) console.log('No READY leader jobs waiting.');
     else for (const row of rows) console.log(`${row.id} pool=${row.pool} repo=${row.repo} age=${row.ageSeconds === 'unknown' ? 'unknown' : `${row.ageSeconds}s`}`);
     return 0;
   } catch {
