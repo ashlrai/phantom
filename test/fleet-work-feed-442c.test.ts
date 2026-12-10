@@ -5,14 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { busWorkFeedJobHold, projectBusWorkFeedView, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../src/core/agents/bus-work-feed-read.js';
 import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { acquireCoordination } from '../src/core/agents/claim-store.js';
-import { appendBusInbox, listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, listBusInboxAfter, type BusInboxReceipt } from '../src/core/fleet/bus-inbox.js';
 import { cmdFleetWorkFeed } from '../src/cli/fleet-work-feed.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
 import { assurePrivateStoragePath } from '../src/core/util/private-storage.js';
 
 const post = { kind: 'work.post', jobId: 'fake-job', title: 'Review', repo: 'fake/repo',
   claimKeys: ['repo:fake/repo'], provider: 'devin' };
-const envelope = (body: unknown, cursor = 1, from = 'fake-agent', to = 'leaders',
+const envelope = <Body>(body: Body, cursor = 1, from = 'fake-agent', to = 'leaders',
   priority: 'P0' | 'P1' | 'P2' | 'P3' = 'P2') => ({
   id: `fake-message-${cursor}`, from, to, priority, ttl: 1000, body,
 });
@@ -22,10 +22,29 @@ const append = (body: unknown, cursor = 1, from = 'fake-agent', to = 'leaders',
   expect(appendBusInbox(envelope(body, cursor, from, to, priority), { root, now: () => now }).status).toBe('posted');
 };
 const output = () => vi.spyOn(console, 'log').mockImplementation(() => undefined);
+// Only fresh fixture paths may be secured; readers must never repair storage.
+const secureFixturePath = (path: string, kind: 'file' | 'directory') => {
+  chmodSync(path, kind === 'directory' ? 0o700 : 0o600);
+  const secured = assurePrivateStoragePath(path, kind, 'secure-created', { anchorPath: root });
+  expect(secured, secured.reason).toMatchObject({ ok: true });
+};
+const fixtureDirectory = (name: string) => {
+  const directory = join(root, name);
+  mkdirSync(directory, { mode: 0o700 });
+  secureFixturePath(directory, 'directory');
+  return directory;
+};
+const writeInboxFixture = (rows: BusInboxReceipt[]) => {
+  const file = join(fixtureDirectory('bus-inbox'), 'messages.json');
+  writeFileSync(file, JSON.stringify({ version: 2, highWater: rows.length, rows }), { mode: 0o600 });
+  secureFixturePath(file, 'file');
+  return file;
+};
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'work-feed-442c-'));
-  chmodSync(root, 0o700);
+  // chmod alone does not establish a private Windows DACL.
+  secureFixturePath(root, 'directory');
   now = 1_800_000_000_000;
   vi.spyOn(Date, 'now').mockImplementation(() => now);
 });
@@ -37,10 +56,6 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
   });
 
   it('reads empty and missing inboxes without creating files, and prints jobs=0', async () => {
-    // chmod does not establish a private Windows DACL. Only fixture setup may
-    // secure this fresh root; the reader must keep inspecting without repair.
-    const secured = assurePrivateStoragePath(root, 'directory', 'secure-created', { anchorPath: root });
-    expect(secured, secured.reason).toMatchObject({ ok: true });
     const log = output();
     for (const directory of [root, join(root, 'missing')]) {
       expect(readBusWorkFeed({ root: directory })).toEqual({ status: 'ok', jobs: [], receipts: 0, skipped: 0, asOf: new Date(now).toISOString() });
@@ -52,12 +67,7 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
   });
 
   it('refuses linked roots and inbox directories without writing through them', () => {
-    const target = join(root, 'target'), linked = join(root, 'bus-inbox');
-    mkdirSync(target, { mode: 0o700 });
-    for (const directory of [root, target]) {
-      const secured = assurePrivateStoragePath(directory, 'directory', 'secure-created', { anchorPath: root });
-      expect(secured, secured.reason).toMatchObject({ ok: true });
-    }
+    const target = fixtureDirectory('target'), linked = join(root, 'bus-inbox');
     symlinkSync(target, linked, process.platform === 'win32' ? 'junction' : 'dir');
     for (const directory of [linked, root]) {
       expect(readBusWorkFeed({ root: directory })).toEqual({ status: 'unavailable', asOf: new Date(now).toISOString() });
@@ -230,9 +240,13 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
       receipt: { id: 'fake-message-2', receivedAt: now, ttl: 1000 } });
   });
 
-  it('pages through 130 real posts and leaves the original journal unchanged', () => {
-    for (let i = 1; i <= 130; i++) append({ ...post, jobId: `fake-job-${i}` }, i);
-    const file = join(root, 'bus-inbox', 'messages.json');
+  it('reads 130 retained posts and leaves the original journal unchanged', () => {
+    // Exercise the full read with one secured snapshot, avoiding 130 locked
+    // append/rename/ACL cycles. Other cases still exercise the real writer.
+    const file = writeInboxFixture(Array.from({ length: 130 }, (_, i) => ({
+      cursor: i + 1, receivedAt: now,
+      envelope: envelope({ ...post, jobId: `fake-job-${i + 1}` }, i + 1),
+    })));
     const before = readFileSync(file, 'utf8');
     now += 500;
     const result = readBusWorkFeed({ root });
@@ -246,16 +260,12 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
   it('reads a retained store past the retired 1024-receipt feed cap', () => {
     // 1100 live receipts — more than the old feed bound refused — with one
     // announced job and the rest opaque traffic: the feed must still answer.
-    const rows = Array.from({ length: 1100 }, (_, i) => ({
+    const rows: BusInboxReceipt[] = Array.from({ length: 1100 }, (_, i) => ({
       cursor: i + 1, receivedAt: now,
       envelope: { id: `fake-busy-${i + 1}`, from: 'fake-agent', to: 'leaders',
         priority: 'P2', ttl: 1000, body: i === 0 ? post : { kind: 'note', n: i } },
     }));
-    const directory = join(root, 'bus-inbox');
-    mkdirSync(directory, { mode: 0o700 });
-    const file = join(directory, 'messages.json');
-    writeFileSync(file, JSON.stringify({ version: 2, highWater: rows.length, rows }), { mode: 0o600 });
-    chmodSync(file, 0o600);
+    writeInboxFixture(rows);
     const result = readBusWorkFeed({ root });
     expect(result).toMatchObject({ status: 'ok', receipts: 1100,
       jobs: [{ id: post.jobId, owner: 'fake-agent', provider: 'devin', status: 'queued' }] });
@@ -331,7 +341,7 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
     expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({ status: 'ok', jobs: [],
       claims: { source: 'available', holds: [] } });
     rmSync(join(root, 'coordination'), { recursive: true, force: true });
-    mkdirSync(join(root, 'coordination'), { mode: 0o700 });
+    fixtureDirectory('coordination');
     writeFileSync(join(root, 'coordination', 'claims.json'), 'invalid JSON');
     expect(readBusWorkFeed({ root, claims: true })).toMatchObject({ status: 'ok',
       claims: { source: 'unavailable', holds: [] } });
@@ -375,7 +385,7 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
     expect(missing).toMatchObject({ status: 'ok', claims: { source: 'missing' },
       jobs: [{ claimable: true, heldKeys: [], freeKeys: ['repo:fake/repo'] }] });
     // An unreadable table means hold state is unknown, never a free set.
-    mkdirSync(join(root, 'coordination'), { mode: 0o700 });
+    fixtureDirectory('coordination');
     writeFileSync(join(root, 'coordination', 'claims.json'), 'invalid JSON');
     const unreadable = readBusWorkFeed({ root, claims: true });
     expect(unreadable).toMatchObject({ status: 'ok', claims: { source: 'unavailable' },
@@ -392,7 +402,7 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
       leaseMs: 60_000, leaseUntil: now + 60_000, state: 'live', sourceId: `work:fake-${i}`,
       repo: null, branch: null, path: null,
     }));
-    mkdirSync(join(root, 'coordination'), { mode: 0o700 });
+    fixtureDirectory('coordination');
     writeFileSync(join(root, 'coordination', 'claims.json'),
       JSON.stringify({ version: 1, claims, statuses: [] }));
 
@@ -438,7 +448,7 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
       row('resource', 'repo:fake/repo', 'dead-holder', { state: 'released' }),
       row('resource', 'path:fake/repo:src/**', 'expired-holder', { leaseUntil: now - 1 }),
     ];
-    mkdirSync(join(root, 'coordination'), { mode: 0o700 });
+    fixtureDirectory('coordination');
     writeFileSync(join(root, 'coordination', 'claims.json'),
       JSON.stringify({ version: 1, claims, statuses: [] }));
 
@@ -495,7 +505,6 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
     expect(lines.some(line => line.startsWith(`${post.jobId} queued`) && line.includes('claimable=no'))).toBe(true);
     expect(lines.some(line => line.startsWith('fake-free queued') && line.includes('claimable=yes'))).toBe(true);
     log.mockClear();
-    mkdirSync(join(root, 'coordination'), { recursive: true });
     writeFileSync(join(root, 'coordination', 'claims.json'), 'invalid JSON');
     expect(await cmdFleetWorkFeed(['--root', root, '--claims'])).toBe(0);
     expect(log.mock.calls.some(call => String(call[0]).includes('claimable=unknown'))).toBe(true);
@@ -786,7 +795,6 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
 
     // An unreadable coordination table means holds are unknown: every open-status
     // job with claim keys stays a candidate, including the fully held one.
-    mkdirSync(join(root, 'coordination'), { recursive: true, mode: 0o700 });
     writeFileSync(join(root, 'coordination', 'claims.json'), 'invalid JSON');
     expect(await cmdFleetWorkFeed(['--root', root, '--open', '--json'])).toBe(0);
     const blind = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
