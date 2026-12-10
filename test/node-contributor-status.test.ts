@@ -280,6 +280,41 @@ describe('phm node contributor status reads the local registry', () => {
     ]);
   });
 
+  it('keeps an expired bounded node\'s durable slots bound — never the stale measured zero — in text', async () => {
+    // A join advertised --slots 2; a later capacity hold zeroed the effective
+    // bound, then the session lapsed. The JSON keeps the measured pair
+    // (slots 0, slotsBound 2, held) but the text clause must name the bound a
+    // rejoin restores — slotsBound — the same rule `phm node status`'s
+    // expired line follows (node-status-slots-bound.test.ts). Without it a
+    // held-then-expired node reads "slots 0" as if zero were its configured
+    // capacity — the honest-capacity lie the bound split exists to prevent.
+    const realNow = Date.now();
+    const nodes = new DriveNodes(new LocalNodesStore(nodesDir()), { now: () => realNow - 40_000 });
+    const session = nodes.join('old-box', { owners: ['mason'], caps: ['build'], slots: 2 });
+    expect(session).not.toBeNull();
+    nodes.heartbeat(session!, { capacity: {
+      hostId: 'old-box', sampledAtMs: realNow - 40_000, ramBytes: 8 * 1024 ** 3, slots: 0, held: 'memory-pressure',
+    } });
+    const { out } = await statusJson();
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'old-box', sessionLive: false, routingLive: false,
+      slots: 0, slotsBound: 2, held: 'memory-pressure',
+      // The rejoin hint restores the advertised bound, never the measured 0.
+      recovery: 'phm node join --node old-box --owner mason --caps build --slots 2 --watch',
+    })]);
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), localLanes: { platform: 'linux', configPath: join(dir, 'absent-local-lanes.json'),
+          endpoint: { fetch: (async () => new Response('nope', { status: 503 })) as unknown as typeof fetch } } })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    // The expired session's durable bound is 2 — the measured hold's 0 is
+    // stale state a rejoin does not restore, so "slots 0" must not appear.
+    expect(body).toContain('slots 2');
+    expect(body).not.toContain('slots 0');
+  });
+
   it('names the beat --watch recovery for a session-live node whose heartbeat went stale', async () => {
     // renewClaim re-arms expiresAt without touching heartbeatAt, so a node kept
     // alive only by claim renewals stays session-live while the router's
