@@ -149,6 +149,18 @@ it('handles help and rejects unknown or duplicate flags without reading status',
   expect(reader).not.toHaveBeenCalled();
 });
 
+it('marks both the lane report and the status-failure envelope readOnly like the sibling lane reports', async () => {
+  const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const reader = await fixture(statusDoc({ codex: { running: 0, target: 2, queued: 3, held: false } }));
+  expect(await cmdFleetIdleLanes(['--json'], reader)).toBe(1);
+  expect(JSON.parse(output.mock.calls[0]![0]).readOnly).toBe(true);
+  const enoent = Object.assign(new Error('missing'), { code: 'ENOENT' });
+  expect(await cmdFleetIdleLanes(['--json'], async () => { throw enoent; })).toBe(2);
+  const body = JSON.parse(output.mock.calls.at(-1)![0]);
+  expect(body.readOnly).toBe(true);
+  expect(body.error).toContain('No dispatcher status at ');
+});
+
 it('loads idle-lanes through the generated fleet registry', async () => {
   const module = await FLEET_SUBCOMMAND_LOADERS['idle-lanes']!();
   expect(module.cmdFleetIdleLanes).toBe(cmdFleetIdleLanes);
