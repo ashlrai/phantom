@@ -77,7 +77,7 @@ describe('phm node measure', () => {
     const lines = capture();
     expect(await cmdNodeMeasure(['--json'], deps(ready))).toBe(0);
     expect(lastJson(lines)).toEqual({ schemaVersion: 1, command: 'measure',
-      capacity: { hostId: 'node-one', ramBytes: 16 * GIB, slots: 11, held: null, sampledAtMs: 42 } });
+      capacity: { hostId: 'node-one', ramBytes: 16 * GIB, slots: 11, held: null, sampledAtMs: 42 }, readOnly: true });
   });
 
   it('refuses unknown arguments as usage, with the envelope under --json', async () => {

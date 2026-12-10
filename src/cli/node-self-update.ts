@@ -72,7 +72,7 @@ async function defaultNodes(owner: string | null, deps: SelfUpdateDeps): Promise
 export async function cmdNodeSelfUpdate(args: string[], deps: SelfUpdateDeps = {}): Promise<number> {
   const json = args.includes('--json');
   const fail = (message: string): number => {
-    if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'self-update',
+    if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'self-update', readOnly: true,
       error: { code: 'usage', message, fix: 'Run: phm node self-update --help' } }));
     else console.error(`${message}\n${SELF_UPDATE_USAGE}`);
     return 2;
@@ -111,7 +111,7 @@ export async function cmdNodeSelfUpdate(args: string[], deps: SelfUpdateDeps = {
     const plan = planNodeSelfUpdate(resolved.nodes, target, resolved.topology,
       { rejoin: n => joinHintCommand(n.nodeId,
         { owners: n.owners, caps: n.caps, slots: n.slotsBound }, { watch: true }) });
-    if (json) console.log(JSON.stringify({ command: 'self-update', ...plan }));
+    if (json) console.log(JSON.stringify({ command: 'self-update', ...plan, readOnly: true }));
     else {
       console.log(`target: ${plan.target ?? 'unknown'} (plan only)`);
       // slots is the advertised admission bound, the same field `phm node
@@ -133,7 +133,7 @@ export async function cmdNodeSelfUpdate(args: string[], deps: SelfUpdateDeps = {
     const fix = error instanceof UsageError ? error.fix
       : usageError ? 'Add --owner <scope>, or configure a node pool first. Run: phm node self-update --help'
       : 'Check the pool config and SSH approvals.';
-    if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'self-update',
+    if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'self-update', readOnly: true,
       error: { code: usageError ? 'usage' : 'error', message, fix } }));
     else if (error instanceof UsageError) console.error(`${message} Fix: ${fix}`);
     else console.error(usageError ? `${message}\n${SELF_UPDATE_USAGE}` : message);

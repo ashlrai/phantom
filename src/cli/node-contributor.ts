@@ -71,8 +71,9 @@ this machine as a local node (docs/add-a-computer.md), the team pool by invitati
 
 const VERB_SET = new Set<string>(CONTRIBUTOR_VERBS);
 
-function usageError(json: boolean, message: string): number {
+function usageError(json: boolean, message: string, readOnly = false): number {
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor',
+    ...(readOnly ? { readOnly: true } : {}),
     error: { code: 'usage', message, fix: 'Run: phm node contributor --help' } }));
   else console.error(`${message}\n${CONTRIBUTOR_USAGE}`);
   return 2;
@@ -2641,10 +2642,13 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
       : first !== undefined && !first.startsWith('-') && !VERB_SET.has(first) ? `unknown verb '${first}'`
       : first !== undefined && VERB_SET.has(first) ? `'${first}' takes no arguments — only --json is accepted`
       : 'unexpected arguments — only a verb and --json are accepted';
-    return usageError(json, `Invalid contributor arguments: ${detail}.`);
+    // A refusal aimed at `status` — the only read verb — keeps the readOnly
+    // marker the verb's own envelopes carry; join/leave stay actionable and
+    // an unrecognized first word names no verb at all.
+    return usageError(json, `Invalid contributor arguments: ${detail}.`, first === 'status');
   }
   if (verb === undefined) {
-    if (json) console.log(JSON.stringify({ command: 'contributor', ...contributorPlan() }));
+    if (json) console.log(JSON.stringify({ command: 'contributor', ...contributorPlan(), readOnly: true }));
     else console.log(planText());
     return 0;
   }
@@ -3297,6 +3301,10 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     // field unreported, the same "check never ran" an absent verdict keeps.
     ...(capacity === undefined || capacity === null ? {} : { capacity }),
     ...(nextStep === undefined ? {} : { nextStep }),
+    // status only reads this machine and the local registry — readOnly marks
+    // it like the sibling read reports. leave shares this envelope but is
+    // mutating-intent (it revokes the contributor session), so it omits it.
+    ...(v === 'status' ? { readOnly: true } : {}),
     // `blockers` is nextStep's full ordered set — every reported verdict that
     // blocks the documented path, not only the first — so a --json consumer
     // (a contributor's agent) fixes the whole prerequisite list in one pass

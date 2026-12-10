@@ -211,7 +211,11 @@ export async function writeCapacityDoc(path: string, doc: NodeCapacityDoc): Prom
 }
 
 function fail(json: boolean, command: string, message: string, exit = 2, code: 'usage' | 'error' = 'usage'): number {
+  // route only reads its input files and plans placements — readOnly marks it
+  // like the sibling read reports. capacity's --out writes the document
+  // atomically, so its envelopes stay unmarked.
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command,
+    ...(command === 'route' ? { readOnly: true } : {}),
     error: { code, message, fix: code === 'usage' ? `Run: phm node ${command} --help` : 'Check the reported path or input and retry.' } }));
   else console.error(message);
   return exit;
@@ -377,7 +381,7 @@ export async function cmdNodeRoute(args: string[]): Promise<number> {
     // fresh node can answer for stays null, never a fabricated zero.
     const runnable = fleetRunnable(docs, nowMs);
     if (json) {
-      console.log(JSON.stringify({ schemaVersion: 1, command: 'route', schema: 'phantom.node-route.v1', plan, fleet_runnable: runnable,
+      console.log(JSON.stringify({ schemaVersion: 1, command: 'route', readOnly: true, schema: 'phantom.node-route.v1', plan, fleet_runnable: runnable,
         ...(ledger ? { outcomes_ledger: { state: ledger.state, truncated: ledger.truncated, authority_state: ledger.authority_state, path: ledger.path,
           providers: Object.keys(ledger.outcomes).length } } : {}) }));
     } else {

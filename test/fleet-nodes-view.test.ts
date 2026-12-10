@@ -797,7 +797,7 @@ describe('phm nodes', () => {
     vi.restoreAllMocks();
     expect((await run(['--json'])).out).toBe(first.out);
     const view = JSON.parse(first.out);
-    expect(Object.keys(view)).toEqual(['schema', 'schemaVersion', 'asOf', 'self', 'registry', 'nodes', 'reasons']);
+    expect(Object.keys(view)).toEqual(['schema', 'schemaVersion', 'asOf', 'self', 'registry', 'nodes', 'reasons', 'readOnly']);
     expect(Object.keys(view.nodes[0])).toEqual(['name', 'isSelf', 'reachable', 'lastSeen', 'heartbeatAgeSeconds', 'phantom', 'freeMemoryBytes', 'freeMemoryPercent',
       'diskFreeBytes', 'load', 'cpuHeadroomPercent', 'lanes', 'auth', 'jobsRunning', 'openJobs', 'fencedJobs', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
   });

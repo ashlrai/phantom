@@ -349,7 +349,7 @@ describe('phm nodes plan', () => {
     const code = await cmdNodes(['plan', '--json'], deps(exec, registry([node('node-a'), node('node-b')])), async () => queueOf([job('j1', 'codex', 1)]));
     expect(code).toBe(0);
     const out = JSON.parse(String(log.mock.calls[0]![0]));
-    expect(Object.keys(out)).toEqual(['schema', 'as_of', 'nodes', 'assignable', 'unassigned', 'unassigned_reasons', 'reasons']);
+    expect(Object.keys(out)).toEqual(['schema', 'as_of', 'nodes', 'assignable', 'unassigned', 'unassigned_reasons', 'reasons', 'readOnly']);
     expect(out.schema).toBe('phantom.nodes-plan.v1');
     expect(out.assignable).toHaveLength(1);
   });

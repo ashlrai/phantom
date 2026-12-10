@@ -36,7 +36,7 @@ export async function cmdNodeMeasure(args: string[], deps: NodeMeasureDeps = {})
     extra.push(a);
   }
   const fail = (message: string, fix: string, code: string, exit: number): number => {
-    if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'measure', error: { code, message, fix } }));
+    if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'measure', readOnly: true, error: { code, message, fix } }));
     else console.error(`${message} Fix: ${fix}`);
     return exit;
   };
@@ -50,6 +50,6 @@ export async function cmdNodeMeasure(args: string[], deps: NodeMeasureDeps = {})
     return fail(`This node cannot report a capacity sample (held: ${report.held}).`,
       'Omit --capacity on the beat and pass --slots 0 if the node should hold admission; the sample schema cannot express this hold.', 'held', 1);
   }
-  console.log(json ? JSON.stringify({ schemaVersion: 1, command: 'measure', capacity: report.sample }) : JSON.stringify(report.sample));
+  console.log(json ? JSON.stringify({ schemaVersion: 1, command: 'measure', capacity: report.sample, readOnly: true }) : JSON.stringify(report.sample));
   return 0;
 }
