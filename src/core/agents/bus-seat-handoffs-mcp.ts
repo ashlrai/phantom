@@ -1,51 +1,33 @@
 /**
- * Agent-bus bot-seat handoff plan MCP adapter: the fleet-wide handoff
- * read — `readSeatHandoffsPlan`, the same filtered projection
- * `phm bots handoffs` serves, where `ashlr_agent_bus_bot_seats` reports
- * only the roster (seatId, participantId, state, eligible, quota,
- * acceptsNewWork — never the pending records), `ashlr_agent_bus_work`'s
- * seats section narrows the plan to the seats one agent denotes and the
- * unified inbox's seats source keeps only eligible seats still carrying
- * pending records as ranked items; this is the whole-roster plan — every
- * configured seat's projected lifecycle state, handoff eligibility and
- * pending (not yet journaled) handoff records, including seats with
- * nothing to move — under the same optional filters the CLI flags
- * apply. An MCP-connected agent planning a drain, checking which seats
- * hold releasable work or deciding where a handoff lands had to shell
- * out to `phm` or reach for the isolated fleet server.
  * Agent-bus seat-handoffs MCP adapter: the fleet-wide bot-seat handoff
  * plan — `readSeatHandoffsPlan`, the same filtered read `phm bots
- * handoffs` serves, where the unified inbox's `seats` source and
- * `phm agents bus work mine`'s `seats` section share the unfiltered
- * `planSeatHandoffs` projection and `ashlr_agent_bus_work` narrows it to
- * one agent's seats while `ashlr_comms_inbox`'s seats source keeps only
- * eligible seats still carrying pending records as ranked inbox items;
- * this tool is the whole-roster read — every configured seat's projected
+ * handoffs` serves. `ashlr_agent_bus_bot_seats` reports only the roster
+ * (seatId, participantId, state, eligible, quota, acceptsNewWork —
+ * never the pending records); the work-mine digest's `seats` section —
+ * the same slice `phm agents bus work mine`, `ashlr_agent_bus_work` and
+ * `fleet_agent_work` serve — narrows the plan to the seats one agent
+ * denotes; and the unified inbox's `seats` source keeps only eligible
+ * seats still carrying pending records as ranked inbox items. This tool
+ * is the whole-roster read — every configured seat's projected
  * lifecycle state, handoff eligibility and pending (not yet journaled)
- * handoff records, including seats with nothing to move — under the same
- * optional filters the CLI flags apply. Served twice off this one
- * implementation: `fleet_seat_handoffs` on the isolated phantom-fleet
- * server (through the `src/mcp/fleet-seat-handoffs.ts` shim) and
+ * handoff records, including seats with nothing to move — under the
+ * same optional filters the CLI flags apply.
+ *
+ * Served twice off this one implementation: `fleet_seat_handoffs` on
+ * the isolated phantom-fleet server (through the
+ * `src/mcp/fleet-seat-handoffs.ts` shim) and
  * `ashlr_agent_bus_seat_handoffs` on the native `phm mcp` gateway
  * (`handleAgentBusSeatHandoffsTool`), so the two surfaces can never
- * disagree on an argument rule, a filter's meaning or the plan's honest
- * counts.
- *
- * Served twice off this one implementation: `fleet_seat_handoffs` on the
- * isolated phantom-fleet server (through the `src/mcp/fleet-seat-handoffs.ts`
- * shim) and `ashlr_agent_bus_seat_handoffs` on the native `phm mcp`
- * gateway (`handleAgentBusSeatHandoffsTool`), so the two surfaces can
- * never disagree on an argument rule, a filter's meaning or the plan's
- * honest verdicts.
- * Before this tool the native gateway answered the per-agent slice —
- * `ashlr_agent_bus_work`'s `seats` section lists only the seats one
- * agent denotes and `ashlr_comms_inbox` flattens eligible seats with
- * pending records into ranked items — but no native read answered the
- * fleet-wide planning question an MCP-connected agent actually asks:
- * "which seats are draining or idle with work still to hand off, which
- * seats would apply accept, and what held work would move" — so it had
- * to shell out to `phm bots handoffs` or reach for the isolated fleet
- * server's `fleet_seat_handoffs`.
+ * disagree on an argument rule, a filter's meaning or the plan's
+ * honest verdicts. Before this tool the native gateway answered only
+ * the per-agent slice — `ashlr_agent_bus_work`'s `seats` section lists
+ * the seats one agent denotes and `ashlr_comms_inbox` flattens eligible
+ * seats with pending records into ranked items — but no native read
+ * answered the fleet-wide planning question an MCP-connected agent
+ * actually asks: "which seats are draining or idle with work still to
+ * hand off, which seats would apply accept, and what held work would
+ * move" — so it had to shell out to `phm bots handoffs` or reach for
+ * the isolated fleet server's `fleet_seat_handoffs`.
  *
  * `seat`, `state`, `pending`, `eligible`, `job`, `key` and `contains` are
  * the only arguments, all optional and conjunctive — the
@@ -70,10 +52,6 @@
  * roster. Seat ids and participant ids are routing labels, never
  * authenticated identities; the plan grants no claim, release, dispatch
  * or execution authority.
- * store, work feed or damaged handoff journal — reports `unavailable`,
- * never an invented empty roster. Seat ids and participant ids are
- * routing labels, never authenticated identities; the plan grants no
- * claim, release, dispatch or execution authority.
  */
 import { BOT_ID_PATTERN } from './bot-templates.js';
 import { busReadContains } from './bus-unified.js';
@@ -185,10 +163,6 @@ export type AgentBusSeatHandoffsResult = AgentBusSeatHandoffsMeta & (
  * `readSeatHandoffsPlan` read — the identical filtered projection
  * `phm bots handoffs` runs, so per-seat states, eligibility verdicts,
  * deterministic handoff ids, pending record contents and the `job`
- * filter's work-feed citation join can never diverge between the CLI
- * and this tool. A throwing plan read reports `unavailable` with its
- * own reason — the same honesty `work mine`'s seats section applies —
- * never an empty roster passed off as fact.
  * filter's work-feed citation join can never diverge between the CLI,
  * the fleet tool and this one. A throwing plan read reports
  * `unavailable` with its own reason — the same honesty `work mine`'s
@@ -214,15 +188,9 @@ export async function readAgentBusSeatHandoffs(
  * Execute one `ashlr_agent_bus_seat_handoffs` call on the native
  * gateway. Malformed arguments come back as an `{ error }` refusal
  * payload (the native pipeline flags it `isError`); a well-formed call
- * returns the plan verbatim — `apply: false` stays the explicit
- * contract and a throwing plan read keeps its own `unavailable` verdict
+ * returns the handoff plan verbatim — `apply: false` stays on every ok
+ * result and a throwing plan read keeps its own `unavailable` verdict
  * rather than an invented empty roster.
- * Execute one `ashlr_agent_bus_seat_handoffs` call on the native gateway.
- * Malformed arguments come back as an `{ error }` refusal payload (the
- * native pipeline flags it `isError`); a well-formed call returns the
- * handoff plan verbatim — `apply: false` stays on every ok result and a
- * throwing plan read stays `unavailable` rather than an invented empty
- * roster.
  */
 export async function handleAgentBusSeatHandoffsTool(args: Record<string, unknown>): Promise<unknown> {
   const parsed = parseAgentBusSeatHandoffsArgs(args);
