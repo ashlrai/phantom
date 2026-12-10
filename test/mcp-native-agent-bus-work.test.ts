@@ -71,6 +71,7 @@ describe('ashlr_agent_bus_work registration', () => {
         agent: { type: 'string' },
         priority: { enum: ['P0', 'P1', 'P2', 'P3'] },
         result: { enum: ['reserved', 'admitted', 'complete', 'failed'] },
+        diverged: { type: 'boolean' },
         seats: { type: 'boolean' },
       },
     });
@@ -108,6 +109,10 @@ describe('ashlr_agent_bus_work argument gates', () => {
     expect((await callNativeTool(NAME, { agent: 'worker-a', contains: 42 })).isError).toBe(true);
     expect((await callNativeTool(NAME, { agent: 'worker-a', key: 'bogus' })).isError).toBe(true);
     expect((await callNativeTool(NAME, { agent: 'worker-a', key: 'repo:a/b' })).isError).not.toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', diverged: 'yes' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', diverged: 1 })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', diverged: true })).isError).not.toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', diverged: false })).isError).not.toBe(true);
   });
 
   it('keeps reading while the kill switch is engaged — reads are never KILL-gated', async () => {
@@ -166,6 +171,49 @@ describe('ashlr_agent_bus_work digest', () => {
     expect(keyed['status']).toBe('ok');
     expect(keyed['key']).toBe('repo:a/b');
     expect((keyed['next'] as { matched: number }).matched).toBe(0);
+  });
+
+  it('serves the diverged verdict on feed-job items and narrows under diverged:true', async () => {
+    register('worker-a');
+    // Deterministic receipt times: the work.post lands at t0 and each
+    // work.result at t0+1s, so RQ-M-1's complete report postdates its last
+    // status move (the announcement itself) while RQ-M-2's admitted report
+    // is in-flight evidence that never diverges.
+    const t0 = Date.now();
+    const postAt = (id: string, body: Record<string, unknown>, at: number) => {
+      const envelope: BusEnvelope = { id, from: 'agent:nova', to: 'agent:worker-a',
+        priority: 'P2', ttl: 120_000, body: body as BusEnvelope['body'] };
+      expect(appendBusInbox(envelope, { root: fleetRoot, now: () => at }).status).toBe('posted');
+    };
+    postAt('wp-div', { kind: 'work.post', jobId: 'RQ-M-1', title: 'Diverged job', repo: 'a/b',
+      claimKeys: ['queue:RQ-M-1'], provider: 'claude' }, t0);
+    postAt('wp-ok', { kind: 'work.post', jobId: 'RQ-M-2', title: 'Plain job', repo: 'a/b',
+      claimKeys: ['queue:RQ-M-2'], provider: 'claude' }, t0);
+    postAt('res-div', { kind: 'work.result', jobId: 'RQ-M-1', claimKey: 'queue:RQ-M-1',
+      queueId: 'peer-work-cccccccccccccccccccccccccccccccc',
+      receiptId: 'pw-dddddddddddddddddddddddddddddddd',
+      outcome: 'complete' }, t0 + 1_000);
+    postAt('res-ok', { kind: 'work.result', jobId: 'RQ-M-2', claimKey: 'queue:RQ-M-2',
+      queueId: 'peer-work-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+      receiptId: 'pw-ffffffffffffffffffffffffffffffff',
+      outcome: 'admitted' }, t0 + 1_000);
+
+    const digest = payload(await callNativeTool(NAME, { agent: 'worker-a' }));
+    expect(digest['status']).toBe('ok');
+    expect(digest['diverged']).toBeUndefined();
+    const jobs = digest['jobs'] as { status: string; jobs: { id: string; diverged?: boolean }[] };
+    expect(jobs.status).toBe('ok');
+    const byId = new Map(jobs.jobs.map(item => [item.id, item]));
+    expect(byId.get('RQ-M-1')?.diverged).toBe(true);
+    expect(byId.get('RQ-M-2')?.diverged).toBeUndefined();
+
+    const filtered = payload(await callNativeTool(NAME, { agent: 'worker-a', diverged: true }));
+    expect(filtered['status']).toBe('ok');
+    expect(filtered['diverged']).toBe(true);
+    const fJobs = filtered['jobs'] as { open: number; jobs: { id: string; diverged?: boolean }[] };
+    expect(fJobs.open).toBe(1);
+    expect(fJobs.jobs.map(item => item.id)).toEqual(['RQ-M-1']);
+    expect(fJobs.jobs[0]!.diverged).toBe(true);
   });
 
   it('maps seats:false onto includeSeats:false — the seat plan is skipped, forum stays', async () => {

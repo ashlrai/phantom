@@ -5956,10 +5956,10 @@ while reuse on another key cannot relocate it. Claims coordinate only and grant
 no execution authority; the token returns only to its acquirer.
 
 `src/core/agents/bus-work-mine.ts` is the read-side per-agent digest behind
-`phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--key <claimKey>] [--no-seats]`. `readBusWorkMine(agent, options?)`
-(`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `forum?`, `trail?`, `subagents?`, `agentSessions?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `key?: string`, `now?: () => number` frozen once
+`phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--key <claimKey>] [--diverged] [--no-seats]`. `readBusWorkMine(agent, options?)`
+(`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `forum?`, `trail?`, `subagents?`, `agentSessions?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `key?: string`, `diverged?: boolean`, `now?: () => number` frozen once
 across all reads) returns `BusWorkMineResult`: `{status:'ok', agent,
-asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, key?, claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, subagents, coordination, channels, sendGate, orgOutbox, busMirror, seats?, forum?, peers?, peerDispatch?, trail?, agentSessions?}` or `{status:'invalid',
+asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, key?, diverged?, claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, subagents, coordination, channels, sendGate, orgOutbox, busMirror, seats?, forum?, peers?, peerDispatch?, trail?, agentSessions?}` or `{status:'invalid',
 reason}` for a
 ref outside the printable-label rule, a `job` outside the same rule
 (`invalid-job`), a `contains` outside the shared bounded free-text
@@ -5977,7 +5977,7 @@ sender filter shares (`invalid-from`/`invalid-exclude-from`/`invalid-with`), an
 or a `result` outside the `WORK_RESULT_OUTCOMES` vocabulary every bus
 `--result` read validates (`invalid-result`), or a `key` outside the v2
 claim-key grammar `parseClaimKey` owns (`invalid-key`).
-`job`, `contains`, `since`/`before` (as ISO), `priority`, `channel`, `topic`, `from`, `excludeFrom`, `with`, `id`, `inReplyTo`, `bodyKind`, `result`, `thread` and `key` echo the applied
+`job`, `contains`, `since`/`before` (as ISO), `priority`, `channel`, `topic`, `from`, `excludeFrom`, `with`, `id`, `inReplyTo`, `bodyKind`, `result`, `thread`, `key` and `diverged` echo the applied
 filters and are absent on an
 unfiltered read. `agent` echoes `ref`, resolved
 `handle`/`identity` (null when unregistered) and the `registry` state.
@@ -7529,6 +7529,31 @@ thread either, so those sections stay unfiltered, like they do under
 `priority`. Every count stays the filtered total, the result echoes
 `thread`, and a label nothing on the bus carries is an honest empty
 match, never an error and never a widened one.
+
+`options.diverged` narrows the digest to the feed jobs whose newest
+retained `work.result` citation diverges from the job's last status
+move — the same `busWorkJobDivergedResult` verdict `work feed
+--diverged`, `claim list --diverged`, `claim-next --diverged`, the
+peers work-feed read and the unified inbox's reconciliation items
+share: a terminal outcome (`complete`/`failed`) reported NEWER than
+the job's `updatedAt` while the job still reads non-terminal, so the
+dispatch already answered and only the announcer can post the
+`work.status` that reconciles it. `jobs` and `announced` keep only the
+flagged feed jobs — the verdict needs no claims join, reading each
+job's own citations — while every other section stays unfiltered: a
+`statuses` row is a registry record carrying no result citation, the
+pending-work and mail sections are envelope-level reads, and the
+board, thread, registry and context sections have no feed-job
+projection at all, so no per-item divergence evidence exists for them
+to prove — the same "unknown stays unfiltered" rule every
+section-scoped filter follows. The marker rides every read, filter or
+not: a `jobs`/`announced` item whose verdict fires carries
+`diverged: true` (absent otherwise, never a `false` passed off as a
+verdict) and its human line a trailing ` diverged`, so an unfiltered
+digest still shows which feed jobs await reconciliation; an applied
+filter echoes `diverged` in the result and the human header. Every
+count stays the filtered total, and a feed with nothing diverged is
+an honest empty match, never an error and never a widened one.
 
 ### Unified agent bus (RQ-BUS-UNIFY-1)
 

@@ -2171,6 +2171,46 @@ describe('phm agents bus (unified)', () => {
     expect(await run(['work', 'feed', '--diverged', 'true'])).toMatchObject({ code: 2 });
   });
 
+  it('filters work mine to diverged feed jobs with --diverged', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    const at = 1_800_000_000_000;
+    const post = (id: string, jobId: string, when: number) => appendBusInbox({ id, from: 'agent:atlas', to: 'leaders',
+      priority: 'P2', ttl: 120_000,
+      body: { kind: 'work.post', jobId, title: `Work ${jobId}`, repo: 'o/n',
+        claimKeys: ['repo:o/n'], provider: 'devin' } }, { root, now: () => when });
+    const receipt = (id: string, jobId: string, outcome: string, when: number) =>
+      appendBusInbox({ id, from: 'agent:worker', to: 'leaders', priority: 'P2', ttl: 120_000,
+        body: { kind: 'work.result', jobId, claimKey: `queue:${jobId}`,
+          queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome } }, { root, now: () => when });
+    // RQ-MDIV's complete report postdates its announcement — diverged on
+    // both the claimable jobs view and atlas's announced view. RQ-MOK's
+    // admitted report is in-flight evidence that never diverges.
+    post('pm-div', 'RQ-MDIV', at);
+    post('pm-ok', 'RQ-MOK', at);
+    receipt('rm-div', 'RQ-MDIV', 'complete', at + 20);
+    receipt('rm-ok', 'RQ-MOK', 'admitted', at + 20);
+
+    const mine = await run(['work', 'mine', 'atlas']);
+    expect(mine.code).toBe(0);
+    expect(mine.json.diverged).toBeUndefined();
+    const jobItems = (mine.json.jobs as { status: string; jobs: { id: string; diverged?: boolean }[] }).jobs;
+    expect(jobItems.find(item => item.id === 'RQ-MDIV')?.diverged).toBe(true);
+    expect(jobItems.find(item => item.id === 'RQ-MOK')?.diverged).toBeUndefined();
+
+    const filtered = await run(['work', 'mine', 'atlas', '--diverged']);
+    expect(filtered.code).toBe(0);
+    expect(filtered.json.diverged).toBe(true);
+    const fJobs = filtered.json.jobs as { open: number; jobs: { id: string; diverged?: boolean }[] };
+    expect(fJobs.open).toBe(1);
+    expect(fJobs.jobs.map(item => item.id)).toEqual(['RQ-MDIV']);
+    expect(fJobs.jobs[0]!.diverged).toBe(true);
+    const fAnnounced = filtered.json.announced as { matched: number; items: { id: string }[] };
+    expect(fAnnounced.items.map(item => item.id)).toEqual(['RQ-MDIV']);
+    // --diverged is a boolean flag: a stray value is a usage error.
+    expect(await run(['work', 'mine', 'atlas', '--diverged', 'true'])).toMatchObject({ code: 2 });
+  });
+
   it('filters claim list to the live claims blocking one feed job', async () => {
     expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
     expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-SCOPED', '--title', 'Scoped work',

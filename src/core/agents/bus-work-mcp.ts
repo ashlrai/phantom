@@ -47,9 +47,17 @@
  * registry with the same handle/`agent:`/stable-id/alias refs
  * `resolveAgent` accepts; `job`, `since`, `before`, `contains`,
  * `priority`, `channel`, `topic`, `from`, `excludeFrom`, `with`, `id`,
- * `inReplyTo`, `bodyKind`, `result`, `thread` and `key` apply the same rules the
+ * `inReplyTo`, `bodyKind`, `result`, `thread`, `key` and `diverged`
+ * apply the same rules the
  * `phm agents bus work mine` flags share and are validated before any
- * store read. `seats` is the one non-filter key: `phm agents bus work
+ * store read. `diverged` is the `--diverged` flag's boolean form — the
+ * same `busWorkJobDivergedResult` verdict `work feed --diverged`,
+ * `claim list --diverged`, `claim-next --diverged` and the unified
+ * inbox's reconciliation items share — narrowing the jobs and announced
+ * sections to feed jobs whose newest terminal `work.result` postdates
+ * the last status move while every other section stays whole, and the
+ * items it flags carry `diverged: true` on every read, filter or not.
+ * `seats` is the one non-filter key: `phm agents bus work
  * mine --no-seats`'s opt-out — `seats: false` maps onto the shared
  * read's `includeSeats: false`, leaving the `seats` section absent and
  * skipping the seat plan's roster scan, coordination join and
@@ -73,7 +81,7 @@ import { parseSince } from '../fleet/agent-messages.js';
 /** The printable-label rule `agent` and `job` share — the same bound every bus read applies. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_KEYS = new Set(['agent', 'job', 'contains', 'since', 'before', 'priority', 'channel', 'topic', 'from', 'excludeFrom', 'with', 'id', 'inReplyTo', 'bodyKind', 'result', 'thread', 'key', 'seats']);
+const WORK_KEYS = new Set(['agent', 'job', 'contains', 'since', 'before', 'priority', 'channel', 'topic', 'from', 'excludeFrom', 'with', 'id', 'inReplyTo', 'bodyKind', 'result', 'thread', 'key', 'diverged', 'seats']);
 
 export interface AgentBusWorkArgs {
   /** Agent ref — handle, `agent:<handle>`, stable `agt_` id or alias — resolved through the server-side registry. */
@@ -110,6 +118,8 @@ export interface AgentBusWorkArgs {
   thread?: string;
   /** Keep only pending items provably touching this v2 claim key — the same `--key` overlap rule every bus read shares. */
   key?: string;
+  /** Keep only the jobs and announced sections' feed jobs whose newest terminal `work.result` postdates the last status move — the `--diverged` flag's boolean form; absent or false leaves the digest unfiltered. */
+  diverged?: boolean;
   /**
    * Include the bot-seat handoff section — the same seat plan read
    * `phm agents bus work mine` runs unless `--no-seats` is passed. Absent
@@ -140,7 +150,8 @@ export interface AgentBusWorkArgs {
  * `--from`/`--exclude-from`/`--with`/`--id`/`--in-reply-to`/`--body-kind`/`--thread` read
  * validates, and `result` one exact `WORK_RESULT_OUTCOMES` code — the
  * same vocabulary `phm agents bus work mine --result` and every other
- * bus read's `--result` flag shares. Unknown
+ * bus read's `--result` flag shares — while `diverged` takes a plain
+ * boolean, the `--diverged` flag's form. Unknown
  * keys, wrong
  * types, caller roots and malformed values are all refused before the
  * store is touched.
@@ -213,6 +224,11 @@ export function parseAgentBusWorkArgs(args: Record<string, unknown>): AgentBusWo
     if (typeof claimKey !== 'string' || parseClaimKey(claimKey) === undefined) return null;
     parsed.key = claimKey;
   }
+  const diverged = args.diverged;
+  if (diverged !== undefined) {
+    if (typeof diverged !== 'boolean') return null;
+    parsed.diverged = diverged;
+  }
   return parsed;
 }
 
@@ -252,6 +268,7 @@ export async function readAgentBusWork(
     ...(args.result === undefined ? {} : { result: args.result }),
     ...(args.thread === undefined ? {} : { thread: args.thread }),
     ...(args.key === undefined ? {} : { key: args.key }),
+    ...(args.diverged === true ? { diverged: true } : {}),
     ...(args.seats === false ? { includeSeats: false } : {}),
   });
 }

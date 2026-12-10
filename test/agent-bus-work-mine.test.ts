@@ -112,6 +112,25 @@ describe('busWorkMineJobAnnotation', () => {
       .toMatchObject({ freeKeys: null, heldKeys: null, claimable: null, addressed: true });
   });
 
+  it('marks the diverged work-result verdict on both job annotations', () => {
+    const diverged = job({ updatedAt: 1_000,
+      result: { id: 'res-1', from: 'agent:nova', outcome: 'complete', receivedAt: 2_000 } });
+    expect(busWorkMineJobAnnotation(diverged, undefined, 'complete', false).diverged).toBe(true);
+    expect(busWorkMineAnnouncedAnnotation(diverged, undefined, 'complete').diverged).toBe(true);
+    // A terminal status has reconciled whatever the result reported.
+    expect(busWorkMineJobAnnotation(job({ ...diverged, status: 'done' }), undefined, 'complete', false).diverged)
+      .toBeUndefined();
+    // In-flight outcomes and results the last status already postdates
+    // never diverge — the marker is absent, never a false verdict.
+    expect(busWorkMineJobAnnotation(job({ ...diverged,
+      result: { id: 'res-2', from: 'agent:nova', outcome: 'admitted', receivedAt: 2_000 } }),
+      undefined, 'complete', false).diverged).toBeUndefined();
+    expect(busWorkMineJobAnnotation(job({ ...diverged,
+      result: { id: 'res-3', from: 'agent:nova', outcome: 'complete', receivedAt: 1_000 } }),
+      undefined, 'complete', false).diverged).toBeUndefined();
+    expect(busWorkMineJobAnnotation(job({}), undefined, 'complete', false).diverged).toBeUndefined();
+  });
+
   it('projects the shown holds as holder entries under the same coverage honesty', () => {
     const holds = [hold({ claimKey: 'queue:J' }),
       hold({ claimKey: 'repo:a/b', owner: 'agent:atlas', origin: 'message', leaseUntil: 9_000 })];
@@ -532,6 +551,85 @@ describe('readBusWorkMine', () => {
       .toContain('result=admitted');
     expect(text.find(line => line.includes('RQ-R-2 queued') && line.includes('heldkeys=')))
       .toContain('result=admitted');
+  });
+
+  it('marks diverged work-result citations and --diverged filters the digest to them', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova');
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    registerAgentIdentity({ handle: 'nova', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+
+    // RQ-D-1 moves to running, then a peer's complete report lands newer
+    // than that status move — reported-done work only the announcer can
+    // reconcile, so it diverges. RQ-D-2 stays queued under the same newer
+    // report — diverged and still claimable. RQ-D-3's admitted report is
+    // in-flight evidence, never terminal. RQ-D-4's complete report is
+    // older than the status move that follows it — already reflected.
+    await announce(options, 'atlas', 'RQ-D-1', ['queue:RQ-D-1']);
+    await announce(options, 'atlas', 'RQ-D-2', ['queue:RQ-D-2']);
+    await announce(options, 'atlas', 'RQ-D-3', ['queue:RQ-D-3']);
+    await announce(options, 'atlas', 'RQ-D-4', ['queue:RQ-D-4']);
+    options.clock.now += 1_000;
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-D-1', status: 'running', id: 'ws-d1' }, options))
+      .toMatchObject({ status: 'posted' });
+    const postResult = (id: string, jobId: string, outcome: string) => {
+      const envelope: BusEnvelope = { id, from: 'agent:nova', to: 'leaders', priority: 'P2', ttl: 120_000,
+        body: { kind: 'work.result', jobId, claimKey: `queue:${jobId}`,
+          queueId: 'peer-work-cccccccccccccccccccccccccccccccc',
+          receiptId: 'pw-dddddddddddddddddddddddddddddddd',
+          outcome } };
+      expect(appendBusInbox(envelope, { root: options.root, now: options.now }).status).toBe('posted');
+    };
+    postResult('res-d3', 'RQ-D-3', 'admitted');
+    postResult('res-d4', 'RQ-D-4', 'complete');
+    options.clock.now += 1_000;
+    postResult('res-d1', 'RQ-D-1', 'complete');
+    postResult('res-d2', 'RQ-D-2', 'complete');
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-D-4', status: 'running', id: 'ws-d4' }, options))
+      .toMatchObject({ status: 'posted' });
+
+    const unfiltered = readBusWorkMine('atlas', options);
+    expect(unfiltered.status).toBe('ok');
+    if (unfiltered.status !== 'ok' || unfiltered.announced.status !== 'ok' || unfiltered.jobs.status !== 'ok') {
+      throw new Error('unreachable');
+    }
+    expect(unfiltered.diverged).toBeUndefined();
+    const announced = new Map(unfiltered.announced.items.map(item => [item.id, item]));
+    expect(announced.get('RQ-D-1')).toMatchObject({ diverged: true });
+    expect(announced.get('RQ-D-2')).toMatchObject({ diverged: true });
+    expect(announced.get('RQ-D-3')?.diverged).toBeUndefined();
+    expect(announced.get('RQ-D-4')?.diverged).toBeUndefined();
+    const jobsById = new Map(unfiltered.jobs.jobs.map(item => [item.id, item]));
+    // RQ-D-2 is the only diverged job still reading open — RQ-D-1 runs and
+    // RQ-D-4 reconciled, so neither reaches the claimable jobs view.
+    expect(jobsById.get('RQ-D-2')).toMatchObject({ diverged: true });
+    expect(jobsById.get('RQ-D-3')?.diverged).toBeUndefined();
+    expect(jobsById.has('RQ-D-1')).toBe(false);
+    expect(jobsById.has('RQ-D-4')).toBe(false);
+    const text = formatBusWorkMine(unfiltered);
+    expect(text.find(line => line.includes('RQ-D-1 running') && line.includes('heldkeys='))).toContain(' diverged');
+    expect(text.find(line => line.includes('RQ-D-2 queued') && line.includes('heldkeys='))).toContain(' diverged');
+    expect(text.find(line => line.includes('RQ-D-2 queued') && !line.includes('heldkeys='))).toContain(' diverged');
+    expect(text.find(line => line.includes('RQ-D-3 queued') && line.includes('heldkeys='))).not.toContain(' diverged');
+    expect(text.find(line => line.includes('RQ-D-4 running') && line.includes('heldkeys='))).not.toContain(' diverged');
+
+    const filtered = readBusWorkMine('atlas', { ...options, diverged: true });
+    expect(filtered.status).toBe('ok');
+    if (filtered.status !== 'ok') throw new Error('unreachable');
+    expect(filtered.diverged).toBe(true);
+    if (filtered.announced.status !== 'ok' || filtered.jobs.status !== 'ok') throw new Error('unreachable');
+    expect(filtered.announced.matched).toBe(2);
+    expect(filtered.announced.items.map(item => item.id).sort()).toEqual(['RQ-D-1', 'RQ-D-2']);
+    expect(filtered.jobs.open).toBe(1);
+    expect(filtered.jobs.jobs.map(item => item.id)).toEqual(['RQ-D-2']);
+    expect(filtered.announced.items.every(item => item.diverged === true)).toBe(true);
+    expect(filtered.jobs.jobs.every(item => item.diverged === true)).toBe(true);
+    // Divergence evidence lives only on feed-job items: the claims section
+    // — like every other non-feed section — stays whole under the filter.
+    expect(filtered.claims).toEqual(unfiltered.claims);
+    const filteredText = formatBusWorkMine(filtered);
+    expect(filteredText[0]).toContain(' diverged');
+    expect(filteredText.find(line => line.includes('RQ-D-1 running'))).toContain(' diverged');
   });
 
   it('keeps announced hold coverage unknown when the coordination table is unreadable', async () => {
