@@ -55,7 +55,10 @@ function flagValues(args: string[], name: string): string[] {
  * more than once (route's --capacity documents and --exhausted lists); every
  * other valued flag takes exactly one value, so a repeat is a usage error
  * rather than a silently ignored second file — the same rule self-update's
- * flag table already follows. --flag=value counts as the same flag: the name
+ * flag table already follows. A bare flag follows the same once-only rule:
+ * --json and --outcomes-ledger are switches, so a doubled spelling is a
+ * usage error like every other `phm node` verb gives, never a silently
+ * accepted second --json. --flag=value counts as the same flag: the name
  * before the first '=' is what the tables match, a repeat across spellings is
  * still a duplicate, and a bare flag with '=' (--json=x) stays unknown. */
 function validate(args: string[], valued: string[], bare: string[], repeatable: readonly string[] = []): string | null {
@@ -75,7 +78,12 @@ function validate(args: string[], valued: string[], bare: string[], repeatable: 
       }
       continue;
     }
-    if (!bare.includes(arg)) return `unknown argument ${arg}`;
+    if (bare.includes(arg)) {
+      if (seen.has(arg)) return `${arg} was given more than once`;
+      seen.add(arg);
+      continue;
+    }
+    return `unknown argument ${arg}`;
   }
   return null;
 }

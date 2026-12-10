@@ -29,6 +29,7 @@ import { cmdNodePool } from '../src/cli/node-pool.js';
 import { cmdNodeSelfUpdate } from '../src/cli/node-self-update.js';
 import { cmdNodeCapacity, cmdNodeRoute } from '../src/cli/node-capacity.js';
 import { cmdNodeBridge } from '../src/cli/node-bridge.js';
+import { cmdNodeTaskDigest } from '../src/cli/node-task-digest.js';
 import { ashlrHome } from '../src/core/cloud/store.js';
 
 const config = { role: 'worker', node: 'air', owner: 'mason', primary: 'primary-mac', backup: 'backup-mac' };
@@ -156,6 +157,57 @@ describe('phm node capacity and route', () => {
     // still parses as a capacity document for `phm node route --capacity`.
     const { parseNodeCapacityDoc } = await import('../src/core/drive/nodes/capacity-model.js');
     expect(parseNodeCapacityDoc(out)).not.toBeNull();
+  });
+});
+
+describe('phm node doubled --json', () => {
+  // Every phm node verb treats a repeated bare flag as a usage error — the
+  // fleet parser's duplicate-flag refusal, contributor's "duplicate --json"
+  // and the pool flags() table all enforce it. These standalone verbs parse
+  // argv by hand; a doubled --json used to pass silently. Pin the refusal so
+  // the once-only contract holds across the whole verb family.
+  it('capacity and route refuse a second --json as usage', async () => {
+    const lines = capture();
+    expect(await cmdNodeCapacity(['--json', '--json'])).toBe(2);
+    expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'capacity',
+      error: { code: 'usage', message: expect.stringContaining('--json was given more than once') } });
+    lines.length = 0;
+    expect(await cmdNodeRoute(['--json', '--json'])).toBe(2);
+    expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'route',
+      error: { code: 'usage', message: expect.stringContaining('--json was given more than once') } });
+  });
+
+  it('route refuses a doubled --outcomes-ledger the same way', async () => {
+    const lines = capture();
+    expect(await cmdNodeRoute(['--outcomes-ledger', '--outcomes-ledger', '--json'])).toBe(2);
+    expect(lastJson(lines).error.message).toContain('--outcomes-ledger was given more than once');
+  });
+
+  it('bridge refuses a second --json or --apply as usage', async () => {
+    const lines = capture();
+    expect(await cmdNodeBridge(['--json', '--json'])).toBe(2);
+    expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'bridge', error: { code: 'usage' } });
+    lines.length = 0;
+    // No --json on this spelling, so the refusal prints the bare usage line.
+    expect(await cmdNodeBridge(['--apply', '--apply'])).toBe(2);
+    expect(lines.join('\n')).toContain('Usage: phm node bridge');
+  });
+
+  it('task-digest refuses a second --json as usage', async () => {
+    const lines = capture();
+    expect(await cmdNodeTaskDigest(['--task-part', 'x', '--json', '--json'])).toBe(2);
+    expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'task-digest',
+      error: { code: 'usage', message: expect.stringContaining('--json was given more than once') } });
+  });
+
+  it('self-update refuses a second --json as usage', async () => {
+    const lines = capture();
+    const nodesFn = vi.fn(async () => []);
+    expect(await cmdNodeSelfUpdate(['--owner', 'ashlr', '--json', '--json'],
+      { nodes: nodesFn, localVersion: () => '1.0.0' })).toBe(2);
+    expect(nodesFn).not.toHaveBeenCalled();
+    expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'self-update',
+      error: { code: 'usage', message: expect.stringContaining('--json was given more than once') } });
   });
 });
 

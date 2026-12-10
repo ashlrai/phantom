@@ -31,9 +31,15 @@ export async function cmdNodeBridge(args: string[]): Promise<number> {
   // once across spellings, an empty scope is no scope, and the boolean flags
   // never take a value.
   let owner: string | undefined, bad = false;
+  const seen = new Set<string>();
   for (let i = 0; i < args.length && !bad; i++) {
     const arg = args[i]!;
-    if (arg === '--json' || arg === '--apply') continue;
+    if (arg === '--json' || arg === '--apply') {
+      // The boolean switches are once-only like --owner: a doubled spelling is
+      // a usage error, the same refusal every other phm node verb gives.
+      if (seen.has(arg)) { bad = true; break; }
+      seen.add(arg); continue;
+    }
     const eq = arg.indexOf('=');
     const name = eq === -1 ? arg : arg.slice(0, eq);
     const inline = eq === -1 ? undefined : arg.slice(eq + 1);

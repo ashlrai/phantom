@@ -27,10 +27,15 @@ export async function cmdNodeTaskDigest(args: string[]): Promise<number> {
   // repeatable, joined in order, each part at most 4000 characters and 16 KiB
   // joined. A separate-arg value starting with -- is refused as ambiguous;
   // the --task-part= form carries it literally.
-  let text: string | undefined;
+  let text: string | undefined, jsonSeen = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (arg === '--json') continue;
+    if (arg === '--json') {
+      // --json is a once-only switch like every other phm node verb's: a
+      // doubled spelling is a usage error, never a silently accepted repeat.
+      if (jsonSeen) return fail('--json was given more than once.', 'Run: phm node task-digest --help', 'usage');
+      jsonSeen = true; continue;
+    }
     let value: string | undefined;
     let inline = false;
     if (arg === '--task-part') value = args[++i];
