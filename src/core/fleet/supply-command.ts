@@ -4,7 +4,7 @@ import { defaultRunsDir } from './landed-closes-read.js';
 import { checkoutRemoteRepos as readCheckoutRemoteRepos } from './repo-identity.js';
 import { readSource } from './runs-parked-queue.js';
 import { ISSUES_REPO, SUPPLY_REPO_URL, contributorItemFlagged, isGoodFirstIssueItem, phantomCheckoutRoot, planSupply, probeCheckoutElsewhere, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, supplyVettingMarks, vettingMarksSummary, type IssueMergedRefs, type SupplyCandidate, type SupplyContributorItem, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource, type SupplyVettingMarks } from './supply.js';
-import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_READINESS_COMMAND } from '../drive/nodes/contributor.js';
+import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_READINESS_COMMAND } from '../drive/nodes/contributor.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
   + '       phm fleet supply --contributor [--n <1-100>] [--json]';
@@ -471,6 +471,17 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       // way it names `guide`: a --json consumer that stops here still gets
       // the runnable pointer instead of discovering `status` by running it.
       readiness: CONTRIBUTOR_READINESS_COMMAND,
+      // `nodeJoin` names the works-today compute enrollment — the standalone
+      // node join every contributor --json surface carries as `nodeJoin`
+      // (CONTRIBUTOR_NODE_JOIN_COMMAND). This report lists the code
+      // contribution path but said nothing about the other self-serve
+      // contribution a contributor can make — offering this machine's
+      // compute — so a --json consumer that stops here got the work list,
+      // the walkthrough and the readiness read, yet no runnable "join as a
+      // node" pointer until it ran the contributor plan. Naming it here
+      // keeps the report's pointer set the same one every other surface
+      // answers with.
+      nodeJoin: CONTRIBUTOR_NODE_JOIN_COMMAND,
       ...(checkoutElsewhere === null ? {} : { checkoutElsewhere }),
       ...(checkoutRemotes === undefined ? {} : { checkoutRemotes }),
       // `checkoutRemoteFix` rides only the withheld verdict: the same
@@ -737,14 +748,18 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
         : 'file a bug or feature request and ask for the agent-ready label';
       console.log(`No pickable items — ${scope}. To put work on this list, ${route} once the expected outcome and a way to verify it are clear; triage details: docs/COMMUNITY.md#how-feedback-gets-triaged.`);
     }
-    // The footer names the tracker, the flow doc's fetchable URL and the
-    // readiness command, not only the repo-relative path: this command is the
-    // work-discovery surface a contributor runs before cloning, so a text
-    // reader with no checkout still gets a link that resolves and the same
-    // "is my machine ready" pointer the JSON report's `readiness` field and
-    // every other contributor surface carry. The repo-relative `guide` path
-    // stays in the JSON report for consumers inside a clone.
-    console.log(`Open work for a contributor — pick an item and work it on a fork of ${SUPPLY_REPO_URL}; the contribution flow: ${SUPPLY_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}; contributor readiness: ${CONTRIBUTOR_READINESS_COMMAND}. Suggestions only — nothing was written.`);
+    // The footer names the tracker, the flow doc's fetchable URL, the
+    // readiness command and the compute join, not only the repo-relative
+    // path: this command is the work-discovery surface a contributor runs
+    // before cloning, so a text reader with no checkout still gets a link
+    // that resolves, the same "is my machine ready" pointer the JSON
+    // report's `readiness` field and every other contributor surface carry,
+    // and the same works-today compute join the JSON report's `nodeJoin`
+    // field and every other contributor --json surface carry — code via a
+    // fork pull request and compute via node join are the two self-serve
+    // contributions, and the footer names both. The repo-relative `guide`
+    // path stays in the JSON report for consumers inside a clone.
+    console.log(`Open work for a contributor — pick an item and work it on a fork of ${SUPPLY_REPO_URL}; the contribution flow: ${SUPPLY_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}; contributor readiness: ${CONTRIBUTOR_READINESS_COMMAND}; offer this machine's compute: ${CONTRIBUTOR_NODE_JOIN_COMMAND}. Suggestions only — nothing was written.`);
     return 0;
   }
   // The lane id is the work market's: a leading letter, then letters, digits
