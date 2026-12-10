@@ -179,7 +179,7 @@ function memo(): LeaderMemo {
   };
 }
 
-function leaderMsg(over: Record<string, unknown>): Record<string, unknown> {
+function leaderMsg(over: Partial<LeaderThreadMessage> & { id: string }): LeaderThreadMessage {
   return { at: new Date().toISOString(), from: 'leader', channel: 'telegram', kind: 'message', text: 'hi', ...over };
 }
 
@@ -398,6 +398,24 @@ describe('queue: informational messages never wait for an unanswered question', 
     const [r] = listRequests({ kind: 'fleet-digest' });
     expect(r!.status).toBe('expired');
     expect(r!.expiredReason).toMatch(/send failed 3 times/);
+  });
+
+  it('a question the transport keeps rejecting is expired after 3 tries, freeing the question slot', async () => {
+    failSends = true;
+    postRequest({ kind: 'manager-approval', type: 'approval', text: 'Merge X?', options: ['Yes', 'No'] });
+    postRequest({ kind: 'test-question', type: 'question', text: 'Next question?', options: ['a', 'b'] });
+    for (let i = 0; i < 3; i++) await runCommsCycle(cfg(), fastCycle);
+    const [stuck] = listRequests({ kind: 'manager-approval' });
+    expect(stuck!.status).toBe('expired');
+    expect(stuck!.expiredReason).toMatch(/send failed 3 times/);
+    expect(stuck!.sentAt).toBeUndefined();
+    // The queued question never reached the send slot while the approval held it.
+    expect(listRequests({ kind: 'test-question' })[0]!.sendFailures).toBeUndefined();
+    // Transport back: the slot is free, so the next question goes out.
+    failSends = false;
+    const result = await runCommsCycle(cfg(), fastCycle);
+    expect(result.sent).toBe(1);
+    expect(outstanding()?.kind).toBe('test-question');
   });
 });
 
@@ -777,6 +795,8 @@ describe('change-driven digest', () => {
       events: [],
       seats: [{ seatId: 'claude-a', label: 'Claude A', exhausted, resetHint: exhausted ? 'resets 3pm' : null }],
       autonomy: { on: true, mode: 'autonomous' },
+      mergeCountUnavailable: false,
+      fleet: null,
     });
     const first = planChangeDigest(null, seats(false), NOW);
     const hit = planChangeDigest(first.next, seats(true), NOW + 3_600_000);
@@ -790,6 +810,8 @@ describe('change-driven digest', () => {
       events: [{ key: `memo:${MEMO_ID}`, kind: 'memo', at: hoursAgo(1), text: MEMO_ID, work: false }],
       seats: null,
       autonomy: { on: true, mode: 'autonomous' },
+      mergeCountUnavailable: false,
+      fleet: null,
     };
     const first = planChangeDigest({
       v: 1, lastCheckAt: hoursAgo(6), lastSentAt: null, lastActivityAt: hoursAgo(3),
@@ -800,7 +822,7 @@ describe('change-driven digest', () => {
   });
 
   it('idle > 24h: exactly one honest line per idle stretch, naming the next setup step', () => {
-    const idle: DigestFacts = { events: [], seats: null, autonomy: { on: false, mode: null } };
+    const idle: DigestFacts = { events: [], seats: null, autonomy: { on: false, mode: null }, mergeCountUnavailable: false, fleet: null };
     const first = planChangeDigest(null, idle, NOW);
     expect(first.text).toBe('Fleet idle 24h+: autonomy is off — next step: `phm authority setup`.');
     const later = planChangeDigest(first.next, idle, NOW + 30 * 3_600_000);
