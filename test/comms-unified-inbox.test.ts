@@ -62,6 +62,7 @@ import type { SentReceipt } from '../src/core/agents/slack-reply-binding.js';
 import type { DevinTaskInventory } from '../src/core/devin/store.js';
 import type { DevinTaskV1 } from '../src/core/devin/types.js';
 import type { SlackRequestTraceRead, SlackTraceRow } from '../src/core/agents/slack-request-trace.js';
+import type { SlackOutboundRead, SlackOutboundRow } from '../src/core/agents/slack-outbound.js';
 import type { LeaderThreadUndeliveredItem, LeaderThreadUndeliveredRead } from '../src/core/vision/leader-thread.js';
 import type { LeaderNetworkDigestFact, LeaderNetworkRequestFact, LeaderNetworkStateRead } from '../src/core/agents/leader-network-read.js';
 import type { LeaderReplyPending, LeaderRepliesLedgerRead } from '../src/core/comms/leader-replies-ledger.js';
@@ -4159,6 +4160,164 @@ describe('readUnifiedInbox slack replies', () => {
       readSlackReplies: seam, filter: { kind: 'slack-reply-uncertain' },
     });
     expect(byKind.items.map(i => i.id)).toEqual([`slack-replies:${CH}:1762000002.000300`]);
+  });
+});
+
+describe('readUnifiedInbox slack outbound', () => {
+  const at = (msAgo: number): string => new Date(now - msAgo).toISOString();
+  const delivery = (over: Partial<Extract<SlackOutboundRow, { kind: 'delivery' }>> = {}): SlackOutboundRow => ({
+    at: at(60_000), kind: 'delivery', status: 'refused',
+    reason: 'unsupported-body-kind', topic: 'fleet-ops', envelopeId: 'env-1', ...over,
+  });
+  const pass = (over: Partial<Extract<SlackOutboundRow, { kind: 'notice-pass' }>> = {}): SlackOutboundRow => ({
+    at: at(60_000), kind: 'notice-pass', status: 'board-unavailable', reason: 'board-read-failed',
+    planned: 4, sent: 0, failed: 0, skipped: 4, ...over,
+  });
+  const journal = (entries: SlackOutboundRow[], over: Partial<SlackOutboundRead> = {}): SlackOutboundRead =>
+    ({ state: 'ok', entries, ...over });
+  const pinned = {
+    readRequests: () => ({ status: 'missing' as const, requests: [] }),
+  };
+  const readWith = (readSlackOutbound: () => SlackOutboundRead) =>
+    readUnifiedInbox({ runsDir, busRoot, now: () => now, ...pinned, readSlackOutbound });
+
+  it('lists adverse delivery and pass outcomes as warn cell items and keeps proved rows out', async () => {
+    const inbox = await readWith(() => journal([
+      // Two refused sends on one topic+reason fold to a single cell item.
+      delivery(),
+      delivery({ at: at(30_000), envelopeId: 'env-2' }),
+      // A retried send of the same envelope is one event, not two.
+      delivery({ at: at(10_000), envelopeId: 'env-1' }),
+      // An unproven send on another topic is its own cell.
+      delivery({ status: 'uncertain', reason: 'transport-or-storage-unavailable', topic: 'fleet-alerts', envelopeId: 'env-3' }),
+      // A halted pass cell.
+      pass(),
+      pass({ at: at(20_000), reason: 'board-read-failed' }),
+      // A degraded pass: completed but recorded failed notices.
+      pass({ status: 'completed', reason: undefined, failed: 2, sent: 2, skipped: 0 }),
+      // Context rows never list: proved deliveries, dry-run and clean passes.
+      delivery({ status: 'sent', reason: undefined, envelopeId: 'env-4' }),
+      delivery({ status: 'duplicate', reason: undefined, envelopeId: 'env-5' }),
+      pass({ status: 'dry-run', reason: undefined }),
+      pass({ status: 'completed', reason: undefined, failed: 0, sent: 4, skipped: 0 }),
+    ]));
+    expect(inbox.sources['slack-outbound']).toEqual({ state: 'healthy', pending: 4 });
+    const items = inbox.items.filter(i => i.source === 'slack-outbound');
+    expect(items).toHaveLength(4);
+    const refused = items.find(i => i.kind === 'slack-send-refused')!;
+    expect(refused).toMatchObject({
+      severity: 'warn', blocking: false,
+      title: 'Slack sends refused',
+      since: at(10_000), expiresAt: null,
+      act: ['phm channels slack status --json', 'phm channels slack run --seconds 60 --json', 'phm fleet slack-trace --json'],
+    });
+    // 3 rows but env-1's retry collapses: 2 distinct sends.
+    expect(refused.detail).toContain('3 refused outcomes across 2 distinct sends');
+    expect(refused.detail).toContain('topic fleet-ops');
+    expect(refused.detail).toContain('reason unsupported-body-kind');
+    const uncertain = items.find(i => i.kind === 'slack-send-uncertain')!;
+    expect(uncertain.detail).toContain('topic fleet-alerts');
+    expect(uncertain.detail).toContain('reason transport-or-storage-unavailable');
+    const halted = items.find(i => i.kind === 'slack-notice-halted')!;
+    expect(halted).toMatchObject({
+      title: 'Slack claim-notice pass halted',
+      act: ['phm fleet claim-notices --dry-run --json', 'phm channels slack status --json'],
+    });
+    expect(halted.detail).toContain('2 claim-notice passes');
+    expect(halted.detail).toContain('board-unavailable');
+    const degraded = items.find(i => i.kind === 'slack-notice-degraded')!;
+    expect(degraded.title).toBe('Slack claim-notice pass degraded');
+    expect(degraded.detail).toContain('failed 2');
+    expect(degraded.detail).toContain('sent 2');
+    // Journal rows carry ids, statuses, reasons, topics and pass tallies
+    // only — never message text.
+    expect(JSON.stringify(items)).not.toContain('env-1');
+  });
+
+  it('keeps cells apart by status, reason and topic and orders newest first', async () => {
+    const inbox = await readWith(() => journal([
+      delivery({ reason: 'policy-a', topic: 'fleet-ops', envelopeId: 'e1' }),
+      delivery({ reason: 'policy-b', topic: 'fleet-ops', envelopeId: 'e2', at: at(50_000) }),
+      delivery({ reason: 'policy-a', topic: 'fleet-alerts', envelopeId: 'e3', at: at(40_000) }),
+      delivery({ reason: 'policy-a', topic: 'fleet-ops', status: 'uncertain', envelopeId: 'e4', at: at(30_000) }),
+    ]));
+    const items = inbox.items.filter(i => i.source === 'slack-outbound');
+    expect(items).toHaveLength(4);
+    // The most recently seen cell sorts first in the pending list.
+    expect(items.map(i => i.since)).toEqual([at(30_000), at(40_000), at(50_000), at(60_000)]);
+    // Item ids are stable cell identities — counts and timestamps never enter the hash.
+    const again = await readWith(() => journal([
+      delivery({ reason: 'policy-a', topic: 'fleet-ops', envelopeId: 'e9', at: at(5_000) }),
+    ]));
+    const stillThere = again.items.filter(i => i.source === 'slack-outbound' && i.kind === 'slack-send-refused');
+    expect(stillThere).toHaveLength(1);
+    expect(stillThere[0]!.id).toBe(items.find(i => i.kind === 'slack-send-refused' && i.detail?.includes('topic fleet-ops') && i.detail.includes('policy-a'))!.id);
+  });
+
+  it('drops rows outside the trailing day and beyond the future-skew allowance', async () => {
+    const inbox = await readWith(() => journal([
+      delivery({ at: at(24 * 3_600_000 + 60_000), envelopeId: 'old' }),
+      delivery({ at: new Date(now + 120_000).toISOString(), envelopeId: 'future' }),
+      delivery({ at: at(60_000), envelopeId: 'fresh' }),
+    ]));
+    const items = inbox.items.filter(i => i.source === 'slack-outbound');
+    expect(items).toHaveLength(1);
+    expect(items[0]!.detail).toContain('1 refused outcome across 1 distinct send');
+    expect(items[0]!.since).toBe(at(60_000));
+  });
+
+  it('scrubs and bounds the recorded reason and topic before quoting them', async () => {
+    const secret = `sk-ant-api03-${'x'.repeat(24)}`;
+    const inbox = await readWith(() => journal([
+      delivery({ reason: `policy refused ${secret}`, topic: `fleet-ops ${secret}`, envelopeId: 'e1' }),
+      pass({ reason: `halted ${secret}` }),
+    ]));
+    const items = inbox.items.filter(i => i.source === 'slack-outbound');
+    expect(items).toHaveLength(2);
+    const text = JSON.stringify(items);
+    expect(text).not.toContain(secret);
+    expect(text).toContain('[REDACTED]');
+  });
+
+  it('reports the journal state as the source state, never a fabricated healthy', async () => {
+    const missing = await readWith(() => journal([], { state: 'missing' }));
+    expect(missing.sources['slack-outbound']).toEqual({ state: 'missing', pending: 0 });
+    const degraded = await readWith(() => journal([delivery()], { state: 'degraded' }));
+    expect(degraded.sources['slack-outbound']).toEqual({ state: 'degraded', pending: 1 });
+    expect(degraded.items.filter(i => i.source === 'slack-outbound')).toHaveLength(1);
+    // An ok read whose bounded projection omitted rows, or that skipped
+    // damaged lines, is a floor — degraded, never healthy.
+    const omitted = await readWith(() => journal([delivery()], { projectionOmitted: true }));
+    expect(omitted.sources['slack-outbound']).toEqual({ state: 'degraded', pending: 1 });
+    const skipped = await readWith(() => journal([delivery()], { skipped: 2 }));
+    expect(skipped.sources['slack-outbound']).toEqual({ state: 'degraded', pending: 1 });
+  });
+
+  it('reports unavailable on a throwing seam while other sources still list', async () => {
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
+    const inbox = await readUnifiedInbox({
+      runsDir, busRoot, now: () => now, ...pinned,
+      readSlackOutbound: () => { throw new Error('boom'); },
+    });
+    expect(inbox.sources['slack-outbound']).toEqual({ state: 'unavailable', pending: null });
+    expect(inbox.items.filter(i => i.source === 'slack-outbound')).toHaveLength(0);
+    expect(inbox.items.filter(i => i.source === 'needs-you')).toHaveLength(1);
+  });
+
+  it('filters by its own source and kinds like every other source', async () => {
+    const seam = () => journal([delivery(), pass()]);
+    const bySource = await readUnifiedInbox({
+      runsDir, busRoot, now: () => now, ...pinned,
+      readSlackOutbound: seam, filter: { source: 'slack-outbound' },
+    });
+    expect(bySource.items).toHaveLength(2);
+    expect(bySource.filter).toEqual({ source: 'slack-outbound' });
+    const byKind = await readUnifiedInbox({
+      runsDir, busRoot, now: () => now, ...pinned,
+      readSlackOutbound: seam, filter: { kind: 'slack-notice-halted' },
+    });
+    expect(byKind.items.map(i => i.kind)).toEqual(['slack-notice-halted']);
+    expect(byKind.items[0]!.title).toBe('Slack claim-notice pass halted');
   });
 });
 
