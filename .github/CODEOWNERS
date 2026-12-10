@@ -767,6 +767,8 @@
 /test/improve-incident-lane-backlog.test.ts @masonwyatt23
 /test/improve-incident-ledger-backlog.test.ts @masonwyatt23
 /test/improve-installs-backlog.test.ts @masonwyatt23
+/test/improve-invent-pass-backlog.test.ts @masonwyatt23
+/test/improve-invent-pass-journal.test.ts @masonwyatt23
 /test/improve-jev-backlog.test.ts @masonwyatt23
 /test/improve-job-control-backlog.test.ts @masonwyatt23
 /test/improve-job-cost-backlog.test.ts @masonwyatt23

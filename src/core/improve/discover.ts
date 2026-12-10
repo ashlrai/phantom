@@ -4663,6 +4663,7 @@ import { telemetrySyncPassBacklogItems } from './telemetry-sync-pass-backlog.js'
 import { fleetEvidencePassBacklogItems } from './fleet-evidence-pass-backlog.js';
 import { evalPrsExportPassBacklogItems } from './eval-prs-export-pass-backlog.js';
 import { visitSyncPassBacklogItems } from './visit-sync-pass-backlog.js';
+import { inventPassBacklogItems } from './invent-pass-backlog.js';
 import { telemetryFieldBacklogItems } from './telemetry-field-backlog.js';
 import { toolCalledBacklogItems } from './tool-called-backlog.js';
 import { decisionBacklogItems } from './decision-backlog.js';
@@ -9984,6 +9985,39 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // fleet's own repository since the journal describes this install's
   // machinery.
   await feed('visitSyncPassBacklogItems', () => visitSyncPassBacklogItems({ repo }));
+
+  // Generative invent pass journal
+  // (<runs>/metrics/improve-invent.jsonl): the daemon's invent tick
+  // phase — runInventCycle on every resident tick while
+  // foundry.generative is armed and a frontier planning client
+  // resolves, inventing bold compositional work for the enrolled repos
+  // and enqueueing it into the backlog — ended in a result the caller
+  // read for one bit (enqueued > 0 → rescan the backlog) and dropped:
+  // the per-repo catch swallows producer failures by design, the
+  // persist gate's refusals and mid-cycle authority lapses were
+  // uncounted, and a pass that threw after the frontier probe left
+  // only the tick ledger's phase bit, so a cycle where every repo's
+  // invent call threw, whose enqueues kept being refused or whose
+  // pass kept failing looked identical to a healthy quiet cycle.
+  // InventCycleResult now carries the bounded observation verdict
+  // state plus the 'ran'-only degraded counters, and
+  // appendInventPass journals every completed pass — healthy passes
+  // included, so the journal doubles as the pass's heartbeat — plus
+  // 'pass-error' rows for passes that reported or threw a failure; a
+  // signal cell ('pass-error', 'authority-refused', 'no-repos',
+  // 'repo-errors', 'authority-skips', 'persist-refusals') emits only at
+  // the recurring bars of three adverse rows across two distinct UTC
+  // days inside the window AND only while the signal's last sighting
+  // sits inside the 24-hour recency bound with no clean pass after it
+  // — a recovered condition never queues a session. There is
+  // deliberately no stall item: the pass runs only while generative is
+  // armed with a resolvable frontier client on the tick cadence, so
+  // silence is a designed absence this fold cannot distinguish from a
+  // dead daemon. A missing journal reads as empty while an unreadable
+  // one emits the degraded-source item alone, and items emit only for
+  // the fleet's own repository since the journal describes this
+  // install's machinery.
+  await feed('inventPassBacklogItems', () => inventPassBacklogItems({ repo }));
 
   // Agent tool-call telemetry (same $ASHLR_HOME/metrics/events.jsonl
   // journal): the tool.called kind records one row per attempted tool
