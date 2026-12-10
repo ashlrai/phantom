@@ -605,6 +605,41 @@ describe('runCommsCycle', () => {
     });
   });
 
+  it('ignores a leading-integer reply with trailing text (safe start)', async () => {
+    await withPlatform('darwin', async () => {
+      const cfg = cfgEnabled(HANDLE);
+      const id = postRequest({ kind: 'gate', type: 'question', text: 'Merge?', options: ['yes', 'no'] });
+      markSent(id);
+
+      const nowMs = Date.now();
+      const ns = unixMsToAppleNs(nowMs + 1_000);
+      // Same swallow the Telegram NUMERIC_ANSWER_RE guards: "2 things…" opens
+      // with a digit but is conversation, never an option pick.
+      _injectStdout = `2 things I want you to see|${ns}\n`;
+
+      const result = await runCommsCycle(cfg);
+      expect(result.resolved).toBe(0);
+      expect(outstanding()?.id).toBe(id);
+    });
+  });
+
+  it('still resolves a punctuated numeric reply', async () => {
+    await withPlatform('darwin', async () => {
+      const cfg = cfgEnabled(HANDLE);
+      const id = postRequest({ kind: 'gate', type: 'question', text: 'Merge?', options: ['yes', 'no'] });
+      markSent(id);
+
+      const nowMs = Date.now();
+      const ns = unixMsToAppleNs(nowMs + 1_000);
+      _injectStdout = `2.|${ns}\n`;
+
+      const result = await runCommsCycle(cfg);
+      expect(result.resolved).toBe(1);
+      const r = listRequests({ status: 'answered' }).find((x) => x.id === id);
+      expect(r!.answerIndex).toBe(1);
+    });
+  });
+
   it('invokes resolution handler when a request is resolved', async () => {
     await withPlatform('darwin', async () => {
       const cfg = cfgEnabled(HANDLE);
