@@ -17,6 +17,7 @@ import {
   type LaneEmptyCausesV1,
 } from '../core/fleet/lane-empty-causes.js';
 import { readDispatchEventsLog } from './fleet-lane-streaks.js';
+import { jobsTailNote } from '../core/fleet/report-ledger.js';
 
 const LEDGER_TAIL = 8 * 1024 * 1024;
 const FILE_TAIL = 64 * 1024;
@@ -25,10 +26,13 @@ const usage = `phm fleet empty-causes --lane <lane> [--last N] [--rate-window N]
 Read-only. Classifies the lane's newest N (default ${EMPTY_CAUSES_DEFAULT_LIMIT}) empty runs as
 duplicate-landed, prompt-unclear, launch-auth-error, timeout or no-diff, and reports the
 empty rate over its newest --rate-window (default ${EMPTY_CAUSES_DEFAULT_RATE_WINDOW}) ended launches.
+Reads only the newest 8 MiB of metrics/jobs.jsonl and reports ledgerTruncated when older rows were cut.
 Exit 2 when --max-rate is given and the rate is above it.`;
 
-/** Tail of a regular file (no symlinks); null when absent or unreadable. */
-export async function readTail(path: string, size: number): Promise<string | null> {
+/** Tail of a regular file (no symlinks); null when absent or unreadable.
+ * `truncated` marks a file larger than the bound — the cut flag the jobs
+ * ledger read discloses as ledgerTruncated. */
+async function readTailInner(path: string, size: number): Promise<{ text: string; truncated: boolean } | null> {
   let file;
   try {
     file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -39,8 +43,13 @@ export async function readTail(path: string, size: number): Promise<string | nul
     const { bytesRead } = await file.read(bytes, 0, length, info.size - length);
     const text = bytes.subarray(0, bytesRead).toString('utf8');
     // A cut tail starts mid-line; drop the torn first line.
-    return info.size > size ? text.slice(text.indexOf('\n') + 1) : text;
+    return { text: info.size > size ? text.slice(text.indexOf('\n') + 1) : text, truncated: info.size > size };
   } catch { return null; } finally { await file?.close(); }
+}
+
+/** Tail of a regular file (no symlinks); null when absent or unreadable. */
+export async function readTail(path: string, size: number): Promise<string | null> {
+  return (await readTailInner(path, size))?.text ?? null;
 }
 
 async function isFile(path: string): Promise<boolean> {
@@ -96,10 +105,12 @@ export async function cmdFleetEmptyCauses(args: string[], deps: FleetEmptyCauses
   const runs = deps.runsDir ?? (process.env.ASHLR_RUNS_DIR?.trim() || join(homedir(), '.ashlr-runs'));
   const worktrees = deps.worktreesDir ?? (process.env.ASHLR_WT_DIR?.trim() || join(homedir(), 'Projects/ashlrai/wt'));
   const nowMs = (deps.now ?? Date.now)();
-  const [eventsText, jobsText] = await Promise.all([
+  const [eventsText, jobsRead] = await Promise.all([
     readDispatchEventsLog(runs).catch(() => null),
-    readTail(join(runs, 'metrics', 'jobs.jsonl'), LEDGER_TAIL),
+    readTailInner(join(runs, 'metrics', 'jobs.jsonl'), LEDGER_TAIL),
   ]);
+  const jobsText = jobsRead?.text ?? null;
+  const jobsTruncated = jobsRead?.truncated === true;
   const candidates = laneEmptyCandidates(eventsText, jobsText, lane, limit);
   const evidence = new Map<string, EmptyJobEvidence>();
   for (let offset = 0; offset < candidates.length; offset += 16) {
@@ -108,8 +119,11 @@ export async function cmdFleetEmptyCauses(args: string[], deps: FleetEmptyCauses
     batch.forEach((candidate, index) => evidence.set(candidate.job, read[index]!));
   }
   const report = buildLaneEmptyCauses({ lane, nowMs, limit, rateWindow, eventsText, jobsText, candidates, evidence });
-  if (json) out(JSON.stringify(report));
-  else for (const line of humanLines(report)) out(line);
+  if (json) out(JSON.stringify({ ...report, ledgerTruncated: jobsTruncated }));
+  else {
+    const note = jobsTailNote(jobsTruncated, LEDGER_TAIL);
+    for (const line of [...(note === null ? [] : [note]), ...humanLines(report)]) out(line);
+  }
   return maxRate !== null && report.rate.rate !== null && report.rate.rate > maxRate ? 2 : 0;
 }
 

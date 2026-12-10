@@ -14,6 +14,7 @@ import { readReadyRecuts } from '../core/fleet/ready-recut.js';
 import { readReadyTargetInflight } from '../core/fleet/ready-target-inflight.js';
 import { readReadyInflight } from '../core/fleet/ready-inflight.js';
 import { readTail } from '../core/metrics/loop-collect.js';
+import { jobsTailNote } from '../core/fleet/report-ledger.js';
 import { readPromptTexts } from '../core/fleet/prompt-texts.js';
 import { readReadyAdmission } from '../core/fleet/ready-admission.js';
 import { readReadyWorktrees } from '../core/fleet/ready-worktree.js';
@@ -50,7 +51,9 @@ dispatchd status document — a stale snapshot is reported as the last
 published state, never as live. Exit 1 if any lane has more free slots
 than launchable jobs plus lane-open supply on a fresh snapshot; exit 2
 when the verdict is unknown or queue data cannot be read — a missing,
-unreadable or invalid status.json names the probed path.`;
+unreadable or invalid status.json names the probed path. The gate folds
+read only the newest 32 MiB of metrics/jobs.jsonl and the report carries
+ledgerTruncated when older rows were cut.`;
 
 async function read(path: string, optional = false, maxBytes = MAX_BYTES): Promise<string> {
   try {
@@ -263,10 +266,13 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   const openRows = plan.openRows;
   if (json) console.log(JSON.stringify({
     schema: SCHEMA, readOnly: true, fillerHold: hold, openRows,
-    statusAsOf: plan.statusAsOf, statusFresh: plan.statusFresh, lanes: rows,
+    statusAsOf: plan.statusAsOf, statusFresh: plan.statusFresh,
+    ledgerTruncated: jobsRead?.truncated === true, lanes: rows,
   }));
   else {
-    console.log(rows.map(l => laneText(l)).join('\n') || 'No lanes.');
+    const note = jobsTailNote(jobsRead?.truncated === true, JOBS_TAIL_BYTES);
+    const body = rows.map(l => laneText(l)).join('\n') || 'No lanes.';
+    console.log([note, body].filter((part): part is string => part !== null).join('\n'));
     if (openRows > 0) console.log(`${openRows} lane-open row(s) can start on any lane that accepts open work.`);
     if (plan.statusFresh === false) {
       console.log(plan.statusAsOf === null

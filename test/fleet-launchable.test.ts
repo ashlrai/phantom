@@ -597,4 +597,18 @@ describe('fleet launchable', () => {
     expect(error).toContain('Cannot read queue data');
     expect(error).not.toContain('status.json');
   });
+  it('discloses a cut jobs ledger as ledgerTruncated in JSON and a note in text', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    status({ alpha: { target: 1, running: 0 } });
+    writeFileSync(join(queue, 'ready.tsv'), row('RQ-OK', 'alpha', prompt));
+    mkdirSync(join(root, 'metrics'), { recursive: true });
+    // Over the 32 MiB gate-fold bound: one torn pad line the tail read drops.
+    writeFileSync(join(root, 'metrics', 'jobs.jsonl'), 'x'.repeat(32 * 1024 * 1024 + 16));
+    expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+    expect(report()).toMatchObject({ ledgerTruncated: true, lanes: [{ lane: 'alpha', launchable: 1 }] });
+    expect(await cmdFleetLaunchable([])).toBe(0);
+    expect(log.mock.calls.map((call: unknown[]) => String(call[0])).join('\n'))
+      .toContain('Job history covered only the newest 32 MiB of metrics/jobs.jsonl; older rows were not counted.');
+  });
 });

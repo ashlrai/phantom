@@ -57,6 +57,18 @@ describe('fleet filler', () => {
     ]);
   });
 
+  it('discloses a retained-tail cut as ledgerTruncated in JSON and a note in text', async () => {
+    const cut = async () => ({ lines: [row('launch'), row('precheck_skip', { code: 10 })], truncated: true });
+    expect(await fleetFiller(cut, now)).toMatchObject({ known: true, ledgerTruncated: true });
+    expect((await fleetFiller(async () => [row('launch')], now)).ledgerTruncated).toBe(false);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    expect(await cmdFleetFiller(['--json'], cut, now)).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)![0]))).toMatchObject({ ledgerTruncated: true });
+    expect(await cmdFleetFiller([], cut, now)).toBe(0);
+    expect(String(log.mock.calls.at(-1)![0])).toMatch(
+      /^Job history covered only the newest 3000 lines within the newest 8 MiB of metrics\/jobs\.jsonl; older rows were not counted\.\nRQ-PS: /);
+  });
+
   it('handles absent metrics, empty input, unsafe codes and prototype keys', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     expect(await cmdFleetFiller(['--json'], async () => { throw new Error('private'); }, now)).toBe(1);
