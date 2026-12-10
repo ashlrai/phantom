@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   emitTestSupplyCases,
+  emitTestSupplySnapshots,
   inventoryTestCases,
   TEST_CASE_INVENTORY_SCHEMA,
 } from '../src/core/driver/test-case-inventory.js';
@@ -23,6 +24,8 @@ function fixture(files: Record<string, string>): string {
 
 const titles = (root: string, repo = 'phantom') =>
   inventoryTestCases({ root, repo }).cases.map((c) => `${c.file} :: ${c.title}`);
+const todoTitles = (root: string, repo = 'phantom') =>
+  inventoryTestCases({ root, repo }).todos.map((c) => `${c.file} :: ${c.title}`);
 
 describe('inventoryTestCases', () => {
   it('extracts vitest case titles across callee and modifier forms', () => {
@@ -65,8 +68,9 @@ describe('inventoryTestCases', () => {
       'test/example.test.ts :: simple case',
       'test/example.test.ts :: skipped case',
       'test/example.test.ts :: table row %s',
-      'test/example.test.ts :: todo case',
     ]);
+    // test.todo is the one fixture row that lands in the candidates partition.
+    expect(todoTitles(root)).toEqual(['test/example.test.ts :: todo case']);
   });
 
   it('never counts containers, dynamic titles, non-string args or lookalikes', () => {
@@ -128,6 +132,84 @@ describe('inventoryTestCases', () => {
       'test/alias.test.ts :: plain alias case',
       'test/alias.test.ts :: posix only case',
     ]);
+  });
+
+  it('partitions todo-mode cases out of existing and into candidates', () => {
+    const root = fixture({
+      'test/modes.test.ts': [
+        "import { describe, it, test } from 'vitest';",
+        "const flag = process.env.F;",
+        'const todoIt = test.todo;',
+        'const skipThenTodo = test.skip.todo;',
+        'const todoThenSkip = test.todo.skip;',
+        'const ambig = test.todo;',
+        'const ambig = test;',
+        "describe('suite', () => {",
+        "  test.todo('todo member', () => {});",
+        "  it.todo('todo it', () => {});",
+        "  todoIt('todo via const alias', () => {});",
+        "  test('title only, no implementation');",
+        "  it('title only with options', { retry: 2 });",
+        "  test('options todo', { todo: true }, () => {});",
+        "  test('v3 options position', () => {}, { todo: true });",
+        "  test.todo('todo with impl', () => {});",
+        "  test('real case', () => {});",
+        "  it('real case with options', { timeout: 5 }, () => {});",
+        "  it.skip('skipped real case', () => {});",
+        "  test.only('only real case', () => {});",
+        "  test('options skip wins', { skip: true }, () => {});",
+        "  test.todo('chain todo vetoed by options', { skip: true }, () => {});",
+        "  test.todo('chain todo vetoed by false', { todo: false }, () => {});",
+        "  test.todo('chain todo no handler', { todo: false });",
+        "  test('nonliteral todo option', { todo: flag }, () => {});",
+        "  test('shorthand todo option', { todo }, () => {});",
+        "  skipThenTodo('skip then todo stays skip', () => {});",
+        "  todoThenSkip('todo then skip stays skip', () => {});",
+        "  ambig('ambiguous alias stays run', () => {});",
+        '});',
+      ].join('\n'),
+    });
+    expect(titles(root)).toEqual([
+      'test/modes.test.ts :: ambiguous alias stays run',
+      'test/modes.test.ts :: chain todo vetoed by false',
+      'test/modes.test.ts :: chain todo vetoed by options',
+      'test/modes.test.ts :: nonliteral todo option',
+      'test/modes.test.ts :: only real case',
+      'test/modes.test.ts :: options skip wins',
+      'test/modes.test.ts :: real case',
+      'test/modes.test.ts :: real case with options',
+      'test/modes.test.ts :: shorthand todo option',
+      'test/modes.test.ts :: skip then todo stays skip',
+      'test/modes.test.ts :: skipped real case',
+      'test/modes.test.ts :: todo then skip stays skip',
+    ]);
+    expect(todoTitles(root)).toEqual([
+      'test/modes.test.ts :: chain todo no handler',
+      'test/modes.test.ts :: options todo',
+      'test/modes.test.ts :: title only with options',
+      'test/modes.test.ts :: title only, no implementation',
+      'test/modes.test.ts :: todo it',
+      'test/modes.test.ts :: todo member',
+      'test/modes.test.ts :: todo via const alias',
+      'test/modes.test.ts :: todo with impl',
+      'test/modes.test.ts :: v3 options position',
+    ]);
+  });
+
+  it('keeps a todo and a real case sharing one title in their own partitions', () => {
+    const root = fixture({
+      'test/shared.test.ts': [
+        "it.todo('shared title');",
+        "it('shared title', () => {});",
+        "test.todo('shared title');",
+        "test.todo('shared title');",
+      ].join('\n'),
+    });
+    const report = inventoryTestCases({ root, repo: 'phantom' });
+    expect(report.cases.map((c) => c.title)).toEqual(['shared title']);
+    expect(report.todos.map((c) => c.title)).toEqual(['shared title']);
+    // Two of the three todo rows collapse; the real case is a different partition.
+    expect(report.duplicateCases).toBe(2);
   });
 
   it('walks nested directories, skips build trees, and stamps repo + posix paths', () => {
@@ -229,5 +311,83 @@ describe('emitTestSupplyCases', () => {
     expect(known).toHaveLength(4);
     expect(fresh).toEqual(expect.arrayContaining(['brand new case one', 'brand new case two', 'brand new case three', 'brand new case four']));
     expect(fresh).not.toContain('already covered');
+  });
+
+  it("kind 'candidates' writes the todo partition the gate reads as --candidates", async () => {
+    const root = fixture({
+      'test/supply.test.ts': [
+        "it('already covered', () => {});",
+        "it.todo('declared but unwritten', () => {});",
+        "test('title only, no implementation');",
+        "test.todo('todo via options', { todo: true }, () => {});",
+        "test.todo('another declared case');",
+      ].join('\n'),
+    });
+    const dir = mkdtempSync(join(tmpdir(), 'test-case-emit-'));
+    const outPath = join(dir, 'candidates.json');
+    const report = emitTestSupplyCases({ root, repo: 'phantom', outPath, kind: 'candidates' });
+    expect(report.ok).toBe(true);
+    expect(report.kind).toBe('candidates');
+    expect(report.cases).toBe(4);
+    expect(report.todoCases).toBe(4);
+
+    const written = JSON.parse(readFileSync(outPath, 'utf8')) as TestSupplyCase[];
+    expect(written).toEqual([
+      { repo: 'phantom', file: 'test/supply.test.ts', title: 'another declared case' },
+      { repo: 'phantom', file: 'test/supply.test.ts', title: 'declared but unwritten' },
+      { repo: 'phantom', file: 'test/supply.test.ts', title: 'title only, no implementation' },
+      { repo: 'phantom', file: 'test/supply.test.ts', title: 'todo via options' },
+    ]);
+
+    // The emitted file is a valid --candidates input: feeding it with the
+    // --existing snapshot plans exactly the todo titles as fresh work.
+    const existingPath = join(dir, 'existing.json');
+    emitTestSupplyCases({ root, repo: 'phantom', outPath: existingPath });
+    const queuePath = join(dir, 'queue.md');
+    writeFileSync(queuePath, '# queue\n');
+    const run = await runTestSupply({ candidatesPath: outPath, existingPath, queuePath });
+    const fresh = run.plan.batches.flatMap((b) => b.titles);
+    expect(fresh).toEqual(expect.arrayContaining([
+      'another declared case',
+      'declared but unwritten',
+      'title only, no implementation',
+      'todo via options',
+    ]));
+    expect(fresh).not.toContain('already covered');
+  });
+});
+
+describe('emitTestSupplySnapshots', () => {
+  it('writes both partitions from one scan and reports each', () => {
+    const root = fixture({
+      'test/supply.test.ts': [
+        "it('real covered case', () => {});",
+        "it.todo('declared pending case', () => {});",
+        "test('title only pending case');",
+      ].join('\n'),
+    });
+    const dir = mkdtempSync(join(tmpdir(), 'test-case-snap-'));
+    const existingOut = join(dir, 'existing.json');
+    const candidatesOut = join(dir, 'candidates.json');
+    const reports = emitTestSupplySnapshots({ root, repo: 'phantom', existingOut, candidatesOut });
+    expect(reports.map((r) => r.kind)).toEqual(['existing', 'candidates']);
+    expect(reports[0]).toMatchObject({ ok: true, out: existingOut, cases: 1, todoCases: 2, filesScanned: 1 });
+    expect(reports[1]).toMatchObject({ ok: true, out: candidatesOut, cases: 2, todoCases: 2, filesScanned: 1 });
+    expect(JSON.parse(readFileSync(existingOut, 'utf8'))).toEqual([
+      { repo: 'phantom', file: 'test/supply.test.ts', title: 'real covered case' },
+    ]);
+    expect(JSON.parse(readFileSync(candidatesOut, 'utf8'))).toEqual([
+      { repo: 'phantom', file: 'test/supply.test.ts', title: 'declared pending case' },
+      { repo: 'phantom', file: 'test/supply.test.ts', title: 'title only pending case' },
+    ]);
+  });
+
+  it('writes only the requested partition when one destination is omitted', () => {
+    const root = fixture({ 'test/supply.test.ts': "it.todo('pending');" });
+    const dir = mkdtempSync(join(tmpdir(), 'test-case-snap-'));
+    const reports = emitTestSupplySnapshots({ root, repo: 'phantom', candidatesOut: join(dir, 'c.json') });
+    expect(reports).toHaveLength(1);
+    expect(reports[0]!.kind).toBe('candidates');
+    expect(() => readFileSync(join(dir, 'existing.json'), 'utf8')).toThrow();
   });
 });

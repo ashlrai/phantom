@@ -21,7 +21,11 @@ invents candidates:
 - `--candidates <cases.json>` — **required**. A JSON array of
   `{"repo","file","title"}` objects naming test cases that should exist
   (`title` is the exact test title or stable case identity; `file` a
-  `.test.*` path; `repo` the fleet repo label).
+  `.test.*` path; `repo` the fleet repo label). Generate the
+  todo-declaration class rather than hand-writing it:
+  `phm fleet test-supply --emit-candidates candidates.json` scans the
+  checkout's `*.test.*` files and writes the array (see
+  [Emitting the candidate snapshot](#emitting-the-candidate-snapshot)).
 - `--existing <cases.json>` — **required**. Same shape: cases already in
   the repository, from the caller's current snapshot. Dedup compares
   titles normalized (lowercased, whitespace-collapsed), so an honest
@@ -127,6 +131,15 @@ so `posixIt('...')` and `myTest.each(table)('...')` count; `let`/`var`
 bindings, destructured aliases and `describe`-scoped helpers that wrap
 `it` remain a stated blind spot.
 
+Every recognized call lands in one of two partitions. Todo-mode
+declarations — vitest's own proof that a case never verifies — emit
+under `--emit-candidates`; everything else, including `skip`/`only`/
+conditional cases whose titles are real coverage the dedup oracle must
+protect, emits under `--emit-existing`. A file holding both
+`test.todo('x')` and `it('x', fn)` reports the title in each partition:
+the real case still drops the candidate as `already-known` at plan time
+while the todo remains visible supply until someone writes it.
+
 The scan is bounded (file count, per-file bytes, total bytes) and skips
 dependency trees, VCS internals and build output; a truncated scan says
 so in the report rather than implying full coverage. Because
@@ -138,15 +151,53 @@ Emit mode is mutually exclusive with every consume-side flag
 (`--candidates`, `--existing`, `--active`, `--queue`, `--apply`); it
 writes only its output file.
 
+## Emitting the candidate snapshot
+
+`--candidates` is the other required input: `{repo,file,title}` triples
+naming cases that should exist. `--emit-candidates` is its producer for
+the one evidence class a checkout records itself — vitest's todo-mode
+declarations, the tests an author already wrote down as pending work:
+
+```sh
+phm fleet test-supply --emit-candidates candidates.json --json
+phm fleet test-supply --emit-existing existing.json --emit-candidates candidates.json \
+  --root /path/to/checkout --repo phantom
+```
+
+It scans the same bounded walk as `--emit-existing` and writes only the
+todo partition. A declaration is todo-mode when vitest's own mode
+resolution proves it: a `todo` flag anywhere in the callee chain
+(`test.todo`, `it.todo`, `const t = test.todo`) that no `skip`/`only`
+flag or literal option overrides — vitest folds chain flags and the
+options object per key, then `only` beats `skip` beats `todo`, so
+`test.todo.skip('x')` and `test.todo('x', {skip: true})` stay real
+cases. A literal `{todo: true}` in either options position
+(`test('x', {todo: true}, fn)` or the Vitest 3 `fn, options` order)
+declares todo directly, `{todo: false}` vetoes it, and any non-literal
+value resolves to doubt — which always lands in `existing`, never
+`candidates`, because a false candidate mints duplicate work. A call
+with no implementation argument at all — `test('name')`,
+`it('name', {retry: 2})` — is todo at run time too and counts the same
+way. `skipIf`/`runIf` gates count as `skip`, which outranks `todo`.
+
+The two emit flags may be given together; the pair shares one checkout
+scan for both partitions, and dual `--json` reports arrive as a
+two-element array. What this class honestly is: pending-work
+declarations, not failing coverage. The planner still applies every
+rule — dedup against `existing`, `below-minimum` withholding,
+`file-busy` drops — so a file needs at least four todo declarations
+before a batch mints.
+
 ## What is still missing
 
-The `existing` snapshot now has a generator; the `candidates` side is
-still agent-derived. No journal records missing-case `{repo, file,
+Both snapshot inputs now have checkout producers covering the
+vitest-declared evidence class. What remains agent-derived is every
+other evidence class: no journal records missing-case `{repo, file,
 title}` evidence — `review-signals.jsonl` journals finding counts only,
-never bodies or paths, and the CI flake journals name tests that already
-exist — so candidates must be derived by an agent from evidence it can
-name and written to the JSON inputs above. No scheduled consumer runs
-the gate either.
+never bodies or paths, and the CI flake journals name tests that
+already exist — so candidates beyond todo declarations must still be
+derived by an agent from evidence it can name and written to the JSON
+inputs above. No scheduled consumer runs the gate either.
 
 Until a minted id lands, `phm improve discover` keeps reporting the gap:
 `src/core/improve/test-supply-backlog.ts` reads the runs dir's retained

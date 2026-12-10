@@ -1931,13 +1931,13 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   checkout — and the regression-test supply seam's dormancy, the
   DRIVER-3 restockTestQueue/generateTestSupply pair that mints
   RQ-TESTSUPPLY- P1 missing-case batches behind the reviewed
-  `phm fleet test-supply` gate but still has no candidate producer
-  and no scheduled consumer (candidates are caller-supplied {repo,
-  file, title} triples no journal records), read against the runs
-  dir's retained queue/router-queue.md window: zero recorded
-  RQ-TESTSUPPLY- job ids means the designed supply never queued work,
-  otherwise only visible by reading the seam's source and the queue
-  by hand. A degraded queue yields no items, a truncated tail is
+  `phm fleet test-supply` gate, which now has one candidate producer
+  (--emit-candidates covers the vitest todo-declaration class) but no
+  producer for the other evidence classes and no scheduled consumer,
+  read against the runs dir's retained queue/router-queue.md window:
+  zero recorded RQ-TESTSUPPLY- job ids means the designed supply never
+  queued work, otherwise only visible by reading the seam's source and
+  the queue by hand. A degraded queue yields no items, a truncated tail is
   stated as a lower bound, and the item emits only for the fleet's own
   repository since the runs dir describes this install's phantom
   checkout.

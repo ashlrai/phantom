@@ -11084,9 +11084,11 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   await feed('researchIntakeBacklogItems', () => researchIntakeBacklogItems({ repo }));
 
   // Regression-test supply starvation: the DRIVER-3 test-supply seam
-  // (restockTestQueue/generateTestSupply) has no production caller and
-  // no candidate producer — candidates are caller-supplied {repo, file,
-  // title} triples no journal records — so the designed supply of
+  // (restockTestQueue/generateTestSupply) has a reviewed production
+  // caller — `phm fleet test-supply` — and one candidate producer,
+  // --emit-candidates for the todo-declaration class, but no journal
+  // records missing-case {file, title} evidence for the other classes
+  // and no scheduled consumer runs the gate, so the designed supply of
   // missing-case regression tests can sit unwired forever. The feed
   // censuses RQ-TESTSUPPLY- ids in the retained router-queue.md
   // window: zero means the seam never queued work. Degraded queues

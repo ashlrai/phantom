@@ -9,12 +9,16 @@
  * shared research-digest lock via restockTestQueue. Dry-run by default:
  * no writes, no network, no model calls; candidates are never invented.
  *
- * `--emit-existing <cases.json>` is the producer half for the `existing`
- * input: it scans `--root` (default the fleet checkout convention) for
- * declared vitest case titles and writes the {repo,file,title} array the
- * gate dedups against — the snapshot no hand-written JSON could produce.
+ * `--emit-existing <cases.json>` and `--emit-candidates <cases.json>`
+ * are the producer halves for the two inputs: they scan `--root`
+ * (default the fleet checkout convention) for declared vitest case
+ * titles and write the {repo,file,title} arrays the gate consumes —
+ * `--emit-existing` the non-todo cases it dedups against,
+ * `--emit-candidates` the todo-mode declarations that are the supply.
  * Emit mode takes no candidate/queue flags and writes only its output
- * file. Exit codes: 0 ok, 1 unreadable input or apply failure, 2 bad usage.
+ * file(s); both emit flags may be given together and then share one
+ * checkout scan.
+ * Exit codes: 0 ok, 1 unreadable input or apply failure, 2 bad usage.
  */
 import { resolve } from 'node:path';
 
@@ -23,11 +27,13 @@ import {
   runTestSupply,
   type TestSupplyRunReport,
 } from '../core/driver/test-supply-run.js';
+import type { TestSupplyCasesEmitReport } from '../core/driver/test-case-inventory.js';
 import { sanitizeCommandLine } from '../core/verse/shell-integration.js';
 
 const USAGE = `Usage: phm fleet test-supply --candidates <cases.json> --existing <cases.json>
        [--active <files.json>] [--queue <queue.md>] [--apply] [--json]
        phm fleet test-supply --emit-existing <cases.json>
+       [--emit-candidates <cases.json>]
        [--root <checkout>] [--repo <label>] [--json]
 
 Dry-run prints the RQ-TESTSUPPLY plan; --apply appends the minted lines to
@@ -36,7 +42,8 @@ research-digest lock. Inputs are JSON arrays of caller-supplied
 {repo,file,title} evidence — never invented titles.
 
 --emit-existing scans the checkout's *.test.* files and writes the
-{repo,file,title} array --existing consumes (default root
+{repo,file,title} array --existing consumes; --emit-candidates writes the
+todo-mode declarations --candidates consumes (default root
 ~/Projects/ashlrai/phantom, default repo label 'phantom').`;
 
 const display = (value: string): string => sanitizeCommandLine(value).replace(/\n+/g, ' ');
@@ -47,6 +54,7 @@ interface Flags {
   active?: string;
   queue?: string;
   emitExisting?: string;
+  emitCandidates?: string;
   root?: string;
   repo?: string;
   apply: boolean;
@@ -55,7 +63,7 @@ interface Flags {
 
 function parseArgs(args: string[]): Flags | 'help' | 'usage' {
   const flags: Flags = { apply: false, json: false };
-  const valueFlags = new Set(['--candidates', '--existing', '--active', '--queue', '--emit-existing', '--root', '--repo']);
+  const valueFlags = new Set(['--candidates', '--existing', '--active', '--queue', '--emit-existing', '--emit-candidates', '--root', '--repo']);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--help' || arg === '-h') return 'help';
@@ -70,6 +78,7 @@ function parseArgs(args: string[]): Flags | 'help' | 'usage' {
       case '--active': if (flags.active !== undefined) return 'usage'; flags.active = value; break;
       case '--queue': if (flags.queue !== undefined) return 'usage'; flags.queue = value; break;
       case '--emit-existing': if (flags.emitExisting !== undefined) return 'usage'; flags.emitExisting = value; break;
+      case '--emit-candidates': if (flags.emitCandidates !== undefined) return 'usage'; flags.emitCandidates = value; break;
       case '--root': if (flags.root !== undefined) return 'usage'; flags.root = value; break;
       case '--repo': if (flags.repo !== undefined) return 'usage'; flags.repo = value; break;
     }
@@ -94,24 +103,36 @@ function printReport(report: TestSupplyRunReport): void {
   if (report.applied) console.log(`queued: ${report.queued.length ? report.queued.join(', ') : 'none'}`);
 }
 
-async function emitExisting(flags: Flags): Promise<number> {
-  const { emitTestSupplyCases, defaultTestSupplyCasesRoot } = await import('../core/driver/test-case-inventory.js');
-  const report = emitTestSupplyCases({
+async function emitSnapshots(flags: Flags): Promise<TestSupplyCasesEmitReport[]> {
+  const { emitTestSupplyCases, emitTestSupplySnapshots, defaultTestSupplyCasesRoot } =
+    await import('../core/driver/test-case-inventory.js');
+  const shared = {
     root: flags.root === undefined ? defaultTestSupplyCasesRoot() : resolve(flags.root),
     repo: flags.repo ?? 'phantom',
-    outPath: resolve(flags.emitExisting!),
-  });
-  if (flags.json) {
-    console.log(JSON.stringify(report, null, 2));
-    return 0;
+  };
+  // Both emit flags share one checkout scan; a lone flag scans once for
+  // its own partition.
+  if (flags.emitExisting !== undefined && flags.emitCandidates !== undefined) {
+    return emitTestSupplySnapshots({
+      ...shared,
+      existingOut: resolve(flags.emitExisting),
+      candidatesOut: resolve(flags.emitCandidates),
+    });
   }
+  const kind = flags.emitCandidates !== undefined ? 'candidates' : 'existing';
+  const outPath = resolve(flags.emitCandidates ?? flags.emitExisting!);
+  return [emitTestSupplyCases({ ...shared, outPath, kind })];
+}
+
+function printEmitReport(report: TestSupplyCasesEmitReport): void {
   const truncated = report.truncated.files || report.truncated.totalBytes
     ? ' (TRUNCATED — inventory is partial)'
     : '';
-  console.log(`test-supply cases: ${report.cases} case(s) across ${report.filesScanned} file(s)` +
+  const noun = report.kind === 'candidates' ? 'todo case(s)' : 'case(s)';
+  const label = report.kind === 'candidates' ? 'candidates' : 'cases';
+  console.log(`test-supply ${label}: ${report.cases} ${noun} across ${report.filesScanned} file(s)` +
     `${report.filesSkipped ? `, ${report.filesSkipped} skipped` : ''}` +
     `${report.duplicateCases ? `, ${report.duplicateCases} duplicate(s)` : ''} -> ${display(report.out)} (${report.bytes} bytes)${truncated}`);
-  return 0;
 }
 
 export async function cmdFleetTestSupply(args: string[]): Promise<number> {
@@ -128,16 +149,26 @@ export async function cmdFleetTestSupply(args: string[]): Promise<number> {
     return code;
   };
 
-  if (parsed.emitExisting !== undefined) {
-    // Emit mode produces the --existing snapshot; every consume-side flag
-    // is meaningless beside it and refusing them keeps the contract clear.
+  if (parsed.emitExisting !== undefined || parsed.emitCandidates !== undefined) {
+    // Emit mode produces the --existing/--candidates snapshots; every
+    // consume-side flag is meaningless beside them and refusing them
+    // keeps the contract clear. The two emit flags may combine — each
+    // scans the checkout once for its own partition.
     if (parsed.candidates !== undefined || parsed.existing !== undefined || parsed.active !== undefined
       || parsed.queue !== undefined || parsed.apply) {
       console.error(USAGE);
       return 2;
     }
     try {
-      return await emitExisting(parsed);
+      const reports = await emitSnapshots(parsed);
+      if (parsed.json) {
+        // One emit prints its report object; two emit flags print the
+        // pair as an array so --json stays a single parseable document.
+        console.log(JSON.stringify(reports.length === 1 ? reports[0] : reports, null, 2));
+      } else {
+        for (const report of reports) printEmitReport(report);
+      }
+      return 0;
     } catch (error) {
       return fail(error instanceof Error ? error.message : String(error));
     }
