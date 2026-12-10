@@ -6043,6 +6043,19 @@ export async function tick(
               { repoDigest, candidateAfter: observation.candidateAfter },
             ].sort((left, right) => left.repoDigest.localeCompare(right.repoDigest));
           }
+          // Journal every completed stability observation — healthy
+          // passes included, so the journal doubles as the pass's
+          // heartbeat. Until now the result's whole outcome tally was
+          // dropped except for the cursor advance above: a degraded
+          // source base, a starved inspection backlog or a failed
+          // witness write looked identical to a healthy pass that
+          // found nothing to certify, while post-merge credit release
+          // failed closed on the missing witness. Best-effort: a
+          // journal problem must never surface as a pass failure.
+          try {
+            const { appendPostMergeStabilityPass } = await import('../improve/post-merge-stability-pass-journal.js');
+            appendPostMergeStabilityPass(observation, { repo: monitoredRepo });
+          } catch { /* pass journal is observability only */ }
         }
         if (r.regressed && !stopRequested()) {
           const bisect = await bisectAndRevert(liveCfg, monitoredRepo, { authority: retainedAuthority });

@@ -4708,6 +4708,7 @@ import { inboxAckBacklogItems } from './inbox-ack-backlog.js';
 import { commsStoreBacklogItems } from './comms-store-backlog.js';
 import { routeShadowStarvationBacklogItems } from './route-shadow-starvation-backlog.js';
 import { routeShadowEvalSyncPassBacklogItems } from './route-shadow-eval-pass-backlog.js';
+import { postMergeStabilityPassBacklogItems } from './post-merge-stability-pass-backlog.js';
 import { routeJournalBacklogItems } from './route-journal-backlog.js';
 import { laneCapacityBacklogItems } from './lane-capacity-backlog.js';
 import { diskGuardBacklogItems } from './disk-guard-backlog.js';
@@ -9828,6 +9829,41 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // fleet's own repository since the machinery is this install's
   // daemon (retroSweepSyncPassBacklogItems below).
   await feed('retroSweepSyncPassBacklogItems', () => retroSweepSyncPassBacklogItems({ repo }));
+
+  // Post-merge stability pass journal (<runs>/metrics/improve-post-merge-
+  // stability.jsonl — the {v:1, at, state, signals[], detail} rows
+  // appendPostMergeStabilityPass writes per completed
+  // observePostMergeStability pass): the stable-window witness producer
+  // the regression-sentinel block of ancillary maintenance runs for the
+  // monitored repo on each pass that ends in a fresh green observation —
+  // the positive evidence post-merge-credit.ts requires as release
+  // witness #4. Its whole PostMergeStabilityObservationResult used to be
+  // dropped except for the monitoring-cursor advance, so a degraded
+  // source base (sourceComplete:false — a green observation failing the
+  // observer's stricter checks, degraded stores, a failed re-read or an
+  // internal fault), a starved inspection backlog
+  // (candidateLimitReached — more inspectable candidates than the
+  // one-inspection-per-pass bound) or a failed witness write
+  // (writeFailed — proven-stable merges leaving no durable witness)
+  // looked identical to a healthy pass over a quiet window while credit
+  // release failed closed. appendPostMergeStabilityPass now journals
+  // every completed pass — healthy passes included, so the journal
+  // doubles as the pass's heartbeat; there is no pass-error row because
+  // the observer catches every internal failure into sourceComplete:false
+  // — and a signal cell ('write-failed', 'candidate-limit',
+  // 'source-incomplete') emits only at the recurring bars of three
+  // adverse rows across two distinct UTC days inside the window AND only
+  // while the signal's last sighting sits inside the 72-hour recency
+  // bound with no clean pass after it — a recovered condition never
+  // queues a session. Outcome tallies stay owned by postMergeBacklogItems
+  // and credit-release-backlog, whose journals this feed deliberately
+  // does not re-item; there is deliberately no stall item since the
+  // observer runs only inside a sentinel pass that produced a fresh
+  // green observation; a missing journal reads as empty while an
+  // unreadable one emits the degraded-source item alone; and items emit
+  // only for the fleet's own repository since the machinery is this
+  // install's daemon (postMergeStabilityPassBacklogItems below).
+  await feed('postMergeStabilityPassBacklogItems', () => postMergeStabilityPassBacklogItems({ repo }));
 
   // Owner spend-budget audit journal: the {at, provider, period, fromUsd,
   // toUsd, by:'owner'} rows setSpendBudget appends to

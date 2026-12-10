@@ -855,6 +855,8 @@
 /test/improve-planner-pass-backlog.test.ts @masonwyatt23
 /test/improve-playbook-outcome-backlog.test.ts @masonwyatt23
 /test/improve-pool-detect-backlog.test.ts @masonwyatt23
+/test/improve-post-merge-stability-pass-backlog.test.ts @masonwyatt23
+/test/improve-post-merge-stability-pass-journal.test.ts @masonwyatt23
 /test/improve-post-merge-watch-backlog.test.ts @masonwyatt23
 /test/improve-postmerge-backlog.test.ts @masonwyatt23
 /test/improve-postrun-backlog.test.ts @masonwyatt23
