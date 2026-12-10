@@ -91,6 +91,7 @@ import { BUS_DEAD_LETTER_ADDRESS, busDeadLetterContainsText, busDeadLetterReport
 import { BUS_PROTOCOL_KEY, BUS_PRIORITIES, isClaimableWork,
   type BusPriority } from '../fleet/bus-envelope.js';
 import { inspectBusWorkClaims, type BusWorkClaimView } from '../fleet/bus-work-claims.js';
+import { listBusWorkClaims, type BusWorkClaimRow, type BusWorkClaimsOwnerMatch } from './bus-work-claims-list.js';
 import { probeBusMirrorLagSync, type BusMirrorLagProbe } from '../fleet/bus-mirror-dispatch.js';
 import { readClaimStoreDrift, type ClaimDriftRow, type ClaimDriftSource, type ClaimDriftState,
   type ClaimStoreDrift } from '../fleet/claim-store-drift.js';
@@ -237,7 +238,11 @@ export interface BusWorkMineOptions {
    * `agentSessions` keeps rescheduling sessions whose last recorded turn
    * names that queue `jobId` — a session with no recorded turn cites no
    * job and never matches, the same rule the unified inbox's
-   * `agent-sessions` items follow; `channels`, `sendGate` and `busMirror`
+   * `agent-sessions` items follow; `workClaims` keeps expired work-claim
+   * journal rows whose leased envelope cites the job under the same
+   * `busBodyJobMatch` citation rule — a row whose message cannot be
+   * resolved names no provable citation and never matches; `channels`,
+   * `sendGate` and `busMirror`
    * carry no job citation the digest could prove and stay whole like
    * they do under every filter; every
    * section's count stays
@@ -258,8 +263,10 @@ export interface BusWorkMineOptions {
    * state/channel/missing-evidence/dependency facts, dead-letter
    * report
    * facts, peer-mail summaries, peer-dispatch receipt id fields,
-   * trail marker note/worktree text and agent-session agent/environment
-   * labels, last-turn job id and queue status) and
+   * trail marker note/worktree text, agent-session agent/environment
+   * labels, last-turn job id and queue status, and expired work-claim
+   * journal rows' id/owner/state plus resolved leased-message summary —
+   * the same fields the journal read's own `--contains` matches) and
    * never over ids,
    * claim keys as keys, statuses or routing labels, which keep their own
    * filters. `channels` is registry context, `sendGate` the outbound
@@ -287,8 +294,11 @@ export interface BusWorkMineOptions {
    * `at`, coordination ledger records on their own `at` stamp, forum
    * posts on their `createdAt` and expired trail markers on their
    * `leaseUntil` — the instant the claim stopped being held, the same
-   * pending-since the unified inbox reports — and rescheduling agent
-   * sessions on their `updatedAt`, the last observed turn stamp. An item
+   * pending-since the unified inbox reports — rescheduling agent
+   * sessions on their `updatedAt`, the last observed turn stamp, and
+   * expired work-claim journal rows on the claimed envelope's
+   * `receivedAt` — the only claim-side timestamp the journal keeps.
+   * An item
    * whose store keeps no timestamp — a claim with `started:null`, a board
    * task — never matches, the same "unknown stays out" rule the unified
    * inbox's `--since` applies; `channels` is registry context, `sendGate`
@@ -320,8 +330,9 @@ export interface BusWorkMineOptions {
    * session checkpoints on the journal's
    * latest revision `at`, coordination ledger records on their own
    * `at` stamp, forum posts on their `createdAt`, expired trail
-   * markers on their `leaseUntil` and rescheduling agent sessions on
-   * their `updatedAt`. An item stamped exactly at the
+   * markers on their `leaseUntil`, rescheduling agent sessions on
+   * their `updatedAt` and expired work-claim journal rows on the
+   * claimed envelope's `receivedAt`. An item stamped exactly at the
    * cutoff never matches — the bound is exclusive — and an item whose
    * store keeps no timestamp never matches, the same "unknown stays out"
    * rule `since` applies. `inbox` and `wakes` delegate both bounds to their
@@ -346,7 +357,11 @@ export interface BusWorkMineOptions {
    * only message claims whose resolved leased envelope reports that band —
    * a claim with no resolved message (a scope-key claim, an unresolvable or
    * unreadable-message lease) names no provable band and never lists, the
-   * same "unknown stays out" rule the job filter applies. `jobs` and
+   * same "unknown stays out" rule the job filter applies — and
+   * `workClaims` keeps expired work-claim journal rows whose resolved
+   * leased envelope reports that band under the same rule (a row whose
+   * message cannot be resolved names no provable band and never lists).
+   * `jobs` and
    * `announced` keep feed jobs whose work.post announcement envelope
    * carried that band — decided on the job's own `priority` field, the
    * same `envelope.priority` equality the feed `--priority` filter
@@ -373,7 +388,9 @@ export interface BusWorkMineOptions {
    * envelope's `to` carries it (a claim naming no resolved message — a
    * scope-key claim, an unresolvable or unreadable lease — names no provable
    * room and never lists, the same "unknown stays out" rule `priority`
-   * applies), the three thread sections keep threads whose latest message —
+   * applies), `workClaims` keeps expired work-claim journal rows whose
+   * resolved leased envelope's `to` carries the prefix under the same
+   * rule, the three thread sections keep threads whose latest message —
    * the wait's own evidence for waiting threads, the block report for
    * blocked ones — is addressed to the room, `workBoard` keeps requests
    * whose `to` carries the prefix — a board item naming no provable `to`
@@ -406,7 +423,9 @@ export interface BusWorkMineOptions {
    * only message claims whose resolved leased envelope's `to` parses to
    * it (a claim naming no resolved message names no provable topic and
    * never lists, the same "unknown stays out" rule `channel` applies),
-   * the three thread sections keep threads whose latest message — the
+   * `workClaims` keeps expired work-claim journal rows whose resolved
+   * leased envelope's `to` parses to it under the same rule, the three
+   * thread sections keep threads whose latest message — the
    * wait's own evidence for waiting threads, the block report for
    * blocked ones — is addressed to the topic, and `workBoard` keeps
    * requests whose `to` parses to it — a board item naming no provable
@@ -443,7 +462,9 @@ export interface BusWorkMineOptions {
    * only message claims whose resolved leased envelope's `from` matches —
    * a claim naming no resolved message (a scope-key claim, an unresolvable
    * or unreadable lease) names no provable sender and never lists, the
-   * same "unknown stays out" rule `priority`/`channel` apply — the three
+   * same "unknown stays out" rule `priority`/`channel` apply —
+   * `workClaims` keeps expired work-claim journal rows whose resolved
+   * leased envelope's `from` matches under the same rule — the three
    * thread sections pass the ref into the shared conversations read's own
    * `from` filter (a thread survives on any member message the matcher
    * accepts), `wakes` and `inbox` pass it to their own reads' sender
@@ -487,7 +508,11 @@ export interface BusWorkMineOptions {
    * claims whose resolved leased envelope's
    * `from` does not match — a claim naming no resolved message names no
    * provable sender and never lists, the same "unknown stays out" rule
-   * `from` applies — the three thread sections pass the ref into the
+   * `from` applies — `workClaims` drops expired work-claim journal rows
+   * whose resolved leased envelope's `from` resolves to the excluded
+   * ref, a row whose message cannot be resolved dropping out too since
+   * it cannot prove it is NOT from the excluded ref — the three thread
+   * sections pass the ref into the
    * shared conversations read's own `excludeFrom` filter, `wakes` and
    * `inbox` pass it to their own reads' sender filters, and `board`
    * deliveries drop posts whose `sender` resolves to the excluded ref
@@ -522,7 +547,9 @@ export interface BusWorkMineOptions {
    * naming no resolved message (a scope-key claim, an unresolvable or
    * unreadable lease) names no provable envelope and never lists, the
    * same "unknown stays out" rule `priority`/`channel`/`from` apply —
-   * feed jobs and announced jobs keep the jobs whose cited wire ids the
+   * `workClaims` keeps the journal row whose `id` equals the value —
+   * the row's own `id` IS the leased envelope's wire id — feed jobs and
+   * announced jobs keep the jobs whose cited wire ids the
    * value equals (`postId`, `statusId` or the newest `work.result`
    * receipt's id — the same envelope citations the job lines print, so
    * "which pending job envelope X belongs to" is one filtered digest),
@@ -577,7 +604,8 @@ export interface BusWorkMineOptions {
    * jobs, `board` rows,
    * `channels`, `sendGate`, `busMirror`, `sessions`, `seats`, `forum`,
    * `peerDispatch`,
-   * `trail`, `agentSessions` and `coordination` carry no retained
+   * `trail`, `agentSessions`, `workClaims` and `coordination` carry no
+   * retained
    * body citation in
    * their
    * projections — feed jobs are projections of `work.post`/`work.status`/
@@ -606,7 +634,9 @@ export interface BusWorkMineOptions {
    * claim naming no resolved message (a scope-key claim, an unresolvable
    * or unreadable lease) names no provable kind and never lists, the
    * same "unknown stays out" rule `priority`/`channel`/`from`/`id`
-   * apply — `inbox`, `wakes` and the three thread sections pass the
+   * apply — `workClaims` keeps expired work-claim journal rows whose
+   * resolved leased envelope's body reports that kind under the same
+   * rule — `inbox`, `wakes` and the three thread sections pass the
    * value to their own reads' body-kind filters (the inbox and
    * conversations reads keep items whose body — or, for conversations,
    * any member message's body — carries it, the wakes read the resolved
@@ -673,7 +703,7 @@ export interface BusWorkMineOptions {
    * `outcome` reports it — while
    * `board`, `channels`, `sendGate`, `busMirror`, `sessions`, `seats`,
    * `forum`, `trail`,
-   * `agentSessions` and `coordination`
+   * `agentSessions`, `workClaims` and `coordination`
    * carry no per-item
    * result
    * evidence the digest can prove — board post bodies are
@@ -722,7 +752,7 @@ export interface BusWorkMineOptions {
    * bodies are `{threadId, text}` records whose `threadId` is the shared
    * board's own thread namespace, never a bus thread label — forum
    * thread ids are the board's own namespace the same way — and
-   * `channels`/`workBoard`/`sendGate`/`busMirror`/`sessions`/`seats`/`forum`/`coordination`/`peerDispatch`/`trail`/`agentSessions` carry no
+   * `channels`/`workBoard`/`sendGate`/`busMirror`/`sessions`/`seats`/`forum`/`coordination`/`peerDispatch`/`trail`/`agentSessions`/`workClaims` carry no
    * per-item thread
    * either — work-board request bodies keep no thread label the board
    * projection exposes — so
@@ -760,7 +790,10 @@ export interface BusWorkMineOptions {
    * resolved leased envelope's endpoints pair the two either direction —
    * a claim naming no resolved message (a scope-key claim, an
    * unresolvable or unreadable lease) names no provable exchange and
-   * never lists — `jobs`/`announced` keep feed jobs whose announcement
+   * never lists — `workClaims` keeps expired work-claim journal rows
+   * whose resolved leased envelope's endpoints pair the two either
+   * direction under the same rule (a row whose message cannot be
+   * resolved names no provable exchange and never lists) — `jobs`/`announced` keep feed jobs whose announcement
    * `owner`/`to` labels pair the two either direction (the announcer is
    * the `work.post` sender; a job announced into a `group:` room or by a
    * third party never pairs), `workBoard` keeps requests whose `from`/`to`
@@ -846,7 +879,10 @@ export interface BusWorkMineOptions {
    * "unknown stays out" rule the feed-dependent sections follow — a
    * session recording no turn or a job the feed does not project never
    * matches; `peers` keeps admitted peer mail whose body declares an overlapping
-   * key. `board` deliveries, `channels` memberships, `sendGate`'s gate
+   * key; `workClaims` keeps expired work-claim journal rows whose resolved
+   * leased envelope's body declares an overlapping key under the same
+   * `claimKeysOverlap` verdict — a row whose message cannot be resolved
+   * names no provable scope and never matches. `board` deliveries, `channels` memberships, `sendGate`'s gate
    * verdict, `busMirror`'s mirror-lag verdict, `forum` posts,
    * `peerDispatch` receipts, `subagents`
    * records, `orgOutbox` events and `coordination` ledger records carry
@@ -1065,6 +1101,66 @@ export type BusWorkMineClaimDrift =
       total: number | null;
       items: BusWorkMineClaimDriftItem[];
       truncated: boolean }
+  | { status: 'unavailable' };
+
+/**
+ * The `workClaims` digest section: this agent's expired-unsettled rows of
+ * the durable per-envelope work-claim journal `mutateBusWorkClaim` keeps
+ * at `<root>/bus-work-claims/claims.json` — the same read
+ * `agents bus work claims --state expired --owner <agent>` and the
+ * unified inbox's `work-claims` source serve, run at the digest's frozen
+ * instant. `claims` lists only LIVE coordination leases, so a `work
+ * claim` whose lease lapsed without `complete`/`release` — the
+ * `completedAt === null && leaseUntil <= now` journal row the
+ * coordination mirror already dropped — was invisible to the digest
+ * even though it is exactly the pending reconcile work "did I finish
+ * what I claimed" asks about; a `completed` tombstone is settled
+ * history, not pending, so the section lists `expired` rows only (live
+ * journal rows are already mirrored into `claims` as `origin:'message'`
+ * leases, and `claimDrift` covers a live journal row whose coordination
+ * mirror never landed). Each row is the journal's own record — envelope
+ * id, receipt cursor and arrival stamp, owner label, lease expiry,
+ * `completedAt` (always null on an expired row) and the resolved leased
+ * envelope's annotation (`message`) — sorted newest `receivedAt` first,
+ * the journal read's own recency order, capped at
+ * `WORK_MINE_WORK_CLAIMS_MAX` with `matched`/`truncated` keeping the
+ * filtered total honest and `owner` reporting how the owner filter
+ * resolved (identity labels vs exact-label fallback, never a widened
+ * match). `source` keeps the journal's store state honest — `missing`
+ * is a verified-empty table, `unavailable` means claims are unknown,
+ * not absent — and `messageSkipped` carries the tolerant bus scan's
+ * damaged-row count when the leased-message resolution ran over a
+ * readable scan. The filters the journal read proves natively apply:
+ * `job`, `key`, `bodyKind`, `from`/`excludeFrom`, `channel`, `topic`,
+ * `since`/`before` (on the claimed envelope's `receivedAt` — the only
+ * claim-side timestamp the journal keeps), `contains`, `id`, and
+ * `with` (delegated as the `to`+`with` pairwise exchange rule on the
+ * leased envelope's endpoints, the same agent↔peer verdict `claims`
+ * applies); `priority` post-filters on the resolved leased envelope's
+ * band — a row whose message cannot be resolved names no provable band
+ * and never lists, the same "unknown stays out" rule `claims` keeps.
+ * `result`, `thread`, `inReplyTo` and `diverged` stay unfiltered: the
+ * journal read resolves the leased body's kind, job citations, claim
+ * keys, routing labels, band and summary but not its reply citation,
+ * v2 thread label, work.result outcome or feed-job divergence, so
+ * narrowing on them would report a filtered slice the store never
+ * proved — the same "unknown stays unfiltered" rule `claimDrift`
+ * follows.
+ */
+export type BusWorkMineWorkClaims =
+  | { status: 'ok'; source: 'missing' | 'available';
+      claims: BusWorkClaimRow[];
+      /** Rows the filters kept before the display cap — the true filtered total. */
+      matched: number;
+      truncated: boolean;
+      /** How the `owner` filter resolved — identity labels vs exact-label fallback. */
+      owner: BusWorkClaimsOwnerMatch;
+      /** Damaged retained rows the shared bus scan skipped while resolving
+       * leased messages — present only when at least one row ran the
+       * resolution over a readable scan; absent when the store was
+       * unreadable or no rows needed resolution (coverage unknown, never
+       * a verified zero). */
+      messageSkipped?: number }
   | { status: 'unavailable' };
 
 export type BusWorkMineJobs =
@@ -2184,6 +2280,14 @@ export type BusWorkMineResult =
       /** The divergence filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
       diverged?: true;
       claims: BusWorkMineClaims; claimDrift: BusWorkMineClaimDrift;
+      /** The agent's expired-unsettled rows of the durable per-envelope
+       * work-claim journal — claims that lapsed without `complete`/
+       * `release`, the pending reconcile work `claims` (live
+       * coordination leases only) cannot show. Present on every read
+       * (sync or async) since `listBusWorkClaims` is synchronous; the
+       * filters it proves natively plus `priority` narrow it, `result`,
+       * `thread`, `inReplyTo` and `diverged` leave it whole. */
+      workClaims: BusWorkMineWorkClaims;
       jobs: BusWorkMineJobs; announced: BusWorkMineAnnounced; statuses: BusWorkMineStatuses;
       next: BusWorkMineNext;
       handoffs: BusWorkMineHandoffs; deadLetters: BusWorkMineDeadLetters;
@@ -2268,6 +2372,8 @@ const WORK_MINE_DEAD_LETTERS_MAX = 20;
 const WORK_MINE_CONTEXT_REPLIES_MAX = 20;
 /** Claim-store drift rows naming the agent a digest shows, verdict order; `total` keeps the true count. */
 const WORK_MINE_CLAIM_DRIFT_MAX = 20;
+/** Expired-unsettled work-claim journal rows a digest shows, newest claimed-envelope arrival first; `matched` keeps the true total. */
+const WORK_MINE_WORK_CLAIMS_MAX = 20;
 /** Live announced jobs a digest shows, newest update first; `matched` keeps the true total. */
 const WORK_MINE_ANNOUNCED_MAX = 50;
 /** Feed-forgotten announced registry rows a digest shows, newest update first; `matched` keeps the true total. */
@@ -4237,6 +4343,18 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
       (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   }
 
+  // `workClaims` — the agent's expired-unsettled rows of the durable
+  // per-envelope work-claim journal, the pending reconcile work `claims`
+  // (live coordination leases only) cannot show: a `work claim` lease
+  // that lapsed without `complete`/`release` drops out of the
+  // coordination table the moment it expires, so without this section
+  // the digest would report no trace of work the agent still owes a
+  // settle. The journal read is synchronous and self-contained (its own
+  // tolerant bus scan resolves each row's leased envelope), so the
+  // section computes here beside `claims`/`claimDrift` rather than in
+  // the async seats composition.
+  const workClaims = workClaimsSection(agent, options, nowMs, contains);
+
   const page = readAgentWakes(agent, sinceMs,
     { root: options.root, runsRoot: options.runsRoot, now: () => nowMs },
     { ...(options.job === undefined ? {} : { job: options.job }),
@@ -4405,7 +4523,7 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     ...(options.with === undefined ? {} : { with: options.with }),
     ...(options.key === undefined ? {} : { key: options.key }),
     ...(options.diverged === true ? { diverged: true as const } : {}),
-    claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies,
+    claims, claimDrift, workClaims, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies,
     threads, awaiting, blocked, wakes, inbox, mailbox, board,
     workBoard, sessions, subagents, coordination, channels, sendGate, orgOutbox, busMirror };
 }
@@ -4681,6 +4799,65 @@ function subagentsSection(options: BusWorkMineOptions, contains: string | undefi
       lane: record.lane, model: record.model, state: record.state, createdAt: record.created_at,
       reasonCodes: [...record.reason_codes], writeScope: [...record.write_scope],
       resultRef: record.result_ref })) };
+}
+
+/**
+ * The `workClaims` digest section: this agent's expired-unsettled rows of
+ * the durable per-envelope work-claim journal — the same
+ * `listBusWorkClaims({state:'expired', owner})` read
+ * `agents bus work claims` and the unified inbox's `work-claims` source
+ * serve, at the digest's frozen instant. Every filter the journal read
+ * proves natively forwards verbatim — `job`, `key`, `bodyKind`,
+ * `from`/`excludeFrom`, `channel`, `topic`, `since`/`before` (bounding
+ * the claimed envelope's `receivedAt`, the only claim-side timestamp the
+ * journal keeps), `contains` and `id` — and `with` forwards as the
+ * read's own `to`+`with` pairwise exchange rule (`to` naming the agent
+ * makes the leased envelope's endpoints the agent↔peer pair, either
+ * direction, the same verdict `claims` applies). `priority` is the one
+ * dimension the journal read has no option for, so it post-filters on
+ * the resolved leased envelope's band — a row whose message cannot be
+ * resolved names no provable band and drops out, the same "unknown
+ * stays out" rule `claims` keeps. `result`, `thread`, `inReplyTo` and
+ * `diverged` stay unfiltered — the journal read resolves the leased
+ * body's kind, job citations, claim keys, routing labels, band and
+ * summary but not those fields, so narrowing on them would fake a
+ * filtered slice the store never proved. The section never passes a
+ * `limit` to the journal read — the display cap applies after every
+ * filter so `matched`/`truncated` count exactly what the filters kept.
+ * A non-ok journal read (`invalid` cannot occur — every forwarded value
+ * is already validated — `unavailable` means the store could not be
+ * read) degrades the whole section to `unavailable`, never an empty
+ * list passed off as a verified-zero journal.
+ */
+function workClaimsSection(agent: string, options: BusWorkMineOptions,
+  nowMs: number, contains: string | undefined): BusWorkMineWorkClaims {
+  const listed = listBusWorkClaims({
+    root: options.root, now: nowMs, owner: agent, state: 'expired',
+    ...(options.job === undefined ? {} : { job: options.job }),
+    ...(options.key === undefined ? {} : { key: options.key }),
+    ...(options.bodyKind === undefined ? {} : { bodyKind: options.bodyKind }),
+    ...(options.from === undefined ? {} : { from: options.from }),
+    ...(options.excludeFrom === undefined ? {} : { excludeFrom: options.excludeFrom }),
+    ...(options.channel === undefined ? {} : { channel: options.channel }),
+    ...(options.topic === undefined ? {} : { topic: options.topic }),
+    ...(options.since === undefined ? {} : { since: options.since }),
+    ...(options.before === undefined ? {} : { before: options.before }),
+    ...(contains === undefined ? {} : { contains }),
+    ...(options.id === undefined ? {} : { id: options.id }),
+    // `with` names the agent↔peer exchange on the leased envelope's own
+    // endpoints — `to` carries the agent so the read's pairwise rule
+    // decides both legs, never a recipient-only narrowing.
+    ...(options.with === undefined ? {} : { to: agent, with: options.with }),
+  });
+  if (listed.status !== 'ok') return { status: 'unavailable' };
+  const rows = options.priority === undefined ? listed.claims
+    : listed.claims.filter(row => row.message.status === 'resolved' &&
+        row.message.priority === options.priority);
+  const claims = rows.slice(0, WORK_MINE_WORK_CLAIMS_MAX);
+  return { status: 'ok', source: listed.source, claims, matched: rows.length,
+    truncated: rows.length > claims.length,
+    owner: listed.owner ?? { ref: agent, identity: null, registry: 'unavailable' },
+    ...(listed.messageSkipped === undefined ? {} : { messageSkipped: listed.messageSkipped }) };
 }
 
 /**
@@ -5156,6 +5333,24 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         : ` owner=${item.owner}`;
       lines.push(`  ${item.kind} id=${item.id} cursor=${item.cursor} received=${item.receivedAt}` +
         `${owners} leaseUntil=${item.leaseUntil}`);
+    }
+  }
+
+  const workClaims = result.workClaims;
+  if (workClaims.status !== 'ok') {
+    lines.push('work-claims=unknown');
+  } else {
+    lines.push(`work-claims=${workClaims.matched} shown=${workClaims.claims.length}` +
+      `${workClaims.truncated ? '+truncated' : ''} source=${workClaims.source} ` +
+      `owner-match=${workClaims.owner.identity ?? 'label'} registry=${workClaims.owner.registry}` +
+      (workClaims.messageSkipped === undefined ? '' : ` message-skipped=${workClaims.messageSkipped}`));
+    for (const row of workClaims.claims) {
+      const message = row.message.status === 'resolved'
+        ? ` [${row.message.priority} ${row.message.bodyKind ?? 'body'} from ${row.message.from} to ${row.message.to}] ${row.message.summary}`
+        : ` message=${row.message.status}`;
+      lines.push(`  ${row.id} cursor=${row.cursor} owner=${row.owner} state=${row.state} ` +
+        `received=${new Date(row.receivedAt).toISOString()} ` +
+        `leaseUntil=${new Date(row.leaseUntil).toISOString()}${message}`);
     }
   }
 

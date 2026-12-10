@@ -2382,7 +2382,45 @@ display cap and `truncated` is definitive; `--id` keeps only rows whose
 envelope id matches — the same exact-id rule every bus `--id` read
 applies, `state`/`total` re-derived over the filtered slice — while
 every other filter leaves the section whole, the same "unknown stays
-unfiltered" rule `channels` follows. The open work-feed jobs (`queued`/`rescheduled`, declaring at least one claim
+unfiltered" rule `channels` follows. Beside it, the `workClaims` section
+is the agent's slice of the durable per-envelope work-claim journal
+`mutateBusWorkClaim` keeps at `<root>/bus-work-claims/claims.json` — the
+same `listBusWorkClaims({state:'expired', owner})` read `agents bus work
+claims --state expired --owner <agent>` and the unified inbox's
+`work-claims` source serve, run at the digest's frozen instant — because
+`claims` lists only LIVE coordination leases, this is the one place a
+`work claim` whose lease lapsed without `complete`/`release` surfaces as
+the pending reconcile work "did I finish what I claimed" asks about: the
+`completedAt === null && leaseUntil <= now` journal row the coordination
+mirror already dropped. A `completed` tombstone is settled history and a
+live journal row is already mirrored into `claims` as an
+`origin:'message'` lease (`claimDrift` covers a live journal row whose
+coordination mirror never landed), so the section lists `expired` rows
+only. Each row is a `BusWorkClaimRow` — the journal's own `id`, `cursor`,
+`receivedAt`, `owner`, `leaseUntil`, `completedAt` record plus its
+computed `state` (always `expired` here) and the `message` annotation
+resolving the live envelope the claim leased over the read's one
+tolerant bus scan (`resolved`/`not-found`/`unavailable`, never a guessed
+match) — sorted newest `receivedAt` first and capped at 20 shown with
+`matched` the filtered total and `truncated` definitive; `source` keeps
+the journal's store state honest (`missing` a verified-empty table),
+`owner` reports how the owner filter resolved (identity labels vs
+exact-label fallback), and `messageSkipped` carries the bus scan's
+damaged-row count when the leased-message resolution ran over a
+readable scan. Every filter the journal read proves natively applies —
+`job`, `key`, `bodyKind`, `from`/`exclude-from`, `channel`, `topic`,
+`contains`, `id` and `since`/`before` (bounding the claimed envelope's
+`receivedAt`, the only claim-side timestamp the journal keeps) — `with`
+forwards as the read's own `to`+`with` pairwise exchange rule on the
+leased envelope's endpoints (the same agent↔peer verdict `claims`
+applies), and `priority` post-filters on the resolved leased envelope's
+band (a row whose message cannot be resolved names no provable band and
+never lists); `result`, `thread`, `in-reply-to` and `diverged` leave the
+section whole — the journal read resolves the leased body's kind, job
+citations, claim keys, routing labels, band and summary but not those
+fields, so narrowing on them would report a filtered slice the store
+never proved, the same "unknown stays unfiltered" rule `claimDrift`
+follows. The open work-feed jobs (`queued`/`rescheduled`, declaring at least one claim
 key; newest 50 shown, `open` keeps the true total) annotated per declared key —
 `freeKeys`/`heldKeys` plus a tri-state
 `claimable` that is `null` whenever hold coverage is `truncated` or `unknown`,
