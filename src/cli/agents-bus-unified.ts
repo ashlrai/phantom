@@ -1664,7 +1664,9 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           `hops=${result.hoplog.hops ?? unknown} skipped=${result.hoplog.skippedRows ?? unknown} ` +
           `truncated=${result.hoplog.truncated ?? unknown}`,
         `coordination ${result.coordination.source} liveClaims=${result.coordination.liveClaims ?? unknown} statuses=${result.coordination.statuses ?? unknown}`,
-        `workClaims ${result.workClaims.source} claims=${result.workClaims.claims ?? unknown}`,
+        `workClaims ${result.workClaims.source} claims=${result.workClaims.claims ?? unknown} ` +
+          `live=${result.workClaims.live ?? unknown} completed=${result.workClaims.completed ?? unknown} ` +
+          `expired=${result.workClaims.expired ?? unknown}`,
         `claimDrift ${result.claimDrift.state} matched=${result.claimDrift.matched ?? unknown} ` +
           `busOnly=${result.claimDrift.busOnly ?? unknown} coordOnly=${result.claimDrift.coordOnly ?? unknown} ` +
           `ownerMismatch=${result.claimDrift.ownerMismatch ?? unknown}`,

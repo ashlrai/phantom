@@ -58,7 +58,8 @@
  * verified-empty table, `unavailable` means claims are unknown, not
  * absent.
  */
-import { CLAIM_MAX_ROWS, inspectBusWorkClaims, type BusWorkClaimView } from '../fleet/bus-work-claims.js';
+import { CLAIM_MAX_ROWS, busWorkClaimState, inspectBusWorkClaims,
+  type BusWorkClaimState, type BusWorkClaimView } from '../fleet/bus-work-claims.js';
 import { scanBusInbox, type BusInboxReceipt } from '../fleet/bus-inbox.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import type { BusPriority } from '../fleet/bus-envelope.js';
@@ -70,7 +71,7 @@ import { readBusWorkFeed, type BusWorkFeedReadResult } from './bus-work-feed-rea
 import { scrubSecrets } from '../util/scrub.js';
 
 /** The lifecycle state one journal row reports, computed against the read clock. */
-export type BusWorkClaimState = 'live' | 'completed' | 'expired';
+export type { BusWorkClaimState };
 
 /** Every state the journal classifier can report, for CLI/API argument checks. */
 export const BUS_WORK_CLAIM_STATES: readonly BusWorkClaimState[] = ['live', 'completed', 'expired'];
@@ -321,18 +322,6 @@ const OWNER_LABEL = /^[\x21-\x7e]{1,256}$/;
 const ID_LABEL = /^[\x21-\x7e]{1,128}$/;
 /** The scrubbed, single-line, clipped display bound the resolved summary shares with `work mine`. */
 const WORK_CLAIMS_SUMMARY_MAX = 200;
-
-/**
- * The lifecycle state one journal row reports against the read clock: a
- * `completedAt` tombstone is `completed` whatever the lease clock says (a
- * completion always precedes the lease it settled); otherwise a lease
- * still in the future is `live` and a lapsed one `expired`. The receipt
- * TTL bounds `leaseUntil`, so a TTL-dead row can never read `live`.
- */
-function busWorkClaimState(claim: BusWorkClaimView, now: number): BusWorkClaimState {
-  if (claim.completedAt !== null) return 'completed';
-  return claim.leaseUntil > now ? 'live' : 'expired';
-}
 
 /** Scrubbed, single-line, clipped display field; '' when nothing readable remains. */
 function claimRowField(value: string, max: number): string {

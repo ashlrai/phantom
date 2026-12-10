@@ -30,7 +30,7 @@ const probe = (over: Partial<UnifiedBusStatus> = {}): UnifiedBusStatus => ({
   wakes: { state: 'ok', hints: 1, truncated: false, skipped: 0 },
   hoplog: { state: 'ok', bytes: 256, hops: 2, skippedRows: 0, truncated: false },
   coordination: { source: 'available', liveClaims: 2, statuses: 5 },
-  workClaims: { source: 'available', claims: 3 },
+  workClaims: { source: 'available', claims: 3, live: 2, completed: 1, expired: 0 },
   claimDrift: { state: 'VERIFIED', matched: 2, busOnly: 0, coordOnly: 0, ownerMismatch: 0 },
   feed: { status: 'ok', jobs: 7, skipped: 0 },
   mailbox: { source: 'missing', pending: 0 },
