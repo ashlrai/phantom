@@ -44,8 +44,13 @@ test('the quiet fast gate prints the failing subprocess tail before its annotati
 test('docs and unrelated source skip the OS legs; scripts, manifests, workflows, installers and path code do not', () => {
   assert.equal(diffNeedsOsLegs(['docs/README.md', 'README.md']), false);
   assert.equal(diffNeedsOsLegs(['src/core/fleet/lanes.ts']), false);
+  assert.equal(diffNeedsOsLegs(['test/unrelated-pure-unit.test.ts']), false);
   assert.equal(pathIsOsSensitive('scripts/install-custody.sh'), true);
   assert.equal(pathIsOsSensitive('src/core/fleet/pace-stops.ts'), true);
+  assert.equal(pathIsOsSensitive('src/core/verse/preferences.ts'), true);
+  assert.equal(pathIsOsSensitive('test/comms-bus-contains-filter.test.ts'), true);
+  assert.equal(pathIsOsSensitive('test/improve-claim-notice-state-backlog.test.ts'), true);
+  assert.equal(pathIsOsSensitive('test/verse-composer-engine-310.test.ts'), true);
   assert.equal(pathIsOsSensitive('test/pool-pace-stops.test.ts'), true);
   assert.equal(pathIsOsSensitive('package-lock.json'), true);
   assert.equal(pathIsOsSensitive('.github/workflows/ci.yml'), true);

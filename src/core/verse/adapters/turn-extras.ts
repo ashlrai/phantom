@@ -4,6 +4,7 @@
  * Its own module, not index.ts, because the adapters import it and index.ts
  * imports the adapters: keeping the helpers here leaves no import cycle.
  */
+import { isAbsolute } from 'node:path';
 import type { VerseSeatLaunch } from '../session-engine.js';
 
 /**
@@ -26,7 +27,7 @@ export interface VerseTurnExtras {
 
 function absoluteStrings(value: unknown): string[] {
   return Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === 'string' && item.startsWith('/') && !item.includes('\0'))
+    ? value.filter((item): item is string => typeof item === 'string' && isAbsolute(item) && !item.includes('\0'))
     : [];
 }
 
