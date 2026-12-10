@@ -12,8 +12,8 @@
  * cannot confirm.
  *
  * `channel`, `direction`, `since`, `beforeAt`, `contains`, `replyTo`,
- * `awaiting` and `undelivered` narrow the same view the CLI flags and the
- * native tool take —
+ * `awaiting`, `undelivered` and `mirrorPending` narrow the same view the
+ * CLI flags and the native tool take —
  * one channel's lines, one direction's lines, a recorded-time window
  * (`since` the inclusive floor, `beforeAt` the exclusive ceiling — the
  * `[since, before)` bound every other comms read applies), a
@@ -23,15 +23,19 @@
  * names — the message carrying that idempotency key plus every reply
  * citing it, the same key `send-owner --reply-to` takes — `awaiting`,
  * the live-window slice keeping only the inbound messages the
- * awaiting-reply mark names, or `undelivered`, the live-window slice
+ * awaiting-reply mark names, `undelivered`, the live-window slice
  * keeping only the outbound replies the `undeliveredReplies` mark names —
- * the same set `readOwnerUndeliveredReplies` reports. `limit` caps the
+ * the same set `readOwnerUndeliveredReplies` reports — or
+ * `mirrorPending`, the live-window slice keeping only the messages whose
+ * bus-mirror post is still owed — the same set `readOwnerMirrorPending`
+ * itemizes and the `mirrorPending` mark reports. `limit` caps the
  * newest messages kept (1–200, default 50); `matched` reports the filtered
  * total before that cap and `omitted` the matched messages it left out —
  * `matched` minus the shown page, `null` with `matched` when the thread
  * is unreadable. An unreadable thread keeps
  * `unavailable: true` and
- * `awaitingReply: null`/`undeliveredReplies: null` — unknown stays unknown,
+ * `awaitingReply: null`/`undeliveredReplies: null`/`mirrorPending: null` —
+ * unknown stays unknown,
  * never an empty list
  * passed off as fact.
  *
@@ -58,7 +62,7 @@ import { parseSince } from '../core/fleet/agent-messages.js';
 export const FLEET_COMMS_THREAD_LIMIT_DEFAULT = 50;
 export const FLEET_COMMS_THREAD_LIMIT_MAX = 200;
 
-const THREAD_KEYS = new Set(['limit', 'channel', 'direction', 'since', 'beforeAt', 'contains', 'replyTo', 'awaiting', 'undelivered']);
+const THREAD_KEYS = new Set(['limit', 'channel', 'direction', 'since', 'beforeAt', 'contains', 'replyTo', 'awaiting', 'undelivered', 'mirrorPending']);
 
 export interface FleetCommsThreadArgs {
   /** Newest messages kept after filtering; the read itself caps at 200. */
@@ -109,6 +113,10 @@ export function parseFleetCommsThreadArgs(args: Record<string, unknown>): FleetC
     if (args.undelivered !== true && args.undelivered !== false) return null;
     if (args.undelivered === true) filter.undelivered = true;
   }
+  if (args.mirrorPending !== undefined) {
+    if (args.mirrorPending !== true && args.mirrorPending !== false) return null;
+    if (args.mirrorPending === true) filter.mirrorPending = true;
+  }
   return { limit, ...(Object.keys(filter).length === 0 ? {} : { filter }) };
 }
 
@@ -147,8 +155,8 @@ function defaultCommsThreadOptions(): OwnerThreadOptions {
  * undelivered-reply marks and the
  * unreadable-thread verdict can never diverge between surfaces. The
  * projection's own fields stay beside the envelope's `generatedAt`; an
- * unreadable thread reports `unavailable: true` with `awaitingReply: null`
- * and `undeliveredReplies: null`
+ * unreadable thread reports `unavailable: true` with `awaitingReply: null`,
+ * `undeliveredReplies: null` and `mirrorPending: null`
  * from the read itself, and a throwing options build reports `unavailable`
  * — never an invented empty or healthy thread.
  */

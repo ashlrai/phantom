@@ -21,7 +21,7 @@ import {
   type OwnerThreadReadFilter,
 } from '../core/comms/owner-thread.js';
 
-const THREAD_USAGE = 'usage: phm comms thread [--limit <1..200>] [--channel <desktop|telegram|email|imessage|slack>] [--direction <inbound|outbound>] [--since <15m|2h|1d|ISO|epoch-ms>] [--before-at <15m|2h|1d|ISO|epoch-ms>] [--contains <text>] [--reply-to <key>] [--awaiting] [--undelivered] [--frame <cli>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--json]';
+const THREAD_USAGE = 'usage: phm comms thread [--limit <1..200>] [--channel <desktop|telegram|email|imessage|slack>] [--direction <inbound|outbound>] [--since <15m|2h|1d|ISO|epoch-ms>] [--before-at <15m|2h|1d|ISO|epoch-ms>] [--contains <text>] [--reply-to <key>] [--awaiting] [--undelivered] [--mirror-pending] [--frame <cli>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--json]';
 const SEND_USAGE = 'usage: phm comms send-owner --text <message> [--reply-to <key>] [--idempotency-key <key>] [--json]';
 
 const HELLO_USAGE = 'usage: phm comms owner hello [--json]';
@@ -185,6 +185,7 @@ async function watchOwnerThread(
           receipts: Object.fromEntries(Object.entries(view.receipts).filter(([id]) => freshIds.has(id))),
           awaitingReply: view.awaitingReply === null ? null : view.awaitingReply.filter(id => freshIds.has(id)),
           undeliveredReplies: view.undeliveredReplies === null ? null : view.undeliveredReplies.filter(id => freshIds.has(id)),
+          mirrorPending: view.mirrorPending === null ? null : view.mirrorPending.filter(id => freshIds.has(id)),
           // The fresh subset is what this sample shows, so omitted recounts
           // against it — matched minus the emitted rows — the same rule
           // `phm comms inbox --watch --new-only` applies; an unreadable
@@ -236,7 +237,7 @@ export async function cmdCommsOwnerStatus(json: boolean, options = ownerThreadOp
 export async function cmdCommsOwner(args: string[], options = ownerThreadOptions(), deps: CommsOwnerThreadDeps = {}): Promise<number> {
   const verb = args[0];
   if (verb === 'thread') {
-    const bad = rejectUnknownOptions(args.slice(1), { flags: ['--json', '--awaiting', '--undelivered', '--watch', '--new-only'], values: ['--limit', '--channel', '--direction', '--since', '--before-at', '--contains', '--reply-to', '--frame', '--interval-ms', '--max-samples'] });
+    const bad = rejectUnknownOptions(args.slice(1), { flags: ['--json', '--awaiting', '--undelivered', '--mirror-pending', '--watch', '--new-only'], values: ['--limit', '--channel', '--direction', '--since', '--before-at', '--contains', '--reply-to', '--frame', '--interval-ms', '--max-samples'] });
     if (bad) { console.error(bad.message); console.error(THREAD_USAGE); return 2; }
     const limitRaw = args[args.indexOf('--limit') + 1];
     const limit = args.includes('--limit') ? Number(limitRaw) : 200;
@@ -297,14 +298,15 @@ export async function cmdCommsOwner(args: string[], options = ownerThreadOptions
       console.error(THREAD_USAGE);
       return 2;
     }
-    // --awaiting and --undelivered are live-window slices the archive read
-    // never takes, so they stay out of the shared filter parser
-    // `phm fleet owner-history` runs.
-    const filter = args.includes('--awaiting') || args.includes('--undelivered')
+    // --awaiting, --undelivered and --mirror-pending are live-window slices
+    // the archive read never takes, so they stay out of the shared filter
+    // parser `phm fleet owner-history` runs.
+    const filter = args.includes('--awaiting') || args.includes('--undelivered') || args.includes('--mirror-pending')
       ? {
           ...(parsed.filter ?? {}),
           ...(args.includes('--awaiting') ? { awaiting: true as const } : {}),
           ...(args.includes('--undelivered') ? { undelivered: true as const } : {}),
+          ...(args.includes('--mirror-pending') ? { mirrorPending: true as const } : {}),
         }
       : parsed.filter;
     if (watch) {
@@ -314,15 +316,17 @@ export async function cmdCommsOwner(args: string[], options = ownerThreadOptions
     const json = args.includes('--json');
     const awaiting = new Set(view.awaitingReply ?? []);
     const undelivered = new Set(view.undeliveredReplies ?? []);
+    const mirrorPending = new Set(view.mirrorPending ?? []);
     const lines = view.messages.map(message => {
       const line = `${message.seq} ${message.at} ${message.channel} ${message.direction} ${message.text}`;
-      if (message.direction === 'inbound') return awaiting.has(message.id) ? `${line} [awaiting reply]` : line;
+      const mirror = mirrorPending.has(message.id) ? ' [mirror pending]' : '';
+      if (message.direction === 'inbound') return `${line}${awaiting.has(message.id) ? ' [awaiting reply]' : ''}${mirror}`;
       const marker = undelivered.has(message.id) ? ' [undelivered]' : '';
       const perChannel = view.receipts[message.id];
-      if (!perChannel) return `${line}${marker}`;
+      if (!perChannel) return `${line}${marker}${mirror}`;
       const states = Object.entries(perChannel).sort(([a], [b]) => a.localeCompare(b))
         .map(([channel, receipt]) => `${channel}:${receipt.state}`);
-      return `${line}${marker}${states.length ? ` [${states.join(' ')}]` : ''}`;
+      return `${line}${marker}${states.length ? ` [${states.join(' ')}]` : ''}${mirror}`;
     });
     // `matched`/`omitted` are the filtered total before the --limit cap and
     // the matched messages that cap left out — the same honest-truncation

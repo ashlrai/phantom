@@ -58,6 +58,19 @@ export interface OwnerThreadReadFilter {
    * together is an honest empty slice.
    */
   undelivered?: boolean;
+  /**
+   * Keep only live messages whose bus-mirror post is still owed — the same
+   * set `readOwnerMirrorPending` itemizes and this read's `mirrorPending`
+   * mark lists, applied as a slice so "which owner traffic the fleet's bus
+   * reads cannot see" is one filtered read composing with every other
+   * dimension, the itemized answer `phm comms diagnose`'s
+   * `owner-mirror-debt` leg points at. It is inherently live-window-only:
+   * a `pendingMirror` key whose message already rotated to the archives
+   * resolves `message: null` there and is dropped unposted by the next
+   * thread write, so `readOwnerThreadHistory` answers a mirror-pending
+   * page honestly empty.
+   */
+  mirrorPending?: boolean;
 }
 
 /**
