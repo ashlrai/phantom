@@ -19,7 +19,11 @@ or IDs; matching candidates are excluded. Unsafe topics are ignored.
 file contents, full queue contents, explicit hold list and current time to
 `restockQueue` under the queue writer's existing lock, then persist its returned
 queue. DRIVER-3 is absent in this checkout; this module does not install a timer
-or dispatch jobs. The driver should invoke it on each restock tick.
+or dispatch jobs. The reviewed gate `phm fleet research-restock --topics
+<file> [--hold <text>]... [--daily-target <2-4>] [--apply]` is the seam's
+production caller — dry-run by default, `--apply` persists under the shared
+research-digest lock (see [RESEARCH-LOOP.md](../RESEARCH-LOOP.md#research-restock-gate)).
+A scheduler or operator runs it on each restock tick.
 
 The default target is three lines per UTC day, configurable to two through four.
 IDs have the form `RQ-RESEARCH-YYYYMMDD-TOPIC-ID`. Existing daily IDs count toward

@@ -9,10 +9,11 @@
  * target, and docs/research/*.md digests carry `## Proposals` bullets
  * that `phm fleet research-digest --apply` (src/core/research/
  * proposals.ts planResearchDigest) queues after a review pass.
- * Two of the three stages have no consumer in this checkout:
- * restockQueue and generateResearchLines have zero production callers
- * (TOPICS.md itself records "DRIVER-3 is absent in this checkout"), and
- * the digest review gate "installs no timer and dispatches nothing"
+ * Two of the three stages still starve for want of a consumer: the
+ * DRIVER-3 restock seam's only caller is the reviewed
+ * `phm fleet research-restock` gate — nothing runs it on a cadence
+ * (TOPICS.md itself records "DRIVER-3 is absent in this checkout") —
+ * and the digest review gate "installs no timer and dispatches nothing"
  * (docs/RESEARCH-LOOP.md). Until now nothing read either gap, so a
  * designed work supply — research jobs feeding docs/research/ — could
  * starve forever without a signal. researchIntakeBacklogItems carries
@@ -225,9 +226,9 @@ async function gatherIntakeEvidence(opts: ResearchIntakeItemsOptions, researchDi
   };
 }
 
-const EVIDENCE = 'The evidence is the fleet mirror\'s docs/research corpus (~/.ashlr/fleet/mirrors/<owner>__<repo>, reset to origin/<base> every tick — the autonomous lane\'s own clone, never Mason\'s checkout) read together with the runs dir\'s queue/router-queue.md and metrics/jobs.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR). TOPICS.md declares the DRIVER-3 research topics; src/core/driver/restock.ts restockQueue + research-restock.ts generateResearchLines mint RQ-RESEARCH-<yyyymmdd>-<topic> P2 lines from them but have zero production callers — TOPICS.md itself records "DRIVER-3 is absent in this checkout". docs/research/*.md digests carry ## Proposals bullets; planResearchDigest (src/core/research/proposals.ts) scores, dedups against the queue corpus and shipped evidence, lints each rendered - READY line through the same admission lint the restocker uses, and `phm fleet research-digest --apply` is the only writer — a manual review gate that "installs no timer and dispatches nothing" (docs/RESEARCH-LOOP.md).';
+const EVIDENCE = 'The evidence is the fleet mirror\'s docs/research corpus (~/.ashlr/fleet/mirrors/<owner>__<repo>, reset to origin/<base> every tick — the autonomous lane\'s own clone, never Mason\'s checkout) read together with the runs dir\'s queue/router-queue.md and metrics/jobs.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR). TOPICS.md declares the DRIVER-3 research topics; src/core/driver/restock.ts restockQueue + research-restock.ts generateResearchLines mint RQ-RESEARCH-<yyyymmdd>-<topic> P2 lines from them — `phm fleet research-restock --topics <TOPICS.md> [--apply]` (src/core/driver/research-restock-run.ts) is now their reviewed production caller, a manual gate that still installs no timer, and TOPICS.md itself records "DRIVER-3 is absent in this checkout". docs/research/*.md digests carry ## Proposals bullets; planResearchDigest (src/core/research/proposals.ts) scores, dedups against the queue corpus and shipped evidence, lints each rendered - READY line through the same admission lint the restocker uses, and `phm fleet research-digest --apply` is the only digest writer — a manual review gate that "installs no timer and dispatches nothing" (docs/RESEARCH-LOOP.md).';
 
-const NO_CHANGE = 'If the intake has since been wired — a scheduled consumer now calls restockQueue under the queue lock, the digest review runs on a cadence, or RQ-RESEARCH- lines and queued proposals appear in router-queue.md — this checkout is not the fleet install the mirror and runs dir describe, or queueing research work needs an owner decision this session cannot make — report no-change and name the evidence.';
+const NO_CHANGE = 'If the intake has since been wired — a scheduled consumer now calls restockQueue under the queue lock or `phm fleet research-restock --apply` has run and RQ-RESEARCH- lines appear in router-queue.md, the digest review runs on a cadence or its proposals reach the queue — this checkout is not the fleet install the mirror and runs dir describe, or queueing research work needs an owner decision this session cannot make — report no-change and name the evidence.';
 
 function boundNote(truncated: boolean): string {
   return truncated
@@ -239,11 +240,11 @@ function starvedPrompt(topics: number, evidence: IntakeEvidence): string {
   return [
     `Phantom's research intake is starved: docs/research/TOPICS.md declares ${topics} research topic(s), but the retained queue/router-queue.md window holds no RQ-RESEARCH- job id — the DRIVER-3 restock seam has never queued a research job.`,
     '',
-    `generateResearchLines mints up to 2-4 RQ-RESEARCH-<yyyymmdd>-<topic> P2 lines per day (pool=codex-personal, tier=work, repo=phantom) from the declared topics, rotating daily and honouring the hold list; restockQueue returns the appended queue for the caller to persist under the queue lock. Neither has a production caller, so the designed research supply — jobs whose acceptance tail writes findings only to docs/research/ — never reaches the queue.`,
+    `generateResearchLines mints up to 2-4 RQ-RESEARCH-<yyyymmdd>-<topic> P2 lines per day (pool=codex-personal, tier=work, repo=phantom) from the declared topics, rotating daily and honouring the hold list; restockQueue returns the appended queue for the caller to persist under the queue lock. The reviewed gate \`phm fleet research-restock --topics <TOPICS.md> [--apply]\` now gives the seam a production caller, but nothing runs it on a cadence — the designed research supply, jobs whose acceptance tail writes findings only to docs/research/, still never reaches the queue.`,
     '',
     EVIDENCE,
     '',
-    `The seam is pure and caller-owned by design: restockQueue(input) takes the topics text, a fresh full-queue snapshot, the hold list and now, and returns { queue, added } — the caller holds the queue lock and persists once (the same <queue>.research-digest.lock research-digest --apply and the ideation loop share is the in-repo precedent). Wire it into a scheduled consumer — a src/core/improve sync beside the cloud-api scheduler jobs, or the queue driver's restock tick where one exists — or run it deliberately and record the cadence. Queue writes spend dispatch capacity, so if unattended queueing needs an owner decision, surface that decision rather than silently spending; a reviewed one-off restock run is always available.`,
+    `The seam is pure and caller-owned by design: restockQueue(input) takes the topics text, a fresh full-queue snapshot, the hold list and now, and returns { queue, added } — the caller holds the queue lock and persists once (the same <queue>.research-digest.lock research-digest --apply, the ideation loop and research-restock --apply share is the in-repo precedent). Run the reviewed gate deliberately — \`phm fleet research-restock --topics docs/research/TOPICS.md --queue <runs>/queue/router-queue.md --apply\` dry-runs first and writes only the day's minted lines, atomically — or wire a scheduled consumer (a src/core/improve sync beside the cloud-api scheduler jobs, or the queue driver's restock tick where one exists) and record the cadence. Queue writes spend dispatch capacity, so if unattended queueing needs an owner decision, surface that decision rather than silently spending.`,
     '',
     NO_CHANGE,
     '',
@@ -296,7 +297,7 @@ function intakeItem(kind: 'restock' | 'digest', title: string, prompt: string, r
 }
 
 /**
- * Backlog items for the research intake's two unwired stages. Total: any
+ * Backlog items for the research intake's two stages no cadence consumes. Total: any
  * read or plan failure yields no items rather than throwing into
  * discovery.
  */
