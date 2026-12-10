@@ -7,17 +7,20 @@
  * cases for one .test.* file ("Add tests to <file> for: <titles>") —
  * and src/core/driver/restock.ts restockTestQueue wraps it, returning
  * the appended queue for the caller to persist under the queue lock.
- * Neither symbol has a production caller: no production module reaches
- * them (test/test-supply.test.ts is the only consumer), and no candidate
- * producer exists — the seam's candidates are caller-supplied
- * {repo, file, title} triples, and no journal records missing-case
+ * The reviewed gate `phm fleet test-supply` (src/cli/fleet-test-supply.ts
+ * → src/core/driver/test-supply-run.ts) is the production caller: with
+ * --apply it invokes restockTestQueue under the shared research-digest
+ * lock and persists once. What is still missing is the feed itself — no
+ * candidate producer derives {repo, file, title} triples from recorded
  * evidence (review-signals.jsonl journals finding counts only, never
  * bodies or paths; the CI flake journals name tests that already
- * exist). Until now nothing read the gap, so a
- * designed work supply — regression tests minted from real evidence —
- * could starve forever without a signal. testSupplyBacklogItems carries
- * the reading into discoverBacklog, so `phm improve discover` and the
- * scheduler's autoDiscover queue it like every sibling evidence feed.
+ * exist), and no scheduled consumer runs the gate, so a human or agent
+ * must still assemble the evidence files by hand. Until a minted id
+ * lands, nothing reads the gap, so a designed work supply — regression
+ * tests minted from real evidence — could starve forever without a
+ * signal. testSupplyBacklogItems carries the reading into
+ * discoverBacklog, so `phm improve discover` and the scheduler's
+ * autoDiscover queue it like every sibling evidence feed.
  *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. The runs dir's queue/router-queue.md is read through a
@@ -91,9 +94,9 @@ async function gatherSupplyEvidence(queuePath: string): Promise<SupplyEvidence |
   };
 }
 
-const EVIDENCE = 'The evidence is the runs dir\'s queue/router-queue.md (~/.ashlr-runs or $ASHLR_RUNS_DIR) read through a bounded tail, read together with the seam\'s own source: src/core/driver/test-supply.ts generateTestSupply is a pure planner and src/core/driver/restock.ts restockTestQueue is its only wrapper — no production module reaches either symbol (test/test-supply.test.ts is the only consumer), so no production caller and no scheduled consumer exist. A minted RQ-TESTSUPPLY- id persists on its queue row (READY, then CLAIMED/DONE/DROPPED) inside the retained window, so the census is the starvation reading.';
+const EVIDENCE = 'The evidence is the runs dir\'s queue/router-queue.md (~/.ashlr-runs or $ASHLR_RUNS_DIR) read through a bounded tail, read together with the seam\'s own source: src/core/driver/test-supply.ts generateTestSupply/planTestSupply is a pure planner, src/core/driver/restock.ts restockTestQueue is its persist wrapper, and src/core/driver/test-supply-run.ts behind `phm fleet test-supply` is the reviewed production caller — it loads caller-supplied JSON evidence and, with --apply, calls restockTestQueue under the shared research-digest lock. What does not exist is a candidate producer (no journal records missing-case {file, title} evidence) and no scheduled consumer, so the gate still needs a human or agent to assemble and review the inputs. A minted RQ-TESTSUPPLY- id persists on its queue row (READY, then CLAIMED/DONE/DROPPED) inside the retained window, so the census is the starvation reading.';
 
-const NO_CHANGE = 'If the supply has since been wired — a production caller now invokes restockTestQueue under the queue lock, RQ-TESTSUPPLY- lines appear in router-queue.md, or a candidate producer and cadence are recorded — this checkout is not the fleet install the runs dir describes, or queueing regression-test work needs an owner decision this session cannot make — report no-change and name the evidence.';
+const NO_CHANGE = 'If the supply has since been fed — RQ-TESTSUPPLY- lines appear in router-queue.md, a candidate producer and cadence are recorded, or the runs dir describes a different fleet install — or queueing regression-test work needs an owner decision this session cannot make, report no-change and name the evidence.';
 
 function boundNote(truncated: boolean): string {
   return truncated
@@ -103,13 +106,13 @@ function boundNote(truncated: boolean): string {
 
 function dormantPrompt(evidence: SupplyEvidence): string {
   return [
-    'Phantom\'s regression-test supply is dormant: src/core/driver/test-supply.ts generateTestSupply mints RQ-TESTSUPPLY-<digest> P1 lines — batches of 4-8 missing test cases for one .test.* file ("Add tests to <file> for: <titles>", pool=codex-personal, tier=work, src=leader) — and src/core/driver/restock.ts restockTestQueue wraps it for the caller to persist under the queue lock, but neither has a production caller, and the retained queue/router-queue.md window holds no RQ-TESTSUPPLY- job id — the designed supply has never queued work.',
+    'Phantom\'s regression-test supply is reachable but unfed: src/core/driver/test-supply.ts generateTestSupply mints RQ-TESTSUPPLY-<digest> P1 lines — batches of 4-8 missing test cases for one .test.* file ("Add tests to <file> for: <titles>", pool=codex-personal, tier=work, src=leader) — src/core/driver/restock.ts restockTestQueue wraps it for the caller to persist under the queue lock, and the reviewed gate `phm fleet test-supply` is now the production caller — but the retained queue/router-queue.md window still holds no RQ-TESTSUPPLY- job id: the designed supply has never queued work.',
     '',
-    'generateTestSupply(input) takes caller-supplied candidates ({repo, file, title} triples naming cases that should exist), the repository\'s existing cases, files targeted by other active jobs, and a fresh full-queue snapshot; it dedups against existing cases and the queue, groups at most one batch per file, skips files any READY/CLAIMED/RUNNING row already targets, requires at least 4 remaining cases per file, and returns - READY lines of at most 8 cases each. restockTestQueue returns { queue, added } — the caller holds the queue lock and persists once, the same caller-owned contract restockQueue documents for the research seam. Two gaps keep the supply dark: no scheduled or CLI consumer calls restockTestQueue, and no candidate producer exists — no journal records missing-case {file, title} evidence (review-signals.jsonl journals finding counts only, never bodies or paths; the CI flake journals name tests that already exist and flake).',
+    'generateTestSupply(input) takes caller-supplied candidates ({repo, file, title} triples naming cases that should exist), the repository\'s existing cases, files targeted by other active jobs, and a fresh full-queue snapshot; it dedups against existing cases and the queue, groups at most one batch per file, skips files any READY/CLAIMED/RUNNING row already targets, requires at least 4 remaining cases per file, and returns - READY lines of at most 8 cases each. restockTestQueue returns { queue, added } — the caller holds the queue lock and persists once, the same caller-owned contract restockQueue documents for the research seam. The consumer half is wired: `phm fleet test-supply --candidates <json> --existing <json> [--active <json>] [--queue <md>]` dry-runs the plan with full drop/withhold diagnostics, and `--apply` calls restockTestQueue under the shared research-digest lock and persists once (docs/TEST-SUPPLY.md). What is still missing is the producer half — no candidate producer exists: no journal records missing-case {file, title} evidence (review-signals.jsonl journals finding counts only, never bodies or paths; the CI flake journals name tests that already exist and flake), and no scheduled consumer runs the gate.',
     '',
     EVIDENCE,
     '',
-    'The seam is pure and caller-owned by design: wiring it needs two honest halves — a candidate producer that derives {repo, file, title} triples from evidence the fleet actually records (a declared corpus in the TOPICS.md style, bounded scan output a reviewer approves, or per-file judgment an agent writes against a named evidence file — never invented titles), and a consumer that calls restockTestQueue under the queue lock and persists once (the research-digest lock precedent, or the queue driver\'s restock tick where one exists). Minted rows are P1 dispatch work, so if unattended supply queueing needs an owner decision, surface that decision rather than silently spending; recording why the supply stays dormant is also a valid resolution — name it where the next audit reads it so this item stops re-asserting.',
+    'The seam is pure and caller-owned by design, and its consumer is now a reviewed gate rather than a scheduler: feeding the supply needs one honest half — a candidate producer that derives {repo, file, title} triples from evidence the fleet actually records (a declared corpus in the TOPICS.md style, bounded scan output a reviewer approves, or per-file judgment an agent writes against a named evidence file — never invented titles), written to the JSON inputs the gate reads, then `phm fleet test-supply` dry-run reviewed before `--apply`. Minted rows are P1 dispatch work, so if unattended supply queueing needs an owner decision, surface that decision rather than silently spending; recording why the supply stays dormant is also a valid resolution — name it where the next audit reads it so this item stops re-asserting.',
     '',
     NO_CHANGE,
     '',
