@@ -3,6 +3,7 @@
  * home directory, registry or setting is read.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AGENT_COMMANDS } from '../src/cli/help.js';
 import { cmdNodes } from '../src/cli/nodes.js';
 import type { HostStats, NodeRecord, NodesState } from '../src/core/drive/nodes/state.js';
 import { NODES_POOL_SCHEMA, poolText, readNodesPool, type NodesPool, type PoolNode } from '../src/core/fleet/nodes-pool.js';
@@ -199,6 +200,18 @@ describe('phm nodes pool', () => {
     expect(code).toBe(0);
     expect(json).toMatchObject({ schema: 'phantom.nodes-pool.v1', schemaVersion: 1, total: { macs: 2, online: 1 } });
     expect(Object.keys(json.nodes[0]).sort()).toEqual(['freeDiskGb', 'freeMemoryBytes', 'freeMemoryPercent', 'freeSlots', 'isSelf', 'jobsRunning', 'lastSeen', 'load', 'name', 'offload', 'state', 'status']);
+  });
+
+  it('the agent-docs shape names every field the --json rows and total carry', async () => {
+    const doc = AGENT_COMMANDS.find(c => c.usage === 'phm nodes pool [--json]');
+    const shape = doc?.jsonShape ?? '';
+    const { out } = await run(['--json'], view());
+    const json = JSON.parse(out);
+    const keys = new Set<string>([...json.nodes.flatMap((row: Record<string, unknown>) => Object.keys(row)), ...Object.keys(json.total)]);
+    // The total always carries jobsUnknown — the count of online Macs whose
+    // running-job count stayed unknown — and the docs must name it.
+    expect(keys.has('jobsUnknown')).toBe(true);
+    for (const key of keys) expect([key, shape.includes(key)]).toEqual([key, true]);
   });
 
   it('refuses unknown flags with usage and exit 2; --help exits 0', async () => {
