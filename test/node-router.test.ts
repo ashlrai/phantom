@@ -778,10 +778,15 @@ describe('phm node CLI', () => {
     // carry: the contribution-flow walkthrough's path and fetchable URL, so a
     // --json consumer resolves it without a second command — the same
     // guide/guideUrl pairing, naming CONTRIBUTE-WITH-AN-AGENT.md rather than
-    // this reply's own top-level join-walkthrough guide.
+    // this reply's own top-level join-walkthrough guide. `nodeJoin` rides it
+    // too: the plan, every verb answer and the contributor supply report all
+    // carry the works-today compute join, and this reply — produced by that
+    // command — names its canonical keep-alive form the same way `status`
+    // names itself under `readiness`.
     expect(joined.contributorFleet).toEqual({ command: 'phm node contributor', broker: 'not-deployed',
       workDiscovery: 'phm fleet supply --contributor --json',
       readiness: 'phm node contributor status --json',
+      nodeJoin: 'phm node join --owner <scope> --watch',
       guide: 'docs/CONTRIBUTE-WITH-AN-AGENT.md',
       guideUrl: 'https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md' });
     const text = await cli('join', '--node', 'desktop', '--owner', 'acme');

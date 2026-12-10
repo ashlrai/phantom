@@ -12,7 +12,7 @@ import { validId, type NodeAuth, type NodesState } from '../core/drive/nodes/sta
 import type { GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
 import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
 import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
-import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND, contributorDisk, contributorMemory, contributorProviderSignIn, type ContributorDisk, type ContributorMemory } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND, contributorDisk, contributorMemory, contributorProviderSignIn, type ContributorDisk, type ContributorMemory } from '../core/drive/nodes/contributor.js';
 import type { HostHeadroom } from '../core/run/host-headroom.js';
 import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
 import { omlxEndpointFix, type LocalLaneJoinReport, type LocalLaneProbe, type LocalLaneProbeDeps, type OmlxCliState } from '../core/drive/nodes/local-model-caps.js';
@@ -2054,9 +2054,16 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // an outside machine's agent sees, and `phm node contributor status` is
       // the deployed read that reports this machine's contributor-readiness
       // verdicts — the "can this machine contribute" check the plan's verbs
-      // list cannot name because they are all not-deployed.
+      // list cannot name because they are all not-deployed. `nodeJoin` rides
+      // it for the same parity: the plan, every verb answer and the
+      // contributor supply report all carry the works-today compute join, and
+      // this reply — produced by that very command — names its canonical
+      // keep-alive form (`--watch`) the same way `status` names itself under
+      // `readiness`, so a --json consumer reading contributorFleet for the
+      // runnable pointers gets the same set every other contributor surface
+      // answers with.
       out['contributorFleet'] = { command: 'phm node contributor', broker: 'not-deployed', workDiscovery: CONTRIBUTOR_WORK_COMMAND,
-        readiness: CONTRIBUTOR_READINESS_COMMAND,
+        readiness: CONTRIBUTOR_READINESS_COMMAND, nodeJoin: CONTRIBUTOR_NODE_JOIN_COMMAND,
         guide: CONTRIBUTOR_GUIDE, guideUrl: `${CONTRIBUTOR_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}` };
       if (autoCaps !== undefined) {
         out['autoCaps'] = autoCaps;

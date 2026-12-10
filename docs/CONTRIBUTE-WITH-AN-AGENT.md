@@ -850,7 +850,8 @@ blocks, the same "no blocker" `nextStep`'s `null` reads; text mode
 prints the same verdict order as a `Blocking, in fix order:` clause
 when more than one verdict blocks — a single blocker needs no list
 since `Next:` already names it). The plan's JSON output also
-includes `workDiscovery` and `readiness`.
+includes `workDiscovery`, `readiness`, `nodeJoin` and `guide`/`guideUrl` —
+the same runnable pointers the verb answers below enumerate.
 Every verb's `--json` answer carries `plan` (the command that prints this
 plan), `workDiscovery` (`phm fleet supply --contributor
 --json`, the read-only command that lists the pickable starter work),

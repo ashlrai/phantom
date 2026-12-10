@@ -852,7 +852,9 @@ It also names the planned public enrollment under `contributorFleet` in
 `--json` (`phm node contributor`, broker `not-deployed`, `workDiscovery` the
 read-only `phm fleet supply --contributor --json` that lists the pickable
 starter work, `readiness` the read-only `phm node contributor status --json`
-that reports this machine's contributor-readiness verdicts, and
+that reports this machine's contributor-readiness verdicts, `nodeJoin` the
+works-today compute join `phm node join --owner <scope> --watch` every other
+contributor `--json` surface carries, and
 `guide`/`guideUrl` the contribution-flow walkthrough's
 repo-relative path and fetchable URL — the same fields the plan and every
 verb answer carry) and in a
