@@ -90,9 +90,14 @@ it('names the probed path and the no-fleet fix when no dispatcher status exists'
 
 it('validates arguments and prints help without reading', async () => {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   const reader = vi.fn();
   expect(await cmdFleetLaneIdle(['--help'], reader)).toBe(0);
   expect(await cmdFleetLaneIdle(['--bogus'], reader)).toBe(2);
   expect(await cmdFleetLaneIdle(['--json', '--json'], reader)).toBe(2);
   expect(reader).not.toHaveBeenCalled();
+  // A refused flag names the usage on stderr like every sibling lane report,
+  // never a silent exit 2 a first-run operator cannot diagnose.
+  expect(err).toHaveBeenCalledTimes(2);
+  for (const call of err.mock.calls) expect(call[0]).toContain('Usage: ashlr fleet lane-idle');
 });

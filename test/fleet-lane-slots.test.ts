@@ -16,6 +16,14 @@ it('preserves observed slot counts, including zero', async () => {
   expect(await cmdFleetLaneSlots(['--bogus'])).toBe(2);
 });
 
+it('names the usage on stderr for a refused flag, like every sibling lane report', async () => {
+  const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  expect(await cmdFleetLaneSlots(['--bogus'])).toBe(2);
+  expect(await cmdFleetLaneSlots(['--json', '--json'])).toBe(2);
+  expect(err).toHaveBeenCalledTimes(2);
+  for (const call of err.mock.calls) expect(call[0]).toContain('Usage: phm fleet lane-slots');
+});
+
 it.each([
   'No standing tick has reported lanes in the last 10 minutes.',
   'Autonomous dispatch is paused.',

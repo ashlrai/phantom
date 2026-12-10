@@ -85,7 +85,9 @@ export async function cmdFleetLaneIdle(
     console.log(usage);
     return 0;
   }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) return 2;
+  // Every sibling lane report names the refused shape on stderr; a silent
+  // exit 2 leaves a first-run operator or agent guessing which flag broke.
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) { console.error(usage); return 2; }
   const statusPath = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json');
   // The whole report is this one read, so its failure is classified like the
   // sibling lane reports (starved, lane-starve, launchable, ...): missing
