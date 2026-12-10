@@ -156,12 +156,19 @@ export function availableMemoryBytes(os: string, totalBytes: number, deps: HostS
  * where vm_stat's unallocated+speculative reads near zero on a healthy Mac),
  * Linux MemAvailable. Windows and other platforms have no reader here and
  * stay null — unknown stays unknown, never a guessed share; the headroom
- * wrapper below keeps the platform headroom's own figure for them. */
+ * wrapper below keeps the platform headroom's own figure for them. The
+ * share reports at the capacity document's 0.1 precision, the same figure
+ * `mem_free.free_percent` carries. */
 export function allocatableMemoryPercent(os: string, totalBytes: number, deps: HostStatsDeps = {}): number | null {
   const bytes = availableMemoryBytes(os, totalBytes, deps);
   if (bytes === null || !Number.isSafeInteger(totalBytes) || totalBytes <= 0) return null;
   const pct = bytes / totalBytes * 100;
-  return Number.isFinite(pct) && pct >= 0 && pct <= 100 ? pct : null;
+  // The share reports at the capacity document's precision — computeNodeCapacity
+  // rounds mem_free.free_percent to 0.1 — because the figure is derived through
+  // a byte round-trip: memory_pressure's integer percent becomes rounded bytes
+  // and a percent again, which otherwise surfaces float noise like
+  // 68.0000000051 in `phm node contributor status --json`.
+  return Number.isFinite(pct) && pct >= 0 && pct <= 100 ? Math.round(pct * 10) / 10 : null;
 }
 
 /** The memory reading contributor surfaces (`phm node contributor status`,
