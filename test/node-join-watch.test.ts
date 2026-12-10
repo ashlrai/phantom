@@ -180,6 +180,22 @@ describe('phm node join --watch', () => {
     }
   });
 
+  it('refuses a repeated --watch like every other doubled flag', async () => {
+    for (const extra of [['--watch'], ['--watch', '--watch', '--watch']]) {
+      const store = new MemoryStore();
+      const ac = new AbortController();
+      const run = vi.fn(async () => 0);
+      const lines = capture();
+      expect(await cmdNodeFleet('join', [...joinArgs('build', ['--watch', ...extra, '--json'])],
+        { store, watch: watchDeps(ac, { run }) })).toBe(2);
+      expect(run).not.toHaveBeenCalled();
+      expect(store.state.nodes).toEqual([]);
+      expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'join',
+        error: { code: 'usage', message: '--watch was given more than once.',
+          fix: 'Run: phm node join --help' } });
+    }
+  });
+
   it('a failed join never starts the watch', async () => {
     const store = new MemoryStore();
     const ac = new AbortController();
