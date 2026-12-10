@@ -1,7 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { build } from 'esbuild';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdRelease } from '../src/cli/release.js';
 import * as remoteTags from '../src/core/release/remote-git-backlog.js';
@@ -1136,10 +1138,11 @@ describe('release train', () => {
     const branch = 'release-please--branches--master--components--phantom';
     const nomination = 'd'.repeat(40);
     const names = ['Merge Gate', 'Fast gate (typecheck + affected tests)', 'Fast gate (windows 1/2)', 'Fast gate (windows 2/2)', 'Fast gate (macos)'];
+    type Runtime = 'source-node' | 'missing-scheduler' | 'installed' | 'installed-trap' | 'bundle';
     async function plan(options: {
       trailer?: string; later?: string; ancestry?: string; prVersion?: string; packageVersion?: string;
       native?: string; masterGate?: string; incomplete?: boolean; fork?: boolean; queued?: boolean;
-    } = {}) {
+    } = {}, runtime?: Runtime) {
       const version = options.prVersion ?? '4.0.0';
       const title = `chore(master): release ${version}`;
       const pkg = (v: string) => ({ encoding: 'base64', content: Buffer.from(JSON.stringify({ name: '@ashlr/phantom', version: v })).toString('base64') });
@@ -1173,6 +1176,43 @@ describe('release train', () => {
         [`${base}/commits/${pr}/check-runs?filter=latest&app_id=15368&per_page=100&page=1`]: runs('success', options.native),
         [`${base}/commits/${sha}/check-runs?filter=latest&app_id=15368&per_page=100&page=1`]: runs(options.masterGate ?? 'success'),
       };
+      if (runtime) {
+        const dir = mkdtempSync(join(tmpdir(), 'train-nomination-'));
+        dirs.push(dir);
+        const source = fileURLToPath(new URL('../src/core/release/train.ts', import.meta.url));
+        let entry = source;
+        if (runtime !== 'source-node') {
+          entry = join(dir, runtime === 'missing-scheduler' ? 'src/core/release/train.ts' : 'dist/core/release/train.js');
+          mkdirSync(dirname(entry), { recursive: true });
+          writeFileSync(join(dir, 'package.json'), JSON.stringify({ type: 'module' }));
+          if (runtime === 'missing-scheduler') writeFileSync(entry, readFileSync(source));
+          else {
+            const result = await build({ entryPoints: [source], outfile: entry, bundle: runtime === 'bundle',
+              platform: 'node', format: 'esm', target: 'node22', metafile: true });
+            if (runtime === 'bundle') expect(Object.keys(result.metafile!.inputs))
+              .toEqual(['src/core/release/train.ts']);
+          }
+          if (runtime === 'installed-trap' || runtime === 'bundle') {
+            const scheduler = join(dir, '.github/scripts/release-cadence.mjs');
+            mkdirSync(dirname(scheduler), { recursive: true });
+            writeFileSync(scheduler, 'throw new Error("installed consumer loaded hosted scheduler");');
+          }
+        }
+        const child = spawnSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', `
+          import { readFileSync } from 'node:fs';
+          const { observeTrain, buildTrain } = await import(${JSON.stringify(pathToFileURL(entry).href)});
+          const { data, queued } = JSON.parse(readFileSync(0, 'utf8'));
+          const observed = await observeTrain(async path => {
+            if (path.includes('/actions/workflows/')) return { total_count: 0, workflow_runs: [] };
+            if (!Object.hasOwn(data, path)) throw new Error('unexpected ' + path);
+            return data[path];
+          }, '2026-11-09T06:00:00Z', 5, { fleet: 'inactive', autorun: 'inactive' },
+          async () => ({ queued, ejectedAt: null, headCommittedAt: null }));
+          console.log(JSON.stringify(buildTrain(observed).writes.filter(write => write.path === 'graphql')));
+        `], { input: JSON.stringify({ data, queued: options.queued ?? false }), encoding: 'utf8', env: { HOME: dir }, timeout: 15_000 });
+        expect(child.status, child.stderr).toBe(0);
+        return JSON.parse(child.stdout) as ReleaseWrite[];
+      }
       const observed = await observeTrain(async path => {
         if (path.includes('/actions/workflows/')) return { total_count: 0, workflow_runs: [] };
         if (!Object.hasOwn(data, path)) throw new Error(`unexpected ${path}`);
@@ -1187,6 +1227,12 @@ describe('release train', () => {
       expect(writes[0]?.body).toMatchObject({ variables: { pullRequestId: 'PR_kwDO_test', expectedHeadOid: pr } });
       expect(JSON.stringify(writes[0]?.body)).toContain('enqueuePullRequest');
       expect(() => assertReleaseWrite(writes[0]!)).not.toThrow();
+    });
+    it('loads the shared nomination check through the hosted plain Node source entry', async () => {
+      expect(await plan({}, 'source-node')).toEqual(await plan());
+    });
+    it.each(['missing-scheduler', 'installed', 'installed-trap', 'bundle'] as const)('keeps major nomination source-only in %s', async runtime => {
+      expect(await plan({}, runtime)).toEqual([]);
     });
     it.each([
       ['no master nomination', { trailer: 'ordinary change' }],

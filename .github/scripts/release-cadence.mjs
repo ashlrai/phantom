@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { requireRepositoryMetadata, requireRepositoryReference } from './github-repository-binding.mjs';
+export { containsActiveMajorNomination } from '../../src/core/release/train.ts';
 
 const SHA = /^[a-f0-9]{40}$/;
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -313,26 +314,6 @@ async function readCompareCommits(read, base, fromSha, toSha, compare) {
     if (collected.length >= aheadBy || pageData.commits.length < COMPARE_PAGE_SIZE) break;
   }
   return { complete: collected.length >= aheadBy, commits: collected };
-}
-
-// The hosted train uses the same protected-master nomination window as Release PR.
-// A release PR must also contain the latest nominating commit in that window.
-export async function containsActiveMajorNomination(read, base, masterVersion, currentTagPresent, headTag, tagSha, masterSha, prSha, version) {
-  const baseline = currentTagPresent ? masterVersion : previousPatch(masterVersion);
-  if (!baseline || headTag !== `v${baseline}` || version !== nextMajor(masterVersion)) return false;
-  const compare = await read(`${base}/compare/${tagSha}...${masterSha}`);
-  if (compare?.status !== 'ahead' || !Number.isSafeInteger(compare.ahead_by) || compare.ahead_by <= 0) return false;
-  const { complete, commits } = await readCompareCommits(read, base, tagSha, masterSha, compare);
-  if (!complete || commits.length !== compare.ahead_by || commits.at(-1)?.sha !== masterSha) return false;
-  const shas = new Set();
-  for (const row of commits) {
-    if (!SHA.test(row?.sha ?? '') || shas.has(row.sha) || typeof row.commit?.message !== 'string') return false;
-    shas.add(row.sha);
-  }
-  const nomination = latestReleaseAs(commits);
-  if (nomination?.version !== version) return false;
-  const included = await read(`${base}/compare/${nomination.sha}...${prSha}`);
-  return included?.status === 'ahead' || included?.status === 'identical';
 }
 
 /**
