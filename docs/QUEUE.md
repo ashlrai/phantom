@@ -2725,6 +2725,10 @@ Run `phm queue yield --since 24h --json` to compare generators from the local
 `metrics/jobs.jsonl` ledger. The Metrics screen shows the same 24-hour report.
 Events in the window are joined by job ID. Job lifecycle evidence comes from
 `jobs.jsonl` and draft or rejection decisions come from `generation.jsonl`.
+Each journal is read only through its newest bounded tail — 32 MiB of
+`jobs.jsonl`, 4 MiB of `generation.jsonl` — and when older rows were cut the
+report sets `jobsTruncated`/`generationTruncated` and the text view says so,
+so window counts are a disclosed lower bound rather than silently partial.
 Decision rows use their own timestamps even if they carry outcome fields.
 An observed `src` takes precedence
 over the job ID pattern. A missing or case-insensitive `unknown` source
