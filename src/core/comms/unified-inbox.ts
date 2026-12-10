@@ -30,7 +30,13 @@
  *               read covers only the newest STORE_READ_BYTES tail, so a
  *               `windowed` read reports 'degraded' with the texts it did
  *               find — pending stays the observed floor, never a complete
- *               count passed off as fact.
+ *               count passed off as fact. The same store's per-teammate
+ *               reply-gap rollup (`teammateReplyGapFromInbox`, the verdict
+ *               `phm comms status` reports as `replyGap`) adds one warn
+ *               `teammate-reply-late` item per teammate whose oldest
+ *               unanswered text crosses the shared late threshold — `ok`
+ *               and unproven `unknown` rows never list, so the rollup can
+ *               never invent an all-clear the bounded read cannot prove.
  *   teammate-tasks  unsettled Dot/Instinct teammate tasks in the
  *               `imessage.teammate-tasks.v1` ledger (`phm fleet
  *               imessage-tasks list`) — queued, sending, pending, replied
@@ -2044,6 +2050,7 @@ import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
 import { readChannelReceipts, CHANNEL_RECEIPT_LIMIT, type ChannelReceiptsRead } from '../fleet/channel-dedupe-store.js';
 import { CHANNEL_DEDUPE_WINDOW_MS } from '../fleet/channel-envelope.js';
 import { readTeammateResponderReceipts, type TeammateResponderRead } from './imessage-teammate-receipts.js';
+import { teammateReplyGapFromInbox, type TeammateReplyGap } from './teammate-reply-gap.js';
 import { imessageStateDir } from '../integrations/imessage.js';
 import { readLeaderThreadUndelivered, type LeaderThreadUndeliveredRead } from '../vision/leader-thread.js';
 import { readLeaderNetworkState, type LeaderNetworkStateRead } from '../agents/leader-network-read.js';
@@ -2179,7 +2186,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * durable unanswered-mention post — and `work-claims` reports each expired unsettled journal row once as `work-claim-expired` — so `kind` is the finer classification
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
-  'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'teammate-reply', 'teammate-work', 'patch-transfer-failed', 'owner-message',
+  'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'teammate-reply', 'teammate-work', 'teammate-reply-late', 'patch-transfer-failed', 'owner-message',
   'owner-reply-undelivered', 'owner-reply-unconfirmed', 'owner-mirror-pending', 'owner-pair-waiting', 'owner-chat-pending', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'comms-approvals', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'bus-notice', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'seat-notice', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'agent-session-rescheduling', 'org-membership', 'subagent-plan', 'gmail-over-target',
@@ -2844,6 +2851,9 @@ export interface UnifiedInboxOptions {
   /** Reply-delivery seam; default reads the same receipts `phm fleet needs` reports. */
   readNeedsDeliveries?: typeof readNeedsMasonReplyDeliveries;
   readTexts?: typeof readTeammateTexts;
+  /** Teammate reply-gap seam; default reads the same `teammateReplyGapFromInbox`
+   * projection `phm comms status`'s `replyGap` and both comms-status MCP tools serve. */
+  readReplyGap?: typeof teammateReplyGapFromInbox;
   /** Teammate-task ledger seam; default reads `<imessageStateDir>/teammate-tasks.json` like `phm fleet imessage-tasks list`. */
   readTeammateTasks?: (options: { runsDir?: string }) => TeammateTaskLedgerRead;
   /** Patch-receipt seam; default reads `<imessageStateDir>/patches/*.receipt.json` through the same bounded newest-64 scan the findings bridge's artifact announcements use. */
@@ -3242,7 +3252,13 @@ function needsYouDeliveryItems(read: NonNullable<UnifiedInboxOptions['readNeedsD
   return { report: { state: 'healthy', pending: items.length }, items };
 }
 
-function teammateItems(read: typeof readTeammateTexts, runsDir: string | undefined, now: () => number,
+/** A reply-gap teammate label folded into a stable item-id slug (`Teammate` → `teammate`); an unlabeled or symbol-only label falls back to `teammate` rather than inventing a name. */
+const replyGapSlug = (teammate: string): string =>
+  teammate.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'teammate';
+
+function teammateItems(read: typeof readTeammateTexts,
+  replyGap: NonNullable<UnifiedInboxOptions['readReplyGap']>,
+  runsDir: string | undefined, now: () => number,
   coveredResultRowids: ReadonlySet<number> = new Set()): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
   let result: ReturnType<typeof readTeammateTexts>;
   try { result = read({ runsDir, now }); } catch { result = { sourceState: 'degraded', texts: [] }; }
@@ -3263,6 +3279,34 @@ function teammateItems(read: typeof readTeammateTexts, runsDir: string | undefin
     act: [`phm fleet teammate-texts --answered ${text.rowid}`,
       `phm fleet bus-claim acquire --id imessage-teammate-${text.rowid} --owner <label> --lease-ms ${SUGGESTED_LEASE_MS}`],
   }));
+  // The per-teammate reply-gap rollup — the same `teammateReplyGapFromInbox`
+  // verdict `phm comms status` reports as `replyGap` and both comms-status MCP
+  // tools embed — names the accumulated "replies are late" state the per-text
+  // items only imply through their wait times. Only a proven `late` row lists:
+  // `ok` rows are already covered by their own unanswered-text items and an
+  // `unknown` row means the bounded store read could not prove coverage, which
+  // the source's own degraded state already carries — never an invented
+  // all-clear. The rollup read is additive: a throwing or unproven read drops
+  // only these items, never the text items' own proven state.
+  const nowMs = now();
+  let gaps: TeammateReplyGap[] | null = null;
+  try { gaps = replyGap(nowMs, runsDir); } catch { gaps = null; }
+  for (const gap of gaps ?? []) {
+    if (gap.state !== 'late' || gap.unansweredCount === 0) continue;
+    const oldestMs = Math.max(0, gap.oldestUnansweredMs);
+    items.push({
+      id: `imessage:reply-gap-${replyGapSlug(gap.teammate)}`,
+      source: 'imessage',
+      kind: 'teammate-reply-late',
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(`${gap.teammate}: ${gap.unansweredCount} unanswered, oldest ${plainAge(oldestMs)}`, TITLE_MAX),
+      detail: oneLine(`replies late · ${gap.unansweredCount} unanswered teammate text${gap.unansweredCount === 1 ? '' : 's'} · oldest waiting ${plainAge(oldestMs)}`, DETAIL_MAX) || null,
+      since: oldestMs > 0 ? iso(nowMs - oldestMs) : null,
+      expiresAt: null,
+      act: ['phm fleet teammate-latency', 'phm fleet teammate-texts'],
+    });
+  }
   // A tail-windowed store leaves older unanswered texts unobserved, so the
   // pending count is a proven floor, never a complete total — the same rule
   // the requests source applies to its own bounded read. `sourceState`
@@ -10747,7 +10791,8 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const needs = needsYouItems(options.readNeeds ?? readNeedsMason, options.runsDir);
   const needsDelivery = needsYouDeliveryItems(options.readNeedsDeliveries ?? readNeedsMasonReplyDeliveries, options.runsDir);
   const teammateTasks = teammateTaskItems(options.readTeammateTasks ?? readTeammateTaskLedger, options.runsDir, now);
-  const teammates = teammateItems(options.readTexts ?? readTeammateTexts, options.runsDir, now, teammateTasks.coveredResultRowids);
+  const teammates = teammateItems(options.readTexts ?? readTeammateTexts,
+    options.readReplyGap ?? teammateReplyGapFromInbox, options.runsDir, now, teammateTasks.coveredResultRowids);
   const patchTransfers = patchTransferItems(options.readPatchReceipts ?? readPatchReceipts, options.runsDir, now);
   const teammateResponder = teammateResponderItems(options.readTeammateResponder ?? readTeammateResponderReceipts, options.runsDir, now);
   const ownerThread = ownerThreadItems(options.readOwnerAwaiting ?? readOwnerAwaitingReplies, options.runsDir);

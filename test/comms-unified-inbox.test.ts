@@ -37,6 +37,7 @@ import type { SeatHandoff, SeatHandoffNoticeOwed, SeatHandoffNoticesRead, SeatHa
 import type { CommsRequest, CommsRequestsRead } from '../src/core/comms/requests.js';
 import { DEFAULT_TEAM } from '../src/core/teams/tools.js';
 import { markTeammateTextsAnswered, recordTeammateText } from '../src/core/comms/imessage-teammate-inbox.js';
+import { teammateReplyGapFromInbox, type TeammateReplyGap } from '../src/core/comms/teammate-reply-gap.js';
 import { PATCH_RECEIPT_SCAN_MAX, type PatchReceipt } from '../src/core/comms/imessage-patch-transfer.js';
 import { writeEmailDropConfig, type EmailDropConfig } from '../src/core/comms/email-drop-config.js';
 import { EMAIL_OUTBOX_MAX_BYTES } from '../src/core/comms/email-outbox.js';
@@ -196,6 +197,11 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
     windowMs: 86_400_000, pairLimit: 8, maxHops: 8, pairs: [], origins: [],
     truncated: { pairs: false, origins: false } }),
   readForumStore: () => ({ source: 'missing' as const, posts: 0, threads: 0, channels: 0, wakes: 0 }),
+  // The teammate reply-gap rollup reads the same teammates.jsonl store the
+  // imessage source's own tests seed; pin a verified-clear read so generic
+  // tests stay hermetic. The reply-gap tests below exercise the real
+  // projection plus injected verdicts.
+  readReplyGap: () => [],
   ...extra,
 });
 
@@ -360,6 +366,71 @@ describe('readUnifiedInbox sources', () => {
     // A clean read carries no coverage flags and stays healthy.
     const clean = await read({ readTexts: () => ({ sourceState: 'healthy', texts: [] }) });
     expect(clean.sources['imessage']).toEqual({ state: 'healthy', pending: 0 });
+  });
+
+  it('lists a warn teammate-reply-late rollup for a teammate whose oldest unanswered text is late', async () => {
+    // The real reply-gap projection over the real store: two unanswered texts,
+    // the oldest ten minutes old — past the shared five-minute late threshold.
+    recordTeammateText({ rowid: 61, handle: '+1555fake', text: 'status?' }, runsDir, new Date(now - 10 * 60_000));
+    recordTeammateText({ rowid: 62, handle: '+1555fake', text: 'any update?' }, runsDir, new Date(now - 60_000));
+    const inbox = await read({ readReplyGap: teammateReplyGapFromInbox });
+    const gap = inbox.items.find(i => i.kind === 'teammate-reply-late');
+    expect(gap).toMatchObject({
+      id: 'imessage:reply-gap-teammate', source: 'imessage', kind: 'teammate-reply-late',
+      severity: 'warn', blocking: false,
+      act: ['phm fleet teammate-latency', 'phm fleet teammate-texts'],
+    });
+    expect(gap!.title).toContain('Teammate');
+    expect(gap!.title).toContain('2 unanswered');
+    expect(gap!.title).toContain('10m');
+    // `since` is the oldest unanswered inbound — when the reply debt began.
+    expect(gap!.since).toBe(new Date(now - 10 * 60_000).toISOString());
+    // The two texts still list as their own items beside the rollup.
+    expect(inbox.items.filter(i => i.kind === 'teammate-text')).toHaveLength(2);
+    expect(inbox.sources['imessage']!.pending).toBe(3);
+  });
+
+  it('never lists a reply-gap rollup for ok or unproven verdicts', async () => {
+    const gap = (over: Partial<TeammateReplyGap>): TeammateReplyGap => ({
+      teammate: 'Teammate', lastInboundAt: now - 60_000, lastOutboundAt: null,
+      unansweredCount: 1, oldestUnansweredMs: 60_000, state: 'ok', ...over,
+    });
+    const inbox = await read({
+      readTexts: () => ({ sourceState: 'healthy', texts: [] }),
+      readReplyGap: () => [
+        gap({ state: 'ok' }),
+        gap({ teammate: 'Teammates', unansweredCount: 0, oldestUnansweredMs: 0, state: 'unknown' }),
+        gap({ state: 'late', unansweredCount: 0, oldestUnansweredMs: 0 }),
+      ],
+    });
+    expect(inbox.items.filter(i => i.kind === 'teammate-reply-late')).toEqual([]);
+  });
+
+  it('lists only the proven-late rows an injected reply-gap read returns, slugging the teammate label', async () => {
+    const gap = (over: Partial<TeammateReplyGap>): TeammateReplyGap => ({
+      teammate: 'Teammate', lastInboundAt: now - 600_000, lastOutboundAt: null,
+      unansweredCount: 2, oldestUnansweredMs: 600_000, state: 'late', ...over,
+    });
+    const inbox = await read({
+      readTexts: () => ({ sourceState: 'healthy', texts: [] }),
+      readReplyGap: () => [
+        gap({ teammate: 'Dot A.' }),
+        gap({ teammate: 'Teammate', state: 'ok' }),
+        gap({ teammate: 'Ashlr', state: 'unknown', unansweredCount: 0, oldestUnansweredMs: 0 }),
+      ],
+    });
+    const items = inbox.items.filter(i => i.kind === 'teammate-reply-late');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ id: 'imessage:reply-gap-dot-a', severity: 'warn' });
+    expect(items[0]!.title).toContain('Dot A.');
+  });
+
+  it('keeps the text items when the reply-gap read throws — the rollup is additive, never fatal', async () => {
+    recordTeammateText({ rowid: 63, handle: '+1555fake', text: 'status?' }, runsDir, new Date(now - 60_000));
+    const inbox = await read({ readReplyGap: () => { throw new Error('fake gap failure'); } });
+    expect(inbox.items.filter(i => i.kind === 'teammate-text').map(i => i.id)).toEqual(['imessage:teammate-63']);
+    expect(inbox.items.filter(i => i.kind === 'teammate-reply-late')).toEqual([]);
+    expect(inbox.sources['imessage']).toEqual({ state: 'healthy', pending: 1 });
   });
 
   it('lists pending drafts only, with show/approve/reject links and no body', async () => {
