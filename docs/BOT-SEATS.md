@@ -197,6 +197,35 @@ every other argument refused, so a native-MCP agent reads the same
 roster, narrowed the same way, sees the same `unavailable` verdict and
 never reaches for the isolated fleet server or shells out to `phm`.
 
+The bot *definitions* themselves — the stored `phantom-bot.v1` records
+under `~/.phantom/bots/<id>/bot.json` that `phm bots list|show|explain`
+reads — have their own MCP surface: `fleet_bots`/`fleet_bot` on the
+isolated fleet server and `ashlr_agent_bus_bots`/`ashlr_agent_bus_bot`
+on the native `phm mcp` gateway, both running the one shared adapter in
+`src/core/agents/phantom-bot-mcp.ts` (the `src/mcp/fleet-bots.ts` shim
+re-exports it for the fleet surface). The roster read takes no arguments
+and returns every verified `phantom-bot.v1` record verbatim — outcome,
+repos, triggers, lanePolicy, memory pointer, channels, needsYou and
+profile — while the detail read takes `id` (the `BOT_ID_PATTERN`
+grammar `phm bots show|explain <id>` applies) plus optional `explain`
+(boolean, default false): false returns the stored record, true joins
+`explainPhantomBot`'s deterministic routing explanation — lane decision,
+fallback chain, rejected candidates, tier ceiling and posture evidence —
+which never calls a model backend (`backends: []`), so the decision is
+always the deterministic fallback. `persisted` stays false on every ok
+result: the reads share `listPhantomBots`/`readPhantomBot`/`explainPhantomBot`'s
+verified-store scan but never write a bot definition, plan a creation or
+dispatch a trigger — unlike `writePhantomBot`, this surface creates,
+mutates and deletes nothing. A throwing store read reports
+`status: "unavailable"`, never an invented empty roster or partial
+record; bot ids, repo names, profile names, channel names and needs-you
+titles are caller- or owner-authored data — routing labels and
+configuration text, never authenticated identity, presence or
+authority — and the reads grant no claim, dispatch, merge or execution
+authority. Every key outside each tool's own argument set is refused
+before any store read, and the bot store, runs dir and route-sources
+root stay server-owned at the real account home.
+
 Every bots read that echoes stored agent-authored text — `seats`,
 `handoffs` and `handoff` (plan and `--apply` receipt), `list`, `show` and
 `explain` — takes `--frame <cli>` (`claude`, `codex`, `devin`, `cursor`,

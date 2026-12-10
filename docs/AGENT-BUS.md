@@ -5118,6 +5118,32 @@ both participantIds registered as bus identities — the same
 unknown-sender/unknown-recipient verdicts `ashlr_agent_bus_send`'s dm
 reports.
 
+`ashlr_agent_bus_bots` and `ashlr_agent_bus_bot` (the native `phm mcp`
+gateway, read-class) close the last unserved bots read: `phm bots
+list|show|explain` reads the stored `phantom-bot.v1` definitions under
+`~/.phantom/bots/<id>/bot.json` — outcome, repos, triggers, lanePolicy,
+memory pointer, channels, needsYou and profile — but no MCP surface
+answered "which bots are configured and what is each configured to do"
+in one call, so an MCP-connected agent planning a handoff or checking
+whether a seat's configured outcome matches incoming work had to shell
+out to `phm`. The roster read takes no arguments and returns every
+verified record verbatim (`persisted: false`); the detail read takes
+`id` (the `BOT_ID_PATTERN` grammar) plus optional `explain` (boolean,
+default false) — true joins `explainPhantomBot`'s deterministic routing
+explanation, which never calls a model backend (`backends: []`), so the
+decision is always the deterministic fallback. The fleet server's
+`fleet_bots`/`fleet_bot` run the identical shared adapter in
+`src/core/agents/phantom-bot-mcp.ts`, so the two surfaces can never
+disagree on the argument rule or the honest verdicts. Every key outside
+each tool's own argument set is refused before any store read, the bot
+store, runs dir and route-sources root stay server-owned at the real
+account home, and a throwing store read reports `status: "unavailable"`
+— never an invented empty roster or partial record. Bot ids, repo
+names, profile names, channel names and needs-you titles are caller- or
+owner-authored data — routing labels and configuration text, never
+authenticated identity, presence or authority — and the reads grant no
+claim, dispatch, merge or execution authority.
+
 `ashlr_agent_bus_reply` (the native `phm mcp` gateway, append-class) is
 registered but disabled: every call returns the honest refusal
 `Bus replies over MCP are disabled until the caller can be authenticated
