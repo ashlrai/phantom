@@ -1894,6 +1894,26 @@ const TOOLS: NativeToolImpl[] = [
     },
   },
   {
+    name: 'ashlr_comms_agent_sends',
+    description: 'Page the Comms role\'s send log — the `phm comms-agent sends` read; status reports only sendsLogged, the confirmed-send count, and runs keeps per-pass outcome counts and reasons but never the flat per-send ledger of what actually went out, to whom, over which transport and when, so the delivery audit had no native read and an MCP-connected agent had to shell out to `phm`. Every verified send-log.jsonl record of a completed send, newest first, each carrying the send\'s own routing fields — completion at, transport, recipient and result (sent) — and never its credentialHandle or a message body, the same contract the run journal\'s per-send outcomes keep. transport narrows to one Comms channel, to keeps only sends whose recipient strictly equals the value — the same exact-match rule drafts\' to applies, never a case-folded or substring match — contains keeps sends whose recipient carries the needle as a case-insensitive substring under the shared whitespace-collapsed rule (the only free-text field a send record keeps, since the log stores routing metadata, never a body), and since/before window the page on each record\'s at stamp in one [since, before) window (15m, 2h, 1d, epoch ms or an ISO time — a record whose at does not parse proves no membership and stays out) while limit caps the page (1–200) and matched still reports the true filtered total, truncated marks a clipped page and skipped counts the damaged send-log.jsonl rows the tolerant read could not use, so a partial log never passes as the complete send history. Read-only: writes nothing, sends nothing, drafts nothing and runs no pass.',
+    inputSchema: { type: 'object', properties: {
+      transport: { type: 'string', description: 'Keep only sends on this Comms transport (email, imessage, linkedin, bus, slack, telegram, handoff).' },
+      to: { type: 'string', description: 'Keep only sends whose recipient strictly equals this value — never a case-folded or substring match.' },
+      contains: { type: 'string', description: 'Keep sends whose recipient carries the needle as a case-insensitive substring; whitespace collapses on both sides.' },
+      since: { type: 'string', description: 'Keep sends whose at stamp parses at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm comms-agent sends --since` takes; a record whose at does not parse never matches.' },
+      before: { type: 'string', description: 'Keep sends whose at stamp parses strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window.' },
+      limit: { type: 'integer', minimum: 1, maximum: 200 },
+    }, additionalProperties: false },
+    safety: 'read',
+    handler: async args => {
+      const { commsSends, parseCommsAgentSendsArgs } = await import('./comms-agent/run.js');
+      const { commsRunsRoot } = await import('./comms-agent/store.js');
+      const parsed = parseCommsAgentSendsArgs(args);
+      if (!parsed.ok) throw new Error(parsed.error);
+      return commsSends(commsRunsRoot(), parsed.filter);
+    },
+  },
+  {
     name: 'ashlr_comms_agent_run',
     description: 'Triage the Comms inbox and draft replies. The router picks a lane only from the lanes argument. Sends follow the Comms send policy. The report lists each inbox message\'s class and scrubbed summary alongside the triage counts and send outcomes.',
     inputSchema: {
