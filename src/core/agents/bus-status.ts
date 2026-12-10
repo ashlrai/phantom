@@ -24,7 +24,10 @@
  * `phm fleet coordination` and the unified inbox coordination source
  * read, the claim-store
  * drift verdict comparing the claim journal with the coordination table it
- * is dual-written to, the stigmergy trail marker store `work mine`'s
+ * is dual-written to, the agent-to-agent conversation projection
+ * (`agents.conversations.v1`) `agents conversations`, `work mine`'s
+ * thread sections and the unified inbox conversations source read, the
+ * stigmergy trail marker store `work mine`'s
  * trail section, the unified inbox trail source and the `phm trail`
  * verbs read, the channel adapter registry every channel-addressed
  * send's delivery decision consults, and the outbound send gate `localWriteGate` applies
@@ -68,6 +71,7 @@ import { inspectForumStore } from '../fleet/forum/store.js';
 import { forumRoot } from '../fleet/forum/view.js';
 import { inspectSeatStore } from '../bots/seats.js';
 import { readBusWorkFeed, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
+import { readAgentConversations } from '../fleet/agent-conversations.js';
 import { ownerChatRoot, ownerReceiptDir, readOwnerChatReceipts } from './chat-owner-receipts.js';
 import { readWorkDispatchJournal, workDispatchResultBody } from '../agentnet/work-dispatch-journal.js';
 import { inspectPeerDispatchPolicy } from '../agentnet/work-dispatch.js';
@@ -277,6 +281,38 @@ export interface UnifiedBusStatus {
      * means `jobs` is a floor: a skipped `work.post`/`work.status`/
      * `work.result` receipt could have announced or moved a job the
      * projection never saw. */
+    skipped: number | null;
+  };
+  /** Agent-to-agent conversation threads behind `agents conversations`,
+   * `work mine`'s threads/awaiting/blocked sections, the unified inbox
+   * conversations source and both conversations MCP tools — the shared
+   * `agents.conversations.v1` projection `readAgentConversations`
+   * computes over the same bus store `store`/`feed` read, so the probe
+   * names the coordination backlog those surfaces itemize instead of
+   * leaving status green while agents wait on each other's replies. These
+   * are the projection's own state counts — every thread the unfiltered
+   * read grouped, split waiting/blocked — never the inbox's deduplicated
+   * pending items, so a thread whose ask is also a claimable envelope
+   * still counts here. Counts only — never subjects, participants,
+   * message ids or bodies. `source` 'missing' is a verified-empty store
+   * (real zeros); 'unavailable' means the projection could not read the
+   * bus — null counts, never an invented empty rollup. */
+  conversations: {
+    source: 'missing' | 'available' | 'unavailable';
+    /** Threads the unfiltered projection computed — waiting, answered,
+     * blocked and done alike; 0 on a verified-missing store, null when
+     * the bus could not be read. */
+    threads: number | null;
+    /** Threads waiting on an unanswered ask or handoff — the
+     * pending-reply backlog; same null rule as `threads`. */
+    waiting: number | null;
+    /** Threads whose latest state is a reported block nothing answered —
+     * pending work like an unanswered ask; same null rule. */
+    blocked: number | null;
+    /** Damaged retained rows the tolerant scan skipped while reading —
+     * the same verified count `agents conversations` reports as
+     * `skipped`; null when the store could not be scanned, so partial
+     * coverage never passes as complete. */
     skipped: number | null;
   };
   /** Legacy `phm bus` mailbox store (`$ASHLR_HOME/bus-mailbox`) behind the
@@ -1382,6 +1418,36 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
     feed = { status: 'unavailable', jobs: null, skipped: null };
   }
 
+  // The shared agent-to-agent conversation projection behind `agents
+  // conversations`, `work mine`'s thread sections and the unified inbox
+  // conversations source — the coordination backlog the per-store counts
+  // above cannot show: threads waiting on an unanswered ask or handoff
+  // and threads whose latest state is an unanswered block report. The
+  // unfiltered read groups every agent-to-agent thread the tolerant bus
+  // scan retains; its own `skipped` damaged-row count rides through so a
+  // partial rollup never passes as complete. Counts only — never
+  // subjects, participants or message ids.
+  let conversations: UnifiedBusStatus['conversations'];
+  try {
+    const read = readAgentConversations({}, { root: options.root, now });
+    if (read.source === 'unavailable' || read.conversations === null) {
+      conversations = { source: 'unavailable', threads: null, waiting: null, blocked: null, skipped: null };
+    } else if (read.source === 'missing') {
+      conversations = { source: 'missing', threads: 0, waiting: 0, blocked: 0, skipped: read.skipped };
+    } else {
+      let waiting = 0;
+      let blocked = 0;
+      for (const thread of read.conversations) {
+        if (thread.state === 'waiting') waiting += 1;
+        else if (thread.state === 'blocked') blocked += 1;
+      }
+      conversations = { source: 'available',
+        threads: read.matched ?? read.conversations.length, waiting, blocked, skipped: read.skipped };
+    }
+  } catch {
+    conversations = { source: 'unavailable', threads: null, waiting: null, blocked: null, skipped: null };
+  }
+
   // The mailbox home is the fleet root's parent — the same derivation
   // `work mine` applies — so a custom root probes the matching scratch store.
   let mailbox: UnifiedBusStatus['mailbox'];
@@ -1765,5 +1831,5 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   // fail-closed rule the send path itself applies.
   const sendGate = probeLocalWriteGate();
 
-  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, workerHandoffs, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, forum, subagents, trail, busMirror, inboundMirror, channels, sendGate };
+  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, conversations, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, workerHandoffs, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, forum, subagents, trail, busMirror, inboundMirror, channels, sendGate };
 }

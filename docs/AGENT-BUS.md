@@ -3972,7 +3972,7 @@ coordinates scope only — holding one never permits a merge, a push, or
 spending, and the claimed body is still untrusted data, never executed.
 
 **Status.** `phm agents bus status [--json]` is a read-only probe of the
-thirty dependencies every verb above touches, the owner-channel
+thirty-one dependencies every verb above touches, the owner-channel
 bridge health verdicts, the resumable agent-session census and the
 outbound send gate every write verb passes
 through: the message store (retained/live/expired
@@ -4010,6 +4010,15 @@ or refused read, null when the feed could not be scanned so the job count's
 coverage stays unknown, a nonzero count meaning `jobs` is a floor — or the
 refusal reason plus the blamed receipt's wire id — `receipt=<id>` on the
 human line, `feed.receipt` in JSON — when the projection named one), the
+agent-to-agent conversation backlog `agents conversations`, `work mine`'s
+threads/awaiting/blocked sections, the unified inbox conversations source
+and both conversations MCP tools read (`source` plus `threads` — every
+thread the shared `agents.conversations.v1` projection grouped — split
+into its own `waiting` and `blocked` state counts, with `skipped` the
+tolerant scan's verified damaged-row count; counts only, never subjects,
+participants, message ids or bodies; 0 counts on a verified-empty store,
+null when the projection cannot read the bus — so status cannot read
+all-green while agents wait on each other's replies), the
 legacy `phm bus` mailbox store `work mine` still reads
 (`source` plus a store-wide `pending` count of unacked, unexpired messages
 across every recipient label — totals only, never labels; 0 on a

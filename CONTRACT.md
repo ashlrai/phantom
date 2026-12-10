@@ -8763,7 +8763,7 @@ carries the block as `framed` beside the full read the same way, and the
 write verbs (`claim`, `beat`, `release`, `save`, `sweep`) take no frame.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
-read-only probe over the thirty dependencies the unified verbs touch — the
+read-only probe over the thirty-one dependencies the unified verbs touch — the
 message store (the tolerant `inspectBusInbox` read every sibling probe
 shares — one damaged retained row is skipped and counted in `skipped`
 rather than failing the whole section `unavailable` while `deadLetters`,
@@ -8795,7 +8795,18 @@ damaged-row coverage — 0 on a clean or verified-missing store on an ok or
 refused read since the scan ran before either verdict, null when the feed
 could not be scanned so the job count's coverage is unknown — or the
 refusal `reason` plus the blamed receipt's wire id as `receipt` when the
-projection named one), the legacy
+projection named one), the agent-to-agent conversation backlog
+(`readAgentConversations` with an empty query over the same bus store —
+the `agents.conversations.v1` projection `agents conversations`,
+`work mine`'s threads/awaiting/blocked sections, the unified inbox
+conversations source and both conversations MCP tools serve; `source`
+plus `threads` — every thread the unfiltered projection grouped — split
+into the projection's own `waiting` and `blocked` state counts, with
+`skipped` carrying the tolerant scan's damaged-row count so partial
+coverage never passes as complete; counts only, never subjects,
+participants, message ids or bodies; 0 counts on a verified-empty store,
+null when the projection cannot read the bus, never an invented empty
+rollup), the legacy
 `phm bus` mailbox store (`createBusMailbox(...).inspect()` under the fleet
 root's parent — `source` plus a store-wide `pending` count of unacked,
 unexpired messages across every recipient label, 0 on a verified-missing
