@@ -692,8 +692,8 @@
  *               `markReportDelivered` stamp it, and both run only after the
  *               transport accepted the message), excluding `migration:`
  *               designed retirements, inside a seven-day freshness window
- *               on `expiredAt` — a report the transport rejected
- *               (`send failed N times`) or a question that aged out still
+ *               on `expiredAt` — a request the transport rejected
+ *               (`send failed N times`) or one that aged out still
  *               queued otherwise vanishes from every surface, since the
  *               live lists stop at 'pending'/'sent' and the improve
  *               backlog only catches the pattern once it recurs across
@@ -6700,7 +6700,7 @@ const REQUEST_UNDELIVERED_SKEW_MS = 60_000;
  * delivery proof is the row's own `sentAt`: only `markSent` and
  * `markReportDelivered` stamp it and both run strictly after the transport
  * accepted the message, so an `expired` row without one was still `pending`
- * when it died — a report `noteSendFailure` retired after repeated transport
+ * when it died — a request `noteSendFailure` retired after repeated transport
  * rejections (`send failed N times`) or a question/approval `expireStaleRequests`
  * aged out while queued. `migration:` expiredReasons are designed one-time
  * retirements — the same designed-traffic exclusion the improve backlog

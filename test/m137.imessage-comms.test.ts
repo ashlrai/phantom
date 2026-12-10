@@ -692,4 +692,20 @@ describe('runCommsCycle', () => {
       await expect(runCommsCycle(cfg)).resolves.toBeDefined();
     });
   });
+
+  it('expires a question the transport keeps rejecting so it cannot wedge the slot', async () => {
+    await withPlatform('darwin', async () => {
+      const cfg = cfgEnabled(HANDLE);
+      const stuck = postRequest({ kind: 'gate', type: 'approval', text: 'Merge?', options: ['yes', 'no'] });
+      postRequest({ kind: 'next-q', type: 'question', text: 'Next?', options: ['a', 'b'] });
+      _injectErr = new Error('osascript failed');
+      for (let i = 0; i < 3; i++) await runCommsCycle(cfg);
+      const r = listRequests().find((x) => x.id === stuck);
+      expect(r!.status).toBe('expired');
+      expect(r!.expiredReason).toMatch(/send failed 3 times/);
+      expect(r!.sentAt).toBeUndefined();
+      // The queued question never reached the send slot while the approval held it.
+      expect(listRequests({ kind: 'next-q' })[0]!.sendFailures).toBeUndefined();
+    });
+  });
 });

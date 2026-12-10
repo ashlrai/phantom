@@ -63,7 +63,7 @@ export interface CommsRequest {
   expiredAt?: string;
   /** Why it was expired, when not by plain TTL (e.g. a one-time migration). */
   expiredReason?: string;
-  /** Consecutive failed send attempts (informational requests only). */
+  /** Consecutive failed send attempts; at the dispatch budget the request expires undelivered. */
   sendFailures?: number;
 }
 
@@ -578,7 +578,8 @@ export function expireRequestsWhere(
 /**
  * 3.14: count a failed send of a pending request; once it has failed
  * `maxFailures` times it is expired (reason recorded) so one message the
- * transport keeps rejecting cannot hold every later report back.
+ * transport keeps rejecting cannot hold every later report — or the
+ * single question slot — back.
  * Returns true when this call expired it. Best-effort; never throws.
  */
 export function noteSendFailure(id: string, nowMs: number, maxFailures: number): boolean {

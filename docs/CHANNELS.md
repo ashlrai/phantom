@@ -868,9 +868,13 @@ comms questions/approvals from the request queue (`~/.ashlr/comms/requests.jsonl
 the same store `phm comms status` counts and `phm comms requests` reads in
 full — answered, expired and report rows included — a sent one is the single
 outstanding slot Mason's numbered reply or button tap resolves and lists as a
-blocking warn, a pending one is queued behind it; informational reports never
-await a reply and never list, and `expiresAt` is the real TTL deadline
-`expireStaleRequests` applies; the store read is a bounded newest tail, so a
+blocking warn, a pending one is queued behind it — and a pending request the
+transport keeps rejecting is expired after a bounded send-failure budget
+(`send failed N times`) rather than holding the report batch or the question
+slot for the whole TTL, an expired row that provably never reached Mason
+listing as undelivered work inside a seven-day freshness window; informational
+reports never await a reply and never list, and `expiresAt` is the real TTL
+deadline `expireStaleRequests` applies; the store read is a bounded newest tail, so a
 file past the read cap reports `degraded` with the items and pending floor it
 did find — `phm comms status`, `phm comms diagnose`, `ashlr_comms`, the
 Telegram status line and the visibility snapshot all mark the same windowed
