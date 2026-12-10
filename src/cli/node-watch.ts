@@ -20,6 +20,14 @@ export interface NodeWatchFlags {
   everySeconds: number;
 }
 
+/** The dispatcher-level watch switch, bare or with an inline `=value`: both
+ * spellings route to the watch parser so `--watch=x` is refused there as a
+ * valued switch instead of reaching the verb parser, which would report the
+ * documented flag as unknown. */
+export function hasNodeWatchFlag(args: readonly string[]): boolean {
+  return args.some(a => a === '--watch' || a.startsWith('--watch='));
+}
+
 function everySeconds(raw: string): number | null {
   if (!/^\d+(\.\d+)?$/.test(raw)) return null;
   const seconds = Number(raw);
@@ -33,6 +41,10 @@ export function parseNodeWatchFlags(args: string[]): NodeWatchFlags | { error: s
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--watch') continue;
+    // A switch given '=value' is not an unknown flag — it exists and takes
+    // nothing, the same refusal the fleet parser gives --json=x. Letting it
+    // fall through used to deny a documented flag outright.
+    if (arg.startsWith('--watch=')) return { error: '--watch takes no value; pass it on its own.' };
     if (arg === '--every' || arg.startsWith('--every=')) {
       const inline = arg === '--every' ? undefined : arg.slice('--every='.length);
       const raw = inline ?? args[++i];

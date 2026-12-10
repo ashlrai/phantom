@@ -18,7 +18,7 @@ import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
 import { omlxEndpointFix, type LocalLaneJoinReport, type LocalLaneProbe, type LocalLaneProbeDeps, type OmlxCliState } from '../core/drive/nodes/local-model-caps.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import { embeddedTaskFromText, nodeTaskArgs } from '../core/drive/nodes/task.js';
-import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
+import { hasNodeWatchFlag, parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
 import { beatMeasurementFlags, standaloneClaims, type NodeBeatWatchDeps } from './node-beat-watch.js';
 
 export interface NodeFleetDeps {
@@ -1777,7 +1777,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // watch flags are stripped here so the fleet parser never sees them, and a
     // successful standalone join hands its new session to the beat watch loop.
     let joinWatch: NodeWatchFlags | null = null;
-    if (verb === 'join' && args.includes('--watch')) {
+    if (verb === 'join' && hasNodeWatchFlag(args)) {
       const parsed = parseNodeWatchFlags(args);
       if ('error' in parsed) throw new UsageError('usage', parsed.error, 'Run: phm node join --help');
       joinWatch = parsed;
