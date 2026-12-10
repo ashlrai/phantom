@@ -195,6 +195,80 @@ describe('learnedRoutingBacklogItems', () => {
     expect(items[0]!.prompt).toContain('owner-only');
   });
 
+  it('records each durable-key verdict in the missing cell prompt', async () => {
+    const base = {
+      repo: REPO,
+      now: NOW,
+      armed: true,
+      receipts: receipts(),
+      dispatches: inWindowDispatches(),
+    };
+    const absent = await learnedRoutingBacklogItems({ ...base, provenanceKey: () => 'absent' });
+    expect(absent).toHaveLength(1);
+    expect(absent[0]!.prompt).toContain('NO valid key');
+    expect(absent[0]!.prompt).toContain('loadExistingProvenanceKeyReadOnly');
+    expect(absent[0]!.prompt).toContain('loadOrCreateKey');
+
+    const present = await learnedRoutingBacklogItems({ ...base, provenanceKey: () => 'present' });
+    expect(present).toHaveLength(1);
+    expect(present[0]!.prompt).toContain('NOT the blocker');
+    expect(present[0]!.prompt).toContain('remaining pre-write gates');
+
+    const unsafe = await learnedRoutingBacklogItems({ ...base, provenanceKey: () => 'unsafe' });
+    expect(unsafe).toHaveLength(1);
+    expect(unsafe[0]!.prompt).toContain('unsafe permissions');
+    expect(unsafe[0]!.prompt).toContain('owner-only');
+  });
+
+  it('defaults to the real read-only key probe against the isolated home', async () => {
+    // No provenanceKey injection: the worker HOME holds no
+    // ~/.ashlr/foundry/provenance.key, so the real probe reports 'absent'.
+    const items = await learnedRoutingBacklogItems({
+      repo: REPO,
+      now: NOW,
+      armed: true,
+      receipts: receipts(),
+      dispatches: inWindowDispatches(),
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]!.prompt).toContain('NO valid key');
+  });
+
+  it('reads a throwing key probe as unusable without dropping the cell', async () => {
+    const items = await learnedRoutingBacklogItems({
+      repo: REPO,
+      now: NOW,
+      armed: true,
+      receipts: receipts(),
+      dispatches: inWindowDispatches(),
+      provenanceKey: () => { throw new Error('probe exploded'); },
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]!.prompt).toContain('unsafe permissions');
+  });
+
+  it('consults the key probe only when the missing cell emits', async () => {
+    const probe = vi.fn((): 'present' | 'absent' | 'unsafe' => 'present');
+    // Healthy store: dormant cell path, probe untouched.
+    await learnedRoutingBacklogItems({
+      repo: REPO, now: NOW, armed: true, receipts: healthyWithReceipts(), provenanceKey: probe,
+    });
+    expect(probe).not.toHaveBeenCalled();
+    // Degraded store: degraded cell path, probe untouched.
+    await learnedRoutingBacklogItems({
+      repo: REPO, now: NOW, armed: true,
+      receipts: receipts({ sourceState: 'degraded', sourcePresent: true, stopReasons: ['io-error'] }),
+      provenanceKey: probe,
+    });
+    expect(probe).not.toHaveBeenCalled();
+    // Missing + armed + in-window dispatches: the probe runs once.
+    await learnedRoutingBacklogItems({
+      repo: REPO, now: NOW, armed: true, receipts: receipts(),
+      dispatches: inWindowDispatches(), provenanceKey: probe,
+    });
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+
   it('reads the dispatch ledger only when the missing cell needs it', async () => {
     dispatchesReadMock.mockClear();
     // Healthy store: the dispatch read is never consulted.
