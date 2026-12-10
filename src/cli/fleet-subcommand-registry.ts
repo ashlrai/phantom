@@ -419,6 +419,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'report-ledger-build': () => import('./fleet-report-ledger-build.js'),
   'republish': () => import('./fleet-republish.js'),
   'research-digest': () => import('./fleet-research-digest.js'),
+  'research-restock': () => import('./fleet-research-restock.js'),
   'reserves': () => import('./fleet-reserves.js'),
   'reset-await': () => import('./fleet-reset-await.js'),
   'reset-follow': () => import('./fleet-reset-follow.js'),

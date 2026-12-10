@@ -1914,11 +1914,13 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   tails count as coverage, and items emit only for the fleet's own
   repository since the journals describe this install's host and
   maintenance policy and carry no repo column — and the research
-  intake's two unwired stages, the fleet mirror's docs/research
-  corpus read against the runs dir's retained queue/router-queue.md
-  window: TOPICS.md's declared DRIVER-3 topics with zero recorded
-  RQ-RESEARCH- job ids (the restockQueue/generateResearchLines seam
-  has no production caller) and digest `## Proposals` bullets that
+  intake's two stages no cadence consumes, the fleet mirror's
+  docs/research corpus read against the runs dir's retained
+  queue/router-queue.md window: TOPICS.md's declared DRIVER-3 topics
+  with zero recorded RQ-RESEARCH- job ids (the
+  restockQueue/generateResearchLines seam's only caller is the
+  reviewed `phm fleet research-restock` gate — nothing runs it on a
+  cadence) and digest `## Proposals` bullets that
   planResearchDigest admits against the queue and shipped corpora
   today (the research-digest review gate installs no timer and
   dispatches nothing) — otherwise only visible by reading the mirror
