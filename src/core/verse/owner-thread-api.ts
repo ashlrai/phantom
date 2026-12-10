@@ -55,7 +55,7 @@ function runtime(deps: OwnerThreadApiDeps): OwnerThreadOptions {
   };
 }
 
-const UNAVAILABLE = { schema: 'comms.owner-thread.v1', threadId: 'owner', messages: [], receipts: {}, awaitingReply: null, undeliveredReplies: null, unavailable: true, matched: null, omitted: null, receiptsCoverage: null } as const;
+const UNAVAILABLE = { schema: 'comms.owner-thread.v1', threadId: 'owner', messages: [], receipts: {}, awaitingReply: null, undeliveredReplies: null, mirrorPending: null, unavailable: true, matched: null, omitted: null, receiptsCoverage: null } as const;
 
 /** 1..200, or null for anything that is not a plain integer in range. */
 function parseLimit(raw: string | null): number | null {
@@ -167,6 +167,7 @@ export function createOwnerThreadApi(deps: OwnerThreadApiDeps = {}): ApiModule {
     let replyTo: string | undefined;
     let awaiting: boolean | undefined;
     let undelivered: boolean | undefined;
+    let mirrorPending: boolean | undefined;
     try {
       const params = new URL(req.url ?? path, 'http://localhost').searchParams;
       limit = parseLimit(params.get('limit'));
@@ -236,6 +237,14 @@ export function createOwnerThreadApi(deps: OwnerThreadApiDeps = {}): ApiModule {
         }
         undelivered = undeliveredRaw === 'true';
       }
+      const mirrorPendingRaw = params.get('mirrorPending');
+      if (mirrorPendingRaw !== null) {
+        if (mirrorPendingRaw !== 'true' && mirrorPendingRaw !== 'false') {
+          sendJson(res, 400, { error: 'mirrorPending takes true or false.' });
+          return true;
+        }
+        mirrorPending = mirrorPendingRaw === 'true';
+      }
     } catch {
       limit = null;
     }
@@ -245,8 +254,8 @@ export function createOwnerThreadApi(deps: OwnerThreadApiDeps = {}): ApiModule {
     }
     try {
       const options = runtime(deps);
-      const filter = channel !== undefined || direction !== undefined || since !== undefined || beforeAt !== undefined || contains !== undefined || replyTo !== undefined || awaiting !== undefined || undelivered !== undefined
-        ? { ...(channel !== undefined ? { channel } : {}), ...(direction !== undefined ? { direction } : {}), ...(since !== undefined ? { since } : {}), ...(beforeAt !== undefined ? { beforeAt } : {}), ...(contains !== undefined ? { contains } : {}), ...(replyTo !== undefined ? { replyTo } : {}), ...(awaiting !== undefined ? { awaiting } : {}), ...(undelivered !== undefined ? { undelivered } : {}) }
+      const filter = channel !== undefined || direction !== undefined || since !== undefined || beforeAt !== undefined || contains !== undefined || replyTo !== undefined || awaiting !== undefined || undelivered !== undefined || mirrorPending !== undefined
+        ? { ...(channel !== undefined ? { channel } : {}), ...(direction !== undefined ? { direction } : {}), ...(since !== undefined ? { since } : {}), ...(beforeAt !== undefined ? { beforeAt } : {}), ...(contains !== undefined ? { contains } : {}), ...(replyTo !== undefined ? { replyTo } : {}), ...(awaiting !== undefined ? { awaiting } : {}), ...(undelivered !== undefined ? { undelivered } : {}), ...(mirrorPending !== undefined ? { mirrorPending } : {}) }
         : undefined;
       const thread = readOwnerThread(options, limit, filter);
       const { adapters, kill, paused } = readOwnerCommsStatus(options);

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { OwnerChannelTransport, OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, readOwnerCommsStatus, readOwnerMirrorPending, readOwnerThread, sendOwnerHello, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
+import { readOwnerThreadHistory } from '../src/core/comms/owner-thread-archive.js';
 import { listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
 
 const roots: string[] = [];
@@ -197,5 +198,63 @@ describe('readOwnerMirrorPending', () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'owner-thread.json'), 'not json', { mode: 0o600 });
     expect(readOwnerMirrorPending(options)).toEqual({ status: 'unavailable' });
+  });
+});
+
+describe('readOwnerThread mirrorPending mark', () => {
+  it('marks live messages whose bus mirror still owes a post and slices to them', async () => {
+    const { options, badBus, goodBus } = fixture();
+    // The first inbound mirrors cleanly — no debt — before the bus goes down.
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'delivered ping', idempotencyKey: 'telegram-msg-0', at: 1_700_000_000_000 }, options);
+    options.busRoot = badBus;
+    await acceptOwnerInbound({ channel: 'email', senderId: 'email:owner@example.com', text: 'owed ping', idempotencyKey: 'email-msg-0001', at: 1_700_000_000_001 }, options);
+    await postOwnerNotice({ text: 'owed notice', idempotencyKey: 'notice-key-01' }, options);
+    // The standing mark lists exactly the owed live messages, in thread order.
+    const view = readOwnerThread(options);
+    expect(view.mirrorPending).toEqual(['m2', 'm3']);
+    // The slice keeps only those rows and reports the same mark inside it.
+    const slice = readOwnerThread(options, 200, { mirrorPending: true });
+    expect(slice.messages.map(message => message.id)).toEqual(['m2', 'm3']);
+    expect(slice.mirrorPending).toEqual(['m2', 'm3']);
+    expect(slice.matched).toBe(2);
+    // The mark composes with the shared predicate and the other live-window slices.
+    const inboundOnly = readOwnerThread(options, 200, { mirrorPending: true, direction: 'inbound' });
+    expect(inboundOnly.messages.map(message => message.id)).toEqual(['m2']);
+    expect(inboundOnly.mirrorPending).toEqual(['m2']);
+    // Recovery: the next thread write retries the owed mirrors and clears the mark.
+    options.busRoot = goodBus;
+    await postOwnerNotice({ text: 'flush', idempotencyKey: 'notice-key-02' }, options);
+    expect(readOwnerThread(options).mirrorPending).toEqual([]);
+    expect(readOwnerThread(options, 200, { mirrorPending: true }).messages).toEqual([]);
+  });
+
+  it('reports mirrorPending null when the thread cannot be read — unknown stays unknown', async () => {
+    const { options } = fixture();
+    const dir = join(options.runsDir, 'leader');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'owner-thread.json'), 'not json', { mode: 0o600 });
+    const view = readOwnerThread(options);
+    expect(view).toHaveProperty('unavailable', true);
+    expect(view).toHaveProperty('mirrorPending', null);
+  });
+
+  it('answers a mirrorPending archive page honestly empty', async () => {
+    const { options } = fixture();
+    const dir = join(options.runsDir, 'leader');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'owner-thread-archive-1-1.json'), JSON.stringify({
+      v: 1, threadId: 'owner',
+      messages: [{ seq: 1, id: 'm1', idempotencyKey: 'archived-key-01', channel: 'desktop', senderId: 'local-owner', direction: 'inbound', at: '2023-11-14T22:13:20.000Z', text: 'archived ping' }],
+    }), { mode: 0o600 });
+    writeFileSync(join(dir, 'owner-thread.json'), JSON.stringify({
+      v: 1, threadId: 'owner', base: 1,
+      messages: [{ seq: 2, id: 'm2', idempotencyKey: 'live-msg-0001', channel: 'desktop', senderId: 'local-owner', direction: 'inbound', at: '2023-11-14T22:14:00.000Z', text: 'live ping' }],
+      deliveries: {}, pendingMirror: ['live-msg-0001'],
+    }), { mode: 0o600 });
+    // The archived page is not empty in general — only the mirror-pending slice is.
+    expect(readOwnerThreadHistory({ runsDir: options.runsDir }).messages.map(message => message.seq)).toEqual([1]);
+    const page = readOwnerThreadHistory({ runsDir: options.runsDir }, { mirrorPending: true });
+    expect(page.messages).toEqual([]);
+    expect(page.matched).toBe(0);
   });
 });

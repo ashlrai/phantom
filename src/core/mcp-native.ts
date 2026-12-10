@@ -1451,7 +1451,7 @@ const TOOLS: NativeToolImpl[] = [
 
   {
     name: 'ashlr_comms_thread',
-    description: 'Read the single owner thread (desktop, Telegram, email, iMessage, Slack) with per-channel delivery receipts. channel keeps one channel\'s lines; direction keeps inbound or outbound lines; since keeps messages at or after 15m, 2h, 1d, epoch ms or an ISO time; beforeAt keeps messages strictly before that cutoff — the exclusive ceiling that pairs with since; contains keeps only messages whose text carries the needle as a case-insensitive substring — the only text search, since iMessage bodies are redacted on the bus mirror; replyTo keeps only the exchange rooted at one message key — the message carrying that idempotency key plus every reply citing it, the same key comms send-owner --reply-to takes; awaiting keeps only the live inbound messages the awaiting-reply mark names — the same live set the view\'s awaitingReply field reports; undelivered keeps only the live outbound replies the undeliveredReplies mark names — the same set readOwnerUndeliveredReplies reports; both are live-window marks archived history never satisfies. No credentials. Read-only.',
+    description: 'Read the single owner thread (desktop, Telegram, email, iMessage, Slack) with per-channel delivery receipts. channel keeps one channel\'s lines; direction keeps inbound or outbound lines; since keeps messages at or after 15m, 2h, 1d, epoch ms or an ISO time; beforeAt keeps messages strictly before that cutoff — the exclusive ceiling that pairs with since; contains keeps only messages whose text carries the needle as a case-insensitive substring — the only text search, since iMessage bodies are redacted on the bus mirror; replyTo keeps only the exchange rooted at one message key — the message carrying that idempotency key plus every reply citing it, the same key comms send-owner --reply-to takes; awaiting keeps only the live inbound messages the awaiting-reply mark names — the same live set the view\'s awaitingReply field reports; undelivered keeps only the live outbound replies the undeliveredReplies mark names — the same set readOwnerUndeliveredReplies reports; mirrorPending keeps only the live messages whose bus-mirror post is still owed — the same set readOwnerMirrorPending itemizes and the view\'s mirrorPending field reports; all three are live-window marks archived history never satisfies. No credentials. Read-only.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1464,6 +1464,7 @@ const TOOLS: NativeToolImpl[] = [
         replyTo: { type: 'string' },
         awaiting: { type: 'boolean' },
         undelivered: { type: 'boolean' },
+        mirrorPending: { type: 'boolean' },
       },
     },
     safety: 'read',
@@ -1522,8 +1523,14 @@ const TOOLS: NativeToolImpl[] = [
         }
         if (args.undelivered === true) filter.undelivered = true;
       }
+      if (args.mirrorPending !== undefined) {
+        if (args.mirrorPending !== true && args.mirrorPending !== false) {
+          return { error: 'invalid mirrorPending — takes true or false' };
+        }
+        if (args.mirrorPending === true) filter.mirrorPending = true;
+      }
       return readOwnerThread(ownerThreadRuntime(loadOwnerThreadSettings(fixedOwnerConfigDir())), limit,
-        filter.channel === undefined && filter.direction === undefined && filter.since === undefined && filter.beforeAt === undefined && filter.contains === undefined && filter.replyTo === undefined && filter.awaiting === undefined && filter.undelivered === undefined ? undefined : filter);
+        filter.channel === undefined && filter.direction === undefined && filter.since === undefined && filter.beforeAt === undefined && filter.contains === undefined && filter.replyTo === undefined && filter.awaiting === undefined && filter.undelivered === undefined && filter.mirrorPending === undefined ? undefined : filter);
     },
   },
   {

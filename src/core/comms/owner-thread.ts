@@ -752,27 +752,31 @@ export function isOwnerThreadKey(value: string): boolean {
  * `awaitingReply` reports, sliced into the view itself. `undelivered` keeps
  * only the live outbound replies the `undeliveredReplies` mark names — the
  * same set `readOwnerUndeliveredReplies` reports, sliced into the view
- * itself. `matched` reports the filtered total before the `limit` cap and
+ * itself. `mirrorPending` keeps only the live messages whose bus-mirror
+ * post is still owed — the same set `readOwnerMirrorPending` itemizes and
+ * the `mirrorPending` mark reports, sliced into the view itself.
+ * `matched` reports the filtered total before the `limit` cap and
  * `omitted` the matched messages the cap left out — `matched` minus the
  * shown page, the same honest-truncation pair `--matched` on the bus reads
  * and `matched`/`omitted` on the work feed apply — so a capped page never
  * passes a truncated slice off as the whole view. An unreadable thread
  * still
  * reports `unavailable` with
- * `awaitingReply: null`, `undeliveredReplies: null`, `matched: null` and
+ * `awaitingReply: null`, `undeliveredReplies: null`, `mirrorPending: null`,
+ * `matched: null` and
  * `omitted: null` —
  * unknown stays
  * unknown, never an empty filtered
  * list passed off as fact.
  */
 export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter?: OwnerThreadReadFilter):
-  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: OwnerThreadMessage[]; receipts: OwnerThreadReceipts; awaitingReply: string[]; undeliveredReplies: string[]; matched: number; omitted: number;
+  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: OwnerThreadMessage[]; receipts: OwnerThreadReceipts; awaitingReply: string[]; undeliveredReplies: string[]; mirrorPending: string[]; matched: number; omitted: number;
       /** Coverage of the bounded delivery-receipts tail the `receipts` join
        * and `undeliveredReplies` mark were folded from — `truncated`/`skipped`
        * mean a 'delivered' receipt may sit beyond the window or inside a
        * damaged row, so those fields rest on partial evidence. */
       receiptsCoverage: DeliveryReceiptCoverage }
-  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: []; receipts: OwnerThreadReceipts; awaitingReply: null; undeliveredReplies: null; unavailable: true; matched: null; omitted: null; receiptsCoverage: null } {
+  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: []; receipts: OwnerThreadReceipts; awaitingReply: null; undeliveredReplies: null; mirrorPending: null; unavailable: true; matched: null; omitted: null; receiptsCoverage: null } {
   const cap = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 200;
   const inView = ownerThreadViewPredicate(filter);
   try {
@@ -785,6 +789,16 @@ export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter
     // readOwnerCommsStatus pays — never only when the slice asks for it.
     const undeliveredRead = undeliveredReplyItems(state, options.runsDir);
     const undelivered = new Set(undeliveredRead.items.map(item => item.id));
+    // The mirror-pending mark is a standing read field like awaitingReply:
+    // `state.pendingMirror` already lists the owed idempotency keys, so the
+    // live messages they resolve to cost no extra store read — a key whose
+    // message rotated to the archives simply matches no live row here, the
+    // same `message: null` residue `readOwnerMirrorPending` reports.
+    const mirrorPendingKeys = new Set(state.pendingMirror ?? []);
+    const mirrorPendingMessages = state.messages.filter(message => mirrorPendingKeys.has(message.idempotencyKey));
+    const mirrorPending = filter?.mirrorPending === true
+      ? new Set(mirrorPendingMessages.map(message => message.id))
+      : undefined;
     // Marks follow the same effective slice as the messages — the shared
     // predicate plus whichever live-window slices are set — so a filtered
     // view never reports marks for rows it hid: an outbound-only
@@ -793,7 +807,8 @@ export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter
     const inSlice = (message: OwnerThreadMessage) =>
       inView(message)
       && (awaiting === undefined || awaiting.has(message.id))
-      && (filter?.undelivered !== true || undelivered.has(message.id));
+      && (filter?.undelivered !== true || undelivered.has(message.id))
+      && (mirrorPending === undefined || mirrorPending.has(message.id));
     // `matched` is the filtered total before the `-cap` slice and `omitted`
     // the matched messages that slice left out — the same honest-truncation
     // pair every other paged bus and comms read reports, so a `--limit`
@@ -818,11 +833,12 @@ export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter
       receiptsCoverage,
       awaitingReply: awaitingReplyMessages(state).filter(inSlice).map(message => message.id),
       undeliveredReplies: state.messages.filter(message => undelivered.has(message.id) && inSlice(message)).map(message => message.id),
+      mirrorPending: mirrorPendingMessages.filter(inSlice).map(message => message.id),
       matched,
       omitted: matched - messages.length,
     };
   } catch {
-    return { schema: 'comms.owner-thread.v1', threadId: OWNER_THREAD_ID, messages: [], receipts: {}, awaitingReply: null, undeliveredReplies: null, unavailable: true, matched: null, omitted: null, receiptsCoverage: null };
+    return { schema: 'comms.owner-thread.v1', threadId: OWNER_THREAD_ID, messages: [], receipts: {}, awaitingReply: null, undeliveredReplies: null, mirrorPending: null, unavailable: true, matched: null, omitted: null, receiptsCoverage: null };
   }
 }
 

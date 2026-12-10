@@ -203,15 +203,17 @@ export interface OwnerThreadHistoryPage extends OwnerThreadReadFilter {
 }
 
 export function readOwnerThreadHistory(options: { runsDir: string }, page: OwnerThreadHistoryPage = {}) {
-  // `awaiting` and `undelivered` are thread-state marks, not row properties:
-  // the awaiting fold needs citations from the live window too (a reply
-  // recorded after rotation can still cite an archived inbound), which this
-  // archive-only read cannot see, and an archived reply's sent-marks leave
-  // with the live state they were folded from. `readOwnerAwaitingReplies`
-  // and `readOwnerCommsStatus` own the whole-thread awaiting mark; this
-  // page answers either slice honestly empty — never archived rows passed
-  // off as still waiting or still unconfirmed.
-  if (page.awaiting === true || page.undelivered === true) {
+  // `awaiting`, `undelivered` and `mirrorPending` are thread-state marks,
+  // not row properties: the awaiting fold needs citations from the live
+  // window too (a reply recorded after rotation can still cite an archived
+  // inbound), which this archive-only read cannot see, an archived reply's
+  // sent-marks leave with the live state they were folded from, and a
+  // `pendingMirror` key whose message rotated resolves `message: null` —
+  // dropped unposted by the next thread write, never still owed. The
+  // whole-thread reads own those marks; this page answers any of the
+  // three slices honestly empty — never archived rows passed off as
+  // still waiting, still unconfirmed or still owed a mirror.
+  if (page.awaiting === true || page.undelivered === true || page.mirrorPending === true) {
     return { schema: 'comms.owner-thread-history.v1' as const, messages: [], archives: listOwnerThreadArchives(options).length, skipped: 0, matched: 0, omitted: 0 };
   }
   const inView = ownerThreadViewPredicate(page);

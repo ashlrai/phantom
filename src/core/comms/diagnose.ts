@@ -186,7 +186,7 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
   } else if ((ownerThread.undeliveredReplies ?? 0) > 0) {
     add('owner-thread', 'blocked', 'owner-replies-undelivered', 'phm comms thread --undelivered --json');
   } else if ((ownerThread.pendingMirrors ?? 0) > 0) {
-    add('owner-thread', 'blocked', 'owner-mirror-debt', 'phm comms status --json');
+    add('owner-thread', 'blocked', 'owner-mirror-debt', 'phm comms thread --mirror-pending --json');
   } else {
     add('owner-thread', 'ok', 'owner-thread-clear');
   }

@@ -102,17 +102,28 @@ reports, sliced into the view itself, so "which replies still have not
 landed on every channel" is one filtered read composing with every other
 dimension; it is inherently outbound-only and live-window-only, disjoint
 with `--awaiting`, and an archived-history page answers it honestly empty)
+and `--mirror-pending` (keep only the live messages whose bus-mirror post
+is still owed — the same set `readOwnerMirrorPending` itemizes and the
+view's `mirrorPending` mark reports, sliced into the view itself, so "which
+owner traffic the fleet's bus reads cannot see" is one filtered read
+composing with every other dimension; it is inherently live-window-only —
+a `pendingMirror` key whose message already rotated resolves `message:
+null` and is dropped unposted by the next write — so an archived-history
+page answers it honestly empty)
 to
 keep one channel's slice, one
 direction's
 lines, only messages inside the time window, only messages that carry the
-text, only one reply exchange, only what still needs an answer, or only the
-replies still waiting on a channel. `contains` is the only text search the thread offers:
+text, only one reply exchange, only what still needs an answer, only the
+replies still waiting on a channel, or only the messages still owed a bus
+mirror. `contains` is the only text search the thread offers:
 iMessage bodies are redacted on the bus mirror, so this private read is the
 one place they can be found. The receipt join and the `awaitingReply` /
-`undeliveredReplies` marks follow the same slice, so a filtered view never
+`undeliveredReplies` / `mirrorPending` marks follow the same slice, so a
+filtered view never
 reports marks for rows it hid; an unreadable thread still answers
-`unavailable` with `awaitingReply: null`, `undeliveredReplies: null` and
+`unavailable` with `awaitingReply: null`, `undeliveredReplies: null`,
+`mirrorPending: null` and
 `receiptsCoverage: null` whatever the filter. `matched` reports the filtered total before the
 `--limit` cap and `omitted` the matched messages the cap left out —
 `matched` minus the shown page, the same honest-truncation pair
@@ -130,7 +141,8 @@ receipt the window never saw can leave a mark or a receipt state resting
 on partial evidence. The desktop
 owner-thread API accepts the same
 `channel`, `direction`, `since`, `beforeAt`, `contains`, `replyTo`,
-`awaiting` and `undelivered` (`true`/`false`) query parameters.
+`awaiting`, `undelivered` and `mirrorPending` (`true`/`false`) query
+parameters.
 
 `--frame <cli>` (`claude`, `codex`, `devin`, `cursor` or `grok`) prints the
 same rows as one bounded block marked `BEGIN/END UNTRUSTED OWNER THREAD` —
@@ -164,7 +176,8 @@ additions to the visible page, never a delivery cursor; under it
 `messages` is the newly-appeared subset while `matched` still reports
 the whole filtered view and `omitted` every matched message the sample
 did not show (`matched` minus the fresh rows, so `matched` always equals
-shown plus omitted), the receipt join and the awaiting/undelivered
+shown plus omitted), the receipt join and the
+awaiting/undelivered/mirrorPending
 marks cover only the shown rows, and each sample adds `observation`
 {bounded, selectionReduced, recovered}: bounded is always true — the
 live window rotates to archives and `--limit` caps the page —
@@ -207,7 +220,14 @@ recorded key resolved to its live message (channel, direction, recorded
 time and scrubbed text) or `null` when the message already rotated — the
 residue the next write drops unposted — so the entry count always equals
 the `pendingMirrors` count and an unreadable thread reports `unavailable`,
-never an empty debt list passed off as fact. `phm comms inbox` lists each
+never an empty debt list passed off as fact. The thread view carries the
+same set as a mark: `mirrorPending` lists the owed live message ids
+(`m<n>`), `null` when the thread is unreadable, the human `phm comms
+thread` output appends `[mirror pending]` to those lines, and
+`--mirror-pending` keeps only them — the itemized answer `phm comms
+diagnose`'s `owner-mirror-debt` leg points at, so a blocked leg resolves
+to the messages owing a post without leaving the thread read.
+`phm comms inbox` lists each
 entry as an `owner-mirror` item (kind `owner-mirror-pending`): a warn for
 a live message — the `ot-<key>` envelope the fleet's bus reads cannot see
 until the next write retries — and info for a rotated residue, deep-linking
