@@ -30,6 +30,7 @@ import { readInboxEntries } from '../fleet/mason-inbox.js';
 import { diagnoseEmailDrop, type EmailDiagnosis } from './email-diagnosis.js';
 import { readOwnerCommsStatus, type OwnerCommsStatus } from './owner-thread.js';
 import type { OwnerThreadArchiveCoverage } from './owner-thread-archive.js';
+import type { DeliveryReceiptCoverage } from '../leader/delivery-receipts.js';
 import { fixedOwnerConfigDir, fixedOwnerRunsDir, loadOwnerThreadSettings } from './owner-channel.js';
 import type { AshlrConfig } from '../types.js';
 
@@ -74,12 +75,19 @@ export interface CommsDiagnoseResult {
    * thread could not be read, never a fabricated zero. `archivesCoverage`
    * reports how much of the archive set the awaiting count could prove —
    * `skipped > 0` or null means it is a floor over the live window and
-   * readable archives. */
+   * readable archives — and `receiptsCoverage` does the same for the
+   * bounded delivery-receipts tail behind `undeliveredReplies`. */
   ownerThread: {
     availability: 'ok' | 'unavailable';
     awaitingReply: number | null;
     archivesCoverage: OwnerThreadArchiveCoverage | null;
     undeliveredReplies: number | null;
+    /** Coverage of the bounded delivery-receipts tail behind
+     * `undeliveredReplies` — `truncated` or a nonzero `skipped` means a
+     * reply's 'delivered' receipt may sit beyond the window or inside a
+     * damaged row, so the count rests on partial evidence; null when the
+     * thread is unreadable. */
+    receiptsCoverage: DeliveryReceiptCoverage | null;
     pendingMirrors: number | null;
     /** PLAN-LOG reply sends the owner-reply ledger still records 'pending'
      * — projected from the same `readOwnerCommsStatus` count; null when the
@@ -215,6 +223,7 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
       awaitingReply: ownerThread.awaitingReply,
       archivesCoverage: ownerThread.archivesCoverage,
       undeliveredReplies: ownerThread.undeliveredReplies,
+      receiptsCoverage: ownerThread.receiptsCoverage,
       pendingMirrors: ownerThread.pendingMirrors,
       pendingPlanReplies: ownerThread.pendingPlanReplies,
       halted: ownerThread.kill || ownerThread.paused,

@@ -70,7 +70,7 @@ const DIAGNOSIS: CommsDiagnoseResult = {
   configured: true,
   credential: null,
   requests: { pending: 0, outstanding: 0, availability: 'not-established' },
-  ownerThread: { availability: 'ok', awaitingReply: 0, archivesCoverage: null, undeliveredReplies: 0, pendingMirrors: 0, pendingPlanReplies: 0, halted: false },
+  ownerThread: { availability: 'ok', awaitingReply: 0, archivesCoverage: null, undeliveredReplies: 0, receiptsCoverage: null, pendingMirrors: 0, pendingPlanReplies: 0, halted: false },
   email: {
     config: 'ok', polling: 'enabled', sendReplies: 'enabled', outbox: 'ok',
     counts: { queued: 1, drafted: 0, sent: 2, stuck: 0 }, replies: 'send-enabled', coverage: COVERAGE,
@@ -179,7 +179,7 @@ describe('fleet_comms_diagnose reader', () => {
     const byId = new Map(result.checks.map(check => [check.id, check]));
     expect(byId.get('owner-thread')).toMatchObject({ state: 'unavailable', reason: 'owner-thread-unreadable' });
     expect(result.ownerThread).toEqual({
-      availability: 'unavailable', awaitingReply: null, archivesCoverage: null, undeliveredReplies: null, pendingMirrors: null, pendingPlanReplies: null, halted: false,
+      availability: 'unavailable', awaitingReply: null, archivesCoverage: null, undeliveredReplies: null, receiptsCoverage: null, pendingMirrors: null, pendingPlanReplies: null, halted: false,
     });
   });
 
