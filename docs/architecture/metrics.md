@@ -356,7 +356,14 @@ concurrency. The daemon's `pr-rating-sync` off-tick job
 self-improvement cadence (`foundry.selfImprove`, every 20th resident
 tick, under a 3-minute phase bound), so the family stays fed without
 anyone running the verb; the verb remains the caller-driven surface
-for on-demand batches.
+for on-demand batches. Each completed pass journals one bounded
+`{v:1, at, state, signals[], detail}` row to
+`metrics/improve-pr-rating-sync.jsonl` under the runs dir like the
+sibling outcome-evidence producers — the producer's merged/sampled/
+fetched/rated tallies beside its `fetchFailed` gh misses and `dropped`
+rater/write-boundary refusals, with `journal-unreadable` dedup failures
+and a missing producer module journaling as adverse signals
+`metrics-producer-pass-backlog.ts` folds into `improve discover`.
 
 ## 4. Attribution and allocation
 

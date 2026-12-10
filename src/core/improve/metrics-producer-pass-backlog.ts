@@ -1,22 +1,24 @@
 /**
  * Metrics-producer pass journal → self-improvement backlog items.
  *
- * WHY THIS FEED. Five daemon off-tick jobs on the self-improvement
+ * WHY THIS FEED. Six daemon off-tick jobs on the self-improvement
  * cadence (every twentieth maintenance tick while selfImprove is
  * armed, launched together in src/core/daemon/loop.ts) fold fleet,
- * outside and session evidence into the outcome metrics every scoring
- * and routing consumer reads: `reward-sync` (src/core/metrics/reward-feed.ts) folds
+ * outside, session and rating evidence into the outcome metrics every
+ * scoring and routing consumer reads: `reward-sync` (src/core/metrics/reward-feed.ts) folds
  * the jobs-ledger tail plus api-spend costs into
  * $ASHLR_HOME/metrics/reward-signals.jsonl — the reward substrate
  * router calibration, the eval harness and `phm router outcomes` join;
  * `pr-telemetry-sync` (src/core/metrics/pr-lifecycle.ts),
  * `session-telemetry-sync` (src/core/metrics/session-lifecycle.ts),
- * `outside-pr-telemetry-sync` (src/core/metrics/outside-pr-lifecycle.ts)
- * and `tool-telemetry-sync` (src/core/metrics/tool-lifecycle.ts)
- * fold the jobs-ledger tail, the outside-PR outcomes journal and the
- * Verse session event logs into
+ * `outside-pr-telemetry-sync` (src/core/metrics/outside-pr-lifecycle.ts),
+ * `tool-telemetry-sync` (src/core/metrics/tool-lifecycle.ts) and
+ * `pr-rating-sync` (src/core/metrics/pr-rating-sync.ts → pr-rating.ts)
+ * fold the jobs-ledger tail, the outside-PR outcomes journal, the
+ * Verse session event logs and unjudged pr.merged rows into
  * pr.opened/pr.merged/pr.reverted, session.started/session.ended/
- * usage and tool.called rows in metrics/events.jsonl — the channel
+ * usage, tool.called and sampled pr.rated rows in
+ * metrics/events.jsonl — the channel
  * scoring.quality(),
  * the metrics-quality proposals, the UCB1 allocator and the telemetry
  * backlog feeds read. Each sync's whole verdict — state, per-source
@@ -335,6 +337,31 @@ const PRODUCERS: readonly ProducerSpec[] = [
       },
     },
   },
+  {
+    name: 'pr-rating-sync',
+    label: 'PR-rating producer',
+    sync: 'syncPrRating in src/core/metrics/pr-rating-sync.ts (rateMergedPrs in src/core/metrics/pr-rating.ts)',
+    writes: 'sampled pr.rated rows in metrics/events.jsonl — the llm-judge rating channel scoring.quality()\'s rating blend reads',
+    sources: {},
+    signalText: {
+      'pass-error': {
+        kind: 'the pr-rating-sync pass reported state:\'error\' — the producer threw or its events-journal read-back failed (journal-unreadable, journaled as telemetry-unreadable: alreadyRated dedup cannot run so the pass refuses to rate rather than risk double rows) — or the pass threw before reporting',
+        title: 'PR-rating producer keeps failing',
+      },
+      'producer-missing': {
+        kind: 'the pr-rating producer module (metrics/pr-rating.ts) failed the lazy import inside syncPrRating — the module ships in this tree, so a miss is build, install or bundling damage, not an unshipped module',
+        title: 'PR-rating producer module keeps failing to load',
+      },
+      'dropped-rows': {
+        kind: 'the rater or the recordEvent writer dropped fetched ratings — gradeBatch rater errors or telemetry contract/secret-shape refusals at the write boundary',
+        title: 'PR-rating producer keeps dropping ratings',
+      },
+      'fetch-failed': {
+        kind: 'gh pr view fetches keep failing for sampled PRs — gh missing, unauthenticated, rate-limited or returning unparseable/title-less replies, so candidates are counted fetchFailed and never rated on guesses',
+        title: 'PR-rating producer keeps failing to fetch PR views',
+      },
+    },
+  },
 ];
 
 const PRODUCER_BY_NAME: ReadonlyMap<MetricsProducerName, ProducerSpec> = new Map(
@@ -510,7 +537,7 @@ export function metricsProducerCells(fold: MetricsProducerFold): SignalAccum[] {
 // Items
 // ---------------------------------------------------------------------------
 
-const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-<job>.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR), one journal per producer written by appendMetricsProducerPass / appendMetricsProducerPassError in src/core/improve/metrics-producer-pass-journal.ts — one {v:1, at, state, signals[], detail} row per completed pass of the daemon\'s outcome-evidence producer syncs on the self-improvement cadence. reward-sync (src/core/metrics/reward-feed.ts) folds metrics/jobs.jsonl plus api-spend costs into $ASHLR_HOME/metrics/reward-signals.jsonl — the reward substrate router calibration, the eval harness and `phm router outcomes` read; pr-telemetry-sync (src/core/metrics/pr-lifecycle.ts), session-telemetry-sync (src/core/metrics/session-lifecycle.ts), outside-pr-telemetry-sync (src/core/metrics/outside-pr-lifecycle.ts) and tool-telemetry-sync (src/core/metrics/tool-lifecycle.ts) fold the jobs-ledger tail, the outside-PR outcomes journal and the Verse session event logs into pr.opened/pr.merged/pr.reverted, session.started/session.ended/usage and tool.called rows in metrics/events.jsonl. Until the journal existed each pass\'s whole verdict — state, per-source read states, fold and write tallies — was dropped except for the tick ledger\'s ok/error bit.';
+const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-<job>.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR), one journal per producer written by appendMetricsProducerPass / appendMetricsProducerPassError in src/core/improve/metrics-producer-pass-journal.ts — one {v:1, at, state, signals[], detail} row per completed pass of the daemon\'s outcome-evidence producer syncs on the self-improvement cadence. reward-sync (src/core/metrics/reward-feed.ts) folds metrics/jobs.jsonl plus api-spend costs into $ASHLR_HOME/metrics/reward-signals.jsonl — the reward substrate router calibration, the eval harness and `phm router outcomes` read; pr-telemetry-sync (src/core/metrics/pr-lifecycle.ts), session-telemetry-sync (src/core/metrics/session-lifecycle.ts), outside-pr-telemetry-sync (src/core/metrics/outside-pr-lifecycle.ts), tool-telemetry-sync (src/core/metrics/tool-lifecycle.ts) and pr-rating-sync (src/core/metrics/pr-rating-sync.ts → pr-rating.ts) fold the jobs-ledger tail, the outside-PR outcomes journal, the Verse session event logs and unjudged pr.merged rows into pr.opened/pr.merged/pr.reverted, session.started/session.ended/usage, tool.called and sampled pr.rated rows in metrics/events.jsonl. Until the journal existed each pass\'s whole verdict — state, per-source read states, fold and write tallies — was dropped except for the tick ledger\'s ok/error bit.';
 
 const NO_CHANGE = 'If the condition was a bounded incident the later passes recovered from (the producer\'s newest retained row no longer carries the signal — this feed only emits while it does), self-improvement was turned off or the daemon stopped (the producer jobs launch only while selfImprove is armed on the off-tick cadence — deliberate silence writes no rows and is expected, not a failure), the runs dir moved ($ASHLR_RUNS_DIR resolving differently for the daemon process than for this read — a moved dir reads as a missing journal, a clean empty source), the fleet is genuinely idle (for a \'src-jobs-*\' signal verify metrics/jobs.jsonl really has no rows the fold could use — the syncs\' own reports are not CLI-visible, so count the ledger directly), the missing join ledgers simply have no evidence yet on this install (no api-spend or work-market rows recorded — a designed absence the writer does not signal), or repairing the cause needs an owner decision (credentials, billing, a protected gate) — report no-change and name the evidence.';
 
@@ -577,7 +604,7 @@ function signalPrompt(accum: SignalAccum, fold: MetricsProducerFold, repo: strin
     EVIDENCE,
     '',
     coverage === '' ? '' : `Coverage: ${coverage}.`,
-    `Find why ${signalKindText(spec ?? fallbackSpec(accum.producer), accum.signal)} keeps failing: for a 'src-*' signal reproduce the read — check the runs dir resolution ($ASHLR_RUNS_DIR else ~/.ashlr-runs for the daemon process vs this read), the ledger's directory (metrics/ for the jobs and spend ledgers, the runs root for the outside-PR outcomes journal, ~/.ashlr/verse/sessions for the Verse session logs), file ownership and mode (readLedgerTail refuses symlinks, non-regular files and unstable reads — a directory at the path reports 'not-file', a permission or custody failure 'unreadable', an over-bound file 'too-large'), and whether the producing daemon job is actually running; for 'src-jobs-missing' on the three jobs-ledger producers verify metrics/jobs.jsonl exists and has in-window rows — a fleet that has never recorded an outcome is dark evidence, not a quiet one; for 'src-spend-*'/'src-market-*' check whether api-spend or work-market rows were ever recorded on this install (a designed absence the writer does not signal — if the journal shows the signal anyway the state mapping drifted); for 'pass-error' find which call threw or which read reported 'error'/'telemetry-unreadable' inside the sync — 'telemetry-unreadable' means the events journal's own read-back failed so first-write-wins dedup cannot run and the channel refuses to write rather than risk double rows; for 'invalid-rows' inspect the refused candidates' shapes against recordEvent's validInput contract (secret-shaped strings are the usual cause — the scrubber should have caught them upstream); for 'conflicts-rows' compare the same jobId's outcome rows across metrics/jobs.jsonl passes; for 'ignored-rows' diff the outside-PR outcomes journal's row dialect against the fold's contract. A designed absence — a missing join ledger with no evidence yet, a missing outside-PR journal on an install that never synced one, deduped 'skipped' tallies, self-improvement off — emits no signal and still journals its tallies. If the streak was a bounded incident that no longer reproduces, the producer's newest retained row carries no '${accum.signal}' and this feed would not have emitted; report no-change only if the journal itself shows recovery. ${NO_CHANGE}`,
+    `Find why ${signalKindText(spec ?? fallbackSpec(accum.producer), accum.signal)} keeps failing: for a 'src-*' signal reproduce the read — check the runs dir resolution ($ASHLR_RUNS_DIR else ~/.ashlr-runs for the daemon process vs this read), the ledger's directory (metrics/ for the jobs and spend ledgers, the runs root for the outside-PR outcomes journal, ~/.ashlr/verse/sessions for the Verse session logs), file ownership and mode (readLedgerTail refuses symlinks, non-regular files and unstable reads — a directory at the path reports 'not-file', a permission or custody failure 'unreadable', an over-bound file 'too-large'), and whether the producing daemon job is actually running; for 'src-jobs-missing' on the three jobs-ledger producers verify metrics/jobs.jsonl exists and has in-window rows — a fleet that has never recorded an outcome is dark evidence, not a quiet one; for 'src-spend-*'/'src-market-*' check whether api-spend or work-market rows were ever recorded on this install (a designed absence the writer does not signal — if the journal shows the signal anyway the state mapping drifted); for 'pass-error' find which call threw or which read reported 'error'/'telemetry-unreadable' inside the sync — 'telemetry-unreadable' means the events journal's own read-back failed so first-write-wins dedup cannot run and the channel refuses to write rather than risk double rows; for 'invalid-rows' inspect the refused candidates' shapes against recordEvent's validInput contract (secret-shaped strings are the usual cause — the scrubber should have caught them upstream); for 'conflicts-rows' compare the same jobId's outcome rows across metrics/jobs.jsonl passes; for 'ignored-rows' diff the outside-PR outcomes journal's row dialect against the fold's contract; for 'producer-missing' (pr-rating-sync only) check the lazy import of metrics/pr-rating.js inside syncPrRating — the module ships, so a miss means the installed build is damaged; for 'dropped-rows'/'fetch-failed' read the pass row's detail tallies — fetchFailed counts gh misses (gh auth, rate limit or unparseable replies) and dropped counts rater errors plus recordEvent refusals, so a persistently broken gh or rater starves the pr.rated channel while every pass still reports ok. A designed absence — a missing join ledger with no evidence yet, a missing outside-PR journal on an install that never synced one, deduped 'skipped' tallies, self-improvement off — emits no signal and still journals its tallies. If the streak was a bounded incident that no longer reproduces, the producer's newest retained row carries no '${accum.signal}' and this feed would not have emitted; report no-change only if the journal itself shows recovery. ${NO_CHANGE}`,
   ].filter((line) => line !== '').join('\n');
 }
 

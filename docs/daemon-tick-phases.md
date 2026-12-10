@@ -237,10 +237,15 @@ candidate title/bodies via `gh pr view`, grades them through
 carrying an llm-judge rating are skipped inside the producer, so every
 merge is rated once. gh misses, rater failures and writer refusals are
 counted by the producer, never fabricated. The producer module is resolved
-lazily: until it ships the job settles `skipped` rather than failing, and a
-producer error settles `degraded` — both visible in the off-tick history,
-never a tick outcome. It is best-effort, never throws, and writes only
-under `~/.ashlr/metrics`. A
+lazily: were it absent the job would settle `skipped` rather than failing,
+and a producer error settles `degraded` — both visible in the off-tick
+history, never a tick outcome. Every completed pass also journals one bounded row
+to `metrics/improve-pr-rating-sync.jsonl` like the sibling producers —
+a missing producer module, a dead events-journal dedup read, recurring gh
+fetch failures or rater/write-boundary drops used to look identical to a
+healthy pass over a quiet window because the sync's whole verdict was
+dropped except for the ok/error bit. It is best-effort, never throws, and
+writes only under `~/.ashlr/metrics`. A
 `tool-telemetry-sync`
 off-tick job on the same cadence folds the Verse session event logs
 (`~/.ashlr/verse/sessions/<id>.events.jsonl` tails and their whole-turn
@@ -354,9 +359,10 @@ Jobs without dispatch evidence or still awaiting a merge verdict emit
 nothing, unrecorded fields stay absent, and `deployedToProduction` is
 never claimed; it is best-effort, never throws, and writes only under
 `~/.ashlr/metrics`.
-The five outcome-evidence producers — `reward-sync`,
+The six outcome-evidence producers — `reward-sync`,
 `pr-telemetry-sync`, `session-telemetry-sync`,
-`outside-pr-telemetry-sync` and `tool-telemetry-sync` — journal every
+`outside-pr-telemetry-sync`, `tool-telemetry-sync` and `pr-rating-sync` —
+journal every
 completed pass the same way: one bounded `{v:1, at, state, signals[],
 detail}` row per pass to `metrics/improve-<job>.jsonl` under the runs
 dir (`src/core/improve/metrics-producer-pass-journal.ts`), healthy
@@ -366,13 +372,23 @@ carries the sync's own verdict the tick wrapper used to drop — the
 jobs ledger's read state, degraded join sources (api-spend,
 work-market), the Verse sessions dir's read state,
 `telemetry-unreadable` dedup failures, `invalid` recordEvent refusals
-at the write boundary, reward-writer `conflicts` and outside-journal
-`ignored` rows — classified once into bounded
+at the write boundary, reward-writer `conflicts`, outside-journal
+`ignored` rows and, for `pr-rating-sync`, the producer's own tallies —
+merged/alreadyRated/sampled/fetched/rated beside its `fetchFailed` gh
+misses and `dropped` rater/write-boundary refusals — classified once
+into bounded
 signals (`pass-error`, `src-<name>-<state>`, `invalid-rows`,
-`conflicts-rows`, `ignored-rows`). Designed absences emit no signal: a
+`conflicts-rows`, `ignored-rows`, `producer-missing`, `dropped-rows`,
+`fetch-failed`). Designed absences emit no signal: a
 missing join ledger, a missing outside-PR journal on an install that
 never synced one, a missing Verse sessions dir on an install that never
-ran a session, dedup tallies and truncated tails. Recurring adverse
+ran a session, dedup tallies and truncated tails. For `pr-rating-sync`
+the producer's `journal-unreadable` journals as `telemetry-unreadable`
+→ `pass-error` (the events journal read-back failed so `alreadyRated`
+dedup cannot run), `producer-missing` is adverse now that
+`metrics/pr-rating.ts` ships (a lazy-import miss is build/install
+damage), and a quiet pass over a fleet with no unjudged `pr.merged`
+rows stays a clean `ok` heartbeat. Recurring adverse
 signals fold into `improve discover` through
 `metrics-producer-pass-backlog.ts` — three adverse rows across two UTC
 days, still seen inside the last day, no clean pass from the same

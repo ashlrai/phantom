@@ -167,6 +167,24 @@ describe('metricsProducerPassBacklogItems', () => {
     expect(invalid.title).toContain('Tool-call telemetry fold');
   });
 
+  it('emits a pr-rating-sync item for recurring producer and fetch signals', async () => {
+    await writeJournal('pr-rating-sync', [
+      ...signalSeries('fetch-failed', { rows: 3, days: 2 }),
+      ...signalSeries('producer-missing', { rows: 3, days: 2, newestAgeMs: 2 * HOUR }),
+    ]);
+    const items = await metricsProducerPassBacklogItems(base());
+    expect(items).toHaveLength(2);
+    expect(items.every((i) => i.area === 'pr-rating-sync')).toBe(true);
+    const fetch = items.find((i) => i.prompt.includes("keeps recording 'fetch-failed'"))!;
+    expect(fetch.prompt).toContain('improve-pr-rating-sync.jsonl');
+    expect(fetch.prompt).toContain('pr.rated');
+    expect(fetch.prompt).toContain('fetchFailed');
+    expect(fetch.title).toContain('PR-rating producer');
+    const missing = items.find((i) => i.prompt.includes("keeps recording 'producer-missing'"))!;
+    expect(missing.prompt).toContain('metrics/pr-rating');
+    expect(missing.title).toContain('PR-rating producer');
+  });
+
   it('keeps producers independent — one clean pass never masks another\'s recurring signal', async () => {
     // reward-sync recovered: adverse rows superseded by a newer clean pass.
     await writeJournal('reward-sync', [

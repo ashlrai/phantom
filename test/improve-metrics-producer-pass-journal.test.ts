@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   appendMetricsProducerPassError,
   appendOutsidePrTelemetrySyncPass,
+  appendPrRatingSyncPass,
   appendPrTelemetrySyncPass,
   appendRewardSyncPass,
   appendSessionTelemetrySyncPass,
@@ -19,6 +20,7 @@ import type { PrLifecycleSyncResult } from '../src/core/metrics/pr-lifecycle.js'
 import type { SessionLifecycleSyncResult } from '../src/core/metrics/session-lifecycle.js';
 import type { OutsidePrLifecycleSyncResult } from '../src/core/metrics/outside-pr-lifecycle.js';
 import type { ToolTelemetrySyncResult } from '../src/core/metrics/tool-lifecycle.js';
+import type { PrRatingSyncResult } from '../src/core/metrics/pr-rating-sync.js';
 
 let dir = '';
 
@@ -116,6 +118,17 @@ function toolPass(over: Partial<ToolTelemetrySyncResult> = {}): ToolTelemetrySyn
     skippedRecorded: 6,
     invalid: 0,
     capped: 0,
+    ...over,
+  };
+}
+
+function prRatingPass(over: Partial<PrRatingSyncResult> = {}): PrRatingSyncResult {
+  return {
+    state: 'ok',
+    rating: {
+      state: 'ok', merged: 12, alreadyRated: 3, sampled: 5, fetched: 5,
+      fetchFailed: 0, rated: 5, dropped: 0, rate: 1, limit: 5,
+    },
     ...over,
   };
 }
@@ -326,6 +339,61 @@ describe('appendToolTelemetrySyncPass', () => {
   });
 });
 
+describe('appendPrRatingSyncPass', () => {
+  it('journals a healthy pass as an ok heartbeat row with the producer tallies', async () => {
+    appendPrRatingSyncPass(prRatingPass(), { runsDir: dir, now: new Date('2026-12-01T10:00:00.000Z') });
+    const [row] = await rowsFor('pr-rating-sync');
+    expect(row).toMatchObject({ v: 1, at: '2026-12-01T10:00:00.000Z', state: 'ok', signals: [] });
+    expect(row!['detail']).toContain('merged=12');
+    expect(row!['detail']).toContain('alreadyRated=3');
+    expect(row!['detail']).toContain('sampled=5');
+    expect(row!['detail']).toContain('rated=5');
+    expect(row!['detail']).toContain('fetchFailed=0');
+    expect(row!['detail']).toContain('dropped=0');
+  });
+
+  it('journals the producer journal-unreadable as pass-error with untrusted tallies', async () => {
+    appendPrRatingSyncPass(prRatingPass({
+      rating: { state: 'journal-unreadable', merged: 0, alreadyRated: 0, sampled: 0, fetched: 0, fetchFailed: 0, rated: 0, dropped: 0, rate: 1, limit: 5 },
+    }), { runsDir: dir });
+    const [row] = await rowsFor('pr-rating-sync');
+    expect(row).toMatchObject({ state: 'error', signals: ['pass-error'] });
+    expect(row!['detail']).toBe('error=producer sync failed');
+    expect(row!['detail']).not.toContain('merged=0');
+  });
+
+  it('journals producer-missing as a degraded producer-missing row keeping the reason', async () => {
+    appendPrRatingSyncPass({ state: 'producer-missing', detail: 'pr-rating producer not shipped' }, { runsDir: dir });
+    const [row] = await rowsFor('pr-rating-sync');
+    expect(row).toMatchObject({ state: 'degraded', signals: ['producer-missing'] });
+    expect(row!['detail']).toContain('reason=pr-rating producer not shipped');
+  });
+
+  it('journals a reported error as an error row without tallies', async () => {
+    appendPrRatingSyncPass({ state: 'error', detail: 'rating fold failed' }, { runsDir: dir });
+    const [row] = await rowsFor('pr-rating-sync');
+    expect(row).toMatchObject({ state: 'error', signals: ['pass-error'] });
+    expect(row!['detail']).toBe('error=producer sync failed');
+  });
+
+  it('signals gh fetch failures and rater/write-boundary drops while quiet passes stay ok', async () => {
+    appendPrRatingSyncPass(prRatingPass({
+      rating: { state: 'ok', merged: 9, alreadyRated: 0, sampled: 5, fetched: 3, fetchFailed: 2, rated: 2, dropped: 1, rate: 1, limit: 5 },
+    }), { runsDir: dir });
+    const [row] = await rowsFor('pr-rating-sync');
+    expect(row).toMatchObject({ state: 'degraded' });
+    expect(row!['signals']).toEqual(['dropped-rows', 'fetch-failed']);
+    expect(row!['detail']).toContain('fetchFailed=2');
+    expect(row!['detail']).toContain('dropped=1');
+  });
+
+  it('treats an ok pass whose producer result is absent as a bare heartbeat', async () => {
+    appendPrRatingSyncPass({ state: 'ok' }, { runsDir: dir });
+    const [row] = await rowsFor('pr-rating-sync');
+    expect(row).toMatchObject({ state: 'ok', signals: [] });
+  });
+});
+
 describe('appendMetricsProducerPassError', () => {
   it('journals a thrown pass as an error row under the named producer', async () => {
     appendMetricsProducerPassError('session-telemetry-sync', 'module blew up: nope', {
@@ -345,7 +413,7 @@ describe('appendMetricsProducerPassError', () => {
 describe('journal paths', () => {
   it('derives one improve-<job>.jsonl per producer under runsDir/metrics', () => {
     expect(METRICS_PRODUCER_NAMES).toEqual([
-      'reward-sync', 'pr-telemetry-sync', 'session-telemetry-sync', 'outside-pr-telemetry-sync', 'tool-telemetry-sync',
+      'reward-sync', 'pr-telemetry-sync', 'session-telemetry-sync', 'outside-pr-telemetry-sync', 'tool-telemetry-sync', 'pr-rating-sync',
     ]);
     for (const name of METRICS_PRODUCER_NAMES) {
       expect(metricsProducerPassJournalRelative(name)).toBe(join('metrics', `improve-${name}.jsonl`));

@@ -2,10 +2,11 @@
  * metrics-producer-pass-journal.ts — per-pass journal of the daemon's
  * outcome-evidence producer syncs.
  *
- * Five off-tick jobs on the self-improvement cadence (every twentieth
+ * Six off-tick jobs on the self-improvement cadence (every twentieth
  * maintenance tick while selfImprove is armed, launched together in
- * src/core/daemon/loop.ts) fold fleet, outside and session evidence into
- * the outcome metrics every scoring and routing consumer reads:
+ * src/core/daemon/loop.ts) fold fleet, outside, session and rating
+ * evidence into the outcome metrics every scoring and routing consumer
+ * reads:
  *
  *  - `reward-sync`       (src/core/metrics/reward-feed.ts)
  *                        jobs.jsonl tail + api-spend costs →
@@ -26,6 +27,12 @@
  *                        the Verse session event logs → tool.called rows
  *                        in metrics/events.jsonl — the per-tool verdict
  *                        channel the tool-called backlog feed reads.
+ *  - `pr-rating-sync`    (src/core/metrics/pr-rating-sync.ts →
+ *                        pr-rating.ts → raters.ts)
+ *                        unjudged pr.merged telemetry rows → sampled
+ *                        pr.rated rows in metrics/events.jsonl — the
+ *                        llm-judge rating channel scoring.quality()'s
+ *                        rating blend reads.
  *
  * Each sync's whole verdict — {state, per-source read states, fold and
  * write tallies} — was returned to the tick wrapper and dropped except
@@ -91,6 +98,31 @@
  *                          carried an unusable receipt stamp — upstream
  *                          dialect drift the fold counted but could
  *                          not use.
+ *  - 'producer-missing'  — pr-rating-sync only: the producer module
+ *                          (metrics/pr-rating.ts) failed the lazy
+ *                          import. The module ships in this tree, so a
+ *                          miss is build/install/bundling damage — the
+ *                          same dark channel as a dead fold.
+ *  - 'dropped-rows'      — pr-rating-sync only: the rater or the
+ *                          recordEvent writer dropped fetched ratings
+ *                          (gradeBatch rater errors or telemetry
+ *                          contract/secret-shape refusals) — evidence
+ *                          folded but never emitted.
+ *  - 'fetch-failed'      — pr-rating-sync only: gh pr view fetches
+ *                          failed for sampled PRs (gh missing,
+ *                          unauthenticated, rate-limited or
+ *                          unparseable/title-less replies) — counted,
+ *                          never rated on guesses, so a persistently
+ *                          broken gh is a dark rating channel.
+ *
+ * pr-rating-sync's result nests its verdict one level down: state
+ * 'ok' carries the producer's own PrRatingResult under `rating`, whose
+ * 'journal-unreadable' means the events journal read-back failed — the
+ * same dead-dedup condition the sibling syncs report as
+ * 'telemetry-unreadable', so it journals as pass-error with the
+ * producer's zeroed tallies untrusted. Its 'producer-missing' and
+ * 'error' states journal 'producer-missing'/'pass-error' rows before
+ * the daemon job applies its skip/throw settle.
  *
  * Designed absences emit NO signal: 'missing'/'not-read' on the join
  * sources, 'missing' on the outside-PR journal and on the Verse
@@ -124,14 +156,16 @@ import type { PrLifecycleSyncResult } from '../metrics/pr-lifecycle.js';
 import type { SessionLifecycleSyncResult } from '../metrics/session-lifecycle.js';
 import type { OutsidePrLifecycleSyncResult } from '../metrics/outside-pr-lifecycle.js';
 import type { ToolTelemetrySyncResult } from '../metrics/tool-lifecycle.js';
+import type { PrRatingSyncResult } from '../metrics/pr-rating-sync.js';
 
-/** The five producer job names — also the improve-<name>.jsonl journal suffix. */
+/** The six producer job names — also the improve-<name>.jsonl journal suffix. */
 export type MetricsProducerName =
   | 'reward-sync'
   | 'pr-telemetry-sync'
   | 'session-telemetry-sync'
   | 'outside-pr-telemetry-sync'
-  | 'tool-telemetry-sync';
+  | 'tool-telemetry-sync'
+  | 'pr-rating-sync';
 
 export const METRICS_PRODUCER_NAMES: readonly MetricsProducerName[] = [
   'reward-sync',
@@ -139,6 +173,7 @@ export const METRICS_PRODUCER_NAMES: readonly MetricsProducerName[] = [
   'session-telemetry-sync',
   'outside-pr-telemetry-sync',
   'tool-telemetry-sync',
+  'pr-rating-sync',
 ];
 
 /** Signal keys kept per row; the vocabulary is bounded by the source count plus the pass-level keys. */
@@ -437,6 +472,58 @@ export function appendToolTelemetrySyncPass(result: ToolTelemetrySyncResult, opt
       ['recorded', result.recorded],
       ['invalid', result.invalid],
       ['capped', result.capped],
+    ],
+  }, opts);
+}
+
+/**
+ * pr-rating-sync: unjudged pr.merged telemetry rows → sampled pr.rated
+ * rows through gradeBatch. The sync's own state vocabulary is
+ * 'producer-missing' | 'ok' | 'error'; the producer's verdict nests one
+ * level down under `rating` (a Record — the producer result passed
+ * through, read defensively field by field). The producer's
+ * 'journal-unreadable' is the events journal read-back failing for
+ * dedup — the same dead-channel condition the sibling syncs report as
+ * 'telemetry-unreadable', so it maps onto that shared state and
+ * journals pass-error with the producer's zeroed tallies untrusted.
+ * 'producer-missing' is never designed now that metrics/pr-rating.ts
+ * ships — it signals as its own key (the countSignals mechanism emits
+ * a key on any positive count, which is exactly the boolean this
+ * state needs) and keeps the sync's own detail as the row's reason.
+ * 'dropped' (rater or recordEvent writer refusals) and 'fetchFailed'
+ * (gh misses — counted, never rated on guesses) signal when nonzero;
+ * merged/alreadyRated/sampled/fetched/rated stay heartbeat tallies.
+ * sources stays empty: the events journal is the pass's only ledger
+ * read and its failure already IS the pass-level state — a src- cell
+ * would double-report one root cause.
+ */
+export function appendPrRatingSyncPass(result: PrRatingSyncResult, opts: { now?: Date; runsDir?: string; journalPath?: string } = {}): void {
+  const rating = result.rating;
+  const ratingState = typeof rating?.['state'] === 'string' ? rating['state'] : undefined;
+  const tally = (key: string): number | undefined => {
+    const value = rating?.[key];
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  };
+  const state = result.state === 'ok' && ratingState === 'journal-unreadable'
+    ? 'telemetry-unreadable'
+    : result.state;
+  appendPass('pr-rating-sync', {
+    state,
+    sources: [],
+    countSignals: [
+      { key: 'producer-missing', count: result.state === 'producer-missing' ? 1 : 0 },
+      { key: 'dropped-rows', count: tally('dropped') },
+      { key: 'fetch-failed', count: tally('fetchFailed') },
+    ],
+    tallies: [
+      ['merged', tally('merged')],
+      ['alreadyRated', tally('alreadyRated')],
+      ['sampled', tally('sampled')],
+      ['fetched', tally('fetched')],
+      ['fetchFailed', tally('fetchFailed')],
+      ['rated', tally('rated')],
+      ['dropped', tally('dropped')],
+      ['reason', result.state === 'producer-missing' ? result.detail : undefined],
     ],
   }, opts);
 }
