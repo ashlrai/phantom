@@ -18,7 +18,9 @@ mobile, desktop, page, cli.
   `config`, `file`, `none-needed`, or `missing`.
 - `status` is read-only. Counts are measured (`received` from the bounded inbox
   tail, `pendingOutbound` from the Leader thread index, the email outbox, or
-  the `imessage.teammate-tasks.v1` ledger's queued/sending rows) and `paired`
+  the `imessage.teammate-tasks.v1` ledger's queued/sending rows plus the
+  teammate responder's open reply receipts in `teammate-replies.json`) and
+  `paired`
   comes from the channel's pairing record (`queue/telegram-pair.json`,
   `queue/email-paired.json`, or the `comms.imessageAllow`/`imessageHandle`
   allowlist); a missing store is a measured unpaired/zero, and a source that

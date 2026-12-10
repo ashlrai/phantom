@@ -198,7 +198,10 @@ overview reads `failing` with the resume step, never `connected`. The
 `comms.enabled`/`comms.imessageHandle` for `configured`, the
 `imessageAllow`/`imessageHandle` allowlist for `paired`, a chat.db probe for
 `ready`, and the `imessage.teammate-tasks.v1` ledger (queued + sending only)
-for `pendingOutbound` — `phm imessage doctor` is its next step when not
+plus the teammate responder's open reply receipts (`claimed`/`drafted`/
+`sending` in `teammate-replies.json` — the same open set the unified inbox's
+`teammate-responder` source itemizes) for `pendingOutbound` — `phm imessage
+doctor` is its next step when not
 ready. `phm channels add imessage` refuses: iMessage setup needs macOS Full
 Disk Access and handle detection a config write cannot grant.
 

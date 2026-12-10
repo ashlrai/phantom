@@ -46,6 +46,14 @@ const RECEIPTS_MAX_BYTES = 1024 * 1024;
 export const TEAMMATE_REPLY_STATES = ['claimed', 'drafted', 'sending', 'sent', 'suppressed'] as const;
 export type TeammateReplyState = (typeof TEAMMATE_REPLY_STATES)[number];
 
+/** Reply states still owed a send outcome — every state except the settled
+ * 'sent'/'suppressed' bookkeeping rows. This is the one open-set definition:
+ * the unified inbox's `teammate-responder` source and `phm channels status`'s
+ * iMessage `pendingOutbound` both count exactly these rows, so the surfaces
+ * can never disagree about what is still queued outbound. */
+export const TEAMMATE_RESPONDER_OPEN_REPLY_STATES: ReadonlySet<TeammateReplyState> =
+  new Set<TeammateReplyState>(['claimed', 'drafted', 'sending']);
+
 export const TEAMMATE_WORK_STATES = ['prepared', 'appending', 'queued'] as const;
 export type TeammateWorkState = (typeof TEAMMATE_WORK_STATES)[number];
 
