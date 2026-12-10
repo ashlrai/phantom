@@ -96,6 +96,14 @@ export function channelKindForSource(source: string): InboundChannel | 'other' {
   if (value.includes('page') || value.includes('7790')) return 'page';
   if (value.includes('cli') || value.includes('terminal')) return 'cli';
   if (value.includes('desktop') || value.includes('composer')) return 'desktop';
+  // iMessage keeps the same compound-label fallback its siblings have: a
+  // source like "Phantom iMessage" or "iMessage teammate task" slugs to
+  // `phantom-imessage`/`imessage-teammate-task`, which the exact-match table
+  // above cannot name — without this the entry counts as 'other' and the
+  // channel's received/lastSeenAt and the overview's messages24h lose real
+  // inbound traffic. 'imessage' names no other channel, so the substring
+  // cannot steal another kind's entries.
+  if (value.includes('imessage')) return 'imessage';
   return 'other';
 }
 
