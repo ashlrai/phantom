@@ -4393,6 +4393,7 @@ import { frictionBacklogItems } from './friction-backlog.js';
 import { tickHealthBacklogItems } from './tick-health-backlog.js';
 import { discoveryErrorsBacklogItems } from './discovery-errors-backlog.js';
 import { discoveryCadenceBacklogItems } from './discovery-cadence-backlog.js';
+import { passJournalCadenceBacklogItems } from './pass-journal-cadence-backlog.js';
 import { appendDiscoveryPass } from './discovery-pass-journal.js';
 import { creditReleaseBacklogItems } from './credit-release-backlog.js';
 import { crossReviewBacklogItems } from './xreview-backlog.js';
@@ -4890,6 +4891,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // only at the recurring bars inside the 7-day window and only for the
   // fleet's own repository.
   await feed('daemonActivityBacklogItems', () => daemonActivityBacklogItems({ repo }));
+
+  // Off-tick self-improvement pass journals: the daemon's self-improvement
+  // block launches two dozen producer passes every twentieth maintenance
+  // tick while foundry.selfImprove === true, and each pass's
+  // *-pass-backlog.ts sibling folds the journal's signal CONTENT — but
+  // none folded the rows' cadence. A watched journal whose newest pass
+  // row has aged past the cadence while a sibling still heartbeats means
+  // that pass stopped being recorded (a wedged single-flight launch, a
+  // dead journal write, a regressed gate) while the machinery looks
+  // healthy; when EVERY established journal is dark the feed reads
+  // daemon.json to tell a shared block outage from a stopped daemon.
+  // passJournalCadenceBacklogItems emits only past the ~day-scale bound,
+  // only when foundry.selfImprove is armed and no kill-switch/daemon-pause
+  // hold is active (the deliberate-silence gates mirror the off-tick
+  // block's own), a missing journal stays a clean empty source, and an
+  // unreadable one stays the sibling feed's degraded item.
+  await feed('passJournalCadenceBacklogItems', () => passJournalCadenceBacklogItems({ repo }));
 
   // Unattended discovery pass journal: the per-source errors autoDiscover's
   // discoverBacklog pass records — feed() isolation catches, GitHub poll

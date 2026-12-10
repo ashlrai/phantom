@@ -849,6 +849,7 @@
 /test/improve-outside-pr-sync-pass-backlog.test.ts @masonwyatt23
 /test/improve-outside-pr-sync-pass-journal.test.ts @masonwyatt23
 /test/improve-parked-dep-backlog.test.ts @masonwyatt23
+/test/improve-pass-journal-cadence-backlog.test.ts @masonwyatt23
 /test/improve-pick-accuracy-backlog.test.ts @masonwyatt23
 /test/improve-pick-grade-backlog.test.ts @masonwyatt23
 /test/improve-pick-grades-backlog.test.ts @masonwyatt23
