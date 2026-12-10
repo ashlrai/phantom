@@ -919,6 +919,8 @@
 /test/improve-router-weights-backlog.test.ts @masonwyatt23
 /test/improve-routine-backlog.test.ts @masonwyatt23
 /test/improve-runs-history-backlog.test.ts @masonwyatt23
+/test/improve-runs-history-sample-pass-backlog.test.ts @masonwyatt23
+/test/improve-runs-history-sample-pass-journal.test.ts @masonwyatt23
 /test/improve-runtime-journal-backlog.test.ts @masonwyatt23
 /test/improve-scanner-coverage-backlog.test.ts @masonwyatt23
 /test/improve-scheduled-sync-backlog.test.ts @masonwyatt23

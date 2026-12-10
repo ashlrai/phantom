@@ -451,7 +451,35 @@ demand-driven calls and never backfills — gaps still mean neither driver
 was active, and the stall-window projection's 150-second continuity rule
 still limits stall evidence to densely sampled stretches. It is
 best-effort and single-flight; an append failure degrades the phase
-record rather than the tick.
+record rather than the tick. Every completed pass also journals one
+bounded row to `metrics/improve-runs-history-sample.jsonl`
+(`src/core/improve/runs-history-sample-pass-journal.ts`) — sampled AND
+designed-absence ('not due', inside the sampler's own 60-second
+throttle) rows included, so the journal doubles as the pass's
+heartbeat — carrying the appended sample's recorded tallies (lane
+count, paused, workers, leaders) plus the three source states the
+job captures through `collectRunsSample`'s own injection seams:
+`dirState`/`statusSource` from `readFleetRunsDirState` (the
+`queue/status.json` source behind the sample's lanes and paused
+fields) and `workersState` from `listLiveWorkers` (the `/bin/ps`
+process-table read behind workers/leaders). That capture exists
+because the sample collapses degraded sources into nullable fields:
+a runs-dir read that throws, a degraded `status.json` and an
+unavailable process-table read all still append and still return
+true, so `lanes:[]` `paused:null` `workers:null` filled the journal
+while every consumer read an empty fleet and the phase recorded ok.
+A dark evidence pipeline now leaves recurring adverse rows
+(`pass-error`, `src-dir-unreported`, `src-status-missing`,
+`src-status-degraded`, `src-status-unreported`,
+`src-workers-unavailable`, `src-workers-unreported`; a missing runs
+dir is a designed first-run absence that suppresses the status
+cells, and 'not due' passes carry no source tallies) that
+`runs-history-sample-pass-backlog.ts` folds into `improve discover` —
+three adverse rows across two UTC days, still seen inside the last
+day, no clean pass from the same sampler since — instead of looking
+identical to a healthy pass over a quiet window. There is no stall
+item: the job launches only while self-improvement is armed on the
+cadence, so silence is a designed absence.
 A `ci-boundary-sync` off-tick job on the same `selfImprove` cadence
 polls each published fleet job's pull request via
 `gh pr view --json statusCheckRollup` and appends the check suite's real

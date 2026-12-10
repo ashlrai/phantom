@@ -5418,10 +5418,83 @@ export async function tick(
       // capacity/stall projections read went dark with the last GET. The
       // sampler self-throttles to one sample per minute against the
       // persisted journal and never backfills; launchOffTickJob keeps it
-      // single-flight.
-      launchOffTickJob('runs-history-sample', async () => {
-        const { sampleIfDue } = await import('../fleet/runs-history.js');
-        await sampleIfDue({});
+      // single-flight. Every completed pass journals one bounded row to
+      // metrics/improve-runs-history-sample.jsonl like the sibling
+      // producers — sampled AND designed-absence ('not due') rows
+      // included, so the journal doubles as the pass's heartbeat — because
+      // the sample collapses degraded sources into nullable fields: a
+      // runs-dir read that throws, a degraded queue/status.json and an
+      // unavailable process-table read all still append and still return
+      // true, so lanes:[] paused:null workers:null filled the journal
+      // while the phase recorded ok and every consumer read an empty
+      // fleet. The pass captures the sampler's two source reads through
+      // collectRunsSample's own injection seams — the same reads it
+      // always made — so the journal can tell that degraded shape from a
+      // healthy quiet window.
+      launchOffTickJob('runs-history-sample', async signal => {
+        const { collectRunsSample, sampleIfDue } = await import('../fleet/runs-history.js');
+        const { readFleetRunsDirState } = await import('../fleet/runs-dir-state.js');
+        const { listLiveWorkers } = await import('../fleet/runs-live-workers.js');
+        const { appendRunsHistorySamplePass, appendRunsHistorySamplePassError } = await import('../improve/runs-history-sample-pass-journal.js');
+        const captured: {
+          dirState?: string; statusSource?: string; workersState?: string;
+          lanes?: number; paused?: boolean | null; workers?: number | null; leaders?: number | null;
+        } = {};
+        let wrote: boolean;
+        try {
+          wrote = await sampleIfDue({
+            read: async clock => {
+              const sample = await collectRunsSample({
+                now: clock,
+                readRunsDir: async () => {
+                  const dir = await readFleetRunsDirState({ now: clock });
+                  captured.dirState = dir.sourceState;
+                  captured.statusSource = dir.sources.status;
+                  return dir;
+                },
+                listWorkers: async () => {
+                  const live = await listLiveWorkers({ now: clock });
+                  captured.workersState = live.sourceState;
+                  return live;
+                },
+              });
+              captured.lanes = sample.lanes.length;
+              captured.paused = sample.paused;
+              captured.workers = sample.workers;
+              captured.leaders = sample.leaders;
+              return sample;
+            },
+          });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead sampler leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendRunsHistorySamplePassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('runs-history-sample: aborted');
+        // Journal every completed pass — a journal problem must never
+        // surface as a pass failure.
+        try {
+          appendRunsHistorySamplePass({
+            wrote,
+            dirState: captured.dirState,
+            statusSource: captured.statusSource,
+            workersState: captured.workersState,
+            lanes: captured.lanes,
+            paused: captured.paused,
+            workers: captured.workers,
+            leaders: captured.leaders,
+          });
+        } catch { /* pass journal is observability only */ }
+        // sampleIfDue self-throttles to one append per minute against the
+        // persisted journal and returns false inside that window — a
+        // designed absence, not a completed pass. Recording it 'ok' let a
+        // stretch of throttled passes read as produced work in the off-tick
+        // history; settle it skipped like the sibling syncs' absences.
+        if (!wrote) return skipTickPhase('runs-history-sample: not due');
       }, { deadlineMs: TICK_PHASE_RUNS_HISTORY_SAMPLE_MS, parentSignal: opts.signal, log: phaseLog });
       // CI boundary producer: poll each published job's PR check suite via
       // gh and append the real ci_start/ci_complete rows job-latency,
