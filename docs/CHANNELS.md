@@ -181,7 +181,10 @@ phm channels status --json
 `phm comms setup-telegram` still discovers the chat id. `status` reports each
 channel's `configured`/`credential`/`paired` state plus `received`,
 `pendingOutbound`, and `lastSeenAt` — measured numbers, or `"unknown"` when a
-source cannot be read. `received` counts the bounded inbox tail; when the
+source cannot be read. Inbox `at` stamps are America/New_York wall times
+(`YYYY-MM-DD HH:MM`) the inbox writer records; every read parses them as
+Eastern on any host zone, so a non-Eastern host never shifts the 24 h
+counts, `lastSeenAt` or the floor verdict by its own UTC offset. `received` counts the bounded inbox tail; when the
 inbox file is larger than that tail the report carries
 `inboxTailTruncated: true` and every `received` is a proven floor of the
 observed window (the table marks it `≥n`), while `lastSeenAt` stays exact —

@@ -42,6 +42,7 @@ import {
   type ChannelSource,
 } from './channel-health.js';
 import { buildChannelsStatus, channelKindForSource, emailPairedCount, type ChannelsStatus } from './channels.js';
+import { replyTime } from './mason-outbox.js';
 import { readInboxEntries } from './mason-inbox.js';
 import { maskHandle } from './teammate-status.js';
 import { isDeliveryReceiptChannel, readLatestDeliveredAtDetailed } from '../leader/delivery-receipts.js';
@@ -107,11 +108,15 @@ const LABELS: Record<ReceiverChannel, string> = {
 
 const STATE_ORDER: Record<ChannelOverviewState, number> = { failing: 0, unknown: 1, 'not-set-up': 2, connected: 3 };
 
-/** Inbox `at` is the local wall clock "YYYY-MM-DD HH:MM"; anything else is tried as ISO. */
+/**
+ * Inbox `at` is the America/New_York wall clock "YYYY-MM-DD HH:MM" the inbox
+ * writer stamps (mason-inbox `localTimestamp`), not the host's local time —
+ * `replyTime` reads that shape in Eastern time on any host zone and falls
+ * back to Date.parse for other shapes (ISO instants), so a stamp that does
+ * not read stays NaN — unknown, never re-interpreted in the host zone.
+ */
 export function parseInboxAt(at: string): number {
-  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(at.trim());
-  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])).getTime();
-  return Date.parse(at);
+  return replyTime(at.trim());
 }
 
 function newest(times: Unknowable<string[]>): Unknowable<string | null> {
