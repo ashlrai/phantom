@@ -4808,7 +4808,12 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // negative record fall to the back — the outcome ledger feeding back into
   // which self-improvement work the loop proposes next. rankWork leaves the
   // order untouched on a missing or broken ledger (unknown stays unmeasured).
-  for (const p of rankWork(deps.proposals ?? [], (p) => area(p.kind ?? 'proposal'))) {
+  // The lookup key is the proposal's own kind, not the emitted area: the
+  // ledger groups by proposalKind — kindOf's whole 64-char space — while
+  // item.area keeps the 40-char backlog bound, so ranking by the truncated
+  // label would drop every longer kind into the unmeasured tier however
+  // good its realized record.
+  for (const p of rankWork(deps.proposals ?? [], (p) => p.kind ?? 'proposal')) {
     items.push({
       id: `proposal-${p.id}`, priority: 2, area: area(p.kind ?? 'proposal'), repo, title: p.title,
       prompt: [`Implement this evidence-backed improvement in ${repo}.`, '', `Why: ${p.rationale}`, '', 'Evidence:', ...p.evidence.map((e) => `- ${e.summary} (${e.ref})`),
