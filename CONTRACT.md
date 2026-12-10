@@ -8786,7 +8786,10 @@ rows and a `truncated` flag; 0 counts on a verified-missing log, null
 when unreadable, never message ids, agent labels or bodies), the shared
 coordination table (`listCoordination` — live claims and
 status rows),
-the message-id claim journal (`inspectBusWorkClaims` retained-record count),
+the message-id claim journal (`inspectBusWorkClaims` retained-record count
+split `live`/`completed`/`expired` against the probe clock by the shared
+`busWorkClaimState` classifier — `claims` the retained total, the three
+states summing to it, all null when the journal is unreadable),
 the work-feed projection (job count plus the tolerant scan's `skipped`
 damaged-row coverage — 0 on a clean or verified-missing store on an ok or
 refused read since the scan ran before either verdict, null when the feed

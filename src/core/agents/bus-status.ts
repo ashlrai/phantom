@@ -46,7 +46,7 @@ import { homedir } from 'node:os';
 import { z } from 'zod';
 import { inspectBusInbox, busPathMissing, scanBusInbox,
   type BusInboxInspection } from '../fleet/bus-inbox.js';
-import { inspectBusWorkClaims } from '../fleet/bus-work-claims.js';
+import { busWorkClaimState, inspectBusWorkClaims } from '../fleet/bus-work-claims.js';
 import { readClaimStoreDrift } from '../fleet/claim-store-drift.js';
 import { readFleetCoordinationPending } from '../fleet/coordination.js';
 import { createBusMailbox } from '../fleet/bus-mailbox.js';
@@ -213,6 +213,15 @@ export interface UnifiedBusStatus {
     /** Claim records retained in the journal; null unless it was read, the
      * same convention the coordination section uses for an unprobed store. */
     claims: number | null;
+    /** Retained rows whose lease is still open at the probe clock; same
+     * null rule as `claims` — the journal read once, classified once. */
+    live: number | null;
+    /** Retained rows settled by a `completedAt` tombstone; same null rule. */
+    completed: number | null;
+    /** Retained rows whose lease lapsed without a completion — the
+     * expired-unsettled set `work claims --state expired` and the
+     * `work mine` digest surface; same null rule. */
+    expired: number | null;
   };
   /** Cross-store consistency verdict between the message-id claim journal
    * (`workClaims`) and the coordination table (`coordination`) — the two
@@ -1264,10 +1273,25 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   let workClaims: UnifiedBusStatus['workClaims'];
   try {
     busClaimsRead = inspectBusWorkClaims(options.root);
-    workClaims = { source: busClaimsRead.source,
-      claims: busClaimsRead.source === 'available' ? busClaimsRead.claims.length : null };
+    if (busClaimsRead.source === 'available') {
+      // One read, one clock: the lifecycle split classifies every retained
+      // row against the probe's own `now`, the same instant the drift
+      // verdict below joins on — never a second journal read.
+      const claimsNow = now();
+      let live = 0, completed = 0, expired = 0;
+      for (const claim of busClaimsRead.claims) {
+        const state = busWorkClaimState(claim, claimsNow);
+        if (state === 'live') live += 1;
+        else if (state === 'completed') completed += 1;
+        else expired += 1;
+      }
+      workClaims = { source: 'available', claims: busClaimsRead.claims.length,
+        live, completed, expired };
+    } else {
+      workClaims = { source: busClaimsRead.source, claims: null, live: null, completed: null, expired: null };
+    }
   } catch {
-    workClaims = { source: 'unavailable', claims: null };
+    workClaims = { source: 'unavailable', claims: null, live: null, completed: null, expired: null };
   }
 
   // The drift verdict joins the same two snapshots the sections above

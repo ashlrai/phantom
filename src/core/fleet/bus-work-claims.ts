@@ -82,6 +82,19 @@ export function inspectBusWorkClaims(root?: string): BusWorkClaimsInspection {
     return { source: 'available', claims };
   } catch { return { source: 'unavailable', claims: [] }; }
 }
+/** The lifecycle state one journal row reports against a read clock. */
+export type BusWorkClaimState = 'live' | 'completed' | 'expired';
+/**
+ * The lifecycle state one journal row reports against the read clock: a
+ * `completedAt` tombstone is `completed` whatever the lease clock says (a
+ * completion always precedes the lease it settled); otherwise a lease
+ * still in the future is `live` and a lapsed one `expired`. The receipt
+ * TTL bounds `leaseUntil`, so a TTL-dead row can never read `live`.
+ */
+export function busWorkClaimState(claim: BusWorkClaimView, now: number): BusWorkClaimState {
+  if (claim.completedAt !== null) return 'completed';
+  return claim.leaseUntil > now ? 'live' : 'expired';
+}
 function receipt(id: string, root: string): BusInboxReceipt | undefined {
   // One strict snapshot read reaches the receipt anywhere in the retained
   // store, expired rows included with their original TTL — the bounded page

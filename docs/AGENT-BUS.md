@@ -3998,7 +3998,11 @@ beyond the window; 0 counts on a verified-missing log, null when
 unreadable, never message ids, agent labels or bodies), the shared
 coordination table
 (live claims and status rows), the message-id claim journal behind `fleet
-bus-next`/`bus-claim` and the `work mine` hold state (retained claim records),
+bus-next`/`bus-claim` and the `work mine` hold state (retained claim
+records split `live`/`completed`/`expired` against the probe clock by the
+same classifier `work claims --state` applies — `claims` the retained
+total, the three states summing to it, all null when the journal is
+unreadable),
 the work-feed projection (job count plus `skipped` — the tolerant scan's
 verified damaged-row count, 0 on a clean or verified-missing store on an ok
 or refused read, null when the feed could not be scanned so the job count's

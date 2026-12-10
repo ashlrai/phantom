@@ -56,7 +56,8 @@ describe('readUnifiedBusStatus', () => {
     expect(status.hoplog).toEqual({ state: 'missing', bytes: 0, hops: 0,
       skippedRows: 0, truncated: false });
     expect(status.coordination).toEqual({ source: 'missing', liveClaims: null, statuses: null });
-    expect(status.workClaims).toEqual({ source: 'missing', claims: null });
+    expect(status.workClaims).toEqual({ source: 'missing', claims: null,
+      live: null, completed: null, expired: null });
     // Two verified-empty stores agree trivially: VERIFIED with real zeros.
     expect(status.claimDrift).toEqual({ state: 'VERIFIED', matched: 0, busOnly: 0,
       coordOnly: 0, ownerMismatch: 0 });
@@ -279,7 +280,8 @@ describe('readUnifiedBusStatus', () => {
       leaseMs: 60_000, root: options.root }).status).toBe('acquired');
 
     const status = readUnifiedBusStatus(options);
-    expect(status.workClaims).toEqual({ source: 'available', claims: 1 });
+    expect(status.workClaims).toEqual({ source: 'available', claims: 1,
+      live: 1, completed: 0, expired: 0 });
     // The same acquire also took a coordination lease under queue:w-claim-1.
     expect(status.coordination.liveClaims).toBe(1);
 
@@ -288,7 +290,8 @@ describe('readUnifiedBusStatus', () => {
     writeFileSync(file, '{not json');
     chmodSync(file, 0o600);
     const degraded = readUnifiedBusStatus(options);
-    expect(degraded.workClaims).toEqual({ source: 'unavailable', claims: null });
+    expect(degraded.workClaims).toEqual({ source: 'unavailable', claims: null,
+      live: null, completed: null, expired: null });
     expect(degraded.store.source).toBe('available');
     expect(degraded.coordination.source).toBe('available');
     expect(degraded.feed.status).toBe('ok');
@@ -296,6 +299,33 @@ describe('readUnifiedBusStatus', () => {
     // run: UNKNOWN with every count null — never a fabricated zero.
     expect(degraded.claimDrift).toEqual({ state: 'UNKNOWN', matched: null,
       busOnly: null, coordOnly: null, ownerMismatch: null });
+  });
+
+  it('splits retained claim records into live, completed and expired at the probe clock', () => {
+    // mutateBusWorkClaim reads the wall clock; the probe classifies the same
+    // rows against the injected `now`, so advancing the clock lapses leases.
+    const options = setup(Date.now());
+    const claimEnvelope = (id: string): BusEnvelope => ({ id, from: 'agent:nova', to: 'agent:atlas',
+      priority: 'P2', ttl: 900_000, body: { kind: 'work', text: 'fake work' } });
+    const acquire = (id: string, leaseMs: number): string => {
+      expect(appendBusInbox(claimEnvelope(id), { root: options.root, now: options.now }).status).toBe('posted');
+      const res = mutateBusWorkClaim({ action: 'acquire', id, owner: 'agent:atlas',
+        leaseMs, root: options.root });
+      expect(res.status).toBe('acquired');
+      return res.token!;
+    };
+    acquire('w-split-live', 600_000);
+    const doneToken = acquire('w-split-done', 60_000);
+    acquire('w-split-lapsed', 60_000);
+    expect(mutateBusWorkClaim({ action: 'complete', id: 'w-split-done',
+      token: doneToken, root: options.root }).status).toBe('completed');
+
+    // Two minutes on: the 10-minute lease still holds, the completed
+    // tombstone stays completed past its lease, and the unsettled minute
+    // lease reads expired — the same classifier `work claims --state` applies.
+    options.clock.now += 120_000;
+    expect(readUnifiedBusStatus(options).workClaims).toEqual({ source: 'available',
+      claims: 3, live: 1, completed: 1, expired: 1 });
   });
 
   it('counts pending legacy mailbox mail and degrades only that section when unreadable', () => {
@@ -419,7 +449,8 @@ describe('claimDrift section', () => {
     expect(degraded.claimDrift).toEqual({ state: 'UNKNOWN', matched: null,
       busOnly: null, coordOnly: null, ownerMismatch: null });
     // The bus journal itself still reads and counts.
-    expect(degraded.workClaims).toEqual({ source: 'available', claims: 1 });
+    expect(degraded.workClaims).toEqual({ source: 'available', claims: 1,
+      live: 1, completed: 0, expired: 0 });
   });
 });
 
@@ -1921,7 +1952,8 @@ describe('phm agents bus status', () => {
     expect(json.wakes.state).toBe('missing');
     expect(json.hoplog).toEqual({ state: 'missing', bytes: 0, hops: 0,
       skippedRows: 0, truncated: false });
-    expect(json.workClaims).toEqual({ source: 'missing', claims: null });
+    expect(json.workClaims).toEqual({ source: 'missing', claims: null,
+      live: null, completed: null, expired: null });
     expect(json.claimDrift).toEqual({ state: 'VERIFIED', matched: 0, busOnly: 0,
       coordOnly: 0, ownerMismatch: 0 });
     expect(json.feed.status).toBe('ok');
