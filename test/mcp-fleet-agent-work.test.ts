@@ -62,6 +62,8 @@ const digest = (
   orgOutbox: { status: 'ok', source: 'missing', matched: 0, events: [], truncated: false },
   busMirror: { state: 'missing', pending: 0, stale: 0, cursor: null,
     pendingSince: null, omitted: null, windowed: null },
+  inboundMirror: { ownerThread: { source: 'ok', pending: 0, live: 0 },
+    channelReceipts: { source: 'missing', pending: 0, retryable: 0 } },
   seats: { status: 'ok', matched: 0, seats: [], truncated: false },
   ...over,
 });

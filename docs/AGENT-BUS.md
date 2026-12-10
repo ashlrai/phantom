@@ -2637,6 +2637,35 @@ pending event's `pendingSince` instant and the feed's
 never event text, job ids or envelope ids. Fleet-wide bus-health context
 like `sendGate`, not pending work: every filter leaves the section
 whole.
+The `inboundMirror` section is the digest's window into the
+inbound→bus mirror debt — the accepted-message→bus-mirror ledgers the
+`busMirror` section's dispatch direction does not cover, read through
+the same `readOwnerMirrorPending`/`readChannelReceipts` projections
+`agents bus status`'s `inboundMirror` section and the unified inbox's
+`owner-mirror`/`channel-mirror` sources serve, so the digest, the health
+probe and those surfaces can never disagree about which inbound traffic
+the bus never saw. An accepted owner-thread message or
+channel-receiver envelope whose bus mirror post never confirmed stays
+invisible to every bus-only read — including this digest's own inbox,
+conversations and next sections — until a later write retries the
+post; until this section existed an agent polling `work mine` saw the
+dispatch→bus lag beside its pending work but not the inbound debt that
+could be hiding the owner traffic the work answers. Both ledgers
+resolve the same runs root the wakes, sessions and `busMirror`
+sections read (`runsRoot`, else `ASHLR_RUNS_DIR`, else
+`~/.ashlr-runs`), each keeps its own try so one unreadable store
+degrades only its own half, and the section reports counts only —
+never message text, idempotency keys, channel names or handles.
+`ownerThread` reports `source` `'ok'`/`'unavailable'` with `pending`
+the owed-mirror count and `live` the subset still holding a postable
+message (rotated residue the next thread write drops unposted).
+`channelReceipts` reports `source` `'ok'`/`'missing'`/`'unavailable'`
+with `pending` the receipts whose `mirror.pending` is still set and
+`retryable` the subset whose envelope digest is retained inside the
+dedupe window, judged on the digest's frozen clock; 0 counts on a
+verified-missing ledger, null when unreadable. Fleet-wide bus-health
+context like `sendGate`/`busMirror`, not pending work: every filter
+leaves the section whole.
 The `seats` section is the digest's window into bot-seat handoff work —
 the same `planSeatHandoffs` read `phm bots handoffs` and `phm comms
 inbox --source seats` serve, so the digest, that verb and the unified
