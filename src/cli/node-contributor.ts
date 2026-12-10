@@ -4,7 +4,7 @@ import { statfsSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorAutoCapsHint, contributorBlockers, contributorCapsHint, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalLaneEndpoint, contributorLocalLaneStaleness, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorPnpmVersion, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorBlocker, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorPnpmVersion, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorTreeVerdict, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorAutoCapsHint, contributorBlockers, contributorCapsHint, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalLaneEndpoint, contributorLocalLaneStaleness, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorPnpmVersion, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorBlocker, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorPnpmVersion, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorTreeVerdict, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import type { HostHeadroom } from '../core/run/host-headroom.js';
 import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
@@ -23,8 +23,9 @@ deployed yet, so the surface is a plan, not a service:
 
   (no verb)     Print the enrollment plan: broker status, tiers, data boundary,
                 custody rules, the proposed verbs, the paths that work today,
-                the read-only command that lists the pickable work and the
-                command that reports this machine's contributor readiness.
+                the read-only command that lists the pickable work, the
+                command that reports this machine's contributor readiness and
+                the command that offers this machine's compute today.
   join          Cannot enroll: the broker is not deployed (exit 1).
   status        Reports enrolled:false while no broker exists, plus this
                 machine's Node.js runtime verdict, this build's phm version
@@ -97,10 +98,19 @@ const WORK_POINTER = `Pickable work: \`${CONTRIBUTOR_WORK_COMMAND}\` lists the o
 // list describes. Naming it keeps a first run from dead-ending on
 // "enrolled:false" without ever learning the readiness verdicts exist.
 const READINESS_POINTER = `Machine readiness: \`${CONTRIBUTOR_READINESS_COMMAND}\` reports this machine's contributor-readiness verdicts and nextStep — the "can this machine contribute" check that runs today (docs/CONTRIBUTE-WITH-AN-AGENT.md).`;
+// The compute pointer every plan and verb answer names beside the work,
+// readiness and plan pointers: `today` names the doc that walks the join and
+// status's localNodes reports the nodes it produced, but the literal command
+// that offers this machine's compute today — the one runnable enrollment
+// step — appeared only inside status's localNodes clause, so join's refusal
+// and leave's footer named the paths without the command. Naming it keeps a
+// first run from dead-ending on "not deployed" without ever learning the
+// works-today join exists; --json carries the same command as `nodeJoin`.
+const NODE_JOIN_POINTER = `Offer this machine's compute: \`${CONTRIBUTOR_NODE_JOIN_COMMAND}\` joins it as a node in a local owner scope it creates itself and keeps the session live — single-host registry, credentials never pooled (docs/add-a-computer.md); the team pool stays by invitation (docs/NODES.md).`;
 const PLAN_POINTER = `The full plan: ${CONTRIBUTOR_PLAN_COMMAND}`;
 // The pointer sentences JOIN_FIX joins for the one-line error fixes; text
 // reports print them one per line instead, the same footer planText lays out.
-const JOIN_POINTERS = [TODAY_PATHS, WORK_POINTER, READINESS_POINTER, PLAN_POINTER];
+const JOIN_POINTERS = [TODAY_PATHS, WORK_POINTER, READINESS_POINTER, NODE_JOIN_POINTER, PLAN_POINTER];
 const JOIN_FIX = JOIN_POINTERS.join(' ');
 
 function planText(): string {
@@ -133,6 +143,8 @@ function planText(): string {
     WORK_POINTER,
     '',
     READINESS_POINTER,
+    '',
+    NODE_JOIN_POINTER,
     '',
     'When the broker ships:',
     ...plan.steps.map((s, i) => `  ${i + 1}. ${s}`),

@@ -5574,7 +5574,7 @@ describe('phm node contributor status --json verdict coverage in the contributor
     // keys are contributorPlan()'s navigation fields (where the work and
     // the flow live), not readiness verdicts — the surface this check
     // pins is the verdict list the guides enumerate.
-    const envelope = new Set(['schemaVersion', 'command', 'verb', 'enrolled', 'broker', 'repo', 'repoUrl', 'plan', 'workDiscovery', 'readiness', 'guide', 'guideUrl', 'today']);
+    const envelope = new Set(['schemaVersion', 'command', 'verb', 'enrolled', 'broker', 'repo', 'repoUrl', 'plan', 'workDiscovery', 'readiness', 'nodeJoin', 'guide', 'guideUrl', 'today']);
     const verdicts = Object.keys(out).filter((key) => !envelope.has(key)).sort();
     expect(verdicts).toEqual([
       'blockers', 'capsHint', 'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
@@ -5614,6 +5614,6 @@ describe('phm node contributor status --json verdict coverage in the contributor
     // One readiness-check sentence per guide; the older duplicated tail —
     // recognizable by its mid-sentence 'advertise),' splice — stays gone.
     expect(contribute).not.toContain('advertise), `ghAuth`');
-    expect(flat(contribute).match(/lands on the work, the readiness check and the walkthrough/g)).toHaveLength(1);
+    expect(flat(contribute).match(/lands on the work, the readiness check, the compute join and the walkthrough/g)).toHaveLength(1);
   });
 });

@@ -76,6 +76,17 @@ export interface ContributorPlan {
    *  --json caller that stops there still gets the runnable "is my machine
    *  ready" pointer the verb answers standardized as `readiness`. */
   readiness: string;
+  /** The command that offers this machine's compute today — the works-today
+   *  local-node join (`CONTRIBUTOR_NODE_JOIN_COMMAND`). On the plan itself —
+   *  not only the verb answers — for the same reason `workDiscovery` and
+   *  `readiness` are: the bare plan is the first surface a contributor
+   *  lands on, and `today` names the doc that walks the join but named no
+   *  field carried the command itself, so a --json caller that stops there
+   *  still gets the runnable "offer compute" pointer the verb answers
+   *  standardized as `nodeJoin`. It names the self-serve standalone join
+   *  only — the team pool and org paths stay invitation-gated and are
+   *  covered by `today`. */
+  nodeJoin: string;
   /** The repo-relative path of the contribution-flow walkthrough doc —
    *  `guide`'s repo-relative spelling, like `path` in `today[]`. */
   guide: string;
@@ -134,6 +145,21 @@ export const CONTRIBUTOR_WORK_COMMAND = 'phm fleet supply --contributor --json';
  *  discover `status` by running it. */
 export const CONTRIBUTOR_READINESS_COMMAND = 'phm node contributor status --json';
 
+/** The command that offers this machine's compute today — the works-today
+ *  enrollment every other pointer circles: `phm node join --owner <scope>
+ *  --watch` joins this machine as a node in a local owner scope it creates
+ *  itself and holds the session live (the standalone registry is
+ *  single-host, credentials never pool — docs/add-a-computer.md). It is the
+ *  only compute path an outside machine can start unaided: the team pool
+ *  (docs/NODES.md) and org joins are invitation- or leader-gated, and the
+ *  public broker the `join`/`status`/`leave` verbs describe is not deployed.
+ *  The plan carries it as `nodeJoin` and every verb answer sources the same
+ *  value — `today` names the doc that walks the join and `localNodes`
+ *  reports the nodes it already produced, but no --json field named the
+ *  command itself, so a scripted first run learned everything except the
+ *  one runnable enrollment step and had to parse doc prose for it. */
+export const CONTRIBUTOR_NODE_JOIN_COMMAND = 'phm node join --owner <scope> --watch';
+
 /** The contribution-flow walkthrough doc every contributor --json surface
  *  names under `guide`/`guideUrl` — the same `guide`/`guideUrl` pairing
  *  `phm node join`'s reply and `phm fleet supply --contributor` already
@@ -154,6 +180,7 @@ export function contributorPlan(): ContributorPlan {
     repoUrl: CONTRIBUTOR_REPO_URL,
     workDiscovery: CONTRIBUTOR_WORK_COMMAND,
     readiness: CONTRIBUTOR_READINESS_COMMAND,
+    nodeJoin: CONTRIBUTOR_NODE_JOIN_COMMAND,
     guide: CONTRIBUTOR_GUIDE,
     guideUrl: `${CONTRIBUTOR_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}`,
     broker: {
@@ -1709,14 +1736,22 @@ export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unk
   // that runs today — is a runnable surface a verb-only caller would otherwise
   // have to discover by running `status`. It sources the plan's own field, so
   // the bare plan and every verb answer can never name different commands.
-  const { repo, repoUrl, today, workDiscovery, readiness, guide, guideUrl } = contributorPlan();
+  // `nodeJoin` rides them for the same reason: `today` names the doc that
+  // walks the join and `localNodes` (status/leave only) reports the nodes it
+  // produced, but the command that offers this machine's compute today — the
+  // one runnable enrollment step — was named only in status's text mode, so a
+  // --json caller that tried `join` or `leave` first, or read `status`'s
+  // empty `localNodes` list, still had to parse doc prose for it. It sources
+  // the plan's own field, so the bare plan and every verb answer can never
+  // name different commands.
+  const { repo, repoUrl, today, workDiscovery, readiness, nodeJoin, guide, guideUrl } = contributorPlan();
   switch (verb) {
     case 'join':
-      return { verb, registered: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, readiness, guide, guideUrl, today };
+      return { verb, registered: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, readiness, nodeJoin, guide, guideUrl, today };
     case 'status':
-      return { verb, enrolled: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, readiness, guide, guideUrl, today };
+      return { verb, enrolled: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, readiness, nodeJoin, guide, guideUrl, today };
     case 'leave':
-      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, readiness, guide, guideUrl, today };
+      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, readiness, nodeJoin, guide, guideUrl, today };
   }
 }
 
