@@ -139,8 +139,9 @@ surface validates — the `parseBusWorkFeedQuery` contract `phm fleet
 work-feed`, `phm agents bus work feed`, `GET /api/verse/agent-bus/work-feed`
 and `fleet_work_feed` share: `--claims`, `--open`, `--claimable`,
 `--diverged`, `--status`,
-`--job`, `--repo`, `--provider`, `--tier`, `--to`, `--with`, `--owner`,
-`--exclude-owner`, `--holder`, `--channel`, `--topic`, `--result`, `--id`, `--since`,
+`--job`, `--repo`, `--provider`, `--priority`, `--tier`, `--to`, `--with`,
+`--owner`, `--exclude-owner`, `--holder`, `--channel`, `--topic`, `--result`,
+`--id`, `--key`, `--since`,
 `--before`, `--contains` and `--limit`,
 alongside the read-filter names it shares (`--to`, `--since`, `--before`,
 `--contains`, `--id`, `--job`, `--result`). The parsed query applies the

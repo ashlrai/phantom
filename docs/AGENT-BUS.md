@@ -4670,10 +4670,11 @@ shared adapter, with every store root server-owned and no arguments accepted.
 `phm agentnet peers mesh --json` and `phm agentnet peers work-feed --json` expose
 these shared projections to every enrolled, authenticated peer, independent of
 lane or role. `peers work-feed` accepts the same filter set every other
-work-feed surface serves — `--claims`, `--open`, `--claimable`, `--status`,
-`--job`, `--repo`, `--provider`, `--tier`, `--to`, `--with`, `--owner`,
-`--exclude-owner`, `--channel`, `--topic`, `--result`, `--id`, `--key`,
-`--since`, `--before`, `--contains` and `--limit` —
+work-feed surface serves — `--claims`, `--open`, `--claimable`, `--diverged`,
+`--status`, `--job`, `--repo`, `--provider`, `--priority`, `--tier`, `--to`,
+`--with`, `--owner`, `--exclude-owner`, `--holder`, `--channel`, `--topic`,
+`--result`, `--id`, `--key`, `--since`, `--before`, `--contains` and
+`--limit` —
 validated through the shared `parseBusWorkFeedQuery` contract, so a remote
 peer's filtered feed reads exactly what `phm fleet work-feed` would; `peers
 mesh` stays unfiltered and every other verb refuses the feed flags.
