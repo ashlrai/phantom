@@ -1,7 +1,7 @@
 /** `phm node join|beat|enqueue|plan|pull|renew|complete|status|leave`: thin handlers over DriveNodes. */
 import { readFile } from 'node:fs/promises';
 import { statfsSync } from 'node:fs';
-import { homedir, hostname } from 'node:os';
+import { homedir, hostname, totalmem } from 'node:os';
 import type { NodesStore, RouteAssignment } from '../core/drive/nodes/index.js';
 import { PROVIDER_LOGIN_COMMANDS, providerLaneCap, signedOutProviderCaps, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import type { ProviderProbe } from '../core/drive/nodes/worker.js';
@@ -14,7 +14,7 @@ import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtim
 import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
 import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND, contributorDisk, contributorMemory, contributorProviderSignIn, type ContributorDisk, type ContributorMemory } from '../core/drive/nodes/contributor.js';
 import type { HostHeadroom } from '../core/run/host-headroom.js';
-import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
+import { allocatableMemoryHeadroom, assessNodeCapacity, type NodeCapacity } from '../core/drive/nodes/capacity.js';
 import { omlxEndpointFix, type LocalLaneJoinReport, type LocalLaneProbe, type LocalLaneProbeDeps, type OmlxCliState } from '../core/drive/nodes/local-model-caps.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import { embeddedTaskFromText, nodeTaskArgs } from '../core/drive/nodes/task.js';
@@ -104,6 +104,18 @@ export interface NodeFleetDeps {
    * this machine is the node; a pool join delegates to cmdNodePool before
    * this path runs. */
   memoryHeadroom?: () => HostHeadroom | null;
+  /** Test seam for the standalone join reply's capacity read — the
+   * {ramBytes, slots, held} compute offer assessNodeCapacity derives from
+   * this machine's RAM and the same memory/disk readings the reply's
+   * verdicts already pay for, so the field costs no third probe. Default:
+   * that assessment over totalmem() — the pre-lease offer a join starts
+   * from (the lease-adjusted figure `phm node measure` reports is runtime
+   * state a fresh join has not minted), the same read `phm node contributor
+   * status` publishes under `capacity`. A null return leaves the field
+   * unreported, the same "check never ran" an absent probe keeps. Only the
+   * standalone join consults it — this machine is the node; a pool join
+   * delegates to cmdNodePool before this path runs. */
+  joinCapacity?: () => NodeCapacity | null;
   /** Test seam for `enqueue --task-file -` (the task text on stdin); defaults
    * to reading process.stdin. Only consulted when the flag asks for stdin. */
   readTaskStdin?: () => Promise<string>;
@@ -159,6 +171,21 @@ const PULL_HELD_WORDS: Record<string, string> = {
   'memory-pressure': 'memory pressure',
   'disk-unmeasured': 'disk not measured',
   'disk-pressure': 'disk pressure',
+};
+
+/** Plain words for every hold the join reply's `capacity` offer can report —
+ *  the same admission vocabulary `phm node contributor status`'s capacity
+ *  clause names; an unknown code (a newer writer) falls back to the code
+ *  itself rather than a guess. */
+const JOIN_CAPACITY_HELD_WORDS: Record<Exclude<NodeCapacity['held'], null>, string> = {
+  'memory-unmeasured': 'memory not measured',
+  'memory-pressure': 'memory pressure',
+  'disk-unmeasured': 'disk not measured',
+  'disk-pressure': 'disk pressure',
+  'cpu-unmeasured': 'cpu not measured',
+  'cpu-pressure': 'cpu pressure',
+  'host-slots-unmeasured': 'host slots not measured',
+  'host-slots-exhausted': 'host slots exhausted',
 };
 
 /** Rejoin command per expired node in a status view, keyed by node id. The
@@ -898,6 +925,21 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     if (memory?.verdict === 'pressure') {
       const pct = memory.freePercent === null ? null : Math.round(memory.freePercent);
       lines.push(`Memory pressure on this machine is high — level ${memory.pressureLevel} of the scale the node pool holds jobs under, with about ${pct}% of RAM allocatable to new work; close memory-heavy apps before jobs thrash or are killed (the node would hold memory-pressure on its next capacity sample).`);
+    }
+    // Capacity is the compute offer the disk/memory verdicts feed, named at
+    // the moment a contributor decides what this machine can offer: the
+    // pre-lease slot count a join starts from, or the hold that keeps it at
+    // zero. `held` reads in plain words like contributor status's capacity
+    // clause; an unreported read (no honest figure) prints nothing — the
+    // --json reply carries the field either way.
+    const capacity = out['capacity'] as NodeCapacity | undefined;
+    if (capacity !== undefined) {
+      if (capacity.held === null) {
+        lines.push(`This machine can offer ${capacity.slots} slot${capacity.slots === 1 ? '' : 's'} of compute work — the same admission read its beats apply.`);
+      } else {
+        const held = JOIN_CAPACITY_HELD_WORDS[capacity.held] ?? capacity.held;
+        lines.push(`This machine's compute capacity is held (${held}) — it offers no slots until the hold clears; its beats report the same hold on the next capacity sample.`);
+      }
     }
     // An explicit --slots 0 is the advertised bound that holds every job
     // out: the join still succeeds and every line above still reads as a
@@ -2255,7 +2297,8 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // {freeBytes, verdict} shape `phm node contributor status` emits so
       // --json consumers read one contract; statfs is paid once at join and
       // never refuses it — an unreadable filesystem reports 'unknown'.
-      out['disk'] = contributorDisk((deps.diskFree ?? probeJoinDiskFree)());
+      const diskRead = (deps.diskFree ?? probeJoinDiskFree)();
+      out['disk'] = contributorDisk(diskRead);
       // Memory is the other machine-headroom signal in the same class: RAM
       // is what `npm ci`, test runs and verify-changed.mjs allocate against,
       // and above the pool's assessHostHeadroom floor the node would hold
@@ -2265,7 +2308,21 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // status` emits so --json consumers read one contract; the platform
       // read is paid once at join and never refuses it — unreadable
       // telemetry reports 'unknown'.
-      out['memory'] = contributorMemory((deps.memoryHeadroom ?? probeJoinMemoryHeadroom)());
+      const memoryRead = (deps.memoryHeadroom ?? probeJoinMemoryHeadroom)();
+      out['memory'] = contributorMemory(memoryRead);
+      // Capacity is the compute offer those same two readings feed: the
+      // {ramBytes, slots, held} assessNodeCapacity derives from this
+      // machine's RAM, memory headroom and free disk — the pre-lease offer
+      // a join starts from, reported in the same shape `phm node contributor
+      // status` publishes under `capacity`. It costs no third probe: the
+      // assessment reuses the diskRead/memoryRead the verdicts above already
+      // paid for, and a held offer names why (`held`) rather than reading
+      // as a silent zero. `slots` is what the machine could offer, not the
+      // advertised bound — `slots`/`slotsBound` and each beat's measured
+      // sample own that. A null read (probe seam or a platform with no
+      // honest figure) leaves the field unreported, never a guessed number.
+      const capacity = (deps.joinCapacity ?? (() => assessNodeCapacity(totalmem(), memoryRead, diskRead)))();
+      if (capacity !== null) out['capacity'] = capacity;
     }
     // complete closes the manual claim loop pull opened; name the pull that
     // asks for the next job on the still-live session, the same way join
