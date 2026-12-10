@@ -20,7 +20,8 @@
  */
 import { join } from 'node:path';
 
-import { kindLeverage, readLedger, scoreOutcomes, validateMetricSpec, type MetricSpec } from '../improve/outcomes.js';
+import { validateMetricSpec, type MetricSpec } from '../improve/outcomes.js';
+import { leverageByKind } from '../improve/api.js';
 import { AREA_REVERT_DEMOTE_MIN, areaPickTier, backlogAreaOutcomes, type AreaOutcomeCell } from '../improve/area-outcomes.js';
 import { writePrivateFileAtomic } from '../verse/preferences.js';
 import { backlogInputsKey, validBacklogInputs } from './backlog-inputs.js';
@@ -248,8 +249,7 @@ function claimOf(item: CloudBacklogItem, tasks: readonly BacklogClaimTask[], now
  */
 function areaLeverage(): Map<string, number | null> {
   try {
-    const read = readLedger();
-    return read.intact ? kindLeverage(scoreOutcomes(read.records)) : new Map();
+    return leverageByKind();
   } catch {
     return new Map();
   }
