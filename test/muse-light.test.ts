@@ -55,7 +55,7 @@ describe('muse isolated light slice', () => {
   });
 
   it.each([
-    { slots: 0 }, { slots: 1 }, { slots: undefined }, { usage: 900 },
+    { slots: 0 }, { slots: undefined }, { usage: 900 },
     { caps: ['gh'] }, { owners: ['other'] }, { live: false },
     { heartbeatAt: 0 }, { heartbeatAt: 3_600_002 }, { heartbeatAt: 3_300_001 }, { expiresAt: 3_600_001 },
   ])('holds admission with inadequate muse evidence %j', patch => {
@@ -65,6 +65,18 @@ describe('muse isolated light slice', () => {
     const call = vi.fn<NodeCall>(() => view);
     expect(restockLight(call, true, 3_600_001).enqueued).toBe(0);
     expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  // RQ-MUSE-LIGHT-SLOTS-1: admission needs any positive slot bound, not exactly
+  // two — a muse provisioned or measured at 1 (or more) slots still takes the
+  // bounded light slice; only 0 or an unreported bound holds it.
+  it.each([{ slots: 1 }, { slots: 3 }, { slots: 8 }])('admits light work at any positive muse slot bound %j', patch => {
+    const f = fixture(); f.join();
+    const view = f.nodes.view(['ashlr']);
+    Object.assign(view.nodes[0]!, patch);
+    const report = restockLight(() => view, false, 3_600_001);
+    expect(report.ready).toBe(true);
+    expect(report.planned).toHaveLength(2);
   });
 
   it('counts only accepted muse completions, without exposing result bodies', () => {
