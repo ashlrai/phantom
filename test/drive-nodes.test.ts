@@ -1675,6 +1675,7 @@ describe('standalone join guide pointer', () => {
         contributorFleet: { command: 'phm node contributor', broker: 'not-deployed',
           workDiscovery: 'phm fleet supply --contributor --json',
           readiness: 'phm node contributor status --json',
+          nodeJoin: 'phm node join --owner <scope> --watch',
           guide: 'docs/CONTRIBUTE-WITH-AN-AGENT.md',
           guideUrl: 'https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md' } });
     } finally { vi.restoreAllMocks(); }
