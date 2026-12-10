@@ -5464,13 +5464,17 @@ reporting `matched` as the true filtered total before the slice and
 `omitted` as the rest while claims holds regroup under the shown jobs only;
 non-ok results pass through untouched, and `BusWorkFeedPaged` is the ok
 result plus those two counts. `formatBusWorkFeed(result)` renders the shared human
-lines — each job as `<id> <status> "<title>" detail="<why>" owner=… to=… provider=… repo=… [tier=… scope="…" acceptance="…"] keys=<claim keys> claimable=… updated=… post=<postId> [status=<statusId>] [result=<outcome> [reason=<r>] by=<from> at=<iso> receipt=<id>]`
+lines — each job as `<id> <status> "<title>" detail="<why>" owner=… to=… provider=… repo=… [tier=… scope="…" acceptance="…"] keys=<claim keys> claimable=… updated=… post=<postId> [status=<statusId>] [result=<outcome> [reason=<r>] by=<from> at=<iso> receipt=<id>] [ diverged]`
 with title, detail, the optional dispatch spec and keys scrubbed, single-lined
 and display-clipped (JSON keeps the full values; `detail=`, `status=`, the
 dispatch fields and the result suffix appear only when present, `post=`
 always) — the result suffix is `busWorkJobResultSuffix(job)`, the shared
 helper `work mine`'s jobs and announced lines also append so every surface
-renders the newest `work.result` report identically — a refused read's
+renders the newest `work.result` report identically; a job whose newest
+retained result diverges from its last status move — the same
+`busWorkJobDivergedResult` verdict `--diverged` filters on — ends the line
+with a trailing ` diverged`, the marker convention `work mine`'s job lines
+already keep, absent otherwise and never a `diverged=no` — a refused read's
 footer adds `receipt=<id>` when the projection blamed a retained envelope,
 and a paged read's footer adds `matched=N omitted=M` —
 both feed CLIs use them, and both accept `--to <label>`, `--with <peer>`,
@@ -8475,8 +8479,11 @@ exact-label rule, never case-folded, and the read is read-only),
 falling back to `busBodyFallbackSummary` for unrecognized bodies; items
 carrying `held` show it inside the line's bracket, and items carrying `job`
 show the shared `busInboxJobMarker` (`job=<id>:<state>` plus `result=<outcome>`
-when the feed job cites a `work.result`, and `claimable=`
-when the claims join computed it) the same way. `frameBusChannelRead(cli,
+when the feed job cites a `work.result`, `claimable=`
+when the claims join computed it, and a trailing ` diverged` when the
+job's newest retained result diverges from its last status move — the same
+`busWorkJobDivergedResult` verdict `work feed --diverged` and `work mine`'s
+job lines mark) the same way. `frameBusChannelRead(cli,
 channel, messages)` renders a channel page through the same markers, scrub
 and bound, each bracket naming `#<channel>:<topic>`. `frameBusWakes(cli,
 wakes)` renders a wake-hint page (`agents bus wakes [--all] --frame <cli>`)

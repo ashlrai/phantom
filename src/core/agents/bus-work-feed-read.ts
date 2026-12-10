@@ -798,9 +798,14 @@ export function busWorkJobResultSuffix(job: Pick<BusWorkFeedJob, 'result'>): str
  * newest status's detail when it carries one, the declared dispatch spec when
  * the post carried one, claim keys — display-clipped
  * (JSON keeps the full values) — the newest `work.result` report when one is
- * retained, and the wire ids of the retained envelopes the job cites. Shared
- * by the feed list and `agents bus show`'s job annotation so both render a
- * job identically. */
+ * retained, and the wire ids of the retained envelopes the job cites. A job
+ * whose newest retained result diverges from its last status move — the same
+ * `busWorkJobDivergedResult` verdict `--diverged` filters on and `work mine`'s
+ * jobs/announced lines mark — ends the line with a trailing ` diverged`, the
+ * same marker convention those sections keep, so a feed row, a `bus show` job
+ * line and a `bus thread` job line all name the reconciliation the announcer
+ * still owes without a second filtered read. Shared by the feed list and
+ * `agents bus show`'s job annotation so both render a job identically. */
 export function formatBusWorkFeedJob(job: BusWorkFeedJob): string {
   const title = feedField(job.title, FEED_TITLE_MAX);
   const detail = job.detail === undefined ? '' : feedField(job.detail, FEED_DETAIL_MAX);
@@ -812,7 +817,8 @@ export function formatBusWorkFeedJob(job: BusWorkFeedJob): string {
     ` owner=${job.owner} to=${job.to} provider=${job.provider} repo=${job.repo}` +
     `${job.priority === undefined ? '' : ` priority=${job.priority}`}${busWorkJobDispatch(job.dispatch)} keys=${keys}${claimable} ` +
     `updated=${new Date(job.updatedAt).toISOString()} post=${job.postId}` +
-    `${job.statusId === null ? '' : ` status=${job.statusId}`}${busWorkJobResultSuffix(job)}`;
+    `${job.statusId === null ? '' : ` status=${job.statusId}`}${busWorkJobResultSuffix(job)}` +
+    `${busWorkJobDivergedResult(job) === undefined ? '' : ' diverged'}`;
 }
 
 /** Human-readable feed lines shared by `fleet work-feed` and `agents bus work feed`. */
