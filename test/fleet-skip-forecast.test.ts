@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -7,6 +7,17 @@ import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.j
 
 const now = Date.parse('2026-11-03T18:00:00Z');
 const dirs: string[] = [];
+/** Point the production readers at a scratch runs root for one call, then
+ *  restore whatever ASHLR_RUNS_DIR the ambient environment carried. */
+async function withRunsDir<T>(dir: string, fn: () => Promise<T>): Promise<T> {
+  const prev = process.env.ASHLR_RUNS_DIR;
+  process.env.ASHLR_RUNS_DIR = dir;
+  try { return await fn(); }
+  finally {
+    if (prev === undefined) delete process.env.ASHLR_RUNS_DIR;
+    else process.env.ASHLR_RUNS_DIR = prev;
+  }
+}
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(dirs.splice(0).map(d => rm(d, { recursive: true, force: true }))); });
 async function fixture() {
   const dir = await mkdtemp(join(tmpdir(), 'skip-forecast-')); dirs.push(dir);
@@ -55,6 +66,31 @@ it('counts the live code-13 spellings: skipped_empty+code and precheck_parked', 
     { repo: 'phantom', path: 'src/live.ts', skip_count: 1 },
     { repo: 'phantom', path: 'src/parked.ts', skip_count: 1 },
   ]);
+});
+
+it('reads the runs root ASHLR_RUNS_DIR names, like the sibling fleet reads', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'skip-forecast-runs-')); dirs.push(dir);
+  await mkdir(join(dir, 'metrics'), { recursive: true });
+  await mkdir(join(dir, 'queue'), { recursive: true });
+  await writeFile(join(dir, 'queue', 'router-queue.md'),
+    '- READY RQ-A (repo=phantom): edit `src/a.ts`\n');
+  await writeFile(join(dir, 'metrics', 'jobs.jsonl'), [
+    JSON.stringify({ event: 'precheck_skip', code: 13, job: 'RQ-A', repo: 'phantom', ts: '2026-11-03T17:00:00Z' }),
+    JSON.stringify({ event: 'precheck_skip', code: 13, job: 'RQ-A', repo: 'phantom', ts: '2026-11-03T17:30:00Z' }),
+  ].join('\n'));
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  // The production readers — only `now` is injected — must fold the
+  // relocated ledger and queue: before the fix they probed only
+  // ~/.ashlr-runs and the read failed as missing files.
+  let code = -1;
+  await withRunsDir(dir, async () => {
+    code = await cmdFleetSkipForecast(['--json'], { now: () => now });
+  });
+  expect(code).toBe(0);
+  expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({
+    schema: 'fleet.skip-forecast.v1', matched_skips: 2, unmatched_skips: 0,
+    top_paths: [{ repo: 'phantom', path: 'src/a.ts', skip_count: 2 }],
+  });
 });
 
 it('offers JSON and plain output, validates flags before reads, and reports missing files', async () => {

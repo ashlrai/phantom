@@ -1,11 +1,28 @@
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { cmdFleetRunning, parseTs, runningJobs } from '../src/cli/fleet-running.js';
+import { cmdFleetRunning, parseTs, readJobsLedger, runningJobs } from '../src/cli/fleet-running.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 
 const fixture = 'test/fixtures/fleet-running/jobs.jsonl';
 const now = Date.parse('2026-11-03T12:00:00Z');
-afterEach(() => vi.restoreAllMocks());
+const dirs: string[] = [];
+/** Point the production reader at a scratch runs root for one call, then
+ *  restore whatever ASHLR_RUNS_DIR the ambient environment carried. */
+async function withRunsDir<T>(dir: string, fn: () => Promise<T>): Promise<T> {
+  const prev = process.env.ASHLR_RUNS_DIR;
+  process.env.ASHLR_RUNS_DIR = dir;
+  try { return await fn(); }
+  finally {
+    if (prev === undefined) delete process.env.ASHLR_RUNS_DIR;
+    else process.env.ASHLR_RUNS_DIR = prev;
+  }
+}
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })));
+});
 
 it('lists unfinished launches from the last 6 hours, sorted by lane then age', async () => {
   const report = runningJobs(await readFile(fixture, 'utf8'), now);
@@ -62,6 +79,23 @@ it('answers ledger failures with a degraded report — unknown stays null, never
   expect(await cmdFleetRunning([], missing, () => now)).toBe(1);
   expect(log).toHaveBeenCalledWith('Running now: unknown (jobs ledger missing)');
   expect(err).toHaveBeenCalledWith('error: unable to read jobs ledger');
+});
+
+it('reads the runs root ASHLR_RUNS_DIR names, like the sibling fleet reads', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fleet-running-'));
+  dirs.push(dir);
+  await mkdir(join(dir, 'metrics'), { recursive: true });
+  await writeFile(join(dir, 'metrics', 'jobs.jsonl'), await readFile(fixture, 'utf8'));
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  // The production readJobsLedger — no injected reader — must fold the
+  // relocated ledger: before the fix it probed only ~/.ashlr-runs and
+  // reported the scratch fleet's jobs as missing.
+  await withRunsDir(dir, async () => {
+    expect(await cmdFleetRunning(['--json'], readJobsLedger, () => now)).toBe(0);
+  });
+  expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({
+    schema: 'fleet.running.v1', sourceState: 'healthy', total: 4, by_lane: { claude: 2, codex: 2 },
+  });
 });
 
 it('uses event timestamps, ignores future events, and does not reuse stale launch metadata', () => {

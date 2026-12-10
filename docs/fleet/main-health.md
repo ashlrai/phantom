@@ -36,7 +36,9 @@ every lane from `metrics/jobs.jsonl`. Pending, missing, or copied pre-merge chec
 These are PR observations, not default-branch failures; use `main-red-age`
 for guardian observations. `fleet running --json` counts unfinished launches
 in the last six hours from timestamped ledger events; older launches are not
-claimed to be running. When the jobs ledger is missing or unreadable the
+claimed to be running. It reads `metrics/jobs.jsonl` under the runs directory
+(`ASHLR_RUNS_DIR`, else `~/.ashlr-runs`), the same resolution the other fleet
+readers use. When the jobs ledger is missing or unreadable the
 report still answers — `sourceState` is `"missing"` or `"degraded"` and
 `total` is `null`, never 0. Read-only — never dispatches or
 mutates anything. Pass `--json` for machine-parseable output.
