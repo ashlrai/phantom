@@ -332,8 +332,10 @@ effective admission bound while the session lives, a measured hold reporting
 0, and the durable advertised `--slots` a rejoin restores once it expires, so
 a dead node's stale measurement never reads as its capacity; `slots=unbounded`
 when no bound was ever reported — an absent bound is legacy routing, not a
-measured zero) and its last measured hold as
-`held=<reason>` while one is reported, show each node's open-work count as
+measured zero) and, while its session lives, its last measured hold as
+`held=<reason>` — a dead session measures nothing, so an expired node's
+stale sample never reads as a current hold the way its stale slot bound
+never reads as its capacity — show each node's open-work count as
 `open=N` — the same eligibility count `beat`'s `open` and an empty `pull`
 report (routable jobs in the intersection of the node's owner scopes and the
 read's `--owner` scope carrying no cap, auth or decline fence, whether the
