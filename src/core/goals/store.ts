@@ -472,9 +472,17 @@ function installGoalIfAbsent(goal: Goal, stillAuthorized: () => boolean = () => 
     const target = goalPath(dir, goal.id);
     tmp = `${target}.create-${process.pid}-${randomBytes(8).toString('hex')}.tmp`;
     if (stillAuthorized() !== true) return { status: 'failed', goal };
-    writeFileSync(tmp, JSON.stringify(goal, null, 2), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-    const descriptor = openSync(tmp, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    try { fsyncSync(descriptor); } finally { closeSync(descriptor); }
+    const descriptor = openSync(
+      tmp,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0),
+      0o600,
+    );
+    try {
+      writeFileSync(descriptor, JSON.stringify(goal, null, 2), { encoding: 'utf8' });
+      fsyncSync(descriptor);
+    } finally {
+      closeSync(descriptor);
+    }
     if (stillAuthorized() !== true) return { status: 'failed', goal };
     linkSync(tmp, target);
     fsyncDirectory(dir);

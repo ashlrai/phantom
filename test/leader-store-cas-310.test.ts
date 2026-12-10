@@ -272,16 +272,19 @@ describe('the action store is never read as empty and written back (review 310 d
     const { deps } = makeApplyDeps({ ledger, now: () => NOW });
     await scheduleGrokB(deps);
     const before = readFileSync(leaderActionsPath(), 'utf8');
-    chmodSync(leaderActionsPath(), 0o000);
-    if (isRoot) openHook.denied.add(leaderActionsPath());
+    // Root bypasses chmod 000 on POSIX, and Windows chmod 000 only sets
+    // FILE_ATTRIBUTE_READONLY (blocking rename, not read); inject the EACCES
+    // read failure via openHook on both.
+    const useOpenHook = isRoot || process.platform === 'win32';
+    if (!useOpenHook) chmodSync(leaderActionsPath(), 0o000);
+    if (useOpenHook) openHook.denied.add(leaderActionsPath());
     try {
       expect(() => dismissNeedsYouItem('q-1')).toThrow(/could not be read.*nothing was written/);
     } finally {
       openHook.denied.clear();
-      chmodSync(leaderActionsPath(), 0o600);
+      if (!useOpenHook) chmodSync(leaderActionsPath(), 0o600);
     }
-    // As root, prove the injected denial is what the store read hit.
-    if (isRoot) expect(openHook.hits).toContain(leaderActionsPath());
+    if (useOpenHook) expect(openHook.hits).toContain(leaderActionsPath());
     expect(readFileSync(leaderActionsPath(), 'utf8')).toBe(before);
     expect(readdirSync(leaderRoot()).filter((f) => f.startsWith('actions.unreadable-'))).toEqual([]);
   });

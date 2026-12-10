@@ -1,5 +1,4 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cmdCommsBus } from '../src/cli/comms-bus.js';
@@ -14,7 +13,7 @@ afterEach(() => {
 });
 
 function setup(now = 100) {
-  const dir = mkdtempSync(join(tmpdir(), 'bus-contains-filter-')); roots.push(dir);
+  const dir = mkdtempSync(join(process.env['HOME']!, 'bus-contains-filter-')); roots.push(dir);
   return { dir, options: { root: join(dir, 'store'), now: () => now } satisfies BusInboxOptions };
 }
 
@@ -125,9 +124,11 @@ it('accepts --contains=<text> inline, including flag-looking needles', async () 
 });
 
 it('binds --contains into checkpoint filter identity', async () => {
-  const { dir, options } = setup();
+  const { options } = setup();
+  // Post first so options.root is created and ACL-hardened under the worker
+  // HOME trust anchor on all platforms (macOS/Windows/Linux).
   post(options, 'k-a', { kind: 'note', text: 'alpha one' });
-  const checkpoint = join(dir, 'checkpoint.json');
+  const checkpoint = join(options.root!, 'checkpoint.json');
   const state = () => JSON.parse(readFileSync(checkpoint, 'utf8')) as { filters: string };
 
   vi.spyOn(console, 'log').mockImplementation(() => {});
