@@ -180,19 +180,27 @@ does the same per-class-per-hour count. Both read the ledger's newest bounded
 tail — the same 16 MiB window the other fleet readers use — so an oversized
 append-only ledger still reports recent merges and sets
 `sources.jobsTruncated: true` in the JSON (and a `(jobs ledger truncated)`
-note in text output) instead of implying full coverage. Add `--prs prs.json` to enrich
-those merges with paths from a GitHub export, for example
-`gh pr list --state merged --limit 1000 --json url,mergedAt,files > prs.json`.
+note in text output) instead of implying full coverage. `leverage-mix` (and
+the dashboard's merge mix chart) enriches merges from the fleet's own
+`<runs>/metrics/eval-prs.json` export by default — dispatchd refreshes it on
+a short interval and its rows carry PR titles — while `phm metrics leverage` still
+needs an explicit export. Add `--prs prs.json` to either command to override
+the default with a GitHub export of your own, for example
+`gh pr list --state merged --limit 1000 --json url,mergedAt,files,title > prs.json`.
 Export each relevant repository and combine the arrays for a fleet-wide view.
-The same `--prs` option on `phm metrics dashboard` adds file evidence to its
-merge mix chart. Unmatched exports do not count as fleet merges.
+Unmatched exports do not count as fleet merges.
 
-The deterministic precedence is test-only, docs (including tests), fleet
-paths or job IDs, fix job IDs, feature job IDs, then unknown. The product or
-fleet share sums feature, fleet and fix over all observed merges, including
-unknowns in the denominator; it is a known minimum when classifications are
-missing. Missing ledgers and empty windows return null shares. The report
-reflects available ledger and export evidence, not proof of complete coverage.
+The deterministic precedence is test-only paths, docs paths (including
+tests), a conventional `docs:` subject when no paths exist, fleet evidence
+(paths, or job id and PR title words including `rsi`/`bus`), fix words,
+feature words (including `feat`), docs words when no paths exist, then
+unknown. Job ids and PR titles are intent evidence of the same weight;
+changed paths remain the stronger signal for the test-only and docs classes.
+The product or fleet share sums feature, fleet and fix over all observed
+merges, including unknowns in the denominator; it is a known minimum when
+classifications are missing. Missing ledgers and empty windows return null
+shares. The report reflects available ledger and export evidence, not proof
+of complete coverage.
 
 ## Self-awareness loop and bets lane
 
