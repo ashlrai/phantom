@@ -4699,6 +4699,7 @@ import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 import { scorecardHistoryBacklogItems } from './scorecard-history-backlog.js';
 import { scorecardSourceBacklogItems } from './scorecard-source-backlog.js';
+import { scorecardSnapshotPassBacklogItems } from './scorecard-snapshot-pass-backlog.js';
 import { releaseAnnounceBacklogItems, releaseLiveBacklogItems } from './release-live-backlog.js';
 import { diskMaintBacklogItems } from './disk-maint-backlog.js';
 import { retroSweepBacklogItems } from './retro-sweep-backlog.js';
@@ -9853,6 +9854,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // ledger is indistinguishable from a feature never used
   // (scorecardSourceBacklogItems below).
   await feed('scorecardSourceBacklogItems', () => scorecardSourceBacklogItems({ repo }));
+
+  // Scorecard snapshot pass journal (<runs dir>/metrics/
+  // improve-scorecard-snapshot.jsonl): snapshotScorecardIfDue is the
+  // daemon's 'scorecard-snapshot' off-tick job on the self-improvement
+  // cadence — until the pass journal existed its whole {wrote, state,
+  // failedWindows?} result was dropped except for the tick ledger's
+  // verdict, so a refused window append, a pass that reported 'error'
+  // (whose catch discarded the failure text entirely) or a degraded
+  // throttle read looked identical to a healthy pass over a quiet
+  // window. A (signal) cell emits only at three adverse rows across
+  // two UTC days, the signal still seen inside the last day and no
+  // clean pass since; 'fresh' inside the 24h throttle and 'unsupported'
+  // on win32 are designed absences that emit nothing, and there is no
+  // stall item because the job launches only while self-improvement is
+  // armed on the cadence — silence is a designed absence
+  // (scorecardSnapshotPassBacklogItems below).
+  await feed('scorecardSnapshotPassBacklogItems', () => scorecardSnapshotPassBacklogItems({ repo }));
 
   // Release announce observation journal (<leaderRoot>/
   // release-live-observations.jsonl): runDefaultReleaseAnnouncement

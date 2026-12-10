@@ -5742,9 +5742,31 @@ export async function tick(
       // launchOffTickJob keeps it single-flight and records each pass as
       // an off-tick phase.
       launchOffTickJob('scorecard-snapshot', async signal => {
-        if (signal.aborted) return;
         const { snapshotScorecardIfDue } = await import('../fleet/scorecard.js');
-        const result = snapshotScorecardIfDue();
+        const { appendScorecardSnapshotPass, appendScorecardSnapshotPassError } = await import('../improve/scorecard-snapshot-pass-journal.js');
+        let result;
+        try {
+          result = snapshotScorecardIfDue();
+        } catch (err) {
+          // snapshotScorecardIfDue is contracted never to throw — a throw
+          // here is a module load or contract failure; journal it before
+          // the tick wrapper settles the pass so a dead pass leaves a
+          // durable trace instead of only the tick ledger's error bit.
+          try {
+            appendScorecardSnapshotPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('scorecard-snapshot: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a refused window
+        // append, a pass that reported 'error' or a degraded throttle
+        // read stops looking identical to a healthy pass over a quiet
+        // window. A journal problem must never surface as a pass
+        // failure.
+        try {
+          appendScorecardSnapshotPass(result);
+        } catch { /* pass journal is observability only */ }
         // 'fresh' (both windows already inside the 24h interval) and
         // 'unsupported' (win32 withholds persistence by design) are
         // designed absences; 'append-failed'/'error' mean a due snapshot
