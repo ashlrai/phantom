@@ -776,9 +776,9 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
   },
   {
     usage: 'phm channels slack status [--json]',
-    description: 'Offline Slack-bridge rollup: agent-network.toml parse state, bridge and workspace ids, phm_ reference names (never values), journal counts and the next step. No socket, API call or credential IO. Exit 0 report, 2 bad usage.',
+    description: 'Offline Slack-bridge rollup: agent-network.toml parse state, bridge and workspace ids, phm_ reference names (never values), inbound journal counts, reply-binding and outbound-journal outcome tallies, and the next step. No socket, API call or credential IO. Exit 0 report, 2 bad usage.',
     safety: 'read',
-    jsonShape: 'SlackBridgeStatus {v:1, config, slackSection, bridge, credentials, mappings, teamIdentities, comms, journal, ready, next}',
+    jsonShape: 'SlackBridgeStatus {v:1, config, slackSection, bridge, credentials, mappings, teamIdentities, comms, journal, replies, outbound, work, ready, next}',
   },
   {
     usage: 'phm channels slack map [--topic <topic>] [--snapshot <file>] [--json]',

@@ -20,6 +20,7 @@ import {
   type AgentNetworkConfig, type SlackBridgeConfig,
 } from './slack-network.js';
 import { readSlackJournal, type SlackJournalRead, type SlackObservation } from './slack-journal.js';
+import { readSlackOutboundJournal, type SlackOutboundRead } from './slack-outbound.js';
 import { readSlackSendReceipts } from './slack-send-receipts.js';
 import { bindSlackReplies, type InboundRequest } from './slack-reply-binding.js';
 import {
@@ -98,6 +99,35 @@ export interface SlackBridgeStatus {
     busFailedSample: { channelId: string; threadTs: string; messageTs: string; at: string }[];
     /** Verified count of damaged send-store rows skipped while binding replies. */
     sendsSkipped?: number;
+  };
+  /**
+   * Outbound outcomes the run loop journaled to
+   * `<runs>/slack-bridge/outbound.jsonl` — the send-side sibling of
+   * `journal`: one row per `deliverSlackEnvelope` outcome and per
+   * claim-notice pass. `deliveries` counts the four outcome statuses
+   * over verified retained rows ('sent'/'duplicate' proved,
+   * 'uncertain'/'refused' adverse); `passes` buckets each notice pass
+   * disjointly — 'completed' (recorded no failures), 'degraded'
+   * (completed with failed > 0), 'halted' (the unavailable halts and
+   * 'error') or 'dryRun'. Both are null when the journal read verified
+   * no rows at all: the read's catch-all 'degraded' carries no per-row
+   * damage count, so an unreadable journal leaves counts unknown rather
+   * than invented zeros. On a degraded parse they are floors over
+   * verified rows — `skipped` carries the verified damaged-row count
+   * and `projectionOmitted` marks valid rows the bounded window
+   * dropped. 'missing' is a verified-absent journal, so its counts are
+   * real zeros.
+   */
+  outbound: {
+    state: SlackOutboundRead['state'];
+    /** Newest verified journal row time; null when no row was verified. */
+    lastAt: string | null;
+    deliveries: { sent: number; duplicate: number; uncertain: number; refused: number } | null;
+    passes: { completed: number; degraded: number; halted: number; dryRun: number } | null;
+    /** Valid stored rows the bounded projection dropped; counts then cover the retained window only. */
+    projectionOmitted?: true;
+    /** Verified count of damaged rows skipped on a degraded parse; absent on clean, missing and unreadable reads. */
+    skipped?: number;
   };
   work: SlackWorkStatus;
   ready: boolean;
@@ -183,7 +213,7 @@ function slackIdentityCount(config: AgentNetworkConfig): number {
   return config.teamIdentities.filter((identity) => identity.channel === 'slack').length;
 }
 
-function nextStep(state: AgentNetworkConfig['state'], slack: AgentNetworkConfig['slack'], bridge: SlackBridgeConfig | undefined, slackIds: number, ingested: number, ignored: number, topReason: string | undefined, journalIncomplete: boolean): string {
+function nextStep(state: AgentNetworkConfig['state'], slack: AgentNetworkConfig['slack'], bridge: SlackBridgeConfig | undefined, slackIds: number, ingested: number, ignored: number, topReason: string | undefined, journalIncomplete: boolean, outbound: SlackBridgeStatus['outbound']): string {
   if (state === 'missing') return 'create ~/.ashlr/agent-network.toml -- see docs/AGENT-NETWORK.md (Slack bridge)';
   if (state === 'invalid') return 'fix ~/.ashlr/agent-network.toml -- the file does not parse as TOML';
   if (slack === 'invalid') return 'fix the [slack] table -- strict parse fails closed; see docs/AGENT-NETWORK.md (Slack bridge)';
@@ -198,6 +228,22 @@ function nextStep(state: AgentNetworkConfig['state'], slack: AgentNetworkConfig[
   // is only claimed over a complete verified window.
   if (ingested === 0 && ignored > 0 && !journalIncomplete) {
     return `ready, but every observed event was ignored (top reason: ${topReason ?? 'unspecified'}); fix that before expecting replies`;
+  }
+  // The outbound journal is the send-side evidence the unified inbox's
+  // slack-outbound items point agents at — surface its adverse verdicts
+  // here so `phm channels slack status` answers "are sends landing and
+  // are notice passes running" instead of stopping at inbound health.
+  // Counts cover the retained window, so the hints name it.
+  if (outbound.deliveries === null) {
+    return 'the Slack outbound journal could not be verified — inspect <runs>/slack-bridge/outbound.jsonl on the host';
+  }
+  const unconfirmed = outbound.deliveries.uncertain + outbound.deliveries.refused;
+  if (unconfirmed > 0) {
+    return `${unconfirmed} Slack send outcome(s) unconfirmed or refused in the retained outbound journal — reconcile with phm channels slack run --seconds 60 --json`;
+  }
+  const adversePasses = (outbound.passes?.halted ?? 0) + (outbound.passes?.degraded ?? 0);
+  if (adversePasses > 0) {
+    return `${adversePasses} Slack claim-notice pass(es) halted or degraded in the retained outbound journal — inspect with phm fleet claim-notices --dry-run --json`;
   }
   return 'mapping is ready; run phm channels slack probe --json for authenticated identity, then phm channels slack run --seconds 60 --json';
 }
@@ -279,6 +325,49 @@ export function buildSlackBridgeStatus(options: SlackBridgeStatusOptions = {}): 
   const ready = config.state === 'ok' && bridge !== undefined &&
     bridge.botTokenRef !== undefined && bridge.appTokenRef !== undefined &&
     bridge.map.length > 0 && slackIds > 0;
+  const outboundJournal = readSlackOutboundJournal({
+    ...(options.runsDir ? { runsDir: options.runsDir } : {}),
+    limit: 4096,
+  });
+  // The read's catch-all 'degraded' carries no per-row damage count — it
+  // verified nothing, so outcome counts stay unknown (null) rather than
+  // reporting invented zeros. A degraded parse keeps `skipped`, so its
+  // counts are disclosed floors over verified rows; 'missing' is a
+  // verified-absent journal and reports real zeros.
+  const outboundVerified = outboundJournal.state !== 'degraded' || outboundJournal.skipped !== undefined;
+  const outboundDeliveries = outboundVerified
+    ? { sent: 0, duplicate: 0, uncertain: 0, refused: 0 }
+    : null;
+  const outboundPasses = outboundVerified
+    ? { completed: 0, degraded: 0, halted: 0, dryRun: 0 }
+    : null;
+  if (outboundDeliveries !== null && outboundPasses !== null) {
+    for (const entry of outboundJournal.entries) {
+      if (entry.kind === 'delivery') {
+        outboundDeliveries[entry.status] += 1;
+      } else if (entry.status === 'dry-run') {
+        outboundPasses.dryRun += 1;
+      } else if (entry.status === 'completed') {
+        // Mirrors the unified-inbox/improve fold: a completed pass that
+        // recorded failed notices is degraded, not clean.
+        if ((entry.failed ?? 0) > 0) outboundPasses.degraded += 1;
+        else outboundPasses.completed += 1;
+      } else {
+        // 'board-unavailable', 'ledger-unavailable',
+        // 'bindings-unavailable', 'prev-unavailable' and 'error' — the
+        // pass never ran its plan.
+        outboundPasses.halted += 1;
+      }
+    }
+  }
+  const outbound: SlackBridgeStatus['outbound'] = {
+    state: outboundJournal.state,
+    lastAt: outboundVerified ? outboundJournal.entries[0]?.at ?? null : null,
+    deliveries: outboundDeliveries,
+    passes: outboundPasses,
+    ...(outboundJournal.projectionOmitted === true ? { projectionOmitted: true as const } : {}),
+    ...((outboundJournal.skipped ?? 0) > 0 ? { skipped: outboundJournal.skipped } : {}),
+  };
   return {
     v: 1,
     at: now().toISOString(),
@@ -323,11 +412,12 @@ export function buildSlackBridgeStatus(options: SlackBridgeStatusOptions = {}): 
       })),
       ...(sends.skipped !== undefined ? { sendsSkipped: sends.skipped } : {}),
     },
+    outbound,
     work: readSlackWorkStatus(options),
     ready,
     transport: { health: 'unknown', observedAt: null, probeCommand: 'phm channels slack probe --json' },
     next: nextStep(config.state, config.slack, bridge, slackIds, ingested, ignored, ignoredReasons[0]?.reason,
-      journal.state !== 'ok' || journal.projectionOmitted === true),
+      journal.state !== 'ok' || journal.projectionOmitted === true, outbound),
   };
 }
 

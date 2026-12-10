@@ -81,6 +81,13 @@ function printStatus(status: SlackBridgeStatus): void {
   const r = status.replies;
   console.log(`replies: ${r.state} answered=${r.answered} unanswered=${r.unanswered} oldest=${cell(r.oldestUnansweredAt)} uncertain=${r.uncertainSends} unverified=${r.unverified} uncertainRequests=${r.uncertainRequests} busFailed=${r.busFailed}` +
     `${r.sendsSkipped !== undefined ? ` sendsSkipped=${r.sendsSkipped} (counts cover verified receipts only)` : ''}`);
+  const o = status.outbound;
+  console.log(`outbound: ${o.state} last=${cell(o.lastAt)}` +
+    `${o.deliveries === null || o.passes === null ? ' counts=unknown (journal unverifiable)' : ''}` +
+    `${o.deliveries !== null ? ` deliveries(sent=${o.deliveries.sent} duplicate=${o.deliveries.duplicate} uncertain=${o.deliveries.uncertain} refused=${o.deliveries.refused})` : ''}` +
+    `${o.passes !== null ? ` passes(completed=${o.passes.completed} degraded=${o.passes.degraded} halted=${o.passes.halted} dryRun=${o.passes.dryRun})` : ''}` +
+    `${o.projectionOmitted === true ? ' projectionOmitted=true (counts cover the retained window only)' : ''}` +
+    `${o.skipped !== undefined ? ` skipped=${o.skipped} (damaged rows skipped)` : ''}`);
   console.log(`work: ${status.work.inbox}; ${slackFleetAsOf(status.work)}${status.work.truncated ? '; latest only' : ''}`);
   for (const item of status.work.items) console.log(`  ${item.id}: ${slackWorkStatusLine(status.work, { inReplyTo: item.id })}`);
   console.log(`ready: ${cell(status.ready)}`);
