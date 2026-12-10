@@ -121,6 +121,14 @@ export interface NodeFleetDeps {
   readTaskStdin?: () => Promise<string>;
 }
 
+/** The standalone fleet verbs that only read the registry — status, list,
+ * plan and result mutate nothing. Their --json replies carry `readOnly: true`
+ * like the sibling fleet lane reports, so a consumer tells a report from an
+ * actionable envelope without keeping a verb table. The mutating verbs
+ * (join, beat, pull, renew, release, complete, leave, enqueue, withdraw)
+ * omit it. */
+const NODE_FLEET_READ_ONLY = new Set(['status', 'list', 'plan', 'result']);
+
 
 /** "enqueued 5 min ago" for a pending job's wait age, measured against the
  * read's own `asOf` clock. Under a minute there is no wait to name — a fresh
@@ -2483,7 +2491,9 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const secretsJobs = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length > 0
       ? secretsJobNames(diagSnapshot)
       : undefined;
-    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, signedOutCaps, laneStale, laneEndpoint, staleBeats, authBeats, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
+    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out,
+      ...(NODE_FLEET_READ_ONLY.has(verb) ? { readOnly: true } : {}) })
+      : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, signedOutCaps, laneStale, laneEndpoint, staleBeats, authBeats, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
     if (joinWatch !== null) {
       // The join printed its session; now hold it live exactly like
       // `phm node beat --watch` — same loop, same fresh capacity/host-stats
@@ -2520,7 +2530,9 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       : /^Invalid drive/.test(message) ? 'Check ids (letters, digits, . _ : / -), caps (lowercase) and secret NAMES (UPPER_SNAKE). Run: phm node --help'
       : `Check that ${nodesDirLabel} is a private (0700) directory you own, and that no other process holds its lock.`;
     const code = known ? error.code : 'rejected';
-    if (json) console.log(JSON.stringify({ schemaVersion: 1, command: verb, error: { code, message, fix } }));
+    if (json) console.log(JSON.stringify({ schemaVersion: 1, command: verb,
+      ...(NODE_FLEET_READ_ONLY.has(verb) ? { readOnly: true } : {}),
+      error: { code, message, fix } }));
     else console.error(`${message} Fix: ${fix}`);
     return known ? error.exit : 1;
   }

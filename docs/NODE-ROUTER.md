@@ -421,6 +421,10 @@ A `beat` answers `Beat <node>; leader` or `Beat <node>; follower`, appending
 Add `--json` to any verb for deterministic output:
 `{"schemaVersion":1,"command":"pull",...}` on success, or
 `{"schemaVersion":1,"command":"pull","error":{"code","message","fix"}}` on failure.
+The standalone fleet verbs that only read the registry — `status`, `list`,
+`plan` and `result` — also carry `readOnly: true` on both envelopes, the same
+marker the sibling fleet lane reports use, so a consumer tells a report from an
+actionable reply without a verb table; the mutating verbs omit it.
 Every `phm node` verb keeps that envelope — the fleet verbs, `pool`, `watch`,
 `worker`, `self-update`, `capacity`, `route`, `lanes`, `bridge`, and unknown
 verbs or bad arguments at the dispatcher. `error.code` names the refusal
