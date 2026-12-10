@@ -49,9 +49,10 @@ The state-reporting producer syncs — `reward-sync`, `pr-telemetry-sync`,
 `session-telemetry-sync`, `outside-pr-telemetry-sync`, `tool-telemetry-sync`,
 `telemetry-sync`, `skill-nudge`, `empty-tag-sync`, `model-cap-sync`,
 `swapout-sync`, `visit-sync`, `ci-boundary-sync`, `learn-propose`,
-`weight-replay-sync`, `prompt-eval-sync`, `judge-playbook-sync`,
-`experiment-stamp`, `route-shadow-eval-sync`, `retro-sweep-sync` and
-`eval-prs-export` — never throw; they return a `state` (or, for
+`weight-replay-sync`, `tune-weights-sync`, `prompt-eval-sync`,
+`judge-playbook-sync`, `experiment-stamp`, `route-shadow-eval-sync`,
+`retro-sweep-sync` and `eval-prs-export` — never throw; they return a
+`state` (or, for
 `experiment-stamp` and `visit-sync`, per-source read states) describing the
 health of the ledger or journal they folded. Each job settles its off-tick
 phase from that report through `settleOffTickSyncState`
@@ -66,7 +67,11 @@ or `healthy` (a `degraded` memstat throws), `weight-replay-sync`'s
 `unavailable` skips only when the jobs ledger is genuinely `missing`,
 `prompt-eval-sync`'s `empty`, `judge-playbook-sync`'s `disabled` and
 `retro-sweep-sync`'s `fresh`/`busy`/`disabled`/`stopped` are designed
-absences, `visit-sync` and `experiment-stamp` derive the verdict from their
+absences, `tune-weights-sync`'s `unavailable` follows the same
+jobs-ledger rule as `weight-replay-sync`'s while its `ledger-blocked`
+(the weights journal's dedup read failed, so no append was verifiable)
+is always degraded, `visit-sync` and `experiment-stamp` derive the
+verdict from their
 secondary read states (an unreadable dedup journal or queue degrades even
 when the jobs ledger read fine), and `eval-prs-export` treats `error` and
 `degraded` reports as failures rather than skips. `ci-rerun` returns a
@@ -707,6 +712,27 @@ the last day, no clean pass since — instead of looking identical to a
 healthy pass over an unchanged evidence window. There is no stall
 item: the job launches only while self-improvement is armed on the
 cadence, so silence is a designed absence.
+A `tune-weights-sync` off-tick job on the same `selfImprove` cadence
+runs the learned-weight proposal fold `phm router tune --apply` could
+only run by hand (`src/core/router/tune-weights-sync.ts`): the same
+`tuneRouterWeights` computation over the bounded outcome, work-market
+and route-shadow reads appends deduplicated `router.weights.v1` rows to
+`<runs>/metrics/router-weights.jsonl` — the journal the
+route-shadow-eval-sync's `tune-weights` shadow policy replays against
+live `route decide` requests, so recorded proposals accrue the
+prospective matched evidence its promotion gate requires instead of
+waiting for a manual run. The pass uses the documented
+`--min-sample`/`--max-shift` defaults and supplies no community-seat or
+controller-quality reads (those advisory tallies never feed a weight),
+and `apply` is gated on the journal's own dedup read: a readable or
+genuinely absent journal appends the fresh proposal keys, while an
+unreadable, non-file or oversized journal computes the fold but records
+nothing rather than append unverifiable duplicates (`ledger-blocked`,
+degraded). The journal stays advisory — no router, bandit, queue or
+spend path routes on it. It is best-effort, never throws, writes only
+under the runs dir, and settles through the same state vocabulary as
+`weight-replay-sync`: `ok`, `skipped` on a missing jobs ledger,
+`degraded` on an unreadable ledger or a blocked journal.
 A `prompt-eval-sync` off-tick job on the same `selfImprove` cadence runs
 the scheduled prompt-variant eval refresh (`src/core/eval/prompt-eval-sync.ts`)
 — the path `phm eval dataset --prompt-arms` + `phm eval prompts --promote`
@@ -944,6 +970,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `learn-propose`   | 1 min            | `TICK_PHASE_LEARN_PROPOSE_MS`; resident off-tick jobs-ledger → harness-hypothesis feed |
 | `experiment-stamp` | 1 min       | `TICK_PHASE_EXPERIMENT_STAMP_MS`; resident off-tick live-exposure → router-queue.md arm-label writer |
 | `weight-replay-sync` | 2 min        | `TICK_PHASE_WEIGHT_REPLAY_SYNC_MS`; resident off-tick learned-weight replay feed |
+| `tune-weights-sync` | 2 min          | `TICK_PHASE_TUNE_WEIGHTS_SYNC_MS`; resident off-tick learned-weight proposal → router-weights.jsonl writer feed |
 | `prompt-eval-sync` | 2 min          | `TICK_PHASE_PROMPT_EVAL_SYNC_MS`; resident off-tick prompt-arm eval → promotions-registry refresh feed |
 | `retro-sweep-sync` | 5 min           | `TICK_PHASE_RETRO_SWEEP_SYNC_MS`; resident off-tick retro sweep + nightly retro, freshness-gated |
 | `model-race`      | 30 min           | `TICK_PHASE_MODEL_RACE_MS`; sampled local-vs-frontier race, `foundry.modelRacing`-gated; journals each pass to `metrics/improve-model-race.jsonl` |

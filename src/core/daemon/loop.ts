@@ -242,6 +242,7 @@ import {
   TICK_PHASE_EXPERIMENT_STAMP_MS,
   TICK_PHASE_MODEL_RACE_MS,
   TICK_PHASE_WEIGHT_REPLAY_SYNC_MS,
+  TICK_PHASE_TUNE_WEIGHTS_SYNC_MS,
   TICK_PHASE_PROMPT_EVAL_SYNC_MS,
   TICK_PHASE_RETRO_SWEEP_SYNC_MS,
   TICK_BUDGET_MS,
@@ -5681,6 +5682,34 @@ export async function tick(
         const detail = result.state === 'unavailable' ? `weight-replay-sync: jobs ledger ${result.ledgerState}` : undefined;
         return settleOffTickSyncState('weight-replay-sync', state, detail);
       }, { deadlineMs: TICK_PHASE_WEIGHT_REPLAY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Learned-weight proposal producer: fold the same outcome ledgers
+      // into bounded router.weights.v1 proposals and append the
+      // deduplicated rows `phm router tune --apply` writes by hand to
+      // metrics/router-weights.jsonl — the journal the route-shadow
+      // tune-weights policy replays on live traffic, so recorded
+      // proposals accrue the prospective matched evidence its promotion
+      // gate requires instead of waiting for a manual run. The sync
+      // gates the write on the journal's own dedup read: an unreadable
+      // or non-file journal computes but does not append unverifiable
+      // duplicates. The journal is advisory — no router routes on it.
+      // Best-effort; launchOffTickJob keeps it single-flight.
+      launchOffTickJob('tune-weights-sync', async signal => {
+        const { syncTuneWeights } = await import('../router/tune-weights-sync.js');
+        const result = await syncTuneWeights({ signal });
+        if (signal.aborted) return skipTickPhase('tune-weights-sync: aborted');
+        // 'unavailable' collapses every unreadable-jobs-ledger state; only
+        // a genuinely absent ledger is a designed absence — an unreadable
+        // or oversized one is degraded evidence, named by ledgerState.
+        const state = result.state === 'unavailable' && result.ledgerState === 'missing' ? 'missing' : result.state;
+        const detail = result.state === 'unavailable'
+          ? `tune-weights-sync: jobs ledger ${result.ledgerState}`
+          : result.state === 'ledger-blocked'
+            ? `tune-weights-sync: weights journal ${result.journalState}`
+            : result.state === 'error'
+              ? `tune-weights-sync: ${result.error ?? 'failed'}`
+              : undefined;
+        return settleOffTickSyncState('tune-weights-sync', state, detail);
+      }, { deadlineMs: TICK_PHASE_TUNE_WEIGHTS_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Prompt-variant eval refresh: fold stamped trajectory records into a
       // prompt-arm router-eval dataset, replay the shipped experiment and
       // merge the gate verdicts into the promotions registry dispatchPrompt-

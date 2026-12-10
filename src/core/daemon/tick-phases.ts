@@ -66,6 +66,8 @@ export const TICK_PHASE_EXPERIMENT_STAMP_MS = 60_000;
 export const TICK_PHASE_MODEL_RACE_MS = 30 * 60_000;
 export const TICK_PHASE_ROUTE_SHADOW_SYNC_MS = 120_000;
 export const TICK_PHASE_WEIGHT_REPLAY_SYNC_MS = 120_000;
+/** Learned-weight proposal writer: outcome fold + bounded journal append (tune.ts). */
+export const TICK_PHASE_TUNE_WEIGHTS_SYNC_MS = 120_000;
 /** Prompt-arm eval refresh: trajectory fold + per-arm replay + registry merge. */
 export const TICK_PHASE_PROMPT_EVAL_SYNC_MS = 120_000;
 /** Retro sweep + nightly retro: the heaviest self-improvement feed (multi-store reads, daily-capped model calls). */

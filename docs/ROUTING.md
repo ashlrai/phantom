@@ -4692,8 +4692,10 @@ records can join `readRouterOutcomes` by job id — a job-less request
 produces records that stay structurally unjoinable.
 
 A second registered policy, `tune-weights`, replays the recorded
-`router.weights.v1` proposals (`phm router tune --apply` →
-`metrics/router-weights.jsonl`) against the same request stream: each
+`router.weights.v1` proposals (`phm router tune --apply`, or the
+daemon's `tune-weights-sync` off-tick job on the self-improvement
+cadence → `metrics/router-weights.jsonl`) against the same request
+stream: each
 eligible lane scores its newest recorded weight multiplier for the
 request's `(work_class, lane)` — `1.0`, the pool-rate prior, when no
 proposal exists — and the policy picks the highest scorer, keeping the
