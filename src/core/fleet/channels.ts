@@ -194,11 +194,25 @@ function telegramPendingOutbound(homeDir: string): CountOrUnknown {
   }
 }
 
-/** Reply `.eml` files waiting in the configured email outbox. */
+/**
+ * `.eml` artifacts waiting in the email outbox — reply `.eml` acks and
+ * `.result.eml` COS deliveries alike; the suffix-broad match counts every
+ * artifact type a mail path could still pick up, never just the send
+ * pass's `*.reply.eml` claim set. The directory resolves like every other
+ * consumer (`phm fleet email-outbox`, the unified inbox's email-outbox
+ * source, `phm comms email-cycle`): the configured `outboxDir`, else the
+ * `outbox` sibling of `inboxDir` — `phm channels add email` leaves
+ * `outboxDir` unset by default, so requiring it reported 'unknown' on a
+ * queue those reads all measure fine. Only the top level counts: `sent/`
+ * is settled, `sending/` is an in-flight claim and `drafted/` waits on the
+ * approval path, not this queue. A missing outbox holds no artifacts; any
+ * other read failure is 'unknown', never a guessed 0.
+ */
 function emailPendingOutbound(config: EmailDropConfig | undefined): CountOrUnknown {
-  if (!config?.outboxDir) return 'unknown';
+  if (!config) return 'unknown';
+  const outboxDir = config.outboxDir ?? join(config.inboxDir, '..', 'outbox');
   try {
-    return readdirSync(config.outboxDir).filter((name) => name.endsWith('.eml')).length;
+    return readdirSync(outboxDir).filter((name) => name.endsWith('.eml')).length;
   } catch (error) {
     // A missing outbox holds no replies; any other read failure is unknown.
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 0 : 'unknown';

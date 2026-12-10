@@ -194,7 +194,12 @@ file ([REMOTE-PHONE.md](REMOTE-PHONE.md)). An email drop config saved with
 `enabled:false` keeps the row `configured` but reports `ready:false` (and
 `paused` in `--json`) — the same pause `phm comms cycle` honors — so the
 overview reads `failing` with the resume step, never `connected`. The
-`imessage` row reads
+email row's `pendingOutbound` counts the `.eml` artifacts still sitting in
+the outbox — reply `.eml` acks and `.result.eml` COS deliveries alike —
+resolved the same way every consumer resolves it: the configured
+`outboxDir`, else the `outbox` sibling of `inboxDir` (`phm channels add
+email` leaves `outboxDir` unset by default, so the sibling is the common
+case). The `imessage` row reads
 `comms.enabled`/`comms.imessageHandle` for `configured`, the
 `imessageAllow`/`imessageHandle` allowlist for `paired`, a chat.db probe for
 `ready`, and the `imessage.teammate-tasks.v1` ledger (queued + sending only)
