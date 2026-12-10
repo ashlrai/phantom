@@ -10,6 +10,7 @@ import { reflectionPassJournalPath } from '../src/core/improve/reflection-pass-j
 import { judgePlaybookPassJournalPath } from '../src/core/improve/judge-playbook-pass-journal.js';
 import { retroSweepPassJournalPath } from '../src/core/improve/retro-sweep-pass-journal.js';
 import { routeShadowEvalPassJournalPath } from '../src/core/improve/route-shadow-eval-pass-journal.js';
+import { promptEvalPassJournalPath } from '../src/core/improve/prompt-eval-pass-journal.js';
 
 const healthyReflection = () => ({
   report: { swarmsAnalyzed: 4, swarmsDone: 3, swarmsFailed: 1, successRate: 0.75, totalCostUsd: 1.5 }, reportPath: '/learn/reports/1.json',
@@ -168,6 +169,12 @@ it('keeps a healthy reported state settling ok', async () => {
   expect(await settled('ci-boundary-sync')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('weight-replay-sync')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('prompt-eval-sync')).toMatchObject({ lastStatus: 'ok' });
+  // ...and the completed pass journaled its heartbeat row — the pass
+  // verdict is recorded evidence, not silence.
+  const promptEvalJournal = promptEvalPassJournalPath();
+  expect(existsSync(promptEvalJournal)).toBe(true);
+  const promptEvalRows = (await readFile(promptEvalJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(promptEvalRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
   expect(await settled('experiment-stamp')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('route-shadow-eval-sync')).toMatchObject({ lastStatus: 'ok' });
   // ...and the completed pass journaled its heartbeat row — the pass
@@ -228,6 +235,10 @@ it('records degraded when the remaining syncs report failure states', async () =
   // 'unavailable' only skips on a genuinely absent ledger; unreadable degrades.
   expect(await settled('weight-replay-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'weight-replay-sync: jobs ledger unreadable' });
   expect(await settled('prompt-eval-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'prompt-eval-sync: error' });
+  // ...and the journaled pass row carries the pass-error signal.
+  const promptEvalJournal = promptEvalPassJournalPath();
+  const promptEvalRows = (await readFile(promptEvalJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(promptEvalRows.at(-1)).toMatchObject({ state: 'error', signals: ['pass-error'] });
   expect(await settled('route-shadow-eval-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'route-shadow-eval-sync: deferred' });
   // ...and the journaled pass row carries the evidence-deferred signal.
   const routeShadowJournal = routeShadowEvalPassJournalPath();
@@ -267,6 +278,12 @@ it('records skipped when the remaining syncs report designed absences', async ()
   expect(await settled('visit-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'visit-sync: missing' });
   expect(await settled('weight-replay-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'weight-replay-sync: jobs ledger missing' });
   expect(await settled('prompt-eval-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'prompt-eval-sync: empty' });
+  // ...and the designed absence still journaled its heartbeat row —
+  // 'empty' on an unstamped fleet is recorded evidence, not silence.
+  const promptEvalJournal = promptEvalPassJournalPath();
+  const promptEvalRows = (await readFile(promptEvalJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(promptEvalRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
+  expect(promptEvalRows.at(-1)!.detail).toContain('state=empty');
   expect(await settled('route-shadow-eval-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'route-shadow-eval-sync: missing' });
   expect(await settled('retro-sweep-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'retro-sweep-sync: fresh' });
   expect(await settled('experiment-stamp')).toMatchObject({ lastStatus: 'skipped', lastError: 'experiment-stamp: journal missing' });
@@ -458,6 +475,22 @@ it('settles model-race degraded when the journal or the race runner fails', asyn
   expect(second.reason).toBe('ok');
   expect(await settled('model-race')).toMatchObject({ lastStatus: 'degraded', lastError: 'model-race: race-error' });
 }, 30_000);
+
+it('journals a pass-error row when the prompt-eval pass throws before reporting', async () => {
+  clearCadence();
+  // syncPromptArmEval's own catch-all reports 'error'; a throw here means
+  // the module load or a stage outside the sync failed. The job journals
+  // the throw as pass-error, then settles degraded.
+  mocks.promptEvalSync.mockRejectedValue(new Error('prompt-eval module blew up'));
+  const result = await tickWithLedger();
+  expect(result.reason).toBe('ok');
+  const job = await settled('prompt-eval-sync');
+  expect(job?.lastStatus).toBe('degraded');
+  expect(job?.lastError ?? '').toContain('prompt-eval module blew up');
+  const rows = (await readFile(promptEvalPassJournalPath(), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(rows.at(-1)).toMatchObject({ state: 'error', signals: ['pass-error'] });
+  expect(rows.at(-1)!.detail).toContain('prompt-eval module blew up');
+}, 20_000);
 
 it('journals a pass-error row when the model-race pass throws before reporting', async () => {
   clearCadence();

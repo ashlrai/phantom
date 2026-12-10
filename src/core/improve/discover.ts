@@ -4425,6 +4425,7 @@ import { skillEvidenceBacklogItems } from './skill-evidence-backlog.js';
 import { skillJobsBacklogItems } from './skill-jobs-backlog.js';
 import { skillNudgeBacklogItems } from './skill-nudge-pass-backlog.js';
 import { weightReplaySyncPassBacklogItems } from './weight-replay-pass-backlog.js';
+import { promptEvalSyncPassBacklogItems } from './prompt-eval-pass-backlog.js';
 import { learnedRoutingBacklogItems } from './learned-routing-backlog.js';
 import { precheckSkipBacklogItems } from './precheck-skip-backlog.js';
 import { precheckParkBacklogItems } from './precheck-park-backlog.js';
@@ -9321,6 +9322,36 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items emit only for the fleet's own repository since the
   // machinery is this install's daemon.
   await feed('weightReplaySyncPassBacklogItems', () => weightReplaySyncPassBacklogItems({ repo }));
+
+  // Prompt-eval producer pass journal
+  // (<runs>/metrics/improve-prompt-eval-sync.jsonl): the daemon's
+  // prompt-eval-sync off-tick job — syncPromptArmEval on the
+  // self-improvement cadence, folding the bounded trajectory read into
+  // a prompt-arm router-eval.v1 dataset, replaying the shipped spec
+  // and merging measured verdicts into the prompt-variant promotions
+  // registry dispatchPromptVariant routes on — ended in a {state,
+  // considered, emitted, skipped, datasetJobs, measuredClasses,
+  // write} result the tick wrapper reduced to the ok/skipped/degraded
+  // verdict, and a reported 'error' carried no failure text at all:
+  // a dead trajectory read, a fold declining stamped records as
+  // corrupt or a starved measured cohort looked identical to a
+  // healthy pass over an unchanged evidence window.
+  // appendPromptEvalPass now journals every completed pass — healthy
+  // and designed-absence rows included, so the journal doubles as the
+  // pass's heartbeat — plus 'pass-error' rows for passes that
+  // reported or threw a failure; a signal cell ('pass-error',
+  // 'invalid-stamps') emits only at the recurring bars of three
+  // adverse rows across two distinct UTC days inside the window AND
+  // only while the signal's last sighting sits inside the 24-hour
+  // recency bound with no clean pass after it — a recovered condition
+  // never queues a session. There is deliberately no stall item: the
+  // pass launches only while self-improvement is armed on the off-tick
+  // cadence, so silence is a designed absence this fold cannot
+  // distinguish from a dead daemon. A missing journal reads as empty
+  // while an unreadable one emits the degraded-source item alone, and
+  // items emit only for the fleet's own repository since the
+  // machinery is this install's daemon.
+  await feed('promptEvalSyncPassBacklogItems', () => promptEvalSyncPassBacklogItems({ repo }));
 
   // Batch source-area outcome evidence (batchAreaBacklogItems below):
   // dispatchd's batch_claim rows stamp the shared batch's area_of

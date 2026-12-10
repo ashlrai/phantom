@@ -221,6 +221,8 @@ export interface PromptEvalSyncResult {
   /** Prior held rows carried forward because their class had no measured verdict. */
   preservedHeld: number;
   write: PromptEvalSyncWrite;
+  /** Bounded failure text when state is 'error'; absent otherwise. */
+  error?: string;
 }
 
 function syncResult(
@@ -336,7 +338,7 @@ export async function syncPromptArmEval(opts: PromptEvalSyncOptions = {}): Promi
     const saveRegistry = opts.saveRegistry ?? ((r: PromptPromotionsRegistry) => savePromptPromotions(r, store));
     await saveRegistry(merged);
     return syncResult('ok', { ...tallies, write: 'written' });
-  } catch {
-    return syncResult('error');
+  } catch (err) {
+    return syncResult('error', { error: err instanceof Error ? err.message : String(err) });
   }
 }
