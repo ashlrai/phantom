@@ -22,11 +22,15 @@ import { cmdChannels, cmdChannelsOverview } from '../src/cli/channels.js';
 
 const NOW = new Date('2026-11-17T18:00:00.000Z');
 const hoursAgo = (h: number): string => new Date(NOW.getTime() - h * 3_600_000).toISOString();
-/** Inbox `at` is the local wall clock "YYYY-MM-DD HH:MM". */
+const ET_STAMP = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hour12: false,
+});
+/** Inbox `at` is the America/New_York wall clock "YYYY-MM-DD HH:MM" mason-inbox's localTimestamp writes — stamp fixtures in Eastern time so the suite exercises the real convention on any host zone. */
 const inboxAt = (h: number): string => {
   const d = new Date(NOW.getTime() - h * 3_600_000);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  const p = (type: Intl.DateTimeFormatPartTypes) => ET_STAMP.formatToParts(d).find((x) => x.type === type)?.value ?? '';
+  return `${p('year')}-${p('month')}-${p('day')} ${p('hour')}:${p('minute')}`;
 };
 
 function statusRow(kind: ChannelStatusRow['kind'], patch: Partial<ChannelStatusRow> = {}): ChannelStatusRow {
@@ -92,7 +96,7 @@ describe('buildChannelsOverview', () => {
     expect(view.channels.map((r) => r.channel)).toEqual(['email', 'telegram', 'imessage', 'mobile', 'desktop', 'page', 'cli', 'slack']);
     const by = byChannel(view.channels);
     expect(by['telegram']).toMatchObject({ state: 'connected', reason: null, next: null, messages24h: 2, verifiedSenders: 1, lastOutboundAt: 'unknown' });
-    expect(by['telegram']!.lastInboundAt).toBe(new Date(parseInboxAt(inboxAt(1))).toISOString());
+    expect(by['telegram']!.lastInboundAt).toBe(hoursAgo(1));
     expect(by['email']).toMatchObject({ messages24h: 1, verifiedSenders: 2 });
     expect(by['desktop']).toMatchObject({ messages24h: 0, verifiedSenders: null });
     expect(by['slack']).toMatchObject({ messages24h: 2, verifiedSenders: 3, lastInboundAt: hoursAgo(1), lastOutboundAt: hoursAgo(0.5) });
@@ -297,6 +301,17 @@ describe('buildChannelsOverview', () => {
     // iMessage reports no omission — its count is exact as before.
     expect(by['imessage']).toMatchObject({ messages24h: 1 });
     expect(by['imessage']!.messages24hFloor).toBeUndefined();
+  });
+
+  it('reads inbox stamps as Eastern wall time on any host zone', () => {
+    // "2026-11-17 12:00" ET is 17:00Z under EST — the host's own zone never enters.
+    expect(parseInboxAt('2026-11-17 12:00')).toBe(Date.parse('2026-11-17T17:00:00Z'));
+    // Summer stamps read EDT (UTC-4), not a fixed offset.
+    expect(parseInboxAt('2026-07-04 09:30')).toBe(Date.parse('2026-07-04T13:30:00.000Z'));
+    // Non-wall shapes keep the Date.parse fallback; unreadable stays NaN.
+    expect(parseInboxAt('2026-11-17T12:00:00Z')).toBe(Date.parse('2026-11-17T12:00:00Z'));
+    expect(Number.isFinite(parseInboxAt('not a stamp'))).toBe(false);
+    expect(Number.isFinite(parseInboxAt('2026-13-40 99:99'))).toBe(false);
   });
 
   it('merges owner-thread delivery receipts into last outbound: newest proven wins, receipt-less channels stay unknown', () => {

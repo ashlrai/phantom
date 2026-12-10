@@ -24,6 +24,7 @@ import { listTeammateTasks } from '../comms/imessage-teammate-tasks.js';
 import { readTeammateResponderReceipts, TEAMMATE_RESPONDER_OPEN_REPLY_STATES } from '../comms/imessage-teammate-receipts.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
 import { INBOUND_CHANNELS, type InboundChannel } from './channel-envelope.js';
+import { replyTime } from './mason-outbox.js';
 import { readInboxEntries } from './mason-inbox.js';
 
 export type ChannelCredential = 'environment' | 'config' | 'file' | 'none-needed' | 'missing';
@@ -238,7 +239,10 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
     for (const entry of inbox.entries) {
       const kind = channelKindForSource(entry.source);
       if (kind === 'other') continue;
-      const ms = Date.parse(entry.at);
+      // `at` is the America/New_York wall stamp the inbox writer records —
+      // replyTime reads it in Eastern time on any host zone; Date.parse
+      // would shift every stamp by the host's UTC offset.
+      const ms = replyTime(entry.at);
       const row = seen.get(kind) ?? { received: 0, lastSeenAt: null, lastMs: Number.NEGATIVE_INFINITY };
       row.received++;
       if (Number.isFinite(ms) && ms >= row.lastMs) { row.lastMs = ms; row.lastSeenAt = entry.at; }

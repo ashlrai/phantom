@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FLEET_RUNS_INBOX_MAX_CHARS } from '../src/core/verse/fleet-runs-types.js';
-import { parseOutbox, readLeaderReplies, readOutboxEntries, readPlanLogReplies } from '../src/core/fleet/mason-outbox.js';
+import { parseOutbox, readLeaderReplies, readOutboxEntries, readPlanLogReplies, replyTime } from '../src/core/fleet/mason-outbox.js';
 
 let runsDir: string;
 const outboxPath = (): string => join(runsDir, 'leader', 'MASON-OUTBOX.md');
@@ -127,5 +127,21 @@ describe('readOutboxEntries', () => {
     expect((await readOutboxEntries({ runsDir })).windowed).toBeUndefined();
     expect((await readPlanLogReplies({ file: planPath })).windowed).toBeUndefined();
     expect((await readLeaderReplies({ file: planPath })).windowed).toBeUndefined();
+  });
+});
+
+describe('replyTime', () => {
+  it('reads wall stamps as America/New_York on any host zone', () => {
+    // EST (UTC-5) and EDT (UTC-4) — absolute instants, never host-local.
+    expect(replyTime('2026-11-17 12:00')).toBe(Date.parse('2026-11-17T17:00:00Z'));
+    expect(replyTime('2026-07-04 09:30')).toBe(Date.parse('2026-07-04T13:30:00Z'));
+    // Non-wall shapes keep the Date.parse fallback.
+    expect(replyTime('2026-11-17T12:00:00Z')).toBe(Date.parse('2026-11-17T12:00:00Z'));
+  });
+
+  it('answers NaN — never throws — for a stamp that does not read', () => {
+    expect(Number.isFinite(replyTime('not a stamp'))).toBe(false);
+    // Shape-valid but calendar-invalid used to reach formatToParts(NaN).
+    expect(Number.isFinite(replyTime('2026-13-40 99:99'))).toBe(false);
   });
 });
