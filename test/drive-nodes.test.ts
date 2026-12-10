@@ -1846,6 +1846,33 @@ describe('join dropped-profile report', () => {
       restore: 'phm node join --node box --owner acme,beta --caps build,gh --slots 2',
     });
   });
+  it('a tightened --slots bound is not a drop, and restore keeps the new bound', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      let now = 1_000_000;
+      const deps = { store, now: () => now, phmVersion: () => '9.9.9', probeAuth: () => 'ok' as const };
+      // First join advertises a --slots 4 bound; the expired re-join tightens
+      // it to 2 while dropping an owner and a cap. A bound that changed is not
+      // a bound that was lost — only an omitted --slots drops the bound — so
+      // `dropped` names owners/caps but carries no `slots`, and `restore`
+      // re-joins at the NEW bound 2 rather than restoring the old 4.
+      await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme,beta',
+        '--caps', 'build,gh', '--slots', '4', '--json'], deps);
+      now += 31_000;
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme',
+        '--caps', 'build', '--slots', '2', '--json'], deps)).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out).toMatchObject({ owners: ['acme'], caps: ['build', 'phm-9.9.9'], slots: 2 });
+      expect(out['dropped']).toEqual({
+        owners: ['beta'], caps: ['gh'],
+        restore: 'phm node join --node laptop --owner acme,beta --caps build,gh --slots 2 --watch',
+      });
+      // The stored profile really is the tighter one — the report is honest.
+      expect(store.state.nodes.find(n => n.nodeId === 'laptop')).toMatchObject({ owners: ['acme'], slots: 2 });
+    } finally { vi.restoreAllMocks(); }
+  });
 });
 
 describe('leave departed-profile report', () => {
