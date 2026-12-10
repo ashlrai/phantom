@@ -153,15 +153,63 @@ function classesMeet(a: ConsumeClass, b: ConsumeClass): boolean {
 
 const isStarAtom = (atom: GlobAtom): boolean => atom.kind === 'star-seg' || atom.kind === 'star-any';
 
+/** The atoms of one glob that can consume a `/` character: a literal `/`
+ * or `**` (which crosses segments). `*`/`?` stay inside one segment. */
+const isSlashAtom = (atom: GlobAtom): boolean =>
+  (atom.kind === 'lit' && atom.ch === '/') || atom.kind === 'star-any';
+
+/**
+ * The NFA positions where the text consumed so far plus one `/` still
+ * reaches the glob's end — the "directory spelling" coverage a canonical
+ * subject carries when the glob matches `<subject>/`. `canonClaimPath`
+ * strips the trailing `/` that makes `src/` and `src` the same scope, so a
+ * plain language intersection misses that `src/*`/`src/**` also cover the
+ * directory `src` itself through the `src/` spelling. A position accepts
+ * when a star-skip path from it reaches a `/`-consumable atom whose
+ * remainder closes on star-skips alone — the consumed text plus that one
+ * `/` is then a complete match. The end position itself is never
+ * dir-accepting — it is the clean accept the caller checks separately.
+ */
+function dirPreAcceptPositions(atoms: readonly GlobAtom[]): Uint8Array {
+  const n = atoms.length;
+  // epsEnd[q]: position q closes on star-skips alone — every atom from q
+  // on is a skippable star, so a string ending right after the `/` consume
+  // still lands on the end position.
+  const epsEnd = new Uint8Array(n + 1);
+  epsEnd[n] = 1;
+  for (let q = n - 1; q >= 0; q -= 1) epsEnd[q] = isStarAtom(atoms[q]!) ? epsEnd[q + 1] : 0;
+  const accept = new Uint8Array(n + 1);
+  for (let i = 0; i < n; i += 1) {
+    for (let p = i; p < n; p += 1) {
+      const atom = atoms[p]!;
+      if (isSlashAtom(atom)) {
+        // A literal `/` advances past itself; `**` consumes the slash and
+        // stays — either way only star-skips may remain for the spelling
+        // `<subject>/` to be a complete match.
+        if (epsEnd[atom.kind === 'star-any' ? p : p + 1] === 1) { accept[i] = 1; break; }
+        if (!isStarAtom(atom)) break;
+        continue;
+      }
+      if (!isStarAtom(atom)) break;
+    }
+  }
+  return accept;
+}
+
 /**
  * Exact intersection of two globs under globMatches semantics, by product
  * construction over their atom NFAs: a state is the pair of next-atom
  * positions, star atoms may consume their class and stay or be skipped, and
  * every other atom consumes one character and advances. Both sides must
- * consume the same character, so classes must intersect. O(len(a)·len(b)).
+ * consume the same character, so classes must intersect. A side also
+ * accepts at its dir-pre positions — the shared string then names a
+ * canonical subject the side covers through its trailing-slash spelling,
+ * the same scope `canonClaimPath` merges `src/` into `src` under, so the
+ * check can err toward a conflict, never toward a miss. O(len(a)·len(b)).
  */
 function globLanguagesIntersect(a: string, b: string): boolean {
   const left = globAtoms(a), right = globAtoms(b);
+  const leftDir = dirPreAcceptPositions(left), rightDir = dirPreAcceptPositions(right);
   const width = right.length + 1;
   const seen = new Uint8Array((left.length + 1) * width);
   const queue: number[] = [0];
@@ -169,7 +217,7 @@ function globLanguagesIntersect(a: string, b: string): boolean {
   for (let head = 0; head < queue.length; head += 1) {
     const state = queue[head]!;
     const i = Math.floor(state / width), j = state % width;
-    if (i === left.length && j === right.length) return true;
+    if ((i === left.length || leftDir[i] === 1) && (j === right.length || rightDir[j] === 1)) return true;
     if (i < left.length && isStarAtom(left[i]!) && !seen[state + width]) { seen[state + width] = 1; queue.push(state + width); }
     if (j < right.length && isStarAtom(right[j]!) && !seen[state + 1]) { seen[state + 1] = 1; queue.push(state + 1); }
     if (i < left.length && j < right.length && classesMeet(atomClass(left[i]!), atomClass(right[j]!))) {
@@ -206,9 +254,15 @@ function pathGlobsOverlap(a: string, b: string): boolean {
   // the empty string no spelled path equals, or globs covering `.` (like
   // `?` or `.*`) would read as disjoint from it.
   const subject = (canon: string) => canon === '' ? '.' : canon;
-  // A wildcard-free side is one concrete subject: a single globMatches decides.
-  if (!/[*?]/.test(ca)) return globMatches(cb, subject(ca));
-  if (!/[*?]/.test(cb)) return globMatches(ca, subject(cb));
+  // A wildcard-free side is one concrete subject: a single globMatches
+  // decides — plus its directory spelling, since a glob like `src/*` or
+  // `src/**` covers the canonical subject `src` through `src/` even though
+  // the bare subject fails the match. Without the second test a concrete
+  // directory claim would read as disjoint from every glob covering its
+  // contents — a miss, never the conflict-leaning verdict the contract
+  // requires.
+  if (!/[*?]/.test(ca)) return globMatches(cb, subject(ca)) || globMatches(cb, `${subject(ca)}/`);
+  if (!/[*?]/.test(cb)) return globMatches(ca, subject(cb)) || globMatches(ca, `${subject(cb)}/`);
   return globLanguagesIntersect(ca, cb);
 }
 
