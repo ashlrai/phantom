@@ -110,6 +110,7 @@ const ADDED_NATIVE_NAMES = [
   'ashlr_comms_agent_drafts',
   'ashlr_comms_agent_inbox',
   'ashlr_comms_agent_runs',
+  'ashlr_comms_agent_sends',
   'ashlr_comms_agent_run',
   'ashlr_comms_inbox',
   'ashlr_comms_requests',
@@ -244,7 +245,7 @@ describe('native MCP tool inventory', () => {
     const tools = listNativeTools();
     const names = tools.map(tool => tool.name);
     const classified = classifyNativeNames(names);
-    expect(new Set([...OLD_NATIVE_NAMES, ...ADDED_NATIVE_NAMES]).size).toBe(197);
+    expect(new Set([...OLD_NATIVE_NAMES, ...ADDED_NATIVE_NAMES]).size).toBe(198);
     expect(new Set(names).size).toBe(names.length);
     expect(classified.old).toEqual([...OLD_NATIVE_NAMES]);
     expect(classified.added).toEqual([...ADDED_NATIVE_NAMES]);
@@ -293,10 +294,10 @@ describe('native MCP tool inventory', () => {
     expect(ownerCommsBytes).toBeLessThanOrEqual(1900);
     const agentComms = addedTools.filter(tool => tool.name.startsWith('ashlr_comms_agent_'));
     const agentCommsBytes = agentComms.reduce((sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool)) + 1, 0);
-    // The six comms-agent tools measured 9,558 discovery bytes — runs'
-    // since/before/limit window filter set joined on top of inbox's larger
-    // filter set; the fixed allowance has no unmeasured growth headroom.
-    expect(agentCommsBytes).toBeLessThanOrEqual(9558);
+    // The seven comms-agent tools measured 12,285 discovery bytes — sends'
+    // transport/to/contains/since/before/limit filter set joined on top of
+    // runs'; the fixed allowance has no unmeasured growth headroom.
+    expect(agentCommsBytes).toBeLessThanOrEqual(12285);
     const forumTools = addedTools.filter(tool => tool.name === 'ashlr_forum' || tool.name === 'ashlr_forum_write');
     const forumBytes = forumTools.reduce((sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool)) + 1, 0);
     // ashlr_forum measured 2,882 bytes and ashlr_forum_write 3,549 with their

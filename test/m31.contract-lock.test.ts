@@ -141,6 +141,7 @@ describe('native MCP tool surface lock', () => {
       'ashlr_comms_agent_intake:append',
       'ashlr_comms_agent_run:append',
       'ashlr_comms_agent_runs:read',
+      'ashlr_comms_agent_sends:read',
       'ashlr_comms_agent_status:read',
       'ashlr_comms_channel_health:read',
       'ashlr_comms_channels:read',

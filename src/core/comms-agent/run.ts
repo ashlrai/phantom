@@ -1105,6 +1105,41 @@ export interface CommsSendsResult {
   sends: CommsSendRecord[];
 }
 
+const COMMS_AGENT_SENDS_ARG_KEYS: ReadonlySet<string> = new Set([
+  'transport', 'to', 'contains', 'since', 'before', 'limit',
+]);
+
+/** Parse `ashlr_comms_agent_sends` / `fleet_comms_agent_sends` arguments into the `commsSends` filter — the same shared rule the drafts, inbox and runs reads keep. */
+export function parseCommsAgentSendsArgs(args: Record<string, unknown>): CommsAgentArgsParse<CommsSendsFilter> {
+  if (Object.keys(args).some(key => !COMMS_AGENT_SENDS_ARG_KEYS.has(key))) {
+    return { ok: false, error: 'unknown argument.' };
+  }
+  const transport = args.transport;
+  if (transport !== undefined && (typeof transport !== 'string' || !isCommsTransport(transport))) {
+    return { ok: false, error: 'transport must be a Comms transport.' };
+  }
+  const to = args.to;
+  if (to !== undefined && (typeof to !== 'string' || to.trim() === '' || to.length > COMMS_DRAFTS_TO_MAX)) {
+    return { ok: false, error: `to must be a non-empty recipient of at most ${COMMS_DRAFTS_TO_MAX} characters.` };
+  }
+  const contains = args.contains;
+  if (contains !== undefined && (typeof contains !== 'string' || contains.trim() === '' || contains.length > COMMS_DRAFTS_CONTAINS_MAX)) {
+    return { ok: false, error: 'contains must be a non-empty string.' };
+  }
+  const limit = args.limit;
+  if (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > COMMS_SENDS_LIMIT_MAX)) {
+    return { ok: false, error: `limit must be an integer between 1 and ${COMMS_SENDS_LIMIT_MAX}.` };
+  }
+  const filter: CommsSendsFilter = {};
+  if (transport !== undefined) filter.transport = transport;
+  if (to !== undefined) filter.to = to.trim();
+  if (contains !== undefined) filter.contains = contains;
+  if (limit !== undefined) filter.limit = limit;
+  const windowError = commsAgentWindow(args, filter);
+  if (windowError !== null) return { ok: false, error: windowError };
+  return { ok: true, filter };
+}
+
 /**
  * The send-log history read `status.sendsLogged` only ever answers the count
  * of: every verified confirmed send, newest first, each projected without
