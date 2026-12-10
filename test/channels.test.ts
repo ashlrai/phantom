@@ -502,6 +502,21 @@ describe('channelKindForSource', () => {
     expect(channelKindForSource('phone (phone-a1b2c3d4e5f60718)')).toBe('mobile');
     expect(channelKindForSource('cli (cli-a1b2c3d4e5f60718)')).toBe('cli');
   });
+
+  it('maps compound iMessage source labels the way its siblings already map', () => {
+    // Every other kind has a substring fallback for compound labels
+    // ("Phantom desktop task" -> desktop, "Phantom mobile task" -> mobile);
+    // iMessage had none, so a source like these slugged to
+    // `phantom-imessage`/`imessage-teammate-task` and counted as 'other',
+    // dropping real inbound traffic from received/lastSeenAt/messages24h.
+    expect(channelKindForSource('Phantom iMessage')).toBe('imessage');
+    expect(channelKindForSource('iMessage teammate task')).toBe('imessage');
+    expect(channelKindForSource('phantom-imessage (phantom-imessage-a1b2c3d4e5f60718)')).toBe('imessage');
+    // The substring names no other channel, so non-iMessage sources still
+    // fall through to 'other'.
+    expect(channelKindForSource('Phantom workbench')).toBe('other');
+    expect(channelKindForSource('Agent via MCP unverified')).toBe('other');
+  });
 });
 
 describe('phm channels CLI', () => {
