@@ -60,6 +60,7 @@ const status = (over: Partial<OwnerCommsStatus> = {}): OwnerCommsStatus => ({
   awaitingReply: 1,
   undeliveredReplies: 0,
   pendingMirrors: 0,
+  pendingPlanReplies: 0,
   receiptsCoverage: null,
   archivesCoverage: { archives: 0, skipped: 0 },
   adapters: [{

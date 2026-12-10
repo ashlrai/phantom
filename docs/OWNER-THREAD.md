@@ -294,6 +294,22 @@ and `phm comms status` reports it as `receiptsCoverage` (`null` when the
 thread is unreadable), so a count or list folded from a truncated or
 damaged receipt tail never passes as the whole journal's verdict.
 
+The same status read also counts the PLAN-LOG reply sends the owner-reply
+ledger still records 'pending': `phm comms status` reports the count as
+`pendingPlanReplies` (`null` when the ledger cannot be read — unknown stays
+unknown, never `0`; a verified-absent ledger is a real `0`). `phm owner
+reply` and the owner-live tick's plan-reply leg mark each `plan-<16 hex>`
+reply id 'pending' before `transport.deliver` and only a 'refused' verdict
+deletes the key, so a crash or thrown deliver between the two writes leaves
+'pending' forever — every later pass answers 'Previous send is unconfirmed;
+not sending twice.' The count reads the same `readOwnerReplyLedger` leaf the
+unified inbox's `owner-reply` source itemizes as `owner-reply-unconfirmed`,
+in its own try so an unreadable ledger degrades only this count and never
+the thread's; `phm comms diagnose` flags a nonzero count as the
+`owner-plan-reply-unconfirmed` blocked leg pointing at `phm owner reply
+--dry-run --json`. The ledger keeps no timestamps and no reply text, so the
+count is the pending-id total alone.
+
 ## Rotation, history and pulling
 
 When the live thread passes its message or byte cap it archives the oldest

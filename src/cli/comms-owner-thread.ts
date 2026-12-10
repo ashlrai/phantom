@@ -221,6 +221,7 @@ export async function cmdCommsOwnerStatus(json: boolean, options = ownerThreadOp
   console.log(`awaiting reply: ${status.awaitingReply ?? 'unknown'}`);
   console.log(`undelivered replies: ${status.undeliveredReplies ?? 'unknown'}`);
   console.log(`pending bus mirrors: ${status.pendingMirrors ?? 'unknown'}`);
+  console.log(`pending plan replies: ${status.pendingPlanReplies ?? 'unknown'}`);
   if (status.receiptsCoverage !== null && (status.receiptsCoverage.truncated || status.receiptsCoverage.skipped > 0)) {
     console.log('  note: delivery-receipts tail partial — the undelivered count may overstate proven gaps');
   }

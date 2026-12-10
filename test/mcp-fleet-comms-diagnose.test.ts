@@ -70,7 +70,7 @@ const DIAGNOSIS: CommsDiagnoseResult = {
   configured: true,
   credential: null,
   requests: { pending: 0, outstanding: 0, availability: 'not-established' },
-  ownerThread: { availability: 'ok', awaitingReply: 0, archivesCoverage: null, undeliveredReplies: 0, pendingMirrors: 0, halted: false },
+  ownerThread: { availability: 'ok', awaitingReply: 0, archivesCoverage: null, undeliveredReplies: 0, pendingMirrors: 0, pendingPlanReplies: 0, halted: false },
   email: {
     config: 'ok', polling: 'enabled', sendReplies: 'enabled', outbox: 'ok',
     counts: { queued: 1, drafted: 0, sent: 2, stuck: 0 }, replies: 'send-enabled', coverage: COVERAGE,
@@ -120,7 +120,7 @@ describe('fleet_comms_diagnose reader', () => {
       claimKey: OWNER_THREAD_CLAIM_KEY,
       threadId: OWNER_THREAD_ID,
       kill: false, paused: false,
-      messages: 4, awaitingReply: 1, undeliveredReplies: 0, pendingMirrors: 2,
+      messages: 4, awaitingReply: 1, undeliveredReplies: 0, pendingMirrors: 2, pendingPlanReplies: 0,
       adapters: [], replyGap: [], receiptsCoverage: null, archivesCoverage: null,
     };
     const result = await readFleetCommsDiagnose({
@@ -136,7 +136,7 @@ describe('fleet_comms_diagnose reader', () => {
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       readOnly: true, transport: 'imessage', enabled: true, configured: true,
-      email, ownerThread: { availability: 'ok', awaitingReply: 1, pendingMirrors: 2, halted: false },
+      email, ownerThread: { availability: 'ok', awaitingReply: 1, pendingMirrors: 2, pendingPlanReplies: 0, halted: false },
     });
     if (!('checks' in result)) throw new Error('diagnose read reported unavailable');
     const byId = new Map(result.checks.map(check => [check.id, check]));
@@ -171,7 +171,7 @@ describe('fleet_comms_diagnose reader', () => {
         ownerStatus: () => ({
           schema: 'comms.owner-thread.status.v1', claimKey: OWNER_THREAD_CLAIM_KEY, threadId: OWNER_THREAD_ID,
           kill: false, paused: false, messages: null, awaitingReply: null, undeliveredReplies: null,
-          pendingMirrors: null, adapters: [], replyGap: [], receiptsCoverage: null, archivesCoverage: null,
+          pendingMirrors: null, pendingPlanReplies: null, adapters: [], replyGap: [], receiptsCoverage: null, archivesCoverage: null,
         }),
       }),
     });
@@ -179,7 +179,7 @@ describe('fleet_comms_diagnose reader', () => {
     const byId = new Map(result.checks.map(check => [check.id, check]));
     expect(byId.get('owner-thread')).toMatchObject({ state: 'unavailable', reason: 'owner-thread-unreadable' });
     expect(result.ownerThread).toEqual({
-      availability: 'unavailable', awaitingReply: null, archivesCoverage: null, undeliveredReplies: null, pendingMirrors: null, halted: false,
+      availability: 'unavailable', awaitingReply: null, archivesCoverage: null, undeliveredReplies: null, pendingMirrors: null, pendingPlanReplies: null, halted: false,
     });
   });
 

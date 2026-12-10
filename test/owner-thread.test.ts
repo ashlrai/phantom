@@ -336,6 +336,43 @@ describe('owner thread', () => {
     expect(after[0]).not.toContain('awaiting reply');
   });
 
+  it('counts the PLAN-LOG reply sends the owner-reply ledger still records pending', async () => {
+    const { options } = fixture();
+    const leaderDir = join(options.runsDir, 'leader');
+    mkdirSync(leaderDir, { recursive: true });
+    // A verified-absent ledger is a real 0 — no send was ever recorded.
+    expect(readOwnerCommsStatus(options).pendingPlanReplies).toBe(0);
+    writeFileSync(join(leaderDir, 'owner-reply.json'), JSON.stringify({
+      'plan-0123456789abcdef': 'pending',
+      'plan-fedcba9876543210': 'sent',
+      'plan-aaaaaaaaaaaaaaaa': 'pending',
+    }), { mode: 0o600 });
+    expect(readOwnerCommsStatus(options).pendingPlanReplies).toBe(2);
+    // The human status read names the debt beside the other pending counts.
+    const lines: string[] = [];
+    const write = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try { await cmdCommsOwnerStatus(false, options); } finally { console.log = write; }
+    expect(lines.join('\n')).toContain('pending plan replies: 2');
+    // An unreadable ledger is unknown, never an invented empty ledger — and
+    // it degrades only this count, never the thread's own.
+    writeFileSync(join(leaderDir, 'owner-reply.json'), 'not json', { mode: 0o600 });
+    const status = readOwnerCommsStatus(options);
+    expect(status.pendingPlanReplies).toBeNull();
+    expect(status.messages).toBe(0);
+  });
+
+  it('keeps the plan-reply count when the thread itself cannot be read', () => {
+    const { options } = fixture();
+    const leaderDir = join(options.runsDir, 'leader');
+    mkdirSync(leaderDir, { recursive: true });
+    writeFileSync(join(leaderDir, 'owner-reply.json'), JSON.stringify({ 'plan-0123456789abcdef': 'pending' }), { mode: 0o600 });
+    writeFileSync(join(leaderDir, 'owner-thread.json'), 'not json', { mode: 0o600 });
+    const status = readOwnerCommsStatus(options);
+    expect(status.messages).toBeNull();
+    expect(status.pendingPlanReplies).toBe(1);
+  });
+
   it('halts pulls and sends while KILL or pause is on', async () => {
     const active = fixture();
     await acceptOwnerInbound({ channel: 'slack', senderId: 'U0123456789', text: 'ping', idempotencyKey: 'slack-msg-0001', at: 1_700_000_000_000 }, active.options);
