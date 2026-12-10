@@ -2865,6 +2865,23 @@
  *     a clean never-ran state, both files are read once through the
  *     writers' own bounded readers, and items emit only for the
  *     fleet's own repository;
+ *   - the Agent OS observer's attempt receipts: the HMAC-attested
+ *     start/terminal records the per-tick observer keeps under
+ *     ~/.ashlr/agent-os-observer-attempts-v1/ while
+ *     daemon.agentOsObserver is enabled — until now read only by the
+ *     machinery's own gates (the scheduler's already-observed,
+ *     retry-backoff and capacity decisions and the child's recovery
+ *     path), so a degraded attempt store over a present root, an
+ *     exhausted record bound, attempts that started but never
+ *     recorded a terminal outcome past their deadline and a
+ *     recurring adverse terminal outcome never became work
+ *     (agentOsObserverBacklogItems below). The store is read once
+ *     through the writer's own bounded HMAC-verifying reader;
+ *     missing or unverifiable state is a clean never-ran source,
+ *     only a degraded read over a present store emits, outcome
+ *     cells need the recurring-across-days bar or the fresh
+ *     latest-verdict, and items emit only for the fleet's own
+ *     repository;
  *   - the incident pipeline ledger's recurring re-opened incidents,
  *     aged un-receipted criticals and contract-drifted rows: the
  *     { schema: 'incident.v1', entries, admissions } document
@@ -4547,6 +4564,7 @@ import { imessageAckSendsBacklogItems } from './imessage-ack-sends-backlog.js';
 import { agentDiagnosticsBacklogItems } from './agent-diagnostics-backlog.js';
 import { agentActionsBacklogItems } from './agent-actions-backlog.js';
 import { agentContextBacklogItems } from './agent-context-backlog.js';
+import { agentOsObserverBacklogItems } from './agent-os-observer-backlog.js';
 import { selectionBlockersBacklogItems } from './selection-blockers-backlog.js';
 import { deliveryReceiptsBacklogItems } from './delivery-receipts-backlog.js';
 import { wbActionAuditBacklogItems } from './wb-action-audit-backlog.js';
@@ -8970,6 +8988,24 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // read once through the writers' own bounded readers; items emit
   // only for the fleet's own repository.
   await feed('resolutionObserverBacklogItems', () => resolutionObserverBacklogItems({ repo }));
+
+  // Agent OS observer attempt receipts (~/.ashlr/
+  // agent-os-observer-attempts-v1/): the per-tick machinery that turns
+  // source-bundle changes into attested observation snapshots records
+  // every attempt's start and terminal receipt — until now read only
+  // by the machinery's own gates (the scheduler's already-observed,
+  // retry-backoff and capacity decisions and the child's recovery
+  // path), a point-in-time view nobody folds into work, so a degraded
+  // attempt store, an exhausted record bound, attempts dying before
+  // they could record a terminal outcome and a recurring adverse
+  // terminal outcome never became backlog items
+  // (agentOsObserverBacklogItems below). The store is read once
+  // through the writer's own HMAC-verifying bounded reader; missing
+  // or unverifiable state is a clean never-ran source, only a
+  // degraded read over a present store emits, outcome cells need the
+  // recurring-across-days bar or the fresh latest-verdict, and items
+  // emit only for the fleet's own repository.
+  await feed('agentOsObserverBacklogItems', () => agentOsObserverBacklogItems({ repo }));
 
   // Incident pipeline ledger (<runs>/incidents/incidents.v1.json): the
   // incident.v1 state document ingestSignal and sendReceipts rewrite
