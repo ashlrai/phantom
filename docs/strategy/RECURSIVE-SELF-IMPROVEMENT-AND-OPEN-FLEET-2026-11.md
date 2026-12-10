@@ -150,7 +150,10 @@ it only with `--apply`, revalidating receipts and respecting Stop/Pause;
 pointer for an expanded experiment. `phm improve experiment assign`
 resolves a task id's deterministic arm, `observe <id>` folds the
 jobs-ledger outcome window into per-arm completion and merge/CI/cost/wall
-tallies — the `completedPerArm` evidence `expand` requires — and `stamp`
+tallies — the `completedPerArm` evidence `expand` requires — plus a
+`metric_delta` suggestion (candidate minus control on the measured column
+the declared metric name resolves to, with the bound check; names outside
+the closed registry and unmeasured columns stay unknown) — and `stamp`
 labels queued lines (dry run unless `--apply`). The daemon uses the same
 guard, not shell wrappers around the CLI. Example private projection:
 

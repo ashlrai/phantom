@@ -60,12 +60,15 @@ const RECEIPT = {
 const SHADOW_OK = { windowComplete: true, guardrailBreaches: 0, observedDelta: 0.02 };
 
 /** Journal the fixture experiment to 'canary' — live exposure, candidatePermille 50. */
+function journalCanaryRecord(rec: ExperimentRecord): void {
+  expect(registerExperiment(experimentJournalPath(), rec).ok).toBe(true);
+  expect(advanceExperiment(experimentJournalPath(), rec.id, BIND).ok).toBe(true);
+  expect(advanceExperiment(experimentJournalPath(), rec.id, { type: 'record-eval', receipt: RECEIPT }).ok).toBe(true);
+  expect(advanceExperiment(experimentJournalPath(), rec.id, { type: 'open-canary', observation: SHADOW_OK }).ok).toBe(true);
+}
+
 function journalCanary(): void {
-  const base = record();
-  expect(registerExperiment(experimentJournalPath(), base).ok).toBe(true);
-  expect(advanceExperiment(experimentJournalPath(), ID, BIND).ok).toBe(true);
-  expect(advanceExperiment(experimentJournalPath(), ID, { type: 'record-eval', receipt: RECEIPT }).ok).toBe(true);
-  expect(advanceExperiment(experimentJournalPath(), ID, { type: 'open-canary', observation: SHADOW_OK }).ok).toBe(true);
+  journalCanaryRecord(record());
 }
 
 const TS = '2026-01-01T00:00:00Z';
@@ -250,5 +253,125 @@ describe('phm improve experiment observe <id>', () => {
     expect(out).toContain('candidate: jobs=1 completed=1');
     expect(out).toContain('control: jobs=1 completed=1');
     expect(out).toContain('meets_floor=false');
+  });
+});
+
+describe('metric_delta', () => {
+  it('reports the candidate-minus-control delta on the registered merge-rate column', async () => {
+    journalCanary();
+    writeJobs([
+      doneRow('RQ-C1', 'candidate'),
+      doneRow('RQ-C2', 'candidate'),
+      doneRow('RQ-T1', 'control'),
+      doneRow('RQ-T2', 'control', { outcome: 'CLOSED' }),
+    ]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const d = res.report.metric_delta;
+    expect(d.column).toBe('merge_rate');
+    expect(d.candidate).toBe(1);
+    expect(d.control).toBe(0.5);
+    expect(d.observed_delta).toBe(0.5);
+    // increase direction, predictedDelta 0.05: 0.5 >= 0.05 meets the bound.
+    expect(d.bound_met).toBe(true);
+    expect(d.reason).toBeNull();
+  });
+
+  it('bound_met stays false when the delta misses the declared bound', async () => {
+    journalCanary();
+    writeJobs([
+      doneRow('RQ-C1', 'candidate'),
+      doneRow('RQ-C2', 'candidate', { outcome: 'CLOSED' }),
+      doneRow('RQ-T1', 'control'),
+      doneRow('RQ-T2', 'control'),
+    ]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const d = res.report.metric_delta;
+    expect(d.observed_delta).toBe(-0.5);
+    expect(d.bound_met).toBe(false);
+  });
+
+  it('resolves the snake_case column spelling and honors decrease direction', async () => {
+    journalCanaryRecord(record({
+      metric: { name: 'wall_s_mean', direction: 'decrease', predictedDelta: -50 },
+    }));
+    writeJobs([
+      doneRow('RQ-C1', 'candidate', { wall_s: 100 }),
+      doneRow('RQ-C2', 'candidate', { wall_s: 100 }),
+      doneRow('RQ-T1', 'control', { wall_s: 300 }),
+      doneRow('RQ-T2', 'control', { wall_s: 100 }),
+    ]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const d = res.report.metric_delta;
+    expect(d.column).toBe('wall_s_mean');
+    expect(d.candidate).toBe(100);
+    expect(d.control).toBe(200);
+    expect(d.observed_delta).toBe(-100);
+    // decrease direction, predictedDelta -50: -100 <= -50 meets the bound.
+    expect(d.bound_met).toBe(true);
+  });
+
+  it('keeps observed_delta unknown for an unregistered metric name', async () => {
+    journalCanaryRecord(record({
+      metric: { name: 'tokens-total', direction: 'increase', predictedDelta: 1 },
+    }));
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const d = res.report.metric_delta;
+    expect(d.column).toBeNull();
+    expect(d.observed_delta).toBeNull();
+    expect(d.bound_met).toBeNull();
+    expect(d.reason).toBe('unregistered-metric');
+  });
+
+  it('reports arms-unreadable when the jobs ledger did not read', async () => {
+    journalCanary();
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    expect(res.report.arms).toBeNull();
+    const d = res.report.metric_delta;
+    expect(d.column).toBe('merge_rate');
+    expect(d.observed_delta).toBeNull();
+    expect(d.reason).toBe('arms-unreadable');
+  });
+
+  it('reports column-unmeasured when an arm never recorded the column', async () => {
+    journalCanaryRecord(record({
+      metric: { name: 'cost-usd-mean', direction: 'decrease', predictedDelta: -0.1 },
+    }));
+    writeJobs([
+      doneRow('RQ-C1', 'candidate', { cost_usd: undefined }),
+      doneRow('RQ-C2', 'candidate', { cost_usd: undefined }),
+      doneRow('RQ-T1', 'control'),
+      doneRow('RQ-T2', 'control'),
+    ]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const d = res.report.metric_delta;
+    expect(d.column).toBe('cost_usd_mean');
+    expect(d.candidate).toBeNull();
+    expect(d.control).toBeCloseTo(0.25, 6);
+    expect(d.observed_delta).toBeNull();
+    expect(d.bound_met).toBeNull();
+    expect(d.reason).toBe('column-unmeasured');
+  });
+
+  it('prints the metric_delta line in human output', async () => {
+    journalCanary();
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
+    const out = logs.join('\n');
+    expect(out).toContain('metric_delta name=merge-rate column=merge_rate');
+    expect(out).toContain('observed_delta=0');
+    expect(out).toContain('bound_met=false');
   });
 });
