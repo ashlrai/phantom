@@ -1928,9 +1928,10 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   repository since the corpus describes this install's phantom
   checkout — and the regression-test supply seam's dormancy, the
   DRIVER-3 restockTestQueue/generateTestSupply pair that mints
-  RQ-TESTSUPPLY- P1 missing-case batches but has no production caller
-  and no candidate producer (candidates are caller-supplied {repo,
-  file, title} triples no journal records), read against the runs
+  RQ-TESTSUPPLY- P1 missing-case batches behind the manual-only
+  `phm fleet test-restock` consumer with an empty declared corpus
+  (candidates are caller-supplied {repo, file, title} triples no
+  journal records), read against the runs
   dir's retained queue/router-queue.md window: zero recorded
   RQ-TESTSUPPLY- job ids means the designed supply never queued work,
   otherwise only visible by reading the seam's source and the queue
