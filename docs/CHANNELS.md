@@ -933,6 +933,38 @@ store `degraded`, or an `ok` journal read whose bounded projection omitted
 valid stored rows, reports `degraded` since pending is then a floor over
 the retained window; both stores `missing` reports `missing`; a throwing
 read reports `unavailable` — never an empty list passed off as fact) —
+and Slack bridge outbound outcomes no other source can see (the same
+bounded `readSlackOutboundJournal` the improve backlog feed folds at
+recurrence bars: `<runsDir>/slack-bridge/outbound.jsonl` keeps one
+metadata row per `deliverSlackEnvelope` outcome — `sent`, `duplicate`,
+`uncertain` or `refused` with the transport's static reason code, the
+bus topic and the envelope id — written on every outcome including
+refusals that never reach the send store, and one row per claim-notice
+pass the channels slack run tick executed — `completed`, `dry-run`, the
+four unavailable halts or `error`. A `refused` delivery leaves no send
+receipt at all, an `uncertain` one can precede its receipt, and a pass
+that keeps halting on an unreadable board, ledger or snapshot leaves no
+per-pass trace outside this journal, so each adverse row lists here as a
+warn `slack-delivery-refused`, `slack-delivery-uncertain`,
+`slack-notice-pass-halted` or `slack-notice-pass-degraded` item naming
+topic, reason code and pass tallies only — never message text, which the
+journal never writes; delivery retries of one envelope collapse to the
+newest adverse row and repeated halts of one (status, reason) condition
+likewise since a persistently halting tick journals a row per pass;
+`since` the record time and `expiresAt` null — the send waits for a
+decision or a reconcile, the pass for a healthy tick, never a guessed
+deadline; proved `sent`/`duplicate` deliveries, `dry-run` passes and
+`completed` passes with `failed` = 0 never list, an `uncertain` delivery
+may also hold an `attempted` send-store receipt the `slack-sends` source
+already lists — the two cite the same event through different evidence,
+never a dedup claim; deep links `phm agents bus show <envelopeId>` when
+the journaled id satisfies the bus show grammar, `phm channels slack
+status`, `phm channels slack run` for unproven sends and `phm fleet
+claim-notices` for pass rows, and source state mirrors the journal
+read's own — `ok` degrading to `degraded` when the bounded projection
+omitted valid stored rows since pending is then a floor, `missing` and
+`degraded` passing through, a throwing read `unavailable` — never an
+empty list passed off as fact) —
 and Leader-thread
 messages whose Telegram delivery the drain can no longer finish (the same
 `readLeaderThreadUndelivered` read-only scan of the thread log and delivery

@@ -62,7 +62,7 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { readSlackOutboundJournal, type SlackOutboundRow } from '../agents/slack-outbound.js';
+import { readSlackOutboundJournal, slackOutboundRowAdverse, type SlackOutboundAdverseKind, type SlackOutboundRow } from '../agents/slack-outbound.js';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -96,11 +96,8 @@ const MAX_TOPIC_CHARS = 60;
 /** Reason text quoted inside cells: scrubbed, flattened, capped. */
 const MAX_REASON_CHARS = 80;
 
-export type SlackOutboundCellKind =
-  | 'delivery-uncertain'
-  | 'delivery-refused'
-  | 'notice-pass-halted'
-  | 'notice-pass-degraded';
+/** The adverse classes a cell can fold — the journal contract's own classification, shared with the unified inbox. */
+export type SlackOutboundCellKind = SlackOutboundAdverseKind;
 
 export interface SlackOutboundItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet install only. */
@@ -150,35 +147,16 @@ function cleanReason(value: string | undefined): { key: string; text: string | n
   return { key: capped.toLowerCase(), text: capped };
 }
 
-/** Pass statuses that mean the pass never ran its plan — halts and throws. */
-const HALTED_PASS_STATUSES: ReadonlySet<string> = new Set([
-  'board-unavailable', 'ledger-unavailable', 'bindings-unavailable', 'prev-unavailable', 'error',
-]);
-
 /**
  * Pure: classify one validated journal entry into its cell kind, or null
  * for context rows (healthy deliveries and clean passes). The entry
  * already satisfies the journal's own contract — this fold only decides
- * which cells its evidence feeds.
+ * which cells its evidence feeds. The classification itself lives beside
+ * the journal contract (`slackOutboundRowAdverse`) so every consumer
+ * folds the same adverse vocabulary.
  */
 export function slackOutboundRowKind(entry: SlackOutboundRow): { kind: SlackOutboundCellKind; status: string } | null {
-  if (entry.kind === 'delivery') {
-    // 'sent' and 'duplicate' are proved outcomes; only unproved and
-    // refused sends are adverse evidence.
-    if (entry.status === 'uncertain') return { kind: 'delivery-uncertain', status: entry.status };
-    if (entry.status === 'refused') return { kind: 'delivery-refused', status: entry.status };
-    return null;
-  }
-  if (entry.kind === 'notice-pass') {
-    if (HALTED_PASS_STATUSES.has(entry.status)) return { kind: 'notice-pass-halted', status: entry.status };
-    // A completed pass is degraded only when it recorded failed notices
-    // or ledger/snapshot writes; failed = 0 (and dry-run) is context.
-    if (entry.status === 'completed' && (entry.failed ?? 0) > 0) {
-      return { kind: 'notice-pass-degraded', status: entry.status };
-    }
-    return null;
-  }
-  return null;
+  return slackOutboundRowAdverse(entry);
 }
 
 /**
