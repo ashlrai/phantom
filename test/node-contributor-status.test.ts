@@ -279,6 +279,45 @@ describe('phm node contributor status reads the local registry', () => {
     ]);
   });
 
+  it('names the beat --watch recovery for a session-live node whose heartbeat went stale', async () => {
+    // renewClaim re-arms expiresAt without touching heartbeatAt, so a node kept
+    // alive only by claim renewals stays session-live while the router's
+    // freshness window closes — the same renew-only state `phm node status`
+    // marks "live (heartbeat stale)" (node-status-heartbeat-stale.test.ts).
+    // contributor status's localNodes must name the restoring beat, not the
+    // expired-session rejoin a bare `join --watch` would print.
+    const realNow = Date.now();
+    let now = realNow - 320_000; // heartbeatAt lands past NODE_OFFLINE_MS
+    const nodes = new DriveNodes(new LocalNodesStore(nodesDir()), { now: () => now });
+    const session = nodes.join('mini-8gb', { owners: ['mason'], caps: ['build'] });
+    expect(session).not.toBeNull();
+    const beat = nodes.heartbeat(session!, {});
+    nodes.enqueue('held-job', { owner: 'mason' });
+    const claim = nodes.claim(beat!.leader!, session!, 'held-job');
+    expect(claim).not.toBeNull();
+    // Renew the claim every 25 s: session and claim stay live, heartbeatAt
+    // stays at the join — past NODE_OFFLINE_MS the node stops routing new work.
+    while (now < realNow - 20_000) {
+      now += 25_000;
+      expect(nodes.renewClaim(claim!)).not.toBeNull();
+    }
+    const { out } = await statusJson();
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'mini-8gb', sessionLive: true, routingLive: false,
+      recovery: `phm node beat --node mini-8gb --session ${session!.session} --watch`,
+    })]);
+    // Text mode renders the same verdict the status/list node line prints.
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), localLanes: { platform: 'linux', configPath: join(dir, 'absent-local-lanes.json'),
+        endpoint: { fetch: (async () => new Response('nope', { status: 503 })) as unknown as typeof fetch } } })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    expect(body).toContain('live (heartbeat stale)');
+    expect(body).toContain(`run: phm node beat --node mini-8gb --session ${session!.session} --watch`);
+  });
+
   it('answers localNodes:null when the store file is corrupt — unknown, never []', async () => {
     mkdirSync(nodesDir(), { recursive: true });
     writeFileSync(join(nodesDir(), 'nodes.json'), 'not a nodes state', { mode: 0o600 });
