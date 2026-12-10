@@ -674,6 +674,8 @@
 /test/improve-ci-boundary-sync-backlog.test.ts @masonwyatt23
 /test/improve-ci-metrics-backlog.test.ts @masonwyatt23
 /test/improve-ci-rerun-backlog.test.ts @masonwyatt23
+/test/improve-ci-rerun-pass-backlog.test.ts @masonwyatt23
+/test/improve-ci-rerun-pass-journal.test.ts @masonwyatt23
 /test/improve-claim-bindings-backlog.test.ts @masonwyatt23
 /test/improve-claim-notice-state-backlog.test.ts @masonwyatt23
 /test/improve-claude-recovery-backlog.test.ts @masonwyatt23

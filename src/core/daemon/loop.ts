@@ -4880,8 +4880,33 @@ export async function tick(
         (!lastCiLaunch || Date.now() - Date.parse(lastCiLaunch.since) >= Math.max(1, ci.intervalMinutes ?? 10) * 60_000)) {
       launchOffTickJob('ci-rerun', async signal => {
         const { runCiRerunMaintenance } = await import('../fleet/ci-rerun.js');
-        const status = await runCiRerunMaintenance({ repos: ci.repos!, maxPerHour: ci.maxPerHour, signal });
+        const { appendCiRerunPass, appendCiRerunPassError } = await import('../improve/ci-rerun-pass-journal.js');
+        let status;
+        try {
+          status = await runCiRerunMaintenance({ repos: ci.repos!, maxPerHour: ci.maxPerHour, signal });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead maintenance pass leaves
+          // a durable trace instead of only the tick ledger's error bit.
+          try {
+            appendCiRerunPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
         if (signal.aborted) return skipTickPhase('ci-rerun: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and the pass-level
+        // outcomes no other surface carries across time (per-repo
+        // passError recurrence, analyzer partial-input errors, a
+        // kill-gated enqueue path, a saturated hourly budget) stop
+        // looking identical to a healthy quiet pass — status.json is
+        // overwritten each pass and the event journal never sees them.
+        // Journal BEFORE the passError throw below so the row records
+        // the per-repo tallies the thrown settle discards. A journal
+        // problem must never surface as a pass failure.
+        try {
+          appendCiRerunPass(status);
+        } catch { /* pass journal is observability only */ }
         // The pass isolates per-repo failures instead of throwing: a repo
         // whose maintenance threw records passError (report.errors stays the
         // analyzer's own partial-input markers, never a pass failure). The

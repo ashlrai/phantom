@@ -74,7 +74,26 @@ per-repo status object rather than a `state`: an aborted pass settles
 `skipped`, and any repo whose maintenance threw — marked `passError` on
 its status record, distinct from the analyzer's own `errors`
 partial-input markers — settles the run `degraded` naming each failed
-repo. `model-race` reports a `ModelRaceSyncResult` `reason` rather than a
+repo. Every completed pass also journals one bounded
+`{v:1, at, state, signals[], detail}` row to
+`metrics/improve-ci-rerun.jsonl`
+(`src/core/improve/ci-rerun-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the aggregate per-repo tallies plus the bounded failing-repo list and
+first error excerpt; a pass that throws before reporting journals a
+`pass-error` row instead. Pass-level outcomes no other surface carries
+across time — per-repo `passError` recurrence, analyzer
+partial-input `errors`, a `kill-on-or-unknown` `queueBlocked` gate
+holding fix enqueues, an hourly `maxPerHour` budget saturating —
+signal on their rows (`repo-pass-error`, `repo-errors`,
+`queue-blocked`, `cap-saturated`, plus the defensive `pass-aborted`
+and `no-repos`), and `ci-rerun-pass-backlog.ts` folds recurring ones —
+three adverse rows across two UTC days, the signal still seen inside
+the last day, no clean pass since — into `improve discover`, so a
+rerun pipeline degrading repo by repo stops looking identical to a
+healthy quiet window. There is no stall item: the job launches only
+while `ciRerun.repos` is configured on the cadence, so silence is a
+designed absence. `model-race` reports a `ModelRaceSyncResult` `reason` rather than a
 `state`: a `raced` pass settles ok, the pre-spend gate reasons
 (`disabled`, `aborted`, `daily-cap`, `min-interval`, `no-candidates`,
 `no-judge`, `engine-unavailable:*`) settle `skipped`, and
@@ -851,7 +870,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `prompt-eval-sync` | 2 min          | `TICK_PHASE_PROMPT_EVAL_SYNC_MS`; resident off-tick prompt-arm eval → promotions-registry refresh feed |
 | `retro-sweep-sync` | 5 min           | `TICK_PHASE_RETRO_SWEEP_SYNC_MS`; resident off-tick retro sweep + nightly retro, freshness-gated |
 | `model-race`      | 30 min           | `TICK_PHASE_MODEL_RACE_MS`; sampled local-vs-frontier race, `foundry.modelRacing`-gated; journals each pass to `metrics/improve-model-race.jsonl` |
-| `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
+| `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance; journals each pass to `metrics/improve-ci-rerun.jsonl` |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |
 | `node-bridge`    | 30 s             | `TICK_PHASE_NODE_BRIDGE_MS`; resident single-flight background job, no abort grace; journals each pass to `metrics/node-bridge.jsonl` |

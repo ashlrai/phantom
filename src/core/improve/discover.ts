@@ -4408,6 +4408,7 @@ import { cutoffCaptureBacklogItems } from './cutoff-capture-backlog.js';
 import { ideationOutcomeBacklogItems } from './ideation-outcome-backlog.js';
 import { ideationTickBacklogItems } from './ideation-tick-backlog.js';
 import { ciRerunBacklogItems } from './ci-rerun-backlog.js';
+import { ciRerunPassBacklogItems } from './ci-rerun-pass-backlog.js';
 import { pulseSyncBacklogItems } from './pulse-sync-backlog.js';
 import { ciMetricsBacklogItems } from './ci-metrics-backlog.js';
 import { lostLaunchBacklogItems } from './lost-launch-backlog.js';
@@ -5157,6 +5158,38 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the recurring bar inside the journal's own 7-day window and only for
   // the repository the rows name.
   await feed('ciRerunBacklogItems', () => ciRerunBacklogItems({ repo }));
+
+  // CI-rerun maintenance pass journal
+  // (<runs>/metrics/improve-ci-rerun.jsonl): the daemon's ci-rerun
+  // off-tick job — runCiRerunMaintenance on the
+  // ciRerun.intervalMinutes cadence while ciRerun.repos is
+  // configured, re-analyzing each repo's CI baseline, firing
+  // probable-flake reruns under the hourly cap, draining verdict
+  // reads and enqueueing fixes when authority allows — ended in a
+  // per-repo status object the off-tick job read for one bit
+  // (passError → throw) and dropped: ci-reruns/status.json is
+  // overwritten every pass and the event journal never sees pass
+  // outcomes, so a repo whose whole maintenance pass threw, analyzer
+  // partial-input errors, a kill-gated enqueue path or a saturated
+  // hourly budget looked identical to a healthy quiet pass, and a
+  // pass that threw before reporting left only the tick ledger's
+  // error bit. appendCiRerunPass now journals every completed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that threw before
+  // reporting; a signal cell ('pass-error', 'pass-aborted',
+  // 'repo-pass-error', 'repo-errors', 'queue-blocked',
+  // 'cap-saturated', 'no-repos') emits only at the recurring bars of
+  // three adverse rows across two distinct UTC days inside the
+  // window AND only while the signal's last sighting sits inside the
+  // 24-hour recency bound with no clean pass after it — a recovered
+  // condition never queues a session. There is deliberately no stall
+  // item: the pass launches only while ciRerun.repos is configured
+  // on the off-tick cadence, so silence is a designed absence this
+  // fold cannot distinguish from a dead daemon. A missing journal
+  // reads as empty while an unreadable one emits the degraded-source
+  // item alone, and items emit only for the fleet's own repository
+  // since the journal describes this install's machinery.
+  await feed('ciRerunPassBacklogItems', () => ciRerunPassBacklogItems({ repo }));
 
   // Pulse-sync pass journal: the resident daemon's runPulseSync result was
   // computed and discarded every owned tick — a dead endpoint, a refused
