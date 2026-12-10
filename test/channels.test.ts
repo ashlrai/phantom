@@ -9,6 +9,7 @@ import {
   channelKindForSource,
 } from '../src/core/fleet/channels.js';
 import { appendInboxEntry } from '../src/core/fleet/mason-inbox.js';
+import { replyTextHash } from '../src/core/fleet/mason-outbox.js';
 import { writeEmailDropConfig } from '../src/core/comms/email-drop-config.js';
 import { loadConfig } from '../src/core/config.js';
 import { cmdChannels } from '../src/cli/channels.js';
@@ -274,6 +275,73 @@ describe('channels status', () => {
     writeFileSync(join(ledger, 'teammate-replies.json'), '{broken');
     const degradedReplies = await buildChannelsStatus({ homeDir: root, runsDir });
     expect(degradedReplies.channels.find((c) => c.kind === 'imessage')!.pendingOutbound).toBe('unknown');
+  });
+
+  it('counts leader replies owed an iMessage send in pendingOutbound', async () => {
+    const root = useHome();
+    const runsDir = join(root, '.ashlr-runs');
+    const imessageDir = join(runsDir, 'imessage');
+    mkdirSync(imessageDir, { recursive: true });
+    const hash = replyTextHash;
+    const fresh = new Date().toISOString();
+    const stale = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    const rows = [
+      { at: '2026-11-07T10:00:00.000Z', hash: 'start', status: 'baseline' },
+      // Last row 'failed' — the next live pass retries it: queued outbound.
+      { at: '2026-11-07T10:00:00.000Z', hash: hash('the deploy is green'), status: 'pending' },
+      { at: '2026-11-07T10:05:00.000Z', hash: hash('the deploy is green'), status: 'failed' },
+      // Resolved 'sent' claim — never outbound queue.
+      { at: '2026-11-07T10:00:00.000Z', hash: hash('already sent'), status: 'pending' },
+      { at: '2026-11-07T10:01:00.000Z', hash: hash('already sent'), status: 'sent' },
+      // Stale 'pending' — orphaned: claimed forever, no pass retries it.
+      { at: stale, hash: hash('standup moved to 9'), status: 'pending' },
+      // Fresh 'pending' — a send mid-flight, not queued.
+      { at: fresh, hash: hash('mid-send reply'), status: 'pending' },
+      // 'baseline' rows are resolved bookkeeping.
+      { at: '2026-11-07T10:00:00.000Z', hash: hash('baselined reply'), status: 'baseline' },
+    ];
+    writeFileSync(join(imessageDir, 'leader-sent.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+    mkdirSync(join(runsDir, 'leader'), { recursive: true });
+    writeFileSync(join(runsDir, 'leader', 'MASON-OUTBOX.md'),
+      '## 2026-11-07T09:30:00Z\nalready sent\n\n## 2026-11-07T11:00:00Z\nfresh reply never attempted\n\n## 2026-11-07T09:00:00Z\nstandup moved to 9\n');
+    const status = await buildChannelsStatus({ homeDir: root, runsDir });
+    const imessage = status.channels.find((c) => c.kind === 'imessage')!;
+    // One failed retry plus one never-claimed outbox reply; sent, baseline,
+    // orphaned and in-flight pending rows never count as outbound queue.
+    expect(imessage.pendingOutbound).toBe(2);
+  });
+
+  it('reports unknown iMessage pendingOutbound when the leader-replies ledger cannot be proven', async () => {
+    const root = useHome();
+    const runsDir = join(root, '.ashlr-runs');
+    const imessageDir = join(runsDir, 'imessage');
+    mkdirSync(imessageDir, { recursive: true });
+    // A torn row degrades the fold — owed counts become floors the bare
+    // pendingOutbound cannot express, so the leg reports unknown.
+    writeFileSync(join(imessageDir, 'leader-sent.jsonl'),
+      JSON.stringify({ at: '2026-11-07T10:00:00.000Z', hash: 'start', status: 'baseline' }) + '\n' +
+      'this line is not json\n');
+    let status = await buildChannelsStatus({ homeDir: root, runsDir });
+    expect(status.channels.find((c) => c.kind === 'imessage')!.pendingOutbound).toBe('unknown');
+    // An unreadable ledger is unknown the same way.
+    rmSync(join(imessageDir, 'leader-sent.jsonl'));
+    mkdirSync(join(imessageDir, 'leader-sent.jsonl'), { recursive: true });
+    status = await buildChannelsStatus({ homeDir: root, runsDir });
+    expect(status.channels.find((c) => c.kind === 'imessage')!.pendingOutbound).toBe('unknown');
+  });
+
+  it('reports unknown iMessage pendingOutbound when unclaimed coverage is partial', async () => {
+    const root = useHome();
+    const runsDir = join(root, '.ashlr-runs');
+    const imessageDir = join(runsDir, 'imessage');
+    mkdirSync(imessageDir, { recursive: true });
+    writeFileSync(join(imessageDir, 'leader-sent.jsonl'),
+      JSON.stringify({ at: '2026-11-07T10:00:00.000Z', hash: 'start', status: 'baseline' }) + '\n');
+    // `leader` as a file makes both outbox journal reads fail ENOTDIR — the
+    // outbox coverage degrades, so the unclaimed set is only a proven floor.
+    writeFileSync(join(runsDir, 'leader'), 'not a directory');
+    const status = await buildChannelsStatus({ homeDir: root, runsDir });
+    expect(status.channels.find((c) => c.kind === 'imessage')!.pendingOutbound).toBe('unknown');
   });
 
   it('marks iMessage not-ready with the honest next step when chat.db is absent', async () => {
