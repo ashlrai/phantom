@@ -210,6 +210,7 @@ export interface TrainObservation {
   autorunOff: KillObservation;
   masterSha: string;
   masterVersion: string;
+  nominatedMajor?: { version: string; masterSha: string; headSha: string; taggedAt: string };
   cadenceMinutes: number;
   lastTaggedAt: string | null;
   aheadBy: number;
@@ -310,6 +311,7 @@ export interface TrainState {
 }
 
 export const ENQUEUE_PULL_REQUEST = 'mutation($pullRequestId:ID!){enqueuePullRequest(input:{pullRequestId:$pullRequestId}){mergeQueueEntry{position state}}}';
+const ENQUEUE_NOMINATED_MAJOR = 'mutation($pullRequestId:ID!,$expectedHeadOid:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$pullRequestId,expectedHeadOid:$expectedHeadOid}){mergeQueueEntry{position state}}}';
 /**
  * MERGE method only: a base merge commit on top of the head, never a rewrite
  * or force-push. expectedHeadOid pins the exact observed head so a head that
@@ -585,6 +587,11 @@ export function refusePublishIfSuccessorConflict(writes: ReleaseWrite[], observe
 
 type OpenReleasePr = TrainObservation['openReleasePr'];
 
+function isNextCanonicalMajor(current: string, proposed: string): boolean {
+  const major = Number(current.split('.')[0]) + 1;
+  return Number.isSafeInteger(major) && proposed === `${major}.0.0`;
+}
+
 /** A green, mergeable, unqueued release-please PR for exactly `version`. */
 function readyReleasePr(pr: OpenReleasePr, checks: TrainObservation['pullChecks'], version: string): NonNullable<OpenReleasePr> | null {
   const ready = pr !== null && checks !== null && pr.state === 'OPEN' && !pr.queued && pr.version === version
@@ -738,6 +745,7 @@ export function assertReleaseWrite(write: ReleaseWrite): void {
       if (body.variables?.expectedHeadOid !== undefined) throw new Error('refusing release enqueue');
       return;
     }
+    if (body.query === ENQUEUE_NOMINATED_MAJOR && SHA.test(body.variables?.expectedHeadOid ?? '')) return;
     if (body.query === UPDATE_PULL_REQUEST_BRANCH) {
       if (!SHA.test(body.variables?.expectedHeadOid ?? '')) throw new Error('refusing release branch sync');
       return;
@@ -897,8 +905,18 @@ export function buildTrain(input: TrainObservation): TrainPlan {
   const pr = input.openReleasePr;
   const checks = input.pullChecks;
   if (fixForwardDue(input, headTag)) return fixForward(input, headTag, expected, cadenceDue);
-  const ready = cadenceDue ? readyReleasePr(pr, checks, expected) : null;
-  if (ready && !ready.branchSyncUnknown) writes.push(ready.branchSyncDue ? syncReleasePullRequest(ready.nodeId, ready.headSha) : enqueueReleasePullRequest(ready.nodeId));
+  const nomination = input.nominatedMajor;
+  const major = nomination && isNextCanonicalMajor(input.masterVersion, nomination.version) && nomination.version === pr?.version
+    && nomination.masterSha === input.masterSha && nomination.headSha === pr?.headSha;
+  const due = major ? Date.parse(input.now) - Date.parse(nomination.taggedAt) >= minutes * 60_000 : cadenceDue;
+  const ready = due ? readyReleasePr(pr, checks, major ? nomination.version : expected) : null;
+  if (ready && !ready.branchSyncUnknown) {
+    if (ready.branchSyncDue) writes.push(syncReleasePullRequest(ready.nodeId, ready.headSha));
+    else if (major) writes.push({ method: 'POST', path: 'graphql', body: {
+      query: ENQUEUE_NOMINATED_MAJOR, variables: { pullRequestId: ready.nodeId, expectedHeadOid: ready.headSha },
+    } });
+    else writes.push(enqueueReleasePullRequest(ready.nodeId));
+  }
 
   const row = input.releases.find((release) => release.tag_name === headTag.name) ?? null;
   const names = row?.assets.map((asset) => asset.name) ?? [];
@@ -1192,6 +1210,14 @@ export async function releasePrMergeQueueState(
   return { queued: false, ejectedAt, headCommittedAt };
 }
 
+function nativeReleaseChecksPassed(runs: NonNullable<Awaited<ReturnType<typeof listLatestActionsCheckRuns>>>): boolean {
+  const children = ['Fast gate (typecheck + affected tests)', 'Fast gate (windows 1/2)', 'Fast gate (windows 2/2)', 'Fast gate (macos)'];
+  return children.every(name => {
+    const matches = runs.filter(run => run.name === name && run.appId === ACTIONS_APP_ID);
+    return matches.length > 0 && matches.every(run => run.status === 'completed' && run.conclusion === 'success');
+  });
+}
+
 export async function observeTrain(
   read: (path: string) => Promise<unknown>,
   now = new Date().toISOString(),
@@ -1299,6 +1325,7 @@ export async function observeTrain(
   });
   if (candidates.length > 1) throw new Error('multiple open release pull requests');
   let openReleasePr: TrainObservation['openReleasePr'] = null;
+  let nominatedMajor: TrainObservation['nominatedMajor'];
   const listed = record(candidates[0]);
   if (listed && Number.isSafeInteger(listed.number)) {
     const detail = record(await read(`repos/${REPOSITORY}/pulls/${Number(listed.number)}`));
@@ -1313,6 +1340,22 @@ export async function observeTrain(
     // authority is the required-check judgment below plus GitHub's own rules.
     const mergeable = detail?.mergeable === true ? 'MERGEABLE' : detail?.mergeable === false ? 'CONFLICTING' : 'UNKNOWN';
     openReleasePr = { number: Number(listed.number), nodeId, version, headSha, headRef, mergeable, state: pullState, queued: false, queueEjectedAt: null, headCommittedAt: null, branchSyncDue: false };
+    if (detail && detail.state === 'open' && detail.draft === false && detail.merged_at === null
+      && title === `chore(master): release ${version}` && isNextCanonicalMajor(masterVersion, version)
+      && headRef === 'release-please--branches--master--components--phantom'
+      && record(record(detail.head)?.repo)?.full_name === REPOSITORY
+      && record(record(detail.base)?.repo)?.full_name === REPOSITORY && record(detail.base)?.ref === 'master') {
+      // The cadence module belongs to the hosted checkout. Installed CLI consumers
+      // can inspect train state without including or loading the hosted scheduler.
+      const scheduler = new URL('../../../.github/scripts/release-cadence.mjs', import.meta.url);
+      if (head?.ancestry === 'ancestor' && head.committedAt && import.meta.url.endsWith('/src/core/release/train.ts') && existsSync(scheduler)
+        && await readPackageVersionAt(read, headSha) === version) {
+        const { containsActiveMajorNomination } = await import(scheduler.href);
+        const approved = await containsActiveMajorNomination(read, `repos/${REPOSITORY}`, masterVersion,
+          current !== null, head.tag, head.sha, masterSha, headSha, version);
+        if (approved === true) nominatedMajor = { version, masterSha, headSha, taggedAt: head.committedAt };
+      }
+    }
   }
   // Required check names are shared by the release-PR head, the admitted
   // candidate and the fix-forward master read; fetch the ruleset evidence once.
@@ -1351,7 +1394,11 @@ export async function observeTrain(
     }
     // Only required checks gate the enqueue: advisory Actions runs (dependency
     // audit, Vercel-adjacent jobs) neither block nor substitute for Merge Gate.
-    const prCi = await requiredCiOnSha(read, openReleasePr.headSha, await requiredNames());
+    const names = await requiredNames();
+    const runs = await listLatestActionsCheckRuns(read, openReleasePr.headSha);
+    const prCi = runs ? judgeRequiredChecks(names, runs) : 'unknown';
+    if (nominatedMajor && (!runs || !nativeReleaseChecksPassed(runs)
+      || await requiredCiOnSha(read, masterSha, names) !== 'green')) nominatedMajor = undefined;
     pullChecks = { pending: prCi === 'pending' ? 1 : 0, failing: prCi === 'red' || prCi === 'unknown' ? 1 : 0 };
   }
   const version = head ? head.tag.slice(1) : masterVersion;
@@ -1387,7 +1434,7 @@ export async function observeTrain(
     ? await requiredCiOnSha(read, masterSha, await requiredNames()) : undefined;
   return {
     now, fleetKill: kill.fleet, autorunOff: kill.autorun,
-    masterSha, masterVersion, cadenceMinutes, lastTaggedAt, aheadBy, tags, head, skippedTags, releases,
+    masterSha, masterVersion, nominatedMajor, cadenceMinutes, lastTaggedAt, aheadBy, tags, head, skippedTags, releases,
     openReleasePr, pullChecks, candidateCi, build: found.build, buildPending: found.pending, pushCiRed: found.pushCiRed,
     ...(masterCi ? { masterCi } : {}),
     attest: attested.attest, attestPending: attested.pending, audit: audited.audit, auditPending: audited.pending,
@@ -1711,6 +1758,13 @@ async function main(): Promise<number> {
     for (const write of writes) {
       if (!allowReleasePrDispatch(write.path)) continue;
       assertReleaseWrite(write);
+      if (observed.nominatedMajor && write.path === 'graphql') {
+        const fresh = await observeTrain(githubRead);
+        if (fresh.masterSha !== observed.masterSha || !fresh.nominatedMajor ||
+          !buildTrain(fresh).writes.some(candidate => JSON.stringify(candidate) === JSON.stringify(write))) {
+          throw new Error('release nomination or eligibility changed');
+        }
+      }
       gh(write.method, write.path, write.body);
     }
     if (writes.some((write) => write.method === 'PATCH')) state = markWritesApplied(state);

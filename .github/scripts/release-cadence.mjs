@@ -49,22 +49,24 @@ export function previousPatch(version) {
 // or downgraded Release-As value falls back to nextPatch so release-please.yml's
 // exact-version check fails closed on the mismatch.
 const RELEASE_AS_TRAILER = /^\s*Release-As:\s*v?([^\s]+)\s*$/gim;
-export function expectedReleaseVersion(currentVersion, commits = []) {
-  const patch = nextPatch(currentVersion);
-  const major = nextMajor(currentVersion);
+function latestReleaseAs(commits) {
   let nominated = null;
   for (const entry of commits) {
     const message = typeof entry === 'string' ? entry : entry?.commit?.message;
     if (typeof message !== 'string') continue;
     const matches = [...message.matchAll(RELEASE_AS_TRAILER)].map(match => match[1]);
     if (matches.length === 0) continue;
-    // Match pinned Release Please (first Release-As per commit) while failing
-    // closed when a single commit carries conflicting Release-As footers.
-    const unique = new Set(matches);
-    nominated = unique.size === 1 ? matches[0] : null;
+    nominated = new Set(matches).size === 1 ? { version: matches[0], sha: entry?.sha } : null;
   }
-  return nominated === major ? major : patch;
+  return nominated;
 }
+
+export function expectedReleaseVersion(currentVersion, commits = []) {
+  const patch = nextPatch(currentVersion);
+  const major = nextMajor(currentVersion);
+  return latestReleaseAs(commits)?.version === major ? major : patch;
+}
+
 export function cadenceMinutes(raw = '30') {
   assert.match(raw, /^[1-9]\d*$/, 'invalid release cadence');
   const minutes = Number(raw);
@@ -311,6 +313,26 @@ async function readCompareCommits(read, base, fromSha, toSha, compare) {
     if (collected.length >= aheadBy || pageData.commits.length < COMPARE_PAGE_SIZE) break;
   }
   return { complete: collected.length >= aheadBy, commits: collected };
+}
+
+// The hosted train uses the same protected-master nomination window as Release PR.
+// A release PR must also contain the latest nominating commit in that window.
+export async function containsActiveMajorNomination(read, base, masterVersion, currentTagPresent, headTag, tagSha, masterSha, prSha, version) {
+  const baseline = currentTagPresent ? masterVersion : previousPatch(masterVersion);
+  if (!baseline || headTag !== `v${baseline}` || version !== nextMajor(masterVersion)) return false;
+  const compare = await read(`${base}/compare/${tagSha}...${masterSha}`);
+  if (compare?.status !== 'ahead' || !Number.isSafeInteger(compare.ahead_by) || compare.ahead_by <= 0) return false;
+  const { complete, commits } = await readCompareCommits(read, base, tagSha, masterSha, compare);
+  if (!complete || commits.length !== compare.ahead_by || commits.at(-1)?.sha !== masterSha) return false;
+  const shas = new Set();
+  for (const row of commits) {
+    if (!SHA.test(row?.sha ?? '') || shas.has(row.sha) || typeof row.commit?.message !== 'string') return false;
+    shas.add(row.sha);
+  }
+  const nomination = latestReleaseAs(commits);
+  if (nomination?.version !== version) return false;
+  const included = await read(`${base}/compare/${nomination.sha}...${prSha}`);
+  return included?.status === 'ahead' || included?.status === 'identical';
 }
 
 /**
