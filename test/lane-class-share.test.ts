@@ -53,7 +53,7 @@ describe('lane class share', () => {
     // --hours=<N> is the inline spelling of the same flag; it reports the
     // identical window the separate form does.
     expect(await cmdFleetClassShare(['--hours=3', '--json'], read, now)).toBe(0);
-    expect(JSON.parse(String(output.mock.calls[1]![0]))).toMatchObject({ hours: 3 });
+    expect(JSON.parse(String(output.mock.calls[1]![0]))).toMatchObject({ hours: 3, ledgerTruncated: false });
     read.mockClear();
     for (const args of [['--hours', '0'], ['--hours'], ['--wat'], ['--json', '--json'],
       ['--hours='], ['--hours=0'], ['--hours=abc'], ['--hours=3', '--hours=4'], ['--json=x']]) {
@@ -70,10 +70,11 @@ describe('lane class share', () => {
       writeFileSync(path, '');
       truncateSync(path, 32 * 1024 * 1024 + 1);
       appendFileSync(path, `\n${JSON.stringify(row('RQ-PHX-TAILBOUND', 'launch'))}\n${JSON.stringify(row('RQ-PHX-TAILBOUND', 'finish', { tokens_total: 50 }))}\n`);
-      expect(await readClassShareJobs()).toContain('RQ-PHX-TAILBOUND');
+      expect((await readClassShareJobs()).text).toContain('RQ-PHX-TAILBOUND');
       const output = vi.spyOn(console, 'log').mockImplementation(() => {});
       expect(await cmdFleetClassShare(['--json'], undefined, now)).toBe(0);
       const report = JSON.parse(String(output.mock.calls[0]![0]));
+      expect(report.ledgerTruncated).toBe(true);
       expect(report.rows).toContainEqual({ lane: 'codex-personal', class: 'phx', launches: 1, tokens_total: 50, prs_opened: 0, prs_merged: 0 });
     } finally {
       rmSync(path, { force: true });
@@ -88,13 +89,24 @@ describe('lane class share', () => {
       const prior = process.env.ASHLR_RUNS_DIR;
       process.env.ASHLR_RUNS_DIR = dir;
       try {
-        expect(await readClassShareJobs()).toContain('RQ-PHX-ENVRUNS');
+        expect((await readClassShareJobs()).text).toContain('RQ-PHX-ENVRUNS');
       } finally {
         if (prior === undefined) delete process.env.ASHLR_RUNS_DIR; else process.env.ASHLR_RUNS_DIR = prior;
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('discloses a retained-tail read as ledgerTruncated in JSON and a note in text', async () => {
+    const jobs = JSON.stringify(row('RQ-PHX-test', 'launch'));
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const read = async () => ({ text: jobs, truncated: true });
+    expect(await cmdFleetClassShare(['--json'], read, now)).toBe(0);
+    expect(JSON.parse(String(output.mock.calls[0]![0]))).toMatchObject({ ledgerTruncated: true });
+    expect(await cmdFleetClassShare([], read, now)).toBe(0);
+    expect(String(output.mock.calls[1]![0]).split('\n')[0])
+      .toBe('Job history covered only the newest 32 MiB of metrics/jobs.jsonl; older rows were not counted.');
   });
 
   it('reports unavailable metrics without leaking the source error', async () => {

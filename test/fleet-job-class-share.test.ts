@@ -89,6 +89,7 @@ describe('cmdFleetJobClassShare', () => {
     expect(await cmdFleetJobClassShare(['--root', root, '--json'], undefined, now)).toBe(0);
     const report = JSON.parse(String(output.mock.calls[0]![0]));
     expect(report.malformed).toBe(2);
+    expect(report.ledgerTruncated).toBe(false);
     expect(report.rows).toHaveLength(4);
     expect(report.rows.at(-1)).toEqual({ lane: 'total', jobs: 6, tokens: 11300, author_pct: 78.8, drain_pct: 4.4, real_pct: 16.8 });
     expect(report.rows.find((r: { lane: string }) => r.lane === 'codex-personal')).toMatchObject({ author_pct: 86, real_pct: 14 });
@@ -151,10 +152,22 @@ describe('cmdFleetJobClassShare', () => {
     expect(await cmdFleetJobClassShare(['--root', root, '--json'], undefined, now)).toBe(0);
     const report = JSON.parse(String(output.mock.calls[0]![0]));
     expect(report.malformed).toBe(0);
+    expect(report.ledgerTruncated).toBe(true);
     expect(report.rows).toEqual([
       { lane: 'claude', jobs: 1, tokens: 123, author_pct: 0, drain_pct: 0, real_pct: 100 },
       { lane: 'total', jobs: 1, tokens: 123, author_pct: 0, drain_pct: 0, real_pct: 100 },
     ]);
+  });
+
+  it('discloses a retained-tail read as ledgerTruncated in JSON and a note in text', async () => {
+    const jobs = row('RQ-PHX-test', 'finish', { tokens_total: 10 });
+    const read = async () => ({ text: jobs, truncated: true });
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdFleetJobClassShare(['--json'], read, now)).toBe(0);
+    expect(JSON.parse(String(output.mock.calls[0]![0]))).toMatchObject({ ledgerTruncated: true });
+    expect(await cmdFleetJobClassShare([], read, now)).toBe(0);
+    expect(String(output.mock.calls[1]![0]).split('\n')[0])
+      .toBe('Job history covered only the newest 32 MiB of metrics/jobs.jsonl; older rows were not counted.');
   });
 
   it('reports unavailable metrics without leaking the source error', async () => {

@@ -23,7 +23,7 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { readJobsTail } from '../core/fleet/report-ledger.js';
+import { jobsLedgerTail, jobsTailNote, readJobsTail, type JobsLedgerRead } from '../core/fleet/report-ledger.js';
 import { isNodePoolLedgerRow } from '../core/fleet/jobs-ledger-dialect.js';
 import { parseLedgerTs } from '../core/metrics/loop.js';
 
@@ -88,11 +88,15 @@ export interface LaneMergesRow {
 export interface LaneMergesReport {
   schema: 'fleet.lane-merges.v1'; generatedAt: string; hours: number;
   source: LaneSourceState; limits: LaneSourceState; malformed: number;
+  /** True when the jobs-ledger read kept only its newest tail; the counts are
+   * a lower bound on the window, not whole history. */
+  ledgerTruncated: boolean;
   lanes: LaneMergesRow[];
 }
 export interface FleetLaneMergesDeps {
-  /** jobs.jsonl text for a runs root; null when the ledger is absent. */
-  readJobs?: (root: string) => Promise<string | null>;
+  /** jobs.jsonl text for a runs root; null when the ledger is absent. A bare
+   * string is a complete read; { text, truncated } carries the retained-tail cut. */
+  readJobs?: (root: string) => Promise<JobsLedgerRead | null>;
   /** slots.json lane targets for a runs root; never guessed. */
   readLimits?: (root: string) => Promise<LaneLimitsRead>;
   now?: () => number;
@@ -117,12 +121,13 @@ async function readBounded(path: string, max: number): Promise<string> {
 }
 
 /** An absent metrics file reports as missing; other read failures propagate.
- * The ledger is append-only, so the read keeps its newest MAX_JOBS_BYTES tail. */
-export async function readLaneMergesJobs(root: string): Promise<string | null> {
+ * The ledger is append-only, so the read keeps its newest MAX_JOBS_BYTES tail;
+ * `truncated` marks that cut so the report can disclose it. */
+export async function readLaneMergesJobs(root: string): Promise<{ text: string; truncated: boolean } | null> {
   const read = await readJobsTail(join(root, 'metrics', 'jobs.jsonl'), MAX_JOBS_BYTES);
   if (read.missing) return null;
   if (read.text === null) throw new Error('unavailable');
-  return read.text;
+  return { text: read.text, truncated: read.truncated };
 }
 
 /** slots.json lane targets; a lane without a readable target simply has none. */
@@ -246,7 +251,9 @@ export async function cmdFleetLaneMerges(args: string[], deps: FleetLaneMergesDe
     console.log(`${usage}\n` +
       'Per lane in the last --hours: launches, unique PR urls and merges, joined\n' +
       'from metrics/jobs.jsonl by job id, plus the slots.json lane limit (unknown\n' +
-      'when no real source read it). Read-only; never dispatches or mutates.');
+      'when no real source read it). Only the newest 32 MiB of the ledger is\n' +
+      'read; ledgerTruncated reports when older rows were cut. Read-only;\n' +
+      'never dispatches or mutates.');
     return 0;
   }
   let root = join(homedir(), '.ashlr-runs');
@@ -283,13 +290,16 @@ export async function cmdFleetLaneMerges(args: string[], deps: FleetLaneMergesDe
     console.error('fleet lane-merges: metrics unavailable');
     return 1;
   }
-  let text: string | null;
+  let ledgerRead: { text: string; truncated: boolean } | null = null;
   try {
-    text = await (deps.readJobs ?? readLaneMergesJobs)(root);
+    const read = await (deps.readJobs ?? readLaneMergesJobs)(root);
+    ledgerRead = read === null ? null : jobsLedgerTail(read);
   } catch {
     console.error('fleet lane-merges: metrics unavailable');
     return 1;
   }
+  const text = ledgerRead?.text ?? null;
+  const truncated = ledgerRead?.truncated ?? false;
   let limitsRead: LaneLimitsRead = { state: 'degraded', limits: new Map() };
   try {
     limitsRead = await (deps.readLimits ?? readLaneMergesLimits)(root);
@@ -311,12 +321,15 @@ export async function cmdFleetLaneMerges(args: string[], deps: FleetLaneMergesDe
     source: text === null ? 'missing' : folded.malformed > 0 ? 'degraded' : 'healthy',
     limits: limitsRead.state,
     malformed: folded.malformed,
+    ledgerTruncated: truncated,
     lanes: folded.lanes,
   };
   if (json) {
     console.log(JSON.stringify(report));
     return 0;
   }
+  const tailNote = jobsTailNote(truncated, MAX_JOBS_BYTES);
+  if (tailNote !== null) console.log(tailNote);
   if (report.lanes.length === 0) {
     console.log(`no lane activity in the last ${plural(hours, 'hour')}${text === null ? ' (jobs ledger missing)' : ''}`);
     return 0;
