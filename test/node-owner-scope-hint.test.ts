@@ -492,3 +492,91 @@ describe('join names the other owner scopes the store knows', () => {
     expect(text.text).not.toContain('also knows owner scopes');
   });
 });
+
+describe('absent result/withdraw under an unknown owner names the scopes the store knows', () => {
+  // `phm node result --job X --owner typo` and `phm node withdraw` answered a
+  // bare `absent` while status, plan, join and the missing-flag refusal all
+  // name the scopes a store does know — the same typo correction, on the two
+  // verbs a contributor reaches for after enqueue. The hint names scopes
+  // only, never which holds the job: another scope's job still answers
+  // absent, so the correction cannot reveal cross-scope work.
+  function scopedStore(): DriveNodes {
+    const nodes = new DriveNodes(new MemoryStore());
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes);
+    return nodes;
+  }
+
+  it('result absent under an unknown owner carries knownScopes, sorted like join', () => {
+    const nodes = scopedStore();
+    executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'ops'], nodes);
+    expect(executeNodeFleet('result', ['--job', 'j9', '--owner', 'typo'], nodes))
+      .toMatchObject({ jobId: 'j9', state: 'absent', knownScopes: ['acme', 'ops'] });
+  });
+
+  it('withdraw absent under an unknown owner carries the same knownScopes', () => {
+    const nodes = scopedStore();
+    expect(executeNodeFleet('withdraw', ['--job', 'j9', '--owner', 'typo'], nodes))
+      .toMatchObject({ jobId: 'j9', state: 'absent', knownScopes: ['acme'] });
+  });
+
+  it('a known owner keeps the bare absent — the job id, not the scope, is the miss', () => {
+    const nodes = scopedStore();
+    // 'acme' is a real scope; j9 simply is not a job under it. Naming scopes
+    // here would misread a job-id typo as an owner typo.
+    for (const out of [
+      executeNodeFleet('result', ['--job', 'j9', '--owner', 'acme'], nodes),
+      executeNodeFleet('withdraw', ['--job', 'j9', '--owner', 'acme'], nodes),
+    ]) {
+      expect(out).toMatchObject({ state: 'absent' });
+      expect(out).not.toHaveProperty('knownScopes');
+    }
+  });
+
+  it('non-absent outcomes never carry knownScopes', () => {
+    const nodes = scopedStore();
+    expect(executeNodeFleet('result', ['--job', 'j1', '--owner', 'typo'], nodes))
+      .toMatchObject({ state: 'absent' });
+    expect(executeNodeFleet('result', ['--job', 'j1', '--owner', 'acme'], nodes))
+      .toMatchObject({ state: 'pending' });
+    expect(executeNodeFleet('result', ['--job', 'j1', '--owner', 'acme'], nodes))
+      .not.toHaveProperty('knownScopes');
+  });
+
+  it('an empty store keeps the bare absent — there is no scope to correct toward', () => {
+    const nodes = new DriveNodes(new MemoryStore());
+    for (const verb of ['result', 'withdraw'] as const) {
+      const args = verb === 'result' ? ['--job', 'j9', '--owner', 'typo'] : ['--job', 'j9', '--owner', 'typo'];
+      const out = executeNodeFleet(verb, args, nodes);
+      expect(out, verb).toMatchObject({ state: 'absent' });
+      expect(out, verb).not.toHaveProperty('knownScopes');
+    }
+  });
+
+  it('the job under a real scope still answers absent — knownScopes names scopes, not the job', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes);
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeFleet('result', ['--job', 'j1', '--owner', 'typo', '--json'], { store })).toBe(0);
+      const parsed = JSON.parse(lines.at(-1)!);
+      expect(parsed).toMatchObject({ command: 'result', jobId: 'j1', state: 'absent', knownScopes: ['acme'] });
+      // The job exists under 'acme', but the reply must not say so — only the
+      // scope list, exactly like status's empty-scope projection: no owner,
+      // result or completion fields that would name where j1 really lives.
+      expect(parsed).not.toHaveProperty('owner');
+      expect(parsed).not.toHaveProperty('result');
+      expect(parsed).not.toHaveProperty('completedBy');
+      lines.length = 0;
+      expect(await cmdNodeFleet('result', ['--job', 'j1', '--owner', 'typo'], { store })).toBe(0);
+      expect(lines.at(-1)).toContain('absent');
+      expect(lines.at(-1)).toContain('this store knows owner scopes: acme');
+      lines.length = 0;
+      expect(await cmdNodeFleet('withdraw', ['--job', 'j1', '--owner', 'typo'], { store })).toBe(0);
+      expect(lines.at(-1)).toContain('This store knows owner scopes: acme');
+    } finally { vi.restoreAllMocks(); }
+  });
+});

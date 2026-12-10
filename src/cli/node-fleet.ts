@@ -1244,7 +1244,13 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         return `Job ${jobId} is held by ${who}; withdraw again once the claim lapses or completes.`;
       }
       case 'completed': return `Job ${jobId} already completed.`;
-      default: return `Job ${jobId} is absent in this owner scope (unknown id or another owner's job).`;
+      default: {
+        // absent under an owner the store does not know carries the same
+        // "this store knows" scope correction result prints.
+        const known = out['knownScopes'] as string[] | undefined;
+        const note = known !== undefined && known.length ? ` This store knows owner scopes: ${known.join(', ')}.` : '';
+        return `Job ${jobId} is absent in this owner scope (unknown id or another owner's job).${note}`;
+      }
     }
   }
   if (verb === 'renew') {
@@ -1445,7 +1451,13 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // the state it describes. Running and completed outcomes are not waiting.
     const wait = state === 'pending' ? enqueuedWords(out['enqueuedAt'], out['asOf']) : null;
     const waited = wait === null ? '' : ` (${wait})`;
-    if (state === 'absent') return `job ${jobId}: absent (no such job in this owner scope)`;
+    if (state === 'absent') {
+      // absent under an owner the store does not know carries the same
+      // "this store knows" scope correction withdraw prints.
+      const known = out['knownScopes'] as string[] | undefined;
+      const note = known !== undefined && known.length ? ` — this store knows owner scopes: ${known.join(', ')}` : '';
+      return `job ${jobId}: absent (no such job in this owner scope)${note}`;
+    }
     if (state === 'pending') return `job ${jobId}: pending${waited}${fix}`;
     if (state === 'running') return `job ${jobId}: ${jobStateWords({ state, claimedBy: out['claimedBy'] as string | undefined })}${fix}`;
     const head = out['producerWithdrawn'] === true ? 'withdrawn by the producer'
