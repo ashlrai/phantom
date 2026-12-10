@@ -87,6 +87,14 @@ describe('phm node measure', () => {
     expect(await cmdNodeMeasure(['extra'], deps(ready))).toBe(2);
   });
 
+  it('refuses a repeated --json instead of silently accepting it', async () => {
+    const lines = capture();
+    expect(await cmdNodeMeasure(['--json', '--json'], deps(ready))).toBe(2);
+    expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'measure',
+      error: { code: 'usage', message: expect.stringContaining('--json') } });
+    expect(await cmdNodeMeasure(['--json', '--json', '--json'], deps(ready))).toBe(2);
+  });
+
   it('reports a measurement failure as an operational error', async () => {
     const lines = capture();
     expect(await cmdNodeMeasure(['--json'], { measure: () => { throw new Error('telemetry denied'); } })).toBe(1);

@@ -328,6 +328,27 @@ describe('ashlr_comms_mason_inbox read', () => {
     const page = payload(await callNativeTool(TOOL_NAME, {}));
     expect(page).toMatchObject({ sourceState: 'degraded', entries: [] });
   });
+
+  it('reports an opened non-file as degraded without reading it, as a zero-sized Windows directory opens', async () => {
+    // POSIX raises EISDIR on the read; Windows reports the directory as zero
+    // bytes, so the descriptor's own kind is the only signal on every host.
+    const read = vi.fn();
+    const close = vi.fn(async () => undefined);
+    vi.resetModules();
+    vi.doMock('node:fs/promises', async (importOriginal) => ({
+      ...await importOriginal<typeof import('node:fs/promises')>(),
+      open: async () => ({ stat: async () => ({ size: 0, isFile: () => false }), read, close }),
+    }));
+    try {
+      const fresh = await import('../src/core/fleet/mason-inbox.js');
+      await expect(fresh.readInboxEntries({ runsDir })).resolves.toEqual({ sourceState: 'degraded', entries: [] });
+      expect(read).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.doUnmock('node:fs/promises');
+      vi.resetModules();
+    }
+  });
 });
 
 describe('handler', () => {

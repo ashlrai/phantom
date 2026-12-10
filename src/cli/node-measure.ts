@@ -25,13 +25,21 @@ export interface NodeMeasureDeps {
 }
 
 export async function cmdNodeMeasure(args: string[], deps: NodeMeasureDeps = {}): Promise<number> {
-  const json = args.includes('--json');
+  // --json is a bare switch: a repeat is a usage error, the same refusal the
+  // fleet, lanes and self-update parsers give a doubled flag — never a
+  // silently accepted second spelling. The first --json is the flag; every
+  // later one lands in `extra` and is named like any other bad argument.
+  const extra: string[] = [];
+  let json = false;
+  for (const a of args) {
+    if (a === '--json' && !json) { json = true; continue; }
+    extra.push(a);
+  }
   const fail = (message: string, fix: string, code: string, exit: number): number => {
     if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'measure', error: { code, message, fix } }));
     else console.error(`${message} Fix: ${fix}`);
     return exit;
   };
-  const extra = args.filter(a => a !== '--json');
   if (extra.length) return fail(`Unknown argument${extra.length === 1 ? '' : 's'} ${extra.join(' ')}.\n${NODE_MEASURE_USAGE}`,
     'Run: phm node measure --help', 'usage', 2);
   let capacity: NodeCapacity;
