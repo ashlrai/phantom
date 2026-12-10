@@ -6,6 +6,10 @@ holds a JSON route with the originating channel, verified sender and message ID.
 Intake runs the shared inbox, secret-shape checks and channel acknowledgement.
 Intake starts no model process. A separate pass answers the job (see Worker).
 Every verb below is `phm fleet cos …`; `ashlr fleet cos …` is the same command.
+Unsettled jobs also surface in the unified comms inbox as the `cos-intake`
+source (`phm comms inbox --source cos-intake`): each `cos-*` queue job whose
+status never settled lists once — waiting, held, claimed-unfinished or
+blocked — until a worker pass, finish or replay settles it.
 
 ## Ask
 

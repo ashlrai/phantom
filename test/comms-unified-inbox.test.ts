@@ -16,7 +16,7 @@ import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type Co
 import { acquireCoordination, COORDINATION_MAX_ROWS, setWorkStatus, type CoordinationView } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { readUnifiedInbox, UNIFIED_INBOX_KINDS, UNIFIED_INBOX_MAX_ITEMS, UNIFIED_INBOX_SOURCES, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type OrchestrationJournalRead, type OrchestrationSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions, type CosDeliveryPending, type CosDeliveryPendingRead, type AutofixIncidentPending, type AutofixIncidentsSourceRead} from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInbox, UNIFIED_INBOX_KINDS, UNIFIED_INBOX_MAX_ITEMS, UNIFIED_INBOX_SOURCES, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type OrchestrationJournalRead, type OrchestrationSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions, type CosDeliveryPending, type CosDeliveryPendingRead, type CosIntakePending, type CosIntakePendingRead, type AutofixIncidentPending, type AutofixIncidentsSourceRead} from '../src/core/comms/unified-inbox.js';
 import '../src/core/comms/unified-inbox-apps-recovery.js';
 import { readUnifiedInboxView } from '../src/web-ui/routes/verse/fleet-inbox/unified-inbox-model.js';
 import type { NeedsYouItem } from '../src/core/verse/workbench-types.js';
@@ -11483,6 +11483,238 @@ describe('readUnifiedInbox cos deliveries', () => {
     const unavailable = await read();
     expect(unavailable.sources['cos-delivery']).toEqual({ state: 'unavailable', pending: null });
     expect(unavailable.items.filter(i => i.source === 'cos-delivery')).toHaveLength(0);
+  });
+});
+
+describe('readUnifiedInbox cos intake', () => {
+  const COS_A = `cos-${'a'.repeat(32)}`;
+  const COS_B = `cos-${'b'.repeat(32)}`;
+  const COS_C = `cos-${'c'.repeat(32)}`;
+  const COS_D = `cos-${'d'.repeat(32)}`;
+  const COS_E = `cos-${'e'.repeat(32)}`;
+  const COS_F = `cos-${'f'.repeat(32)}`;
+  const COS_G = `cos-${'7'.repeat(32)}`;
+  const ATTEMPT = `${COS_F}.replay.123e4567-e89b-42d3-a456-426614174000`;
+  const intakePending = (over: Partial<CosIntakePending> = {}): CosIntakePending => ({
+    id: COS_A, rootId: COS_A, status: 'READY', channel: 'cli',
+    claimOwner: null, claimedAt: null, finishedAt: null,
+    blockedReason: null, replayOf: null, since: null, unfinishedDeps: 0,
+    ...over,
+  });
+  const intakeRead = (over: Partial<CosIntakePendingRead> = {}): CosIntakePendingRead => ({
+    state: 'healthy', items: [], skipped: 0, ...over,
+  });
+  const readIntake = (r: CosIntakePendingRead, extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readCosIntakes: () => r, ...extra });
+
+  it('lists each unsettled status under its own kind with stamps, job citations and acts', async () => {
+    const inbox = await readIntake(intakeRead({
+      items: [
+        intakePending({ id: COS_A, status: 'READY' }),
+        intakePending({ id: COS_B, rootId: COS_B, status: 'HOLD' }),
+        intakePending({ id: COS_C, rootId: COS_C, status: 'CLAIMED', claimOwner: 'cos-worker:test:1',
+          claimedAt: new Date(now - 20 * 60_000).toISOString(),
+          since: new Date(now - 20 * 60_000).toISOString() }),
+        intakePending({ id: COS_D, rootId: COS_D, status: 'BLOCKED', blockedReason: 'model timeout',
+          finishedAt: new Date(now - 40 * 60_000).toISOString(),
+          since: new Date(now - 40 * 60_000).toISOString() }),
+        intakePending({ id: ATTEMPT, rootId: COS_F, status: 'READY',
+          replayOf: COS_F, since: new Date(now - 5 * 60_000).toISOString() }),
+      ],
+    }));
+    expect(inbox.sources['cos-intake']).toEqual({ state: 'healthy', pending: 5 });
+    const items = inbox.items.filter(i => i.source === 'cos-intake');
+    expect(items).toHaveLength(5);
+
+    const waiting = items.find(i => i.id === `cos-intake:${COS_A}`)!;
+    expect(waiting).toMatchObject({
+      kind: 'cos-intake-waiting', severity: 'warn', blocking: false,
+      title: 'Chief-of-staff ask awaiting worker',
+      since: null, expiresAt: null, jobIds: [COS_A],
+    });
+    expect(waiting.detail).toContain('READY');
+    expect(waiting.act).toEqual([`phm fleet cos status ${COS_A} --json`, 'phm fleet cos-work --json']);
+
+    const held = items.find(i => i.id === `cos-intake:${COS_B}`)!;
+    expect(held).toMatchObject({
+      kind: 'cos-intake-held', severity: 'info', blocking: false,
+      title: 'Chief-of-staff job held', jobIds: [COS_B],
+    });
+    expect(held.detail).toContain('HOLD');
+
+    const claimed = items.find(i => i.id === `cos-intake:${COS_C}`)!;
+    expect(claimed).toMatchObject({
+      kind: 'cos-intake-claimed', severity: 'warn', blocking: false,
+      title: 'Chief-of-staff job claimed, unfinished',
+      since: new Date(now - 20 * 60_000).toISOString(), jobIds: [COS_C],
+    });
+    expect(claimed.detail).toContain('cos-worker:test:1');
+    expect(claimed.detail).toContain('no finish recorded');
+
+    const blocked = items.find(i => i.id === `cos-intake:${COS_D}`)!;
+    expect(blocked).toMatchObject({
+      kind: 'cos-intake-blocked', severity: 'warn', blocking: false,
+      title: 'Chief-of-staff job blocked',
+      since: new Date(now - 40 * 60_000).toISOString(), jobIds: [COS_D],
+    });
+    expect(blocked.detail).toContain('model timeout');
+    expect(blocked.act).toEqual([
+      `phm fleet cos status ${COS_D} --json`,
+      `phm queue replay --failed --query ${COS_D}`,
+    ]);
+
+    // A replay attempt lists under its own id while --job cites the root.
+    const attempt = items.find(i => i.id === `cos-intake:${ATTEMPT}`)!;
+    expect(attempt).toMatchObject({
+      kind: 'cos-intake-waiting', severity: 'warn', blocking: false,
+      since: new Date(now - 5 * 60_000).toISOString(),
+      jobIds: [COS_F, ATTEMPT].sort(),
+    });
+    expect(attempt.detail).toContain(`replay of ${COS_F}`);
+  });
+
+  it('reports missing and unavailable honestly and never lists seam rows under them', async () => {
+    const missing = await readIntake(intakeRead({ state: 'missing' }));
+    expect(missing.sources['cos-intake']).toEqual({ state: 'missing', pending: 0 });
+    expect(missing.items.filter(i => i.source === 'cos-intake')).toHaveLength(0);
+
+    const unavailable = await readIntake(intakeRead({ state: 'unavailable', items: [intakePending()] }));
+    expect(unavailable.sources['cos-intake']).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'cos-intake')).toHaveLength(0);
+
+    const degraded = await readIntake(intakeRead({ state: 'degraded', items: [intakePending()] }));
+    expect(degraded.sources['cos-intake']).toEqual({ state: 'degraded', pending: 1 });
+    expect(degraded.items.filter(i => i.source === 'cos-intake')).toHaveLength(1);
+
+    const throwing = await read({ readCosIntakes: () => { throw new Error('cos boom'); } });
+    expect(throwing.sources['cos-intake']).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'cos-intake')).toHaveLength(0);
+  });
+
+  it('degrades a read that counted skipped rows even when it labels itself healthy', async () => {
+    const skipped = await readIntake(intakeRead({ state: 'healthy', skipped: 2, items: [intakePending()] }));
+    expect(skipped.sources['cos-intake']).toEqual({ state: 'degraded', pending: 1 });
+  });
+
+  it('narrows under --source, --kind and --job like every other source', async () => {
+    const r = intakeRead({
+      items: [
+        intakePending({ id: COS_A, status: 'READY' }),
+        intakePending({ id: COS_D, status: 'BLOCKED', rootId: COS_D }),
+        intakePending({ id: ATTEMPT, rootId: COS_F, replayOf: COS_F }),
+      ],
+    });
+    const bySource = await readIntake(r, { filter: { source: 'cos-intake' } });
+    expect(bySource.items).toHaveLength(3);
+    expect(bySource.items.every(i => i.source === 'cos-intake')).toBe(true);
+    const byKind = await readIntake(r, { filter: { kind: 'cos-intake-blocked' } });
+    expect(byKind.items.map(i => i.id)).toEqual([`cos-intake:${COS_D}`]);
+    const byJob = await readIntake(r, { filter: { job: COS_A } });
+    expect(byJob.items.map(i => i.id)).toEqual([`cos-intake:${COS_A}`]);
+    // The attempt's --job citation is the root id every cos verb keys on.
+    const byRoot = await readIntake(r, { filter: { job: COS_F } });
+    expect(byRoot.items.map(i => i.id)).toEqual([`cos-intake:${ATTEMPT}`]);
+    const byOtherJob = await readIntake(r, { filter: { job: 'job-1' } });
+    expect(byOtherJob.items.filter(i => i.source === 'cos-intake')).toHaveLength(0);
+  });
+
+  const cosAcceptance = () => JSON.stringify({ kind: 'cos-intake', origin: { channel: 'cli', senderId: 'owner-1' } });
+  const queueJob = (id: string, status: string, over: Record<string, unknown> = {}) => ({
+    id, status, priority: 'P1', tier: 'work', repo: 'ashlrai/phantom',
+    scope: 'fake scope', acceptance: cosAcceptance(), deps: [], claims: [], ...over,
+  });
+  const writeQueue = (jobs: unknown[]) => {
+    const dir = join(runsDir, 'queue');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, 'queue.v1.json'), JSON.stringify({ schema: 'queue.v1', jobs }), { mode: 0o600 });
+  };
+
+  it('reads the real queue store: unsettled cos jobs list, settled and foreign rows never do', async () => {
+    writeQueue([
+      queueJob(COS_A, 'READY'),
+      queueJob(COS_B, 'CLAIMED', { claims: [{ owner: 'cos-worker:test:1', claimedAt: new Date(now - 25 * 60_000).toISOString() }] }),
+      queueJob(COS_C, 'BLOCKED', {
+        blockedReason: 'model timeout',
+        claims: [{ owner: 'cos-worker:test:1', claimedAt: new Date(now - 50 * 60_000).toISOString(),
+          finishedAt: new Date(now - 45 * 60_000).toISOString() }],
+      }),
+      queueJob(COS_D, 'HOLD'),
+      queueJob(COS_E, 'DONE', { claims: [{ owner: 'cos-worker:test:1', claimedAt: new Date(now - 60_000).toISOString(),
+        finishedAt: new Date(now - 30_000).toISOString() }] }),
+      // A BLOCKED ancestor a READY replay already carries never lists.
+      queueJob(COS_F, 'BLOCKED', {
+        blockedReason: 'worker died',
+        claims: [{ owner: 'cos-worker:test:1', claimedAt: new Date(now - 90 * 60_000).toISOString(),
+          finishedAt: new Date(now - 80 * 60_000).toISOString() }],
+      }),
+      queueJob(ATTEMPT, 'READY', { replayOf: COS_F, replayedAt: new Date(now - 10 * 60_000).toISOString() }),
+      // Foreign queue work and a dep-blocked READY job still surface honestly.
+      queueJob('plain-job-1', 'READY', { acceptance: 'ordinary queue job' }),
+      queueJob(COS_G, 'READY', { deps: ['plain-job-1'] }),
+    ]);
+
+    const inbox = await read();
+    expect(inbox.sources['cos-intake']).toEqual({ state: 'healthy', pending: 6 });
+    const items = inbox.items.filter(i => i.source === 'cos-intake');
+    expect(items.map(i => i.id).sort()).toEqual([
+      `cos-intake:${COS_A}`, `cos-intake:${COS_B}`, `cos-intake:${COS_C}`,
+      `cos-intake:${COS_D}`, `cos-intake:${ATTEMPT}`, `cos-intake:${COS_G}`,
+    ].sort());
+
+    expect(items.find(i => i.id === `cos-intake:${COS_A}`)).toMatchObject({
+      kind: 'cos-intake-waiting', since: null, jobIds: [COS_A],
+    });
+    expect(items.find(i => i.id === `cos-intake:${COS_A}`)!.detail).not.toContain('dep');
+    const claimed = items.find(i => i.id === `cos-intake:${COS_B}`)!;
+    expect(claimed).toMatchObject({ kind: 'cos-intake-claimed',
+      since: new Date(now - 25 * 60_000).toISOString() });
+    const blocked = items.find(i => i.id === `cos-intake:${COS_C}`)!;
+    expect(blocked).toMatchObject({ kind: 'cos-intake-blocked',
+      since: new Date(now - 45 * 60_000).toISOString(), jobIds: [COS_C] });
+    expect(blocked.detail).toContain('model timeout');
+    expect(items.find(i => i.id === `cos-intake:${COS_D}`)).toMatchObject({ kind: 'cos-intake-held', severity: 'info' });
+    const attempt = items.find(i => i.id === `cos-intake:${ATTEMPT}`)!;
+    expect(attempt).toMatchObject({ kind: 'cos-intake-waiting',
+      since: new Date(now - 10 * 60_000).toISOString(), jobIds: [COS_F, ATTEMPT].sort() });
+    // The covered BLOCKED ancestor and the settled DONE job never list.
+    expect(items.find(i => i.id === `cos-intake:${COS_F}`)).toBeUndefined();
+    expect(items.find(i => i.id === `cos-intake:${COS_E}`)).toBeUndefined();
+    expect(items.find(i => i.id === 'cos-intake:plain-job-1')).toBeUndefined();
+    // An unfinished dep is named in the detail — pickCosJob would refuse it.
+    const depBlocked = items.find(i => i.id === `cos-intake:${COS_G}`)!;
+    expect(depBlocked.detail).toContain('1 dep unfinished');
+  });
+
+  it('degrades on malformed rows and unresolvable cos chains, and reports missing/unavailable store states', async () => {
+    // Missing: no queue dir at all.
+    const missing = await read();
+    expect(missing.sources['cos-intake']).toEqual({ state: 'missing', pending: 0 });
+
+    const dir = join(runsDir, 'queue');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // Unavailable: the queue document is not JSON.
+    writeFileSync(join(dir, 'queue.v1.json'), 'not json at all\n', { mode: 0o600 });
+    const badJson = await read();
+    expect(badJson.sources['cos-intake']).toEqual({ state: 'unavailable', pending: null });
+    expect(badJson.items.filter(i => i.source === 'cos-intake')).toHaveLength(0);
+
+    // Unavailable: a well-formed JSON document off the queue.v1 contract.
+    writeFileSync(join(dir, 'queue.v1.json'), '{"schema":"other.v1","jobs":[]}', { mode: 0o600 });
+    const wrongSchema = await read();
+    expect(wrongSchema.sources['cos-intake']).toEqual({ state: 'unavailable', pending: null });
+
+    // Degraded: one malformed row plus one cos-routed job whose replay
+    // chain never resolves — the proven READY job still lists as a floor.
+    // (A `cos-<32 hex>` id is always its own root, so the orphan attempt
+    // carries a plain job id.)
+    writeQueue([
+      queueJob(COS_A, 'READY'),
+      { id: 42 },
+      queueJob('orphan-attempt-1', 'READY', { replayOf: 'no-such-parent' }),
+    ]);
+    const degraded = await read();
+    expect(degraded.sources['cos-intake']).toEqual({ state: 'degraded', pending: 1 });
+    expect(degraded.items.filter(i => i.source === 'cos-intake').map(i => i.id)).toEqual([`cos-intake:${COS_A}`]);
   });
 });
 
