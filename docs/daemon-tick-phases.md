@@ -804,6 +804,33 @@ row). Recurring adverse rows fold into `improve discover` through
 with a 72-hour recency bound — observations can be days apart on a quiet
 fleet — and no stall item, since the observer runs only inside a sentinel
 pass that produced a fresh green observation.
+The same ancillary maintenance's outcome-watcher stage
+(`foundry.outcomeWatcher`-gated) runs `scanRealWorldOutcomes` — the
+detector that inspects auto-merged proposals' merge windows for post-merge
+reverts and follow-up fixes and writes the signed post-merge observations
+judge calibration and router weights consume, self-throttled to one real
+scan per six hours through the monitoring cursor. Every completed scan also
+journals one bounded row to `metrics/improve-outcome-watcher.jsonl`
+(`src/core/improve/outcome-watcher-pass-journal.ts`) — healthy passes
+included, throttled deferrals marked `throttled=1`, so the journal doubles
+as the pass's heartbeat — carrying the scan's measured tallies
+(scanned/reverts/followUps/skipped plus the enrolled-repo count) and, on a
+degraded return, the pass's own signals: `pass-interrupted` (the shared
+ancillary budget or a phase cancel cut the scan short), `candidate-limit`
+(more inspectable merge windows than the 25-per-pass bound — a degraded
+scan never re-arms the throttle, so the pass re-runs every maintenance
+tick yet still cannot drain the backlog) and `source-incomplete` (the
+umbrella `sourceComplete:false` — degraded trace/proposal/cursor reads and
+every skipped candidate funnel here; the scan catches every internal
+failure into that flag, so the only pass-error row is a throw ahead of the
+scan's own catch, journaled by `appendOutcomeWatcherPassError`). Recurring
+adverse rows fold into `improve discover` through
+`outcome-watcher-pass-backlog.ts` at the sibling feeds' recurring bars with
+a 24-hour recency bound — a persistent degraded condition lands a row every
+maintenance tick — and no stall item, since the stage's gates (the
+outcomeWatcher flag, the maintenance cadence, the metered and shared
+ancillary budgets, a stopped daemon) are designed silences the fold cannot
+see.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
