@@ -4559,6 +4559,7 @@ import { outsidePrDiffBacklogItems } from './outside-pr-diff-backlog.js';
 import { outsidePrClosedBacklogItems } from './outside-pr-closed-backlog.js';
 import { outsidePrAreaBacklogItems } from './outside-pr-area-backlog.js';
 import { outsidePrScanBacklogItems } from './outside-pr-scan-backlog.js';
+import { outsidePrSyncPassBacklogItems } from './outside-pr-sync-pass-backlog.js';
 import { repoShareBacklogItems } from './repo-share-backlog.js';
 import { reasoningInsightBacklogItems } from './reasoning-insight-backlog.js';
 import { fleetGapBacklogItems } from './fleet-gap-backlog.js';
@@ -7806,6 +7807,33 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // machinery — the sync, the gh reads, the revert ledger, the fetch
   // caps — lives in this repository.
   await feed('outsidePrScanBacklogItems', () => outsidePrScanBacklogItems({ repo }));
+
+  // Outside-PR sync pass journal
+  // (<runs>/metrics/improve-outside-pr-syncs.jsonl): the same sync's
+  // own per-pass verdicts — journal-gate skips, an absent gh, a
+  // truncated dedup tail, a failed append, a thrown pass — which the
+  // scan receipts above cannot see (a pass that skips before its gh
+  // read writes no receipt at all, so receipt folds go quiet rather
+  // than wrong). Until now the scheduler kept only a happy-path log
+  // line and a thrown pass left no trace. Every completed pass now
+  // journals one bounded row — healthy passes included, so the
+  // journal doubles as the sync's heartbeat — plus 'pass-error'
+  // rows for thrown passes; a signal cell emits only at the
+  // recurring bars of three adverse rows across two distinct UTC
+  // days inside the window AND only while the signal's last sighting
+  // sits inside the 24-hour recency bound with no clean pass after
+  // it — a recovered condition never queues a session — a stall
+  // emits when the newest row outlives the six-hour bound (gated on
+  // no unattended hold only: the improve job runs and journals the
+  // sync even with self-improvement off — the sync is fleet
+  // evidence machinery, not budgeted self-improvement work), a
+  // missing journal reads as empty while an unreadable one emits
+  // the degraded-source item alone, and items emit only for the
+  // fleet's own repository since the machinery is this install's
+  // scheduler. Per-repo read health and degraded source coverage
+  // stay with outside-pr-scan-backlog — this feed owns the
+  // pass-level axis only.
+  await feed('outsidePrSyncPassBacklogItems', () => outsidePrSyncPassBacklogItems({ repo }));
 
   // Work-market share journal: the same journal's change-triggered
   // `repo_share` rows folded per (repo, code) cell for the three adverse

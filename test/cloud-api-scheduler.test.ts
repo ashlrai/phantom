@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import type { OutsideOutcomeSyncResult } from '../src/core/fleet/outside-outcome-sync.js';
 
 const core = vi.hoisted(() => ({ refreshCloudTasks: vi.fn(), runSelfImprove: vi.fn() }));
 
@@ -64,9 +65,9 @@ const ciMetricsSync = vi.hoisted(() => ({
 }));
 vi.mock('../src/core/ci-metrics.js', () => ({ syncCiMetrics: ciMetricsSync.syncCiMetrics }));
 const outsideOutcomes = vi.hoisted(() => ({
-  syncOutsidePrOutcomes: vi.fn(async () => ({
-    state: 'missing' as const, journalPath: '/x', sourceState: 'missing' as const,
-    appended: 0, scanAppended: false, seen: 0, truncated: false,
+  syncOutsidePrOutcomes: vi.fn(async (): Promise<OutsideOutcomeSyncResult> => ({
+    state: 'missing', journalPath: '/x', sourceState: 'missing',
+    appended: 0, closuresAppended: 0, scanAppended: false, seen: 0, truncated: false,
   })),
 }));
 vi.mock('../src/core/fleet/outside-outcome-sync.js', () => ({ syncOutsidePrOutcomes: outsideOutcomes.syncOutsidePrOutcomes }));
@@ -115,7 +116,11 @@ beforeEach(() => {
   betScoring.syncBetScoring.mockClear();
   loopReport.syncLoopReport.mockClear();
   ciMetricsSync.syncCiMetrics.mockClear();
-  outsideOutcomes.syncOutsidePrOutcomes.mockClear();
+  outsideOutcomes.syncOutsidePrOutcomes.mockReset();
+  outsideOutcomes.syncOutsidePrOutcomes.mockResolvedValue({
+    state: 'missing', journalPath: '/x', sourceState: 'missing',
+    appended: 0, closuresAppended: 0, scanAppended: false, seen: 0, truncated: false,
+  });
   revertSync.syncRevertOutcomes.mockClear();
   vi.useFakeTimers();
 });
@@ -391,6 +396,60 @@ describe('cadence', () => {
     // The measurement job still journals its own healthy pass.
     const measurement = rows.find((r) => r['sync'] === 'measurement');
     expect(measurement).toMatchObject({ state: 'ok', signals: [] });
+  });
+
+  it('journals every outside-PR outcome sync pass to the runs-dir pass journal', async () => {
+    core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
+    outsideOutcomes.syncOutsidePrOutcomes.mockResolvedValue({
+      state: 'read', journalPath: '/x', sourceState: 'healthy',
+      appended: 2, closuresAppended: 1, scanAppended: true, seen: 5, truncated: false,
+    });
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    const journalPath = path.join(home, '.ashlr-runs', 'metrics', 'improve-outside-pr-syncs.jsonl');
+    const rows = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ v: 1, state: 'ok', signals: [] });
+    expect(String(rows[0]!['detail'])).toContain('appended=2');
+    expect(String(rows[0]!['detail'])).toContain('closures=1');
+  });
+
+  it('journals degraded outside-PR sync passes as signals', async () => {
+    core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
+    // An absent gh means the whole community evidence read is dark,
+    // which the pass journal records as a recurring-worthy signal
+    // rather than a dropped verdict.
+    outsideOutcomes.syncOutsidePrOutcomes.mockResolvedValue({
+      state: 'read', journalPath: '/x', sourceState: 'missing',
+      appended: 0, closuresAppended: 0, scanAppended: false, seen: 4, truncated: false,
+    });
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    const journalPath = path.join(home, '.ashlr-runs', 'metrics', 'improve-outside-pr-syncs.jsonl');
+    const rows = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ state: 'degraded', signals: ['gh-missing'] });
+  });
+
+  it('a thrown outside-PR sync still journals its pass-error row and never blocks the launch', async () => {
+    core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
+    outsideOutcomes.syncOutsidePrOutcomes.mockRejectedValueOnce(new Error('outside boom'));
+    const log = vi.fn();
+    startCloudScheduler({}, { log });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    // The failed pass never stopped the launch: discovery and the
+    // outcome syncs behind it still ran this tick.
+    expect(discover.autoDiscover).toHaveBeenCalledTimes(1);
+    expect(core.runSelfImprove).toHaveBeenCalledWith({ count: 1, auto: true });
+    const journalPath = path.join(home, '.ashlr-runs', 'metrics', 'improve-outside-pr-syncs.jsonl');
+    const rows = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const failed = rows.find((r) => r['state'] === 'error');
+    expect(failed).toMatchObject({ signals: ['pass-error'] });
+    expect(String(failed!['detail'])).toContain('outside boom');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('outside-PR outcome sync failed (outside boom)'));
   });
 
   it('journals every launch pick to the runs-dir pass journal', async () => {
