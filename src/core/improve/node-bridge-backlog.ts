@@ -41,6 +41,19 @@
  *    stays unknown, never a guessed tally — while a truncated tail
  *    still folds the retained rows with the prompts stating the
  *    counts as lower bounds.
+ *  - Silence is evidence only when the pass was due. The daemon
+ *    launches the off-tick `node-bridge` job on every resident
+ *    maintenance tick while ~/.ashlr/node-bridge.json exists — the
+ *    file's presence is the whole gate, so an invalid config still
+ *    launches and still journals an inert pass — and every completed
+ *    pass, daemon or manual, appends one row. A configured bridge
+ *    whose journal shows no on-contract row inside
+ *    NODE_BRIDGE_SILENCE_HOURS therefore stopped being recorded, but
+ *    only while daemon.json proves a live, ticking daemon: a stopped
+ *    or paused daemon, a just-restarted one inside its first few
+ *    ticks, or an absent config are all designed silences and never
+ *    emit. An unreadable or non-file journal suppresses the check —
+ *    cannot-read is unknown, not silent.
  *  - Only adverse signals are cells. Queue-hygiene refusals
  *    (parked_row, invalid_row, invalid_requirements, duplicate_row),
  *    correct-by-design gates (host_bound_job, local_claim_present,
@@ -73,10 +86,11 @@
  *    and the brief carries the usual no-change escape.
  */
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN, ashlrHome } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   NODE_BRIDGE_HELD_SET,
@@ -90,6 +104,7 @@ import {
 } from '../drive/nodes/bridge-pass-journal.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { PASS_JOURNAL_CADENCE_DAEMON_ALIVE_HOURS, daemonAliveGate } from './pass-journal-cadence-backlog.js';
 
 /** Items one call may emit; the emit-able vocabulary is ~32 codes, so the cap orders rather than bounds. */
 export const NODE_BRIDGE_MAX_ITEMS = 16;
@@ -113,6 +128,21 @@ export const NODE_BRIDGE_MIN_DAYS = 2;
  * evidence linger (the sibling feeds' 7-day convention).
  */
 export const NODE_BRIDGE_WINDOW_HOURS = 168;
+/**
+ * Silence bound for the configured-but-dark case: the daemon journals a
+ * pass on every resident maintenance tick while node-bridge.json exists
+ * (the sibling cadence feed's 24-hour convention — far past any plausible
+ * tick gap, close enough to catch a dead journal within a day).
+ */
+export const NODE_BRIDGE_SILENCE_HOURS = 24;
+/**
+ * Recent daemon.json ticks proving passes were due while the journal
+ * stayed dark. This pass runs every resident tick — not the sibling
+ * feed's every-twentieth self-improvement block — so a few ticks in the
+ * alive window already prove the bridge should have recorded; the
+ * just-restarted edge stays suppressed by requiring more than one.
+ */
+const NODE_BRIDGE_MIN_RECENT_TICKS = 3;
 /** Bounded tail for the pass journal; the writer compacts near 2 MiB so this covers the whole retained file. */
 const NODE_BRIDGE_TAIL_BYTES = 4 * 1024 * 1024;
 /** The job-id shape the queue mints; anything else is a foreign or corrupt sample. */
@@ -139,6 +169,14 @@ export interface NodeBridgeItemsOptions {
   limit?: number;
   /** Clock anchoring the window (default: now). */
   now?: Date;
+  /** Bridge config override (default: join(ashlrHome(), 'node-bridge.json') — the daemon's own launch gate). */
+  bridgeConfigPath?: string;
+  /** ASHLR root holding daemon.json for the liveness read (default: <home>/.ashlr — daemon.json does not honor ASHLR_HOME). */
+  ashlrRoot?: string;
+  /** Silence bound in hours for the configured-but-dark case (default NODE_BRIDGE_SILENCE_HOURS). */
+  silenceHours?: number;
+  /** Daemon-liveness override for tests (default: daemon.json ticks[] read through daemonAliveGate). */
+  daemonAlive?: () => boolean | Promise<boolean>;
 }
 
 /** The four signal families a validated pass row can carry into cells. */
@@ -505,10 +543,112 @@ function nodeBridgeItem(cell: NodeBridgeCell, repo: string): CloudBacklogItem {
   };
 }
 
+/** The configured-but-dark verdict: the newest on-contract heartbeat the bounded tail carried. */
+interface BridgeJournalSilence {
+  /** Newest parseable `at` across on-contract rows; never null here — zero-heartbeat journals are 'empty', not stale. */
+  newestMs: number;
+  /** On-contract rows the bounded tail carried. */
+  rows: number;
+}
+
+/**
+ * Pure: the newest heartbeat a journal tail carries. A heartbeat is any
+ * on-contract phantom.node-bridge-pass.v1 row with a parseable `at` —
+ * window-free and tally-agnostic, because the silence question is "did a
+ * pass record at all", not "did its evidence validate": a row whose
+ * tallies are corrupt still proves the writer ran. Future stamps count
+ * as heartbeats (a clock that jumped forward still proves journaling
+ * works — the computed age goes negative and reads fresh, never stale).
+ */
+function newestPassHeartbeatMs(text: string): { newestMs: number | null; rows: number } {
+  let newestMs: number | null = null;
+  let rows = 0;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let row: unknown;
+    try { row = JSON.parse(line); } catch { continue; }
+    if (row === null || typeof row !== 'object' || Array.isArray(row)) continue;
+    const r = row as Record<string, unknown>;
+    if (r['v'] !== 1 || r['schema'] !== NODE_BRIDGE_PASS_JOURNAL_SCHEMA) continue;
+    const atMs = parseLedgerTs(r['at']);
+    if (atMs === null) continue;
+    rows += 1;
+    if (newestMs === null || atMs > newestMs) newestMs = atMs;
+  }
+  return { newestMs, rows };
+}
+
+/**
+ * The configured-but-dark check, the cadence sibling's 'stale' case
+ * applied to this pass's own launch contract. The daemon's gate is bare
+ * existsSync(<ashlrHome>/node-bridge.json) — file presence alone, so an
+ * invalid config still launches the pass child and still journals an
+ * inert row — which makes config presence plus a live daemon a complete
+ * "passes were due" proof. Returns the silence verdict, or null when
+ * the check cannot fire: no config (the designed absence), a missing,
+ * unreadable or non-file journal, a journal that never recorded an
+ * on-contract row (the sibling feeds' 'empty' — absence proves nothing,
+ * and a just-written config has had no pass due yet), a heartbeat
+ * inside the silence bound, or a daemon.json that cannot prove
+ * liveness (stopped, paused or restarted inside its first few ticks).
+ */
+async function bridgeJournalSilence(opts: {
+  tail: Awaited<ReturnType<typeof readLedgerTail>>;
+  nowMs: number;
+  silenceMs: number;
+  bridgeConfigPath: string;
+  ashlrRoot: string;
+  daemonAlive?: () => boolean | Promise<boolean>;
+}): Promise<BridgeJournalSilence | null> {
+  if (!existsSync(opts.bridgeConfigPath)) return null;
+  if (opts.tail.state !== 'read') return null;
+  const heartbeat = newestPassHeartbeatMs(opts.tail.text);
+  if (heartbeat.newestMs === null || heartbeat.rows === 0) return null;
+  if (opts.nowMs - heartbeat.newestMs <= opts.silenceMs) return null;
+  const alive = await daemonAliveGate({
+    ashlrRoot: opts.ashlrRoot,
+    nowMs: opts.nowMs,
+    aliveMs: PASS_JOURNAL_CADENCE_DAEMON_ALIVE_HOURS * 3_600_000,
+    minRecentTicks: NODE_BRIDGE_MIN_RECENT_TICKS,
+    override: opts.daemonAlive,
+  });
+  if (!alive) return null;
+  return { newestMs: heartbeat.newestMs, rows: heartbeat.rows };
+}
+
+const SILENT_NO_CHANGE = 'If node-bridge.json was removed or the bridge was meant to be off (a designed absence — the daemon launches nothing without the file), the daemon is stopped or paused (daemon.json\'s ticks[] goes quiet — a different, coarser failure the tick ledger owns), the runs dir moved ($ASHLR_RUNS_DIR resolving differently for the daemon process than for this read — a moved dir reads as a missing journal), a manual `phm node bridge` run has since refreshed the heartbeat, or repairing the cause needs an owner decision (credentials, billing, a protected gate, or the host-pinned dispatcher machinery — report no-change and name the evidence).';
+
+function nodeBridgeSilentPrompt(silence: BridgeJournalSilence, silenceHours: number, nowMs: number): string {
+  const newestMs = silence.newestMs;
+  const iso = new Date(newestMs).toISOString();
+  const ageHours = (nowMs - newestMs) / 3_600_000;
+  return [
+    `Phantom's node-bridge pass journal has gone silent while the bridge stays configured: ~/.ashlr/node-bridge.json exists — the daemon's own launch gate, under which src/core/daemon/loop.ts spawns the off-tick \`node-bridge\` job on every resident maintenance tick, valid config or not — and daemon.json shows the daemon alive and ticking, yet the newest on-contract phantom.node-bridge-pass.v1 row in the bounded tail is ${ageHours >= 48 ? `${(ageHours / 24).toFixed(1)} day(s)` : `${ageHours.toFixed(1)} hour(s)`} old (${iso}), past the ${silenceHours}-hour bound, across ${silence.rows} recorded row(s). Every completed pass — the daemon's apply pass and each manual \`phm node bridge\` run alike — appends one row through recordNodeBridgePass, so the passes either stopped running or stopped being recorded; an empty queue is never the cause because even an inert pass journals.`,
+    '',
+    'Find which side owns the silence: (a) the job stopped launching — check the daemon tick phases for `node-bridge` still appearing each tick, and whether the existsSync gate\'s ashlrHome() resolution drifted from where the config file actually lives ($ASHLR_HOME set differently for the daemon process); (b) the pass throws before recording — runConfiguredNodeBridge calls recordNodeBridgePass only after runNodeBridge returns, so a persistent throw exits the child nonzero with no row (the phase ledger shows the error while the journal stays dark); (c) recordNodeBridgePass\'s best-effort append is failing silently — it swallows every write error, so an unwritable or non-regular metrics dir, or a compaction race, records nothing while passes complete fine; (d) the runs dir resolved differently for the daemon ($ASHLR_RUNS_DIR) than for this read — a moved dir reads as a missing journal. A pass that was due and threw still leaves the phase record; a pass that never launched leaves nothing — the tick phases are the discriminator. ' + OWNERSHIP,
+    '',
+    EVIDENCE,
+    '',
+    `Find whether the silence is real (the bridge machinery is this repository's — repair the launch gate, the child entry or the journal write here) or a designed absence the evidence cannot see (config removed since, daemon deliberately held, runs dir relocated — name it). ${SILENT_NO_CHANGE}`,
+  ].join('\n');
+}
+
+function nodeBridgeSilentItem(silence: BridgeJournalSilence, repo: string, silenceHours: number, nowMs: number): CloudBacklogItem {
+  const id = `fleet-node-bridge-${createHash('sha256').update('bridge:silent').digest('hex').slice(0, 16)}`;
+  return {
+    id,
+    title: 'Node bridge pass journal has gone silent while configured'.slice(0, MAX_TITLE_CHARS),
+    prompt: nodeBridgeSilentPrompt(silence, silenceHours, nowMs),
+    area: 'node-bridge',
+    priority: 3,
+    ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+  };
+}
+
 /**
  * Backlog items for the node-bridge pass journal's recurring signal
- * cells. Total: any read or fold failure yields no items rather than
- * throwing into discovery.
+ * cells, plus the configured-but-dark silence verdict. Total: any read
+ * or fold failure yields no items rather than throwing into discovery.
  */
 export async function nodeBridgeBacklogItems(opts: NodeBridgeItemsOptions): Promise<CloudBacklogItem[]> {
   try {
@@ -525,12 +665,26 @@ export async function nodeBridgeBacklogItems(opts: NodeBridgeItemsOptions): Prom
     const nowMs = (opts.now ?? new Date()).getTime();
     const cutoffMs = nowMs - (opts.windowHours ?? NODE_BRIDGE_WINDOW_HOURS) * 3_600_000;
     const tail = await readLedgerTail(journalPath, NODE_BRIDGE_TAIL_BYTES);
+    const silenceHours = opts.silenceHours !== undefined && Number.isFinite(opts.silenceHours) && opts.silenceHours > 0
+      ? opts.silenceHours
+      : NODE_BRIDGE_SILENCE_HOURS;
+    const silence = await bridgeJournalSilence({
+      tail,
+      nowMs,
+      silenceMs: silenceHours * 3_600_000,
+      bridgeConfigPath: opts.bridgeConfigPath ?? join(ashlrHome(), 'node-bridge.json'),
+      ashlrRoot: opts.ashlrRoot ?? join(home, '.ashlr'),
+      daemonAlive: opts.daemonAlive,
+    });
     const passes = tail.state === 'read' ? parseNodeBridgePassRows(tail.text, cutoffMs, nowMs) : [];
-    if (passes.length === 0) return [];
     const cells = foldNodeBridgeCells(passes, tail.state === 'read' && tail.truncated === true)
       .filter(emitWorthy);
     const limit = Math.max(1, Math.min(opts.limit ?? NODE_BRIDGE_MAX_ITEMS, NODE_BRIDGE_ITEM_HARD_MAX));
-    return cells.slice(0, limit).map((cell) => nodeBridgeItem(cell, repo));
+    const items = cells.slice(0, limit).map((cell) => nodeBridgeItem(cell, repo));
+    // The silence verdict leads: it says the journal itself may be blind,
+    // which reframes every content cell beside it.
+    if (silence !== null) items.unshift(nodeBridgeSilentItem(silence, repo, silenceHours, nowMs));
+    return items.slice(0, limit);
   } catch {
     return [];
   }

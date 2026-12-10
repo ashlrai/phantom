@@ -353,14 +353,15 @@ async function readDaemonLiveness(ashlrRoot: string, nowMs: number, aliveMs: num
 }
 
 /**
- * Daemon-liveness gate for the all-dark case: true only when daemon.json
- * shows a daemon that ticked inside the alive window AND recorded enough
- * recent ticks to have launched at least one pass cycle — so a daemon
- * that restarted moments ago (still inside its first twenty ticks) reads
- * as not-yet-due rather than a stall. Injectable for tests; the default
- * performs the bounded state read above.
+ * Daemon-liveness gate shared by the cadence feeds that fold a pass
+ * journal's silence: true only when daemon.json shows a daemon that
+ * ticked inside the alive window AND recorded enough recent ticks to
+ * have launched at least one pass cycle — so a daemon that restarted
+ * moments ago (still inside its first few ticks) reads as not-yet-due
+ * rather than a stall. Injectable for tests; the default performs the
+ * bounded state read above.
  */
-async function daemonAliveGate(opts: {
+export async function daemonAliveGate(opts: {
   ashlrRoot: string;
   nowMs: number;
   aliveMs: number;

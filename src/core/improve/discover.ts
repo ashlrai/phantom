@@ -8324,7 +8324,14 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // view rather than a trend, so a bridge that kept holding passes,
   // refusing the same rows for the same capability/capacity reason
   // across days, or sitting on scope-mismatched leases never became
-  // work. Same bounded tail read; a signal cell emits only at the
+  // work. The same feed also folds the journal's cadence: while
+  // ~/.ashlr/node-bridge.json exists the daemon launches the pass on
+  // every resident maintenance tick and every completed pass records a
+  // row, so a configured bridge whose newest on-contract row ages past
+  // the silence bound while daemon.json proves a live, ticking daemon
+  // emits a leading silence item — the pass either stopped launching or
+  // stopped being recorded, evidence no content cell can show. Same
+  // bounded tail read; a signal cell emits only at the
   // recurring bars of three carrying passes across two distinct UTC
   // days inside the 7-day window, deliberate operator states, lifecycle
   // aborts, queue-hygiene refusals, correct-by-design gates and

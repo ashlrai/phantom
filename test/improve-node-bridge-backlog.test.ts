@@ -406,6 +406,163 @@ describe('nodeBridgeBacklogItems', () => {
     expect(appendUserBacklogItems(second.items.filter((i) => i.id.startsWith('fleet-node-bridge-')))).toBe(0);
     expect(readUserBacklogItems().filter((i) => i.id.startsWith('fleet-node-bridge-'))).toHaveLength(1);
   });
+
+  describe('configured-but-dark silence', () => {
+    /** Rows old enough to be silent but carrying no adverse signal — isolates the silence item from content cells. */
+    const quietStalePasses = (): string[] => [
+      passRow(iso(1600)), passRow(iso(1700)), passRow(iso(1800)),
+    ];
+    async function bridgeConfig(): Promise<string> {
+      const path = join(home, 'node-bridge.json');
+      await writeFile(path, JSON.stringify({ enabled: true, owner: 'ashlrai' }));
+      return path;
+    }
+    const alive = { daemonAlive: () => true };
+
+    it('emits a silence item when the config exists, the journal is stale and the daemon is alive', async () => {
+      const config = await bridgeConfig();
+      const path = await journal('s1', quietStalePasses());
+      const items = await nodeBridgeBacklogItems({
+        repo: 'ashlrai/phantom', journalPath: path, bridgeConfigPath: config,
+        now: new Date(NOW_MS), ...alive,
+      });
+      expect(items).toHaveLength(1);
+      const [item] = items;
+      expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'node-bridge' });
+      expect(item!.id).toMatch(/^fleet-node-bridge-[0-9a-f]{16}$/);
+      expect(item!.title).toBe('Node bridge pass journal has gone silent while configured');
+      expect(validBacklogItem(item)).not.toBeNull();
+      expect(item!.prompt).toContain('node-bridge.jsonl');
+      expect(item!.prompt).toContain('phantom.node-bridge-pass.v1');
+      expect(item!.prompt).toContain('node-bridge.json');
+      expect(item!.prompt).toContain('daemon.json');
+      expect(item!.prompt).toContain('no-change');
+      // Stable id: a refresh re-derives the same item.
+      const again = await nodeBridgeBacklogItems({
+        repo: 'ashlrai/phantom', journalPath: path, bridgeConfigPath: config,
+        now: new Date(NOW_MS), ...alive,
+      });
+      expect(again.map((i) => i.id)).toEqual(items.map((i) => i.id));
+    });
+
+    it('leads with the silence verdict ahead of content cells and honours the limit', async () => {
+      const config = await bridgeConfig();
+      // Fixed stamps: every row is past the silence bound yet the inert
+      // signal still meets its own bars (three passes across two UTC days).
+      const path = await journal('s2', [
+        passRow('2026-11-21T01:00:00.000Z', { inert: 'queue-absent' }),
+        passRow('2026-11-21T05:00:00.000Z', { inert: 'queue-absent' }),
+        passRow('2026-11-22T01:00:00.000Z', { inert: 'queue-absent' }),
+      ]);
+      const now = new Date('2026-11-23T12:00:00.000Z');
+      const items = await nodeBridgeBacklogItems({
+        repo: 'ashlrai/phantom', journalPath: path, bridgeConfigPath: config,
+        now, ...alive,
+      });
+      expect(items.length).toBeGreaterThanOrEqual(2);
+      expect(items[0]!.title).toBe('Node bridge pass journal has gone silent while configured');
+      expect(items.some((i) => i.title === 'Node bridge passes keep reporting inert: queue-absent')).toBe(true);
+      expect(await nodeBridgeBacklogItems({
+        repo: 'ashlrai/phantom', journalPath: path, bridgeConfigPath: config, limit: 1,
+        now, ...alive,
+      })).toHaveLength(1);
+    });
+
+    it('stays silent without the config file, with a fresh heartbeat, or with a dead daemon', async () => {
+      const path = await journal('s3', quietStalePasses());
+      // No config anywhere: designed absence even with stale rows and a live daemon.
+      expect(await nodeBridgeBacklogItems({
+        repo: 'ashlrai/phantom', journalPath: path, bridgeConfigPath: join(home, 'absent.json'),
+        now: new Date(NOW_MS), ...alive,
+      })).toEqual([]);
+      // Config present but the newest heartbeat is inside the bound.
+      const config = await bridgeConfig();
+      const fresh = await journal('s4', [passRow(iso(30)), passRow(iso(1600))]);
+      const freshItems = await nodeBridgeBacklogItems({
+        repo: 'ashlrai/phantom', journalPath: fresh, bridgeConfigPath: config,
+        now: new Date(NOW_MS), ...alive,
+      });
+      expect(freshItems.some((i) => i.title.includes('gone silent'))).toBe(false);
+      // Config + stale journal but the daemon is not provably alive.
+      expect(await nodeBridgeBacklogItems({
+        repo: 'ashlrai/phantom', journalPath: path, bridgeConfigPath: config,
+        now: new Date(NOW_MS), daemonAlive: () => false,
+      })).toEqual([]);
+    });
+
+    it('never treats an empty or never-recorded journal as stale', async () => {
+      const config = await bridgeConfig();
+      const empty = await journal('s5', []);
+      await writeFile(empty, '');
+      expect(await nodeBridgeBacklogItems({
+        repo: 'ashlrai/phantom', journalPath: empty, bridgeConfigPath: config,
+        now: new Date(NOW_MS), ...alive,
+      })).toEqual([]);
+      // A missing journal is the same 'empty' — absence proves nothing.
+      expect(await nodeBridgeBacklogItems({
+        repo: 'ashlrai/phantom', journalPath: join(home, 'no-such.jsonl'), bridgeConfigPath: config,
+        now: new Date(NOW_MS), ...alive,
+      })).toEqual([]);
+      // A journal of only foreign/corrupt rows recorded nothing on-contract.
+      const foreign = await journal('s6', ['{"v":2,"schema":"other","at":"2026-01-01T00:00:00Z"}', 'not json']);
+      expect(await nodeBridgeBacklogItems({
+        repo: 'ashlrai/phantom', journalPath: foreign, bridgeConfigPath: config,
+        now: new Date(NOW_MS), ...alive,
+      })).toEqual([]);
+    });
+
+    it('suppresses the check when the journal cannot be read as a file', async () => {
+      const config = await bridgeConfig();
+      const dir = join(home, 'journal-dir');
+      await mkdir(dir, { recursive: true });
+      expect(await nodeBridgeBacklogItems({
+        repo: 'ashlrai/phantom', journalPath: dir, bridgeConfigPath: config,
+        now: new Date(NOW_MS), ...alive,
+      })).toEqual([]);
+    });
+
+    it('honours a custom silence bound', async () => {
+      const config = await bridgeConfig();
+      // ~33h-old heartbeat: past the 24h default, inside a 48h bound.
+      const path = await journal('s7', quietStalePasses());
+      expect(await nodeBridgeBacklogItems({
+        repo: 'ashlrai/phantom', journalPath: path, bridgeConfigPath: config, silenceHours: 48,
+        now: new Date(NOW_MS), ...alive,
+      })).toEqual([]);
+      expect(await nodeBridgeBacklogItems({
+        repo: 'ashlrai/phantom', journalPath: path, bridgeConfigPath: config, silenceHours: 24,
+        now: new Date(NOW_MS), ...alive,
+      })).toHaveLength(1);
+    });
+
+    it('reads daemon.json ticks[] for liveness when no override is given', async () => {
+      const config = await bridgeConfig();
+      const path = await journal('s8', quietStalePasses());
+      const ashlrRoot = join(home, '.ashlr');
+      await mkdir(ashlrRoot, { recursive: true });
+      const tick = (minAgo: number) => ({ ts: new Date(NOW_MS - minAgo * 60_000).toISOString() });
+      // A live daemon: newest tick inside the window with enough recent ticks.
+      await writeFile(join(ashlrRoot, 'daemon.json'), JSON.stringify({ ticks: [tick(1), tick(6), tick(11), tick(16)] }));
+      const live = await nodeBridgeBacklogItems({
+        repo: 'ashlrai/phantom', journalPath: path, bridgeConfigPath: config, ashlrRoot,
+        now: new Date(NOW_MS),
+      });
+      expect(live).toHaveLength(1);
+      expect(live[0]!.title).toBe('Node bridge pass journal has gone silent while configured');
+      // A daemon whose ticks all predate the alive window proves nothing.
+      await writeFile(join(ashlrRoot, 'daemon.json'), JSON.stringify({ ticks: [tick(7 * 60), tick(7 * 60 + 5), tick(7 * 60 + 10)] }));
+      expect(await nodeBridgeBacklogItems({
+        repo: 'ashlrai/phantom', journalPath: path, bridgeConfigPath: config, ashlrRoot,
+        now: new Date(NOW_MS),
+      })).toEqual([]);
+      // A just-restarted daemon (fewer than the due-proof ticks) reads not-yet-due.
+      await writeFile(join(ashlrRoot, 'daemon.json'), JSON.stringify({ ticks: [tick(1), tick(6)] }));
+      expect(await nodeBridgeBacklogItems({
+        repo: 'ashlrai/phantom', journalPath: path, bridgeConfigPath: config, ashlrRoot,
+        now: new Date(NOW_MS),
+      })).toEqual([]);
+    });
+  });
 });
 
 describe('runConfiguredNodeBridge journaling', () => {
