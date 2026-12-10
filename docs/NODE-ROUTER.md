@@ -396,7 +396,12 @@ job's state, owner and each differing field (`owner`, `requires`, `pack`,
 `secrets`, `task`, shown as names and digest prefixes, never task text), because
 job ids are single-use: the record is never removed, so even a completed or
 withdrawn job keeps its id reserved and the only fix for different work is a new
-id;
+id. A fresh enqueue also runs the join's cap-spelling check on `--requires`:
+a name that near-misses a known lane (`gkemini` for `gemini`) is reported
+under `capSuggestions` in `--json` and named in text — jobs route on exact
+cap names, so the queued job waits for a node advertising the misspelling,
+and if the corrected name was meant the remedy is a new job id since the
+stored requires cannot change;
 `withdraw` names `held` (a live claim still owns it — retry after it lapses),
 `completed` and `absent`; `renew` prints the lease expiry as a time;
 `complete` and `leave` name what happened — `complete` also names the `pull`
