@@ -3094,6 +3094,27 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).not.toContain('fleet:');
     } finally { vi.restoreAllMocks(); }
   });
+  it('status fleet line counts only live nodes — an expired session adds no capacity', async () => {
+    const { deps, nodes, lines, advance } = harness();
+    try {
+      // 'old' joins, then its session lapses; 'new' joins after and stays
+      // live. The fleet rollup must count only 'new': a dead session holds no
+      // claims and is no route target, so reading it as live capacity would
+      // overstate how much of the fleet can work right now.
+      executeNodeFleet('join', ['--node', 'old', '--owner', 'acme', '--caps', 'build'], nodes());
+      advance(31_000);
+      executeNodeFleet('join', ['--node', 'new', '--owner', 'acme', '--caps', 'build'], nodes());
+      // A job only the live node can take reserves a slot on it; the expired
+      // record is no bridge candidate, so it contributes neither a live count
+      // nor a reservation.
+      executeNodeFleet('enqueue', ['--job', 'fits', '--owner', 'acme', '--requires', 'build'], nodes());
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      const out = last(lines);
+      expect(out).toContain('node old expired');
+      expect(out).toContain('node new live');
+      expect(out).toContain('fleet: 1 live node, 0 running, 1 reserved');
+    } finally { vi.restoreAllMocks(); }
+  });
   it('status keeps the self-update owner placeholder for a multi-scope view', async () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
