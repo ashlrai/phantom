@@ -167,6 +167,32 @@ describe('retained v2 work projection', () => {
     expect(projected.citations.get('job')).toEqual({ post: 'm-1', status: 'm-2',
       result: { id: 'm-3', from: 'agent:worker', outcome: 'complete', receivedAt: 300 } });
   });
+  it('keeps cursor order for status and result citations when receipt clocks move backwards', () => {
+    // `receivedAt` is receipt-clock evidence, never ordering: the projection
+    // walks rows in cursor order, so a later-cursor envelope stamped with an
+    // earlier clock must still win its citation slot — the same rule the
+    // monotonic-clock cases prove, here with the clocks inverted.
+    const status = (cursor: number, s: string, receivedAt: number) =>
+      ({ ...receipt({ kind: 'work.status', jobId: 'job', status: s }, cursor), receivedAt });
+    const result = (cursor: number, outcome: string, receivedAt: number) =>
+      ({ ...receipt({ kind: 'work.result', jobId: 'job', claimKey: 'repo:a/b',
+        queueId: `peer-work-${'a'.repeat(32)}`, receiptId: `pw-${'b'.repeat(32)}`, outcome },
+        cursor, 'agent:worker'), receivedAt });
+    const projected = projectBusWorkFeed([
+      { ...receipt(post, 1), receivedAt: 900 },
+      status(2, 'running', 800),
+      status(3, 'blocked', 100),   // newest status — smallest clock on the page
+      result(4, 'complete', 50),
+      result(5, 'failed', 10),     // newest result — smallest clock on the page
+    ]);
+    if (projected.status !== 'ok') throw new Error('fixture refused');
+    // m-3 and m-5 are the cursor-last envelopes of their kind even though
+    // their receivedAt values are the oldest on the page: cursor order, not
+    // the receipt clock, decides which envelopes a job cites.
+    expect(projected.citations.get('job')).toEqual({ post: 'm-1', status: 'm-3',
+      result: { id: 'm-5', from: 'agent:worker', outcome: 'failed', receivedAt: 10 } });
+    expect(projected.feed.jobs[0]).toMatchObject({ status: 'blocked', updatedAt: 100 });
+  });
   it('resolves omitted providers only through explicit participant metadata', () => {
     const { provider: _provider, ...withoutProvider } = post;
     expect(projectBusWorkFeed([receipt(withoutProvider)])).toEqual({ status: 'refused', reason: 'missing-provider',
