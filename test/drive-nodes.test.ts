@@ -2714,7 +2714,7 @@ describe('text output names outcomes in plain words', () => {
     } finally { vi.restoreAllMocks(); }
   });
   it('status names each node\'s advertised slots and last measured hold', async () => {
-    const { deps, nodes, lines } = harness();
+    const { deps, nodes, lines, advance } = harness();
     try {
       const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
       // No slot report yet: unbounded, never a fabricated number.
@@ -2733,6 +2733,21 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toContain('slots=0 held=memory-pressure');
       expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toContain('slots=0 held=memory-pressure');
+      // Once the session dies the hold is stale measured state, the same class
+      // slotsBound already drops for the expired line: the node reads its
+      // advertised profile bound and no current `held=` verdict — a dead
+      // session measures nothing, so `held=memory-pressure` beside
+      // `slots=unbounded` would claim an admission hold the record cannot
+      // prove. --json keeps the raw capacity field for consumers to date.
+      advance(31_000);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      const expired = last(lines).split('\n').find(l => l.startsWith('node box ')) ?? '';
+      expect(expired).toContain('node box expired');
+      expect(expired).toContain('slots=unbounded');
+      expect(expired).not.toContain('held=');
+      expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      const view = JSON.parse(last(lines)) as { nodes: { nodeId: string; live: boolean; capacity?: { held?: string | null } }[] };
+      expect(view.nodes.find(n => n.nodeId === 'box')).toMatchObject({ live: false, capacity: { held: 'memory-pressure' } });
     } finally { vi.restoreAllMocks(); }
   });
   it('status names each node\'s open-work count, bounded to the read\'s scope', async () => {

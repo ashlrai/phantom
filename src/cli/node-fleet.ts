@@ -1029,7 +1029,10 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // bound is stale measured state (a hold's 0, or an unbounded join's last
     // sample) that would read as the node's capacity when it is only history.
     // The expired line names slotsBound instead: the --slots the join or last
-    // rejoin advertised, the same profile the rejoin hint restores. An expired
+    // rejoin advertised, the same profile the rejoin hint restores — and the
+    // same rule drops the stale hold verdict beside it, since a dead session
+    // measures nothing and `held=` next to a profile `slots=` would claim a
+    // current admission hold the record cannot prove. An expired
     // node names the rejoin command that restores its last advertised
     // profile — the same hint a session-expired error prints — so the
     // diagnostic command also says how to bring the node back.
@@ -1189,7 +1192,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         + `${fleetLive.reduce((s, n) => s + n.routerSlots!.running, 0)} running, `
         + `${fleetLive.reduce((s, n) => s + n.routerSlots!.reserved, 0)} reserved`;
     const lines = [`Owner scope: ${scope}`,
-      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${usageText(n.usage)} auth=${n.auth} slots=${slotsText(n)}${n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`}${fencedFor(n)} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${endpointFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
+      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${usageText(n.usage)} auth=${n.auth} slots=${slotsText(n)}${n.live && n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`}${fencedFor(n)} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${endpointFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
       ...(fleet === null ? [] : [fleet]),
       ...jobs.map(j => {
         // A secrets job awaiting a taker — pending, or running on a claim no
