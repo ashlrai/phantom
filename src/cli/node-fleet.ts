@@ -1002,6 +1002,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   if (verb === 'status' || verb === 'list') {
     const nodes = out['nodes'] as { nodeId: string; live: boolean; routingLive?: boolean; session?: number; usage: number | null; auth: string; caps: string[]; lanes?: string[];
       slots?: number; slotsBound?: number; capacity?: { held?: string | null }; openJobs?: number;
+      routerSlots?: { running: number; reserved: number; hostRunning: number; hostReserved: number };
       fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[] } }[];
     const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true; secrets?: string[]; enqueuedAt?: number; requires?: string[]; pack?: string }[];
     const asOf = out['asOf'];
@@ -1172,8 +1173,24 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // unbounded routing, never a measured zero).
     const slotsText = (n: { live: boolean; slots?: number; slotsBound?: number }): string =>
       String((n.live ? n.slots : n.slotsBound) ?? 'unbounded');
+    // Fleet rollup over the live nodes' routerSlots — the same per-node
+    // running/reserved counts the lines above carry, summed so a scoped status
+    // answers "how much of this fleet is busy" without a --json walk. running
+    // counts claimed jobs, reserved counts planned routes to live bridge
+    // candidates; both are real store counts, never estimates. An expired node
+    // contributes nothing — it holds no claims — and a pool witness carries no
+    // routerSlots (its work claims through the pool worker), so it adds zero
+    // rather than a fabricated share. The line prints only when at least one
+    // live node reports routerSlots, so an all-expired or empty fleet stays
+    // silent instead of reading `0 running` as a measured idle.
+    const fleetLive = nodes.filter(n => n.live && n.routerSlots !== undefined);
+    const fleet = fleetLive.length === 0 ? null
+      : `fleet: ${fleetLive.length} live node${fleetLive.length === 1 ? '' : 's'}, `
+        + `${fleetLive.reduce((s, n) => s + n.routerSlots!.running, 0)} running, `
+        + `${fleetLive.reduce((s, n) => s + n.routerSlots!.reserved, 0)} reserved`;
     const lines = [`Owner scope: ${scope}`,
       ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${usageText(n.usage)} auth=${n.auth} slots=${slotsText(n)}${n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`}${fencedFor(n)} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${endpointFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
+      ...(fleet === null ? [] : [fleet]),
       ...jobs.map(j => {
         // A secrets job awaiting a taker — pending, or running on a claim no
         // live session can act on — completes only through a manual pull, so

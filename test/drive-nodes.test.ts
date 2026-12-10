@@ -3056,6 +3056,44 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toContain('fenced=3');
     } finally { vi.restoreAllMocks(); }
   });
+  it('status rolls live nodes\' routerSlots into one fleet line', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const nodes = new DriveNodes(store);
+      const deps = { store, phmVersion: () => '9.9.9' };
+      // Two live nodes; one routable pending job reserves a slot on the node
+      // that advertises its cap. running stays 0 — nothing is claimed — and
+      // reserved counts the planned route, the same routerSlots the per-node
+      // --json rows carry.
+      executeNodeFleet('join', ['--node', 'worker', '--owner', 'acme', '--caps', 'build'], nodes);
+      executeNodeFleet('join', ['--node', 'helper', '--owner', 'acme', '--caps', 'build'], nodes);
+      executeNodeFleet('enqueue', ['--job', 'fits', '--owner', 'acme', '--requires', 'build'], nodes);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('fleet: 2 live nodes, 0 running, 1 reserved');
+      // --json stays the per-node view: the rollup is a text convenience, not
+      // a new field a consumer must parse.
+      expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      const view = JSON.parse(last(lines)) as { nodes: { nodeId: string }[] };
+      expect(view.nodes.map(n => n.nodeId)).toEqual(['helper', 'worker']);
+      expect(view).not.toHaveProperty('fleet');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('status omits the fleet line when no live node reports routerSlots', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const deps = { store, phmVersion: () => '9.9.9' };
+      // An empty scope prints the join hint and no fleet line — `0 running`
+      // would read as a measured idle fleet rather than the unjoined state it
+      // actually is.
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('No nodes joined in this scope.');
+      expect(last(lines)).not.toContain('fleet:');
+    } finally { vi.restoreAllMocks(); }
+  });
   it('status keeps the self-update owner placeholder for a multi-scope view', async () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
