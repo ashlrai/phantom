@@ -330,9 +330,10 @@ unanswered allowlisted teammate texts — each still listing on its own —
 plus one warn `teammate-reply-late` rollup per teammate whose oldest
 unanswered text crosses the shared five-minute late threshold, the same
 `teammateReplyGapFromInbox` verdict `phm comms status` reports as
-`replyGap` and both comms-status MCP tools embed (`ok` and unproven
-`unknown` rows never list, so the rollup never invents an all-clear the
-bounded read cannot prove),
+`replyGap`, both comms-status MCP tools embed and `phm comms diagnose`
+flags as the `teammate-reply-gap` blocked leg with the proven-late count
+as `replyGapLate` (`ok` and unproven `unknown` rows never list, so the
+rollup never invents an all-clear the bounded read cannot prove),
 unsettled Dot/Instinct teammate
 tasks (the same `imessage.teammate-tasks.v1` ledger `phm fleet
 imessage-tasks list` serves: queued, sending, pending, replied and expired

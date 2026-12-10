@@ -93,6 +93,16 @@ export interface CommsDiagnoseResult {
      * — projected from the same `readOwnerCommsStatus` count; null when the
      * ledger could not be read, never a fabricated zero. */
     pendingPlanReplies: number | null;
+    /** Teammates whose oldest unanswered text crossed the shared late
+     * threshold — the proven-`late` count folded from the same status
+     * read's `replyGap` rows `phm comms status --json` reports and the
+     * unified inbox's `teammate-reply-late` items name; null when the
+     * status read failed or the bounded teammate-store read could not
+     * prove coverage (the synthetic `unknown` row), never a fabricated
+     * zero. Independent of `availability`: the gap reads the teammate
+     * inbox, not the thread, so it stays proven while the thread counts
+     * are null. */
+    replyGapLate: number | null;
     halted: boolean;
   } | null;
   email: Omit<EmailDiagnosis, 'checks'>;
@@ -210,6 +220,27 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
   } else {
     add('owner-thread', 'ok', 'owner-thread-clear');
   }
+  // The teammate reply-gap leg rides the same owner-status read: a
+  // teammate text unanswered past the shared late threshold is comms
+  // debt the owner-thread checks cannot see — `phm comms status --json`
+  // reports the per-teammate `replyGap` rows and the unified inbox lists
+  // each proven-late teammate as a `teammate-reply-late` warn. Only a
+  // proven 'late' row blocks; the synthetic 'unknown' row means the
+  // bounded teammate-store read could not prove coverage, so the leg
+  // reports unavailable rather than a fabricated all-clear, and a thrown
+  // status read leaves the leg unreadable like every other evidence
+  // source.
+  const replyGaps = ownerThread?.replyGap;
+  if (ownerThread === null) {
+    add('teammate-reply-gap', 'unavailable', 'owner-comms-status-unreadable');
+  } else if (replyGaps?.some(gap => gap.state === 'late' && gap.unansweredCount > 0)) {
+    add('teammate-reply-gap', 'blocked', 'teammate-replies-late', 'phm fleet teammate-texts');
+  } else if (replyGaps?.some(gap => gap.state === 'unknown')) {
+    add('teammate-reply-gap', 'unavailable', 'teammate-reply-gap-unproven');
+  } else {
+    add('teammate-reply-gap', 'ok',
+      (replyGaps ?? []).length === 0 ? 'no-teammate-texts-observed' : 'teammate-replies-current');
+  }
   add('delivery', 'unsupported', 'local-evidence-cannot-verify-end-to-end-delivery');
   return {
     schemaVersion: 1, readOnly: true, transport, enabled, configured, credential,
@@ -226,6 +257,8 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
       receiptsCoverage: ownerThread.receiptsCoverage,
       pendingMirrors: ownerThread.pendingMirrors,
       pendingPlanReplies: ownerThread.pendingPlanReplies,
+      replyGapLate: ownerThread.replyGap.some(gap => gap.state === 'unknown') ? null
+        : ownerThread.replyGap.filter(gap => gap.state === 'late' && gap.unansweredCount > 0).length,
       halted: ownerThread.kill || ownerThread.paused,
     },
     email, checks,
