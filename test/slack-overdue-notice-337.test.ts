@@ -141,3 +141,44 @@ describe('slack overdue notice (337)', () => {
     expect(step?.report).toHaveProperty('slack');
   });
 });
+
+describe('slack overdue notice backlog drain', () => {
+  // The status's five-row samples always name the same oldest rows, so a
+  // backlog past them used to be invisible to this notice forever. The scan
+  // now reads the full overdue set and raises at most five notices per class
+  // per pass, so successive passes drain the rest oldest-first.
+  const ingestBacklog = (count: number, bus: 'posted' | 'failed' | null = 'posted') => {
+    for (let i = 0; i < count; i++) {
+      recordSlackObservation({
+        at: minsAgo(10 + i), decision: 'ingested', channelId: CH,
+        messageTs: `1700001000.000${String(i).padStart(3, '0')}`, threadTs: THREAD,
+        ...(bus ? { bus } : {}), requestId: fakeRequestId(`backlog-${bus ?? 'ok'}-${i}`),
+      }, { runsDir });
+    }
+  };
+
+  it('drains more than five unanswered requests across passes', async () => {
+    ingestBacklog(7);
+    expect(await noticeOverdueSlackRequests(opts())).toEqual({ state: 'ok', raised: 5, skipped: 2 });
+    expect(thread()).toHaveLength(5);
+    expect(await noticeOverdueSlackRequests(opts())).toEqual({ state: 'ok', raised: 2, skipped: 5 });
+    expect(thread()).toHaveLength(7);
+    expect(await noticeOverdueSlackRequests(opts())).toEqual({ state: 'ok', raised: 0, skipped: 7 });
+    expect(thread()).toHaveLength(7);
+  });
+
+  it('drains more than five bus-failed requests across passes', async () => {
+    ingestBacklog(7, 'failed');
+    expect(await noticeOverdueSlackRequests(opts())).toEqual({ state: 'ok', raised: 5, skipped: 2 });
+    expect(thread().every(t => t.includes('BUS-FAILED'))).toBe(true);
+    expect(await noticeOverdueSlackRequests(opts())).toEqual({ state: 'ok', raised: 2, skipped: 5 });
+    expect(thread()).toHaveLength(7);
+  });
+
+  it('dry run counts the whole overdue backlog as skipped', async () => {
+    ingestBacklog(7);
+    expect(await noticeOverdueSlackRequests(opts(false))).toEqual({ state: 'ok', raised: 0, skipped: 7 });
+    expect(existsSync(seenPath())).toBe(false);
+    expect(thread()).toHaveLength(0);
+  });
+});

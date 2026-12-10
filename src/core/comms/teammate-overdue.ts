@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from '
 import { join } from 'node:path';
 import { classifyTeammateIntent, readTeammateTexts, type TeammateText } from './imessage-teammate-inbox.js';
 import { emptyOwnerSettings } from './owner-channel.js';
-import { buildSlackBridgeStatus } from '../agents/slack-status.js';
+import { readSlackOverdueRows } from '../agents/slack-status.js';
 import { postOwnerThreadNotice } from './owner-thread.js';
 
 /** The inbox reader supplies pending texts with answered markers already removed. Intents the inbox classifier marks `ignore` (acknowledgements, patch artifacts) need no reply, so they never raise an owner notice; they are not marked answered here. */
@@ -51,19 +51,26 @@ export async function noticeOverdueTeammateTexts(opts: { runsDir: string; now?: 
   } catch { return { state: 'unavailable', raised, skipped }; }
 }
 
+/**
+ * Notices raised per overdue class per pass. The status's five-row samples
+ * used to bound this scan implicitly; keeping the same ceiling means a large
+ * backlog still drains oldest-first over successive self-tick passes instead
+ * of posting every overdue row to the owner thread in one burst.
+ */
+const SLACK_OVERDUE_NOTICE_PER_CLASS = 5;
+
 /** Raises one owner-thread notice per ingested Slack request that has had no same-thread reply for over the threshold. The journal holds no message text, so notices carry ids and age only. */
 export async function noticeOverdueSlackRequests(opts: { runsDir: string; now?: () => number; apply?: boolean; stateRoot?: string; thresholdMs?: number }): Promise<{ state: 'ok' | 'unavailable'; raised: number; skipped: number }> {
   let raised = 0, skipped = 0;
   try {
     const now = (opts.now ?? Date.now)();
-    const status = buildSlackBridgeStatus({ runsDir: opts.runsDir, ...(opts.stateRoot ? { stateRoot: opts.stateRoot } : {}), now: () => new Date(now) });
-    const { replies } = status;
-    // `journal.projectionOmitted` means the bounded journal projection left
+    const overdue = readSlackOverdueRows({ runsDir: opts.runsDir, ...(opts.stateRoot ? { stateRoot: opts.stateRoot } : {}), now: () => new Date(now) });
+    // `projectionOmitted` means the bounded journal projection left
     // valid older observations unobserved — the very rows the oldest-first
     // overdue scan needs — so the candidate set is a floor, not the whole
-    // journal. `buildSlackBridgeStatus` already treats that flag as degraded
-    // for its `next` step; the notice fails closed on it the same way.
-    if (replies.state !== 'ok' || status.journal.projectionOmitted === true) return { state: 'unavailable', raised, skipped };
+    // journal. The read already treats that flag as not-'ok' for its state;
+    // the notice fails closed on it the same way.
+    if (overdue.state !== 'ok' || overdue.projectionOmitted) return { state: 'unavailable', raised, skipped };
     const path = join(opts.runsDir, 'queue', 'slack-overdue-seen.json');
     let keys: string[] = [];
     try {
@@ -73,15 +80,23 @@ export async function noticeOverdueSlackRequests(opts: { runsDir: string; now?: 
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
+    // The full overdue set, not the status's five-row display samples: rows
+    // past the sample cap were previously invisible here forever, because the
+    // samples always name the same oldest rows. Each class still raises at
+    // most SLACK_OVERDUE_NOTICE_PER_CLASS notices per pass; rows past the cap
+    // stay un-seen and are picked up by the next pass.
     const rows = [
-      ...replies.unansweredSample.map(r => ({ ...r, failed: false })),
-      ...replies.busFailedSample.map(r => ({ ...r, failed: true })),
+      ...overdue.unanswered.map(r => ({ ...r, failed: false })),
+      ...overdue.busFailed.map(r => ({ ...r, failed: true })),
     ];
+    let raisedUnanswered = 0, raisedBusFailed = 0;
     for (const row of rows) {
       const age = now - Date.parse(row.at);
       if (!(age > (opts.thresholdMs ?? 5 * 60_000))) continue;
       const key = `slack-overdue-${row.channelId}-${row.messageTs}`;
-      if (keys.includes(key) || !opts.apply) { skipped++; continue; }
+      const capped = row.failed ? raisedBusFailed >= SLACK_OVERDUE_NOTICE_PER_CLASS
+        : raisedUnanswered >= SLACK_OVERDUE_NOTICE_PER_CLASS;
+      if (keys.includes(key) || !opts.apply || capped) { skipped++; continue; }
       const result = await postOwnerThreadNotice(row.failed
         ? `BUS-FAILED: Slack request in ${row.channelId} (thread ${row.threadTs}) was received ${Math.floor(age / 60_000)} min ago but its bus publish failed or was not confirmed; reply evidence for it may still exist. Check: phm channels slack status --json`
         : `Slack request in ${row.channelId} (thread ${row.threadTs}) has waited ${Math.floor(age / 60_000)} min with no reply under its Leader reply key. Check: phm channels slack status --json`, key, {
@@ -93,7 +108,10 @@ export async function noticeOverdueSlackRequests(opts: { runsDir: string; now?: 
       const tmp = `${path}.${randomUUID()}.tmp`;
       try { writeFileSync(tmp, JSON.stringify(keys), { mode: 0o600, flag: 'wx' }); renameSync(tmp, path); }
       finally { try { unlinkSync(tmp); } catch { /* already renamed */ } }
-      if (result.status === 'accepted') raised++; else skipped++;
+      if (result.status === 'accepted') {
+        raised++;
+        if (row.failed) raisedBusFailed++; else raisedUnanswered++;
+      } else skipped++;
     }
     return { state: 'ok', raised, skipped };
   } catch { return { state: 'unavailable', raised, skipped }; }

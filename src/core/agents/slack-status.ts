@@ -20,8 +20,8 @@ import {
   type AgentNetworkConfig, type SlackBridgeConfig,
 } from './slack-network.js';
 import { readSlackJournal, type SlackJournalRead, type SlackObservation } from './slack-journal.js';
-import { readSlackSendReceipts } from './slack-send-receipts.js';
-import { bindSlackReplies, type InboundRequest } from './slack-reply-binding.js';
+import { readSlackSendReceipts, type SlackSendReceiptRead } from './slack-send-receipts.js';
+import { bindSlackReplies, type InboundRequest, type SlackReplyBinding } from './slack-reply-binding.js';
 import {
   evaluateSlackAudience, slackAudienceRecipients, slackSendDecision,
   SLACK_AUDIENCE_GATES, SLACK_MEMBER_CAP,
@@ -226,15 +226,57 @@ export function slackInboundRequests(entries: readonly SlackObservation[]): Inbo
   return requests;
 }
 
+interface SlackReplyEvidence {
+  journal: SlackJournalRead;
+  sends: SlackSendReceiptRead;
+  binding: SlackReplyBinding;
+  failed: SlackReplyBinding;
+  /** Request ids whose journal row proves durable bus ingress (posted or duplicate). */
+  durable: ReadonlySet<string>;
+  /** Keyed requests with durable ingress and no stored send, oldest first. */
+  unansweredByAge: InboundRequest[];
+  /** Every bus-failed row (keyed or not), oldest first. */
+  failedRows: InboundRequest[];
+}
+
+/**
+ * The journal + send-store + reply-binding pipeline `buildSlackBridgeStatus`
+ * and `readSlackOverdueRows` share: one bounded journal read, one send-store
+ * read, both reply bindings and the durable-ingress filter, so the status
+ * counters and the overdue notice can never disagree about the evidence.
+ */
+function readSlackReplyEvidence(options: { runsDir?: string; stateRoot?: string; now: () => Date }): SlackReplyEvidence {
+  const journal = readSlackJournal({ ...(options.runsDir ? { runsDir: options.runsDir } : {}), limit: 4096 });
+  const requests = slackInboundRequests(journal.entries.filter((entry) => entry.bus !== 'failed'));
+  const failedRequests = slackInboundRequests(journal.entries.filter((entry) => entry.bus === 'failed'));
+  const sends = readSlackSendReceipts(options.stateRoot ? { stateRoot: options.stateRoot } : {});
+  const binding = bindSlackReplies({ requests, receipts: sends.receipts, now: options.now() });
+  // Failed bus appends never reached durable ingress and cannot consume sent
+  // evidence: they are reported as their own class, keyed or not.
+  const failed = bindSlackReplies({ requests: failedRequests, receipts: [], now: options.now() });
+  const failedRows = [...failed.unanswered, ...failed.unverified, ...failed.uncertain]
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  // Ordinary overdue needs a positively known Leader reply identity AND durable
+  // ingress. A keyed row whose ingress was never recorded is uncertain, not overdue.
+  const durable = new Set(journal.entries
+    .filter((e) => e.decision === 'ingested' && (e.bus === 'posted' || e.bus === 'duplicate') && e.requestId !== undefined)
+    .map((e) => e.requestId!));
+  const unansweredByAge = binding.unanswered.filter((r) => r.requestId !== undefined && durable.has(r.requestId))
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return { journal, sends, binding, failed, durable, unansweredByAge, failedRows };
+}
+
 export function buildSlackBridgeStatus(options: SlackBridgeStatusOptions = {}): SlackBridgeStatus {
   const now = options.now ?? (() => new Date());
   const config = loadAgentNetworkConfig({ ...(options.configPath ? { path: options.configPath } : {}), ...(options.home ? { home: options.home } : {}) });
   const bridge = config.slack !== undefined && config.slack !== 'invalid' ? config.slack : undefined;
-  const journal = readSlackJournal({ ...(options.runsDir ? { runsDir: options.runsDir } : {}), limit: 4096 });
+  const { journal, sends, binding, failed, durable, unansweredByAge, failedRows } = readSlackReplyEvidence({
+    ...(options.runsDir ? { runsDir: options.runsDir } : {}),
+    ...(options.stateRoot ? { stateRoot: options.stateRoot } : {}),
+    now,
+  });
   let ingested = 0;
   let ignored = 0;
-  const requests = slackInboundRequests(journal.entries.filter((entry) => entry.bus !== 'failed'));
-  const failedRequests = slackInboundRequests(journal.entries.filter((entry) => entry.bus === 'failed'));
   const reasonRows = new Map<string, { count: number; lastAt: string }>();
   for (const entry of journal.entries) {
     if (entry.decision === 'ingested') {
@@ -254,20 +296,6 @@ export function buildSlackBridgeStatus(options: SlackBridgeStatusOptions = {}): 
     .map(([reason, row]) => ({ reason, count: row.count, lastAt: row.lastAt }))
     .sort((a, b) => b.count - a.count || (a.reason < b.reason ? -1 : a.reason > b.reason ? 1 : 0));
   const ignoredReasons = sortedReasons.slice(0, IGNORED_REASONS_MAX_ROWS);
-  const sends = readSlackSendReceipts(options.stateRoot ? { stateRoot: options.stateRoot } : {});
-  const binding = bindSlackReplies({ requests, receipts: sends.receipts, now: now() });
-  // Failed bus appends never reached durable ingress and cannot consume sent
-  // evidence: they are reported as their own class, keyed or not.
-  const failed = bindSlackReplies({ requests: failedRequests, receipts: [], now: now() });
-  const failedRows = [...failed.unanswered, ...failed.unverified, ...failed.uncertain]
-    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  // Ordinary overdue needs a positively known Leader reply identity AND durable
-  // ingress. A keyed row whose ingress was never recorded is uncertain, not overdue.
-  const durable = new Set(journal.entries
-    .filter((e) => e.decision === 'ingested' && (e.bus === 'posted' || e.bus === 'duplicate') && e.requestId !== undefined)
-    .map((e) => e.requestId!));
-  const unansweredByAge = binding.unanswered.filter((r) => r.requestId !== undefined && durable.has(r.requestId))
-    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const unknownIngress = binding.unanswered.length - unansweredByAge.length;
   // 'answered' also needs durable ingress; an exact key with unknown ingress is uncertain.
   const answeredDurable = binding.answered.filter((r) => r.requestId !== undefined && durable.has(r.requestId)).length;
@@ -328,6 +356,42 @@ export function buildSlackBridgeStatus(options: SlackBridgeStatusOptions = {}): 
     transport: { health: 'unknown', observedAt: null, probeCommand: 'phm channels slack probe --json' },
     next: nextStep(config.state, config.slack, bridge, slackIds, ingested, ignored, ignoredReasons[0]?.reason,
       journal.state !== 'ok' || journal.projectionOmitted === true),
+  };
+}
+
+/**
+ * The full overdue candidate set behind the Slack reply-overdue owner notice:
+ * every durably-ingressed keyed request with no stored send and every
+ * bus-failed journal row, each oldest first. `buildSlackBridgeStatus` exposes
+ * only five-row display samples (`unansweredSample`/`busFailedSample`); a
+ * backlog past them would otherwise never reach the notice, because the
+ * samples always name the same oldest rows. `state` and `projectionOmitted`
+ * carry the same fail-closed gates the status's `replies.state` and
+ * `journal.projectionOmitted` give the notice: anything but 'ok', or an
+ * omitted projection tail, means the lists are floors — callers must not act
+ * on them. Offline only: no socket, no Web API call, no credential read.
+ */
+export interface SlackOverdueRead {
+  /** Same verdict `replies.state` carries in the bridge status. */
+  state: 'ok' | 'missing' | 'degraded';
+  /** True when the bounded journal projection dropped valid older rows. */
+  projectionOmitted: boolean;
+  unanswered: InboundRequest[];
+  busFailed: InboundRequest[];
+}
+
+export function readSlackOverdueRows(options: { runsDir?: string; stateRoot?: string; now?: () => Date } = {}): SlackOverdueRead {
+  const evidence = readSlackReplyEvidence({
+    ...(options.runsDir ? { runsDir: options.runsDir } : {}),
+    ...(options.stateRoot ? { stateRoot: options.stateRoot } : {}),
+    now: options.now ?? (() => new Date()),
+  });
+  return {
+    state: evidence.journal.state === 'degraded' || evidence.sends.state === 'degraded' ? 'degraded'
+      : evidence.journal.state === 'missing' && evidence.sends.state === 'missing' ? 'missing' : 'ok',
+    projectionOmitted: evidence.journal.projectionOmitted === true,
+    unanswered: evidence.unansweredByAge,
+    busFailed: evidence.failedRows,
   };
 }
 
