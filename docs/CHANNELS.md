@@ -346,6 +346,26 @@ receipt is history, not pending work; a verified-absent patches dir is
 — pending counts only the items found, never a fabricated total. Deep
 links `phm fleet teammate-texts` and `phm comms inbox --source
 imessage-patches --json`,
+what the teammate-findings mirror still owes the `teammate.findings` bus
+topic — `readFindingsBridgePending` joins the durable
+`findings-bridge.json` watermark against the same bounded teammate-inbox
+(`readTeammateTexts` with answered rows included) and patch-receipt
+(`readPatchReceipts`, newest-64) reads the pass itself uses, filtered by
+the pass's own postable checks, so the owed set is exactly what the next
+pass would post. Each owed row lists once as an info
+`teammate-finding-owed` — the finding is queued for the automatic bridge,
+not failed — with `since` the recorded time and `expiresAt` the end of the
+same seven-day freshness window after which the pass refuses the row
+forever; each owed verified-patch announcement lists as info
+`teammate-patch-owed` on the same window. A corrupt watermark — every
+pass reports `unavailable` until the file is repaired or removed — lists
+one warn `teammate-findings-unreadable`, since no owed set can be proven;
+a degraded or tail-windowed leg, a full receipt scan window or the
+bridge's own coverage gap reports the source `degraded` — the proven
+items still list, never a partial owed set passed off as whole — and
+verified-absent teammate and patch stores report `missing`. Deep links
+`phm imessage poll --apply --json` (drains the bridge) and `phm comms
+inbox --source teammate-findings --json`,
 unsettled teammate-responder receipts (the same `teammate-replies.json`
 store `runTeammateResponder` validates and rewrites each pass: reply rows
 still claimed, drafted or sending list their attempt state beside the
@@ -1787,7 +1807,7 @@ commitments`, `phm agents bus claim list --key`, `phm fleet claim-notices`,
 queue stuck`, `phm fleet unfed --json`, `phm queue`, `phm jobs stuck`,
 `phm fleet stray-stop --stuck --apply`, `phm fleet
 channel-health`, `phm channels slack status`, `phm imessage doctor`, `phm
-comms health --json`, `phm comms cycle`, `phm fleet queue-parked`, `phm
+imessage poll --apply`, `phm comms health --json`, `phm comms cycle`, `phm fleet queue-parked`, `phm
 fleet parked`, `phm fleet autopilot --once`, `phm fleet ready-bad`,
 `phm fleet queue-lint`, `phm fleet stuck-fixes`,
 `phm fleet main-health`, `phm fleet main-red-age`, `phm fleet stranded`, `phm fleet held`, `phm node plan`, `phm node status`, `phm fleet republish`,

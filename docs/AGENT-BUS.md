@@ -502,7 +502,11 @@ announcement is evidence, not apply authority. Transfers that end `expired`
 or `rejected` are announced-past and never post; the unified inbox's
 `imessage-patches` source lists each fresh failure as a warn
 `patch-transfer-failed` item instead, so a patch that never arrives is
-still visible to bus-side reads.
+still visible to bus-side reads. What the mirror still owes — rows past
+the durable watermark and verified-patch announcements the ring does not
+cover, plus a corrupt watermark that stalls every pass — lists under the
+unified inbox's `teammate-findings` source; `phm imessage poll --apply`
+drains it.
 
 ## Examples
 
