@@ -839,6 +839,41 @@
  *               — never an empty list passed off as fact. Act: `phm fleet
  *               slack-trace`, `phm leader inbox`, `phm channels slack
  *               status`.
+ *   slack-outbound  adverse outcomes in the Slack bridge's outbound
+ *               observation journal — `<runs>/slack-bridge/outbound.jsonl`,
+ *               the bounded append-only journal `recordSlackOutbound`
+ *               writes one metadata-only row per `deliverSlackEnvelope`
+ *               outcome and per claim-notice pass. Until now the only
+ *               durable consumer was `phm improve`'s recurrence-gated
+ *               backlog fold, so a refused or unproven send and a notice
+ *               pass that keeps halting had no pending-work surface:
+ *               `slack-sends` sees only send-store `attempted` receipts (a
+ *               refusal that never reached the store leaves none) and the
+ *               claim tick's health projection dies with the session.
+ *               Each adverse class folds into one warn item per cell —
+ *               delivery cells keyed by (status, reason, topic), pass
+ *               cells by (status, reason) — over the trailing day only:
+ *               'uncertain'/'refused' deliveries list as
+ *               `slack-send-uncertain`/`slack-send-refused`, halted passes
+ *               (board/ledger/bindings/prev-unavailable, error) as
+ *               `slack-notice-halted` and completed passes with failed
+ *               notices as `slack-notice-degraded`; 'sent'/'duplicate'
+ *               deliveries, dry-run passes and clean completions are
+ *               context, never items. Cells carry the outcome count, the
+ *               distinct event count (re-driven sends collapse on the
+ *               envelope id), the scrubbed reason and topic and the
+ *               first/last seen ages; pass cells add summed
+ *               planned/sent/failed/skipped tallies. `since` is the
+ *               cell's newest adverse row, `expiresAt` null — an
+ *               unproven send or halted pass waits for a reconcile,
+ *               re-drive or healed store, never a guessed deadline.
+ *               Source state is the read's own — `ok` reports 'healthy'
+ *               unless `projectionOmitted` or damaged skipped rows make
+ *               coverage a floor ('degraded'), 'missing' a verified-absent
+ *               journal, 'degraded' the read's own partial state, a
+ *               throwing seam 'unavailable' with pending null. Act: `phm
+ *               channels slack status`, `phm channels slack run
+ *               --seconds 60`, `phm fleet claim-notices --dry-run`.
  *   leader-delivery  Leader-thread messages whose Telegram delivery the
  *               drain can no longer finish — `failed` after its retries or
  *               `pending` past the 72 h offer window — from
@@ -2088,6 +2123,7 @@ import { devinConsumptionConnectionUnconfirmed, readDevinTaskInventory, type Dev
 import { DEVIN_ATTENTION_TASK_LIMIT, devinTaskAttentionItems } from '../devin/task-attention.js';
 import { readAgentConversations, plainAge, waitingRequest, type AgentConversations } from '../fleet/agent-conversations.js';
 import { readSlackJournal, type SlackJournalRead, type SlackObservation } from '../agents/slack-journal.js';
+import { readSlackOutboundJournal, type SlackOutboundRead, type SlackOutboundRow } from '../agents/slack-outbound.js';
 import { readSlackSendReceipts, type SlackSendReceiptRead } from '../agents/slack-send-receipts.js';
 import type { SentReceipt } from '../agents/slack-reply-binding.js';
 import { readSlackRequestTrace, type SlackRequestTraceRead, type SlackTraceRow } from '../agents/slack-request-trace.js';
@@ -2216,7 +2252,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'teammate-responder', 'imessage-patches', 'teammate-findings', 'owner-thread',
   'owner-delivery', 'owner-reply', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'comms-agent', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'agent-sessions', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
-  'slack-sends', 'slack-replies', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
+  'slack-sends', 'slack-replies', 'slack-outbound', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'devin-consumption', 'devin-tasks', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
   'job-control', 'orders', 'fleet-live', 'fleet-held', 'main-health', 'autofix-incidents', 'cos-delivery', 'node-pool', 'pins', 'holds', 'work-claims',
@@ -2243,7 +2279,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * waiting/stale split plus one `parked-group` item per non-dependency
  * parked reason and lane, the `fleet-held` source into the fold's four
  * not-running classes, the `main-health` source into its red-main,
- * guardian-off and guardian-stale verdicts, the `cos-delivery` source into its uncertain-outcome and orphaned-claim split, the `autofix-incidents` source into its failed-outcome and still-open split, the `teammate-findings` source into its owed-row, owed-announcement and unreadable-watermark split, and `forum-mention` is shared by two sources —
+ * guardian-off and guardian-stale verdicts, the `cos-delivery` source into its uncertain-outcome and orphaned-claim split, the `autofix-incidents` source into its failed-outcome and still-open split, the `teammate-findings` source into its owed-row, owed-announcement and unreadable-watermark split, the `slack-outbound` source into its unconfirmed-send, refused-send, halted-pass and degraded-pass split, and `forum-mention` is shared by two sources —
  * the `bus` source's live `forum.mention` wake and the `forum` source's
  * durable unanswered-mention post — and `work-claims` reports each expired unsettled journal row once as `work-claim-expired` — so `kind` is the finer classification
  * `--kind` filters on. */
@@ -2253,7 +2289,8 @@ export const UNIFIED_INBOX_KINDS = [
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'seat-notice', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'agent-session-rescheduling', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'comms-request-undelivered', 'email-inbound', 'email-stuck', 'team-approval',
-  'inbox-proposal', 'slack-request', 'slack-send-unconfirmed', 'slack-reply-unanswered', 'slack-reply-uncertain', 'leader-message-undelivered',
+  'inbox-proposal', 'slack-request', 'slack-send-unconfirmed', 'slack-reply-unanswered', 'slack-reply-uncertain',
+  'slack-send-uncertain', 'slack-send-refused', 'slack-notice-halted', 'slack-notice-degraded', 'leader-message-undelivered',
   'leader-request', 'leader-request-incomplete', 'leader-reply-unconfirmed', 'leader-digest-unconfirmed',
   'leader-reply-failed', 'leader-reply-orphaned', 'leader-reply-unclaimed',
   'coordination-message', 'coordination-assignment', 'coordination-return-unposted',
@@ -3058,6 +3095,8 @@ export interface UnifiedInboxOptions {
   readSlackSends?: typeof readSlackSendReceipts;
   /** Slack request-trace seam; default reads the same per-request reply binding `phm fleet slack-trace` serves — the bounded journal joined against the send store. */
   readSlackReplies?: typeof readSlackRequestTrace;
+  /** Slack outbound-journal seam; default reads the same bounded observation journal `phm improve`'s slack-outbound backlog fold reads — every `deliverSlackEnvelope` outcome and claim-notice pass the run loop journals. */
+  readSlackOutbound?: typeof readSlackOutboundJournal;
   /** Leader-thread delivery seam; default reads the same thread log and delivery index `drainLeaderThread` drains — the read-only scan, never the memo-syncing list paths. */
   readLeaderUndelivered?: typeof readLeaderThreadUndelivered;
   /** Leader-network seam; default reads `<runsDir>/leader/network-state.json` through the same bounded anchored read `readRouteReplyFacts` applies — never the locking `pending()` recovery pass. */
@@ -7223,6 +7262,214 @@ function slackReplyItems(read: NonNullable<UnifiedInboxOptions['readSlackReplies
 }
 
 /**
+ * Adverse outcomes the Slack bridge's outbound observation journal recorded
+ * in the trailing day — `<runs>/slack-bridge/outbound.jsonl`, the same
+ * bounded append-only journal `recordSlackOutbound` writes one metadata-only
+ * row per `deliverSlackEnvelope` outcome ({at, kind:'delivery', status:
+ * 'sent'|'duplicate'|'uncertain'|'refused', reason?, topic?, envelopeId?})
+ * and per claim-notice pass the run tick executed ({at, kind:'notice-pass',
+ * status, reason?, planned?, sent?, failed?, skipped?}). Until now the only
+ * durable consumer was `phm improve`'s recurrence-gated backlog fold — a
+ * send the transport refused or could not prove, and a notice pass that
+ * keeps halting on an unreadable board or ledger, had NO pending-work
+ * surface: `slack` lists inbound bus-append failures, `slack-sends` only
+ * send-store `attempted` receipts (a refusal that never reached the store
+ * leaves none), `slack-replies` only per-request reply verdicts, and the
+ * claim tick's health projection dies with the session. Each adverse class
+ * folds into one warn item per cell — delivery cells keyed by
+ * (status, reason, topic), pass cells by (status, reason) — carrying the
+ * outcome count, the distinct event count (a re-driven send re-journals
+ * under the same envelope id, so retries collapse like the improve fold's
+ * event identity), the recorded reason and topic as bounded scrubbed text
+ * and the first/last seen ages; pass cells add the summed planned/sent/
+ * failed/skipped tallies. Proved outcomes — 'sent'/'duplicate' deliveries,
+ * 'dry-run' passes and 'completed' passes with failed = 0 — are context,
+ * never items, matching the backlog fold's healthy-row rule (the
+ * classification mirrors `slackOutboundRowKind` in
+ * improve/slack-outbound-backlog.ts, which the comms layer cannot import
+ * without inverting the improve→comms dependency direction). Only the
+ * trailing SLACK_OUTBOUND_WINDOW_MS lists: the journal's ~192 KiB retention
+ * already bounds history, older adverse rows are resolved-or-recurring
+ * evidence the improve fold owns as pattern backlog, and a condition still
+ * failing keeps landing fresh rows so it never ages out while it persists.
+ * Rows past a 60 s future-skew allowance are ignored like every sibling
+ * fold. `since` is the cell's newest adverse row — when the item was last
+ * confirmed pending — `expiresAt` null: an unproven or refused send and a
+ * halted pass wait for a reconcile, a re-drive or a healed store, never a
+ * guessed deadline; items stay non-blocking agent work. Item ids hash the
+ * cell identity (never counts or timestamps) so a refresh re-derives the
+ * same ids. The journal `topic` is the envelope's bus `to` label — an
+ * agent, group or topic address the config map binds, not a provable bus
+ * topic or channel citation — so items carry no `jobIds`/`channels`/
+ * `topics` fields, only the scrubbed label in `detail`. Source state is
+ * the read's own: `ok` reports 'healthy' unless `projectionOmitted` or a
+ * nonzero `skipped` damaged-row count makes coverage a floor ('degraded'),
+ * 'missing' a verified-absent journal, 'degraded' the read's own partial
+ * state, and a throwing seam 'unavailable' with pending null — never an
+ * empty list passed off as fact. Act: `phm channels slack status`,
+ * `phm channels slack run --seconds 60` (the bounded pass that re-drives
+ * deliveries and reconciles uncertain sends by history scan) and
+ * `phm fleet claim-notices --dry-run` for pass cells.
+ */
+const SLACK_OUTBOUND_WINDOW_MS = 24 * 3_600_000;
+const SLACK_OUTBOUND_FUTURE_SKEW_MS = 60_000;
+const SLACK_OUTBOUND_CELL_KIND = {
+  'delivery-uncertain': 'slack-send-uncertain',
+  'delivery-refused': 'slack-send-refused',
+  'notice-pass-halted': 'slack-notice-halted',
+  'notice-pass-degraded': 'slack-notice-degraded',
+} as const;
+type SlackOutboundCellKind = keyof typeof SLACK_OUTBOUND_CELL_KIND;
+const SLACK_OUTBOUND_CELL_TITLE: Record<SlackOutboundCellKind, string> = {
+  'delivery-uncertain': 'Slack send outcome unconfirmed',
+  'delivery-refused': 'Slack sends refused',
+  'notice-pass-halted': 'Slack claim-notice pass halted',
+  'notice-pass-degraded': 'Slack claim-notice pass degraded',
+};
+/** Pass statuses that mean the pass never ran its plan — halts and throws. */
+const SLACK_OUTBOUND_HALTED_PASS: ReadonlySet<string> = new Set([
+  'board-unavailable', 'ledger-unavailable', 'bindings-unavailable', 'prev-unavailable', 'error',
+]);
+/** Quoted reason/topic text: scrubbed, flattened, capped — the same bounds the improve fold applies. */
+const SLACK_OUTBOUND_REASON_MAX = 80;
+const SLACK_OUTBOUND_TOPIC_MAX = 60;
+
+const slackOutboundClean = (value: string | undefined, max: number): string | null => {
+  if (value === undefined) return null;
+  const cleaned = scrubSecrets(value).replace(/[^\x20-\x7E]/g, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned === '' ? null : cleaned.slice(0, max);
+};
+
+/**
+ * Classify one validated journal row into its adverse cell kind, or null
+ * for context rows (proved deliveries and clean passes) — the same verdict
+ * `slackOutboundRowKind` in improve/slack-outbound-backlog.ts applies,
+ * restated here because comms cannot import improve.
+ */
+function slackOutboundRowKind(entry: SlackOutboundRow): SlackOutboundCellKind | null {
+  if (entry.kind === 'delivery') {
+    if (entry.status === 'uncertain') return 'delivery-uncertain';
+    if (entry.status === 'refused') return 'delivery-refused';
+    return null;
+  }
+  if (SLACK_OUTBOUND_HALTED_PASS.has(entry.status)) return 'notice-pass-halted';
+  if (entry.status === 'completed' && (entry.failed ?? 0) > 0) return 'notice-pass-degraded';
+  return null;
+}
+
+interface SlackOutboundCell {
+  kind: SlackOutboundCellKind;
+  /** Journal row status — 'uncertain'/'refused' or the pass status. */
+  status: string;
+  reasonKey: string;
+  reasonText: string | null;
+  /** Sanitized bus label for delivery cells; null on pass cells. */
+  topic: string | null;
+  rows: number;
+  events: Set<string>;
+  planned: number | null;
+  sent: number | null;
+  failed: number | null;
+  skipped: number | null;
+  firstMs: number;
+  lastMs: number;
+}
+
+function slackOutboundItems(read: NonNullable<UnifiedInboxOptions['readSlackOutbound']>,
+  options: UnifiedInboxOptions, now: () => number): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let journal: SlackOutboundRead;
+  try {
+    journal = read({ ...(options.runsDir !== undefined ? { runsDir: options.runsDir } : {}), limit: 4096 });
+  } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  const state: UnifiedInboxSourceState = journal.state === 'ok'
+    ? (journal.projectionOmitted === true || (journal.skipped ?? 0) > 0 ? 'degraded' : 'healthy')
+    : journal.state === 'missing' ? 'missing' : 'degraded';
+  const nowMs = now();
+  const cells = new Map<string, SlackOutboundCell>();
+  for (const entry of journal.entries) {
+    const atMs = Date.parse(entry.at);
+    if (!Number.isFinite(atMs)) continue;
+    if (atMs < nowMs - SLACK_OUTBOUND_WINDOW_MS || atMs > nowMs + SLACK_OUTBOUND_FUTURE_SKEW_MS) continue;
+    const kind = slackOutboundRowKind(entry);
+    if (kind === null) continue;
+    const reasonText = slackOutboundClean(entry.reason, SLACK_OUTBOUND_REASON_MAX);
+    const reasonKey = (reasonText ?? 'unrecorded').toLowerCase();
+    const topic = entry.kind === 'delivery'
+      ? (slackOutboundClean(entry.topic, SLACK_OUTBOUND_TOPIC_MAX) ?? 'unknown')
+      : null;
+    const key = `${kind} ${entry.status} ${reasonKey} ${topic ?? ''}`;
+    let cell = cells.get(key);
+    if (cell === undefined) {
+      cell = {
+        kind, status: entry.status, reasonKey, reasonText, topic,
+        rows: 0, events: new Set(),
+        planned: null, sent: null, failed: null, skipped: null,
+        firstMs: atMs, lastMs: atMs,
+      };
+      cells.set(key, cell);
+    }
+    cell.rows += 1;
+    // A re-driven send re-journals under the same envelope id — collapse
+    // retries to one event like the improve fold; id-less rows and every
+    // pass row are their own event.
+    cell.events.add(entry.kind === 'delivery' ? `delivery|${entry.envelopeId ?? entry.at}` : `notice-pass|${entry.at}`);
+    cell.firstMs = Math.min(cell.firstMs, atMs);
+    cell.lastMs = Math.max(cell.lastMs, atMs);
+    if (entry.kind === 'notice-pass') {
+      const add = (slot: 'planned' | 'sent' | 'failed' | 'skipped', value: number | undefined): void => {
+        if (value === undefined) return;
+        cell[slot] = (cell[slot] ?? 0) + value;
+      };
+      add('planned', entry.planned);
+      add('sent', entry.sent);
+      add('failed', entry.failed);
+      add('skipped', entry.skipped);
+    }
+  }
+  const ordered = [...cells.entries()].sort((a, b) =>
+    b[1].lastMs - a[1].lastMs || b[1].rows - a[1].rows || a[0].localeCompare(b[0]));
+  const items = ordered.map(([key, cell]): Omit<UnifiedInboxItem, 'priority'> => {
+    const inboxKind = SLACK_OUTBOUND_CELL_KIND[cell.kind];
+    const isPass = cell.kind === 'notice-pass-halted' || cell.kind === 'notice-pass-degraded';
+    const tallies = isPass
+      ? (['planned', 'sent', 'failed', 'skipped'] as const)
+        .filter((slot) => cell[slot] !== null)
+        .map((slot) => `${slot} ${cell[slot]}`).join(' · ')
+      : '';
+    const detail = isPass
+      ? oneLine(
+        `${cell.rows} claim-notice pass${cell.rows === 1 ? '' : 'es'} · ${cell.status}` +
+        ` · reason ${cell.reasonText ?? 'unrecorded'}` +
+        (tallies === '' ? '' : ` · ${tallies}`) +
+        ` · last ${plainAge(nowMs - cell.lastMs)} ago · first ${plainAge(nowMs - cell.firstMs)} ago`,
+        DETAIL_MAX) || null
+      : oneLine(
+        `${cell.rows} ${cell.status} outcome${cell.rows === 1 ? '' : 's'} across ${cell.events.size} distinct send${cell.events.size === 1 ? '' : 's'}` +
+        ` · topic ${cell.topic ?? 'unknown'} · reason ${cell.reasonText ?? 'unrecorded'}` +
+        ` · last ${plainAge(nowMs - cell.lastMs)} ago · first ${plainAge(nowMs - cell.firstMs)} ago`,
+        DETAIL_MAX) || null;
+    return {
+      id: `slack-outbound:${inboxKind}:${createHash('sha256').update(key).digest('hex').slice(0, 24)}`,
+      source: 'slack-outbound',
+      kind: inboxKind,
+      // An unproven or refused send, or a notice pass that cannot run its
+      // plan, is agent work to reconcile, re-drive or heal — never
+      // Mason-blocking.
+      severity: 'warn',
+      blocking: false,
+      title: SLACK_OUTBOUND_CELL_TITLE[cell.kind],
+      detail,
+      since: new Date(cell.lastMs).toISOString(),
+      expiresAt: null,
+      act: isPass
+        ? ['phm fleet claim-notices --dry-run --json', 'phm channels slack status --json']
+        : ['phm channels slack status --json', 'phm channels slack run --seconds 60 --json', 'phm fleet slack-trace --json'],
+    };
+  });
+  return { report: { state, pending: items.length }, items };
+}
+
+/**
  * Leader-thread messages whose Telegram delivery the drain can no longer
  * finish — `failed` after its retries, or `pending` past the 72 h offer
  * window — from `readLeaderThreadUndelivered`, the read-only scan of the
@@ -11158,6 +11405,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const slack = slackItems(options.readSlackJournal ?? readSlackJournal, options, now);
   const slackSends = slackSendItems(options.readSlackSends ?? readSlackSendReceipts);
   const slackReplies = slackReplyItems(options.readSlackReplies ?? readSlackRequestTrace, options, now);
+  const slackOutbound = slackOutboundItems(options.readSlackOutbound ?? readSlackOutboundJournal, options, now);
   const leaderDelivery = leaderDeliveryItems(options.readLeaderUndelivered ?? readLeaderThreadUndelivered, now);
   const leaderNetwork = leaderNetworkItems(options.readLeaderNetwork ?? readLeaderNetworkState, options.runsDir);
   const leaderReplies = await leaderReplyItems(options.readLeaderReplies ?? readLeaderRepliesLedger, options, now);
@@ -11238,6 +11486,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     slack: slack.report,
     'slack-sends': slackSends.report,
     'slack-replies': slackReplies.report,
+    'slack-outbound': slackOutbound.report,
     'leader-delivery': leaderDelivery.report,
     'leader-network': leaderNetwork.report,
     'leader-replies': leaderReplies.report,
@@ -11275,7 +11524,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'leader-office': leaderOffice.report,
     'store-capacity': storeCapacity.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...teammateFindings.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...devinTasks.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...teammateFindings.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...slackOutbound.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...devinTasks.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

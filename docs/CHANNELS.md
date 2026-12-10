@@ -971,6 +971,39 @@ store `degraded`, or an `ok` journal read whose bounded projection omitted
 valid stored rows, reports `degraded` since pending is then a floor over
 the retained window; both stores `missing` reports `missing`; a throwing
 read reports `unavailable` — never an empty list passed off as fact) —
+and adverse outcomes in the Slack bridge's outbound observation journal
+(the same bounded `readSlackOutboundJournal` `phm improve`'s
+slack-outbound backlog fold reads — `<runs>/slack-bridge/outbound.jsonl`,
+one metadata-only row per `deliverSlackEnvelope` outcome and per
+claim-notice pass the run tick executed; until now that journal had no
+pending-work surface at all: `slack` lists inbound bus-append failures,
+`slack-sends` only send-store `attempted` receipts — a refusal that never
+reached the store leaves none — `slack-replies` only per-request reply
+verdicts, and the claim tick's health projection dies with the session,
+so each adverse class folds into one warn item per cell over the trailing
+day — `uncertain`/`refused` deliveries as `slack-send-uncertain`/
+`slack-send-refused` keyed by (status, reason, topic), halted passes —
+board/ledger/bindings/prev-unavailable or a thrown pass — as
+`slack-notice-halted` and completed passes that recorded failed notices
+as `slack-notice-degraded`; `sent`/`duplicate` deliveries, dry-run passes
+and clean completions are context, never items; cells carry the outcome
+count, the distinct event count — a re-driven send re-journals under the
+same envelope id so retries collapse — the scrubbed reason and topic and
+the first/last seen ages, pass cells adding the summed
+planned/sent/failed/skipped tallies, `since` the cell's newest adverse
+row and `expiresAt` null — an unproven send or halted pass waits for a
+reconcile, re-drive or healed store, never a guessed deadline; older
+adverse rows are resolved-or-recurring evidence the improve fold owns as
+pattern backlog, and a condition still failing keeps landing fresh rows
+so it never ages out while it persists; the journal `topic` is the
+envelope's bus `to` label, not a provable topic or channel citation, so
+items carry no job/channel/topic fields — only the scrubbed label in
+`detail`; source state is the read's own — `ok` reports `healthy` unless
+`projectionOmitted` or damaged skipped rows make coverage a floor
+(`degraded`), `missing` a verified-absent journal, `degraded` the read's
+own partial state, a throwing seam `unavailable` with pending null;
+deep links `phm channels slack status`, `phm channels slack run
+--seconds 60` and `phm fleet claim-notices --dry-run` for pass cells) —
 and Leader-thread
 messages whose Telegram delivery the drain can no longer finish (the same
 `readLeaderThreadUndelivered` read-only scan of the thread log and delivery
