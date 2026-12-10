@@ -204,6 +204,10 @@ export function parsePlanLog(markdown: string): OutboxEntry[] {
 export function replyTime(at: string): number {
   if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(at)) return Date.parse(at);
   const wall = Date.parse(at.replace(' ', 'T') + ':00Z');
+  // A shape-valid but calendar-invalid stamp ("2026-13-40 99:99") parses to
+  // NaN; formatToParts would throw on it, so the unreadable stamp stays NaN —
+  // the same "unknown, never guessed" answer every caller's isFinite check reads.
+  if (!Number.isFinite(wall)) return NaN;
   const formatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   let instant = wall;
   for (let i = 0; i < 2; i++) {
