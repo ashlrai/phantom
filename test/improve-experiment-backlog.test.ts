@@ -18,8 +18,13 @@ import {
   foldExperimentRows,
   foldExperimentStampLabels,
   foldLiveExposureExperiments,
+  foldLiveExposurePolicyDocs,
   foldStalledExperiments,
 } from '../src/core/improve/experiment-backlog.js';
+import {
+  putPolicyDocument,
+  readPolicyDocumentStore,
+} from '../src/core/improve/policy-documents.js';
 import {
   EXPERIMENT_SCHEMA,
   activePolicyPath,
@@ -117,8 +122,8 @@ const close = (at: string, reason = 'policy-retired'): Step => step(at, { type: 
  * the real guarded writer. Every step must be accepted — a refused
  * transition fails the test loudly rather than folding guessed rows.
  */
-function drive(j: Journal, id: string, kind: Kind, registerAt: string, steps: Step[]): void {
-  const reg = registerExperiment(j.journalPath, record(id, kind), { now: () => registerAt });
+function drive(j: Journal, id: string, kind: Kind, registerAt: string, steps: Step[], rec?: Record<string, unknown>): void {
+  const reg = registerExperiment(j.journalPath, rec ?? record(id, kind), { now: () => registerAt });
   expect(reg.ok).toBe(true);
   for (const s of steps) {
     const r = advanceExperiment(j.journalPath, id, s.event, { now: () => s.at });
@@ -274,6 +279,47 @@ describe('foldExperimentStampLabels', () => {
   });
 });
 
+describe('foldLiveExposurePolicyDocs', () => {
+  const liveAt = (id: string, digest: string) => [{
+    id, state: 'canary' as const, kind: 'routing' as const, permille: 50,
+    candidatePolicyDigest: digest, lastMs: NOW_MS,
+  }];
+
+  it('resolves stored and missing candidate digests against a read store', () => {
+    const put = putPolicyDocument({
+      schema: 'improve.policy-document.v1',
+      kind: 'routing',
+      surface: 'lane-weights',
+      revision: 'rev-1',
+      content: { lanes: { fast: { weight: 2 } } },
+    }, { dir: home });
+    expect(put.ok).toBe(true);
+    if (!put.ok) return;
+    const store = readPolicyDocumentStore({ dir: home });
+    expect(store.state).toBe('read');
+    const docs = foldLiveExposurePolicyDocs(
+      [...liveAt('exp-stored', put.digest), ...liveAt('exp-missing', D('2'))],
+      store,
+    );
+    expect(docs.store).toBe('read');
+    expect(docs.corrupt).toBe(0);
+    expect(docs.candidate.get('exp-stored')).toBe('stored');
+    expect(docs.candidate.get('exp-missing')).toBe('missing');
+  });
+
+  it('treats an absent store as provably empty and an unreadable one as unknown', () => {
+    const live = liveAt('exp-x', D('2'));
+    const absent = foldLiveExposurePolicyDocs(live, { state: 'missing', path: 'p', entries: [], corrupt: 0 });
+    expect(absent.store).toBe('missing');
+    expect(absent.candidate.get('exp-x')).toBe('missing');
+    const broken = foldLiveExposurePolicyDocs(live, { state: 'unreadable', path: 'p', entries: [], corrupt: 0 });
+    expect(broken.store).toBe('unreadable');
+    expect(broken.candidate.get('exp-x')).toBe('unknown');
+    const huge = foldLiveExposurePolicyDocs(live, { state: 'too-large', path: 'p', entries: [], corrupt: 0 });
+    expect(huge.candidate.get('exp-x')).toBe('unknown');
+  });
+});
+
 describe('experimentBacklogItems', () => {
   it('emits recurring pre-live failures per kind at the bar', async () => {
     const j = journal();
@@ -396,10 +442,23 @@ describe('experimentBacklogItems', () => {
 
   it('emits the flowing live-exposure item when every live experiment shows stamped jobs', async () => {
     const j = journal();
+    // Publish the candidate policy document the experiment's digest pins,
+    // so the flowing cell isolates the missing consumer as the only gap.
+    const put = putPolicyDocument({
+      schema: 'improve.policy-document.v1',
+      kind: 'routing',
+      surface: 'lane-weights',
+      revision: 'rev-1',
+      content: { lanes: { fast: { weight: 2 } } },
+    }, { dir: j.dir });
+    expect(put.ok).toBe(true);
+    if (!put.ok) return;
+    const rec = record('exp-good', 'routing');
+    (rec['candidate'] as Record<string, unknown>)['policyDigest'] = put.digest;
     // Walk one experiment to expanded, then activate it as a different actor.
     drive(j, 'exp-good', 'routing', daysAgo(3), [
       bindEval(daysAgo(3)), recordEval(daysAgo(3, 1)), openCanary(daysAgo(3, 2)), expand(daysAgo(3, 3)),
-    ]);
+    ], rec);
     const w = writeActivePolicy(j.pointerPath, j.journalPath, 'exp-good', 'activation-writer', { now: () => daysAgo(1) });
     expect(w.ok).toBe(true);
     // The jobs ledger carries stamped work for the live experiment.
@@ -429,6 +488,82 @@ describe('experimentBacklogItems', () => {
     expect(live[0]!.prompt).toContain('2 stamped job(s)');
     expect(live[0]!.prompt).toContain('no consumer applies the candidate policy');
     expect(live[0]!.prompt).toContain('measurement are flowing');
+    // The stored candidate digest isolates the consumer as the only gap.
+    expect(live[0]!.prompt).toContain('1 live candidate policyDigest(s) resolve \'stored\', 0 \'missing\'');
+    expect(live[0]!.prompt).toContain('every live candidate policyDigest resolves to a stored improve.policy-document.v1 document');
+  });
+
+  it('emits the missing-document live-exposure item when stamped arms resolve no stored policy', async () => {
+    const j = journal();
+    drive(j, 'exp-nodoc', 'routing', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ]);
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, JSON.stringify({ job: 'job-1', event: 'claim', ab: 'exp-nodoc', arm: 'candidate' }) + '\n');
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
+    expect(live).toHaveLength(1);
+    expect(live[0]!.priority).toBe(3);
+    expect(live[0]!.title).toContain('no stored document');
+    expect(live[0]!.title).toContain('1 of 1');
+    expect(live[0]!.prompt).toContain('exp-nodoc');
+    expect(live[0]!.prompt).toContain('resolve \'missing\'');
+    expect(live[0]!.prompt).toContain('policy put');
+    expect(live[0]!.prompt).toContain('store file is absent');
+    expect(live[0]!.prompt).toContain('permanently vacuous');
+  });
+
+  it('names only the missing-digest experiments inside a mixed flowing cell', async () => {
+    const j = journal();
+    const put = putPolicyDocument({
+      schema: 'improve.policy-document.v1',
+      kind: 'routing',
+      surface: 'lane-weights',
+      revision: 'rev-1',
+      content: { lanes: { fast: { weight: 2 } } },
+    }, { dir: j.dir });
+    expect(put.ok).toBe(true);
+    if (!put.ok) return;
+    const storedRec = record('exp-stored', 'routing');
+    (storedRec['candidate'] as Record<string, unknown>)['policyDigest'] = put.digest;
+    drive(j, 'exp-stored', 'routing', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ], storedRec);
+    drive(j, 'exp-nostore', 'prompt', daysAgo(1), [
+      bindEval(daysAgo(1)), recordEval(daysAgo(1, 1)), openCanary(daysAgo(1, 2)),
+    ]);
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, [
+      JSON.stringify({ job: 'job-1', event: 'claim', ab: 'exp-stored', arm: 'candidate' }),
+      JSON.stringify({ job: 'job-2', event: 'claim', ab: 'exp-nostore', arm: 'candidate' }),
+      '',
+    ].join('\n'));
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
+    expect(live).toHaveLength(1);
+    expect(live[0]!.title).toContain('no stored document (1 of 2)');
+    expect(live[0]!.prompt).toContain('Missing candidate digests: exp-nostore.');
+    expect(live[0]!.prompt).toContain('1 live candidate policyDigest(s) resolve \'stored\', 1 \'missing\'');
+    expect(live[0]!.prompt).toContain('The other 1 experiment(s) resolve \'stored\'');
+  });
+
+  it('keeps the consumer claim with unknown resolution when the store cannot be read', async () => {
+    const j = journal();
+    drive(j, 'exp-canary-live', 'routing', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ]);
+    // A directory where the store file belongs reads 'not-file'.
+    mkdirSync(join(j.dir, 'policy-documents.jsonl'));
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, JSON.stringify({ job: 'job-1', event: 'claim', ab: 'exp-canary-live', arm: 'candidate' }) + '\n');
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
+    expect(live).toHaveLength(1);
+    expect(live[0]!.priority).toBe(3);
+    expect(live[0]!.title).toContain('no consumer applies the candidate policy');
+    expect(live[0]!.prompt).not.toContain('no stored document');
+    expect(live[0]!.prompt).toContain("store returned 'not-file'");
+    expect(live[0]!.prompt).toContain('resolve is unknown');
   });
 
   it('emits the starving live-exposure item when the ledger reads but shows no stamped jobs', async () => {
