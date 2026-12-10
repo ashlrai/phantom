@@ -437,7 +437,11 @@ const EXPERIMENT_USAGE = `Usage:
   phm improve experiment activate <id> --actor <who> [--json]
   phm improve experiment assign <id> (--task <taskId> | --tasks <task-ids.json>) [--json]
   phm improve experiment observe <id> [--runs-dir <dir>] [--json]
-  phm improve experiment stamp [--apply] [--runs-dir <dir>] [--json]`;
+  phm improve experiment stamp [--apply] [--runs-dir <dir>] [--json]
+  phm improve experiment policy put <doc.json> [--json]
+  phm improve experiment policy list [--json]
+  phm improve experiment policy get <digest> [--json]
+  phm improve experiment policy resolve <id> [--json]`;
 
 function experimentUsageError(message?: string): number {
   if (message) console.error(message);
@@ -498,6 +502,7 @@ async function experiment(args: string[]): Promise<number> {
     case 'assign': return experimentAssignCmd(rest);
     case 'observe': return experimentObserveCmd(rest);
     case 'stamp': return experimentStampCmd(rest);
+    case 'policy': return experimentPolicyCmd(rest);
     default: return experimentUsageError(verb ? `unknown experiment verb: ${verb}` : undefined);
   }
 }
@@ -746,4 +751,99 @@ async function experimentStampCmd(args: string[]): Promise<number> {
   }
   if (res.error !== undefined) console.error(`! ${res.error}`);
   return res.error !== undefined || degraded ? 1 : 0;
+}
+
+/**
+ * Policy documents (src/core/improve/policy-documents.ts): the
+ * content-addressed store the experiment plane's policyDigest fields
+ * name. put publishes an improve.policy-document.v1 document and prints
+ * its digest — the value a record's base/candidate policyDigest or the
+ * active-policy pointer pins; list/get inspect stored documents;
+ * resolve reports which arm policies a journaled experiment's digests
+ * actually resolve to. put is the only writer; the rest are read-only.
+ */
+async function experimentPolicyCmd(args: string[]): Promise<number> {
+  const [sub, ...rest] = args;
+  const json = rest.includes('--json');
+  switch (sub) {
+    case 'put': {
+      const bad = rejectUnknownOptions(rest, { flags: ['--json'] });
+      if (bad) return experimentUsageError(bad.message);
+      const positional = experimentPositionals(rest, []);
+      if (positional.length !== 1) return experimentUsageError('Usage: phm improve experiment policy put <doc.json> [--json]');
+      const input = readExperimentJson(positional[0]!);
+      if (!input.ok) return experimentFail(json, input.error, 1);
+      const { putPolicyDocument } = await import('../core/improve/policy-documents.js');
+      const res = putPolicyDocument(input.raw);
+      if (!res.ok) return experimentFail(json, res.reason, 1);
+      if (json) {
+        console.log(JSON.stringify({ ok: true, digest: res.digest, stored: res.stored, corrupt: res.corrupt, document: res.document }, null, 2));
+      } else {
+        console.log(`${res.stored ? 'stored' : 'already stored'} ${res.document.kind}/${res.document.surface} rev=${res.document.revision} digest=${res.digest.slice(0, 12)}${res.corrupt ? ` corrupt-lines=${res.corrupt}` : ''}`);
+      }
+      return 0;
+    }
+    case 'list': {
+      const bad = rejectUnknownOptions(rest, { flags: ['--json'] });
+      if (bad) return experimentUsageError(bad.message);
+      const positional = experimentPositionals(rest, []);
+      if (positional.length !== 0) return experimentUsageError('Usage: phm improve experiment policy list [--json]');
+      const { readPolicyDocumentStore } = await import('../core/improve/policy-documents.js');
+      const store = readPolicyDocumentStore();
+      if (json) {
+        console.log(JSON.stringify({
+          state: store.state, path: store.path, corrupt: store.corrupt,
+          documents: store.entries.map((e) => ({
+            digest: e.digest, at: e.at,
+            kind: e.document.kind, surface: e.document.surface, revision: e.document.revision,
+          })),
+        }, null, 2));
+      } else if (store.state !== 'read') {
+        console.log(`store ${store.state} ${store.path}`);
+      } else {
+        console.log(`store read documents=${store.entries.length}${store.corrupt ? ` corrupt-lines=${store.corrupt}` : ''} ${store.path}`);
+        for (const e of store.entries) {
+          console.log(`  ${e.digest.slice(0, 12)} ${e.document.kind}/${e.document.surface} rev=${e.document.revision} at=${e.at}`);
+        }
+      }
+      return store.state === 'read' || store.state === 'missing' ? 0 : 1;
+    }
+    case 'get': {
+      const bad = rejectUnknownOptions(rest, { flags: ['--json'] });
+      if (bad) return experimentUsageError(bad.message);
+      const positional = experimentPositionals(rest, []);
+      if (positional.length !== 1) return experimentUsageError('Usage: phm improve experiment policy get <digest> [--json]');
+      const { readPolicyDocument } = await import('../core/improve/policy-documents.js');
+      const res = readPolicyDocument(positional[0]!);
+      if (res.state !== 'read') return experimentFail(json, `policy document ${res.state}`, 1);
+      if (json) {
+        console.log(JSON.stringify({ digest: res.digest, at: res.at, document: res.document }, null, 2));
+      } else {
+        console.log(`${res.digest.slice(0, 12)} ${res.document.kind}/${res.document.surface} rev=${res.document.revision} at=${res.at}`);
+        console.log(JSON.stringify(res.document.content));
+      }
+      return 0;
+    }
+    case 'resolve': {
+      const bad = rejectUnknownOptions(rest, { flags: ['--json'] });
+      if (bad) return experimentUsageError(bad.message);
+      const positional = experimentPositionals(rest, []);
+      if (positional.length !== 1) return experimentUsageError('Usage: phm improve experiment policy resolve <id> [--json]');
+      const { experimentPolicyResolution } = await import('../core/improve/policy-documents.js');
+      const res = experimentPolicyResolution(positional[0]!);
+      if (!res.ok) return experimentFail(json, res.reason, 1);
+      const r = res.resolution;
+      if (json) { console.log(JSON.stringify(r, null, 2)); }
+      else {
+        console.log(`${r.experimentId} ${r.state} ${r.kind} journal=read/${r.journal.rows} store=${r.store.state}${r.store.corrupt ? ` corrupt=${r.store.corrupt}` : ''}`);
+        for (const arm of ['base', 'candidate'] as const) {
+          const a = r[arm];
+          console.log(`  ${arm}: ${a.state} ${a.policyDigest.slice(0, 12)}${a.state === 'stored' ? ` ${a.kind}/${a.surface} rev=${a.revision}` : ''}`);
+        }
+      }
+      return 0;
+    }
+    default:
+      return experimentUsageError(sub ? `unknown experiment policy verb: ${sub}` : 'Usage: phm improve experiment policy put|list|get|resolve ...');
+  }
 }

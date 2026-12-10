@@ -1,0 +1,326 @@
+/**
+ * improve.policy-document.v1 — the content-addressed store behind the
+ * experiment plane's policyDigest fields. Hermetic: every core call
+ * takes an explicit temp dir; the CLI cases stub HOME/ASHLR_HOME into a
+ * mkdtemp root so the store, journal and pointer never touch the real
+ * home.
+ */
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { cmdImprove } from '../src/cli/improve.js';
+import {
+  experimentJournalPath,
+  registerExperiment,
+} from '../src/core/improve/experiments.js';
+import {
+  canonicalPolicyDocument,
+  experimentPolicyResolution,
+  POLICY_DOCUMENT_CONTENT_MAX_BYTES,
+  POLICY_DOCUMENT_SCHEMA,
+  policyDocumentDigest,
+  policyDocumentStorePath,
+  putPolicyDocument,
+  readPolicyDocument,
+  readPolicyDocumentStore,
+} from '../src/core/improve/policy-documents.js';
+
+const H = (c: string) => c.repeat(40).slice(0, 40);
+const D = (c: string) => c.repeat(64).slice(0, 64);
+
+function doc(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    schema: POLICY_DOCUMENT_SCHEMA,
+    kind: 'routing',
+    surface: 'router.weights.v1',
+    revision: 'rev-1',
+    content: { weights: { fast: 0.4, work: 0.6 }, exploration: 0.05 },
+    ...over,
+  };
+}
+
+let root: string;
+let dir: string;
+let logs: string[];
+let errors: string[];
+
+function writeJson(name: string, value: unknown): string {
+  const path = join(root, name);
+  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+  return path;
+}
+
+function lastJson(): any {
+  const line = logs.at(-1);
+  expect(line).toBeDefined();
+  return JSON.parse(line!);
+}
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'phm-policy-doc-')));
+  dir = join(root, 'improve');
+  vi.stubEnv('HOME', root);
+  vi.stubEnv('ASHLR_HOME', join(root, '.ashlr'));
+  mkdirSync(join(root, '.ashlr'), { recursive: true, mode: 0o700 });
+  logs = [];
+  errors = [];
+  vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => { logs.push(args.map(String).join(' ')); });
+  vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args.map(String).join(' ')); });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe('canonicalPolicyDocument', () => {
+  it('accepts a well-formed document and rejects every schema violation', () => {
+    expect(canonicalPolicyDocument(doc())).not.toBeNull();
+    expect(canonicalPolicyDocument(null)).toBeNull();
+    expect(canonicalPolicyDocument('x')).toBeNull();
+    expect(canonicalPolicyDocument(doc({ schema: 'other.v1' }))).toBeNull();
+    expect(canonicalPolicyDocument(doc({ kind: 'bogus' }))).toBeNull();
+    expect(canonicalPolicyDocument(doc({ surface: 'has space' }))).toBeNull();
+    expect(canonicalPolicyDocument(doc({ surface: '' }))).toBeNull();
+    expect(canonicalPolicyDocument(doc({ revision: '' }))).toBeNull();
+    expect(canonicalPolicyDocument(doc({ revision: 'x'.repeat(257) }))).toBeNull();
+    expect(canonicalPolicyDocument(doc({ revision: 'bad\nchar' }))).toBeNull();
+    // Missing or extra keys refuse — the document is exact.
+    const { content: _c, ...noContent } = doc();
+    expect(canonicalPolicyDocument(noContent)).toBeNull();
+    expect(canonicalPolicyDocument(doc({ extra: 1 }))).toBeNull();
+    // Non-JSON content refuses: undefined, functions, non-finite numbers.
+    expect(canonicalPolicyDocument(doc({ content: undefined }))).toBeNull();
+    expect(canonicalPolicyDocument(doc({ content: () => 1 }))).toBeNull();
+    expect(canonicalPolicyDocument(doc({ content: { n: Number.NaN } }))).toBeNull();
+    expect(canonicalPolicyDocument(doc({ content: { n: Number.POSITIVE_INFINITY } }))).toBeNull();
+    // Oversized content refuses rather than truncates.
+    expect(canonicalPolicyDocument(doc({ content: 'x'.repeat(POLICY_DOCUMENT_CONTENT_MAX_BYTES) }))).toBeNull();
+    expect(canonicalPolicyDocument(doc({ content: 'x'.repeat(POLICY_DOCUMENT_CONTENT_MAX_BYTES - 2) }))).not.toBeNull();
+  });
+
+  it('digests canonically — key order never changes the digest', () => {
+    const a = canonicalPolicyDocument(doc())!;
+    const b = canonicalPolicyDocument(doc({ content: { exploration: 0.05, weights: { work: 0.6, fast: 0.4 } } }))!;
+    expect(policyDocumentDigest(a)).toBe(policyDocumentDigest(b));
+    expect(policyDocumentDigest(a)).toMatch(/^[a-f0-9]{64}$/);
+    const c = canonicalPolicyDocument(doc({ revision: 'rev-2' }))!;
+    expect(policyDocumentDigest(c)).not.toBe(policyDocumentDigest(a));
+  });
+});
+
+describe('policy document store', () => {
+  it('reports missing honestly and round-trips put/list/get', () => {
+    expect(readPolicyDocumentStore({ dir }).state).toBe('missing');
+    const missing = readPolicyDocument(D('9'), { dir });
+    expect(missing.state).toBe('missing');
+
+    const put = putPolicyDocument(doc(), { dir });
+    expect(put.ok).toBe(true);
+    if (!put.ok) return;
+    expect(put.stored).toBe(true);
+    expect(put.digest).toBe(policyDocumentDigest(canonicalPolicyDocument(doc())!));
+
+    // Idempotent re-publish: same digest, no second row.
+    const again = putPolicyDocument(doc(), { dir });
+    expect(again.ok).toBe(true);
+    if (again.ok) expect(again.stored).toBe(false);
+    const store = readPolicyDocumentStore({ dir });
+    expect(store.state).toBe('read');
+    expect(store.entries).toHaveLength(1);
+    expect(store.corrupt).toBe(0);
+
+    const got = readPolicyDocument(put.digest, { dir });
+    expect(got.state).toBe('read');
+    if (got.state === 'read') {
+      expect(got.document.surface).toBe('router.weights.v1');
+      expect(got.at).toBeTruthy();
+    }
+    expect(readPolicyDocument('not-a-digest', { dir }).state).toBe('invalid-digest');
+    expect(readPolicyDocument(D('8'), { dir }).state).toBe('missing');
+  });
+
+  it('keeps the earliest publication stamp and sorts entries deterministically', () => {
+    putPolicyDocument(doc({ surface: 'b.surface' }), { dir, now: () => '2026-01-02T00:00:00.000Z' });
+    putPolicyDocument(doc({ surface: 'a.surface' }), { dir, now: () => '2026-01-01T00:00:00.000Z' });
+    const store = readPolicyDocumentStore({ dir });
+    expect(store.state).toBe('read');
+    if (store.state !== 'read') return;
+    expect(store.entries.map((e) => e.document.surface)).toEqual(['a.surface', 'b.surface']);
+    expect(store.entries[0]!.at).toBe('2026-01-01T00:00:00.000Z');
+  });
+
+  it('counts corrupt lines without blinding verifiable documents', () => {
+    const put = putPolicyDocument(doc(), { dir });
+    expect(put.ok).toBe(true);
+    if (!put.ok) return;
+    const path = policyDocumentStorePath(dir);
+    appendFileSync(path, 'not json\n');
+    appendFileSync(path, `${JSON.stringify({ v: 1, at: '2026-01-01T00:00:00.000Z', digest: D('7'), doc: doc() })}\n`);
+    const store = readPolicyDocumentStore({ dir });
+    expect(store.state).toBe('read');
+    expect(store.corrupt).toBe(2);
+    expect(store.entries).toHaveLength(1);
+    // put still works — a self-verifying append into a damaged tail is honest.
+    const second = putPolicyDocument(doc({ surface: 'second.surface' }), { dir });
+    expect(second.ok).toBe(true);
+  });
+
+  it('refuses to append into an unreadable or non-file store', () => {
+    mkdirSync(policyDocumentStorePath(dir), { recursive: true });
+    const res = putPolicyDocument(doc(), { dir });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.reason).toBe('store-not-file');
+  });
+
+  it('refuses invalid documents before touching the store', () => {
+    const res = putPolicyDocument(doc({ kind: 'bogus' }), { dir });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.reason).toBe('invalid-document');
+    expect(readPolicyDocumentStore({ dir }).state).toBe('missing');
+  });
+});
+
+describe('experimentPolicyResolution', () => {
+  const ID = 'exp-policy-1';
+  function recordWithDigests(baseDigest: string, candDigest: string): Record<string, unknown> {
+    return {
+      schema: 'improve.experiment.v1',
+      id: ID,
+      ownerScope: 'phantom-fleet',
+      dataClass: 'public',
+      kind: 'routing',
+      state: 'proposed',
+      base: { headSha: H('a'), policyDigest: baseDigest },
+      candidate: { headSha: H('b'), policyDigest: candDigest, author: 'candidate-writer' },
+      eval: { datasetDigest: null, verifierDigest: null, reportId: null },
+      metric: { name: 'merge-rate', direction: 'increase', predictedDelta: 0.05 },
+      allocation: { candidatePermille: 0, holdoutPermille: 100, minCompletedPerArm: 40, canaryPermille: 50, expandedPermille: 900 },
+      outcome: { observedDelta: null, reason: null },
+    };
+  }
+
+  it('resolves stored and missing arm digests against the verified journal', () => {
+    const baseDoc = canonicalPolicyDocument(doc({ surface: 'base.weights' }))!;
+    const candDoc = canonicalPolicyDocument(doc({ surface: 'cand.weights', revision: 'rev-9' }))!;
+    const basePut = putPolicyDocument(baseDoc, { dir });
+    const candPut = putPolicyDocument(candDoc, { dir });
+    expect(basePut.ok && candPut.ok).toBe(true);
+    if (!basePut.ok || !candPut.ok) return;
+
+    registerExperiment(experimentJournalPath(dir), recordWithDigests(basePut.digest, candPut.digest));
+    const res = experimentPolicyResolution(ID, { dir });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const r = res.resolution;
+    expect(r.schema).toBe('improve.experiment-policy-resolution.v1');
+    expect(r.state).toBe('proposed');
+    expect(r.base.state).toBe('stored');
+    expect(r.base.surface).toBe('base.weights');
+    expect(r.candidate.state).toBe('stored');
+    expect(r.candidate.revision).toBe('rev-9');
+    expect(r.store.state).toBe('read');
+    expect(r.store.corrupt).toBe(0);
+  });
+
+  it('reports missing arm policies and refuses unknown experiments', () => {
+    registerExperiment(experimentJournalPath(dir), recordWithDigests(D('1'), D('2')));
+    const res = experimentPolicyResolution(ID, { dir });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    // The store itself is missing — arms are unknown, not guessed missing.
+    expect(res.resolution.base.state).toBe('unknown');
+    expect(res.resolution.candidate.state).toBe('unknown');
+    expect(res.resolution.store.state).toBe('missing');
+
+    putPolicyDocument(doc({ surface: 'only.candidate' }), { dir });
+    const store = readPolicyDocumentStore({ dir });
+    if (store.state !== 'read') throw new Error('unreachable');
+    const candDigest = store.entries[0]!.digest;
+    // Re-register is refused; advance the same record instead is overkill —
+    // register a second experiment naming the stored digest.
+    registerExperiment(experimentJournalPath(dir), {
+      ...recordWithDigests(D('3'), candDigest),
+      id: 'exp-policy-2',
+    });
+    const res2 = experimentPolicyResolution('exp-policy-2', { dir });
+    expect(res2.ok).toBe(true);
+    if (!res2.ok) return;
+    expect(res2.resolution.candidate.state).toBe('stored');
+    expect(res2.resolution.base.state).toBe('missing');
+
+    expect(experimentPolicyResolution('no-such-id', { dir }).ok).toBe(false);
+    const missing = experimentPolicyResolution('exp-policy-1', { dir: join(root, 'empty') });
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.reason).toBe('journal-missing');
+  });
+});
+
+describe('phm improve experiment policy', () => {
+  it('puts, lists, gets and resolves through the CLI', async () => {
+    const file = writeJson('policy.json', doc());
+    expect(await cmdImprove(['experiment', 'policy', 'put', file, '--json'])).toBe(0);
+    const put = lastJson();
+    expect(put.stored).toBe(true);
+    expect(put.digest).toMatch(/^[a-f0-9]{64}$/);
+
+    // Idempotent re-put reports already stored.
+    expect(await cmdImprove(['experiment', 'policy', 'put', file])).toBe(0);
+    expect(logs.at(-1)).toContain('already stored');
+
+    expect(await cmdImprove(['experiment', 'policy', 'list', '--json'])).toBe(0);
+    const list = lastJson();
+    expect(list.state).toBe('read');
+    expect(list.documents).toHaveLength(1);
+    expect(list.documents[0].surface).toBe('router.weights.v1');
+
+    expect(await cmdImprove(['experiment', 'policy', 'get', put.digest, '--json'])).toBe(0);
+    const got = lastJson();
+    expect(got.digest).toBe(put.digest);
+    expect(got.document.content.weights.fast).toBe(0.4);
+    expect(await cmdImprove(['experiment', 'policy', 'get', 'bogus'])).toBe(1);
+
+    // resolve against a journaled experiment naming the stored digest.
+    const record = {
+      schema: 'improve.experiment.v1',
+      id: 'exp-cli-policy',
+      ownerScope: 'phantom-fleet',
+      dataClass: 'public',
+      kind: 'prompt',
+      state: 'proposed',
+      base: { headSha: H('a'), policyDigest: D('1') },
+      candidate: { headSha: H('b'), policyDigest: put.digest, author: 'candidate-writer' },
+      eval: { datasetDigest: null, verifierDigest: null, reportId: null },
+      metric: { name: 'merge-rate', direction: 'increase', predictedDelta: 0.05 },
+      allocation: { candidatePermille: 0, holdoutPermille: 100, minCompletedPerArm: 40, canaryPermille: 50, expandedPermille: 900 },
+      outcome: { observedDelta: null, reason: null },
+    };
+    const recFile = writeJson('record.json', record);
+    expect(await cmdImprove(['experiment', 'register', recFile, '--json'])).toBe(0);
+    expect(await cmdImprove(['experiment', 'policy', 'resolve', 'exp-cli-policy', '--json'])).toBe(0);
+    const res = lastJson();
+    expect(res.experimentId).toBe('exp-cli-policy');
+    expect(res.candidate.state).toBe('stored');
+    expect(res.candidate.surface).toBe('router.weights.v1');
+    expect(res.base.state).toBe('missing');
+  });
+
+  it('refuses bad usage and unknown policy verbs', async () => {
+    expect(await cmdImprove(['experiment', 'policy'])).toBe(2);
+    expect(await cmdImprove(['experiment', 'policy', 'bogus'])).toBe(2);
+    expect(await cmdImprove(['experiment', 'policy', 'put'])).toBe(2);
+    expect(await cmdImprove(['experiment', 'policy', 'get'])).toBe(2);
+    expect(await cmdImprove(['experiment', 'policy', 'resolve'])).toBe(2);
+    expect(errors.some((e) => e.includes('experiment policy'))).toBe(true);
+  });
+
+  it('surfaces store and journal failures honestly', async () => {
+    expect(await cmdImprove(['experiment', 'policy', 'list', '--json'])).toBe(0);
+    expect(lastJson().state).toBe('missing');
+    expect(await cmdImprove(['experiment', 'policy', 'resolve', 'nope', '--json'])).toBe(1);
+    expect(lastJson().error).toBe('journal-missing');
+  });
+});

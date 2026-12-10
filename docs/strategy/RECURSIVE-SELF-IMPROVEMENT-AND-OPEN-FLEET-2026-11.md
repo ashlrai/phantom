@@ -151,7 +151,16 @@ pointer for an expanded experiment. `phm improve experiment assign`
 resolves a task id's deterministic arm, `observe <id>` folds the
 jobs-ledger outcome window into per-arm completion and merge/CI/cost/wall
 tallies — the `completedPerArm` evidence `expand` requires — and `stamp`
-labels queued lines (dry run unless `--apply`). The daemon uses the same
+labels queued lines (dry run unless `--apply`). `phm improve experiment
+policy put|list|get|resolve` manages the `improve.policy-document.v1`
+content-addressed store (`policy-documents.ts`,
+`$ASHLR_HOME/improve/policy-documents.jsonl`) that gives the records'
+`policyDigest` fields a canonical referent: `put` publishes a document
+and prints the digest a record or pointer pins, `resolve <id>` reports
+which arm policies a journaled experiment's digests actually resolve
+to. The store binds content to digest only — per-kind dispatch
+consumers that turn a resolved document into job behavior remain the
+open application work. The daemon uses the same
 guard, not shell wrappers around the CLI. Example private projection:
 
 ```json
