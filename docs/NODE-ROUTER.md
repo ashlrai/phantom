@@ -1756,7 +1756,11 @@ No public broker is deployed, so the command is a plan, not a service:
   (docs/CONTRIBUTE-WITH-AN-AGENT.md) and its fetchable URL on the default
   branch, the same `guide`/`guideUrl` pairing the `phm node join` reply and
   the contributor supply report carry, so a `--json` consumer resolves the
-  walkthrough without knowing which `today` entry it is. The plan's own
+  walkthrough without knowing which `today` entry it is — and the supply
+  report itself answers with the same `readiness` and `nodeJoin` pointers
+  (its JSON fields and its text footer name both commands), so the
+  work-discovery surface a contributor lands on names the readiness read
+  and the works-today compute join beside the work list. The plan's own
   `--json` output carries `workDiscovery`, `readiness`, `nodeJoin` and `guide`/`guideUrl` too — the bare plan is the first
   surface a contributor lands on (`phm node join`'s `contributorFleet.command`
   names it), and its text mode already prints the same doc path through the
