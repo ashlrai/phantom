@@ -314,7 +314,14 @@ relay is not confirmed — the same `readNeedsMasonReplyDeliveries` receipts
 disagree; each pending receipt lists as a warn whose retry resolves the same
 id again (the recorded reply is reused, never re-asked) and each receipt that
 failed validation lists as unreadable with its delivery state unknown —
-unanswered allowlisted teammate texts, unsettled Dot/Instinct teammate
+unanswered allowlisted teammate texts — each still listing on its own —
+plus one warn `teammate-reply-late` rollup per teammate whose oldest
+unanswered text crosses the shared five-minute late threshold, the same
+`teammateReplyGapFromInbox` verdict `phm comms status` reports as
+`replyGap` and both comms-status MCP tools embed (`ok` and unproven
+`unknown` rows never list, so the rollup never invents an all-clear the
+bounded read cannot prove),
+unsettled Dot/Instinct teammate
 tasks (the same `imessage.teammate-tasks.v1` ledger `phm fleet
 imessage-tasks list` serves: queued, sending, pending, replied and expired
 rows the drain still owes work on — cancelled and settled rows never list,
