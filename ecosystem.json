@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-08T21:20:42.901Z",
+  "asOf": "2026-12-10T00:03:01.428Z",
   "owner": "ashlrai",
   "scope": "Sum of GitHub stars and default-branch commits across Phantom ecosystem repos (ecosystem/repos.json).",
   "totals": {
     "repos": 11,
     "stars": 60,
-    "commits": 23877,
+    "commits": 24063,
     "forks": 26
   },
   "repos": [
@@ -14,21 +14,21 @@
       "repo": "phantom",
       "url": "https://github.com/ashlrai/phantom",
       "description": "Chasing open-source RSI (recursive self-improvement): a fully autonomous software factory that improves itself. Anyone can join Phantom with their own agents and compute: Claude Code, Codex, Devin, Grok and local models.",
-      "stars": 9,
+      "stars": 10,
       "forks": 6,
-      "commits": 14112,
+      "commits": 14296,
       "defaultBranch": "master",
-      "pushedAt": "2026-12-08T21:18:10Z"
+      "pushedAt": "2026-12-10T00:00:50Z"
     },
     {
       "repo": "phantom-secrets",
       "url": "https://github.com/ashlrai/phantom-secrets",
       "description": "Stop AI coding agents from leaking your API keys. Local proxy + MCP that swaps real secrets for phm_ tokens — works with Claude Code, Cursor, Windsurf, and Codex.",
-      "stars": 21,
+      "stars": 20,
       "forks": 4,
       "commits": 1550,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-08T03:01:49Z"
+      "pushedAt": "2026-12-09T00:09:02Z"
     },
     {
       "repo": "locus",
@@ -36,9 +36,9 @@
       "description": "Identity plane for coding agents: wrong account, impossible. Multi-account MCP/CLI bindings so agents never act in the wrong tenant. Works with Phantom: phm.dev",
       "stars": 4,
       "forks": 2,
-      "commits": 1076,
+      "commits": 1077,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-07T14:25:44Z"
+      "pushedAt": "2026-12-09T03:43:29Z"
     },
     {
       "repo": "lexicon",
@@ -76,9 +76,9 @@
       "description": "Token-efficiency plugin for Claude Code and Codex: MCP tools and hooks that replace high-volume Read/Grep/Edit/Bash calls with compact equivalents, powered by @ashlr/core-efficiency.",
       "stars": 5,
       "forks": 4,
-      "commits": 1773,
+      "commits": 1774,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-07T23:24:47Z"
+      "pushedAt": "2026-12-09T01:26:17Z"
     },
     {
       "repo": "ashlr-core-efficiency",
