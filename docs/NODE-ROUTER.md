@@ -966,6 +966,11 @@ into counts plus bounded per-code tallies of row-refusal reasons and
 lease reconcile actions, so the `nodeBridgeBacklogItems` feed in
 `src/core/improve/node-bridge-backlog.ts` can turn recurring inert,
 held, refusal or lease-hold evidence into improvement-backlog items.
+Because the daemon launches the pass on every resident maintenance
+tick while `node-bridge.json` exists and every completed pass records
+a row, the same feed also reports a configured bridge whose journal
+has gone silent past the staleness bound while `daemon.json` proves a
+live daemon — passes that stopped launching or stopped being recorded.
 The write is best-effort — it never blocks or fails a pass — and the
 file compacts itself near 2 MiB, keeping the newest rows.
 
