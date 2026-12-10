@@ -1042,7 +1042,7 @@ describe('release train', () => {
   });
 
   it('rejects writes outside the sanctioned release paths', () => {
-    const bad = { method: 'POST', path: 'repos/ashlrai/phantom/git/refs', body: { sha: head, merge_method: 'merge' } } as ReleaseWrite;
+    const bad = { method: 'POST', path: 'repos/ashlrai/phantom/git/refs', body: { sha: head, merge_method: 'merge' } } as unknown as ReleaseWrite;
     expect(() => assertReleaseWrite(bad)).toThrow(/refusing/);
     expect(() => assertReleaseWrite({ method: 'POST', path: 'repos/ashlrai/phantom/actions/workflows/release-please.yml/dispatches', body: { ref: 'v3.30.28', inputs: {} } })).toThrow(/refusing/);
     const publish = { method: 'PATCH', path: 'repos/ashlrai/phantom/releases/2', body: { name: 'x', body: 'y', draft: false, prerelease: false } } as unknown as ReleaseWrite;
@@ -1131,6 +1131,80 @@ describe('release train', () => {
     expect(buildTrain(unpaged).writes.some((write) => write.path.endsWith('/ci.yml/dispatches'))).toBe(false);
   });
 
+  describe('canonical major nomination from protected master', () => {
+    const base = 'repos/ashlrai/phantom';
+    const branch = 'release-please--branches--master--components--phantom';
+    const nomination = 'd'.repeat(40);
+    const names = ['Merge Gate', 'Fast gate (typecheck + affected tests)', 'Fast gate (windows 1/2)', 'Fast gate (windows 2/2)', 'Fast gate (macos)'];
+    async function plan(options: {
+      trailer?: string; later?: string; ancestry?: string; prVersion?: string; packageVersion?: string;
+      native?: string; masterGate?: string; incomplete?: boolean; fork?: boolean; queued?: boolean;
+    } = {}) {
+      const version = options.prVersion ?? '4.0.0';
+      const title = `chore(master): release ${version}`;
+      const pkg = (v: string) => ({ encoding: 'base64', content: Buffer.from(JSON.stringify({ name: '@ashlr/phantom', version: v })).toString('base64') });
+      const detail = { number: 9, node_id: 'PR_kwDO_test', title, state: 'open', draft: false, merged_at: null, mergeable: true,
+        base: { ref: 'master', repo: { full_name: 'ashlrai/phantom' } }, head: { ref: branch, sha: pr, repo: { full_name: options.fork ? 'other/phantom' : 'ashlrai/phantom' } } };
+      const runs = (conclusion: string, native = 'success') => ({ total_count: names.length, check_runs: names.map(name => ({
+        name, app: { id: 15368 }, status: 'completed', conclusion: name === 'Fast gate (windows 1/2)' ? native : conclusion,
+      })) });
+      const compare = { status: 'ahead', ahead_by: options.incomplete ? 3 : 2, commits: [
+        { sha: nomination, commit: { message: options.trailer ?? 'Nominate\n\nRelease-As: 4.0.0' } },
+        { sha, commit: { message: options.later ?? 'unrelated fix' } },
+      ] };
+      const data: Record<string, unknown> = {
+        [base]: { id: 1263526319, full_name: 'ashlrai/phantom' },
+        [`${base}/commits/master`]: { sha },
+        [`${base}/git/ref/tags/v3.30.28`]: null,
+        [`${base}/tags?per_page=100&page=1`]: [{ name: 'v3.30.27', commit: { sha: head } }],
+        [`${base}/commits/${head}`]: { sha: head, commit: { message, committer: { date: '2026-11-09T00:00:00Z' } } },
+        [`${base}/contents/package.json?ref=${sha}`]: pkg('3.30.28'),
+        [`${base}/contents/package.json?ref=${head}`]: pkg('3.30.27'),
+        [`${base}/contents/package.json?ref=${pr}`]: pkg(options.packageVersion ?? version),
+        [`${base}/compare/${head}...${sha}`]: compare,
+        [`${base}/compare/${head}...${sha}?per_page=100&page=1`]: compare,
+        [`${base}/compare/${nomination}...${pr}`]: { status: options.ancestry ?? 'ahead' },
+        [`${base}/releases?per_page=100&page=1`]: [],
+        [`${base}/git/matching-refs/heads/release-please--`]: [{ ref: `refs/heads/${branch}` }],
+        [`${base}/pulls?state=open&head=ashlrai%3A${branch}&per_page=100&page=1`]: [detail],
+        [`${base}/pulls/9`]: detail,
+        'registry/npm/@ashlr/phantom/3.30.27': null,
+        ...greenCi(head),
+        [`${base}/commits/${pr}/check-runs?filter=latest&app_id=15368&per_page=100&page=1`]: runs('success', options.native),
+        [`${base}/commits/${sha}/check-runs?filter=latest&app_id=15368&per_page=100&page=1`]: runs(options.masterGate ?? 'success'),
+      };
+      const observed = await observeTrain(async path => {
+        if (path.includes('/actions/workflows/')) return { total_count: 0, workflow_runs: [] };
+        if (!Object.hasOwn(data, path)) throw new Error(`unexpected ${path}`);
+        return data[path];
+      }, '2026-11-09T06:00:00Z', 5, { fleet: 'inactive', autorun: 'inactive' },
+      async () => ({ queued: options.queued ?? false, ejectedAt: null, headCommittedAt: null }));
+      return buildTrain(observed).writes.filter(write => write.path === 'graphql');
+    }
+    it('enqueues only the verified PR head across one untagged patch', async () => {
+      const writes = await plan();
+      expect(writes).toHaveLength(1);
+      expect(writes[0]?.body).toMatchObject({ variables: { pullRequestId: 'PR_kwDO_test', expectedHeadOid: pr } });
+      expect(JSON.stringify(writes[0]?.body)).toContain('enqueuePullRequest');
+      expect(() => assertReleaseWrite(writes[0]!)).not.toThrow();
+    });
+    it.each([
+      ['no master nomination', { trailer: 'ordinary change' }],
+      ['unauthorized 4.0.0 against a different nomination', { trailer: 'Release-As: 5.0.0' }],
+      ['wrong major', { trailer: 'Release-As: 5.0.0', prVersion: '5.0.0' }],
+      ['conflicting trailers', { trailer: 'Release-As: 4.0.0\nRelease-As: 5.0.0' }],
+      ['superseded nomination', { later: 'Release-As: 3.30.29' }],
+      ['stale PR missing the nomination', { ancestry: 'diverged' }],
+      ['incomplete history', { incomplete: true }],
+      ['wrong PR package', { packageVersion: '3.30.29' }],
+      ['foreign branch', { fork: true }],
+      ['failed native job', { native: 'failure' }],
+      ['skipped native job', { native: 'skipped' }],
+      ['failed master gate', { masterGate: 'failure' }],
+      ['already queued', { queued: true }],
+    ] as const)('holds on %s', async (_case, options) => { expect(await plan(options)).toEqual([]); });
+  });
+
   it('gates release PR readiness on required checks only and observes queue state', async () => {
     const pullSha = 'c'.repeat(40);
     const pkg = { encoding: 'base64', content: Buffer.from(JSON.stringify({ name: '@ashlr/phantom', version: '3.30.27' })).toString('base64') };
@@ -1207,7 +1281,7 @@ describe('release train', () => {
     // fails closed to the ordinary enqueue.
     const addressed = await observe(greenRuns, false, 'clean', true, '2026-11-09T04:00:00.000Z', '2026-11-09T05:00:00.000Z');
     expect(addressed.openReleasePr?.branchSyncDue).toBe(false);
-    expect(buildTrain(addressed).writes.filter((write) => write.path === 'graphql')[0]?.body.query).toBe(ENQUEUE_PULL_REQUEST);
+    expect(buildTrain(addressed).writes.find(write => write.path === 'graphql')).toMatchObject({ body: { query: ENQUEUE_PULL_REQUEST } });
     const contained = await observe(greenRuns, false, 'clean', true, '2026-11-09T05:00:00.000Z', '2026-11-09T04:00:00.000Z', 'ahead');
     expect(contained.openReleasePr?.branchSyncDue).toBe(false);
     const undated = await observe(greenRuns, false, 'clean', true, '2026-11-09T05:00:00.000Z', null);
