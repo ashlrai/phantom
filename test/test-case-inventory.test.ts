@@ -97,6 +97,39 @@ describe('inventoryTestCases', () => {
     expect(titles(root)).toEqual(['test/tricky.test.ts :: real case survives']);
   });
 
+  it('resolves const aliases of test callables, including member and chained forms', () => {
+    const root = fixture({
+      'test/alias.test.ts': [
+        "import { describe, it, test } from 'vitest';",
+        'const posixIt = it.skipIf(process.platform === \'win32\');',
+        'const myTest = test.extend({ port: 1 });',
+        'const plainTest = test;',
+        'const skipAlias = it.skip;',
+        'const chained = skipAlias;',
+        'const helper = () => {};',
+        'const notTest = compute();',
+        'let mutableIt = it.skipIf(false);',
+        "describe('suite', () => {",
+        "  posixIt('posix only case', () => {});",
+        "  myTest('extended alias case', () => {});",
+        "  myTest.each([[1], [2]])('extended table %s', () => {});",
+        "  plainTest('plain alias case', () => {});",
+        "  chained('chained alias case', () => {});",
+        "  helper('helper is not a case', () => {});",
+        "  notTest('compute result is not a case', () => {});",
+        "  mutableIt('let-bound alias stays a blind spot', () => {});",
+        '});',
+      ].join('\n'),
+    });
+    expect(titles(root)).toEqual([
+      'test/alias.test.ts :: chained alias case',
+      'test/alias.test.ts :: extended alias case',
+      'test/alias.test.ts :: extended table %s',
+      'test/alias.test.ts :: plain alias case',
+      'test/alias.test.ts :: posix only case',
+    ]);
+  });
+
   it('walks nested directories, skips build trees, and stamps repo + posix paths', () => {
     const root = fixture({
       'test/a.test.ts': "it('top', () => {});",

@@ -23,6 +23,12 @@
  * depends on for preparation-typecheck), never regexed, so comments,
  * strings and nested syntax cannot forge or hide a case.
  *
+ * `const` bindings that alias a test callable count as cases too:
+ * `const posixIt = it.skipIf(...)`, `const myTest = test.extend(...)`,
+ * a plain `const t = test`, and chains of them (`const a = it.skip;
+ * const b = a`) resolve file-wide by name, so `posixIt('...')` or
+ * `myTest.each(table)('...')` register like the direct forms.
+ *
  * Conditional and fixture-scoped forms count as cases because they
  * register real ones: `skipIf`/`runIf` gates decide at run time whether
  * the case executes, never whether it exists — a candidate proposing a
@@ -43,10 +49,13 @@
  *    contributes nothing and the file counts as skipped — never a
  *    guessed case. Over-counting is the safe direction and is still
  *    reported: `filesSkipped` names files that yielded no parse.
- *  - Known blind spots, stated not hidden: cases registered through an
- *    aliased test function (`const myTest = test.extend(...)` then
- *    `myTest('...')`), `describe`-scoped helpers that wrap `it`, and
- *    non-vitest runners' case syntax are not inventoried.
+ *  - Known blind spots, stated not hidden: aliases bound by `let`/`var`
+ *    or destructuring, `describe`-scoped helpers that wrap `it`, and
+ *    non-vitest runners' case syntax are not inventoried. `const`
+ *    alias resolution is per file by name: a `const` whose initializer
+ *    is itself a registration call (`const r = it('t', f)`) marks the
+ *    name too — harmless, since that return value is not callable and
+ *    `r('...')` cannot appear in compiling code (the safe direction).
  */
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -102,14 +111,15 @@ function scriptKind(file: string): ts.ScriptKind {
 
 /**
  * True when `expr` names a vitest case call: an `it`/`test`/`xit`/`xtest`
- * identifier, or a member chain rooted at one whose every member is a
+ * identifier — or a resolved `const` alias of one, when `isTestRoot`
+ * admits it — or a member chain rooted at one whose every member is a
  * case modifier (`it.each`, `test.skip.concurrent`, …). Calls and
  * property accesses interleave freely — `it.skipIf(c)` returns a
  * callable, so `it.skipIf(c).each(table)('title')` chains a call between
  * two members — so the walk unwraps both node kinds until the root
  * identifier; every recorded member must still be a modifier.
  */
-function isTestCallee(expr: ts.Expression): boolean {
+function isTestCallee(expr: ts.Expression, isTestRoot: (name: string) => boolean): boolean {
   const members: string[] = [];
   let e = expr;
   for (;;) {
@@ -117,15 +127,68 @@ function isTestCallee(expr: ts.Expression): boolean {
     if (ts.isPropertyAccessExpression(e)) { members.push(e.name.text); e = e.expression; continue; }
     break;
   }
-  return ts.isIdentifier(e) && TEST_CALLEES.has(e.text) && members.every((m) => TEST_MODIFIERS.has(m));
+  return ts.isIdentifier(e) && isTestRoot(e.text) && members.every((m) => TEST_MODIFIERS.has(m));
+}
+
+/**
+ * Names bound by `const` to a vitest test callable, resolved to a
+ * fixpoint so alias chains (`const a = it.skip; const b = a`) resolve
+ * regardless of declaration order. Only `const` declarations qualify —
+ * a `let`/`var` binding can be reassigned, so its initializer proves
+ * nothing about later calls. Matching is per file by name and any one
+ * initializer is enough: an unrelated same-named `const` bound to a
+ * test callable marks the name for the whole file (over-count, the
+ * safe direction). Only identifier, property-access and call
+ * initializers are kept — every other shape fails `isTestCallee`
+ * immediately.
+ */
+function testAliasNames(sf: ts.SourceFile): Set<string> {
+  const inits = new Map<string, ts.Expression[]>();
+  const collect = (node: ts.Node): void => {
+    // The source file is parsed without parent pointers, so constness is
+    // read off the declaration list's own flags rather than combined flags.
+    if (ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Const) !== 0) {
+      for (const decl of node.declarations) {
+        const init = decl.initializer;
+        if (
+          ts.isIdentifier(decl.name)
+          && init !== undefined
+          && (ts.isIdentifier(init) || ts.isPropertyAccessExpression(init) || ts.isCallExpression(init))
+        ) {
+          const list = inits.get(decl.name.text);
+          if (list === undefined) inits.set(decl.name.text, [init]);
+          else list.push(init);
+        }
+      }
+    }
+    ts.forEachChild(node, collect);
+  };
+  collect(sf);
+
+  const resolved = new Set<string>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const isTestRoot = (name: string) => TEST_CALLEES.has(name) || resolved.has(name);
+    for (const [name, exprs] of inits) {
+      if (resolved.has(name)) continue;
+      if (exprs.some((init) => isTestCallee(init, isTestRoot))) {
+        resolved.add(name);
+        changed = true;
+      }
+    }
+  }
+  return resolved;
 }
 
 /** First-argument literal titles of every test call in one parsed file. */
 function caseTitlesOf(source: string, fileName: string): string[] {
   const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, false, scriptKind(fileName));
+  const aliases = testAliasNames(sf);
+  const isTestRoot = (name: string) => TEST_CALLEES.has(name) || aliases.has(name);
   const titles: string[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && isTestCallee(node.expression)) {
+    if (ts.isCallExpression(node) && isTestCallee(node.expression, isTestRoot)) {
       const first = node.arguments[0];
       if (first !== undefined && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))) {
         titles.push(first.text);
