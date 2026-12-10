@@ -144,7 +144,9 @@ const FLEET_REPO_NAME = 'phantom';
  * gated solely on the shared selfImprove + every-twentieth-tick +
  * offTickMaintenance block and that appends a {v:1, at} row for every
  * completed (or thrown) pass — see the module header for the excluded
- * neighbours and why.
+ * neighbours and why. An entry may precede its producer module (a pass
+ * journal landing through a sibling change): a missing journal is a
+ * clean empty source and emits nothing until the producer writes.
  */
 export const PASS_JOURNAL_CADENCE_WATCHED: readonly string[] = [
   'improve-reflection.jsonl',
@@ -163,10 +165,40 @@ export const PASS_JOURNAL_CADENCE_WATCHED: readonly string[] = [
   'improve-learn-propose.jsonl',
   'improve-weight-replay-sync.jsonl',
   'improve-prompt-eval-sync.jsonl',
+  'improve-experiment-stamp.jsonl',
   'improve-telemetry-sync.jsonl',
   'improve-route-shadow-eval-sync.jsonl',
   'improve-retro-sweep-sync.jsonl',
 ];
+
+/**
+ * The improve-* pass journals this feed deliberately does NOT watch, as
+ * metrics/-relative name → why. The coverage contract in
+ * test/improve-pass-journal-cadence-backlog.test.ts requires every
+ * *-pass-journal.ts module's journals to land in exactly one of
+ * PASS_JOURNAL_CADENCE_WATCHED or this map, so a new producer forces a
+ * cadence decision instead of silently going unwatched. Entries here
+ * mirror the module header's exclusion categories: journals a
+ * dedicated cadence feed already owns, journals written by passes that
+ * are not selfImprove+20-gated, and journals whose producer carries an
+ * extra feature gate, a conditional heartbeat, or its own phase.
+ */
+export const PASS_JOURNAL_CADENCE_EXCLUDED: Readonly<Record<string, string>> = {
+  'improve-ci-baseline.jsonl': 'on-demand `phm ci baseline` CLI pass — no scheduled cadence to go stale against',
+  'improve-cloud-refresh.jsonl': 'cloud scheduler\'s 10-minute delivery-tracker refresh — cloud-refresh-backlog owns its stall fold',
+  'improve-discovery.jsonl': 'owned by the dedicated discovery-cadence feed (discovery-cadence-backlog.ts)',
+  'improve-eval-prs-export.jsonl': 'interval-gated resident-tick job on offTickMaintenance — outside the selfImprove+20 block',
+  'improve-invent.jsonl': 'invent runs on its own maintenance phase — outside the shared off-tick block',
+  'improve-judge-playbook-sync.jsonl': 'extra foundry.acePlaybook feature gate — designed silence while the flag is off',
+  'improve-launch-passes.jsonl': 'owned by the dedicated improve-launch staleness fold (improve-launch-backlog.ts)',
+  'improve-model-race.jsonl': 'extra foundry.modelRacing.enabled feature gate — designed silence while the flag is off',
+  'improve-outcome-syncs.jsonl': 'cloud scheduler\'s hourly sync journal — outcome-sync-backlog owns its stall fold',
+  'improve-outside-pr-syncs.jsonl': 'cloud scheduler\'s hourly sync journal — outside-pr-sync-pass-backlog owns its stall fold',
+  'improve-post-merge-stability.jsonl': 'only records when a monitored repo has a stability candidate — conditional producer',
+  'improve-revert-syncs.jsonl': 'cloud scheduler\'s hourly sync journal — revert-sync-backlog owns its stall fold',
+  'improve-scheduled-syncs.jsonl': 'cloud scheduler\'s hourly sync journal — scheduled-sync-backlog owns its stall fold',
+  'improve-swapout-sync.jsonl': 'resident-tick job on offTickMaintenance — outside the selfImprove+20 block',
+};
 
 export interface PassJournalCadenceItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
