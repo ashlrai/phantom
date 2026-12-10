@@ -12,6 +12,8 @@ import { crossReviewBacklogItems } from '../src/core/improve/xreview-backlog.js'
 import { nightlyProposalsPath } from '../src/core/learn/retro/store.js';
 import { updateCloudBudget } from '../src/core/cloud/store.js';
 import { appendUserBacklogItems, readUserBacklogItems, validBacklogItem } from '../src/core/cloud/backlog.js';
+import { recordProposal } from '../src/core/improve/api.js';
+import { appendLedger, type MetricSpec, type ProposerSource } from '../src/core/improve/outcomes.js';
 import type { Proposal } from '../src/core/improve/loop.js';
 
 let home: string;
@@ -65,6 +67,26 @@ describe('backlog discovery', () => {
     expect(items[1]!.prompt).toContain('Fixes #7');
     expect(items[2]).toMatchObject({ area: 'declined-handoffs', title: 'Reduce declined handoffs (3)' });
     expect(JSON.stringify(items)).not.toContain('crypto miner');
+  });
+
+  it('orders steward proposals by realized leverage of their kind', async () => {
+    const metric: MetricSpec = { name: 'merge-rate', direction: 'increase', runner: { kind: 'npm', script: 'bench' } };
+    const source: ProposerSource = { kind: 'deterministic', rule: 'test-rule' };
+    const measure = (id: string, base: number, head: number) => {
+      appendLedger({ type: 'measured', proposalId: id, phase: 'base', sha: 'a'.repeat(40), value: base, reason: null });
+      appendLedger({ type: 'measured', proposalId: id, phase: 'head', sha: 'b'.repeat(40), value: head, reason: null });
+    };
+    const win = recordProposal({ key: 'win', title: 'win', kind: 'winning-kind', source, metric }).proposalId;
+    measure(win, 1, 2);
+    const lose = recordProposal({ key: 'lose', title: 'lose', kind: 'losing-kind', source, metric }).proposalId;
+    measure(lose, 2, 1);
+    const mk = (id: string, kind: string): Proposal => ({ id, kind, title: id, rationale: 'r', evidence: [{ ref: 'x', summary: 's' }], evalPlan: 'e', metric: 'm' });
+    const { items } = await discoverBacklog('ashlrai/phantom', {
+      gh: gh(false),
+      proposals: [mk('p-unmeasured', 'unmeasured-kind'), mk('p-loser', 'losing-kind'), mk('p-winner', 'winning-kind')],
+    });
+    expect(items.filter((i) => i.id.startsWith('proposal-')).map((i) => i.id))
+      .toEqual(['proposal-p-winner', 'proposal-p-unmeasured', 'proposal-p-loser']);
   });
 
   it('fences issue and check text as DATA the text cannot close', async () => {
