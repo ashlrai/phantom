@@ -834,6 +834,110 @@ describe('readUnifiedInbox iMessage patch transfers', () => {
   });
 });
 
+describe('readUnifiedInbox iMessage ack sends', () => {
+  const ackSendsFile = (): string => join(runsDir, 'imessage', 'ack-sends.jsonl');
+  const receipt = (seed: string): string => createHash('sha256').update(seed).digest('hex');
+  const writeAckSends = (lines: string[]): void => {
+    mkdirSync(join(runsDir, 'imessage'), { recursive: true, mode: 0o700 });
+    writeFileSync(ackSendsFile(), `${lines.join('\n')}\n`, { mode: 0o600 });
+  };
+  const ackRow = (send: 'sent' | 'failed', atMs: number, seed: string): string => JSON.stringify({
+    at: new Date(atMs).toISOString(), rowid: 41, receipt: receipt(seed), send,
+  });
+  const ackItems = (inbox: UnifiedInbox) => inbox.items.filter(i => i.source === 'imessage-ack-sends');
+
+  it('lists failed owner-ack sends as warn items and never lists sent rows', async () => {
+    writeAckSends([
+      ackRow('sent', now - 3_600_000, 's1'),
+      ackRow('failed', now - 2 * 3_600_000, 'f1'),
+      ackRow('sent', now - 3_600_000, 's2'),
+      ackRow('failed', now - 30 * 60_000, 'f2'),
+    ]);
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'healthy', pending: 2 });
+    const items = ackItems(inbox);
+    expect(items).toHaveLength(2);
+    const f2 = items.find(i => i.since === new Date(now - 30 * 60_000).toISOString())!;
+    expect(f2).toMatchObject({
+      kind: 'imessage-ack-send-failed', severity: 'warn', blocking: false,
+      title: 'iMessage owner ack send failed',
+      expiresAt: new Date(now - 30 * 60_000 + 7 * 24 * 3_600_000).toISOString(),
+      act: ['phm imessage doctor --json', 'phm fleet imessage-acks --json', 'phm comms status'],
+    });
+    expect(f2.id).toMatch(/^imessage-ack-sends:[a-f0-9]{24}$/);
+    expect(f2.detail).toContain("send outcome 'failed' recorded");
+    expect(f2.detail).toContain("2 send(s) reported 'sent'");
+    // The receipt/rowid correlation keys never leave the store.
+    expect(f2).not.toHaveProperty('receipt');
+    expect(f2).not.toHaveProperty('rowid');
+    expect(f2.jobIds).toBeUndefined();
+  });
+
+  it('windows failed sends on the freshness window — an older failure does not list', async () => {
+    writeAckSends([
+      ackRow('failed', now - 8 * 24 * 3_600_000, 'old'),
+      ackRow('failed', now - 6 * 24 * 3_600_000, 'fresh'),
+    ]);
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'healthy', pending: 1 });
+    const items = ackItems(inbox);
+    expect(items).toHaveLength(1);
+    expect(items[0]!.since).toBe(new Date(now - 6 * 24 * 3_600_000).toISOString());
+  });
+
+  it('reports missing — verified-absent — when no journal exists', async () => {
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'missing', pending: 0 });
+    expect(ackItems(inbox)).toHaveLength(0);
+  });
+
+  it('reports unavailable — never an empty list — when the journal cannot be read', async () => {
+    const thrown = await read({ readImessageAckSends: () => { throw new Error('boom'); } });
+    expect(thrown.sources['imessage-ack-sends']).toEqual({ state: 'unavailable', pending: null });
+    expect(ackItems(thrown)).toHaveLength(0);
+    // A directory where the file belongs is a read failure, not an empty journal.
+    mkdirSync(join(runsDir, 'imessage', 'ack-sends.jsonl'), { recursive: true });
+    const dirRead = await read();
+    expect(dirRead.sources['imessage-ack-sends']).toEqual({ state: 'unavailable', pending: null });
+    expect(ackItems(dirRead)).toHaveLength(0);
+  });
+
+  it('reports degraded and still lists valid rows when the journal holds malformed lines', async () => {
+    writeAckSends([
+      ackRow('failed', now - 3_600_000, 'f1'),
+      '{not json',
+      JSON.stringify({ at: 'not-a-date', rowid: 1, receipt: receipt('x'), send: 'failed' }),
+      JSON.stringify({ at: new Date(now).toISOString(), rowid: 2, receipt: 'not-hex', send: 'failed' }),
+    ]);
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'degraded', pending: 1 });
+    expect(ackItems(inbox)).toHaveLength(1);
+  });
+
+  it('reports degraded when the bounded tail truncated older rows', async () => {
+    const inbox = await read({
+      readImessageAckSends: () => ({
+        state: 'ok' as const,
+        failed: [{ key: 'a'.repeat(24), atMs: now - 3_600_000 }],
+        sent: 4, invalidRows: 0, truncated: true,
+      }),
+    });
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'degraded', pending: 1 });
+    expect(ackItems(inbox)).toHaveLength(1);
+  });
+
+  it('filters by source and kind like every other source', async () => {
+    writeAckSends([ackRow('failed', now - 3_600_000, 'f1')]);
+    const bySource = await read({ filter: { source: 'imessage-ack-sends' } });
+    expect(bySource.items.map(i => i.id)).toHaveLength(1);
+    expect(bySource.items.every(i => i.source === 'imessage-ack-sends')).toBe(true);
+    const byKind = await read({ filter: { kind: 'imessage-ack-send-failed' } });
+    expect(byKind.items.filter(i => i.source === 'imessage-ack-sends')).toHaveLength(1);
+    const noMatch = await read({ filter: { kind: 'patch-transfer-failed' } });
+    expect(noMatch.items.filter(i => i.source === 'imessage-ack-sends')).toHaveLength(0);
+  });
+});
+
 describe('v2 work-feed jobs in the bus source', () => {
   it('lists open feed jobs with real titles, priorities and claim acts', async () => {
     postJob('RQ-OPEN', { title: 'fake open job', priority: 'P1', claimKeys: ['queue:RQ-OPEN', 'path:ashlrai/phantom:docs/**'] });

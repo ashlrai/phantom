@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates seventy-six local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates seventy-seven local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -224,6 +224,28 @@
  *               may include entries a leader reply already answered, so
  *               the set is an upper bound. Act: `phm fleet inbox-acks
  *               --flush`, `phm fleet inbox-acks`, `phm comms inbox read`.
+ *   imessage-ack-sends  owner-ack iMessage sends whose post-attempt outcome
+ *               the `<imessageStateDir>/ack-sends.jsonl` journal recorded
+ *               'failed' — the send half of the ack pair `acks.jsonl`
+ *               records before the attempt (`delivery:'recorded-not-sent'`).
+ *               The intake cursor has already moved past the message and
+ *               nothing retries a failed send, so each 'failed' row inside
+ *               the freshness window is a permanent gap: Mason was never
+ *               sent the "Got it"/status digest and no pass will try again.
+ *               'sent' rows are the transport's own ok report — never
+ *               delivery proof — and never list; only 'failed' does. Warn,
+ *               non-blocking — a courtesy receipt, not held work. `since` is
+ *               the row's recorded attempt time, `expiresAt` the window's
+ *               end — the same honest deadline the comms-request
+ *               undelivered items report — never a guessed one. Coverage is
+ *               the bounded 2 MiB tail `readImessageAckSends` reads: an
+ *               absent journal is 'missing' (verified: no send outcome was
+ *               ever recorded); an unreadable one 'unavailable' — pending is
+ *               unknown, never an empty journal passed off as fact; a
+ *               truncated tail or a skipped malformed row 'degraded' — the
+ *               listed failures are real while pending stays the observed
+ *               floor. Act: `phm imessage doctor`, `phm fleet
+ *               imessage-acks`, `phm comms status`.
  *   drafts      outbound email drafts still pending approval
  *               (`phm drafts list --status pending`), act: show/approve/reject —
  *               plus pending Comms-agent reply drafts that have no cos mirror
@@ -2051,6 +2073,7 @@ import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
 import { readChannelReceipts, CHANNEL_RECEIPT_LIMIT, type ChannelReceiptsRead } from '../fleet/channel-dedupe-store.js';
 import { CHANNEL_DEDUPE_WINDOW_MS } from '../fleet/channel-envelope.js';
 import { readTeammateResponderReceipts, type TeammateResponderRead } from './imessage-teammate-receipts.js';
+import { readImessageAckSends, type ImessageAckSendsRead } from './imessage-ack-sends.js';
 import { teammateReplyGapFromInbox, type TeammateReplyGap } from './teammate-reply-gap.js';
 import { imessageStateDir } from '../integrations/imessage.js';
 import { readLeaderThreadUndelivered, type LeaderThreadUndeliveredRead } from '../vision/leader-thread.js';
@@ -2153,7 +2176,7 @@ const STORE_CAPACITY_WARN_SHARE = 0.8;
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
   'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'teammate-responder', 'imessage-patches', 'owner-thread',
-  'owner-delivery', 'owner-reply', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'comms-agent', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
+  'owner-delivery', 'owner-reply', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'imessage-ack-sends', 'drafts', 'comms-mail', 'comms-agent', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'agent-sessions', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'slack-replies', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'devin-consumption', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
@@ -2188,7 +2211,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'teammate-reply', 'teammate-work', 'teammate-reply-late', 'patch-transfer-failed', 'owner-message',
-  'owner-reply-undelivered', 'owner-reply-unconfirmed', 'owner-mirror-pending', 'owner-pair-waiting', 'owner-chat-pending', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'comms-approvals', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'bus-notice', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
+  'owner-reply-undelivered', 'owner-reply-unconfirmed', 'owner-mirror-pending', 'owner-pair-waiting', 'owner-chat-pending', 'channel-mirror-pending', 'inbox-ack', 'imessage-ack-send-failed', 'draft-approval', 'comms-mail', 'comms-approvals', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'bus-notice', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'seat-notice', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'agent-session-rescheduling', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'comms-request-undelivered', 'email-inbound', 'email-stuck', 'team-approval',
@@ -2938,6 +2961,12 @@ export interface UnifiedInboxOptions {
    * ledger and reply journals `phm fleet inbox-acks` serves through
    * `readInboxAcks`. */
   readInboxAcks?: (options: { runsDir?: string; limit?: number }) => Promise<InboxAcksRead>;
+  /** iMessage ack-send seam; default reads `<imessageStateDir>/ack-sends.jsonl`
+   * through `readImessageAckSends` — the post-attempt send-outcome journal
+   * the ingest bridge appends after `sendIMessageOutbox` resolves, minus the
+   * `rowid`/`receipt` correlation keys (only the outcome and time ever
+   * leave the store). */
+  readImessageAckSends?: (options: { runsDir?: string }) => ImessageAckSendsRead;
   readConversations?: typeof readAgentConversations;
   /** Wake-hint seam; default reads `readAllWakes` fleet-wide under the same
    * bus root and runs dir `agents bus wakes --all`/`fleet_agent_wakes` use. */
@@ -4027,6 +4056,78 @@ async function inboxAckItems(
       act: ['phm fleet inbox-acks --flush', 'phm fleet inbox-acks', 'phm comms inbox read'],
     };
   });
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
+/**
+ * Freshness bound for failed owner-ack sends that still count as pending
+ * work: the same seven-day evidence window the improve backlog's ack-send
+ * fold and the comms-request undelivered items anchor on
+ * (`IMESSAGE_ACK_SENDS_WINDOW_MS`, `REQUEST_UNDELIVERED_WINDOW_MS`). A
+ * 'failed' row older than the window is history — a courtesy receipt from
+ * weeks ago is stale news, not live attention — so it stops listing rather
+ * than passing a dead send off as current. Future-skew allowance matches
+ * the sibling folds' clock-drift tolerance.
+ */
+const IMESSAGE_ACK_SEND_FAILED_WINDOW_MS = 7 * 24 * 3_600_000;
+const IMESSAGE_ACK_SEND_FAILED_SKEW_MS = 60_000;
+
+/**
+ * Owner-ack iMessage sends the ack-sends journal recorded 'failed' inside
+ * the freshness window — the post-attempt outcome `sendIMessageOutbox`
+ * resolved to a refusal or throw after `acks.jsonl` already recorded the
+ * ack `delivery:'recorded-not-sent'`. The intake cursor has moved past the
+ * message and nothing retries a failed send, so each in-window 'failed'
+ * row is a permanent gap: Mason was never sent the acknowledgement. 'sent'
+ * rows are the transport's own ok report — never delivery proof — and
+ * never list; only 'failed' does. Warn, non-blocking — a courtesy receipt,
+ * not held work — `since` the row's recorded attempt time and `expiresAt`
+ * the window's end, the same honest deadline `comms-request-undelivered`
+ * reports. Items carry the outcome and time only — `rowid`/`receipt` stay
+ * in the journal as correlation keys, never inbox content. Source state
+ * mirrors the bounded tail read: absent journal 'missing' (verified: no
+ * send outcome was ever recorded), unreadable 'unavailable' — pending
+ * unknown, never an empty journal passed off as fact — and a truncated
+ * tail or a skipped malformed row 'degraded', since the listed failures
+ * are real while pending stays the observed floor, never a complete count.
+ * Act: `phm imessage doctor` (the send transport's readiness),
+ * `phm fleet imessage-acks` (the recorded ack evidence) and
+ * `phm comms status`.
+ */
+function imessageAckSendItems(
+  read: NonNullable<UnifiedInboxOptions['readImessageAckSends']>,
+  runsDir: string | undefined,
+  now: () => number,
+): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let result: ImessageAckSendsRead;
+  try { result = read({ ...(runsDir !== undefined ? { runsDir } : {}) }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state !== 'ok') {
+    return result.state === 'missing'
+      ? { report: { state: 'missing', pending: 0 }, items: [] }
+      : { report: { state: 'unavailable', pending: null }, items: [] };
+  }
+  const state: UnifiedInboxSourceState =
+    result.truncated || result.invalidRows > 0 ? 'degraded' : 'healthy';
+  const nowMs = now();
+  const items = result.failed
+    .filter(failure => failure.atMs <= nowMs + IMESSAGE_ACK_SEND_FAILED_SKEW_MS &&
+      nowMs - failure.atMs <= IMESSAGE_ACK_SEND_FAILED_WINDOW_MS)
+    .map((failure): Omit<UnifiedInboxItem, 'priority'> => ({
+      id: `imessage-ack-sends:${failure.key}`,
+      source: 'imessage-ack-sends',
+      kind: 'imessage-ack-send-failed',
+      // A send the transport did not confirm may be an acknowledgement
+      // Mason never saw — agent work to check the send path, never
+      // Mason-blocking.
+      severity: 'warn',
+      blocking: false,
+      title: 'iMessage owner ack send failed',
+      detail: oneLine(`send outcome 'failed' recorded ${iso(failure.atMs)} · ${result.sent} send(s) reported 'sent' in the retained window`, DETAIL_MAX) || null,
+      since: iso(failure.atMs),
+      expiresAt: iso(failure.atMs + IMESSAGE_ACK_SEND_FAILED_WINDOW_MS),
+      act: ['phm imessage doctor --json', 'phm fleet imessage-acks --json', 'phm comms status'],
+    }));
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 
@@ -10906,6 +11007,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const channelMirror = channelMirrorItems(options.readChannelReceipts ?? ((o) => readChannelReceipts(o.runsDir)),
     options.runsDir, now);
   const inboxAcks = await inboxAckItems(options.readInboxAcks ?? readInboxAcks, options.runsDir);
+  const imessageAckSends = imessageAckSendItems(options.readImessageAckSends ?? readImessageAckSends, options.runsDir, now);
   const drafts = await draftItems(options.listPendingDrafts ?? listDrafts, options.listCommsDrafts ?? listCommsAgentDrafts, options.runsDir);
   const commsMail = await commsMailItems(options.readCommsInbox ?? readCommsAgentInbox, options.listCommsDrafts ?? listCommsAgentDrafts, options.runsDir);
   const commsApprovals = await commsApprovalsItems(options.readCommsApprovals ?? readOwnerApprovals);
@@ -10990,6 +11092,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'owner-chat': ownerChat.report,
     'channel-mirror': channelMirror.report,
     'inbox-acks': inboxAcks.report,
+    'imessage-ack-sends': imessageAckSends.report,
     drafts: drafts.report,
     'comms-mail': commsMail.report,
     'comms-agent': commsApprovals.report,
@@ -11053,7 +11156,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'leader-office': leaderOffice.report,
     'store-capacity': storeCapacity.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...imessageAckSends.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
