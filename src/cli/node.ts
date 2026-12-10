@@ -1,5 +1,6 @@
 import { NODE_FLEET_USAGE, NODE_FLEET_VERBS, nodeFleetVerbUsage, nodeReplicaUsage } from './node-fleet-usage.js';
 import type { NodeFleetDeps } from './node-fleet.js';
+import { hasNodeWatchFlag } from './node-watch.js';
 
 /** `bootstrap` is planning only: no provisioning, host inspection, credentials, or registry I/O.
  * The other verbs (see node-fleet.ts) are the local node registry, router and job leases.
@@ -270,10 +271,10 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
   // `beat --watch` / `renew --watch` are dispatcher-level keep-alives, not
   // fleet flags: each loops the ordinary verb (pool-aware through the same
   // dispatch) until stopped.
-  if (fleetVerb === 'beat' && args.slice(1).includes('--watch')) {
+  if (fleetVerb === 'beat' && hasNodeWatchFlag(args.slice(1))) {
     return (await import('./node-beat-watch.js')).cmdNodeBeatWatch(args.slice(1));
   }
-  if (fleetVerb === 'renew' && args.slice(1).includes('--watch')) {
+  if (fleetVerb === 'renew' && hasNodeWatchFlag(args.slice(1))) {
     return (await import('./node-renew-watch.js')).cmdNodeRenewWatch(args.slice(1));
   }
   if (args[0] === 'bridge') return (await import('./node-bridge.js')).cmdNodeBridge(args.slice(1));

@@ -164,6 +164,22 @@ describe('phm node join --watch', () => {
     expect(store.state.nodes).toEqual([]);
   });
 
+  it('refuses --watch=<value> as a valued switch, never an unknown flag', async () => {
+    for (const spelling of ['--watch=false', '--watch=0', '--watch=']) {
+      const store = new MemoryStore();
+      const ac = new AbortController();
+      const run = vi.fn(async () => 0);
+      const lines = capture();
+      expect(await cmdNodeFleet('join', [...joinArgs('build', [spelling, '--json'])],
+        { store, watch: watchDeps(ac, { run }) })).toBe(2);
+      expect(run).not.toHaveBeenCalled();
+      expect(store.state.nodes).toEqual([]);
+      expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'join',
+        error: { code: 'usage', message: expect.stringContaining('takes no value'),
+          fix: 'Run: phm node join --help' } });
+    }
+  });
+
   it('a failed join never starts the watch', async () => {
     const store = new MemoryStore();
     const ac = new AbortController();
