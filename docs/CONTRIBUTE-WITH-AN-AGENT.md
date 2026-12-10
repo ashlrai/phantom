@@ -853,11 +853,15 @@ plan), `workDiscovery` (`phm fleet supply --contributor
 `readiness` (`phm node contributor status --json`, the read-only command that
 reports this machine's contributor-readiness verdicts and `nextStep` — the
 "can this machine contribute" check that runs today while every verb stays
-not-deployed) and
+not-deployed), `nodeJoin` (`phm node join --owner <scope> --watch`, the
+works-today compute enrollment — this machine joins the standalone node
+registry it creates itself and keeps the session live; single-host,
+credentials never pooled, the team pool staying by invitation) and
 `guide`/`guideUrl` (this document's repo-relative path and its fetchable URL
 on the default branch — the same `guide`/`guideUrl` pairing `phm node join`'s
 reply and the supply report carry), so a
-scripted first run lands on the work, the readiness check and the
+scripted first run lands on the work, the readiness check, the compute join
+and the
 walkthrough, not only the
 enrollment contract. The
 plan

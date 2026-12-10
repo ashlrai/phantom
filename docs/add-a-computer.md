@@ -774,13 +774,19 @@ The bare plan itself —
 the command `phm node join` names under `contributorFleet` — carries
 `workDiscovery` (`phm fleet supply --contributor --json`),
 `readiness` (`phm node contributor status --json`, the read-only command that
-reports this machine's contributor-readiness verdicts and `nextStep`) and
+reports this machine's contributor-readiness verdicts and `nextStep`),
+`nodeJoin` (`phm node join --owner <scope> --watch`, the works-today compute
+enrollment — this machine joins the standalone node registry it creates
+itself and keeps the session live; single-host, credentials never pooled,
+the team pool staying by invitation) and
 `guide`/`guideUrl` (the contribution-flow walkthrough's repo-relative path and
 its fetchable URL — the same pairing `phm node join`'s reply and the supply
-report carry) in `--json`, prints the work and readiness pointers in text and
+report carry) in `--json`, prints the work, readiness and compute pointers in
+text and
 names the
 guide doc through the `today` list, so the first surface already answers where
-the pickable work is listed, whether this machine is ready to contribute and
+the pickable work is listed, whether this machine is ready to contribute, how
+it offers compute and
 which doc walks the flow; every verb's
 `--json` answer carries them too.
 The [node router guide](NODE-ROUTER.md) has the contract.

@@ -1747,17 +1747,22 @@ No public broker is deployed, so the command is a plan, not a service:
   (`phm fleet supply --contributor --json`), the read-only command that lists
   the open starter issues an outside contributor can pick up, `readiness`
   (`phm node contributor status --json`), the read-only command that reports
-  this machine's contributor-readiness verdicts and `nextStep`, and
+  this machine's contributor-readiness verdicts and `nextStep`, `nodeJoin`
+  (`phm node join --owner <scope> --watch`), the works-today compute
+  enrollment — this machine joins the standalone node registry it creates
+  itself and keeps the session live; single-host, credentials never pooled,
+  the team pool staying by invitation — and
   `guide`/`guideUrl` — the contribution-flow walkthrough's repo-relative path
   (docs/CONTRIBUTE-WITH-AN-AGENT.md) and its fetchable URL on the default
   branch, the same `guide`/`guideUrl` pairing the `phm node join` reply and
   the contributor supply report carry, so a `--json` consumer resolves the
   walkthrough without knowing which `today` entry it is. The plan's own
-  `--json` output carries `workDiscovery`, `readiness` and `guide`/`guideUrl` too — the bare plan is the first
+  `--json` output carries `workDiscovery`, `readiness`, `nodeJoin` and `guide`/`guideUrl` too — the bare plan is the first
   surface a contributor lands on (`phm node join`'s `contributorFleet.command`
   names it), and its text mode already prints the same doc path through the
   `today` list — so "where is the
-  work", "is my machine ready" and "which doc walks the flow" are runnable
+  work", "is my machine ready", "how does it offer compute" and "which doc
+  walks the flow" are runnable
   fields on every
   contributor surface, not only inside a
   doc path's description. A scripted first run never dead-ends on "not

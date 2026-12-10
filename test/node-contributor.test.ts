@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdNode } from '../src/cli/node.js';
 import { cmdNodeContributor, CONTRIBUTOR_USAGE } from '../src/cli/node-contributor.js';
-import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorMemory, contributorNodeDrift, contributorPhm, contributorPlan, contributorProviderSignIn, contributorSignedOutLanes, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, contributorDisk, contributorForkRepo, contributorLocalNodes, contributorMemory, contributorNodeDrift, contributorPhm, contributorPlan, contributorProviderSignIn, contributorSignedOutLanes, contributorVerbAnswer, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_SPEC, CONTRIBUTOR_WORK_COMMAND, type ContributorLocalNode } from '../src/core/drive/nodes/contributor.js';
 import type { HostHeadroom } from '../src/core/run/host-headroom.js';
 import { emptyState, type NodesState } from '../src/core/drive/nodes/state.js';
 
@@ -147,6 +147,50 @@ describe('node contributor plan', () => {
     expect(CONTRIBUTOR_READINESS_COMMAND).toBe('phm node contributor status --json');
   });
 
+  it('names the works-today compute join on the plan and on every verb answer', () => {
+    // `workDiscovery`/`readiness`/`guide`/`today` answer "where is the work",
+    // "is my machine ready" and "how do I contribute", but the one runnable
+    // enrollment step — offering this machine's compute through the
+    // standalone node join — was named only inside status's text-mode
+    // localNodes clause: a --json caller that ran `join` (refused), `leave`
+    // or `status` first got `localNodes: []` and no command, and even the
+    // plan's `today` entry pointed at a doc, not the join itself. The plan
+    // carries `nodeJoin` for the same reason it carries `workDiscovery`, and
+    // the verb answers source the same value so the two can never name
+    // different commands. The value is the keep-alive join form every other
+    // surface prints — a bare join's session dies 30 s after its last beat,
+    // so the compute offer only stays live under --watch.
+    expect(contributorPlan()).toMatchObject({ nodeJoin: CONTRIBUTOR_NODE_JOIN_COMMAND });
+    for (const v of ['join', 'status', 'leave'] as const) {
+      expect(contributorVerbAnswer(v)).toMatchObject({ nodeJoin: CONTRIBUTOR_NODE_JOIN_COMMAND });
+    }
+    expect(CONTRIBUTOR_NODE_JOIN_COMMAND).toBe('phm node join --owner <scope> --watch');
+  });
+
+  it('the bare plan prints the compute pointer in text mode', async () => {
+    const { log, error } = capture();
+    expect(await cmdNode(['contributor'])).toBe(0);
+    const out = log.mock.calls.map(([line]) => line).join('\n');
+    expect(out).toContain('Offer this machine\'s compute: `phm node join --owner <scope> --watch`');
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('join\'s refusal fix and leave\'s footer name the compute join command', async () => {
+    // The literal enrollment command used to appear only inside status's
+    // localNodes clause, so the two verbs a first-time contributor is most
+    // likely to run first — the refused `join` and the read-only `leave` —
+    // named the contribution paths but never the command that offers
+    // compute. JOIN_POINTERS now carries it on both.
+    const { log, error } = capture();
+    expect(await cmdNode(['contributor', 'join'])).toBe(1);
+    const joinErr = error.mock.calls.map(([line]) => line).join('\n');
+    expect(joinErr).toContain('phm node join --owner <scope> --watch');
+    log.mockClear(); error.mockClear();
+    expect(await cmdNode(['contributor', 'leave'])).toBe(0);
+    const leave = log.mock.calls.map(([line]) => line).join('\n');
+    expect(leave).toContain('phm node join --owner <scope> --watch');
+  });
+
   it('the bare plan prints the work-discovery pointer in text mode', async () => {
     const { log, error } = capture();
     expect(await cmdNode(['contributor'])).toBe(0);
@@ -203,7 +247,8 @@ describe('node contributor verbs while the broker is absent', () => {
     const out = JSON.parse(log.mock.calls[0]![0] as string);
     expect(out).toMatchObject({
       schemaVersion: 1, command: 'contributor', verb: 'status', enrolled: false, broker: 'not-deployed',
-      plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery: CONTRIBUTOR_WORK_COMMAND, today: contributorPlan().today,
+      plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery: CONTRIBUTOR_WORK_COMMAND, nodeJoin: CONTRIBUTOR_NODE_JOIN_COMMAND,
+      today: contributorPlan().today,
     });
     // The fs mock leaves existsSync undefined, so the real local-registry read
     // degrades to null — unknown stays unknown, never a fabricated empty list.
