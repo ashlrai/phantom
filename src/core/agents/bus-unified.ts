@@ -38,7 +38,7 @@ import { claimHolderWakeId, recordWorkStatusCoordination, signalWorkClaimHolders
 import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyClaimKeyMatch, busBodyClaimKeys, busBodyKind, busBodyResultOutcome, busBodyThread, claimKeysOverlap, contextBodySchema,
   noteBodySchema, parseClaimKey, wakeBodySchema, workPostBodySchema, workStatusBodySchema,
   type Participant, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
-import { readBusWorkFeed, runtimeProvider, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
+import { busWorkJobDivergedResult, readBusWorkFeed, runtimeProvider, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { busDeadLetterBodySummary } from './bus-dead-letter.js';
 import {
   AGENT_ADDRESS_PREFIX, agentChannelNameSchema, agentLabels, agentRefAddressMatcher, findAgentChannel, readAgentRegistry,
@@ -1731,8 +1731,11 @@ export function agentWakeMessageSuffix(wake: AgentWakeRow): string {
  * kind's job citation resolves to — shared by the inbox
  * human line, the `--frame` adapter block and `work mine`'s inbox lines so
  * every surface renders it identically. An open job's `claimable` tri-state
- * rides along when the claims-joined feed read computed it; a refused feed
- * keeps its reason, an unreadable one its own state — never a guessed job.
+ * rides along when the claims-joined feed read computed it, and a diverged
+ * job — the same `busWorkJobDivergedResult` verdict `work feed --diverged`
+ * and `work mine`'s job lines mark — ends the marker with a trailing
+ * ` diverged`; a refused feed keeps its reason, an unreadable one its own
+ * state — never a guessed job.
  */
 export function busInboxJobMarker(job: BusEnvelopeLookupJob): string {
   if (job.feed === 'ok') {
@@ -1740,7 +1743,13 @@ export function busInboxJobMarker(job: BusEnvelopeLookupJob): string {
     const claimable = job.job.claimable === undefined ? ''
       : ` claimable=${job.job.claimable === null ? 'unknown' : job.job.claimable ? 'yes' : 'no'}`;
     const result = job.job.result === undefined ? '' : ` result=${job.job.result.outcome}`;
-    return `job=${job.jobId}:${job.job.status}${result}${claimable}`;
+    // A diverged job — terminal result newer than the last status move while
+    // the job still reads open — ends the marker with the same trailing
+    // ` diverged` `work mine`'s job lines and `formatBusWorkFeedJob` keep,
+    // so inbox/channel/messages listings name the reconciliation the
+    // announcer still owes without a `work feed --diverged` read.
+    const diverged = busWorkJobDivergedResult(job.job) === undefined ? '' : ' diverged';
+    return `job=${job.jobId}:${job.job.status}${result}${claimable}${diverged}`;
   }
   if (job.feed === 'refused') return `job=${job.jobId}:refused:${job.reason}`;
   return `job=${job.jobId}:${job.feed}`;

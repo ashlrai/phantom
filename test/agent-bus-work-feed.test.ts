@@ -1098,6 +1098,29 @@ describe('work-feed job line rendering', () => {
     expect(formatBusWorkFeedJob(feedJob())).not.toContain('result=');
   });
 
+  it('marks a diverged job with a trailing diverged on the job line and feed', () => {
+    // The same busWorkJobDivergedResult verdict --diverged filters on: a
+    // terminal result newer than the last status move while the job still
+    // reads open ends the line with ` diverged`, the marker work mine's job
+    // lines already keep — so a feed row names the owed reconciliation
+    // without a second filtered read.
+    const diverged = feedJob({ status: 'running', updatedAt: 100,
+      result: { id: 'm-9', from: 'agent:worker', outcome: 'complete', receivedAt: 200 } });
+    expect(formatBusWorkFeedJob(diverged)).toMatch(/receipt=m-9 diverged$/);
+    expect(formatBusWorkFeed({ status: 'ok', jobs: [diverged], receipts: 1, skipped: 0, asOf: 'now' }).join('\n'))
+      .toContain('receipt=m-9 diverged');
+    // A result the last status already reflects, an in-flight outcome, a
+    // terminal job and a job with no result never mark — absent, never a
+    // `diverged=no` passed off as a verdict.
+    expect(formatBusWorkFeedJob(feedJob({ status: 'running', updatedAt: 300,
+      result: { id: 'm-9', from: 'agent:worker', outcome: 'complete', receivedAt: 200 } }))).not.toContain('diverged');
+    expect(formatBusWorkFeedJob(feedJob({ status: 'running', updatedAt: 100,
+      result: { id: 'm-9', from: 'agent:worker', outcome: 'admitted', receivedAt: 200 } }))).not.toContain('diverged');
+    expect(formatBusWorkFeedJob(feedJob({ status: 'done', updatedAt: 50,
+      result: { id: 'm-9', from: 'agent:worker', outcome: 'complete', receivedAt: 200 } }))).not.toContain('diverged');
+    expect(formatBusWorkFeedJob(feedJob())).not.toContain('diverged');
+  });
+
   it('clips and single-lines dispatch text like every other feed field', () => {
     const tag = busWorkJobDispatch({ tier: 'fast', scope: `start ${'x'.repeat(300)}`, acceptance: 'one\ntwo' });
     expect(tag).toContain('tier=fast');

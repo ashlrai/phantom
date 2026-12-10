@@ -2218,6 +2218,54 @@ describe('inbox work-feed citations', () => {
     expect(framed).not.toContain('id=inb-dm from agent:nova job=');
   });
 
+  it('marks a diverged job on the compact job marker and frame, and only then', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    const workResult = (id: string, jobId: string, outcome: string) =>
+      expect(appendBusInbox({ id, from: 'agent:worker', to: 'agent:atlas', priority: 'P2', ttl: 60_000,
+        body: { kind: 'work.result', jobId, claimKey: 'repo:ashlrai/phantom',
+          queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome } }, options).status).toBe('posted');
+    // RQ-INB-D: the dispatch's terminal report lands after the last status
+    // move while the job still reads running — diverged, awaiting the
+    // announcer's reconciling work.status.
+    expect(await announceWork({ from: 'atlas', jobId: 'RQ-INB-D', title: 'Diverged job', repo: 'ashlrai/phantom',
+      claimKeys: ['repo:ashlrai/phantom'], to: 'agent:atlas', id: 'inb-d-post' }, options)).toMatchObject({ status: 'posted' });
+    options.clock.now = 2_000;
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-INB-D', status: 'running',
+      to: 'agent:atlas', id: 'inb-d-st' }, options)).toMatchObject({ status: 'posted' });
+    options.clock.now = 3_000;
+    workResult('inb-d-res', 'RQ-INB-D', 'complete');
+    // RQ-INB-E: the same terminal report lands BEFORE the last status move —
+    // the status already reflects it, so the job never diverges.
+    expect(await announceWork({ from: 'atlas', jobId: 'RQ-INB-E', title: 'Settled job', repo: 'ashlrai/phantom',
+      claimKeys: ['repo:ashlrai/phantom'], to: 'agent:atlas', id: 'inb-e-post' }, options)).toMatchObject({ status: 'posted' });
+    workResult('inb-e-res', 'RQ-INB-E', 'complete');
+    options.clock.now = 4_000;
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-INB-E', status: 'running',
+      to: 'agent:atlas', id: 'inb-e-st' }, options)).toMatchObject({ status: 'posted' });
+
+    const page = readAgentInbox('atlas', {}, options);
+    if (page.status !== 'ok') throw new Error(`unexpected ${page.status}`);
+    const byId = new Map(page.messages.map(m => [m.envelope.id, m]));
+    // Every citation of the diverged job resolves the same live state —
+    // running with the newer terminal result — and the settled job's
+    // citations resolve identically minus the verdict.
+    expect(byId.get('inb-d-post')?.job).toMatchObject({ jobId: 'RQ-INB-D', feed: 'ok',
+      job: { id: 'RQ-INB-D', status: 'running',
+        result: { id: 'inb-d-res', outcome: 'complete' } } });
+    expect(byId.get('inb-d-res')?.job).toMatchObject({ jobId: 'RQ-INB-D', feed: 'ok',
+      job: { id: 'RQ-INB-D', status: 'running' } });
+    expect(byId.get('inb-e-post')?.job).toMatchObject({ jobId: 'RQ-INB-E', feed: 'ok',
+      job: { id: 'RQ-INB-E', status: 'running',
+        result: { id: 'inb-e-res', outcome: 'complete' } } });
+    const framed = frameBusInbox('claude', page.messages);
+    expect(framed).toContain('job=RQ-INB-D:running result=complete diverged');
+    expect(framed).toContain('job=RQ-INB-E:running result=complete');
+    expect(framed).not.toContain('job=RQ-INB-E:running result=complete diverged');
+  });
+
   it('reports a refused feed per item and an orphaned citation as job-absent', async () => {
     const options = setup();
     register(options, 'atlas');

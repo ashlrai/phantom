@@ -1185,8 +1185,11 @@ message — so an agent paging mail sees where each announced job stands
 (status, claim coverage, `job: null` on an orphaned citation, or the
 feed's own `refused`/`unavailable` state) without a `show` per item; the
 compact `job=<id>:<state>` marker rides inside the frame's bracket and on
-the human line the same way `held` does, and `work mine`'s inbox section
-carries the same field.
+the human line the same way `held` does — a job whose newest retained
+`work.result` diverges from its last status move ends the marker with a
+trailing ` diverged`, the same `busWorkJobDivergedResult` verdict
+`work feed --diverged` and `work mine`'s job lines mark — and `work
+mine`'s inbox section carries the same field.
 **Follow.** `phm agents bus follow [<agent>] [--after <cursor>]
 --duration-ms <1..3600000> [--interval-ms <100..60000>] [--until-reply]`
 plus every inbox filter above streams the same `readAgentInbox` projection
@@ -1842,7 +1845,14 @@ evidence behind a job without a second scan; the human lines print them as
 `post=`/`status=`. A schema-clean `work.result` citing the job adds a
 `result` citation — the result receipt's wire id, reporting label, outcome,
 optional bounded `reason` and receipt time — which the human lines print as
-`result=<outcome> [reason=<r>] by=<from> at=<iso> receipt=<id>`. A
+`result=<outcome> [reason=<r>] by=<from> at=<iso> receipt=<id>`. A job
+whose newest retained result reports a terminal outcome (`complete`/`failed`)
+newer than its last status move while it still reads non-terminal ends the
+line with a trailing ` diverged` — the same `busWorkJobDivergedResult`
+verdict `--diverged` filters on and `work mine`'s job lines already mark,
+so the feed row, `agents bus show` and `agents bus thread` job lines all
+name the reconciliation the announcer still owes without a second filtered
+read. A
 `work.result` is reported outcome evidence only: it never moves the job's
 status, detail or `updatedAt` — only the announcer's `work.status` does —
 and a malformed or orphan result is ignored like any other non-feed body,
