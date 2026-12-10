@@ -42,6 +42,7 @@ import { PATCH_RECEIPT_SCAN_MAX, type PatchReceipt } from '../src/core/comms/ime
 import { writeEmailDropConfig, type EmailDropConfig } from '../src/core/comms/email-drop-config.js';
 import { EMAIL_OUTBOX_MAX_BYTES } from '../src/core/comms/email-outbox.js';
 import { appendBusInbox, BUS_INBOX_ORDINARY_CAPACITY, listBusInboxAfter, type BusInboxReceipt, type BusInboxScan } from '../src/core/fleet/bus-inbox.js';
+import { BUS_HOPLOG_MAX_BYTES, type BusHoplogTail } from '../src/core/fleet/bus-hoplog.js';
 import { createChannelReceiver } from '../src/core/fleet/channel-envelope.js';
 import { CHANNEL_RECEIPT_LIMIT, type ChannelReceipt, type ChannelReceiptsRead } from '../src/core/fleet/channel-dedupe-store.js';
 import { savePendingContextReply } from '../src/core/fleet/context-reply-spool.js';
@@ -197,6 +198,11 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
     windowMs: 86_400_000, pairLimit: 8, maxHops: 8, pairs: [], origins: [],
     truncated: { pairs: false, origins: false } }),
   readForumStore: () => ({ source: 'missing' as const, posts: 0, threads: 0, channels: 0, wakes: 0 }),
+  // The bus hoplog resolves under the bus root's `bus/hops.jsonl` — absent in
+  // every fixture unless a test writes it; pin a verified-absent tail so the
+  // suite stays hermetic. The store-capacity describe block exercises the
+  // leg through injected tails.
+  readBusHops: (): BusHoplogTail => ({ state: 'missing', logBytes: null, hops: null, skippedRows: null, truncated: null }),
   // The teammate reply-gap rollup reads the same teammates.jsonl store the
   // imessage source's own tests seed; pin a verified-clear read so generic
   // tests stay hermetic. The reply-gap tests below exercise the real
@@ -11941,6 +11947,29 @@ describe('readUnifiedInbox store capacity', () => {
     expect(capacityItems(warn).every(i => i.severity === 'warn')).toBe(true);
   });
 
+  it('warns on the bus hop log bytes — it never prunes and sends keep landing', async () => {
+    const hopTail = (logBytes: number): BusHoplogTail =>
+      ({ state: 'ok', logBytes, hops: [], skippedRows: 0, truncated: false });
+    const warn = await read({ readBusHops: () => hopTail(Math.floor(BUS_HOPLOG_MAX_BYTES * 0.8)) });
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:bus-hops');
+    expect(warnItem).toMatchObject({ source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false });
+    expect(warnItem!.detail).toContain(`${BUS_HOPLOG_MAX_BYTES}`);
+    expect(warnItem!.act).toContain('phm agents bus hops --json');
+
+    // At the bound appendBusHop answers false for every new hop — proven refuse.
+    const high = await read({ readBusHops: () => hopTail(BUS_HOPLOG_MAX_BYTES) });
+    expect(high.items.find(i => i.id === 'store-capacity:bus-hops')).toMatchObject({ severity: 'high' });
+
+    // Under the warn floor the log is honestly silent.
+    const silent = await read({ readBusHops: () => hopTail(Math.floor(BUS_HOPLOG_MAX_BYTES * 0.8) - 1) });
+    expect(silent.items.filter(i => i.id === 'store-capacity:bus-hops')).toHaveLength(0);
+
+    // An unreadable log degrades the source like every sibling store leg.
+    const down = await read({ readBusHops: () => ({ state: 'unreadable', logBytes: null, hops: null, skippedRows: null, truncated: null }) });
+    expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+    expect(capacityItems(down)).toHaveLength(0);
+  });
+
   it('reports unavailable when every store read fails — never an empty capacity report', async () => {
     const inbox = await read({
       scanBus: () => ({ source: 'unavailable', rows: [], skipped: 0, highWater: null }),
@@ -11950,6 +11979,7 @@ describe('readUnifiedInbox store capacity', () => {
       readPeerLedger: () => peerReport(0, 'unavailable'),
       readChannelReceipts: () => ({ status: 'unavailable' }),
       readForumStore: () => ({ source: 'unavailable', posts: null, threads: null, channels: null, wakes: null }),
+      readBusHops: () => ({ state: 'unreadable', logBytes: null, hops: null, skippedRows: null, truncated: null }),
     });
     expect(inbox.sources['store-capacity']).toEqual({ state: 'unavailable', pending: null });
     expect(capacityItems(inbox)).toHaveLength(0);
