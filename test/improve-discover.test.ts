@@ -89,6 +89,25 @@ describe('backlog discovery', () => {
       .toEqual(['proposal-p-winner', 'proposal-p-unmeasured', 'proposal-p-loser']);
   });
 
+  it('ranks a proposal whose kind outlives the 40-char area bound by its full-kind leverage', async () => {
+    const metric: MetricSpec = { name: 'merge-rate', direction: 'increase', runner: { kind: 'npm', script: 'bench' } };
+    const source: ProposerSource = { kind: 'deterministic', rule: 'test-rule' };
+    // 42 chars: past the emitted area's 40-char bound, inside kindOf's 64-char key space.
+    const longKind = 'steward-retention-for-very-long-root-names';
+    const win = recordProposal({ key: 'long-win', title: 'w', kind: longKind, source, metric }).proposalId;
+    appendLedger({ type: 'measured', proposalId: win, phase: 'base', sha: 'a'.repeat(40), value: 1, reason: null });
+    appendLedger({ type: 'measured', proposalId: win, phase: 'head', sha: 'b'.repeat(40), value: 2, reason: null });
+    const mk = (id: string, kind: string): Proposal => ({ id, kind, title: id, rationale: 'r', evidence: [{ ref: 'x', summary: 's' }], evalPlan: 'e', metric: 'm' });
+    const { items } = await discoverBacklog('ashlrai/phantom', {
+      gh: gh(false),
+      proposals: [mk('p-short', 'plain-kind'), mk('p-long', longKind)],
+    });
+    const proposalItems = items.filter((i) => i.id.startsWith('proposal-'));
+    expect(proposalItems.map((i) => i.id)).toEqual(['proposal-p-long', 'proposal-p-short']);
+    // The emitted area still honors the 40-char backlog bound.
+    expect(proposalItems.every((i) => (i.area ?? '').length <= 40)).toBe(true);
+  });
+
   it('fences issue and check text as DATA the text cannot close', async () => {
     const { items } = await discoverBacklog('ashlrai/phantom', { gh: gh(), issueLabels: ['phantom'] });
     expect(items.map((i) => i.id)).toEqual([`ci-red-${SHA.slice(0, 12)}`, 'issue-10']);
