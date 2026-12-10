@@ -5,6 +5,7 @@
  * clone fetches them directly instead of guessing the tracker. Text mode
  * prints the same repository line over the plan.
  */
+import { existsSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdNodeContributor } from '../src/cli/node-contributor.js';
 import {
@@ -53,6 +54,20 @@ describe('contributor plan names its repository', () => {
     const plan = contributorPlan();
     expect(plan.broker.spec).toBe(CONTRIBUTOR_SPEC);
     expect(plan.broker.specUrl).toBe(`${plan.repoUrl}/blob/master/${CONTRIBUTOR_SPEC}`);
+  });
+
+  it('every advertised repo-relative path exists in the checkout', () => {
+    // The plan's today/spec/guide paths become blob URLs an outside
+    // contributor's agent fetches verbatim — a renamed or moved doc would
+    // 404 every onboarding surface while the URL-shape tests above still
+    // pass, so the paths themselves are pinned against the tree.
+    const plan = contributorPlan();
+    const advertised = [...new Set([...plan.today.map(p => p.path), plan.guide, plan.broker.spec])];
+    for (const path of advertised) {
+      expect(path.startsWith('/') || path.split('/').includes('..')).toBe(false);
+      expect(existsSync(new URL(`../${path}`, import.meta.url)),
+        `${path} is advertised but missing from the checkout`).toBe(true);
+    }
   });
 
   it('every verb answer names the repo its repo-relative paths resolve against', () => {
