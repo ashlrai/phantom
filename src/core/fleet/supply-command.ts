@@ -7,7 +7,7 @@ import { ISSUES_REPO, SUPPLY_REPO_URL, contributorItemFlagged, isGoodFirstIssueI
 import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_READINESS_COMMAND } from '../drive/nodes/contributor.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
-  + '       phm fleet supply --contributor [--n <1-100>] [--json]';
+  + '       phm fleet supply --contributor [--n <1-100>] [--skip <n>] [--json]';
 // router-queue.md is append-mostly Markdown history; the same 32 MiB bound the
 // unfed report and the queue order read it under — over it, dedupe cannot be
 // verified and the queue reports unknown rather than suggesting queued work.
@@ -198,7 +198,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   // after the mode flags. A valued spelling (--help=x) stays an argument
   // error in the loop below.
   if (args.includes('--help') || args.includes('-h')) { console.log(usage); return 0; }
-  let lane = '', n = 0, json = false, contributor = false, laneSeen = false;
+  let lane = '', n = 0, json = false, contributor = false, laneSeen = false, skip = -1;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     // --flag=value spells the same flag as --flag value — the form the node,
@@ -217,6 +217,17 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       n = Number(raw);
       if (inline === undefined) i++;
     }
+    else if (name === '--skip' && skip === -1) {
+      // --skip pages the --contributor ranked list: a non-negative offset
+      // into the same order --n bounds, so `--skip 20 --n 20` reads items
+      // 21-40 of the identical ranking the first page showed. 0 is a valid
+      // explicit first page; the six-digit bound keeps the offset an
+      // index, never a page number or a byte count.
+      const raw = inline ?? args[i + 1];
+      if (raw === undefined || !/^(0|[1-9]\d{0,5})$/.test(raw)) { console.error(usage); return 2; }
+      skip = Number(raw);
+      if (inline === undefined) i++;
+    }
     else { console.error(usage); return 2; }
   }
   if (contributor) {
@@ -230,6 +241,11 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     }
     if (n > 100) { console.error(usage); return 2; }
     const limit = n === 0 ? CONTRIBUTOR_DEFAULT_N : n;
+    // --skip offsets the same ranked page --n bounds: the first page is the
+    // default (skip 0), and a later --skip reads the next window of the
+    // identical order, so a contributor reaches supply ranked past the
+    // first --n items instead of `available` naming work no flag emitted.
+    const pageSkip = skip === -1 ? 0 : skip;
     // The PR scan runs beside the candidate gather: an issue an open pull
     // request already closes is claimed work, so the report marks it in-flight
     // rather than letting the next contributor start a duplicate. A failed
@@ -336,7 +352,15 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       return res !== undefined && res.refs.length > 0 ? { ...candidate, landedRefs: res.refs } : candidate;
     });
     const ranked = supplyContributorItems(supply, supply.length, { checkoutItemUrls: !checkoutUrlsWithheld });
-    const items = ranked.slice(0, limit);
+    const items = ranked.slice(pageSkip, pageSkip + limit);
+    // The window this page covers ends at pageSkip + emitted; when ranked
+    // supply runs past it, nextSkip names the --skip that reads the
+    // following window — the JSON half of the text footer's paging hint, so
+    // a --json consumer pages the same ranked list without re-deriving the
+    // offset arithmetic. Absent on the last page (and on an empty page
+    // skipped past the end), where no further window exists.
+    const pageEnd = pageSkip + items.length;
+    const moreAvailable = ranked.length > pageEnd;
     // Only the emitted page can be marked: an in-flight issue beyond --n is
     // not listed, so its refs would be noise. Issue numbers join through the
     // same `GitHub issue #N` ref spelling supplyContributorItems emits.
@@ -491,7 +515,12 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       // unknown source's `fix` does — absent on every other remote read,
       // where no divergence was proven.
       ...(checkoutUrlsWithheld ? { checkoutRemoteFix: CHECKOUT_REMOTE_FIX } : {}),
-      requested: limit, emitted: items.length, available: ranked.length, gap: limit - items.length, sources, items: markedItems, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted, unmergedRefs, flagged };
+      requested: limit, skip: pageSkip, emitted: items.length, available: ranked.length, gap: limit - items.length,
+      // nextSkip rides only when a further window exists: skip+emitted is
+      // the offset the next page starts at, absent on the last page so an
+      // empty/absent field never reads as "page again from zero".
+      ...(moreAvailable ? { nextSkip: pageEnd } : {}),
+      sources, items: markedItems, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted, unmergedRefs, flagged };
     if (json) { console.log(JSON.stringify(report)); return 0; }
     for (const item of markedItems) {
       console.log(`${item.ref} — ${item.title}`);
@@ -692,8 +721,11 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // `found` is the emitted page; `available` is the whole deduplicated
     // supply, so a full page reads "20 of 137 available" rather than looking
     // like the scan found only twenty items. The same numbers the JSON
-    // report's requested/emitted/available/gap fields carry.
-    console.log(`Requested ${limit}; found ${items.length} of ${ranked.length} available; gap ${limit - items.length}.`);
+    // report's requested/skip/emitted/available/gap fields carry — and when
+    // supply runs past this page, nextSkip's --skip spelling, so a reader
+    // who wants the rest of the list has the flag that reaches it instead
+    // of a count that only says more exists.
+    console.log(`Requested ${limit}${pageSkip > 0 ? ` after skipping ${pageSkip}` : ''}; found ${items.length} of ${ranked.length} available; gap ${limit - items.length}.${moreAvailable ? ` More supply remains — re-run with --skip ${pageEnd} for the next page.` : ''}`);
     for (const [name, source] of Object.entries(sources)) console.log(sourceStatusLine(name, source));
     // Each unknown source already carries its fix in the JSON entry; print
     // the same remediation here so a human reading the text report sees the
@@ -761,6 +793,14 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // path stays in the JSON report for consumers inside a clone.
     console.log(`Open work for a contributor — pick an item and work it on a fork of ${SUPPLY_REPO_URL}; the contribution flow: ${SUPPLY_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}; contributor readiness: ${CONTRIBUTOR_READINESS_COMMAND}; offer this machine's compute: ${CONTRIBUTOR_NODE_JOIN_COMMAND}. Suggestions only — nothing was written.`);
     return 0;
+  }
+  // --skip pages only the --contributor ranked list: the --lane suggestion
+  // path emits READY lines bounded by --n with no ranked window to skip
+  // into, so a skip there is refused rather than silently ignored — the
+  // same fail-loud contract --contributor applies to --lane.
+  if (skip !== -1) {
+    console.error(`${usage}\n--skip pages the --contributor work list; it takes no meaning without --contributor.`);
+    return 2;
   }
   // The lane id is the work market's: a leading letter, then letters, digits
   // and hyphens. Embedded digits are fine — planSupply emits those as

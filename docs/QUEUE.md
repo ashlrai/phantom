@@ -2460,7 +2460,7 @@ Without `--lane` and `--n`, `fleet supply` retains its batch activity report,
 which reads `metrics/jobs.jsonl` under the same resolved runs dir.
 
 `--contributor` is the same scan aimed at an outside contributor's agent
-instead of an idle lane: `phm fleet supply --contributor [--n <n>] [--json]`
+instead of an idle lane: `phm fleet supply --contributor [--n <n>] [--skip <n>] [--json]`
 lists the deduplicated candidates as items — `kind` (`issue`, `roadmap` or
 `todo`), `ref` (the issue number, `ROADMAP.md` line or `file:line`), `title`,
 the producing scan's `guidance` when it attached one, a fetchable `url`
@@ -2576,7 +2576,11 @@ reached the landed or flagged tier lists last, so it makes no first-place
 claim. It takes no `--lane` (there is
 no fleet lane to hint) and never reads `queue/router-queue.md`, so a missing
 or oversized queue file cannot degrade it; `--n` bounds the page and defaults
-to 20. The report also carries `inFlight`: the open pull requests whose title
+to 20, and `--skip <n>` reads the next window of the same ranked list past
+the first page — the report's `skip` field echoes the offset and `nextSkip`
+names the `--skip` that reaches the following window while supply remains,
+so items ranked past `--n` stay reachable instead of `available` counting
+work no flag could emit. The report also carries `inFlight`: the open pull requests whose title
 or body closes one of the listed issues (`Fixes #N`, `Closes: #N`,
 `Resolves https://github.com/ashlrai/phantom/issues/N` — the same closing
 keywords GitHub itself honors, with the optional colon separator and the

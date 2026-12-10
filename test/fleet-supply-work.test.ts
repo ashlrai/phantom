@@ -2125,7 +2125,7 @@ describe('fleet supply work', () => {
       return { code, report: JSON.parse(out[0]!) as {
         schema: string; repo: string; repoUrl: string; guide: string; guideUrl: string; readiness: string; nodeJoin: string;
         checkoutElsewhere?: string; checkoutRemotes?: string[]; checkoutRemoteFix?: string;
-        requested: number; emitted: number; available: number; gap: number;
+        requested: number; skip: number; emitted: number; available: number; gap: number; nextSkip?: number;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
         items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; locked?: boolean; goodFirstIssue?: true; triageHold?: string[]; notWorkable?: string[]; authorAssociation?: string; reactionCount?: number; inFlightPrs?: number[]; claimActivity?: string; landedRefs?: number[]; unmergedRefs?: number[]; mergedRefsUnknown?: boolean }[];
         inFlight: { issue: number; prs: number[]; claimActivity?: string }[];
@@ -2246,6 +2246,115 @@ describe('fleet supply work', () => {
           // keeps a full page from reading as the whole supply.
           expect(report.available).toBe(4);
         }
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('pages the ranked list with --skip and names the next offset', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // --skip reads the next window of the identical ranking --n bounds:
+        // the first page's tail becomes the second page's head, so supply
+        // ranked past the first --n items stays reachable instead of
+        // `available` naming work no flag could emit. The fixture ranks the
+        // two issues, then the roadmap line, then the todo comment.
+        const first = await runContributor(['--contributor', '--n', '2', '--json'], contributorDeps(root));
+        expect(first.code).toBe(0);
+        expect(first.report.items.map(i => i.ref)).toEqual(['GitHub issue #8585', 'GitHub issue #8582']);
+        expect(first.report.skip).toBe(0);
+        expect(first.report.nextSkip).toBe(2);
+        const second = await runContributor(['--contributor', '--n', '2', '--skip', '2', '--json'], contributorDeps(root));
+        expect(second.code).toBe(0);
+        expect(second.report.items.map(i => i.ref)).toEqual(['ROADMAP.md:4', 'src/core/x.ts:9']);
+        expect(second.report.skip).toBe(2);
+        expect(second.report.requested).toBe(2);
+        expect(second.report.emitted).toBe(2);
+        expect(second.report.available).toBe(4);
+        expect(second.report.gap).toBe(0);
+        // The page reached the end of the ranked list, so no further window
+        // exists and nextSkip stays absent rather than pointing past it.
+        expect(second.report).not.toHaveProperty('nextSkip');
+        // --skip=2 spells the same offset as --skip 2.
+        const eq = await runContributor(['--contributor', '--n=2', '--skip=2', '--json'], contributorDeps(root));
+        expect(eq.code).toBe(0);
+        expect(eq.report.items.map(i => i.ref)).toEqual(['ROADMAP.md:4', 'src/core/x.ts:9']);
+        expect(eq.report.skip).toBe(2);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('reports an honest empty page when --skip passes the end of the ranked list', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // A skip beyond the ranked supply emits nothing rather than
+        // wrapping or clamping: emitted 0, gap the whole requested page,
+        // and no nextSkip since no window follows an empty one.
+        const { code, report } = await runContributor(['--contributor', '--n', '5', '--skip', '10', '--json'], contributorDeps(root));
+        expect(code).toBe(0);
+        expect(report.skip).toBe(10);
+        expect(report.emitted).toBe(0);
+        expect(report.available).toBe(4);
+        expect(report.gap).toBe(5);
+        expect(report.items).toEqual([]);
+        expect(report).not.toHaveProperty('nextSkip');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('refuses --skip without --contributor before any source read', async () => {
+      // --skip pages only the --contributor ranked list; the --lane
+      // suggestion path and a bare --n have no ranked window to skip into,
+      // so the flag is refused rather than silently ignored — the same
+      // fail-loud contract --contributor applies to --lane. All of these
+      // fail before any source read, so no deps are needed.
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      for (const args of [
+        ['--lane', 'codex-personal', '--n', '5', '--skip', '2', '--json'],
+        ['--n', '5', '--skip', '2', '--json'],
+        ['--skip', '2', '--json'],
+      ]) {
+        expect(await cmdFleetSupplyWork(args)).toBe(2);
+      }
+      for (const call of err.mock.calls) expect(call[0]).toContain('--skip');
+    });
+
+    it('rejects malformed --skip values before any source read', async () => {
+      // The usage line promises `--skip <n>` as a non-negative index; a
+      // non-digit, a negative, a leading zero, a value past the six-digit
+      // bound, a flag in the value's place, a missing value, an empty
+      // inline spelling and a duplicate all fail validation before any
+      // source read — the same fail-fast contract the --n bound pins.
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      for (const args of [
+        ['--contributor', '--skip', 'abc', '--json'],
+        ['--contributor', '--skip', '-1', '--json'],
+        ['--contributor', '--skip', '007', '--json'],
+        ['--contributor', '--skip', '1000000', '--json'],
+        ['--contributor', '--skip', '--json'],
+        ['--contributor', '--skip'],
+        ['--contributor', '--skip='],
+        ['--contributor', '--skip', '2', '--skip', '3', '--json'],
+      ]) {
+        expect(await cmdFleetSupplyWork(args)).toBe(2);
+      }
+      for (const call of err.mock.calls) expect(call[0]).toContain('phm fleet supply');
+    });
+
+    it('names the skip offset and the next page in the text footer', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        // First page: four items ranked, --n 2 emits two and names the
+        // --skip that reaches the rest — the count alone used to say more
+        // existed with no flag that could show it.
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '2'], contributorDeps(root))).toBe(0);
+        let text = out.join('\n');
+        expect(text).toContain('Requested 2; found 2 of 4 available; gap 0. More supply remains — re-run with --skip 2 for the next page.');
+        // Second page: the skip offset is named and the page reaches the
+        // end of the ranked list, so no further-page hint prints.
+        out.length = 0;
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '2', '--skip', '2'], contributorDeps(root))).toBe(0);
+        text = out.join('\n');
+        expect(text).toContain('Requested 2 after skipping 2; found 2 of 4 available; gap 0.');
+        expect(text).not.toContain('next page');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
