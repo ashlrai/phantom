@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { defaultRunsDir } from '../core/fleet/landed-closes-read.js';
 
 const usage = 'Usage: phm fleet running [--json]';
 const MAX_LINES = 3000;
@@ -25,7 +25,10 @@ export interface RunningReport {
 /** Returns the raw text of the jobs ledger. Injected so tests never touch the real home. */
 export type JobsReader = () => Promise<string>;
 
-export const readJobsLedger: JobsReader = () => readFile(join(homedir(), '.ashlr-runs', 'metrics', 'jobs.jsonl'), 'utf8');
+// The runs root resolves exactly as the sibling fleet reads do —
+// ASHLR_RUNS_DIR first, else ~/.ashlr-runs — so a relocated fleet state is
+// the ledger this report folds, never a stale default-home copy.
+export const readJobsLedger: JobsReader = () => readFile(join(defaultRunsDir(), 'metrics', 'jobs.jsonl'), 'utf8');
 
 /** Parses ISO times, including offsets written as -0500 or +0530 and a space instead of T. */
 export function parseTs(value: unknown): number {
