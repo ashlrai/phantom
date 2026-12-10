@@ -970,14 +970,33 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   if (verb === 'plan') {
     const routes = out['routes'] as { jobId: string; nodeId: string | null; fix?: string }[];
     if (!routes.length) return notes?.planEmpty ?? 'No routable jobs.';
-    return routes.map(r => {
-      const target = r.nodeId ?? `nobody. ${r.fix}`;
-      // A routed secrets job still needs a manual pull — no shipped runner
-      // resolves secret names — so the route names that instead of reading as
-      // work the node's automation will pick up. Unrouted jobs keep their fix;
-      // the blocker, not the secrets, is what stops them today.
-      const note = r.nodeId === null ? null : manualSecretsNote(notes?.secretsJobs?.get(r.jobId));
-      return `${r.jobId} -> ${target}${note === null ? '' : ` (${note})`}`;
+    // An unrouted job's fix is job-agnostic — it names the scope's missing
+    // node or the caps a rejoin could add, never the job — so jobs sharing
+    // one fix print as a single `a, b -> nobody. <fix>` line instead of
+    // repeating the same sentence per job. A lone unrouted job renders
+    // byte-identical to the per-job form, and each distinct fix still gets
+    // its own line at first occurrence, so no route loses its name or its
+    // reason. Routed jobs keep one line each: their secrets note is per-job.
+    const fixGroups = new Map<unknown, string[]>();
+    for (const r of routes) {
+      if (r.nodeId !== null) continue;
+      const group = fixGroups.get(r.fix);
+      if (group === undefined) fixGroups.set(r.fix, [r.jobId]);
+      else group.push(r.jobId);
+    }
+    const emitted = new Set<unknown>();
+    return routes.flatMap(r => {
+      if (r.nodeId !== null) {
+        // A routed secrets job still needs a manual pull — no shipped runner
+        // resolves secret names — so the route names that instead of reading as
+        // work the node's automation will pick up. Unrouted jobs keep their fix;
+        // the blocker, not the secrets, is what stops them today.
+        const note = manualSecretsNote(notes?.secretsJobs?.get(r.jobId));
+        return [`${r.jobId} -> ${r.nodeId}${note === null ? '' : ` (${note})`}`];
+      }
+      if (emitted.has(r.fix)) return [];
+      emitted.add(r.fix);
+      return [`${fixGroups.get(r.fix)!.join(', ')} -> nobody. ${r.fix}`];
     }).join('\n');
   }
   if (verb === 'status' || verb === 'list') {
