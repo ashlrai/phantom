@@ -168,4 +168,52 @@ describe('phm fleet test-supply', () => {
       if (saved === undefined) delete process.env.ASHLR_RUNS_DIR; else process.env.ASHLR_RUNS_DIR = saved;
     }
   });
+
+  it('--emit-existing scans a checkout and writes the --existing snapshot', async () => {
+    const { dir } = fixture();
+    const root = join(dir, 'checkout');
+    mkdirSync(join(root, 'test', 'deep'), { recursive: true });
+    writeFileSync(join(root, 'test', 'one.test.ts'), [
+      "import { it } from 'vitest';",
+      "it('first case', () => {});",
+      "it.each([[1]])('row %s', () => {});",
+      '// it(\'commented\', () => {});',
+    ].join('\n'));
+    writeFileSync(join(root, 'test', 'deep', 'two.test.tsx'), "test(`static template`, () => {});");
+    writeFileSync(join(root, 'test', 'notes.md'), "it('not code', () => {});");
+    const out = join(dir, 'snap', 'existing.json');
+    const { code, out: text } = await run(['--emit-existing', out, '--root', root, '--repo', 'phantom']);
+    expect(code).toBe(0);
+    expect(text).toContain('test-supply cases: 3 case(s)');
+    expect(text).toContain(out);
+    const written = JSON.parse(readFileSync(out, 'utf8')) as TestSupplyCase[];
+    expect(written).toEqual([
+      { repo: 'phantom', file: 'test/deep/two.test.tsx', title: 'static template' },
+      { repo: 'phantom', file: 'test/one.test.ts', title: 'first case' },
+      { repo: 'phantom', file: 'test/one.test.ts', title: 'row %s' },
+    ]);
+
+    // --json reports the same scan without the case rows.
+    const { code: jsonCode, out: jsonOut } = await run(['--emit-existing', join(dir, 'snap2.json'), '--root', root, '--json']);
+    expect(jsonCode).toBe(0);
+    const report = JSON.parse(jsonOut);
+    expect(report.ok).toBe(true);
+    expect(report.schema).toBe('fleet.test-supply-cases.v1');
+    expect(report.cases).toBe(3);
+    expect(report.filesScanned).toBe(2);
+  });
+
+  it('--emit-existing refuses consume-side flags and missing roots honestly', async () => {
+    const { candidatesPath, existingPath, queuePath, dir } = fixture();
+    const out = join(dir, 'existing.json');
+    expect((await run(['--emit-existing', out, '--candidates', candidatesPath])).code).toBe(2);
+    expect((await run(['--emit-existing', out, '--existing', existingPath])).code).toBe(2);
+    expect((await run(['--emit-existing', out, '--apply'])).code).toBe(2);
+    expect((await run(['--emit-existing', out, '--queue', queuePath])).code).toBe(2);
+    expect((await run(['--emit-existing'])).code).toBe(2);
+    expect((await run(['--emit-existing', out, '--root', join(dir, 'missing')])).code).toBe(1);
+    // Consume-side flags stay meaningless outside emit mode.
+    expect((await run(['--candidates', candidatesPath, '--existing', existingPath, '--root', dir])).code).toBe(2);
+    expect((await run(['--candidates', candidatesPath, '--existing', existingPath, '--repo', 'phantom'])).code).toBe(2);
+  });
 });

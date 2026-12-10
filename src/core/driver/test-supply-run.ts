@@ -21,6 +21,14 @@ import {
 } from './test-supply.js';
 
 const MAX_INPUT_BYTES = 1024 * 1024;
+/**
+ * The `existing` snapshot is different evidence: `phm fleet test-supply
+ * --emit-existing` generates it by scanning every `.test.*` file in the
+ * checkout, which today is ~80k case rows — several MB of compact JSON,
+ * past the curated-input bound. The file is still a bounded,
+ * owner-checked stable read; only its ceiling differs.
+ */
+const MAX_EXISTING_INPUT_BYTES = 32 * 1024 * 1024;
 
 export const TEST_SUPPLY_REPORT_SCHEMA = 'fleet.test-supply.v1';
 
@@ -56,11 +64,11 @@ export function defaultTestSupplyQueuePath(homeDir: string = homedir()): string 
   return join(runsDir, 'queue', 'router-queue.md');
 }
 
-function readJsonArray(path: string, kind: string): unknown[] {
+function readJsonArray(path: string, kind: string, maxBytes = MAX_INPUT_BYTES): unknown[] {
   const read = readStableRegularFile(path, {
     anchorPath: dirname(path),
-    maxFileBytes: MAX_INPUT_BYTES,
-    remainingBytes: MAX_INPUT_BYTES,
+    maxFileBytes: maxBytes,
+    remainingBytes: maxBytes,
   });
   if (!read.ok) throw new Error(`cannot read ${kind} file ${path}`);
   let parsed: unknown;
@@ -84,8 +92,8 @@ function requireStrings(entry: unknown, fields: readonly string[], where: string
   return record as Record<string, string>;
 }
 
-async function loadCases(path: string, kind: string): Promise<TestSupplyCase[]> {
-  return readJsonArray(path, kind).map((entry, index) => {
+async function loadCases(path: string, kind: string, maxBytes?: number): Promise<TestSupplyCase[]> {
+  return readJsonArray(path, kind, maxBytes).map((entry, index) => {
     const record = requireStrings(entry, ['repo', 'file', 'title'], `${kind}[${index}]`);
     return { repo: record['repo']!, file: record['file']!, title: record['title']! };
   });
@@ -130,7 +138,7 @@ function report(
  */
 export async function runTestSupply(input: TestSupplyRunInput): Promise<TestSupplyRunReport> {
   const candidates = await loadCases(input.candidatesPath, 'candidates');
-  const existing = await loadCases(input.existingPath, 'existing');
+  const existing = await loadCases(input.existingPath, 'existing', MAX_EXISTING_INPUT_BYTES);
   const activeFiles = input.activePath === undefined ? [] : await loadActiveFiles(input.activePath);
   const counts = { candidates: candidates.length, existing: existing.length, activeFiles: activeFiles.length };
   const supplyInput = (queue: string): TestSupplyInput => ({
