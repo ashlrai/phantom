@@ -127,6 +127,19 @@ export interface UnifiedBusStatusOptions {
    * checkpoints and resume stay with the `phm trail`, `work mine` and
    * inbox reads. */
   trail?: { dir?: string };
+  /** Agent-session store directory override for the `agentSessions`
+   * section — the same `agentSessions.dir` seam `work mine`'s
+   * agentSessions section (`BusWorkMineOptions.agentSessions.dir`) and
+   * the unified inbox's `agentSessionsDir` option resolve; default
+   * `sessionsDir()`'s `<ASHLR_HOME>/agent-sessions`, the host-enrolled
+   * store the `phm sessions` verbs and `work mine`'s agentSessions
+   * section read — never relocated by the bus `root` override. The
+   * section is async-only like `channelHealth`: the synchronous
+   * `readUnifiedBusStatus` leaves it absent, and the async composition
+   * runs the full `inspectAgentSessions` census (session-log folds
+   * joined against each session's queue) the `phm sessions list`,
+   * `work mine` and unified inbox agent-sessions surfaces share. */
+  agentSessions?: { dir?: string };
   /** Peer bindings path override — the same `PeerBusOptions.bindings`
    * `peers list` and every authenticated peer verb resolves; default
    * `agentnetPaths().bindings` under `realHome()`. A `root` override does
@@ -824,6 +837,45 @@ export interface UnifiedBusStatus {
      * `readChannelHealth` reports it; null when the read could not
      * complete. */
     channels: OwnerChannelHealth[] | null;
+  };
+  /** Resumable `agent-session.v1` store (`<dir>/sesn_*.jsonl` under
+   * `sessionsDir()`'s `<ASHLR_HOME>/agent-sessions` resolution or the
+   * probe's `agentSessions.dir` override — the same store `phm sessions
+   * list`, `work mine`'s `agentSessions` section and the unified inbox
+   * `agent-sessions` source read) behind those surfaces: sessions whose
+   * latest observed state is `rescheduling` wait on `phm sessions
+   * resume`, and a session whose queue cannot be read keeps its last
+   * observed status with degraded evidence. The probe runs the same
+   * `inspectAgentSessions` census those consumers share — session-log
+   * folds joined against each session's queue — so a store that cannot
+   * be trusted is named here instead of leaving status green while
+   * `phm comms inbox` reports the agent-sessions source unavailable.
+   * Counts only, never session ids, agent identities, queue job ids or
+   * error text. Present only on the async
+   * `readUnifiedBusStatusWithChannelHealth` read the `status` verb and
+   * both bus-status MCP tools serve; the synchronous
+   * `readUnifiedBusStatus` leaves it absent rather than reporting a
+   * section it never read — the same optional-section contract
+   * `channelHealth` keeps. `source` 'missing' is a verified-absent
+   * store (real zeros), 'available' carries the counts, 'unavailable'
+   * means the census itself could not complete — null counts, never an
+   * invented healthy report. */
+  agentSessions?: {
+    source: 'missing' | 'available' | 'unavailable';
+    /** Folded `agent-session.v1` sessions retained across every status
+     * — idle, running, rescheduling and terminated; 0 on a
+     * verified-missing store, null when the census cannot inspect the
+     * store. */
+    sessions: number | null;
+    /** Sessions whose latest observed status is `rescheduling` — the
+     * pending-work class `phm sessions resume` and the unified inbox
+     * agent-sessions source itemize; same null rule as `sessions`. */
+    rescheduling: number | null;
+    /** Degraded evidence inside an otherwise readable census — session
+     * logs that failed to parse plus sessions whose queue could not be
+     * read (the same `errors.length + queueError` count `work mine`'s
+     * agentSessions section reports); same null rule as `sessions`. */
+    degraded: number | null;
   };
   /** Outbound send gate behind every bus write verb — the kill-switch
    * sentinel and the comms soft-pause flag `localWriteGate` consults
