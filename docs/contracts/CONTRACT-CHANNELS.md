@@ -17,13 +17,17 @@ mobile, desktop, page, cli.
   secret, and prints no secret value — custody fields report `environment`,
   `config`, `file`, `none-needed`, or `missing`.
 - `status` is read-only. Counts are measured (`received` from the bounded inbox
-  tail, `pendingOutbound` from the Leader thread index, the email outbox, or
-  the `imessage.teammate-tasks.v1` ledger's queued/sending rows plus the
+  tail, `pendingOutbound` from the Leader thread index, the email outbox, the
+  `imessage.teammate-tasks.v1` ledger's queued/sending rows plus the
   teammate responder's open reply receipts in `teammate-replies.json` and the
   leader replies the `imessage/leader-sent.jsonl` send ledger still owes a
   proven delivery — retried `failed` sends and never-claimed outbox replies,
   the same owed set the unified inbox's `leader-replies` source itemizes,
-  counted only under a complete ledger fold and outbox coverage) and
+  counted only under a complete ledger fold and outbox coverage — plus the
+  shared comms request queue's `pending` rows in `~/.ashlr/comms/requests.jsonl`,
+  counted on the one channel `runCommsCycle`'s transport pick would drain them
+  through — telegram while `telegramEnabled`, the configured telegram channel
+  itself while enabled but unable to send, iMessage otherwise) and
   `paired`
   comes from the channel's pairing record (`queue/telegram-pair.json`,
   `queue/email-paired.json`, or the `comms.imessageAllow`/`imessageHandle`

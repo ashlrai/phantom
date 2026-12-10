@@ -357,6 +357,107 @@ describe('channels status', () => {
     expect(imessage.ready).toBe(false);
     expect(imessage.next).toBeTruthy();
   });
+
+  it('counts pending comms requests under telegram while telegram is the live comms transport', async () => {
+    const root = useHome();
+    const runsDir = join(root, '.ashlr-runs');
+    mkdirSync(join(root, '.ashlr', 'comms'), { recursive: true });
+    writeFileSync(join(root, '.ashlr', 'config.json'), JSON.stringify({
+      v: 1, comms: { enabled: true, channel: 'telegram', telegram: { chatId: '424242' } },
+    }));
+    process.env['TELEGRAM_BOT_TOKEN'] = 'test-token-not-real';
+    const req = (status: string, type = 'question') => JSON.stringify({
+      id: 'r', kind: 'test', type, text: 't', options: [], status,
+      createdAt: new Date().toISOString(),
+    });
+    // Only 'pending' rows are queued outbound: sent awaits a reply (inbound
+    // work), answered and expired are settled — the same split
+    // readCommsQueue's pending count applies.
+    writeFileSync(join(root, '.ashlr', 'comms', 'requests.jsonl'), [
+      req('pending'), req('pending', 'report'), req('sent'), req('answered'), req('expired'),
+    ].join('\n') + '\n');
+    const status = await buildChannelsStatus({ homeDir: root, runsDir });
+    const by = Object.fromEntries(status.channels.map((c) => [c.kind, c]));
+    expect(by['telegram']!.pendingOutbound).toBe(2);
+    // The queue belongs to one channel only — the iMessage row never
+    // double-counts it.
+    expect(by['imessage']!.pendingOutbound).toBe(0);
+  });
+
+  it('counts pending comms requests under iMessage when the iMessage leg carries them', async () => {
+    const root = useHome();
+    const runsDir = join(root, '.ashlr-runs');
+    mkdirSync(join(root, '.ashlr', 'comms'), { recursive: true });
+    writeFileSync(join(root, '.ashlr', 'config.json'), JSON.stringify({
+      v: 1, comms: { enabled: true, imessageHandle: '+15551234567' },
+    }));
+    const req = (status: string) => JSON.stringify({
+      id: 'r', kind: 'test', type: 'question', text: 't', options: [], status,
+      createdAt: new Date().toISOString(),
+    });
+    writeFileSync(join(root, '.ashlr', 'comms', 'requests.jsonl'),
+      [req('pending'), req('pending'), req('sent')].join('\n') + '\n');
+    const status = await buildChannelsStatus({ homeDir: root, runsDir });
+    const by = Object.fromEntries(status.channels.map((c) => [c.kind, c]));
+    expect(by['imessage']!.pendingOutbound).toBe(2);
+    expect(by['telegram']!.pendingOutbound).toBe(0);
+  });
+
+  it('keeps pending comms requests on the configured telegram channel while it cannot send', async () => {
+    const root = useHome();
+    const runsDir = join(root, '.ashlr-runs');
+    mkdirSync(join(root, '.ashlr', 'comms'), { recursive: true });
+    // channel=telegram + enabled but no token/chatId: telegramEnabled is
+    // false, so the cycle's poll-only early return leaves the queue owned
+    // by telegram — stalled, never rerouted to the iMessage leg.
+    writeFileSync(join(root, '.ashlr', 'config.json'), JSON.stringify({
+      v: 1, comms: { enabled: true, channel: 'telegram', telegram: { chatId: '424242' } },
+    }));
+    const req = JSON.stringify({
+      id: 'r', kind: 'test', type: 'approval', text: 't', options: [], status: 'pending',
+      createdAt: new Date().toISOString(),
+    });
+    writeFileSync(join(root, '.ashlr', 'comms', 'requests.jsonl'), req + '\n');
+    const status = await buildChannelsStatus({ homeDir: root, runsDir });
+    const by = Object.fromEntries(status.channels.map((c) => [c.kind, c]));
+    expect(by['telegram']!.pendingOutbound).toBe(1);
+    expect(by['imessage']!.pendingOutbound).toBe(0);
+  });
+
+  it('reports unknown pendingOutbound on the owning channel when the requests store cannot be read', async () => {
+    const root = useHome();
+    const runsDir = join(root, '.ashlr-runs');
+    mkdirSync(join(root, '.ashlr', 'comms'), { recursive: true });
+    writeFileSync(join(root, '.ashlr', 'config.json'), JSON.stringify({
+      v: 1, comms: { enabled: true, imessageHandle: '+15551234567' },
+    }));
+    // A directory where requests.jsonl should be is a non-ENOENT read failure.
+    mkdirSync(join(root, '.ashlr', 'comms', 'requests.jsonl'), { recursive: true });
+    const status = await buildChannelsStatus({ homeDir: root, runsDir });
+    const by = Object.fromEntries(status.channels.map((c) => [c.kind, c]));
+    expect(by['imessage']!.pendingOutbound).toBe('unknown');
+    // The queue's unknown poisons only its owning channel — telegram's own
+    // legs still measure.
+    expect(by['telegram']!.pendingOutbound).toBe(0);
+  });
+
+  it('reports unknown pendingOutbound when the requests read is only a proven floor', async () => {
+    const root = useHome();
+    const runsDir = join(root, '.ashlr-runs');
+    mkdirSync(join(root, '.ashlr'), { recursive: true });
+    writeFileSync(join(root, '.ashlr', 'config.json'), JSON.stringify({
+      v: 1, comms: { enabled: true, imessageHandle: '+15551234567' },
+    }));
+    for (const coverage of [{ windowed: true as const }, { skipped: 2 }]) {
+      const status = await buildChannelsStatus({
+        homeDir: root, runsDir,
+        requests: { status: 'available', pending: 4, sent: 1, outstanding: null, ...coverage },
+      });
+      const by = Object.fromEntries(status.channels.map((c) => [c.kind, c]));
+      expect(by['imessage']!.pendingOutbound).toBe('unknown');
+      expect(by['telegram']!.pendingOutbound).toBe(0);
+    }
+  });
 });
 
 describe('channels add', () => {

@@ -206,7 +206,15 @@ sends and never-claimed outbox replies, the same owed set the unified inbox's
 `leader-replies` source itemizes, counted only under a complete ledger fold
 and outbox coverage — for `pendingOutbound` — `phm imessage
 doctor` is its next step when not
-ready. `phm channels add imessage` refuses: iMessage setup needs macOS Full
+ready. One more outbound leg rides whichever channel the comms cycle would
+drain it on: the shared comms request queue's `pending` rows in
+`~/.ashlr/comms/requests.jsonl` (the same queue `phm comms status` reports and
+`runCommsCycle` sends through — telegram while `telegramEnabled`, the
+configured telegram channel itself while enabled but unable to send, iMessage
+otherwise; `sent` rows await a reply so they are inbound work, not outbound
+queue). A windowed tail, dropped damaged rows or an unreadable store reports
+`"unknown"` on that channel only, and a verified-missing store adds a real
+zero. `phm channels add imessage` refuses: iMessage setup needs macOS Full
 Disk Access and handle detection a config write cannot grant.
 
 The same `ChannelsStatus` rollup is served to MCP-connected agents as

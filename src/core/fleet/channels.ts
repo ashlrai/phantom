@@ -20,9 +20,11 @@ import {
   type EmailDropConfig,
 } from '../comms/email-drop-config.js';
 import { commsEnabled, imessageAllowlist, probeChatDb } from '../integrations/imessage.js';
+import { telegramEnabled } from '../integrations/telegram.js';
 import { listTeammateTasks } from '../comms/imessage-teammate-tasks.js';
 import { readTeammateResponderReceipts, TEAMMATE_RESPONDER_OPEN_REPLY_STATES } from '../comms/imessage-teammate-receipts.js';
 import { readLeaderRepliesLedger, type LeaderRepliesLedgerRead } from '../comms/leader-replies-ledger.js';
+import { readCommsQueue, type CommsQueueRead } from '../comms/requests.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
 import { INBOUND_CHANNELS, type InboundChannel } from './channel-envelope.js';
 import { readInboxEntries } from './mason-inbox.js';
@@ -80,6 +82,8 @@ export interface ChannelsStatusOptions {
   now?: () => Date;
   /** A shared-inbox read the caller already made, so one pass reads the file once. */
   inbox?: Awaited<ReturnType<typeof readInboxEntries>>;
+  /** A shared comms-queue read the caller already made (`readCommsQueue`), so one pass reads requests.jsonl once. */
+  requests?: CommsQueueRead;
 }
 
 /** Map an inbox `source` label back to its channel kind. */
@@ -206,6 +210,45 @@ function emailPendingOutbound(config: EmailDropConfig | undefined): CountOrUnkno
 }
 
 /**
+ * Pending comms requests still owed an outbound send — the same
+ * `requests.jsonl` queue `phm comms status` reports as "pending requests"
+ * and `runCommsCycle` drains through its telegram or iMessage leg. Only
+ * 'pending' rows are queued outbound: a 'sent' row already reached Mason
+ * and waits on a reply — inbound work, not outbound queue — while
+ * answered and expired rows are settled. The count is exact only under a
+ * complete queue read: a windowed tail, dropped damaged rows or an
+ * unreadable store leaves a proven floor the bare number cannot express,
+ * so it reports 'unknown' like every other leg; a verified-missing store
+ * is a real zero.
+ */
+function commsRequestsPendingOutbound(queue: CommsQueueRead): CountOrUnknown {
+  if (queue.status === 'unavailable') return 'unknown';
+  if (queue.status === 'missing') return 0;
+  if (queue.windowed === true || (queue.skipped ?? 0) > 0) return 'unknown';
+  return queue.pending ?? 'unknown';
+}
+
+/**
+ * The channel whose outbound leg `runCommsCycle` drains the shared comms
+ * request queue on — the same transport pick the cycle makes: telegram
+ * only while `telegramEnabled`; the configured telegram channel itself
+ * while it is enabled but cannot send yet (the cycle's poll-only early
+ * return leaves the queue owned by telegram — stalled, never rerouted to
+ * iMessage); and the iMessage leg for every other config, the only
+ * non-telegram send path the cycle knows.
+ */
+function commsRequestsChannel(cfg: AshlrConfig): 'telegram' | 'imessage' {
+  if (telegramEnabled(cfg)) return 'telegram';
+  if (cfg.comms?.enabled === true && cfg.comms.channel === 'telegram') return 'telegram';
+  return 'imessage';
+}
+
+/** Two outbound counts into one: either leg unproven makes the whole 'unknown' — a floor passed off as the total is the dishonesty every sibling leg already refuses. */
+function addOutboundCounts(a: CountOrUnknown, b: CountOrUnknown): CountOrUnknown {
+  return a === 'unknown' || b === 'unknown' ? 'unknown' : a + b;
+}
+
+/**
  * Leader replies still queued for the iMessage outbound path — the
  * `<imessageStateDir>/leader-sent.jsonl` send ledger `sendLeaderReplies`
  * appends, read through `readLeaderRepliesLedger`'s last-status-per-hash
@@ -312,6 +355,13 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
 
   const mobileConfigured = existsSync(join(homeDir, '.ashlr', 'verse-remote.json'));
 
+  // The shared comms request queue is one outbound leg owned by whichever
+  // channel the comms cycle's transport pick names — read once here so the
+  // telegram and iMessage rows can never disagree about its depth.
+  const requestsQueue = opts.requests ?? readCommsQueue();
+  const requestsPending = commsRequestsPendingOutbound(requestsQueue);
+  const requestsChannel = commsRequestsChannel(cfg);
+
   // iMessage is a first-class INBOUND_CHANNELS member: config is
   // comms.enabled + comms.imessageHandle, verified senders are the
   // imessageAllow/imessageHandle allowlist, and readiness needs chat.db
@@ -330,7 +380,9 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
       paired: telegramPaired(runsDir),
       received: receivedOf('telegram'),
       lastSeenAt: lastSeenOf('telegram'),
-      pendingOutbound: telegramPendingOutbound(homeDir),
+      pendingOutbound: addOutboundCounts(
+        telegramPendingOutbound(homeDir),
+        requestsChannel === 'telegram' ? requestsPending : 0),
       ready: telegramConfigured && telegramCred !== 'missing',
       ...(telegramConfigured && telegramCred !== 'missing' ? {} : {
         next: telegramConfigured
@@ -363,7 +415,9 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
       paired: imessagePaired,
       received: receivedOf('imessage'),
       lastSeenAt: lastSeenOf('imessage'),
-      pendingOutbound: await imessagePendingOutbound(runsDir, now),
+      pendingOutbound: addOutboundCounts(
+        await imessagePendingOutbound(runsDir, now),
+        requestsChannel === 'imessage' ? requestsPending : 0),
       ready: imessageReady,
       ...(imessageReady ? {} : {
         next: !imessageConfigured
