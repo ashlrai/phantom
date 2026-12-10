@@ -3332,16 +3332,21 @@ proposals the scanned page carried before the read filters narrow them),
 (the verified damaged-row count the tolerant bus scan proved — 0 on a clean
 scan, so a dispatch over a partially-readable store never reports its
 admitted/matched counts as complete coverage it did not verify), and a
-cursor on success.
+cursor on success; a successful dispatch also reports `callsign`, the
+enrolled callsign the session authenticated as — the consuming identity the
+journal receipts name.
 Only authenticated admission receipts qualify; labels and peer status messages
 cannot authorize claims or prove completion. `readPeerInbox` admits a
 `work.result` envelope only when the private journal proves this host published
 that exact outcome body to the caller's callsign (latest sent outcome per
 receipt), reports `workResults: missing|available|unavailable` for that
-journal, and reports `coordination: missing|available|unavailable` for the
+journal, reports `coordination: missing|available|unavailable` for the
 private admission ledger — an unavailable ledger makes every non-`work.result`
 admission unprovable, so the read answers `status:'unavailable'` rather than
-serving journal-admitted mail alone. No shell,
+serving journal-admitted mail alone — and echoes `callsign`, the enrolled
+callsign the session authenticated as, on every returned page (ok or
+degraded) so a multi-identity host confirms which inbox the read belongs to
+without a separate `peers whoami` call. No shell,
 engine, merge or spending is invoked. Queue task strings remain untrusted data
 under existing worker gates.
 
