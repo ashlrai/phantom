@@ -732,7 +732,24 @@ degraded). The journal stays advisory — no router, bandit, queue or
 spend path routes on it. It is best-effort, never throws, writes only
 under the runs dir, and settles through the same state vocabulary as
 `weight-replay-sync`: `ok`, `skipped` on a missing jobs ledger,
-`degraded` on an unreadable ledger or a blocked journal.
+`degraded` on an unreadable ledger or a blocked journal. Every completed
+pass also journals one bounded row to
+`metrics/improve-tune-weights-sync.jsonl`
+(`src/core/improve/tune-weights-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the outcome fold's jobs-ledger read state, the weights journal's read
+state and the cohort/proposal/append tallies; a dark evidence pipeline
+(a missing or unreadable jobs ledger, an unverifiable weights journal
+that blocks every append, zero cohorts over a readable one, a reported
+failure) now leaves recurring adverse rows (`pass-error`,
+`src-ledger-<state>`, `src-journal-<state>`, `empty-cohorts`; 'missing'
+on the weights journal is a designed first-run absence and emits no
+signal) that `tune-weights-pass-backlog.ts` folds into `improve
+discover` — three adverse rows across two UTC days, still seen inside
+the last day, no clean pass since — instead of looking identical to a
+healthy pass over an unchanged evidence window. There is no stall
+item: the job launches only while self-improvement is armed on the
+cadence, so silence is a designed absence.
 A `prompt-eval-sync` off-tick job on the same `selfImprove` cadence runs
 the scheduled prompt-variant eval refresh (`src/core/eval/prompt-eval-sync.ts`)
 — the path `phm eval dataset --prompt-arms` + `phm eval prompts --promote`

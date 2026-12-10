@@ -5811,8 +5811,29 @@ export async function tick(
       // Best-effort; launchOffTickJob keeps it single-flight.
       launchOffTickJob('tune-weights-sync', async signal => {
         const { syncTuneWeights } = await import('../router/tune-weights-sync.js');
-        const result = await syncTuneWeights({ signal });
+        const { appendTuneWeightsPass, appendTuneWeightsPassError } = await import('../improve/tune-weights-pass-journal.js');
+        let result;
+        try {
+          result = await syncTuneWeights({ signal });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead fold leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendTuneWeightsPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
         if (signal.aborted) return skipTickPhase('tune-weights-sync: aborted');
+        // Journal every completed pass — healthy and designed-absence
+        // rows included, so the journal doubles as the pass's heartbeat
+        // and a dark outcome fold, an unverifiable weights journal or a
+        // starved cohort fold stops looking identical to a healthy pass
+        // over an unchanged evidence window. A journal problem must
+        // never surface as a pass failure.
+        try {
+          appendTuneWeightsPass(result);
+        } catch { /* pass journal is observability only */ }
         // 'unavailable' collapses every unreadable-jobs-ledger state; only
         // a genuinely absent ledger is a designed absence — an unreadable
         // or oversized one is degraded evidence, named by ledgerState.
