@@ -237,7 +237,11 @@ export async function readInboxEntries(opts: { runsDir?: string; limit?: number 
   try {
     const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
     handle = await open(join(runsDir, 'leader', 'MASON-INBOX.md'), 'r');
-    const { size } = await handle.stat();
+    const info = await handle.stat();
+    // Windows opens a directory and reports it zero-sized, so no read would
+    // run to raise EISDIR: only a regular file is a readable inbox.
+    if (!info.isFile()) return { sourceState: 'degraded', entries: [] };
+    const { size } = info;
     const offset = Math.max(0, size - MAX_READ_BYTES);
     const buffer = Buffer.alloc(size - offset);
     let bytesRead = 0;
