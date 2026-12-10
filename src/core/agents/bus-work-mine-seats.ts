@@ -257,14 +257,23 @@ export async function readBusWorkMineSeats(agent: string, options: BusWorkMineOp
  * full digest.
  */
 export async function readBusWorkMineWithSeats(agent: string, options: BusWorkMineOptions = {}): Promise<BusWorkMineResult> {
-  const base = readBusWorkMine(agent, options);
+  // One frozen instant for the whole digest: `readBusWorkMine` samples
+  // `options.now` once for its synchronous sections, and each async section
+  // must judge live-versus-expired at that same instant — the `now` option's
+  // documented contract is "frozen once so every section reads the same
+  // instant". Without this pin each async read would sample `Date.now` at
+  // its own scan time and a lease boundary crossed mid-digest could give
+  // contradictory verdicts across sections of one `work mine` answer.
+  const nowMs = (options.now ?? Date.now)();
+  const frozen: BusWorkMineOptions = { ...options, now: () => nowMs };
+  const base = readBusWorkMine(agent, frozen);
   if (base.status !== 'ok') return base;
-  const forum = await readBusWorkMineForum(agent, options);
-  const peers = readBusWorkMinePeers(agent, options);
-  const peerDispatch = readBusWorkMinePeerDispatch(agent, options);
-  const trail = readBusWorkMineTrail(agent, options);
-  const agentSessions = await readBusWorkMineAgentSessions(options);
+  const forum = await readBusWorkMineForum(agent, frozen);
+  const peers = readBusWorkMinePeers(agent, frozen);
+  const peerDispatch = readBusWorkMinePeerDispatch(agent, frozen);
+  const trail = readBusWorkMineTrail(agent, frozen);
+  const agentSessions = await readBusWorkMineAgentSessions(frozen);
   if (options.includeSeats === false) return { ...base, forum, peers, peerDispatch, trail, agentSessions };
-  const seats = await readBusWorkMineSeats(agent, options);
+  const seats = await readBusWorkMineSeats(agent, frozen);
   return { ...base, seats, forum, peers, peerDispatch, trail, agentSessions };
 }
