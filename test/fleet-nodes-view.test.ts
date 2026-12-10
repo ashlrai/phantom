@@ -975,6 +975,29 @@ describe('phm nodes', () => {
     expect(drifted).toMatchObject({ phmVersion: '3.30.40', drift: 'behind' });
     expect(body.nodes.find(row => row.name === 'node-a')).not.toHaveProperty('phmVersion');
   });
+
+  it('a join that advertises only the phm build marker reports lanes [] — "none", never "unknown"', async () => {
+    // A fresh `phm node join` with no provider sign-in and no --caps stores
+    // only the phm-<version> build stamp; laneCaps filters it out as build
+    // metadata, so the row reports an empty lane list — a real "no work
+    // lanes" verdict, distinct from 'unknown' (no record at all). The text
+    // row reads "lanes none", the same honesty `phm node status` gives as
+    // "no work lanes: only jobs with no --requires route here" — never a
+    // leaked version cap and never a blank field.
+    const d: NodesCliDeps = { ...deps(tailnet([peer('node-b', true)]), registry([
+      node('node-a', { caps: ['phm-3.30.42'] }), node('node-b', { caps: ['codex'] }),
+    ])) };
+    const { out } = await run([], d);
+    const [self, peerRow] = out.split('\n');
+    expect(self).toContain('lanes none');
+    expect(self).not.toContain('phm-3.30.42');
+    expect(peerRow).toContain('lanes codex');
+    vi.restoreAllMocks();
+    const { out: json } = await run(['--json'], d);
+    const body = JSON.parse(json) as { nodes: { name: string; lanes: string[] | 'unknown'; phmVersion?: string }[] };
+    expect(body.nodes.find(row => row.name === 'node-a')).toMatchObject({ lanes: [], phmVersion: '3.30.42' });
+    expect(body.nodes.find(row => row.name === 'node-b')).toMatchObject({ lanes: ['codex'] });
+  });
 });
 
 describe('GET /api/verse/fleet/runtime-identity/nodes', () => {
