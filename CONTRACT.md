@@ -5989,7 +5989,11 @@ rows the shared bus scan dropped while resolving message leases — present
 only when at least one `origin:'message'` claim ran that resolution over a
 readable scan, absent when none did or the store was unreadable, so a
 `not-found` verdict never passes partial coverage off as proven);
-each claim row is a `BusClaimsListClaim` that gains `jobs` (the announced jobs
+the `claims` list orders soonest lease expiry first — the held claim
+nearest its `leaseUntil` boundary is the one needing renewal or
+settlement before the scope frees — with the claim key breaking ties, a
+display-only order that changes no filter verdict. Each claim row is a
+`BusClaimsListClaim` that gains `jobs` (the announced jobs
 its keys block, `{id, owner, status, title, detail?}`) only when the feed read is `ok`,
 absent otherwise. A claim row is a `BusWorkMineClaim`: on `origin:'message'`
 claims (`queue:<envelope-id>` keys) it also carries `message`, a

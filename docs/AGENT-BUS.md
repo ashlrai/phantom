@@ -2348,7 +2348,12 @@ and an unreadable journal resolves by bare id with `pinned:null`. An
 unreadable bus store degrades only the annotation (`unavailable` — the
 shared scan's only failure verdict) while the claim row itself still
 lists — the same rule `held` follows, and no token or lease internal ever
-leaves the read. Beside it, the `claimDrift` section is the agent's
+leaves the read. The shown claims order soonest lease expiry first —
+the held claim nearest its `leaseUntil` boundary is the one needing
+renewal or settlement before the scope frees, so renewal urgency reads
+positionally the way every other section's recency order does; the
+claim key breaks ties and the order is display-only, changing no filter
+verdict. Beside it, the `claimDrift` section is the agent's
 slice of the `fleet.claim-drift.v1` verdict `readClaimStoreDrift`
 computes over the bus claims journal and the coordination table — the
 same read `agents bus status`'s `claimDrift` probe, `phm fleet

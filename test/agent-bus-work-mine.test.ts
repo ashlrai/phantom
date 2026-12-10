@@ -277,6 +277,25 @@ describe('readBusWorkMine', () => {
     expect(result.inbox.nextCursor).toBeGreaterThan(0);
   });
 
+  it('orders held claims by soonest lease expiry so renewal urgency reads first', () => {
+    const options = setup();
+    register(options, 'atlas');
+    // Acquire in an order that is not expiry order — the longer-lived claim
+    // first — so store order alone would list the soonest lapse last. The
+    // digest must still surface the claim nearest its lease boundary first.
+    claim(options, 'queue:RQ-LATE', 'atlas', 'test:late', 8_000);
+    claim(options, 'queue:RQ-MID', 'atlas', 'test:mid', 5_000);
+    claim(options, 'queue:RQ-SOON', 'atlas', 'test:soon', 2_000);
+    options.clock.now = 9_000;
+    const result = readBusWorkMine('atlas', options);
+    if (result.status !== 'ok' || result.claims.status !== 'ok') throw new Error('unreachable');
+    expect(result.claims.claims.map(row => row.key))
+      .toEqual(['queue:RQ-SOON', 'queue:RQ-MID', 'queue:RQ-LATE']);
+    // The ordering is display-only: every claim still reports its own lease.
+    expect(result.claims.claims.map(row => row.leaseUntil))
+      .toEqual([62_000, 65_000, 68_000]);
+  });
+
   it('carries the newest status detail into the jobs section and the claim join', async () => {
     const options = setup();
     register(options, 'atlas');
