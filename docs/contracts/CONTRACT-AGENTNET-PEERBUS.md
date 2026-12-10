@@ -100,7 +100,14 @@ also reports `admitted` — the admitted page's own size, the peer-admitted
 messages the bounded scan carried before the filters narrowed `messages` — so
 a filtered read answers how much mail the page held ("N admitted, M shown")
 rather than an empty-looking `messages` alone; the count is page-scoped and
-never the whole-store total this paged read does not scan.
+never the whole-store total this paged read does not scan. Every `peers
+read` result — ok page or degraded `unavailable` — also carries `callsign`,
+the enrolled callsign the session authenticated as, so a host holding
+several peer identities confirms which inbox the page belongs to without a
+separate `peers whoami` call; the field is the same identity `whoami`
+reports and is present on every returned page because authentication
+resolves before the store reads run. `peers dispatch`'s ok result carries
+the same `callsign` for the consuming identity its journal receipts name.
 `peers read --matched` adds a `matched` field to an ok page: the true filtered
 total `countPeerInboxMatches` walks — every live retained receipt after the
 page's cursor the same admission proofs and the same query filters keep, the

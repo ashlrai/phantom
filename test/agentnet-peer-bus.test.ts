@@ -226,6 +226,10 @@ describe('team peer mesh', () => {
     expect(appendBusInbox({ ...page.messages[0]!.envelope, id: 'forged-peer' }, { root }).status).toBe('posted');
     const inbox = readPeerInbox(session(1), 0, options(1));
     expect(inbox.status === 'ok' && inbox.messages).toHaveLength(1);
+    // The read self-identifies the enrolled callsign its admission proofs ran as —
+    // the same identity `peers whoami` reports, echoed so a multi-identity host
+    // confirms which inbox the page belongs to without a second call.
+    expect(inbox.callsign).toBe('agent1');
     expect(() => readPeerInbox({ ...session(1), token: session(2).token }, 0, options(1))).toThrow();
   });
   it.each(['fromAgent', 'origin', 'hopCount', 'sessionToken'])('refuses forged %s metadata', async field => {
