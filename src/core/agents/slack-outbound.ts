@@ -85,6 +85,52 @@ export interface SlackOutboundNoticePass {
 
 export type SlackOutboundRow = SlackOutboundDelivery | SlackOutboundNoticePass;
 
+/**
+ * The adverse-evidence classes a journal row can carry — the one
+ * classification every consumer folds by. 'sent'/'duplicate' deliveries,
+ * 'dry-run' passes and 'completed' passes with failed = 0 are proved or
+ * clean outcomes and classify as context (null); only unproved sends,
+ * terminal refusals, pass halts/throws and completed passes that recorded
+ * failed notices are pending-work evidence.
+ */
+export type SlackOutboundAdverseKind =
+  | 'delivery-uncertain'
+  | 'delivery-refused'
+  | 'notice-pass-halted'
+  | 'notice-pass-degraded';
+
+/** Pass statuses that mean the pass never ran its plan — halts and throws. */
+const HALTED_PASS_STATUSES: ReadonlySet<string> = new Set([
+  'board-unavailable', 'ledger-unavailable', 'bindings-unavailable', 'prev-unavailable', 'error',
+]);
+
+/**
+ * Pure: classify one validated journal entry into its adverse kind, or
+ * null for context rows (healthy deliveries and clean passes). The entry
+ * already satisfies the journal's own contract — this only decides which
+ * pending-work class its evidence feeds, so the backlog recurrence fold
+ * and the unified inbox can never disagree about what counts as adverse.
+ */
+export function slackOutboundRowAdverse(entry: SlackOutboundRow): { kind: SlackOutboundAdverseKind; status: string } | null {
+  if (entry.kind === 'delivery') {
+    // 'sent' and 'duplicate' are proved outcomes; only unproved and
+    // refused sends are adverse evidence.
+    if (entry.status === 'uncertain') return { kind: 'delivery-uncertain', status: entry.status };
+    if (entry.status === 'refused') return { kind: 'delivery-refused', status: entry.status };
+    return null;
+  }
+  if (entry.kind === 'notice-pass') {
+    if (HALTED_PASS_STATUSES.has(entry.status)) return { kind: 'notice-pass-halted', status: entry.status };
+    // A completed pass is degraded only when it recorded failed notices
+    // or ledger/snapshot writes; failed = 0 (and dry-run) is context.
+    if (entry.status === 'completed' && (entry.failed ?? 0) > 0) {
+      return { kind: 'notice-pass-degraded', status: entry.status };
+    }
+    return null;
+  }
+  return null;
+}
+
 export interface SlackOutboundRead {
   state: 'ok' | 'missing' | 'degraded';
   /** Newest-first, like the inbound journal's read. */
