@@ -1208,6 +1208,22 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number,
   // link that may not carry it. Issue links are unaffected — they name the
   // tracker page the scan read, not the checkout.
   const checkoutUrls = options?.checkoutItemUrls !== false;
+  // Issue items are the authoritative tracker rows: they dedupe on their
+  // number and always emit, while a checkout-local item carrying the same
+  // title names the same work and collapses into the issue. That collapse
+  // must not depend on scan order — the candidate gather happens to emit
+  // issues first, but a caller-built list could place a ROADMAP line or
+  // TODO comment ahead of its issue twin, where a single forward pass would
+  // list the same work twice (once as the local item, once as the issue).
+  // Collect every issue candidate's title hash up front so the local item's
+  // title check sees the whole issue set, emitted or not; only the local
+  // side consults it, since issues still dedupe on number alone.
+  const issueTitleHashes = new Set<string>();
+  for (const candidate of candidates) {
+    if (ISSUE_REF.exec(clean(candidate.source)) === null) continue;
+    const title = clean(candidate.title);
+    if (title) issueTitleHashes.add(titleHash(title));
+  }
   for (const candidate of candidates) {
     const title = clean(candidate.title);
     if (!title) continue;
@@ -1217,10 +1233,11 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number,
     const hash = titleHash(title);
     // Issue items dedupe on their tracker number — the scan never emits the
     // same row twice, so only a hand-built list can repeat one — while
-    // checkout-local items dedupe on title against every emitted item, so a
-    // ROADMAP line or TODO comment matching an issue's (or another local
-    // item's) title still collapses into the work already listed.
-    if (issueNumber === null ? seenTitles.has(hash) : seenIssues.has(issueNumber)) continue;
+    // checkout-local items dedupe on title against every emitted item and
+    // every issue candidate, so a ROADMAP line or TODO comment matching an
+    // issue's (or another local item's) title still collapses into the work
+    // already listed, whichever side scanned first.
+    if (issueNumber === null ? seenTitles.has(hash) || issueTitleHashes.has(hash) : seenIssues.has(issueNumber)) continue;
     seenTitles.add(hash);
     if (issueNumber !== null) seenIssues.add(issueNumber);
     const guidance = candidate.guidance ? clean(candidate.guidance) : '';
