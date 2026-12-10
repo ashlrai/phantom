@@ -1491,6 +1491,22 @@ The off-tick job settles `skipped` on an aborted pass and `degraded` naming
 each `passError` repository, so a repo whose analyzer or maintenance keeps
 failing reaches the tick-health backlog feed instead of recording `ok` on
 every pass — the journal feed only sees rows a completed pass wrote.
+Every completed pass also journals one bounded `{v:1, at, state, signals[],
+detail}` row to `metrics/improve-ci-rerun.jsonl` under the runs dir
+(`src/core/improve/ci-rerun-pass-journal.ts`) — healthy passes included, so
+the journal doubles as the pass's heartbeat — carrying the summed per-repo
+tallies and the pass's own signals: `repo-pass-error` when one or more
+repos' whole maintenance threw into `passError`, `repo-errors` when a
+repo whose pass completed recorded analyzer `errors[]` degraded-evidence
+markers (gh API read failures, invalid metadata, incomplete pages,
+unreadable or capped PR lists) — a throwing repo's `errors[]` also holds
+its passError message, so it stays the `repo-pass-error` cell — while
+every pass still reported ok, and `pass-error` when the pass
+threw before reporting. `ci-rerun-pass-backlog.ts` folds recurring adverse
+rows — across two UTC days, still inside the last day, no clean pass since —
+into `improve discover`; there is no stall item, since the job launches only
+while off-tick maintenance is enabled with `ciRerun.repos` configured and
+the interval elapsed, so silence is a designed absence.
 
 Master pass evidence is also withheld when a
 checkout-verified master job fails without a parseable failure identity.

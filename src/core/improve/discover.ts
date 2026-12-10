@@ -175,7 +175,13 @@
  *     (ciRerunBacklogItems below), so flake evidence the analyzer gets
  *     wrong, a rerun loop that cannot fire, and passes that keep dying
  *     mid-call become work instead of sitting in `phm ci reruns`, a
- *     report someone had to run;
+ *     report someone had to run; the pass journal beside it
+ *     (ciRerunPassBacklogItems below) carries the same job's per-pass
+ *     outcomes — a pass that threw before reporting, repos whose whole
+ *     maintenance threw into passError, and analyzer reports carrying
+ *     degraded-evidence errors[] recurring across days — so a rerun
+ *     loop that keeps failing or reading partial evidence stops
+ *     looking identical to a healthy quiet interval;
  *   - the CI turn-time metrics document: the
  *     ~/.ashlr/ci-metrics.json CiMetrics record computeDailyTtgS and
  *     mergeCiMetrics rebuild from each fleet repo's red→green 'CI'
@@ -4410,6 +4416,7 @@ import { cutoffCaptureBacklogItems } from './cutoff-capture-backlog.js';
 import { ideationOutcomeBacklogItems } from './ideation-outcome-backlog.js';
 import { ideationTickBacklogItems } from './ideation-tick-backlog.js';
 import { ciRerunBacklogItems } from './ci-rerun-backlog.js';
+import { ciRerunPassBacklogItems } from './ci-rerun-pass-backlog.js';
 import { pulseSyncBacklogItems } from './pulse-sync-backlog.js';
 import { ciMetricsBacklogItems } from './ci-metrics-backlog.js';
 import { lostLaunchBacklogItems } from './lost-launch-backlog.js';
@@ -5185,6 +5192,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the recurring bar inside the journal's own 7-day window and only for
   // the repository the rows name.
   await feed('ciRerunBacklogItems', () => ciRerunBacklogItems({ repo }));
+
+  // CI rerun pass journal: the daemon's ci-rerun off-tick job journals
+  // one bounded {v:1, at, state, signals[], detail} row per completed
+  // runCiRerunMaintenance pass to metrics/improve-ci-rerun.jsonl —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that threw before
+  // reporting. Until now the returned status was reduced to one
+  // passError check and the rest discarded: a pass whose analyzer
+  // kept reporting degraded evidence reads (report.errors), whose
+  // per-repo maintenance kept throwing into passError while sibling
+  // repos stayed healthy, or whose whole run threw before reporting
+  // looked identical to a healthy quiet interval, and ci-reruns/
+  // status.json keeps only the LAST pass. Recurring adverse signals
+  // across UTC days — inside the 24-hour recency bound with no clean
+  // pass after — become work; deliberately no stall item, since the
+  // job launches only while off-tick maintenance is enabled with
+  // ciRerun.repos configured and the interval elapsed, so silence is
+  // a designed absence this fold cannot distinguish from a dead
+  // daemon. Same bounded journal tail read; only the fleet's own
+  // repository inherits this install's machinery evidence.
+  await feed('ciRerunPassBacklogItems', () => ciRerunPassBacklogItems({ repo }));
 
   // Pulse-sync pass journal: the resident daemon's runPulseSync result was
   // computed and discarded every owned tick — a dead endpoint, a refused
