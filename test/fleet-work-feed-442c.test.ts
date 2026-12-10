@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +8,7 @@ import { acquireCoordination } from '../src/core/agents/claim-store.js';
 import { appendBusInbox, listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
 import { cmdFleetWorkFeed } from '../src/cli/fleet-work-feed.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
+import { assurePrivateStoragePath } from '../src/core/util/private-storage.js';
 
 const post = { kind: 'work.post', jobId: 'fake-job', title: 'Review', repo: 'fake/repo',
   claimKeys: ['repo:fake/repo'], provider: 'devin' };
@@ -36,11 +37,32 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
   });
 
   it('reads empty and missing inboxes without creating files, and prints jobs=0', async () => {
+    // chmod does not establish a private Windows DACL. Only fixture setup may
+    // secure this fresh root; the reader must keep inspecting without repair.
+    const secured = assurePrivateStoragePath(root, 'directory', 'secure-created', { anchorPath: root });
+    expect(secured, secured.reason).toMatchObject({ ok: true });
     const log = output();
     for (const directory of [root, join(root, 'missing')]) {
       expect(readBusWorkFeed({ root: directory })).toEqual({ status: 'ok', jobs: [], receipts: 0, skipped: 0, asOf: new Date(now).toISOString() });
       expect(await cmdFleetWorkFeed(['--root', directory])).toBe(0);
       expect(log.mock.calls.at(-1)?.[0]).toBe(`jobs=0 receipts=0 feed=ok as-of=${new Date(now).toISOString()}`);
+      expect(readdirSync(root)).toEqual([]);
+      expect(existsSync(join(directory, 'bus-inbox'))).toBe(false);
+    }
+  });
+
+  it('refuses linked roots and inbox directories without writing through them', () => {
+    const target = join(root, 'target'), linked = join(root, 'bus-inbox');
+    mkdirSync(target, { mode: 0o700 });
+    for (const directory of [root, target]) {
+      const secured = assurePrivateStoragePath(directory, 'directory', 'secure-created', { anchorPath: root });
+      expect(secured, secured.reason).toMatchObject({ ok: true });
+    }
+    symlinkSync(target, linked, process.platform === 'win32' ? 'junction' : 'dir');
+    for (const directory of [linked, root]) {
+      expect(readBusWorkFeed({ root: directory })).toEqual({ status: 'unavailable', asOf: new Date(now).toISOString() });
+      expect(readdirSync(root).sort()).toEqual(['bus-inbox', 'target']);
+      expect(readdirSync(target)).toEqual([]);
     }
   });
 
