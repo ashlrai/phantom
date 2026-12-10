@@ -336,6 +336,7 @@ describe('syncPromptArmEval', () => {
     });
     expect(result.state).toBe('error');
     expect(result.write).toBe('none');
+    expect(result.error).toContain('store gone');
   });
 
   it('reports error when the registry write fails', async () => {
@@ -348,6 +349,7 @@ describe('syncPromptArmEval', () => {
     });
     expect(result.state).toBe('error');
     expect(result.write).toBe('none');
+    expect(result.error).toContain('disk full');
   });
 
   it('reports skipped when the abort signal is already fired', async () => {

@@ -5644,7 +5644,30 @@ export async function tick(
       // launchOffTickJob keeps it single-flight.
       launchOffTickJob('prompt-eval-sync', async signal => {
         const { syncPromptArmEval } = await import('../eval/prompt-eval-sync.js');
-        const result = await syncPromptArmEval({ signal });
+        const { appendPromptEvalPass, appendPromptEvalPassError } = await import('../improve/prompt-eval-pass-journal.js');
+        let result;
+        try {
+          result = await syncPromptArmEval({ signal });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead fold leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendPromptEvalPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('prompt-eval-sync: aborted');
+        // Journal every completed pass — healthy and designed-absence
+        // rows included, so the journal doubles as the pass's heartbeat
+        // and a dead trajectory read, a fold declining stamped records
+        // as corrupt or a starved measured cohort stops looking
+        // identical to a healthy pass over an unchanged evidence
+        // window. A journal problem must never surface as a pass
+        // failure.
+        try {
+          appendPromptEvalPass(result);
+        } catch { /* pass journal is observability only */ }
         // 'empty' is the designed absence — the fold emitted no dataset
         // lines, so there was nothing to evaluate.
         return settleOffTickSyncState('prompt-eval-sync',

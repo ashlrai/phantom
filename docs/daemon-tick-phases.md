@@ -690,7 +690,23 @@ evidence that never measured it, and a first run that measures nothing
 never creates a verdict-free registry (an existing file is what activates
 mid-experiment A/B bucketing). The write dedups on decision content, so an
 unchanged evidence window rewrites nothing. It is best-effort, never
-throws, and writes only the promotions registry.
+throws, and writes only the promotions registry. Every completed pass also
+journals one bounded row to `metrics/improve-prompt-eval-sync.jsonl`
+(`src/core/improve/prompt-eval-pass-journal.ts`) — healthy and
+designed-absence passes included, so the journal doubles as the pass's
+heartbeat — carrying the fold's skip tallies, the dataset/eval
+counts and the registry write decision; a reported failure now keeps its
+bounded error text instead of vanishing into the catch. Recurring adverse
+rows (`pass-error`, `invalid-stamps` — stamped trajectory records whose
+arm/classId/mode fail the fold's `RoutePromptVariant` contract, live
+per-arm evidence the eval must decline) fold into `improve discover`
+through `prompt-eval-pass-backlog.ts` at the sibling feeds' recurring
+bars — three adverse rows across two UTC days, still seen inside the last
+day, no clean pass since — while designed absences (`empty` on an
+unstamped fleet, `skipped` on abort, `duplicate`/`empty-registry` writes,
+unmeasured thin-cohort verdicts) emit no signal. There is no stall item:
+the job launches only while self-improvement is armed on the cadence, so
+silence is a designed absence.
 A `route-shadow-eval-sync` off-tick job on the same `selfImprove` cadence
 replays the `route.shadow-request.v1` rows `phm route decide` appends per
 dispatchd-typed-route sample — the production request stream — past its
