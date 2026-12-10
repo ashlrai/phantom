@@ -5926,7 +5926,33 @@ export async function tick(
       ) {
         await budget.run('counterfactual-replay', async (controls) => {
           state.counterfactualReplayPending = false;
-          try { await runCounterfactualReplay(liveCfg, controls); } catch (err) { noteAncillaryFailure('counterfactual-replay', err); console.warn('[ashlr] daemon:tick runCounterfactualReplay failed:', (err as Error)?.message ?? err); }
+          try {
+            const report = await runCounterfactualReplay(liveCfg, controls);
+            // Journal every completed replay — healthy and designed-quiet
+            // passes included, so the journal doubles as the pass's
+            // heartbeat. Until now the report was discarded on return and
+            // the returns that never persist ('calibration withheld',
+            // 'replay skipped') left no durable trace: a degraded
+            // proposal-source read starved the calibration pipeline
+            // invisibly until the report feed's week-long staleness
+            // window fired. Best-effort: a journal problem must never
+            // surface as a pass failure.
+            try {
+              const { appendCounterfactualPass } = await import('../improve/counterfactual-pass-journal.js');
+              appendCounterfactualPass(report);
+            } catch { /* pass journal is observability only */ }
+          } catch (err) {
+            // The replay is contracted never to throw — a throw is a
+            // contract violation or a module-load failure; journal it so
+            // a dead pass leaves a durable trace instead of only the
+            // tick ledger's error bit.
+            try {
+              const { appendCounterfactualPassError } = await import('../improve/counterfactual-pass-journal.js');
+              appendCounterfactualPassError(err instanceof Error ? err.message : String(err));
+            } catch { /* pass journal is observability only */ }
+            noteAncillaryFailure('counterfactual-replay', err);
+            console.warn('[ashlr] daemon:tick runCounterfactualReplay failed:', (err as Error)?.message ?? err);
+          }
         });
       }
 

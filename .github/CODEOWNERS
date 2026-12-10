@@ -690,6 +690,8 @@
 /test/improve-coordination-backlog.test.ts @masonwyatt23
 /test/improve-cos-reconcile-backlog.test.ts @masonwyatt23
 /test/improve-counterfactual-calibration-backlog.test.ts @masonwyatt23
+/test/improve-counterfactual-pass-backlog.test.ts @masonwyatt23
+/test/improve-counterfactual-pass-journal.test.ts @masonwyatt23
 /test/improve-credit-release-backlog.test.ts @masonwyatt23
 /test/improve-cruise-actions-backlog.test.ts @masonwyatt23
 /test/improve-cruise-alerts-backlog.test.ts @masonwyatt23
