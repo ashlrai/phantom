@@ -12,6 +12,8 @@ import { appendInboxEntry } from '../src/core/fleet/mason-inbox.js';
 import { writeEmailDropConfig } from '../src/core/comms/email-drop-config.js';
 import { loadConfig } from '../src/core/config.js';
 import { cmdChannels } from '../src/cli/channels.js';
+// Load the real Slack dependency graph during collection, outside each help case's timeout.
+import '../src/cli/channels-slack.js';
 
 const roots: string[] = [];
 let home: string | undefined;
@@ -430,16 +432,16 @@ describe('phm channels CLI', () => {
     expect(err).not.toHaveBeenCalled();
   });
 
-  it('honors help for Slack verbs and their advertised direct aliases', async () => {
+  it.each(['map', 'probe', 'run'].flatMap((verb) =>
+    ['--help', '-h'].flatMap((flag) =>
+      [[verb, flag], ['slack', verb, flag]].map((args) => ({ args, command: args.join(' ') })),
+    ),
+  ))('honors Slack help: phm channels $command', async ({ args }) => {
     useHome();
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
-    for (const verb of ['map', 'probe', 'run']) {
-      for (const flag of ['--help', '-h']) {
-        expect(await cmdChannels([verb, flag])).toBe(0);
-        expect(await cmdChannels(['slack', verb, flag])).toBe(0);
-      }
-    }
+    expect(await cmdChannels(args)).toBe(0);
+    expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls.every(([line]) => String(line).includes('usage:'))).toBe(true);
     expect(err).not.toHaveBeenCalled();
   });
