@@ -413,6 +413,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_agent_sends",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_comms_agent_run",
       "safety": "append",
     },
@@ -691,6 +695,14 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
     {
       "name": "ashlr_agent_bus_seat_message",
       "safety": "append",
+    },
+    {
+      "name": "ashlr_agent_bus_bots",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_agent_bus_bot",
+      "safety": "read",
     },
     {
       "name": "ashlr_agent_bus_thread",
@@ -2786,6 +2798,9 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "limit": {
           "type": "number",
         },
+        "mirrorPending": {
+          "type": "boolean",
+        },
         "replyTo": {
           "type": "string",
         },
@@ -3511,6 +3526,40 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_agent_runs",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "transport": {
+          "description": "<description>",
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_agent_sends",
   },
   {
     "inputSchema": {
@@ -7501,6 +7550,36 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_seat_message",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_bots",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "explain": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[a-z][a-z0-9-]{1,23}$",
+          "type": "string",
+        },
+      },
+      "required": [
+        "id",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_bot",
   },
   {
     "inputSchema": {

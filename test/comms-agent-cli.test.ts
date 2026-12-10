@@ -1565,7 +1565,78 @@ describe('phm comms-agent', () => {
     }
   });
 
-  it('exposes status, drafts, inbox, runs and run as native MCP tools', async () => {
+  it('ashlr_comms_agent_sends serves the same paged send-log read and refuses bad filters', async () => {
+    const runsDir = temp();
+    const send = (at: string, transport: CommsTransport, recipient: string): SendLogEntry => ({
+      at, transport, recipient, credentialHandle: 'phm_mail_main', result: 'sent',
+    });
+    await appendSendLog(runsDir, send('2026-01-01T00:00:00.000Z', 'email', 'ada@example.com'));
+    await appendSendLog(runsDir, send('2026-01-02T00:00:00.000Z', 'imessage', '+15550001111'));
+    await appendSendLog(runsDir, send('2026-01-03T00:00:00.000Z', 'email', 'grace@example.com'));
+    // A damaged row could be a confirmed send: skipped names it, never silent.
+    writeFileSync(join(runsDir, 'comms-agent', 'send-log.jsonl'), '{ not json\n', { flag: 'a', mode: 0o600 });
+
+    const previous = process.env.ASHLR_RUNS_DIR;
+    process.env.ASHLR_RUNS_DIR = runsDir;
+    try {
+      const text = (result: { content: Array<{ type: string; text?: string }> }): string =>
+        result.content.map(part => part.type === 'text' ? part.text ?? '' : '').join('');
+      const all = await callNativeTool('ashlr_comms_agent_sends', {});
+      expect(all.isError).toBeUndefined();
+      const parsed = JSON.parse(text(all)) as {
+        schema: string; matched: number; truncated: boolean; skipped: number;
+        sends: Array<Record<string, unknown>>;
+      };
+      expect(parsed.schema).toBe('comms-agent.sends.v1');
+      expect(parsed.matched).toBe(3);
+      expect(parsed.truncated).toBe(false);
+      expect(parsed.skipped).toBe(1);
+      // Newest first — the same page `phm comms-agent sends` prints; each
+      // row is routing metadata only, never the stored credentialHandle.
+      expect(parsed.sends.map(row => row.at)).toEqual([
+        '2026-01-03T00:00:00.000Z', '2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+      ]);
+      expect(parsed.sends[0]).toMatchObject({ transport: 'email', recipient: 'grace@example.com', result: 'sent' });
+      expect(parsed.sends[0]).not.toHaveProperty('credentialHandle');
+
+      // transport narrows to one Comms channel; to is the exact recipient
+      // pairing; contains is the partial-recipient read.
+      const emailOnly = await callNativeTool('ashlr_comms_agent_sends', { transport: 'email' });
+      expect(emailOnly.isError).toBeUndefined();
+      expect((JSON.parse(text(emailOnly)) as { sends: Array<{ recipient: string }> }).sends.map(row => row.recipient))
+        .toEqual(['grace@example.com', 'ada@example.com']);
+      const exact = await callNativeTool('ashlr_comms_agent_sends', { to: 'ada@example.com' });
+      expect((JSON.parse(text(exact)) as { matched: number }).matched).toBe(1);
+      const partial = await callNativeTool('ashlr_comms_agent_sends', { contains: 'EXAMPLE.COM' });
+      expect((JSON.parse(text(partial)) as { matched: number }).matched).toBe(2);
+
+      // limit clips the page while matched keeps the true total; since/before
+      // window each send's at stamp in one [since, before) window.
+      const clipped = await callNativeTool('ashlr_comms_agent_sends', { limit: 2 });
+      expect(clipped.isError).toBeUndefined();
+      const clippedParsed = JSON.parse(text(clipped)) as { matched: number; truncated: boolean; sends: unknown[] };
+      expect(clippedParsed.matched).toBe(3);
+      expect(clippedParsed.truncated).toBe(true);
+      expect(clippedParsed.sends).toHaveLength(2);
+
+      const windowed = await callNativeTool('ashlr_comms_agent_sends', {
+        since: '2026-01-02T00:00:00.000Z', before: '2026-01-03T00:00:00.000Z',
+      });
+      expect(windowed.isError).toBeUndefined();
+      expect((JSON.parse(text(windowed)) as { sends: Array<{ at: string }> }).sends.map(row => row.at))
+        .toEqual(['2026-01-02T00:00:00.000Z']);
+
+      expect((await callNativeTool('ashlr_comms_agent_sends', { transport: 'bogus' })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_sends', { since: 'bogus' })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_sends', { limit: 0 })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_sends', { path: '/tmp/x' })).isError).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.ASHLR_RUNS_DIR;
+      else process.env.ASHLR_RUNS_DIR = previous;
+    }
+  });
+
+  it('exposes status, drafts, inbox, runs, sends and run as native MCP tools', async () => {
     const runsDir = temp();
     const previous = process.env.ASHLR_RUNS_DIR;
     process.env.ASHLR_RUNS_DIR = runsDir;
@@ -1580,6 +1651,8 @@ describe('phm comms-agent', () => {
       expect(inbox.isError).toBeUndefined();
       const runs = await callNativeTool('ashlr_comms_agent_runs', {});
       expect(runs.isError).toBeUndefined();
+      const sends = await callNativeTool('ashlr_comms_agent_sends', {});
+      expect(sends.isError).toBeUndefined();
       const ran = await callNativeTool('ashlr_comms_agent_run', { lanes: 'local' });
       expect(ran.isError).toBeUndefined();
     } finally {
