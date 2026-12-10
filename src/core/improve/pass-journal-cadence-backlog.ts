@@ -193,6 +193,7 @@ export const PASS_JOURNAL_CADENCE_EXCLUDED: Readonly<Record<string, string>> = {
   'improve-launch-passes.jsonl': 'owned by the dedicated improve-launch staleness fold (improve-launch-backlog.ts)',
   'improve-model-race.jsonl': 'extra foundry.modelRacing.enabled feature gate — designed silence while the flag is off',
   'improve-outcome-syncs.jsonl': 'cloud scheduler\'s hourly sync journal — outcome-sync-backlog owns its stall fold',
+  'improve-outcome-watcher.jsonl': 'extra foundry.outcomeWatcher feature gate plus the producer-maintenance ancillary cadence — designed silence while the flag is off, outside the selfImprove+20 block',
   'improve-outside-pr-syncs.jsonl': 'cloud scheduler\'s hourly sync journal — outside-pr-sync-pass-backlog owns its stall fold',
   'improve-post-merge-stability.jsonl': 'only records when a monitored repo has a stability candidate — conditional producer',
   'improve-revert-syncs.jsonl': 'cloud scheduler\'s hourly sync journal — revert-sync-backlog owns its stall fold',
