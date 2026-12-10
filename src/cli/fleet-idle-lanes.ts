@@ -90,12 +90,12 @@ export async function cmdFleetIdleLanes(
   });
   if (!result.ok) {
     const error = queueStatusFailureMessage(COMMAND, statusPath, result.failure);
-    console.log(json ? JSON.stringify({ schema: IDLE_LANES_SCHEMA, error }) : error);
+    console.log(json ? JSON.stringify({ schema: IDLE_LANES_SCHEMA, readOnly: true, error }) : error);
     return 2;
   }
   const { lanes, rows, statusAsOf, statusFresh } = result.report;
   if (json) {
-    console.log(JSON.stringify({ schema: IDLE_LANES_SCHEMA, lanes: rows, stuckAfterMin, statusAsOf, statusFresh }));
+    console.log(JSON.stringify({ schema: IDLE_LANES_SCHEMA, readOnly: true, lanes: rows, stuckAfterMin, statusAsOf, statusFresh }));
   } else {
     const lines = rows.map(lane => {
       const base = `${lane.status}: ${lane.lane}: ${lane.running}/${lane.target} running, ${lane.queued} queued`;
