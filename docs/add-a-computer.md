@@ -761,7 +761,12 @@ pressureLevel, verdict}` projected through the node pool's own
 `assessHostHeadroom` floor, so `ok`/`pressure`/`unknown` against the
 pressure levels a joined node's capacity sample would hold
 `memory-pressure` under, so a thrashing machine names the close-apps fix
-before `npm ci` or a test run dies) and
+before `npm ci` or a test run dies), `capacity` (the compute
+offer — `{slots, ramBytes, held}` from the node pool's own
+`assessNodeCapacity` admission read over this machine's RAM and the same
+memory and disk readings above, the pre-lease offer a join starts from —
+`held` `null` when slots are on offer, an admission hold code when they
+are not; advisory like `gitVersion`, never a `nextStep` blocker) and
 `nextStep` (the single highest-priority missing prerequisite those
 verdicts imply, in the order the fork pull-request path hits them — a fix
 string, or `null` when no reported verdict names a blocker) and

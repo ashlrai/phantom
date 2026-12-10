@@ -1,13 +1,13 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status and leave read this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, the local-model lane state (local-lanes.json's plan and, when it advertises caps, the loopback oMLX endpoint verdict — the join reply's own localLanes/localLaneInit pair), git presence, author-identity and commit-signing verdicts, npm verdict, the advisory pnpm verdict and its pinned-version read the parallel-worktree install needs, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its working tree carries the source-tree entries the documented commands run from, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, whether the checkout's `origin/master` tracking ref matches the head `git fetch origin` would write, memory headroom on this machine and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status and leave read this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, the local-model lane state (local-lanes.json's plan and, when it advertises caps, the loopback oMLX endpoint verdict — the join reply's own localLanes/localLaneInit pair), git presence, author-identity and commit-signing verdicts, npm verdict, the advisory pnpm verdict and its pinned-version read the parallel-worktree install needs, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its working tree carries the source-tree entries the documented commands run from, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, whether the checkout's `origin/master` tracking ref matches the head `git fetch origin` would write, memory headroom on this machine, free disk space on the home filesystem and the compute-capacity offer those readings feed (slots or the admission hold). */
 import { spawnSync } from 'node:child_process';
 import { statfsSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, totalmem } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorAutoCapsHint, contributorBlockers, contributorCapsHint, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalLaneEndpoint, contributorLocalLaneStaleness, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorPnpmVersion, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorBlocker, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorPnpmVersion, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorTreeVerdict, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import type { HostHeadroom } from '../core/run/host-headroom.js';
-import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
+import { allocatableMemoryHeadroom, assessNodeCapacity, type NodeCapacity } from '../core/drive/nodes/capacity.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -56,8 +56,9 @@ deployed yet, so the surface is a plan, not a service:
                 GitHub fork of it, whether git can authenticate a push to
                 that fork remote, whether the checkout's origin/master
                 tracking ref matches the head git fetch origin would
-                write, memory headroom on this machine and free disk space on the
-                home filesystem — and nextStep,
+                write, memory headroom on this machine, free disk space on the
+                home filesystem and the compute-capacity offer those readings
+                feed — and nextStep,
                 the single
                 highest-priority missing prerequisite those verdicts imply
                 (exit 0).
@@ -431,6 +432,17 @@ export interface ContributorDeps {
    *  allocatableMemoryHeadroom, the allocatable-share reading `phm node
    *  capacity` publishes. Status-only: join and leave never run it. */
   memory?: () => HostHeadroom | null;
+  /** Test seam for status's capacity read — the {slots, ramBytes, held}
+   *  offer assessNodeCapacity computes from this machine's RAM, the same
+   *  memory-headroom and free-disk readings the memory/disk verdicts already
+   *  pay for, so the field costs no third probe. Default: that assessment
+   *  over totalmem() and the resolved readings — the pre-lease offer a join
+   *  starts from (shareNodeCapacity's host-slot registry is runtime lease
+   *  state a readiness check neither reads nor mints), never the
+   *  lease-adjusted figure `phm node pool status` reports. A null return
+   *  leaves the field unreported, the same "check never ran" an absent
+   *  probe keeps. Status-only: join and leave never run it. */
+  capacity?: () => NodeCapacity | null;
 }
 
 /** The live file-presence verdict `phm node status` prints as
@@ -2534,6 +2546,35 @@ function memoryLine(memory: ContributorMemory | undefined): string {
   return ' Memory headroom on this machine could not be measured — if `npm ci`, a test run or verify-changed.mjs is killed or thrashes, close memory-heavy apps and re-run status.';
 }
 
+/** Plain words for every hold the capacity read can report — the same
+ *  codes pool-readiness's join note and beat --watch name; an unknown code
+ *  (a newer writer) falls back to the code itself rather than a guess. */
+const CAPACITY_HELD_WORDS: Record<Exclude<NodeCapacity['held'], null>, string> = {
+  'memory-unmeasured': 'memory not measured',
+  'memory-pressure': 'memory pressure',
+  'disk-unmeasured': 'disk not measured',
+  'disk-pressure': 'disk pressure',
+  'cpu-unmeasured': 'cpu not measured',
+  'cpu-pressure': 'cpu pressure',
+  'host-slots-unmeasured': 'host slots not measured',
+  'host-slots-exhausted': 'host slots exhausted',
+};
+
+/** status's capacity clause: the compute offer the same memory and disk
+ *  readings feed through assessNodeCapacity — the pre-lease admission read
+ *  a join starts from — so the readiness report names what this machine
+ *  could offer compute work before `phm node join` ever runs. `held` names
+ *  why it offers nothing yet; absent (join/leave, or a probe that never
+ *  ran) prints nothing, the same silence the other optional clauses keep. */
+function capacityLine(capacity: NodeCapacity | null | undefined): string {
+  if (capacity === undefined || capacity === null) return '';
+  if (capacity.held === null) {
+    return ` Compute capacity on this machine offers ${capacity.slots} slot${capacity.slots === 1 ? '' : 's'} — the same admission read a joined node's beats apply, so this machine could take compute work today.`;
+  }
+  const held = CAPACITY_HELD_WORDS[capacity.held] ?? capacity.held;
+  return ` Compute capacity on this machine is held (${held}) — it offers no slots until the hold clears; a joined node would hold the same way on its next capacity sample.`;
+}
+
 /** status's next-step clause: the single highest-priority missing prerequisite
  *  contributorNextStep names from the same verdicts the clauses above report —
  *  the "fix this first" a first-time contributor's agent would otherwise have
@@ -3123,9 +3164,8 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // cannot spawn-fail the way the tool probes can; a filesystem that
   // refuses the call degrades to null — the field's unknown state,
   // never a guessed verdict. join and leave never run it.
-  const disk = v === 'status'
-    ? contributorDisk((deps.disk ?? probeDiskFree)())
-    : undefined;
+  const diskFreeBytes = v === 'status' ? (deps.disk ?? probeDiskFree)() : null;
+  const disk = v === 'status' ? contributorDisk(diskFreeBytes) : undefined;
   // status alone also pays the memory probe: RAM headroom is the other
   // resource every "works today" path consumes — `npm ci`, the test
   // suites and verify-changed.mjs all allocate against it — yet every
@@ -3136,8 +3176,23 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // the tool probes can; a platform with no reader or telemetry that
   // cannot be read degrades to null — the field's unknown state, never a
   // guessed verdict. join and leave never run it.
-  const memory = v === 'status'
-    ? contributorMemory((deps.memory ?? probeMemoryHeadroom)())
+  const memoryRead = v === 'status' ? (deps.memory ?? probeMemoryHeadroom)() : null;
+  const memory = v === 'status' ? contributorMemory(memoryRead) : undefined;
+  // status alone also reports the compute offer: assessNodeCapacity folds
+  // this machine's RAM, the same memory-headroom and free-disk readings the
+  // verdicts above already paid for and the same admission floors a joined
+  // node's beats apply, into the {slots, ramBytes, held} a join starts
+  // from — the "can this machine offer compute" answer the readiness read
+  // otherwise leaves to `phm node measure`. It is the pre-lease offer:
+  // shareNodeCapacity's host-slot registry is runtime lease state (and a
+  // real-home write a read-only status must not mint), so `slots` never
+  // subtracts slots a running worker holds — `phm node measure` reports
+  // that lease-adjusted figure instead. Advisory like
+  // gitVersion: offering compute is optional, so it stays out of
+  // ContributorReadiness and never gates nextStep. join and leave never
+  // run it.
+  const capacity = v === 'status'
+    ? (deps.capacity ?? (() => assessNodeCapacity(totalmem(), memoryRead, diskFreeBytes)))()
     : undefined;
   // status alone also derives the next step and the full blocker list:
   // contributorNextStep/contributorBlockers name from the same verdicts the
@@ -3235,6 +3290,12 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(originSync === undefined ? {} : { originSync }),
     ...(memory === undefined ? {} : { memory }),
     ...(disk === undefined ? {} : { disk }),
+    // `capacity` is the compute offer — advisory like gitVersion, so it
+    // rides --json beside the verdicts but never enters `readiness` or
+    // gates nextStep: offering compute is optional, and a held offer must
+    // not read as a code-contribution blocker. A null probe leaves the
+    // field unreported, the same "check never ran" an absent verdict keeps.
+    ...(capacity === undefined || capacity === null ? {} : { capacity }),
     ...(nextStep === undefined ? {} : { nextStep }),
     // `blockers` is nextStep's full ordered set — every reported verdict that
     // blocks the documented path, not only the first — so a --json consumer
@@ -3259,7 +3320,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     forkLine(fork), providerSignInLine(providerSignIn),
     checkoutLine(checkout), gitRepoLine(gitRepo, checkout), treeLine(tree, checkout), upstreamRemoteLine(upstreamRemote),
     forkRemoteLine(forkRemote), pushAuthLine(pushAuth), originSyncLine(originSync),
-    memoryLine(memory), diskLine(disk), blockersLine(blockers), nextStepLine(nextStep),
+    memoryLine(memory), diskLine(disk), capacityLine(capacity), blockersLine(blockers), nextStepLine(nextStep),
   ].map(clause => clause.trim()).filter(clause => clause.length > 0).concat(JOIN_POINTERS).join('\n'));
   }
   else console.log([`Nothing to revoke: no contributor session exists and the public broker is not deployed.${leaveLocalNodesClause(localNodes ?? null)}`, ...JOIN_POINTERS].join('\n'));
