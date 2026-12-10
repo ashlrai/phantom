@@ -670,7 +670,12 @@ export async function cmdCommsBus(args: string[], options: BusInboxOptions = {},
   const invalid = (): number => { console.log(JSON.stringify({ status: 'invalid' })); return 2; };
   if (verb === 'status') {
     if (rest.length !== 0) return invalid();
-    const inspection = inspectBusInbox(options);
+    // Read-only view: the tolerant scan every sibling bus read uses — a
+    // damaged retained row is skipped and counted in `skipped`, the same
+    // verdict `agents bus status`'s store section reports, instead of the
+    // strict read failing the whole store 'unavailable' over one bad row.
+    // 'unavailable' now means only a store that cannot be read at all.
+    const inspection = inspectBusInbox({ ...options, tolerant: true });
     console.log(JSON.stringify(inspection));
     return inspection.source === 'unavailable' ? 1 : 0;
   }
