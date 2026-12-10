@@ -6904,6 +6904,127 @@ describe('busMirror section', () => {
   });
 });
 
+describe('inboundMirror section', () => {
+  const hex = (ch: string): string => ch.repeat(64);
+  const writeOwnerThread = (options: BusWorkMineOptions, state: unknown) => {
+    const dir = join(options.runsRoot!, 'leader');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'owner-thread.json'), typeof state === 'string' ? state : JSON.stringify(state), { mode: 0o600 });
+  };
+  const writeReceipts = (options: BusWorkMineOptions, rows: unknown) => {
+    const dir = join(options.runsRoot!, 'channel-receipts');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'receipts.json'), JSON.stringify(rows), { mode: 0o600 });
+  };
+  const mirrorOf = (options: BusWorkMineOptions, over: BusWorkMineOptions = {}) => {
+    const result = readBusWorkMine('atlas', { ...options, ...over });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    return result.inboundMirror;
+  };
+
+  it('counts owed owner-thread and channel-receiver bus mirrors, never their contents', () => {
+    const options = setup();
+    register(options, 'atlas');
+    // Two pendingMirror keys: one still backed by a live message (the next
+    // write retries it), one rotated to the archives (dropped unposted).
+    writeOwnerThread(options, {
+      v: 1, threadId: 'owner',
+      messages: [{
+        seq: 1, id: 'm1', idempotencyKey: 'live-msg-0001', channel: 'desktop',
+        senderId: 'local-owner', direction: 'inbound', at: '2026-11-07T00:00:00.000Z', text: 'still live',
+      }],
+      deliveries: {}, pendingMirror: ['ghost-msg-0001', 'live-msg-0001'],
+    });
+    // Three receipts: one retryable pending mirror (digest inside the
+    // window), one pending mirror with no digest (can never repost), one
+    // mirror already posted and one receipt carrying no mirror at all.
+    writeReceipts(options, [
+      [hex('a'), 500, hex('1'), { channel: 'slack', pending: true, envelopeDigest: hex('d') }],
+      [hex('b'), 400, hex('2'), { channel: 'imessage', pending: true }],
+      [hex('c'), 300, hex('3'), { channel: 'email', pending: false }],
+      [hex('e'), 200, hex('4')],
+    ]);
+    expect(mirrorOf(options)).toEqual({
+      ownerThread: { source: 'ok', pending: 2, live: 1 },
+      channelReceipts: { source: 'ok', pending: 2, retryable: 1 },
+    });
+    // Counts only — never message text, keys, channels or handles.
+    const result = readBusWorkMine('atlas', options);
+    if (result.status !== 'ok') throw new Error('unreachable');
+    const serialized = JSON.stringify(result.inboundMirror);
+    for (const secret of ['live-msg-0001', 'ghost-msg-0001', 'still live', 'slack', 'imessage']) {
+      expect(serialized).not.toContain(secret);
+    }
+    expect(formatBusWorkMine(result)).toContain(
+      'inboundMirror ownerThread=ok pending=2 live=1 ' +
+      'channelReceipts=ok pending=2 retryable=1');
+  });
+
+  it('reports real zeros on verified-missing ledgers — never an invented debt', () => {
+    const options = setup();
+    register(options, 'atlas');
+    // A runs root that never saw an owner thread or a channel receipt
+    // proves nothing is owed — the same verified-missing convention the
+    // sibling sections keep.
+    expect(mirrorOf(options)).toEqual({
+      ownerThread: { source: 'ok', pending: 0, live: 0 },
+      channelReceipts: { source: 'missing', pending: 0, retryable: 0 },
+    });
+    expect(formatBusWorkMine(readBusWorkMine('atlas', options)))
+      .toContain('inboundMirror ownerThread=ok pending=0 live=0 ' +
+        'channelReceipts=missing pending=0 retryable=0');
+  });
+
+  it('degrades each ledger independently — one unreadable store hides only its own half', () => {
+    const options = setup();
+    register(options, 'atlas');
+    writeOwnerThread(options, 'not json');
+    writeReceipts(options, [[hex('a'), 500, hex('1'), { channel: 'slack', pending: true, envelopeDigest: hex('d') }]]);
+    expect(mirrorOf(options)).toEqual({
+      ownerThread: { source: 'unavailable', pending: null, live: null },
+      channelReceipts: { source: 'ok', pending: 1, retryable: 1 },
+    });
+    const broken = setup();
+    register(broken, 'atlas');
+    writeOwnerThread(broken, {
+      v: 1, threadId: 'owner', messages: [], deliveries: {}, pendingMirror: ['live-msg-0001'],
+    });
+    writeReceipts(broken, 'not json');
+    expect(mirrorOf(broken)).toEqual({
+      ownerThread: { source: 'ok', pending: 1, live: 0 },
+      channelReceipts: { source: 'unavailable', pending: null, retryable: null },
+    });
+  });
+
+  it('leaves the inboundMirror section whole under every filter — bus-health context, not pending work', () => {
+    const options = setup();
+    register(options, 'atlas');
+    writeReceipts(options, [[hex('a'), 500, hex('1'), { channel: 'slack', pending: true, envelopeDigest: hex('d') }]]);
+    const all = mirrorOf(options);
+    for (const filtered of [
+      mirrorOf(options, { job: 'RQ-X' }),
+      mirrorOf(options, { contains: 'nothing' }),
+      mirrorOf(options, { since: 1 }),
+      mirrorOf(options, { before: 9_999_999_999_999 }),
+      mirrorOf(options, { priority: 'P0' }),
+      mirrorOf(options, { channel: 'eng' }),
+      mirrorOf(options, { topic: 'general' }),
+      mirrorOf(options, { from: 'nova' }),
+      mirrorOf(options, { excludeFrom: 'nova' }),
+      mirrorOf(options, { with: 'nova' }),
+      mirrorOf(options, { id: 'env-1' }),
+      mirrorOf(options, { inReplyTo: 'env-1' }),
+      mirrorOf(options, { bodyKind: 'work' }),
+      mirrorOf(options, { result: 'complete' }),
+      mirrorOf(options, { thread: 'eng' }),
+      mirrorOf(options, { key: 'queue:J' }),
+    ]) {
+      expect(filtered).toEqual(all);
+    }
+  });
+});
+
 describe('coordination section', () => {
   const ledgerPath = (options: BusWorkMineOptions) => join(dirname(options.root!), 'coordination.jsonl');
   const ledger = (options: BusWorkMineOptions, now?: number) =>

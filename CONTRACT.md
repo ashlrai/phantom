@@ -5959,7 +5959,7 @@ no execution authority; the token returns only to its acquirer.
 `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--key <claimKey>] [--diverged] [--no-seats]`. `readBusWorkMine(agent, options?)`
 (`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `forum?`, `trail?`, `subagents?`, `agentSessions?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `key?: string`, `diverged?: boolean`, `now?: () => number` frozen once
 across all reads) returns `BusWorkMineResult`: `{status:'ok', agent,
-asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, key?, diverged?, claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, subagents, coordination, channels, sendGate, orgOutbox, busMirror, seats?, forum?, peers?, peerDispatch?, trail?, agentSessions?}` or `{status:'invalid',
+asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, key?, diverged?, claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, subagents, coordination, channels, sendGate, orgOutbox, busMirror, inboundMirror, seats?, forum?, peers?, peerDispatch?, trail?, agentSessions?}` or `{status:'invalid',
 reason}` for a
 ref outside the printable-label rule, a `job` outside the same rule
 (`invalid-job`), a `contains` outside the shared bounded free-text
@@ -6719,6 +6719,33 @@ qualifiers (each null when unobserved or the read is not ok). Counts
 and cursor state only — never event text, job ids, envelope ids or
 bodies. Fleet-wide bus-health context like `sendGate`, not pending
 work: every filter leaves the section whole.
+`inboundMirror` is the digest's window into the inbound→bus mirror
+debt — the accepted-message→bus-mirror ledgers `busMirror`'s dispatch
+direction does not cover, read through the same
+`readOwnerMirrorPending`/`readChannelReceipts` projections `agents bus
+status`'s `inboundMirror` section and the unified inbox's
+`owner-mirror`/`channel-mirror` sources serve, so the digest, the
+health probe and those surfaces can never disagree about which
+inbound traffic the bus never saw. An accepted owner-thread message or
+channel-receiver envelope whose bus mirror post never confirmed stays
+invisible to every bus-only read — including this digest's own inbox,
+conversations and next sections — until a later write retries the
+post. Both ledgers resolve the same runs root the wakes, sessions and
+`busMirror` sections read (`options.runsRoot`, else `ASHLR_RUNS_DIR`,
+else `~/.ashlr-runs`), each keeps its own try so one unreadable store
+degrades only its own half, and the section reports counts only —
+never message text, idempotency keys, channel names or handles.
+`ownerThread` keeps `{source:'ok'|'unavailable', pending, live}` —
+`pending` the `pendingMirror` keys recorded (the count `phm comms
+status` reports as `pendingMirrors`), `live` the subset still backed by
+a postable message, both null when unreadable. `channelReceipts` keeps
+`{source:'ok'|'missing'|'unavailable', pending, retryable}` —
+`pending` the receipts whose `mirror.pending` is still set, `retryable`
+the subset whose `envelopeDigest` is retained inside the dedupe window
+judged on the digest's frozen clock, both 0 on a verified-missing
+ledger and null when unreadable. Fleet-wide bus-health context like
+`sendGate`/`busMirror`, not pending work: every filter leaves the
+section whole.
 `seats` is the digest's window into bot-seat handoff work, present only on
 the async `readBusWorkMineWithSeats(agent, options?)` read the CLI serves
 (`src/core/agents/bus-work-mine-seats.ts`) — the synchronous
