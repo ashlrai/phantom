@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AshlrConfig, DaemonTick } from '../src/core/types.js';
+import type { PrRatingSyncResult } from '../src/core/metrics/pr-rating-sync.js';
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
 import { metricsProducerPassJournalPath } from '../src/core/improve/metrics-producer-pass-journal.js';
 import { evalPrsExportPassJournalPath } from '../src/core/improve/eval-prs-export-pass-journal.js';
@@ -21,7 +22,7 @@ const mocks = vi.hoisted(() => ({
   heal: vi.fn(), ancillary: vi.fn(), reflection: vi.fn(), backlog: vi.fn(), dispatch: vi.fn(), merge: vi.fn(),
   scorecard: vi.fn((): { wrote: boolean; state: string; failedWindows?: string[] } => ({ wrote: false, state: 'fresh' })),
   proposeSync: vi.fn(async (): Promise<{ state: string; error?: string; jobs: number; failed: number; merged: number; clusters: number; proposed: number; recorded: number; refused: number }> => ({ state: 'ok', jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0 })),
-  prRatingSync: vi.fn(async () => ({ state: 'ok', scanned: 0, rated: 0, skipped: 0, written: 0 })),
+  prRatingSync: vi.fn(async (): Promise<PrRatingSyncResult> => ({ state: 'ok', rating: { state: 'ok', merged: 4, alreadyRated: 1, sampled: 2, fetched: 2, fetchFailed: 0, rated: 2, dropped: 0, rate: 1, limit: 5 } })),
   rewardSync: vi.fn(async () => ({ state: 'read' })),
   telemetrySync: vi.fn(async (): Promise<{ state: string; detail?: string }> => ({ state: 'ok' })),
   toolSync: vi.fn(async () => ({ state: 'read' })),
@@ -90,6 +91,7 @@ beforeEach(() => {
   mocks.toolSync.mockResolvedValue({ state: 'read' });
   mocks.emptyTagSync.mockResolvedValue({ state: 'read' });
   mocks.proposeSync.mockResolvedValue({ state: 'ok', jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0 });
+  mocks.prRatingSync.mockResolvedValue({ state: 'ok', rating: { state: 'ok', merged: 4, alreadyRated: 1, sampled: 2, fetched: 2, fetchFailed: 0, rated: 2, dropped: 0, rate: 1, limit: 5 } });
   mocks.swapoutSync.mockResolvedValue({ state: 'ok', memstatState: 'healthy' });
   mocks.visitSync.mockResolvedValue({ state: 'read', journalState: 'read', queueState: 'read', mergeEventsState: 'read' });
   mocks.ciBoundarySync.mockResolvedValue({ state: 'ok' });
@@ -207,7 +209,39 @@ it('keeps a healthy reported state settling ok', async () => {
   expect(reflectionRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
   expect(reflectionRows.at(-1)!.detail).toContain('swarms=4');
   expect(await settled('scorecard-snapshot')).toMatchObject({ lastStatus: 'ok' });
+  // ...and the pr-rating pass journaled its heartbeat row with the
+  // producer's own tallies — the rating verdict is recorded evidence.
+  expect(await settled('pr-rating-sync')).toMatchObject({ lastStatus: 'ok' });
+  const prRatingJournal = metricsProducerPassJournalPath('pr-rating-sync');
+  expect(existsSync(prRatingJournal)).toBe(true);
+  const prRatingRows = (await readFile(prRatingJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(prRatingRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
+  expect(prRatingRows.at(-1)!.detail).toContain('rated=2');
+  expect(prRatingRows.at(-1)!.detail).toContain('fetchFailed=0');
 }, 20_000);
+
+it('journals pr-rating-sync pass outcomes before its skip/throw settle', async () => {
+  clearCadence();
+  const journalRows = async () => (await readFile(metricsProducerPassJournalPath('pr-rating-sync'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+
+  // 'producer-missing' still settles skipped — but the adverse row is
+  // durable evidence now, not just the tick ledger's skip reason.
+  mocks.prRatingSync.mockResolvedValue({ state: 'producer-missing', detail: 'pr-rating producer not shipped' });
+  const first = await tickWithLedger();
+  expect(first.reason).toBe('ok');
+  expect(await settled('pr-rating-sync')).toMatchObject({ lastStatus: 'skipped' });
+  expect((await journalRows()).at(-1)).toMatchObject({ state: 'degraded', signals: ['producer-missing'] });
+  expect((await journalRows()).at(-1)!.detail).toContain('reason=pr-rating producer not shipped');
+
+  // 'error' journals pass-error, then throws into the degraded settle.
+  resetOffTickJobsForTests();
+  clearCadence();
+  mocks.prRatingSync.mockResolvedValue({ state: 'error', detail: 'rating fold failed' });
+  const second = await tickWithLedger();
+  expect(second.reason).toBe('ok');
+  expect(await settled('pr-rating-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'rating fold failed' });
+  expect((await journalRows()).at(-1)).toMatchObject({ state: 'error', signals: ['pass-error'] });
+}, 30_000);
 
 it('records degraded when the remaining syncs report failure states', async () => {
   clearCadence();
