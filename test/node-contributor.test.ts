@@ -832,6 +832,38 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     expect(out.find(n => n.nodeId === 'other-scope')).toMatchObject({ openJobs: 0 });
   });
 
+  it('reports the fenced complement beside openJobs, keeping join-managed caps out of capsNeeded', () => {
+    // The same `{ jobs, caps, auth, declined, capsNeeded }` block an empty
+    // pull, a beat and `phm node status` report, projected per node so a
+    // contributor read tells "0 open jobs" fenced-queue from empty-queue.
+    // capsNeeded is the sorted union a `--caps` rejoin could advertise, so
+    // the join-managed caps — a `phm-<version>` build marker and the omlx
+    // lane caps the lane plan owns — count toward the caps fence but never
+    // into capsNeeded: no honest --caps list can serve them.
+    const out = contributorLocalNodes(state([
+      { nodeId: 'worker', session: 1, heartbeatAt: 900, expiresAt: 2_000,
+        owners: ['mason'], caps: ['build', 'gh'], auth: 'missing' },
+    ], 1_000, [
+      // Advertised gh cap but auth 'missing': the auth fence alone.
+      { id: 'needs-gh', state: 'pending', owner: 'mason', requires: ['gh'] },
+      // A real missing cap joins capsNeeded.
+      { id: 'needs-deploy', state: 'pending', owner: 'mason', requires: ['deploy'] },
+      // Join-managed caps fence on caps but stay out of capsNeeded.
+      { id: 'needs-version', state: 'pending', owner: 'mason', requires: ['phm-99.0.0'] },
+      { id: 'needs-omlx', state: 'pending', owner: 'mason', requires: ['omlx'] },
+      // This session's own decline fences with no cap or auth kind.
+      { id: 'declined-job', state: 'pending', owner: 'mason', declined: [1] },
+      // Unfenced: the one open job the count reports.
+      { id: 'open-job', state: 'pending', owner: 'mason' },
+    ]));
+    expect(out).toEqual([
+      expect.objectContaining({
+        nodeId: 'worker', openJobs: 1,
+        fenced: { jobs: 5, caps: 3, auth: 1, declined: 1, capsNeeded: ['deploy'] },
+      }),
+    ]);
+  });
+
   it('counts live claims as running, apart from the open jobs still waiting', () => {
     // The same actionable-claim fold `phm node status` reports as
     // routerSlots.running: only a claim that can still act — unexpired,
