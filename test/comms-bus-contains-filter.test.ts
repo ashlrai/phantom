@@ -5,6 +5,34 @@ import { cmdCommsBus } from '../src/cli/comms-bus.js';
 import * as inbox from '../src/core/fleet/bus-inbox.js';
 import { appendBusInbox, type BusInboxOptions } from '../src/core/fleet/bus-inbox.js';
 import { BUS_READ_CONTAINS_MAX } from '../src/core/agents/bus-unified.js';
+// Every post and read here runs the real bus codec, store, lock and filters,
+// and on Windows each exact-private check is a cold powershell.exe; the first
+// case's four appends and four reads alone exceeded the 30s budget on native
+// Windows CI. As in m21, Windows answers that process with the semantic
+// harness: the production adapter still builds, authenticates and validates
+// each request against on-disk path facts. POSIX keeps the untouched path;
+// real DACL behaviour stays covered by private-directory-windows.test.ts.
+vi.mock('../src/core/util/private-storage.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/core/util/private-storage.js')>();
+  const { createSemanticPrivateStorageHarness, trustedWindowsSystemRootForTest } =
+    await import('./helpers/semantic-private-storage.js');
+  let semantic: ReturnType<typeof createSemanticPrivateStorageHarness> | undefined;
+  const harness = () => semantic ??= createSemanticPrivateStorageHarness({
+    systemRoot: trustedWindowsSystemRootForTest(),
+  });
+  const modeled = (runner: unknown) => process.platform === 'win32' && runner === undefined;
+  return {
+    ...actual,
+    assurePrivateStoragePath: (...args: Parameters<typeof actual.assurePrivateStoragePath>) =>
+      modeled(args[3]?.runner)
+        ? actual.assurePrivateStoragePath(args[0], args[1], args[2], { ...args[3], runner: harness().runner })
+        : actual.assurePrivateStoragePath(...args),
+    assurePrivateStoragePaths: (...args: Parameters<typeof actual.assurePrivateStoragePaths>) =>
+      modeled(args[1]?.runner)
+        ? actual.assurePrivateStoragePaths(args[0], { ...args[1], runner: harness().runner })
+        : actual.assurePrivateStoragePaths(...args),
+  };
+});
 
 const roots: string[] = [];
 afterEach(() => {
