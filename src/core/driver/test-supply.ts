@@ -59,9 +59,15 @@ export interface TestSupplyPlan {
 
 const fileKey = (item: Pick<TestSupplyCase, 'repo' | 'file'>): string => `${item.repo}\0${item.file}`;
 const caseKey = (item: TestSupplyCase): string => `${fileKey(item)}\0${item.title.trim().replace(/\s+/g, ' ').toLowerCase()}`;
+/**
+ * The repo-relative `.test.*` path shape every case row must carry — the
+ * same pattern the planner's validFile applies to `file`, exported so the
+ * case-inventory scanner pre-filters identically instead of drifting.
+ */
+export const TEST_SUPPLY_FILE_PATTERN = /^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_.-]+\.test\.[cm]?[jt]sx?$/;
 const validFile = (item: Pick<TestSupplyCase, 'repo' | 'file'>): boolean =>
   /^[a-z0-9][a-z0-9-]*$/.test(item.repo) &&
-  /^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_.-]+\.test\.[cm]?[jt]sx?$/.test(item.file) &&
+  TEST_SUPPLY_FILE_PATTERN.test(item.file) &&
   !item.file.split('/').some(part => part === '.' || part === '..');
 
 const ECHO_REPO_FILE_CHARS = 200;

@@ -25,7 +25,10 @@ invents candidates:
 - `--existing <cases.json>` — **required**. Same shape: cases already in
   the repository, from the caller's current snapshot. Dedup compares
   titles normalized (lowercased, whitespace-collapsed), so an honest
-  snapshot matters.
+  snapshot matters. Generate it rather than hand-writing it:
+  `phm fleet test-supply --emit-existing existing.json` scans the
+  checkout's `*.test.*` files and writes the array (see
+  [Emitting the existing-case snapshot](#emitting-the-existing-case-snapshot)).
 - `--active <files.json>` — optional. A JSON array of `{"repo","file"}`
   objects naming files targeted by other active jobs, including claims
   outside the queue. The planner also treats any `READY`/`CLAIMED`/`RUNNING`
@@ -84,14 +87,56 @@ reviews the dry-run plan, then applies. Minted rows are P1 dispatch work —
 queueing regression-test supply unattended may need an owner decision;
 surface it rather than silently spending.
 
+## Emitting the existing-case snapshot
+
+`--existing` dedups candidates against every case the repository already
+declares — with ~9k `.test.*` files that snapshot cannot be hand-written.
+`--emit-existing` is the producer half for that one input:
+
+```sh
+phm fleet test-supply --emit-existing existing.json --json
+phm fleet test-supply --emit-existing existing.json --root /path/to/checkout --repo phantom
+```
+
+It walks `--root` (default `~/Projects/ashlrai/phantom`, the fleet
+checkout convention) for `*.test.*` files, parses each with the
+TypeScript compiler, and writes the compact `{repo,file,title}` JSON
+array `--existing` consumes — atomically, mode `0600`. `--repo` is the
+fleet repo label stamped on every row (default `phantom`). The `--json`
+report (`fleet.test-supply-cases.v1`) carries the scan counts, the
+written byte size and any truncation; the case rows themselves stay in
+the file.
+
+What counts as a case: a call to `it`, `test`, `xit` or `xtest` —
+including vitest's member forms (`it.each(table)(...)`, `it.skip(...)`,
+`test.todo(...)`, `test.extend(fixtures)(...)`) — whose first argument
+is a string literal or a no-substitution template literal. The title is
+the literal's cooked text: the exact test title, or the printf-style
+template `it.each` expands at run time. `describe`/`suite` containers,
+dynamic titles, comments, strings and regex literals never count. Cases
+registered through an aliased test function (`const myTest =
+test.extend(...)` then `myTest('...')`) are a stated blind spot.
+
+The scan is bounded (file count, per-file bytes, total bytes) and skips
+dependency trees, VCS internals and build output; a truncated scan says
+so in the report rather than implying full coverage. Because
+under-counting `existing` is the unsafe direction — a candidate for a
+real case would mint a duplicate — anything unparsable is skipped and
+counted, never guessed.
+
+Emit mode is mutually exclusive with every consume-side flag
+(`--candidates`, `--existing`, `--active`, `--queue`, `--apply`); it
+writes only its output file.
+
 ## What is still missing
 
-The consumer half is wired; the producer half is not. No journal records
-missing-case `{repo, file, title}` evidence — `review-signals.jsonl`
-journals finding counts only, never bodies or paths, and the CI flake
-journals name tests that already exist — so candidates must be derived by
-an agent from evidence it can name and written to the JSON inputs above.
-No scheduled consumer runs the gate either.
+The `existing` snapshot now has a generator; the `candidates` side is
+still agent-derived. No journal records missing-case `{repo, file,
+title}` evidence — `review-signals.jsonl` journals finding counts only,
+never bodies or paths, and the CI flake journals name tests that already
+exist — so candidates must be derived by an agent from evidence it can
+name and written to the JSON inputs above. No scheduled consumer runs
+the gate either.
 
 Until a minted id lands, `phm improve discover` keeps reporting the gap:
 `src/core/improve/test-supply-backlog.ts` reads the runs dir's retained
@@ -100,5 +145,5 @@ Until a minted id lands, `phm improve discover` keeps reporting the gap:
 
 ## Exit codes
 
-`0` success (plan emitted, or apply persisted), `1` unreadable input or
-apply failure, `2` bad usage.
+`0` success (plan emitted, apply persisted, or snapshot written), `1`
+unreadable input, unwritable output or apply failure, `2` bad usage.
