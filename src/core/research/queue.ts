@@ -23,13 +23,24 @@ export async function writeResearchFile(path: string, text: string): Promise<voi
   } finally { await file.close().catch(() => undefined); await unlink(temp).catch(() => undefined); }
 }
 
-export async function researchQueueTransaction<T>(path: string, plan: (queue: string) => Promise<{ lines: string[]; result: T }>): Promise<T> {
+/** Hold the shared queue lock, hand the plan a fresh snapshot, release the lock. */
+async function withResearchQueueLock<T>(path: string, run: (queue: string) => Promise<T>): Promise<T> {
   const lockPath = `${path}.research-digest.lock`;
   const lock = await open(lockPath, 'wx', 0o600); // Never steal a busy or crashed writer's lock.
   const token = randomUUID();
   try {
     await lock.writeFile(JSON.stringify({ pid: process.pid, token }));
     const queue = await readResearchFile(path); // Missing/unreadable is not an empty queue.
+    return await run(queue);
+  } finally {
+    await lock.close();
+    const held = await readResearchFile(lockPath).catch(() => null);
+    if (held?.includes(token)) await unlink(lockPath);
+  }
+}
+
+export async function researchQueueTransaction<T>(path: string, plan: (queue: string) => Promise<{ lines: string[]; result: T }>): Promise<T> {
+  return withResearchQueueLock(path, async queue => {
     const { lines, result } = await plan(queue);
     if (lines.length) {
       const updated = `${queue}${queue.endsWith('\n') ? '' : '\n'}${lines.join('\n')}\n`;
@@ -37,9 +48,25 @@ export async function researchQueueTransaction<T>(path: string, plan: (queue: st
       await writeResearchFile(path, updated);
     }
     return result;
-  } finally {
-    await lock.close();
-    const held = await readResearchFile(lockPath).catch(() => null);
-    if (held?.includes(token)) await unlink(lockPath);
-  }
+  });
+}
+
+/**
+ * Same lock and fresh snapshot as researchQueueTransaction, but the plan
+ * returns the whole replacement text — for seams like restockTestQueue whose
+ * contract is "persist this queue once" rather than "append these lines".
+ * Unchanged text is not rewritten.
+ */
+export async function researchQueueRewriteTransaction<T>(
+  path: string,
+  plan: (queue: string) => Promise<{ queue: string; result: T }>,
+): Promise<T> {
+  return withResearchQueueLock(path, async queue => {
+    const { queue: updated, result } = await plan(queue);
+    if (updated !== queue) {
+      if (Buffer.byteLength(updated) > 1024 * 1024) throw new Error('queue size limit');
+      await writeResearchFile(path, updated);
+    }
+    return result;
+  });
 }

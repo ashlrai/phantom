@@ -56,7 +56,8 @@ describe('testSupplyBacklogItems', () => {
     expect(item.prompt).toContain('RQ-TESTSUPPLY-');
     expect(item.prompt).toContain('restockTestQueue');
     expect(item.prompt).toContain('generateTestSupply');
-    expect(item.prompt).toContain('no production caller');
+    expect(item.prompt).toContain('fleet test-supply');
+    expect(item.prompt).toContain('no candidate producer');
     expect(item.prompt).toContain('no-change');
   });
 
