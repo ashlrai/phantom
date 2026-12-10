@@ -22,6 +22,7 @@ import {
 import { commsEnabled, imessageAllowlist, probeChatDb } from '../integrations/imessage.js';
 import { listTeammateTasks } from '../comms/imessage-teammate-tasks.js';
 import { readTeammateResponderReceipts, TEAMMATE_RESPONDER_OPEN_REPLY_STATES } from '../comms/imessage-teammate-receipts.js';
+import { readLeaderRepliesLedger, type LeaderRepliesLedgerRead } from '../comms/leader-replies-ledger.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
 import { INBOUND_CHANNELS, type InboundChannel } from './channel-envelope.js';
 import { readInboxEntries } from './mason-inbox.js';
@@ -197,20 +198,50 @@ function emailPendingOutbound(config: EmailDropConfig | undefined): CountOrUnkno
 }
 
 /**
+ * Leader replies still queued for the iMessage outbound path — the
+ * `<imessageStateDir>/leader-sent.jsonl` send ledger `sendLeaderReplies`
+ * appends, read through `readLeaderRepliesLedger`'s last-status-per-hash
+ * fold, the same read the unified inbox's `leader-replies` source serves.
+ * A `failed` last row is retried on the next live pass and an outbox reply
+ * no ledger row has ever claimed is attempted on one — both are queued
+ * outbound work. Orphaned claims (a stale `pending` no pass retries),
+ * in-flight fresh `pending` rows and resolved `sent`/`baseline` rows are
+ * not queued: the first gave up, the second is mid-send, the last two are
+ * done. The count is exact only under a complete ledger fold AND a
+ * complete unclaimed projection — a degraded, truncated or windowed read
+ * leaves a proven floor the bare count cannot express, so it reports
+ * 'unknown' like every other leg; a missing ledger is a verified zero
+ * (the first live pass baselines every fresh reply, so nothing is owed).
+ */
+async function leaderRepliesPendingOutbound(runsDir: string, now: () => Date): Promise<CountOrUnknown> {
+  let read: LeaderRepliesLedgerRead;
+  try {
+    read = await readLeaderRepliesLedger({ runsDir, now: () => now().getTime() });
+  } catch {
+    return 'unknown';
+  }
+  if (read.state === 'missing') return 0;
+  if (read.state !== 'healthy' || read.unclaimedCoverage !== 'complete') return 'unknown';
+  return read.items.filter((item) => item.state === 'failed').length + read.unclaimed.length;
+}
+
+/**
  * iMessage outbound work still queued: Dot/Instinct teammate tasks reserved
  * or mid-dispatch in the `imessage.teammate-tasks.v1` ledger — the same read
  * `phm fleet imessage-tasks list` and the unified inbox's teammate-tasks
  * source serve — plus the teammate responder's own reply receipts still
  * owed a send outcome (`claimed`/`drafted`/`sending`, the same open set the
  * unified inbox's `teammate-responder` source itemizes) in
- * `<imessageStateDir>/teammate-replies.json`. 'pending' tasks were already
+ * `<imessageStateDir>/teammate-replies.json`, plus the leader replies the
+ * `leader-sent.jsonl` send ledger still owes a proven delivery
+ * (`leaderRepliesPendingOutbound`). 'pending' tasks were already
  * sent and await the peer's result and 'sent'/'suppressed' replies are
  * settled bookkeeping, so neither is outbound queue; a missing store on
  * either side is a verified zero and an unreadable or invalid one is
  * 'unknown', never a guessed 0 — one leg's proven count alone would pass
  * a floor off as the whole.
  */
-function imessagePendingOutbound(runsDir: string): CountOrUnknown {
+async function imessagePendingOutbound(runsDir: string, now: () => Date): Promise<CountOrUnknown> {
   let tasks: number;
   try {
     tasks = listTeammateTasks({ runsDir }).tasks
@@ -220,7 +251,9 @@ function imessagePendingOutbound(runsDir: string): CountOrUnknown {
   }
   const replies = readTeammateResponderReceipts({ runsDir });
   if (replies.state === 'unavailable') return 'unknown';
-  return tasks + replies.replies.filter((row) => TEAMMATE_RESPONDER_OPEN_REPLY_STATES.has(row.state)).length;
+  const leader = await leaderRepliesPendingOutbound(runsDir, now);
+  if (leader === 'unknown') return 'unknown';
+  return tasks + replies.replies.filter((row) => TEAMMATE_RESPONDER_OPEN_REPLY_STATES.has(row.state)).length + leader;
 }
 
 const BUILT_IN: ReadonlySet<InboundChannel> = new Set(['cli', 'desktop', 'page']);
@@ -322,7 +355,7 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
       paired: imessagePaired,
       received: receivedOf('imessage'),
       lastSeenAt: lastSeenOf('imessage'),
-      pendingOutbound: imessagePendingOutbound(runsDir),
+      pendingOutbound: await imessagePendingOutbound(runsDir, now),
       ready: imessageReady,
       ...(imessageReady ? {} : {
         next: !imessageConfigured

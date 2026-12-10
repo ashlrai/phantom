@@ -200,7 +200,11 @@ overview reads `failing` with the resume step, never `connected`. The
 `ready`, and the `imessage.teammate-tasks.v1` ledger (queued + sending only)
 plus the teammate responder's open reply receipts (`claimed`/`drafted`/
 `sending` in `teammate-replies.json` — the same open set the unified inbox's
-`teammate-responder` source itemizes) for `pendingOutbound` — `phm imessage
+`teammate-responder` source itemizes) plus the leader replies
+`imessage/leader-sent.jsonl` still owes a proven delivery — retried `failed`
+sends and never-claimed outbox replies, the same owed set the unified inbox's
+`leader-replies` source itemizes, counted only under a complete ledger fold
+and outbox coverage — for `pendingOutbound` — `phm imessage
 doctor` is its next step when not
 ready. `phm channels add imessage` refuses: iMessage setup needs macOS Full
 Disk Access and handle detection a config write cannot grant.
