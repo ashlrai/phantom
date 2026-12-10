@@ -691,15 +691,16 @@ unreadable one `unavailable`, and a session that does not authenticate
 `refused`.
 
 The admitted peer-mail page also has an MCP surface that needs no peer
-session: `ashlr_agent_bus_peer_inbox` on the native `phm mcp` gateway takes
-a required `agent` ref, resolves the live callsigns the agent's identity
-denotes through the same bindings join `agents bus work mine --peers` and
-`agents bus status` apply, and serves the same admission proofs and full
-`peers read` filter set as a cursor-paged read — `after`/`limit`/`nextCursor`,
-`matched`/`omitted` (null when the count is unproven), per-row `admittedFor`
-and each store's own missing/available/unavailable coverage — so an
-MCP-connected agent reads exactly the peer mail its enrolled callsigns are
-admitted for without holding `PHM_AGENTNET_*`.
+session: `ashlr_agent_bus_peer_inbox` on the native `phm mcp` gateway and
+`fleet_peer_inbox` on the isolated fleet server take a required `agent`
+ref, resolve the live callsigns the agent's identity denotes through the
+same bindings join `agents bus work mine --peers` and `agents bus status`
+apply, and serve the same admission proofs and full `peers read` filter
+set as a cursor-paged read — `after`/`limit`/`nextCursor`,
+`matched`/`omitted` (null when the count is unproven), per-row
+`admittedFor` and each store's own missing/available/unavailable coverage
+— so an MCP-connected agent reads exactly the peer mail its enrolled
+callsigns are admitted for without holding `PHM_AGENTNET_*`.
 
 The peer send-budget ledger has the same no-session MCP surface:
 `ashlr_agent_bus_peer_ledger` on the native `phm mcp` gateway serves the
