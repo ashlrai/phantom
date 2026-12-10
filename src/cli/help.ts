@@ -338,19 +338,19 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     usage: 'phm nodes [--json] [--discover] [--can-take <lane>]',
     description: 'One row per known computer: reachable or not, whether Phantom is running there, free memory and disk, load, heartbeat age, CPU headroom, lanes, the gh-login verdict live sessions last reported (auth: ok, missing or unknown), free slots, running jobs and a plain-words state; a computer silent for over 5 minutes is offline. Prints "Only this computer." when no other computer is known. --can-take lists ready computers and recommends a remote computer, falling back to this computer when ready. Unknown facts stay unknown with a reason. --discover also lists Tailscale computers that have not joined, each with the one command to join it (phm node join, run on that computer). Exit 0, 2 bad usage.',
     safety: 'read',
-    jsonShape: '{schema:"phantom.nodes-view.v1", schemaVersion:1, asOf, self, registry, nodes:[{name,isSelf,reachable,lastSeen,heartbeatAgeSeconds,phantom,freeMemoryBytes,freeMemoryPercent,diskFreeBytes,load,cpuHeadroomPercent,lanes,auth,jobsRunning,openJobs,freeSlots,slotsUnbounded?,stateCode,state,joined,joinCommand}], reasons, discovered?, canTake?, placement?:{lane,node,target,reason,explanation}}',
+    jsonShape: '{schema:"phantom.nodes-view.v1", schemaVersion:1, readOnly:true, asOf, self, registry, nodes:[{name,isSelf,reachable,lastSeen,heartbeatAgeSeconds,phantom,freeMemoryBytes,freeMemoryPercent,diskFreeBytes,load,cpuHeadroomPercent,lanes,auth,jobsRunning,openJobs,freeSlots,slotsUnbounded?,stateCode,state,joined,joinCommand}], reasons, discovered?, canTake?, placement?:{lane,node,target,reason,explanation}}',
   },
   {
     usage: 'phm nodes pool [--json]',
     description: 'Your Macs as one pool, this Mac first: online, offline or unknown, free slots, running jobs, load, free memory and disk, whether offload is on, when it was last seen, and a total line such as "2 Macs, 11 free slots, 3 jobs running" that names any Macs not reporting their running count. Offload is known only for this Mac. The desktop and phone Home show the same as a Machines card. Unknown facts say unknown and stay out of the total. Read only. Exit 0, 2 bad usage.',
     safety: 'read',
-    jsonShape: '{schema:"phantom.nodes-pool.v1", schemaVersion:1, asOf, nodes:[{name,isSelf,status:online|offline|unknown,freeSlots,jobsRunning,load,freeMemoryBytes,freeMemoryPercent,freeDiskGb,offload:on|off|unknown,lastSeen,state}], total:{macs,online,freeSlots,slotsUnknown,jobsRunning,line}, reasons}',
+    jsonShape: '{schema:"phantom.nodes-pool.v1", schemaVersion:1, readOnly:true, asOf, nodes:[{name,isSelf,status:online|offline|unknown,freeSlots,jobsRunning,load,freeMemoryBytes,freeMemoryPercent,freeDiskGb,offload:on|off|unknown,lastSeen,state}], total:{macs,online,freeSlots,slotsUnknown,jobsRunning,line}, reasons}',
   },
   {
     usage: 'phm nodes plan [--json]',
     description: 'A plan for spreading queued jobs over your computers: for each one, online or not, free memory, load, lanes and how many more jobs it could take now (0 when offline or held, "unknown" when not measured), plus which queued job fits which computer. Says "Tailscale is not installed here." when the Tailscale CLI is missing. It only plans: it launches, moves and stops nothing. Exit 0, 2 bad usage.',
     safety: 'read',
-    jsonShape: '{schema:"phantom.nodes-plan.v1", as_of, nodes:[{name,online,free_mem_pct,load,lanes,suggested_slots,why}], assignable:[{job,node,why}], unassigned, unassigned_reasons:[{lane,jobs,why}], reasons}',
+    jsonShape: '{schema:"phantom.nodes-plan.v1", readOnly:true, as_of, nodes:[{name,online,free_mem_pct,load,lanes,suggested_slots,why}], assignable:[{job,node,why}], unassigned, unassigned_reasons:[{lane,jobs,why}], reasons}',
   },
   {
     usage: 'phm nodes offload [--dry-run] [--json]',
@@ -374,7 +374,7 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     usage: 'phm node contributor [join|status|leave] [--json]',
     description: 'Planned open contributor fleet: the enrollment plan (broker not deployed), plus join/status/leave answers that stay truthful until the public broker ships. join exits 1 (cannot enroll), status and leave report enrolled:false/left:false. Exit 0 plan or reads, 1 join, 2 bad usage.',
     safety: 'read',
-    jsonShape: '{schemaVersion:1, command:"contributor", dryRun:true, executable:false, broker.status:"not-deployed", tiers, verbs, today, steps} | verb answers {verb, registered|enrolled|left:false, broker:"not-deployed", plan, today}',
+    jsonShape: '{schemaVersion:1, command:"contributor", readOnly:true, dryRun:true, executable:false, broker.status:"not-deployed", tiers, verbs, today, steps} | verb answers {verb, registered|enrolled|left:false, broker:"not-deployed", plan, today, readOnly?}',
   },
   {
     usage: 'phm fleet supply [--json] | phm fleet supply --lane <lane> --n <N> [--json] | phm fleet supply --contributor [--n <N>] [--skip <n>] [--json]',
@@ -392,13 +392,13 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     usage: 'phm node capacity|measure|lanes|task-digest [--json]',
     description: 'Measured reads for this computer: capacity prints agents runnable now per harness (--out writes the node-capacity document atomically), measure prints the exact --capacity sample for beat, lanes prints the local oMLX lane plan and task-digest prints the --task-sha256 for embedded task text. capacity --out is the only write.',
     safety: 'read',
-    jsonShape: '{schemaVersion:1, command, ...result} | {schemaVersion:1, command, error:{code,message,fix}}',
+    jsonShape: '{schemaVersion:1, command, readOnly?, ...result} | {schemaVersion:1, command, readOnly?, error:{code,message,fix}} (readOnly:true on measure and task-digest replies)',
   },
   {
     usage: 'phm node route (--capacity <file> | --capacity-dir <dir>)... --costs <file> --jobs <file> [--outcomes-ledger] [--runs-dir <dir>] [--nodes <file>] [--exhausted <list>] [--json] | phm node self-update [--owner <scope>] [--target <x.y.z>] [--json]',
     description: 'Read-only planning: route scores (node, provider, model) placements per job from capacity documents, a cost file and lane outcomes, and reports fleet-wide runnable sessions per harness; self-update prints per-node phm version drift against a target (default this machine). Neither launches nor changes anything.',
     safety: 'read',
-    jsonShape: '{schemaVersion:1, command, ...result} | {schemaVersion:1, command, error:{code,message,fix}}',
+    jsonShape: '{schemaVersion:1, command, readOnly:true, ...result} | {schemaVersion:1, command, readOnly:true, error:{code,message,fix}}',
   },
   {
     usage: 'phm node bridge [--owner <scope>] [--apply] [--json]',

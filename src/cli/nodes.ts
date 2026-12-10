@@ -170,6 +170,12 @@ function planText(plan: NodesPlan): string {
   return [...rows, '', ...jobs, ...waiting, ...plan.reasons.map(reason => `note: ${reason}`)].join('\n');
 }
 
+/** The read subcommands whose --json replies carry `readOnly: true` like the
+ * sibling fleet lane reports, so a consumer tells a report from an actionable
+ * reply without keeping a command table. `dispatch` can start a job and
+ * `offload on|off` writes the setting, so their envelopes omit it. */
+const NODES_READ_ONLY = new Set(['nodes', 'plan', 'doctor', 'pool']);
+
 /** Argument-shape failures: exit 2. Under --json the caller gets the same error
  * envelope `phm node` emits — {"schemaVersion":1,"command","error":{"code",
  * "message","fix"}} on stdout — so an agent scripting the computers view never
@@ -178,6 +184,7 @@ function planText(plan: NodesPlan): string {
  * value, because valued flags refuse '-' led tokens. */
 function nodesUsage(json: boolean, command: string, message: string): number {
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command,
+    ...(NODES_READ_ONLY.has(command) ? { readOnly: true } : {}),
     error: { code: 'usage', message, fix: 'Run: phm nodes --help' } }));
   else console.error(USAGE);
   return 2;
@@ -228,7 +235,7 @@ async function cmdNodesPlan(args: string[], deps: NodesViewDeps, readQueue: type
   const parsed = parseNodesArgs(args, 'phm nodes plan', {});
   if (parsed.error) return nodesUsage(parsed.json, 'plan', parsed.error);
   const plan = await readNodesPlan({ view: deps, readQueue: () => readQueue() });
-  console.log(parsed.json ? JSON.stringify(plan, null, 2) : planText(plan));
+  console.log(parsed.json ? JSON.stringify({ ...plan, readOnly: true }, null, 2) : planText(plan));
   return 0;
 }
 
@@ -240,12 +247,12 @@ async function cmdNodesDoctor(args: string[], deps: NodesCliDeps, probe: NodePro
   const report = await readNodesDoctor({ view: deps, probe, omlxEndpoint: deps.omlxEndpoint }, node);
   if (node !== undefined && !report.nodes.length) {
     const message = `No computer named ${node}.`;
-    if (parsed.json) console.log(JSON.stringify({ schemaVersion: 1, command: 'doctor',
+    if (parsed.json) console.log(JSON.stringify({ schemaVersion: 1, command: 'doctor', readOnly: true,
       error: { code: 'not-found', message, fix: 'Run: phm nodes to list them.' } }));
     else console.error(`${message} Run \`phm nodes\` to list them.`);
     return 1;
   }
-  console.log(parsed.json ? JSON.stringify(report, null, 2) : doctorText(report));
+  console.log(parsed.json ? JSON.stringify({ ...report, readOnly: true }, null, 2) : doctorText(report));
   return 0;
 }
 
@@ -254,7 +261,7 @@ function cmdNodesPool(args: string[], deps: NodesViewDeps): number {
   const parsed = parseNodesArgs(args, 'phm nodes pool', {});
   if (parsed.error) return nodesUsage(parsed.json, 'pool', parsed.error);
   const pool = readNodesPool({ view: deps });
-  console.log(parsed.json ? JSON.stringify(pool, null, 2) : poolText(pool));
+  console.log(parsed.json ? JSON.stringify({ ...pool, readOnly: true }, null, 2) : poolText(pool));
   return 0;
 }
 
@@ -353,7 +360,7 @@ async function cmdNodesView(args: string[], deps: NodesCliDeps): Promise<number>
     try { omlxEndpointDown = (await probeOmlxEndpoint(deps.omlxEndpoint)) === 'down'; } catch { /* annotation only */ }
   }
   if (json) {
-    console.log(JSON.stringify({ ...view, ...(discover ? { discovered } : {}), ...(lane === null ? {} : { canTake: lane, placement }), nodes }, null, 2));
+    console.log(JSON.stringify({ ...view, ...(discover ? { discovered } : {}), ...(lane === null ? {} : { canTake: lane, placement }), nodes, readOnly: true }, null, 2));
     return 0;
   }
   // `view.nodes` always carries this computer — buildNodesView seeds self — so

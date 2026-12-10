@@ -1,16 +1,34 @@
 /**
- * `phm node` --json readOnly marker: the standalone fleet verbs that only
- * read the registry — status, list, plan and result — answer with
+ * `readOnly: true` on --json read reports: the standalone fleet verbs that
+ * only read the registry — status, list, plan and result — answer with
  * `readOnly: true` on both the success and error envelopes, like the sibling
  * fleet lane reports, so a --json consumer tells a report from an actionable
- * envelope without keeping a verb table. The mutating verbs (join, beat,
- * pull, renew, release, complete, leave, enqueue, withdraw) omit it.
+ * envelope without keeping a verb table. The same marker covers the rest of
+ * the node surface that only reads: the `phm nodes` computers view family
+ * (view, pool, plan, doctor), measure, task-digest, self-update, route and
+ * the contributor plan/status reads. The mutating verbs (join, beat, pull,
+ * renew, release, complete, leave, enqueue, withdraw, nodes dispatch,
+ * nodes offload on|off, node capacity --out, node lanes --init, node bridge
+ * --apply, contributor join/leave) omit it.
  */
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { DriveNodes, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
 import { executeNodeFleet } from '../src/core/drive/nodes/commands.js';
-import { emptyState } from '../src/core/drive/nodes/state.js';
+import { emptyState, type HostStats } from '../src/core/drive/nodes/state.js';
 import { cmdNodeFleet } from '../src/cli/node-fleet.js';
+import { cmdNodes } from '../src/cli/nodes.js';
+import type { NodesRegistry, NodesViewDeps } from '../src/core/fleet/nodes-view.js';
+import type { QueueOrderV1 } from '../src/core/queue/order-types.js';
+import { cmdNodeMeasure } from '../src/cli/node-measure.js';
+import { cmdNodeTaskDigest } from '../src/cli/node-task-digest.js';
+import { cmdNodeSelfUpdate } from '../src/cli/node-self-update.js';
+import { cmdNodeCapacity, cmdNodeRoute } from '../src/cli/node-capacity.js';
+import { cmdNodeContributor } from '../src/cli/node-contributor.js';
+import { computeNodeCapacity, type NodeSnapshot } from '../src/core/drive/nodes/capacity-model.js';
+import type { NodeCapacity } from '../src/core/drive/nodes/capacity.js';
 
 class MemoryStore implements NodesStore {
   state = emptyState();
@@ -74,6 +92,169 @@ describe('phm node fleet readOnly envelope', () => {
       // A mutating verb's refusal carries no readOnly.
       lines.length = 0;
       expect(await cmdNodeFleet('enqueue', ['--json'], deps)).toBe(2);
+      expect(lastJson(lines).readOnly).toBeUndefined();
+    } finally { vi.restoreAllMocks(); }
+  });
+});
+
+const GIB = 1024 ** 3;
+const MIB = 1024 ** 2;
+const NOW = Date.parse('2026-11-17T12:00:00Z');
+const hostStats: HostStats = {
+  sampledAtMs: NOW, uptimeSeconds: 60, load: [1, 1, 1], ramTotal: 32 * GIB, ramUsed: 8 * GIB, diskFree: null,
+  cores: Array.from({ length: 8 }, () => ({ total: 100, idle: 50 })),
+};
+const NO_POOL: NodesRegistry = { source: 'none', state: null, selfNode: null, pool: null };
+const nodesViewDeps = (): NodesViewDeps => ({
+  peers: { now: () => new Date(NOW), homeDir: () => '/fake-home', exec: () => { throw new Error('ENOENT'); } },
+  readRegistry: () => NO_POOL,
+  localStats: () => hostStats,
+  hostName: () => 'node-a.fake.example',
+  timeZone: 'UTC',
+});
+const emptyQueue = async (): Promise<QueueOrderV1> =>
+  ({ schema: 'queue.order.v1', version: 1, generatedAt: new Date(NOW).toISOString(), count: 0, parked: 0, lanes: [], jobs: [] });
+
+describe('phm nodes --json readOnly marker', () => {
+  it('marks the view, pool, plan and doctor reports readOnly on success', async () => {
+    const lines = capture();
+    try {
+      const deps = nodesViewDeps();
+      const reads: [string[], string][] = [
+        [['--json'], 'phantom.nodes-view.v1'],
+        [['pool', '--json'], 'phantom.nodes-pool.v1'],
+        [['plan', '--json'], 'phantom.nodes-plan.v1'],
+        [['doctor', '--json'], 'phantom.nodes-doctor.v1'],
+      ];
+      for (const [args, schema] of reads) {
+        lines.length = 0;
+        expect(await cmdNodes(args, deps, emptyQueue, async () => null)).toBe(0);
+        expect(lastJson(lines)).toMatchObject({ schema, readOnly: true });
+      }
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('marks the read subcommands readOnly on usage errors and omits it on dispatch and offload', async () => {
+    const lines = capture();
+    try {
+      const deps = nodesViewDeps();
+      const reads: [string[], string][] = [
+        [['bogus', '--json'], 'nodes'],
+        [['pool', '--bogus', '--json'], 'pool'],
+        [['plan', '--bogus', '--json'], 'plan'],
+        [['doctor', '--bogus', '--json'], 'doctor'],
+      ];
+      for (const [args, command] of reads) {
+        lines.length = 0;
+        expect(await cmdNodes(args, deps, emptyQueue, async () => null)).toBe(2);
+        expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command, readOnly: true,
+          error: { code: 'usage' } });
+      }
+      // dispatch can start a job and offload on|off writes the setting, so
+      // their refusals stay actionable envelopes.
+      for (const args of [['dispatch', '--json'], ['offload', 'bogus', '--json']]) {
+        lines.length = 0;
+        expect(await cmdNodes(args, deps, emptyQueue, async () => null)).toBe(2);
+        expect(lastJson(lines).readOnly).toBeUndefined();
+      }
+    } finally { vi.restoreAllMocks(); }
+  });
+});
+
+describe('phm node read-only helpers --json readOnly marker', () => {
+  it('marks measure and task-digest readOnly on success and error envelopes', async () => {
+    const lines = capture();
+    try {
+      const measureDeps = { measure: () => ({ ramBytes: 16 * GIB, slots: 11, held: null }) as NodeCapacity,
+        host: () => 'node-one', now: () => 42 };
+      expect(await cmdNodeMeasure(['--json'], measureDeps)).toBe(0);
+      expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'measure', readOnly: true });
+      lines.length = 0;
+      expect(await cmdNodeMeasure(['--bogus', '--json'], measureDeps)).toBe(2);
+      expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'measure', readOnly: true,
+        error: { code: 'usage' } });
+      lines.length = 0;
+      expect(await cmdNodeTaskDigest(['--task-part', 'do the thing', '--json'])).toBe(0);
+      expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'task-digest', readOnly: true });
+      lines.length = 0;
+      expect(await cmdNodeTaskDigest(['--json'])).toBe(2);
+      expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'task-digest', readOnly: true,
+        error: { code: 'missing-flag' } });
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('marks self-update readOnly on the plan and its error envelopes', async () => {
+    const lines = capture();
+    try {
+      const deps = { nodes: async () => [], localVersion: () => '1.0.0' };
+      expect(await cmdNodeSelfUpdate(['--json'], deps)).toBe(0);
+      expect(lastJson(lines)).toMatchObject({ command: 'self-update', readOnly: true });
+      lines.length = 0;
+      expect(await cmdNodeSelfUpdate(['--bogus', '--json'], deps)).toBe(2);
+      expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'self-update', readOnly: true,
+        error: { code: 'usage' } });
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('marks route readOnly on success and errors while capacity --out stays unmarked', async () => {
+    const lines = capture();
+    try {
+      const dir = mkdtempSync(join(tmpdir(), 'node-readonly-'));
+      const file = (name: string, value: unknown) => {
+        const path = join(dir, name);
+        writeFileSync(path, JSON.stringify(value));
+        return path;
+      };
+      const snap: NodeSnapshot = {
+        node: 'mbp', measuredAtMs: Date.now(), platform: 'darwin',
+        cpu: { cores: 18, load: [10, 10, 10], busyPercent: 50 },
+        mem: { totalBytes: 128 * GIB, freeBytes: 40 * GIB, freePercent: 43, pressureLevel: 1 },
+        swap: { usedBytes: 7 * GIB, totalBytes: 8 * GIB, swapoutsTotal: 1_000 },
+        processSource: 'ps',
+        sessions: [{ harness: 'codex', rootPid: 10, processes: 5, memBytes: 400 * MIB, cpuPercent: 30 }],
+      };
+      const cap = file('cap.json', computeNodeCapacity(snap));
+      const costs = file('costs.json', [{ provider: 'p', model: 'm', harness: 'codex', tokensPerJob: 1e6, minutesPerJob: 30 }]);
+      const jobs = file('jobs.json', [{ id: 'j1' }]);
+      expect(await cmdNodeRoute(['--capacity', cap, '--costs', costs, '--jobs', jobs, '--json'])).toBe(0);
+      expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'route', readOnly: true,
+        schema: 'phantom.node-route.v1' });
+      lines.length = 0;
+      // route's usage refusal is still the read-only verb.
+      expect(await cmdNodeRoute(['--json'])).toBe(2);
+      expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'route', readOnly: true,
+        error: { code: 'usage' } });
+      // capacity measures this node and --out writes the document — its
+      // envelopes stay actionable.
+      lines.length = 0;
+      expect(await cmdNodeCapacity(['--bogus', '--json'])).toBe(2);
+      expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'capacity' });
+      expect(lastJson(lines).readOnly).toBeUndefined();
+    } finally { vi.restoreAllMocks(); }
+  });
+});
+
+describe('phm node contributor --json readOnly marker', () => {
+  it('marks the plan and status-intent refusals readOnly, not join/leave', async () => {
+    const lines = capture();
+    try {
+      // The bare plan is a static read.
+      expect(await cmdNodeContributor(['--json'])).toBe(0);
+      expect(lastJson(lines)).toMatchObject({ command: 'contributor', readOnly: true });
+      // A refusal aimed at status — the only read verb — keeps the marker.
+      lines.length = 0;
+      expect(await cmdNodeContributor(['status', '--bogus', '--json'])).toBe(2);
+      expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'contributor', readOnly: true,
+        error: { code: 'usage' } });
+      // join and leave are mutating-intent; an unknown verb names no read.
+      for (const args of [['join', '--bogus', '--json'], ['leave', '--bogus', '--json'], ['bogus', '--json']]) {
+        lines.length = 0;
+        expect(await cmdNodeContributor(args)).toBe(2);
+        expect(lastJson(lines).readOnly).toBeUndefined();
+      }
+      // leave itself shares status's probe-light path but stays actionable.
+      lines.length = 0;
+      expect(await cmdNodeContributor(['leave', '--json'], { localNodes: async () => [] })).toBe(0);
       expect(lastJson(lines).readOnly).toBeUndefined();
     } finally { vi.restoreAllMocks(); }
   });

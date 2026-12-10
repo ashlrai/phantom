@@ -5701,6 +5701,14 @@ describe('contributorPnpmVersion parses the pnpm --version release and the workt
   });
 });
 
+describe('phm node contributor status --json readOnly marker', () => {
+  it('marks the status report readOnly like the sibling read reports', async () => {
+    const { code, out } = await statusJson();
+    expect(code).toBe(0);
+    expect(out.readOnly).toBe(true);
+  });
+});
+
 describe('phm node contributor status --json verdict coverage in the contributor docs', () => {
   it('names every readiness field status --json emits in both onboarding guides', async () => {
     // A fully-provisioned fixture — a present checkout whose repo, fork
@@ -5724,7 +5732,7 @@ describe('phm node contributor status --json verdict coverage in the contributor
     // keys are contributorPlan()'s navigation fields (where the work and
     // the flow live), not readiness verdicts — the surface this check
     // pins is the verdict list the guides enumerate.
-    const envelope = new Set(['schemaVersion', 'command', 'verb', 'enrolled', 'broker', 'repo', 'repoUrl', 'plan', 'workDiscovery', 'readiness', 'nodeJoin', 'guide', 'guideUrl', 'today']);
+    const envelope = new Set(['schemaVersion', 'command', 'verb', 'enrolled', 'broker', 'repo', 'repoUrl', 'plan', 'workDiscovery', 'readiness', 'nodeJoin', 'guide', 'guideUrl', 'today', 'readOnly']);
     const verdicts = Object.keys(out).filter((key) => !envelope.has(key)).sort();
     expect(verdicts).toEqual([
       'blockers', 'capacity', 'capsHint', 'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',

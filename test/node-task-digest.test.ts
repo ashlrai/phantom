@@ -61,7 +61,7 @@ describe('phm node task-digest', () => {
     const lines = capture();
     expect(await cmdNodeTaskDigest(['--task-part', 'do the thing', '--json'])).toBe(0);
     expect(lastJson(lines)).toEqual({ schemaVersion: 1, command: 'task-digest',
-      taskSha256: `sha256:${sha('do the thing')}` });
+      taskSha256: `sha256:${sha('do the thing')}`, readOnly: true });
   });
 
   it('joins repeated --task-part values in order, matching enqueue', async () => {
