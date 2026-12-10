@@ -218,4 +218,33 @@ describe('readBusWorkMineWithSeats trail composition', () => {
     expect(noSeats.seats).toBeUndefined();
     expect(noSeats.trail?.status).toBe('ok');
   });
+
+  it('pins every section to the digest’s first clock sample, so a lease boundary mid-read cannot split verdicts', async () => {
+    const { options, trailDir } = trailSetup();
+    register(options, 'atlas');
+    // The clock advances 100s on every sample — the shape Date.now takes
+    // across a slow digest. The marker's lease outlives the first sample
+    // (T0+100_000) but not the trail section's own later sample
+    // (T0+500_000 pre-fix): per-section sampling would list it as expired
+    // pending work while the synchronous sections still saw it live.
+    let calls = 0;
+    const drifting: BusWorkMineOptions = {
+      ...options,
+      now: () => { calls += 1; return T0 + calls * 100_000; },
+    };
+    writeMarker(trailDir, { claimKey: `path:${REPO}:src/drift.ts`, owner: 'atlas',
+      leaseUntil: T0 + 250_000, heartbeatAt: T0 - 1_000 });
+
+    const result = await readBusWorkMineWithSeats('atlas', drifting);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.asOf).toBe(new Date(T0 + 100_000).toISOString());
+    // options.now is sampled exactly once for the whole digest.
+    expect(calls).toBe(1);
+    expect(result.trail?.status).toBe('ok');
+    if (result.trail?.status === 'ok') {
+      expect(result.trail.matched).toBe(0);
+      expect(result.trail.items).toEqual([]);
+    }
+  });
 });
