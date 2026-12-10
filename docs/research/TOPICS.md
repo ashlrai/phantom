@@ -21,6 +21,14 @@ file contents, full queue contents, explicit hold list and current time to
 queue. DRIVER-3 is absent in this checkout; this module does not install a timer
 or dispatch jobs. The driver should invoke it on each restock tick.
 
+Until the driver lands, `phm fleet research-restock` is the in-repo consumer
+(`src/core/research/restock.ts`): `--topics <file>` dry-runs the day's plan,
+and `--apply` appends each minted body as a `- READY ID (attrs, enq=N): task`
+row under `<queue>.research-digest.lock` — the queue grammar the restocker
+picks up. `--queue` defaults to `<runsDir>/queue/router-queue.md`
+(`$ASHLR_RUNS_DIR` or `~/.ashlr-runs`); `--hold` is repeatable and
+`--daily-target` accepts 2-4. See [RESEARCH-LOOP.md](../RESEARCH-LOOP.md).
+
 The default target is three lines per UTC day, configurable to two through four.
 IDs have the form `RQ-RESEARCH-YYYYMMDD-TOPIC-ID`. Existing daily IDs count toward
 the quota, including completed jobs. Retain IDs in the input queue or its history

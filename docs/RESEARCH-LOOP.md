@@ -123,13 +123,43 @@ operator points it. It installs no timer and dispatches nothing: a scheduler
 (the driver restock seam or a daemon tick outside this repo) invokes it on a
 cadence, the same way [TOPICS.md](research/TOPICS.md) feeds DRIVER-3.
 
-Until a consumer exists, `phm improve discover` watches the intake for
-starvation: `src/core/improve/research-intake-backlog.ts` reads the fleet
+No scheduled consumer exists yet, so `phm improve discover` watches the
+intake for starvation: `src/core/improve/research-intake-backlog.ts` reads the fleet
 mirror's `docs/research` corpus against the retained
 `queue/router-queue.md` window and emits backlog items when TOPICS.md's
 declared topics have never produced an `RQ-RESEARCH-` queue line, or when a
 digest's proposals pass the plan's dedup and lint today without ever reaching
 the queue.
+
+## Topic restock
+
+The second intake is deterministic and needs no digest: [TOPICS.md](research/TOPICS.md)
+declares `- ID | question` bullets, and the DRIVER-3 seam
+(`src/core/driver/restock.ts` `restockQueue` over
+`research-restock.ts` `generateResearchLines`) mints up to 2-4
+`RQ-RESEARCH-<yyyymmdd>-<topic>` P2 lines per UTC day, rotating topics and
+honouring an explicit hold list.
+
+`phm fleet research-restock` is the in-repo consumer until the driver's
+restock tick exists:
+
+```sh
+phm fleet research-restock --topics docs/research/TOPICS.md --json
+phm fleet research-restock --topics docs/research/TOPICS.md --hold "frozen deployment" --apply
+```
+
+Dry-run is the default: it reads the topics file and the queue, emits the
+`- READY` rows it would append, and writes nothing. `--apply` re-reads the
+queue under the shared `<queue>.research-digest.lock`, re-plans against the
+fresh snapshot so the daily quota and id dedup stay exact, stamps each row
+with `enq=`, and appends atomically. `--queue` defaults to
+`<runsDir>/queue/router-queue.md` (`$ASHLR_RUNS_DIR` when absolute, else
+`~/.ashlr-runs`); `--daily-target` accepts 2-4 (default 3). The seam mints
+`ID (attrs): task` bodies; the consumer presents each as the queue grammar's
+`- READY ID (attrs, enq=N): task` row so the restocker can pick it up —
+id, attrs, task and acceptance tail stay verbatim. Like the digest gate it
+installs no timer and dispatches nothing: run it deliberately on a cadence,
+or leave the tick to DRIVER-3.
 
 ## Exit codes
 
