@@ -71,10 +71,15 @@ const OUTSIDE_PR_WINDOW_MS = 3_600_000;
 /** Future-skew tolerance on journaled event stamps — matches the community-seat fold. */
 const OUTSIDE_PR_FUTURE_SKEW_MS = 60_000;
 /**
- * Batch members share a repo and end with a six-character hash. The repo
- * anchor is greedy over the full job-id charset and members require at least
- * two numbers — the same grammar merge-plan's titleOrigins uses — so a repo
- * short name containing digit segments (svc-2) is not split into phantom PRs.
+ * Unanchored batch fallback for rows that carry no repo cell. Batch members
+ * share a repo and end with a six-character hash; the repo anchor is greedy
+ * over the full job-id charset and members require at least two numbers —
+ * the same grammar merge-plan's titleOrigins uses. Because the repo group may
+ * itself end in digit segments the match is ambiguous for batches of three or
+ * more members: `…-BATCH-PHANTOM-1-2-3-<hash>` reads as repo PHANTOM-1 members
+ * 2,3 — under-counting rather than inventing PRs. Rows that carry a repo cell
+ * never reach this pattern; the anchored parse in rebaseBatchMembers counts
+ * them exactly.
  */
 const REBASE_BATCH_RE = /^RQ-REBASE-BATCH-([A-Za-z0-9][A-Za-z0-9._-]*)-((?:\d{1,7}-)+\d{1,7})-[0-9a-f]{6}$/i;
 /** Degenerate one-member batch ids still name their PR. */
@@ -83,6 +88,8 @@ const REBASE_BATCH_ONE_RE = /^RQ-REBASE-BATCH-([A-Za-z0-9][A-Za-z0-9._-]*)-(\d{1
 const RETRY_SUFFIX_RE = /-retry\d+$/i;
 const KEYED_JOB_ID = /^(?:id|job|job[._-]?id|task|name)=\s*/i;
 const KEYED_STATUS = /^(?:status|state)=\s*/i;
+const KEYED_REPO = /^(?:repo|repository|project)=\s*/i;
+const escapeRe = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Queued conflict rows. In-flight and historical statuses stay out; a row
  * with no status cell is still a queued export. Parked rows always count. */
 const QUEUED_CONFLICT_STATUSES = new Set(['READY', 'QUEUED', 'WAITING', 'BLOCKED', 'HOLD', 'HELD']);
@@ -220,6 +227,33 @@ export function readyRowsForDepth(text: string, routerQueue?: string): { status:
 }
 
 /**
+ * Member PRs of one batch job id. `RQ-REBASE-BATCH-<repo>-<n>-<n>-…-<hash6>`
+ * embeds the repo short name and every member number, but the repo and the
+ * member run are ambiguous without the row's repo cell: the same id string
+ * admits `…-BATCH-PHANTOM-1-2-3-<hash>` as repo PHANTOM members 1,2,3 or repo
+ * PHANTOM-1 members 2,3 — and even a non-digit repo leaves the last member
+ * absorbable (`…-BATCH-PHANTOM-SECRETS-7-8-9-<hash>` reads as repo
+ * PHANTOM-SECRETS-7 members 8,9). Each repo hint anchors the parse the same
+ * repo-anchored grammar merge-plan's titleOrigins and rebase-plan's
+ * batchJobPrs use, so every member counts under the right repo (an
+ * `owner/name` cell resolves to its short name, matching `ctx.repo`). A hint
+ * can only match when it IS the embedded repo, so several candidate cells per
+ * row are safe to try. Rows with no matching hint keep the greedy unanchored
+ * read — under-counting a larger batch rather than inventing PRs.
+ */
+function rebaseBatchMembers(jobId: string, repoHints: readonly (string | null | undefined)[]): { repo: string; members: string[] } | null {
+  if (!/^RQ-REBASE-BATCH-/i.test(jobId)) return null;
+  for (const hint of repoHints) {
+    const repo = hint?.split('/').pop()?.trim();
+    if (!repo) continue;
+    const anchored = new RegExp(`^RQ-REBASE-BATCH-${escapeRe(repo)}-(\\d{1,7}(?:-\\d{1,7})*)-[0-9a-f]{6}$`, 'i').exec(jobId);
+    if (anchored !== null) return { repo: repo.toUpperCase(), members: anchored[1]!.split('-') };
+  }
+  const batch = REBASE_BATCH_RE.exec(jobId) ?? REBASE_BATCH_ONE_RE.exec(jobId);
+  return batch === null ? null : { repo: batch[1]!.toUpperCase(), members: batch[2]!.split('-') };
+}
+
+/**
  * Distinct PRs named by job IDs in ready.tsv. A parked rebase job still
  * counts even when the row lacks the lane required by parseReadyTsv.
  * queuegen's `<base id>-retry<N>` rebase retries count toward the base
@@ -229,6 +263,7 @@ export function conflictingPrIds(readyTsvText: string): Set<string> {
   const prs = new Set<string>();
   let idColumn: number | null = null;
   let statusColumn = -1;
+  let repoColumn = -1;
   for (const raw of readyTsvText.split('\n')) {
     if (!raw.trim() || raw.trimStart().startsWith('#')) continue;
     const cells = raw.trimEnd().split('\t').map(cell => cell.trim());
@@ -236,6 +271,7 @@ export function conflictingPrIds(readyTsvText: string): Set<string> {
     if (header !== null) {
       idColumn = header.indexOf('id');
       statusColumn = header.indexOf('status');
+      repoColumn = header.indexOf('repo');
       continue;
     }
     const first = cells[0] ?? '';
@@ -251,11 +287,26 @@ export function conflictingPrIds(readyTsvText: string): Set<string> {
       : keyed ? cells.find(cell => KEYED_JOB_ID.test(cell))
       : positionalStatus ? cells[1]
       : first;
+    // The row's repo evidence, in each dialect's own slots: the header's repo
+    // column; a keyed repo/repository/project cell (also honored alongside a
+    // positional row); the positional repo field — index 4 after a leading
+    // status (generic export and the dispatcher's status-first parked shape
+    // agree), index 1 on job-first dispatcher rows (`job repo lane tier
+    // prompt`) with index 3 covering the generic `id pool tier repo title`
+    // export. A hint anchors only when it is the id's embedded repo, so the
+    // extra candidates are safe; rows with none keep the greedy read.
+    const keyedRepo = cells.find(cell => KEYED_REPO.test(cell))?.replace(KEYED_REPO, '');
+    const repoHints: (string | undefined)[] = idColumn !== null
+      ? [repoColumn >= 0 ? cells[repoColumn] : undefined, keyedRepo]
+      : keyed
+        ? [keyedRepo]
+        : positionalStatus
+          ? [cells.length >= 5 ? cells[4] : undefined, keyedRepo]
+          : [cells.length >= 5 ? cells[1] : undefined, cells.length >= 4 ? cells[3] : undefined, keyedRepo];
     const jobId = (id?.replace(KEYED_JOB_ID, '') ?? '').replace(RETRY_SUFFIX_RE, '');
-    const batch = REBASE_BATCH_RE.exec(jobId) ?? REBASE_BATCH_ONE_RE.exec(jobId);
-    if (batch) {
-      const repo = batch[1]!.toUpperCase();
-      for (const pr of batch[2]!.split('-')) prs.add(`${repo}-${pr}`);
+    const batch = rebaseBatchMembers(jobId, repoHints);
+    if (batch !== null) {
+      for (const pr of batch.members) prs.add(`${batch.repo}-${pr}`);
       continue;
     }
     const match = REBASE_JOB_RE.exec(jobId);
