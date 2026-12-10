@@ -67,6 +67,26 @@
  *               found, never a fabricated total. Act: `phm fleet
  *               teammate-texts`, `phm comms inbox --source imessage-patches
  *               --json`.
+ *   teammate-findings  what the teammate-findings mirror still owes the
+ *               `teammate.findings` bus topic — `readFindingsBridgePending`
+ *               joins the durable `findings-bridge.json` watermark against
+ *               the same bounded teammate-inbox and patch-receipt reads the
+ *               pass uses, filtered by the pass's own postable checks, so
+ *               the owed set is exactly what the next pass would post. Each
+ *               owed row lists once as an info `teammate-finding-owed` —
+ *               the finding is queued for the automatic bridge, not
+ *               failed — with `since` the recorded time and `expiresAt` the
+ *               end of the seven-day freshness window after which the pass
+ *               refuses the row forever; each owed verified-patch
+ *               announcement lists as info `teammate-patch-owed` on the same
+ *               window. A corrupt watermark — every pass reports
+ *               'unavailable' until the file is repaired — lists one warn
+ *               `teammate-findings-unreadable`, since no owed set can be
+ *               proven. Degraded legs or tail-windowed reads report
+ *               'degraded' — the proven items still list, never a partial
+ *               owed set passed off as whole. Act: `phm imessage poll
+ *               --apply --json`, `phm comms inbox --source
+ *               teammate-findings --json`.
  *   owner-thread  live inbound owner-thread messages no recorded outbound
  *               reply cites (`phm comms thread`), the same awaiting-reply mark
  *               `comms status` counts, act: `phm comms send-owner --reply-to`.
@@ -2047,6 +2067,7 @@ import { scrubSecrets } from '../util/scrub.js';
 import { classifyTeammateIntent, readTeammateTexts, type TeammateText } from './imessage-teammate-inbox.js';
 import { listTeammateTasks } from './imessage-teammate-tasks.js';
 import { PATCH_RECEIPT_SCAN_MAX, readPatchReceipts } from './imessage-patch-transfer.js';
+import { readFindingsBridgePending, type FindingsBridgePendingRead } from './imessage-findings-bridge.js';
 import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
 import { readChannelReceipts, CHANNEL_RECEIPT_LIMIT, type ChannelReceiptsRead } from '../fleet/channel-dedupe-store.js';
 import { CHANNEL_DEDUPE_WINDOW_MS } from '../fleet/channel-envelope.js';
@@ -2152,7 +2173,7 @@ const STORE_CAPACITY_WARN_SHARE = 0.8;
 
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
-  'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'teammate-responder', 'imessage-patches', 'owner-thread',
+  'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'teammate-responder', 'imessage-patches', 'teammate-findings', 'owner-thread',
   'owner-delivery', 'owner-reply', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'comms-agent', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'agent-sessions', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'slack-replies', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
@@ -2182,12 +2203,12 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * waiting/stale split plus one `parked-group` item per non-dependency
  * parked reason and lane, the `fleet-held` source into the fold's four
  * not-running classes, the `main-health` source into its red-main,
- * guardian-off and guardian-stale verdicts, the `cos-delivery` source into its uncertain-outcome and orphaned-claim split, the `autofix-incidents` source into its failed-outcome and still-open split, and `forum-mention` is shared by two sources —
+ * guardian-off and guardian-stale verdicts, the `cos-delivery` source into its uncertain-outcome and orphaned-claim split, the `autofix-incidents` source into its failed-outcome and still-open split, the `teammate-findings` source into its owed-row, owed-announcement and unreadable-watermark split, and `forum-mention` is shared by two sources —
  * the `bus` source's live `forum.mention` wake and the `forum` source's
  * durable unanswered-mention post — and `work-claims` reports each expired unsettled journal row once as `work-claim-expired` — so `kind` is the finer classification
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
-  'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'teammate-reply', 'teammate-work', 'teammate-reply-late', 'patch-transfer-failed', 'owner-message',
+  'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'teammate-reply', 'teammate-work', 'teammate-reply-late', 'patch-transfer-failed', 'teammate-finding-owed', 'teammate-patch-owed', 'teammate-findings-unreadable', 'owner-message',
   'owner-reply-undelivered', 'owner-reply-unconfirmed', 'owner-mirror-pending', 'owner-pair-waiting', 'owner-chat-pending', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'comms-approvals', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'bus-notice', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
   'agent-thread', 'wake-hint', 'seat-handoff', 'seat-notice', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'agent-session-rescheduling', 'org-membership', 'subagent-plan', 'gmail-over-target',
@@ -2859,6 +2880,8 @@ export interface UnifiedInboxOptions {
   readTeammateTasks?: (options: { runsDir?: string }) => TeammateTaskLedgerRead;
   /** Patch-receipt seam; default reads `<imessageStateDir>/patches/*.receipt.json` through the same bounded newest-64 scan the findings bridge's artifact announcements use. */
   readPatchReceipts?: typeof readPatchReceipts;
+  /** Findings-bridge seam; default reads `findings-bridge.json`'s watermark against the same bounded teammate-inbox and patch-receipt reads the pass uses — the owed set `bridgeTeammateFindings` has not yet posted to `teammate.findings`. */
+  readFindingsBridge?: typeof readFindingsBridgePending;
   /** Teammate-responder receipts seam; default reads `<imessageStateDir>/teammate-replies.json` — the same store `runTeammateResponder` validates and rewrites each pass. */
   readTeammateResponder?: (options: { runsDir?: string }) => TeammateResponderRead;
   listPendingDrafts?: typeof listDrafts;
@@ -3549,6 +3572,97 @@ function patchTransferItems(read: NonNullable<UnifiedInboxOptions['readPatchRece
   const state: UnifiedInboxSourceState = result.state === 'degraded' || result.receipts.length >= PATCH_RECEIPT_SCAN_MAX
     ? 'degraded' : 'healthy';
   return { report: { state, pending: items.length }, items };
+}
+
+/**
+ * What the teammate-findings mirror still owes the `teammate.findings` bus
+ * topic — `readFindingsBridgePending` joins the durable
+ * `findings-bridge.json` watermark against the same bounded teammate-inbox
+ * and patch-receipt reads the pass itself uses, filtered by the pass's own
+ * postable checks, so the owed set is exactly what the next pass would
+ * post. Each owed row lists once as an info `teammate-finding-owed` — the
+ * finding is queued for the automatic bridge, not failed — with `since`
+ * the recorded time and `expiresAt` the end of the same seven-day
+ * freshness window after which the pass refuses the row forever; each owed
+ * verified-patch announcement lists as info `teammate-patch-owed` on the
+ * same window. A corrupt watermark — every pass reports 'unavailable'
+ * until the file is repaired — lists one warn
+ * `teammate-findings-unreadable`, since no owed set can be proven. The
+ * read's own degraded signals ride through: a degraded or tail-windowed
+ * inbox read, a degraded or full-window receipt scan, or the bridge's own
+ * coverage gap means the owed set may be incomplete, so the source reports
+ * 'degraded' — the proven items still list, never a partial owed set
+ * passed off as whole. Verified-absent teammate and patch stores report
+ * 'missing'; a throwing read reports 'unavailable' with a null pending —
+ * never an empty owed set passed off as fact.
+ */
+function teammateFindingsItems(read: NonNullable<UnifiedInboxOptions['readFindingsBridge']>,
+  runsDir: string | undefined, now: () => number,
+): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let result: FindingsBridgePendingRead;
+  try { result = read({ runsDir, now }); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  if (result.state === 'corrupt') {
+    return {
+      report: { state: 'degraded', pending: 1 },
+      items: [{
+        id: 'teammate-findings:bridge-watermark',
+        source: 'teammate-findings',
+        kind: 'teammate-findings-unreadable',
+        // The mirror is broken, not merely busy — agent work to repair,
+        // never Mason-blocking.
+        severity: 'warn',
+        blocking: false,
+        title: 'Findings bridge watermark unreadable',
+        detail: oneLine(`findings-bridge.json fails the bridge's own validation — every pass reports unavailable and teammate findings cannot reach the bus until the file is repaired or removed`, DETAIL_MAX) || null,
+        since: null,
+        expiresAt: null,
+        act: ['phm imessage poll --apply --json', 'phm comms inbox --source teammate-findings --json'],
+      }],
+    };
+  }
+  // Verified-absent teammate and patch stores mean nothing was ever
+  // recorded — the mirror has no pending work to owe.
+  if (result.inboxState === 'missing' && result.receiptsState === 'missing') {
+    return { report: { state: 'missing', pending: 0 }, items: [] };
+  }
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = result.owed.map((row): Omit<UnifiedInboxItem, 'priority'> => {
+    const recordedMs = Date.parse(row.at);
+    return {
+      id: `teammate-findings:teammate-${row.rowid}`,
+      source: 'teammate-findings',
+      kind: 'teammate-finding-owed',
+      // Queued for the automatic bridge — pending work, not a failure.
+      severity: 'info',
+      blocking: false,
+      title: oneLine(row.text, TITLE_MAX),
+      detail: oneLine(`${row.senderId} · posts to teammate.findings as imessage-teammate-${row.rowid}`, DETAIL_MAX) || null,
+      since: row.at,
+      expiresAt: Number.isFinite(recordedMs) ? iso(recordedMs + CHANNEL_BUS_TTL_MS) : null,
+      act: ['phm imessage poll --apply --json', 'phm comms inbox --source teammate-findings --json'],
+    };
+  });
+  for (const patch of result.owedPatches) {
+    const completedMs = Date.parse(patch.completedAt);
+    items.push({
+      id: `teammate-findings:patch-${patch.id}`,
+      source: 'teammate-findings',
+      kind: 'teammate-patch-owed',
+      severity: 'info',
+      blocking: false,
+      title: oneLine(`iMessage patch ${patch.id} verified — bus announcement owed`, TITLE_MAX),
+      detail: oneLine(`${patch.senderId} · verified · ` +
+        (patch.parts !== undefined ? `${patch.parts} part(s) · ` : '') +
+        (patch.sha256 !== undefined ? `sha256 ${patch.sha256.slice(0, 16)} · ` : '') +
+        `posts to teammate.findings as imessage-patch-${patch.id}`, DETAIL_MAX) || null,
+      since: patch.completedAt,
+      expiresAt: Number.isFinite(completedMs) ? iso(completedMs + CHANNEL_BUS_TTL_MS) : null,
+      act: ['phm imessage poll --apply --json', 'phm comms inbox --source teammate-findings --json'],
+    });
+  }
+  const degraded = result.inboxState === 'degraded' || result.receiptsState === 'degraded' ||
+    result.receiptsFull || result.coverageGap === true;
+  return { report: { state: degraded ? 'degraded' : 'healthy', pending: items.length }, items };
 }
 
 /**
@@ -10895,6 +11009,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const teammates = teammateItems(options.readTexts ?? readTeammateTexts,
     options.readReplyGap ?? teammateReplyGapFromInbox, options.runsDir, now, teammateTasks.coveredResultRowids);
   const patchTransfers = patchTransferItems(options.readPatchReceipts ?? readPatchReceipts, options.runsDir, now);
+  const teammateFindings = teammateFindingsItems(options.readFindingsBridge ?? readFindingsBridgePending, options.runsDir, now);
   const teammateResponder = teammateResponderItems(options.readTeammateResponder ?? readTeammateResponderReceipts, options.runsDir, now);
   const ownerThread = ownerThreadItems(options.readOwnerAwaiting ?? readOwnerAwaitingReplies, options.runsDir);
   const ownerDelivery = ownerDeliveryItems(options.readOwnerUndelivered ?? readOwnerUndeliveredReplies, options.runsDir);
@@ -10981,6 +11096,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     imessage: teammates.report,
     'teammate-tasks': teammateTasks.report,
     'imessage-patches': patchTransfers.report,
+    'teammate-findings': teammateFindings.report,
     'teammate-responder': teammateResponder.report,
     'owner-thread': ownerThread.report,
     'owner-delivery': ownerDelivery.report,
@@ -11053,7 +11169,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'leader-office': leaderOffice.report,
     'store-capacity': storeCapacity.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...teammateFindings.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

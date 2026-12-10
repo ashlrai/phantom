@@ -39,6 +39,7 @@ import { DEFAULT_TEAM } from '../src/core/teams/tools.js';
 import { markTeammateTextsAnswered, recordTeammateText } from '../src/core/comms/imessage-teammate-inbox.js';
 import { teammateReplyGapFromInbox, type TeammateReplyGap } from '../src/core/comms/teammate-reply-gap.js';
 import { PATCH_RECEIPT_SCAN_MAX, type PatchReceipt } from '../src/core/comms/imessage-patch-transfer.js';
+import { readFindingsBridgePending, type FindingsBridgePendingRead } from '../src/core/comms/imessage-findings-bridge.js';
 import { writeEmailDropConfig, type EmailDropConfig } from '../src/core/comms/email-drop-config.js';
 import { EMAIL_OUTBOX_MAX_BYTES } from '../src/core/comms/email-outbox.js';
 import { appendBusInbox, BUS_INBOX_ORDINARY_CAPACITY, listBusInboxAfter, type BusInboxReceipt, type BusInboxScan } from '../src/core/fleet/bus-inbox.js';
@@ -213,6 +214,16 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   // tests stay hermetic. The reply-gap tests below exercise the real
   // projection plus injected verdicts.
   readReplyGap: () => [],
+  // The findings-bridge watermark joins the same teammates.jsonl store the
+  // imessage source's tests seed — recorded texts would list as owed
+  // findings and move every total. Pin a verified-empty read so generic
+  // tests stay stable; the teammate-findings describe block exercises the
+  // real projection plus injected reads.
+  readFindingsBridge: (): FindingsBridgePendingRead => ({
+    state: 'ok', lastRowid: 0, watermarkAt: null,
+    owed: [], owedPatches: [], inboxState: 'missing', receiptsState: 'missing',
+    receiptsFull: false, windowed: false, coverageGap: false,
+  }),
   ...extra,
 });
 
@@ -279,6 +290,7 @@ describe('readUnifiedInbox sources', () => {
         imessage: { state: 'missing', pending: 0 },
         'teammate-tasks': { state: 'missing', pending: 0 },
         'imessage-patches': { state: 'missing', pending: 0 },
+        'teammate-findings': { state: 'missing', pending: 0 },
         drafts: { state: 'healthy', pending: 0 },
         'comms-mail': { state: 'healthy', pending: 0 },
         bus: { state: 'missing', pending: 0 },
@@ -831,6 +843,135 @@ describe('readUnifiedInbox iMessage patch transfers', () => {
     expect(byKind.items.map(i => i.id)).toEqual(['imessage-patches:fix-auth']);
     const noMatch = await read({ filter: { kind: 'teammate-task' } });
     expect(noMatch.items.filter(i => i.source === 'imessage-patches')).toHaveLength(0);
+  });
+});
+
+describe('readUnifiedInbox teammate findings', () => {
+  const findingsDir = (): string => join(runsDir, 'imessage');
+  const writeWatermark = (lastRowid: number, over: Record<string, unknown> = {}): void => {
+    mkdirSync(findingsDir(), { recursive: true, mode: 0o700 });
+    writeFileSync(join(findingsDir(), 'findings-bridge.json'), JSON.stringify({
+      v: 1, lastRowid, announcedPatchIds: [], at: new Date(now - 60_000).toISOString(), ...over,
+    }), { mode: 0o600 });
+  };
+  const writeReceipt = (name: string, body: string): void => {
+    const dir = join(findingsDir(), 'patches');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, name), body, { mode: 0o600 });
+  };
+  const receiptJson = (id: string, over: Record<string, unknown> = {}): string => JSON.stringify({
+    v: 1, id, outcome: 'verified', rowids: [7],
+    senderId: 'imessage:0123456789abcdef',
+    completedAt: new Date(now - 3_600_000).toISOString(),
+    sha256: 'e'.repeat(64), parts: 2, bytes: 64,
+    ...over,
+  });
+  const findingsRead = (over: Partial<FindingsBridgePendingRead> = {}): FindingsBridgePendingRead => ({
+    state: 'ok', lastRowid: 0, watermarkAt: new Date(now - 60_000).toISOString(),
+    owed: [], owedPatches: [], inboxState: 'healthy', receiptsState: 'missing',
+    receiptsFull: false, windowed: false, coverageGap: false, ...over,
+  });
+  const realRead = { readFindingsBridge: readFindingsBridgePending };
+
+  it('lists rows past the watermark as info teammate-finding-owed items through the real read', async () => {
+    recordTeammateText({ rowid: 70, handle: '+1555fake', text: 'gate is red on lane work' }, runsDir, new Date(now - 30 * 60_000));
+    recordTeammateText({ rowid: 71, handle: '+1555fake', text: 'PATCH-BEGIN fake transfer' }, runsDir, new Date(now - 20 * 60_000));
+    recordTeammateText({ rowid: 72, handle: '+1555fake', text: 'ancient finding' }, runsDir, new Date(now - 8 * 24 * 3_600_000));
+    writeWatermark(69);
+    // An answered text still owes the bus mirror — the findings bridge covers
+    // every durable row, so this item is the only surface that still lists it.
+    markTeammateTextsAnswered([70], runsDir, new Date(now));
+    const inbox = await read(realRead);
+    expect(inbox.sources['teammate-findings']).toEqual({ state: 'healthy', pending: 1 });
+    const items = inbox.items.filter(i => i.source === 'teammate-findings');
+    expect(items.map(i => i.id)).toEqual(['teammate-findings:teammate-70']);
+    const item = items[0]!;
+    expect(item).toMatchObject({
+      kind: 'teammate-finding-owed', severity: 'info', blocking: false,
+      title: 'gate is red on lane work',
+      since: new Date(now - 30 * 60_000).toISOString(),
+      expiresAt: new Date(now - 30 * 60_000 + 7 * 24 * 3_600_000).toISOString(),
+      act: ['phm imessage poll --apply --json', 'phm comms inbox --source teammate-findings --json'],
+    });
+    expect(item.detail).toContain('posts to teammate.findings as imessage-teammate-70');
+  });
+
+  it('lists verified patch receipts the announced ring does not cover', async () => {
+    writeReceipt('good-patch.receipt.json', receiptJson('good-patch'));
+    writeReceipt('announced.receipt.json', receiptJson('announced'));
+    writeReceipt('failed.receipt.json', receiptJson('failed', { outcome: 'rejected', reason: 'hash-mismatch' }));
+    writeWatermark(0, { announcedPatchIds: ['announced'] });
+    const inbox = await read(realRead);
+    expect(inbox.sources['teammate-findings']).toEqual({ state: 'healthy', pending: 1 });
+    const item = inbox.items.find(i => i.id === 'teammate-findings:patch-good-patch')!;
+    expect(item).toMatchObject({
+      kind: 'teammate-patch-owed', severity: 'info', blocking: false,
+      since: new Date(now - 3_600_000).toISOString(),
+      expiresAt: new Date(now - 3_600_000 + 7 * 24 * 3_600_000).toISOString(),
+    });
+    expect(item.title).toContain('good-patch');
+    expect(item.detail).toContain('imessage-patch-good-patch');
+    // The rejected receipt belongs to imessage-patches, never this source.
+    expect(inbox.items.filter(i => i.source === 'teammate-findings').map(i => i.id))
+      .toEqual(['teammate-findings:patch-good-patch']);
+  });
+
+  it('reports the corrupt watermark as one warn item and a degraded source', async () => {
+    mkdirSync(findingsDir(), { recursive: true, mode: 0o700 });
+    writeFileSync(join(findingsDir(), 'findings-bridge.json'), '{corrupt', { mode: 0o600 });
+    recordTeammateText({ rowid: 70, handle: '+1555fake', text: 'still owed but unprovable' }, runsDir, new Date(now - 60_000));
+    const inbox = await read(realRead);
+    expect(inbox.sources['teammate-findings']).toEqual({ state: 'degraded', pending: 1 });
+    const item = inbox.items.find(i => i.id === 'teammate-findings:bridge-watermark')!;
+    expect(item).toMatchObject({
+      kind: 'teammate-findings-unreadable', severity: 'warn', blocking: false,
+      since: null, expiresAt: null,
+      act: ['phm imessage poll --apply --json', 'phm comms inbox --source teammate-findings --json'],
+    });
+    expect(item.detail).toContain('findings-bridge.json');
+  });
+
+  it('builds items from an injected read and reports unavailable honestly', async () => {
+    const inbox = await read({ readFindingsBridge: () => findingsRead({
+      owed: [{ rowid: 5, senderId: 'imessage:0123456789abcdef', at: new Date(now - 60_000).toISOString(), text: 'fake owed finding' }],
+      owedPatches: [{ id: 'p-1', senderId: 'imessage:0123456789abcdef', completedAt: new Date(now - 3_600_000).toISOString(), sha256: 'f'.repeat(64), parts: 3 }],
+    }) });
+    expect(inbox.sources['teammate-findings']).toEqual({ state: 'healthy', pending: 2 });
+    expect(inbox.items.filter(i => i.source === 'teammate-findings').map(i => i.id).sort())
+      .toEqual(['teammate-findings:patch-p-1', 'teammate-findings:teammate-5']);
+
+    const throwing = await read({ readFindingsBridge: () => { throw new Error('boom'); } });
+    expect(throwing.sources['teammate-findings']).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'teammate-findings')).toHaveLength(0);
+    const unavailable = await read({ readFindingsBridge: () => findingsRead({ state: 'unavailable', lastRowid: null, watermarkAt: null }) });
+    expect(unavailable.sources['teammate-findings']).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'teammate-findings')).toHaveLength(0);
+  });
+
+  it('degrades on any partial leg — degraded reads, full windows and the coverage gap', async () => {
+    for (const over of [
+      { inboxState: 'degraded' as const },
+      { receiptsState: 'degraded' as const },
+      { receiptsState: 'healthy' as const, receiptsFull: true },
+      { coverageGap: true },
+    ]) {
+      const inbox = await read({ readFindingsBridge: () => findingsRead(over) });
+      expect(inbox.sources['teammate-findings']).toEqual({ state: 'degraded', pending: 0 });
+      expect(inbox.items.filter(i => i.source === 'teammate-findings')).toHaveLength(0);
+    }
+    const missing = await read({ readFindingsBridge: () => findingsRead({ inboxState: 'missing', receiptsState: 'missing' }) });
+    expect(missing.sources['teammate-findings']).toEqual({ state: 'missing', pending: 0 });
+  });
+
+  it('filters by source and kind like every other source', async () => {
+    recordTeammateText({ rowid: 70, handle: '+1555fake', text: 'fake owed finding' }, runsDir, new Date(now - 60_000));
+    writeWatermark(0);
+    const bySource = await read({ ...realRead, filter: { source: 'teammate-findings' } });
+    expect(bySource.items.map(i => i.id)).toEqual(['teammate-findings:teammate-70']);
+    const byKind = await read({ ...realRead, filter: { kind: 'teammate-finding-owed' } });
+    expect(byKind.items.map(i => i.id)).toEqual(['teammate-findings:teammate-70']);
+    const noMatch = await read({ ...realRead, filter: { kind: 'patch-transfer-failed' } });
+    expect(noMatch.items.filter(i => i.source === 'teammate-findings')).toHaveLength(0);
   });
 });
 
@@ -6353,18 +6494,21 @@ describe('phm comms inbox cli', () => {
     expect(await command(['--contains', 'DEPLOY', '--json'])).toBe(0);
     let report = json();
     expect(report.filter).toEqual({ contains: 'DEPLOY' });
+    // The recorded text is unanswered (imessage) and still owed to
+    // teammate.findings (teammate-findings) — both list the same words.
     expect(report.items.map(i => i.id).sort())
-      .toEqual(['bus-feed:RQ-CLI-C', 'imessage:teammate-92']);
+      .toEqual(['bus-feed:RQ-CLI-C', 'imessage:teammate-92', 'teammate-findings:teammate-92']);
     // The per-source counts stay the unfiltered store truth.
     expect(report.sources.bus.pending).toBe(2);
     expect(report.sources.imessage.pending).toBe(1);
+    expect(report.sources['teammate-findings'].pending).toBe(1);
     expect(report.sources['needs-you'].pending).toBe(1);
 
     // Phrases with spaces are one needle; the match is a case-insensitive
     // substring over the scrubbed title/detail the row shows.
     expect(await command(['--contains', 'deploy window', '--json'])).toBe(0);
     report = json();
-    expect(report.items.map(i => i.id)).toEqual(['imessage:teammate-92']);
+    expect(report.items.map(i => i.id).sort()).toEqual(['imessage:teammate-92', 'teammate-findings:teammate-92']);
 
     // --contains ANDs with the other view filters.
     expect(await command(['--contains', 'deploy', '--source', 'bus', '--json'])).toBe(0);

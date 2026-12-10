@@ -11,7 +11,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  bridgeTeammateFindings, teammateFindingEnvelope, TEAMMATE_FINDINGS_TOPIC, FINDINGS_BATCH_MAX,
+  bridgeTeammateFindings, readFindingsBridgePending, teammateFindingEnvelope, TEAMMATE_FINDINGS_TOPIC, FINDINGS_BATCH_MAX,
 } from '../src/core/comms/imessage-findings-bridge.js';
 import { markTeammateTextsAnswered, recordTeammateText, senderIdFor } from '../src/core/comms/imessage-teammate-inbox.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../src/core/fleet/local-store-lock.js';
@@ -291,5 +291,107 @@ describe('bridgeTeammateFindings', () => {
     expect(bridge()).toMatchObject({ state: 'healthy', posted: 1 });
     expect(bridge()).toMatchObject({ state: 'healthy', posted: 0 });
     expect(existsSync(join(dir(), 'findings-bridge.lock'))).toBe(false);
+  });
+});
+
+describe('readFindingsBridgePending', () => {
+  const readPending = (options: Parameters<typeof readFindingsBridgePending>[0] = {}) =>
+    readFindingsBridgePending({ runsDir, now: () => NOW.getTime(), ...options });
+  const writeWatermark = (body: unknown): void => {
+    mkdirSync(dir(), { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir(), 'findings-bridge.json'), typeof body === 'string' ? body : JSON.stringify(body), { mode: 0o600 });
+  };
+  const writeReceipt = (id: string, outcome: string, over: Record<string, unknown> = {}): void => {
+    const patches = join(dir(), 'patches');
+    mkdirSync(patches, { recursive: true, mode: 0o700 });
+    writeFileSync(join(patches, `${id}.receipt.json`), JSON.stringify({
+      v: 1, id, outcome, rowids: [1], senderId: SENDER,
+      completedAt: NOW.toISOString(), sha256: 'a'.repeat(64), parts: 1, bytes: 10, ...over,
+    }), { mode: 0o600 });
+  };
+
+  it('reads an absent watermark as rowid 0 with no pass timestamp', () => {
+    const read = readPending();
+    expect(read).toMatchObject({
+      state: 'ok', lastRowid: 0, watermarkAt: null,
+      owed: [], owedPatches: [], inboxState: 'missing', receiptsState: 'missing',
+      receiptsFull: false, windowed: false, coverageGap: false,
+    });
+  });
+
+  it('owes every postable row past the watermark, answered rows included', () => {
+    seed(11, 'gate is red');
+    seed(12, 'PATCH-BEGIN fake');
+    seed(13, 'ancient', new Date(NOW.getTime() - 8 * 24 * 3_600_000));
+    seed(14, 'already mirrored');
+    bridge();
+    seed(15, 'still owed');
+    markTeammateTextsAnswered([15], runsDir, NOW);
+    const read = readPending();
+    expect(read).toMatchObject({ state: 'ok', lastRowid: 14, watermarkAt: NOW.toISOString() });
+    expect(read.owed.map(r => r.rowid)).toEqual([15]);
+    expect(read.owed[0]).toMatchObject({ senderId: SENDER, text: 'still owed' });
+  });
+
+  it('never owes rows at or below the watermark or ones the pass would refuse', () => {
+    seed(11, 'old finding');
+    bridge();
+    const read = readPending();
+    expect(read.lastRowid).toBe(11);
+    expect(read.owed).toEqual([]);
+  });
+
+  it('reports corrupt rather than silently resetting the watermark', () => {
+    seed(11, 'finding one');
+    writeWatermark('{torn');
+    const read = readPending();
+    expect(read.state).toBe('corrupt');
+    expect(read.lastRowid).toBeNull();
+    expect(read.owed).toEqual([]);
+    expect(read.owedPatches).toEqual([]);
+  });
+
+  it('owes verified patch announcements the ring does not cover', () => {
+    writeReceipt('owed-patch', 'verified');
+    writeReceipt('announced-patch', 'verified');
+    writeReceipt('failed-patch', 'rejected', { reason: 'hash-mismatch' });
+    writeWatermark({ v: 1, lastRowid: 0, announcedPatchIds: ['announced-patch'], at: NOW.toISOString() });
+    const read = readPending();
+    expect(read.state).toBe('ok');
+    expect(read.owedPatches.map(p => p.id)).toEqual(['owed-patch']);
+    expect(read.owedPatches[0]).toMatchObject({ senderId: SENDER, completedAt: NOW.toISOString() });
+    expect(read.receiptsState).toBe('healthy');
+  });
+
+  it('never owes expired or announced-past patch receipts', () => {
+    writeReceipt('expired-patch', 'verified', { completedAt: new Date(NOW.getTime() - 8 * 24 * 3_600_000).toISOString() });
+    writeWatermark({ v: 1, lastRowid: 0, announcedPatchIds: [], at: NOW.toISOString() });
+    const read = readPending();
+    expect(read.owedPatches).toEqual([]);
+  });
+
+  it('flags the bridge coverage gap on a windowed read past the watermark', () => {
+    // Windowed read observed only rows 5005-5006 while the watermark sits at
+    // 4999: recorded rows 5000-5004 could exist unobserved — the owed set is
+    // a proven floor, not a total.
+    writeWatermark({ v: 1, lastRowid: 4999, at: NOW.toISOString() });
+    const texts = [5005, 5006].map(rowid => ({ at: NOW.toISOString(), rowid, senderId: SENDER, text: `finding ${rowid}`, ageMinutes: 0 }));
+    const readTexts = () => ({ sourceState: 'healthy' as const, texts, windowed: true as const });
+    const read = readPending({ readTexts });
+    expect(read.coverageGap).toBe(true);
+    expect(read.owed.map(r => r.rowid)).toEqual([5005, 5006]);
+    // Once the watermark reaches the observed floor the same windowed read is complete.
+    writeWatermark({ v: 1, lastRowid: 5004, at: NOW.toISOString() });
+    expect(readPending({ readTexts }).coverageGap).toBe(false);
+  });
+
+  it('honours injected inbox and receipt reads without touching the stores', () => {
+    const texts = [{ at: NOW.toISOString(), rowid: 9, senderId: SENDER, text: 'finding', ageMinutes: 0 }];
+    const read = readPending({
+      readTexts: () => ({ sourceState: 'degraded' as const, texts, skipped: 2 }),
+      readReceipts: () => ({ state: 'degraded' as const, receipts: [] }),
+    });
+    expect(read).toMatchObject({ inboxState: 'degraded', receiptsState: 'degraded', receiptsFull: false });
+    expect(read.owed.map(r => r.rowid)).toEqual([9]);
   });
 });
