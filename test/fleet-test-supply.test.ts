@@ -203,6 +203,96 @@ describe('phm fleet test-supply', () => {
     expect(report.filesScanned).toBe(2);
   });
 
+  it('--emit-candidates scans a checkout and writes only the todo partition', async () => {
+    const { dir } = fixture();
+    const root = join(dir, 'checkout');
+    mkdirSync(join(root, 'test'), { recursive: true });
+    writeFileSync(join(root, 'test', 'supply.test.ts'), [
+      "import { it, test } from 'vitest';",
+      "it('real covered case', () => {});",
+      "it.todo('declared pending case', () => {});",
+      "test('title only pending case');",
+      "test.todo('todo via options', { todo: true }, () => {});",
+      "it.skip.todo('skip wins over todo', () => {});",
+    ].join('\n'));
+    const out = join(dir, 'snap', 'candidates.json');
+    const { code, out: text } = await run(['--emit-candidates', out, '--root', root, '--repo', 'phantom']);
+    expect(code).toBe(0);
+    expect(text).toContain('test-supply candidates: 3 todo case(s)');
+    expect(text).toContain(out);
+    const written = JSON.parse(readFileSync(out, 'utf8')) as TestSupplyCase[];
+    expect(written).toEqual([
+      { repo: 'phantom', file: 'test/supply.test.ts', title: 'declared pending case' },
+      { repo: 'phantom', file: 'test/supply.test.ts', title: 'title only pending case' },
+      { repo: 'phantom', file: 'test/supply.test.ts', title: 'todo via options' },
+    ]);
+
+    // --json reports kind='candidates' and both partition counts.
+    const { code: jsonCode, out: jsonOut } = await run(['--emit-candidates', join(dir, 'snap2.json'), '--root', root, '--json']);
+    expect(jsonCode).toBe(0);
+    const report = JSON.parse(jsonOut);
+    expect(report.ok).toBe(true);
+    expect(report.kind).toBe('candidates');
+    expect(report.cases).toBe(3);
+    expect(report.todoCases).toBe(3);
+    expect(report.filesScanned).toBe(1);
+  });
+
+  it('runs --emit-existing and --emit-candidates together on one scan', async () => {
+    const { dir } = fixture();
+    const root = join(dir, 'checkout');
+    mkdirSync(join(root, 'test'), { recursive: true });
+    writeFileSync(join(root, 'test', 'supply.test.ts'), [
+      "it('real covered case', () => {});",
+      "it.todo('declared pending case', () => {});",
+    ].join('\n'));
+    const existingOut = join(dir, 'snap', 'existing.json');
+    const candidatesOut = join(dir, 'snap', 'candidates.json');
+    const { code, out: text } = await run([
+      '--emit-existing', existingOut, '--emit-candidates', candidatesOut,
+      '--root', root, '--repo', 'phantom',
+    ]);
+    expect(code).toBe(0);
+    expect(text).toContain('test-supply cases: 1 case(s)');
+    expect(text).toContain('test-supply candidates: 1 todo case(s)');
+    expect(JSON.parse(readFileSync(existingOut, 'utf8'))).toEqual([
+      { repo: 'phantom', file: 'test/supply.test.ts', title: 'real covered case' },
+    ]);
+    expect(JSON.parse(readFileSync(candidatesOut, 'utf8'))).toEqual([
+      { repo: 'phantom', file: 'test/supply.test.ts', title: 'declared pending case' },
+    ]);
+
+    // Dual emit keeps --json a single document: an array of both reports.
+    const { code: jsonCode, out: jsonOut } = await run([
+      '--emit-existing', join(dir, 'snap', 'e2.json'),
+      '--emit-candidates', join(dir, 'snap', 'c2.json'),
+      '--root', root, '--json',
+    ]);
+    expect(jsonCode).toBe(0);
+    const reports = JSON.parse(jsonOut) as { kind: string; cases: number }[];
+    expect(reports).toHaveLength(2);
+    expect(reports.map((r) => r.kind)).toEqual(['existing', 'candidates']);
+    expect(reports.every((r) => r.cases === 1)).toBe(true);
+  });
+
+  it('--emit-candidates refuses consume-side flags and missing values honestly', async () => {
+    const { candidatesPath, existingPath, queuePath, dir } = fixture();
+    const root = join(dir, 'checkout');
+    mkdirSync(root, { recursive: true });
+    const out = join(dir, 'candidates.json');
+    expect((await run(['--emit-candidates', out, '--candidates', candidatesPath])).code).toBe(2);
+    expect((await run(['--emit-candidates', out, '--existing', existingPath])).code).toBe(2);
+    expect((await run(['--emit-candidates', out, '--queue', queuePath])).code).toBe(2);
+    expect((await run(['--emit-candidates', out, '--apply'])).code).toBe(2);
+    expect((await run(['--emit-candidates'])).code).toBe(2);
+    expect((await run(['--emit-candidates', out, '--root', join(dir, 'missing')])).code).toBe(1);
+    // A bare checkout with no todo declarations emits an empty array, not an error.
+    const empty = await run(['--emit-candidates', out, '--root', root, '--json']);
+    expect(empty.code).toBe(0);
+    expect(JSON.parse(empty.out).cases).toBe(0);
+    expect(JSON.parse(readFileSync(out, 'utf8'))).toEqual([]);
+  });
+
   it('--emit-existing refuses consume-side flags and missing roots honestly', async () => {
     const { candidatesPath, existingPath, queuePath, dir } = fixture();
     const out = join(dir, 'existing.json');
