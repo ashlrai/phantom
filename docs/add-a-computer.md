@@ -193,6 +193,19 @@ and `phm node capacity` publish, projected through the node pool's own
 capacity sample would hold `memory-pressure` under, so a `pressure`
 verdict names the close-apps fix in text mode instead of letting the
 first held beat discover it.
+It also reports `capacity` — the compute offer the disk and memory
+readings feed (`ramBytes`, `slots`, `held`), the same pre-lease
+`assessNodeCapacity` read `phm node contributor status` publishes under
+`capacity`: `slots` is how many job slots this machine could offer before
+any lease or `--slots` bound applies (the lease-adjusted figure
+`phm node measure` reports is runtime state a fresh join has not minted),
+and a non-null `held` names why the offer is zero (`memory-pressure`,
+`disk-pressure`, an unmeasured read, and so on) rather than reading as a
+silent zero. The assessment reuses the reply's own disk and memory
+readings, so it costs no extra probe; an unreadable figure leaves the
+field out of `--json` and prints no text line — never a guessed number.
+Text mode names the offer or the hold in plain words, so the reply says
+what this machine can contribute at the moment it joins.
 
 A computer serving a local model through oMLX needs no `--caps` entry: opt in
 with `local-lanes.json` in the Phantom home — `~/.ashlr/local-lanes.json`, or
