@@ -45,6 +45,23 @@ describe('phm nodes --discover', () => {
     expect(out).not.toContain('laptop-two (online): not joined');
   });
 
+  it('text keeps unjoined computers out of the fleet rows — the Not joined section already names them', async () => {
+    const { code, out } = await run(['--discover'], TWO_ONLINE_ONE_OFF);
+    expect(code).toBe(0);
+    const rows = out.split('\n');
+    // A fleet row starts "<name>:" (or "<name> (this computer):"); the Not
+    // joined lines start "<name> (online|offline|unknown):". An unjoined peer
+    // must not also print as a fleet row — that would be the same machine
+    // twice, once as a wall of unknowns and once as the join command.
+    expect(rows.some(l => /^studio-mac:/.test(l))).toBe(false);
+    expect(rows.some(l => /^old-mini:/.test(l))).toBe(false);
+    expect(rows.some(l => /^laptop-two:/.test(l))).toBe(true);
+    expect(rows.some(l => /^desk-mac \(this computer\):/.test(l))).toBe(true);
+    // Without --discover there is no dedicated section, so the peers stay fleet rows.
+    const plain = await run([], TWO_ONLINE_ONE_OFF);
+    expect(plain.out.split('\n').some(l => /^studio-mac:/.test(l))).toBe(true);
+  });
+
   it('json adds discovered with the same rows', async () => {
     const { out } = await run(['--discover', '--json'], TWO_ONLINE_ONE_OFF);
     const body = JSON.parse(out) as { discovered: { name: string; joined: boolean }[]; nodes: { name: string }[] };

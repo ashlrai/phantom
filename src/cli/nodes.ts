@@ -361,10 +361,19 @@ async function cmdNodesView(args: string[], deps: NodesCliDeps): Promise<number>
   // <lane> leaves `nodes` empty, which is the one case `empty` covers.
   const empty = lane === null ? null : `No computer can take a ${lane} job now. Run \`phm nodes\` to see why.`;
   const choice = placement?.node ? [`Suggested computer: ${placement.node}. ${placement.explanation}`] : [];
+  // --discover already prints every unjoined computer under "Not joined" with
+  // the command that joins it; leaving those rows in the fleet list too would
+  // print the same machine twice — once as a row of unknowns, once as the
+  // actionable step. The main list keeps joined computers only in that mode;
+  // --json `nodes` still carries every known computer (the desktop Computers
+  // panel renders the unjoined rows grey from it). `only` keeps counting every
+  // known computer, so "Only this computer." never prints beside a "Not joined"
+  // list that names others.
+  const shown = discover ? nodes.filter(node => node.joined) : nodes;
   const only = lane === null && nodes.length === 1 && nodes[0]!.isSelf ? ['Only this computer.'] : [];
   const found = discover ? ['', discovered.length ? 'Not joined (on your Tailscale network):' : 'No computers waiting to join.',
     ...discovered.map(node => `${node.name} (${node.reachable === true ? 'online' : node.reachable === false ? 'offline' : 'unknown'}): ${node.joinCommand === null ? 'not joined; this computer has no node pool to join it' : `not joined. On ${node.name}, run: ${node.joinCommand}`}`)] : [];
-  console.log([...choice, ...(nodes.length ? nodes.map(node => line(node, unverified, omlxEndpointDown)) : empty ? [empty] : []), ...found, ...only, ...view.reasons.map(reason => `note: ${reason}`)].join('\n'));
+  console.log([...choice, ...(shown.length ? shown.map(node => line(node, unverified, omlxEndpointDown)) : empty ? [empty] : []), ...found, ...only, ...view.reasons.map(reason => `note: ${reason}`)].join('\n'));
   return 0;
 }
 
