@@ -1,0 +1,135 @@
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { runTestSupplyProbe } from '../src/core/driver/test-supply-probe.js';
+
+let dir = '';
+let root = '';
+let runsDir = '';
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'phm-test-supply-probe-'));
+  root = join(dir, 'checkout');
+  runsDir = join(dir, 'runs');
+  await mkdir(root, { recursive: true });
+});
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+const TEST_SOURCE = `import { describe, it, test } from 'vitest';
+describe('suite', () => {
+  it('implemented case', () => {});
+  test('another implemented case', () => {});
+  test.todo('declared but unwritten one');
+  test.todo('declared but unwritten two');
+  test.todo('declared but unwritten three');
+  test.todo('declared but unwritten four');
+  test.todo('declared but unwritten five');
+});
+`;
+
+async function seedCheckout(): Promise<void> {
+  await mkdir(join(root, 'test'), { recursive: true });
+  await writeFile(join(root, 'test', 'sample.test.ts'), TEST_SOURCE);
+}
+
+async function seedQueue(text: string): Promise<string> {
+  const queueDir = join(runsDir, 'queue');
+  await mkdir(queueDir, { recursive: true });
+  const queuePath = join(queueDir, 'router-queue.md');
+  await writeFile(queuePath, text);
+  return queuePath;
+}
+
+describe('runTestSupplyProbe', () => {
+  it('reports missing when the checkout root does not exist', async () => {
+    const result = await runTestSupplyProbe({ root: join(dir, 'no-such-checkout'), homeDir: dir });
+    expect(result).toEqual({ state: 'missing', root: null, supply: null });
+  });
+
+  it('reports error when the checkout root is not a directory', async () => {
+    const fileRoot = join(dir, 'a-file');
+    await writeFile(fileRoot, 'not a dir');
+    const result = await runTestSupplyProbe({ root: fileRoot, homeDir: dir });
+    expect(result.state).toBe('error');
+    expect(result.supply).toBeNull();
+    expect(result.error).toContain('not a directory');
+  });
+
+  it('reports queue-dark with measured tallies when the scan lands but no queue exists', async () => {
+    await seedCheckout();
+    const result = await runTestSupplyProbe({
+      root, homeDir: dir,
+      queuePath: join(runsDir, 'queue', 'router-queue.md'),
+    });
+    expect(result.state).toBe('queue-dark');
+    expect(result.supply).toMatchObject({
+      filesScanned: 1,
+      cases: 2,
+      todos: 5,
+      todoFiles: 1,
+      queueState: 'missing',
+    });
+    // Plan fields stay absent — the plan never ran.
+    expect(result.supply?.batches).toBeUndefined();
+    expect(result.supply?.queueIds).toBeUndefined();
+  });
+
+  it('reports probed with the dry-run plan tallies when the queue reads', async () => {
+    await seedCheckout();
+    const queuePath = await seedQueue(
+      '- DONE RQ-TESTSUPPLY-0123456789ABCDEF (P1, pool=codex-personal, tier=work, repo=phantom): minted earlier.\n',
+    );
+    const result = await runTestSupplyProbe({ root, homeDir: dir, queuePath });
+    expect(result.state).toBe('probed');
+    expect(result.supply).toMatchObject({
+      filesScanned: 1,
+      cases: 2,
+      todos: 5,
+      todoFiles: 1,
+      queueState: 'read',
+      queueIds: 1,
+    });
+    // Five todo candidates in one file clear the 4-case minimum → one batch.
+    expect(result.supply?.batches).toBe(1);
+    expect(result.supply?.withheldBelowMinimum).toBe(0);
+  });
+
+  it('withholds groups below the four-case minimum in the plan tallies', async () => {
+    await mkdir(join(root, 'test'), { recursive: true });
+    await writeFile(join(root, 'test', 'thin.test.ts'), `import { test } from 'vitest';\ntest.todo('only one');\ntest.todo('only two');\n`);
+    const queuePath = await seedQueue('');
+    const result = await runTestSupplyProbe({ root, homeDir: dir, queuePath });
+    expect(result.state).toBe('probed');
+    expect(result.supply).toMatchObject({
+      todos: 2,
+      todoFiles: 1,
+      queueState: 'read',
+      batches: 0,
+      withheldBelowMinimum: 1,
+    });
+  });
+
+  it('reports too-large when the queue exceeds the gate bound', async () => {
+    await seedCheckout();
+    const queuePath = join(runsDir, 'queue', 'router-queue.md');
+    await mkdir(join(runsDir, 'queue'), { recursive: true });
+    await writeFile(queuePath, 'x'.repeat(1024 * 1024 + 1));
+    const result = await runTestSupplyProbe({ root, homeDir: dir, queuePath });
+    expect(result.state).toBe('queue-dark');
+    expect(result.supply?.queueState).toBe('too-large');
+  });
+
+  it('never leaks titles or paths into the result — counts only', async () => {
+    await seedCheckout();
+    const queuePath = await seedQueue('');
+    const result = await runTestSupplyProbe({ root, homeDir: dir, queuePath });
+    expect(result.state).toBe('probed');
+    const serialized = JSON.stringify(result.supply);
+    expect(serialized).not.toContain('declared but unwritten');
+    expect(serialized).not.toContain('sample.test.ts');
+  });
+});

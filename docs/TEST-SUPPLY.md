@@ -197,7 +197,30 @@ title}` evidence — `review-signals.jsonl` journals finding counts only,
 never bodies or paths, and the CI flake journals name tests that
 already exist — so candidates beyond todo declarations must still be
 derived by an agent from evidence it can name and written to the JSON
-inputs above. No scheduled consumer runs the gate either.
+inputs above.
+
+A scheduled consumer now exists but only half-closes the loop: the
+daemon's `test-supply-probe` off-tick job (self-improvement cadence,
+every twentieth maintenance tick while `foundry.selfImprove` is armed)
+runs the gate's dry-run half in a child process — the same
+`inventoryTestCases` scan the `--emit-*` flags use, the same bounded
+queue read, and the pure `planTestSupply` preview — then journals one
+`{v:1, at, state, scanned, signals[], detail, supply?}` row per pass to
+`metrics/improve-test-supply-probe.jsonl`
+(`src/core/improve/test-supply-probe-pass-journal.ts`). The scan
+self-throttles to once per `TEST_SUPPLY_PROBE_MIN_INTERVAL_MS` (24h)
+against the journal's newest scanned row; cadence passes inside the
+interval journal a `fresh` heartbeat without spawning. The supply block
+carries counts only — files scanned/skipped, implemented and todo-mode
+cases, todo files, truncation flags, the queue read state, and (when the
+queue read landed) the plan's batch/withhold/drop tallies and live
+`RQ-TESTSUPPLY-` id count — never titles, paths or queue text. What it
+does not do is apply: nothing turns a reviewed plan into queued
+`RQ-TESTSUPPLY-` lines unattended, and recurring adverse signals
+(`pass-error`, `src-queue-<state>`, `scan-truncated`) surface through
+`testSupplyProbePassBacklogItems` in `phm improve discover` while they
+are still occurring. The starvation item itself now quotes the probe's
+newest measured supply when the journal holds a scanned row.
 
 Until a minted id lands, `phm improve discover` keeps reporting the gap:
 `src/core/improve/test-supply-backlog.ts` reads the runs dir's retained

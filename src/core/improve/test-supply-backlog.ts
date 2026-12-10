@@ -15,9 +15,11 @@
  * triples from the checkout's own todo-mode vitest declarations — but
  * no journal records missing-case evidence for the other classes
  * (review-signals.jsonl journals finding counts only, never bodies or
- * paths; the CI flake journals name tests that already exist), and no
- * scheduled consumer runs the gate, so a human or agent must still
- * assemble the remaining evidence files by hand. Until a minted id
+ * paths; the CI flake journals name tests that already exist), and the
+ * only scheduled consumer — the daemon's test-supply-probe job —
+ * dry-runs the plan and journals tallies without ever applying it, so
+ * a human or agent must still assemble the remaining evidence files by
+ * hand and run the gate. Until a minted id
  * lands, nothing reads the gap, so a designed work supply — regression
  * tests minted from real evidence — could starve forever without a
  * signal. testSupplyBacklogItems carries the reading into
@@ -50,6 +52,8 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import { latestTestSupplyProbeSupply } from './test-supply-probe-pass-journal.js';
+import type { TestSupplyProbeSupply } from '../driver/test-supply-probe.js';
 
 /** router-queue.md retained window — the RQ-TESTSUPPLY census shares it. */
 export const TEST_SUPPLY_QUEUE_TAIL_BYTES = 8 * 1024 * 1024;
@@ -81,24 +85,35 @@ interface SupplyEvidence {
   testSupplyIds: number;
   /** The bounded tail truncated — the census then covers the retained window only. */
   truncated: boolean;
+  /**
+   * The scheduled probe's newest measured supply block, when the pass
+   * journal holds a scanned row — the item's measured-evidence upgrade.
+   * Null is unknown (no scan yet, or the journal unreadable), never a
+   * guessed zero.
+   */
+  probe: { at: string; supply: TestSupplyProbeSupply } | null;
 }
 
 /**
  * Gather the supply evidence. Returns null when the queue corpus is
- * unreadable — the feed then emits nothing rather than guessing.
+ * unreadable — the feed then emits nothing rather than guessing. The
+ * probe journal read is independent evidence: its failure degrades to
+ * null (unknown), never to a failed feed.
  */
-async function gatherSupplyEvidence(queuePath: string): Promise<SupplyEvidence | null> {
+async function gatherSupplyEvidence(queuePath: string, runsDir: string): Promise<SupplyEvidence | null> {
   const queue = await readLedgerTail(queuePath, TEST_SUPPLY_QUEUE_TAIL_BYTES);
   if (queue.state !== 'read') return null;
+  const probe = await latestTestSupplyProbeSupply(undefined, { runsDir }).catch(() => null);
   return {
     testSupplyIds: new Set(queue.text.match(TESTSUPPLY_JOB_ID) ?? []).size,
     truncated: queue.truncated,
+    probe,
   };
 }
 
-const EVIDENCE = 'The evidence is the runs dir\'s queue/router-queue.md (~/.ashlr-runs or $ASHLR_RUNS_DIR) read through a bounded tail, read together with the seam\'s own source: src/core/driver/test-supply.ts generateTestSupply/planTestSupply is a pure planner, src/core/driver/restock.ts restockTestQueue is its persist wrapper, and src/core/driver/test-supply-run.ts behind `phm fleet test-supply` is the reviewed production caller — it loads caller-supplied JSON evidence and, with --apply, calls restockTestQueue under the shared research-digest lock. A candidate producer now exists for one evidence class — `phm fleet test-supply --emit-candidates` scans the checkout and writes the todo-mode declarations --candidates consumes — but no journal records missing-case {file, title} evidence for the other classes and no scheduled consumer runs the gate, so feeding still needs a human or agent to assemble and review the inputs. A minted RQ-TESTSUPPLY- id persists on its queue row (READY, then CLAIMED/DONE/DROPPED) inside the retained window, so the census is the starvation reading.';
+const EVIDENCE = 'The evidence is the runs dir\'s queue/router-queue.md (~/.ashlr-runs or $ASHLR_RUNS_DIR) read through a bounded tail, read together with the seam\'s own source: src/core/driver/test-supply.ts generateTestSupply/planTestSupply is a pure planner, src/core/driver/restock.ts restockTestQueue is its persist wrapper, and src/core/driver/test-supply-run.ts behind `phm fleet test-supply` is the reviewed production caller — it loads caller-supplied JSON evidence and, with --apply, calls restockTestQueue under the shared research-digest lock. A candidate producer now exists for one evidence class — `phm fleet test-supply --emit-candidates` scans the checkout and writes the todo-mode declarations --candidates consumes — but no journal records missing-case {file, title} evidence for the other classes, and the scheduled consumer that now exists (the daemon\'s test-supply-probe job, journaling to metrics/improve-test-supply-probe.jsonl) only dry-runs the plan — nothing applies it unattended. A minted RQ-TESTSUPPLY- id persists on its queue row (READY, then CLAIMED/DONE/DROPPED) inside the retained window, so the census is the starvation reading.';
 
-const NO_CHANGE = 'If the supply has since been fed — RQ-TESTSUPPLY- lines appear in router-queue.md, a candidate producer and cadence are recorded, or the runs dir describes a different fleet install — or queueing regression-test work needs an owner decision this session cannot make, report no-change and name the evidence.';
+const NO_CHANGE = 'If the supply has since been fed — RQ-TESTSUPPLY- lines appear in router-queue.md, a candidate producer and an apply-time consumer are recorded, or the runs dir describes a different fleet install — or queueing regression-test work needs an owner decision this session cannot make, report no-change and name the evidence.';
 
 function boundNote(truncated: boolean): string {
   return truncated
@@ -106,13 +121,35 @@ function boundNote(truncated: boolean): string {
     : '';
 }
 
+/**
+ * The measured-evidence sentence: quote the scheduled probe's newest
+ * scanned row when the pass journal holds one — files, cases, todo
+ * candidates and (when the queue read landed) the dry-run plan's
+ * tallies — or state plainly that no scan has completed yet. Unknown
+ * stays unknown; the probe's own tallies are counts only.
+ */
+function probeNote(probe: SupplyEvidence['probe']): string {
+  if (probe === null) {
+    return ' The scheduled probe\'s pass journal holds no scanned row yet, so the supply measurement is unknown — not zero.';
+  }
+  const s = probe.supply;
+  const scan = `its newest scan (${probe.at}) inventoried ${s.filesScanned} test file(s) holding ${s.cases} implemented case(s) and found ${s.todos} todo-mode candidate(s) across ${s.todoFiles} file(s)${s.truncatedFiles || s.truncatedBytes ? ' — truncated at an inventory bound, so these are lower bounds' : ''}`;
+  if (s.queueState !== 'read') {
+    return ` The scheduled probe's pass journal records that ${scan}; its queue read reported '${s.queueState}', so the plan preview did not run.`;
+  }
+  const plan = `the dry-run plan previewed ${s.batches ?? 'unknown'} batch(es) that would mint — ${s.withheldBelowMinimum ?? 'unknown'} group(s) withheld below the 4-case minimum, ${s.withheldAlreadyQueued ?? 'unknown'} withheld already-queued, ${s.droppedAlreadyKnown ?? 'unknown'} candidate(s) dropped already-known, ${s.droppedFileBusy ?? 'unknown'} dropped file-busy, ${s.droppedInvalidInput ?? 'unknown'} dropped invalid-input, against ${s.queueIds ?? 'unknown'} live RQ-TESTSUPPLY- queue id(s)`;
+  return ` The scheduled probe's pass journal records that ${scan}; ${plan}.`;
+}
+
 function dormantPrompt(evidence: SupplyEvidence): string {
   return [
     'Phantom\'s regression-test supply is reachable but unfed: src/core/driver/test-supply.ts generateTestSupply mints RQ-TESTSUPPLY-<digest> P1 lines — batches of 4-8 missing test cases for one .test.* file ("Add tests to <file> for: <titles>", pool=codex-personal, tier=work, src=leader) — src/core/driver/restock.ts restockTestQueue wraps it for the caller to persist under the queue lock, and the reviewed gate `phm fleet test-supply` is now the production caller — but the retained queue/router-queue.md window still holds no RQ-TESTSUPPLY- job id: the designed supply has never queued work.',
     '',
-    'generateTestSupply(input) takes caller-supplied candidates ({repo, file, title} triples naming cases that should exist), the repository\'s existing cases, files targeted by other active jobs, and a fresh full-queue snapshot; it dedups against existing cases and the queue, groups at most one batch per file, skips files any READY/CLAIMED/RUNNING row already targets, requires at least 4 remaining cases per file, and returns - READY lines of at most 8 cases each. restockTestQueue returns { queue, added } — the caller holds the queue lock and persists once, the same caller-owned contract restockQueue documents for the research seam. The consumer half is wired: `phm fleet test-supply --candidates <json> --existing <json> [--active <json>] [--queue <md>]` dry-runs the plan with full drop/withhold diagnostics, and `--apply` calls restockTestQueue under the shared research-digest lock and persists once (docs/TEST-SUPPLY.md). The producer half now covers one evidence class: `--emit-existing` and `--emit-candidates` scan a checkout\'s vitest declarations into both inputs — candidates are the todo-mode cases (test.todo/it.todo, title-only calls, {todo:true} options), the declared-but-non-verifying tests the supply exists to implement. What is still missing is producers for the other evidence classes — no journal records missing-case {file, title} evidence (review-signals.jsonl journals finding counts only, never bodies or paths; the CI flake journals name tests that already exist and flake) — and no scheduled consumer runs the gate.',
+    'generateTestSupply(input) takes caller-supplied candidates ({repo, file, title} triples naming cases that should exist), the repository\'s existing cases, files targeted by other active jobs, and a fresh full-queue snapshot; it dedups against existing cases and the queue, groups at most one batch per file, skips files any READY/CLAIMED/RUNNING row already targets, requires at least 4 remaining cases per file, and returns - READY lines of at most 8 cases each. restockTestQueue returns { queue, added } — the caller holds the queue lock and persists once, the same caller-owned contract restockQueue documents for the research seam. The consumer half is wired: `phm fleet test-supply --candidates <json> --existing <json> [--active <json>] [--queue <md>]` dry-runs the plan with full drop/withhold diagnostics, and `--apply` calls restockTestQueue under the shared research-digest lock and persists once (docs/TEST-SUPPLY.md). The producer half now covers one evidence class: `--emit-existing` and `--emit-candidates` scan a checkout\'s vitest declarations into both inputs — candidates are the todo-mode cases (test.todo/it.todo, title-only calls, {todo:true} options), the declared-but-non-verifying tests the supply exists to implement. What is still missing is producers for the evidence classes no scan can see — no journal records missing-case {file, title} evidence (review-signals.jsonl journals finding counts only, never bodies or paths; the CI flake journals name tests that already exist and flake) — and an apply-time consumer: the daemon\'s test-supply-probe job now dry-runs the plan on the self-improvement cadence and journals the measured tallies, but nothing turns a reviewed plan into queued RQ-TESTSUPPLY- lines unattended.',
     '',
     EVIDENCE,
+    '',
+    probeNote(evidence.probe),
     '',
     'The seam is pure and caller-owned by design, and its consumer is now a reviewed gate rather than a scheduler: feeding the supply needs honest evidence, and one producer now exists — `phm fleet test-supply --emit-existing existing.json --emit-candidates candidates.json --root <checkout>` writes both inputs from the checkout\'s own vitest declarations (todo-mode cases are the candidates; everything else dedups as existing). Candidates for evidence classes no scan can see still need an agent to derive {repo, file, title} triples from evidence it can name — never invented titles — written to the JSON inputs the gate reads, then `phm fleet test-supply` dry-run reviewed before `--apply`. Minted rows are P1 dispatch work, so if unattended supply queueing needs an owner decision, surface that decision rather than silently spending; recording why the supply stays dormant is also a valid resolution — name it where the next audit reads it so this item stops re-asserting.',
     '',
@@ -148,7 +185,7 @@ export async function testSupplyBacklogItems(opts: TestSupplyItemsOptions): Prom
       return env !== undefined && env.startsWith('/') ? env : join(home, '.ashlr-runs');
     })();
     const queuePath = opts.queuePath ?? join(runsDir, 'queue', 'router-queue.md');
-    const evidence = await gatherSupplyEvidence(queuePath);
+    const evidence = await gatherSupplyEvidence(queuePath, runsDir);
     if (evidence === null || evidence.testSupplyIds > 0) return [];
     return [supplyItem('Regression-test supply seam has never queued a job', dormantPrompt(evidence), repo)];
   } catch {

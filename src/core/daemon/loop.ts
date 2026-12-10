@@ -48,7 +48,7 @@ import { resetSpendingParkDelay } from './reset-spending-park-delay.js';
 import { startLocalWorkObservation, beginLocalWorkObservation, endLocalWorkObservation, closeLocalWorkObservation } from './local-work-observation.js';
 import { countForInventory, noteResidentTickOutcome, resolveDaemonCountPreferences } from './count-preferences.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, unlinkSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DEFAULT_DIAGNOSTIC_RESLICE_DRAIN_LIMIT } from '../types.js';
 import type {
@@ -245,6 +245,7 @@ import {
   TICK_PHASE_TUNE_WEIGHTS_SYNC_MS,
   TICK_PHASE_PROMPT_EVAL_SYNC_MS,
   TICK_PHASE_RETRO_SWEEP_SYNC_MS,
+  TICK_PHASE_TEST_SUPPLY_PROBE_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
 import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot, settleOffTickSyncState } from './off-tick-jobs.js';
@@ -462,6 +463,7 @@ import {
 } from './resolution-observer-scheduler.js';
 import {
   CUTOFF_CAPTURE_DEADLINE_MS,
+  cutoffCaptureChildEnvironment,
   scheduleCutoffCheckpointCapture,
   type ScheduledCutoffCapture,
 } from './cutoff-checkpoint-scheduler.js';
@@ -1457,6 +1459,120 @@ function runNodeBridgeChild(signal: AbortSignal): Promise<Record<string, unknown
       resolveChild(typeof inert === 'string' ? skipTickPhase(inert) : summary as Record<string, unknown>);
     });
   });
+}
+
+/**
+ * One `test-supply-probe` pass in a child spawned by path
+ * (test-supply-probe-child.ts, the ready-bridge-child pattern) — the
+ * fleet checkout's inventoryTestCases
+ * scan is a synchronous multi-second parse that must never block the
+ * tick loop (measured ~7s over this checkout's ~8.8k test files). The
+ * pass self-throttles against the pass journal's newest scanned row to
+ * one scan per TEST_SUPPLY_PROBE_MIN_INTERVAL_MS; cadence passes inside
+ * the interval journal a 'fresh' heartbeat without spawning. The child
+ * prints one JSON TestSupplyProbeResult line; a spawn failure, non-zero
+ * exit or unparseable output journals pass-error and throws so the
+ * phase settles degraded. Journaling is best-effort: a journal problem
+ * never surfaces as a pass failure.
+ */
+async function runTestSupplyProbeTick(signal: AbortSignal): Promise<unknown> {
+  const { TEST_SUPPLY_PROBE_MIN_INTERVAL_MS, appendTestSupplyProbePass, appendTestSupplyProbePassError, latestTestSupplyProbeScanMs } =
+    await import('../improve/test-supply-probe-pass-journal.js');
+  const journalError = (detail: string): void => {
+    try { appendTestSupplyProbePassError(detail); } catch { /* pass journal is observability only */ }
+  };
+  const lastScanMs = await latestTestSupplyProbeScanMs().catch(() => null);
+  if (signal.aborted) return skipTickPhase('test-supply-probe: aborted');
+  if (lastScanMs !== null && Date.now() - lastScanMs < TEST_SUPPLY_PROBE_MIN_INTERVAL_MS) {
+    try { appendTestSupplyProbePass({ state: 'fresh', root: null, supply: null }); } catch { /* pass journal is observability only */ }
+    return skipTickPhase('test-supply-probe: fresh');
+  }
+  // No fleet checkout ⇒ the probe's designed 'missing' answer needs no
+  // child: journal it directly. This also keeps test processes (fixture
+  // HOME has no ~/Projects/ashlrai/phantom) from spawning a child whose
+  // .ts entry cannot resolve under vitest's module runner — the same
+  // reason node-bridge gates its spawn on node-bridge.json. The path
+  // mirrors defaultTestSupplyCasesRoot (~/Projects/ashlrai/phantom)
+  // inline so the driver cluster stays out of this module's import
+  // closure; a convention drift only costs an extra spawn — the child
+  // still classifies the real answer. Any other stat outcome still
+  // spawns so the child classifies it ('error' on a non-directory
+  // root, 'probed'/'queue-dark' on a real checkout).
+  const checkoutRoot = join(homedir(), 'Projects', 'ashlrai', 'phantom');
+  let checkoutAbsent = false;
+  try {
+    statSync(checkoutRoot);
+  } catch (err) {
+    checkoutAbsent = (err as NodeJS.ErrnoException)?.code === 'ENOENT';
+  }
+  if (checkoutAbsent) {
+    try { appendTestSupplyProbePass({ state: 'missing', root: null, supply: null }); } catch { /* pass journal is observability only */ }
+    return skipTickPhase('test-supply-probe: missing');
+  }
+  // Spawn the child by path — the same pattern runNodeBridgeChild uses —
+  // so the synchronous multi-second scan runs out of process and the
+  // driver scan stays out of this module's import closure.
+  const entry = fileURLToPath(new URL(import.meta.url.endsWith('.ts')
+    ? '../driver/test-supply-probe-child.ts' : '../driver/test-supply-probe-child.js', import.meta.url));
+  // The child's env is the cutoff-capture allowlist plus ASHLR_RUNS_DIR —
+  // the queue path resolves through it, so a custom runs dir must reach
+  // the child or the plan reads the wrong router-queue.md.
+  const childEnv = cutoffCaptureChildEnvironment();
+  const runsDirEnv = process.env['ASHLR_RUNS_DIR'];
+  if (runsDirEnv !== undefined && runsDirEnv.startsWith('/') && !runsDirEnv.includes('\0')) {
+    childEnv['ASHLR_RUNS_DIR'] = runsDirEnv;
+  }
+  let text: string;
+  try {
+    text = await new Promise<string>((resolveChild, rejectChild) => {
+    const child = spawnChildProcess(process.execPath, [...childRuntimeArgs(), entry], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: childEnv,
+      windowsHide: true,
+    });
+    let out = '';
+    let hardKill: ReturnType<typeof setTimeout> | undefined;
+    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => { if (out.length < 65_536) out += chunk; });
+    const abort = () => {
+      child.kill('SIGTERM');
+      hardKill = setTimeout(() => child.kill('SIGKILL'), 2_000);
+      hardKill.unref();
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    const done = () => { signal.removeEventListener('abort', abort); if (hardKill) clearTimeout(hardKill); };
+    child.once('error', (error) => { done(); rejectChild(error); });
+    child.once('close', (code) => {
+      done();
+      if (signal.aborted) return rejectChild(signal.reason);
+      if (code !== 0) return rejectChild(new Error(`test-supply-probe child exited ${code}`));
+      resolveChild(out);
+    });
+    });
+  } catch (error) {
+    // The child never reported — journal the failure before the phase
+    // wrapper settles it, so a dead spawn leaves a durable trace.
+    journalError(`test-supply-probe child failed: ${String(error instanceof Error ? error.message : error).slice(0, 160)}`);
+    throw error;
+  }
+  let result: unknown;
+  try { result = JSON.parse(text); } catch { /* reported below */ }
+  const state = (result as Record<string, unknown> | null)?.['state'];
+  if (result === null || typeof result !== 'object' || typeof state !== 'string') {
+    const detail = 'test-supply-probe child printed no result';
+    journalError(detail);
+    throw new Error(detail);
+  }
+  // The child reports its own state:'error' inside a well-formed result;
+  // the journal records whatever it reported before the phase verdict.
+  try { appendTestSupplyProbePass(result as Parameters<typeof appendTestSupplyProbePass>[0]); } catch { /* pass journal is observability only */ }
+  if (state === 'missing' || state === 'fresh') return skipTickPhase(`test-supply-probe: ${state}`);
+  if (state === 'queue-dark') {
+    const queueState = (result as { supply?: { queueState?: string } | null }).supply?.queueState;
+    if (queueState === 'missing') return skipTickPhase('test-supply-probe: queue-missing');
+    throw new Error(`test-supply-probe queue read ${queueState ?? 'unknown'}`);
+  }
+  if (state === 'error') throw new Error(`test-supply-probe: ${(result as { error?: string }).error ?? 'probe failed'}`);
+  return null;
 }
 
 function shadowSeatRouteBeside(cfg: AshlrConfig, item: WorkItem, backend: string): void {
@@ -5938,6 +6054,17 @@ export async function tick(
           result.state === 'swept' ? 'ok' : result.state === 'error' ? 'error' : 'skipped',
           `retro-sweep-sync: ${result.state}`);
       }, { deadlineMs: TICK_PHASE_RETRO_SWEEP_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Scheduled consumer for the test-supply gate: run the supply
+      // probe's dry-run half (checkout inventory + bounded queue read +
+      // planTestSupply preview) on the self-improvement cadence, in a
+      // child process because the synchronous scan is multi-second.
+      // Self-throttles to one scan per day against its own pass
+      // journal; every pass journals a row — 'fresh' heartbeats
+      // included — so recurring scan/queue failures become backlog
+      // evidence via testSupplyProbePassBacklogItems.
+      launchOffTickJob('test-supply-probe', async signal => {
+        return runTestSupplyProbeTick(signal);
+      }, { deadlineMs: TICK_PHASE_TEST_SUPPLY_PROBE_MS, parentSignal: opts.signal, log: phaseLog });
     } else {
       await runPhase('reflection', TICK_PHASE_REFLECTION_MS, run);
     }
