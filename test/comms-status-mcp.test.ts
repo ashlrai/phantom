@@ -59,6 +59,7 @@ const status = (over: Partial<OwnerCommsStatus> = {}): OwnerCommsStatus => ({
   awaitingReply: 1,
   undeliveredReplies: 0,
   pendingMirrors: 0,
+  pendingPlanReplies: 0,
   receiptsCoverage: null,
   archivesCoverage: { archives: 0, skipped: 0 },
   adapters: [{
@@ -118,6 +119,7 @@ describe('ashlr_comms_status read', () => {
     expect(page['awaitingReply']).toBe(0);
     expect(page['undeliveredReplies']).toBe(0);
     expect(page['pendingMirrors']).toBe(0);
+    expect(page['pendingPlanReplies']).toBe(0);
     expect(page['kill']).toBe(false);
     expect(page['paused']).toBe(false);
 
@@ -151,6 +153,9 @@ describe('ashlr_comms_status read', () => {
     expect(page['undeliveredReplies']).toBeNull();
     expect(page['pendingMirrors']).toBeNull();
     expect(page['receiptsCoverage']).toBeNull();
+    // The reply ledger is a separate store: an unreadable thread never
+    // hides its verdict — a verified-absent ledger is still a real 0.
+    expect(page['pendingPlanReplies']).toBe(0);
     // Adapters and the reply gap are independent reads and still report.
     expect(Array.isArray(page['adapters'])).toBe(true);
     expect(Array.isArray(page['replyGap'])).toBe(true);

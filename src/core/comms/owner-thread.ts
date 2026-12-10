@@ -46,6 +46,7 @@ import {
   type OwnerThreadSettings,
 } from './owner-channel.js';
 import { ownerThreadViewPredicate, type OwnerThreadReadFilter } from './owner-thread-view.js';
+import { readOwnerReplyLedger } from './owner-reply-ledger.js';
 import {
   findArchivedOwnerInbound,
   latestArchivedOwnerInbound,
@@ -159,6 +160,24 @@ export interface OwnerCommsStatus {
    * archive scan itself failed — `awaitingReply` then covers the live
    * window only and the archived side stays unknown. */
   archivesCoverage: OwnerThreadArchiveCoverage | null;
+  /** Additive: PLAN-LOG reply sends the owner-reply ledger still records
+   * 'pending' — `<runsDir>/leader/owner-reply.json`, the per-entry send
+   * state `phm owner reply` and the owner-live tick's plan-reply leg write
+   * under the `plan-<16 hex>` reply ids. The send marks 'pending' before
+   * `transport.deliver` and only a 'refused' verdict deletes the key, so a
+   * crash or thrown deliver between the two writes leaves 'pending'
+   * forever and every later pass answers 'Previous send is unconfirmed;
+   * not sending twice.' — this count names that stuck-send debt the
+   * unified inbox's `owner-reply` source itemizes as
+   * `owner-reply-unconfirmed`. Read through the same
+   * `readOwnerReplyLedger` leaf the inbox serves, under the same runs
+   * dir, in its own try so an unreadable ledger degrades only this count
+   * and never the thread's: 'missing' (a verified-absent file — no send
+   * was ever recorded) is a real 0, 'unavailable' or a throwing read
+   * stays null — unknown, never an invented empty ledger. The ledger
+   * keeps no timestamps and no reply text, so the count is the
+   * pending-id total alone. */
+  pendingPlanReplies: number | null;
 }
 
 function clock(options: OwnerThreadOptions): number {
@@ -1097,12 +1116,22 @@ export function readOwnerCommsStatus(options: OwnerThreadOptions): OwnerCommsSta
     receiptsCoverage = undelivered.coverage;
     pendingMirrors = state.pendingMirror?.length ?? 0;
   } catch { /* unreadable thread: all counts stay null, never a fabricated 0 */ }
+  // The PLAN-LOG reply ledger is a separate store from the thread, so it
+  // keeps its own try: an unreadable ledger degrades only this count and a
+  // damaged thread never hides it. 'missing' is a verified-absent file —
+  // no send was ever recorded, a real 0; 'unavailable' stays null.
+  let pendingPlanReplies: number | null = null;
+  try {
+    const ledger = readOwnerReplyLedger(options.runsDir);
+    pendingPlanReplies = ledger.status === 'ok' ? ledger.pending.length
+      : ledger.status === 'missing' ? 0 : null;
+  } catch { /* unreadable ledger: stays null, never a fabricated 0 */ }
   return {
     schema: 'comms.owner-thread.status.v1',
     claimKey: OWNER_THREAD_CLAIM_KEY,
     threadId: OWNER_THREAD_ID,
     kill, paused: hold, messages, awaitingReply, undeliveredReplies, pendingMirrors,
-    receiptsCoverage, archivesCoverage,
+    receiptsCoverage, archivesCoverage, pendingPlanReplies,
     adapters: listAdapterStatus(options.settings, kill, hold),
     replyGap: teammateReplyGapFromInbox(clock(options), options.runsDir),
   };
