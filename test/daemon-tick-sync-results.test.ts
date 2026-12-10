@@ -10,6 +10,8 @@ import { reflectionPassJournalPath } from '../src/core/improve/reflection-pass-j
 import { judgePlaybookPassJournalPath } from '../src/core/improve/judge-playbook-pass-journal.js';
 import { retroSweepPassJournalPath } from '../src/core/improve/retro-sweep-pass-journal.js';
 import { routeShadowEvalPassJournalPath } from '../src/core/improve/route-shadow-eval-pass-journal.js';
+import { ciRerunPassJournalPath } from '../src/core/improve/ci-rerun-pass-journal.js';
+import type { CiRerunPassRepoStatus } from '../src/core/improve/ci-rerun-pass-journal.js';
 
 const healthyReflection = () => ({
   report: { swarmsAnalyzed: 4, swarmsDone: 3, swarmsFailed: 1, successRate: 0.75, totalCostUsd: 1.5 }, reportPath: '/learn/reports/1.json',
@@ -35,7 +37,7 @@ const mocks = vi.hoisted(() => ({
   routeShadowSync: vi.fn(async () => ({ state: 'read' })),
   retroSweepSync: vi.fn(async () => ({ state: 'swept' })),
   evalPrsExport: vi.fn(async (): Promise<{ state: string; detail?: string }> => ({ state: 'written' })),
-  ciRerun: vi.fn(async (): Promise<{ lastRunAt: string; status: string; repos: Record<string, { passError?: string }> }> => ({ lastRunAt: '2026-01-01T00:00:00.000Z', status: 'ok', repos: {} })),
+  ciRerun: vi.fn(async (): Promise<{ lastRunAt: string; status: string; repos: Record<string, CiRerunPassRepoStatus> }> => ({ lastRunAt: '2026-01-01T00:00:00.000Z', status: 'ok', repos: {} })),
   modelRaceSync: vi.fn(async (): Promise<{ raced: boolean; reason: string }> => ({ raced: false, reason: 'no-candidates' })),
 }));
 vi.mock('../src/core/daemon/activation-permit.js', () => ({ consumeDaemonActivationPermit: () => ({ authorized: true, required: false, reason: 'test-authorized' }), isDaemonActivationCapability: () => true }));
@@ -381,6 +383,13 @@ it('settles ci-rerun degraded when a repo pass reports passError', async () => {
     lastStatus: 'degraded',
     lastError: 'ci-rerun: org/repo: analysis unavailable',
   });
+  // ...and the completed pass journaled its adverse row BEFORE the
+  // passError throw — the per-repo tallies and failing repo names the
+  // tick ledger's joined error string never carries across passes.
+  const rows = (await readFile(ciRerunPassJournalPath(), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(rows.at(-1)).toMatchObject({ state: 'degraded', signals: ['repo-pass-error'] });
+  expect(rows.at(-1)!.detail).toContain('failRepos=org/repo');
+  expect(rows.at(-1)!.detail).toContain('err=analysis unavailable');
 }, 20_000);
 
 it('keeps a clean ci-rerun pass settling ok', async () => {
@@ -392,6 +401,53 @@ it('keeps a clean ci-rerun pass settling ok', async () => {
   const result = await tickCiRerun();
   expect(result.reason).toBe('ok');
   expect(await settled('ci-rerun')).toMatchObject({ lastStatus: 'ok' });
+  // ...and the completed pass journaled its heartbeat row — the pass
+  // verdict is recorded evidence, not silence.
+  const rows = (await readFile(ciRerunPassJournalPath(), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[] });
+  expect(rows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
+}, 20_000);
+
+it('journals ci-rerun adverse pass signals the tick settle cannot carry', async () => {
+  clearCadence();
+  // Analyzer partial-input errors, a kill-gated enqueue path and a
+  // saturated hourly budget are degraded evidence inside a completed
+  // pass — no repo passError, so the run still settles ok, but the
+  // journaled row names each signal for the recurring fold.
+  mocks.ciRerun.mockResolvedValue({
+    lastRunAt: '2026-01-01T00:00:00.000Z', status: 'ok',
+    repos: {
+      'org/repo': { errors: ['check runs truncated'], queueBlocked: 'kill-on-or-unknown', skippedCap: 3 },
+      'org/other': {},
+    },
+  });
+  const result = await tickCiRerun();
+  expect(result.reason).toBe('ok');
+  expect(await settled('ci-rerun')).toMatchObject({ lastStatus: 'ok' });
+  const rows = (await readFile(ciRerunPassJournalPath(), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(rows.at(-1)).toMatchObject({
+    state: 'degraded',
+    signals: ['repo-errors', 'queue-blocked', 'cap-saturated'],
+  });
+  expect(rows.at(-1)!.detail).toContain('repoErrs=1');
+  expect(rows.at(-1)!.detail).toContain('blocked=kill-on-or-unknown');
+  expect(rows.at(-1)!.detail).toContain('skipCap=3');
+}, 20_000);
+
+it('journals a ci-rerun pass-error row when the pass throws before reporting', async () => {
+  clearCadence();
+  // runCiRerunMaintenance's per-repo catch isolates repo failures; a
+  // throw here means a status-file write failure or a stage outside the
+  // per-repo try — the job journals the throw as pass-error, then the
+  // tick wrapper settles degraded.
+  mocks.ciRerun.mockRejectedValue(new Error('ci-rerun status write blew up'));
+  const result = await tickCiRerun();
+  expect(result.reason).toBe('ok');
+  const job = await settled('ci-rerun');
+  expect(job?.lastStatus).toBe('degraded');
+  expect(job?.lastError ?? '').toContain('ci-rerun status write blew up');
+  const rows = (await readFile(ciRerunPassJournalPath(), 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(rows.at(-1)).toMatchObject({ state: 'error', signals: ['pass-error'] });
+  expect(rows.at(-1)!.detail).toContain('ci-rerun status write blew up');
 }, 20_000);
 
 const tickModelRace = async (): Promise<DaemonTick> => {
