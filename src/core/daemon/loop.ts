@@ -5938,15 +5938,45 @@ export async function tick(
       // deterministically across concurrent live experiments; lines
       // already labeled or already dispatched are never touched. The
       // journal is chain-verified first: unverifiable exposure stamps
-      // nothing. Best-effort; launchOffTickJob keeps it single-flight.
+      // nothing. Every completed pass also journals one bounded row to
+      // metrics/improve-experiment-stamp.jsonl — healthy passes included,
+      // so the journal doubles as the pass's heartbeat — carrying the
+      // three source read states and the plan/apply tallies; a dark
+      // evidence pipeline (an unverifiable experiment journal, an absent
+      // or unreadable queue, a failed jobs-ledger executed-set read, an
+      // exhausted apply) now leaves recurring adverse rows
+      // (pass-error, src-journal-<state>, src-queue-<state>,
+      // src-jobs-<state>) that experiment-stamp-pass-backlog.ts folds
+      // into improve discover instead of looking identical to a healthy
+      // pass over an idle window. Best-effort; launchOffTickJob keeps it
+      // single-flight.
       launchOffTickJob('experiment-stamp', async signal => {
         const { syncExperimentStamps } = await import('../improve/experiment-stamp.js');
-        const result = await syncExperimentStamps({ signal, apply: true });
+        const { appendExperimentStampPass, appendExperimentStampPassError } = await import('../improve/experiment-stamp-pass-journal.js');
+        let result;
+        try {
+          result = await syncExperimentStamps({ signal, apply: true });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead stamp leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendExperimentStampPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
         // The sync reports per-source states instead of throwing; derive the
         // phase verdict the same way the ledger-fold syncs settle: an
         // unverifiable journal/queue/jobs read or an exhausted apply is
         // degraded, an absent journal or queue is a designed absence.
         if (signal.aborted) return skipTickPhase('experiment-stamp: aborted');
+        // Journal every completed pass — healthy, designed-absence and
+        // degraded rows alike — before the verdict mapping throws, so a
+        // degraded pass still leaves its signal evidence. A journal
+        // problem must never surface as a pass failure.
+        try {
+          appendExperimentStampPass(result);
+        } catch { /* pass journal is observability only */ }
         if (result.error !== undefined) throw new Error(`experiment-stamp: ${result.error}`);
         const degraded = ['corrupt', 'unreadable', 'not-file', 'too-large', 'error'];
         if (degraded.includes(result.journalState) || degraded.includes(result.queueState) || degraded.includes(result.jobsState)) {
