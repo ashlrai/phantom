@@ -2111,7 +2111,7 @@ import { readFindingsBridgePending, type FindingsBridgePendingRead } from './ime
 import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
 import { readChannelReceipts, CHANNEL_RECEIPT_LIMIT, type ChannelReceiptsRead } from '../fleet/channel-dedupe-store.js';
 import { CHANNEL_DEDUPE_WINDOW_MS } from '../fleet/channel-envelope.js';
-import { readTeammateResponderReceipts, type TeammateResponderRead } from './imessage-teammate-receipts.js';
+import { readTeammateResponderReceipts, TEAMMATE_RESPONDER_OPEN_REPLY_STATES, type TeammateResponderRead } from './imessage-teammate-receipts.js';
 import { teammateReplyGapFromInbox, type TeammateReplyGap } from './teammate-reply-gap.js';
 import { imessageStateDir } from '../integrations/imessage.js';
 import { readLeaderThreadUndelivered, type LeaderThreadUndeliveredRead } from '../vision/leader-thread.js';
@@ -3479,8 +3479,6 @@ function teammateTaskItems(read: NonNullable<UnifiedInboxOptions['readTeammateTa
   return { report: { state: result.state, pending: items.length }, items, coveredResultRowids };
 }
 
-/** Reply-receipt states still owed a send outcome; sent and suppressed rows are settled bookkeeping kept for dedupe. */
-const TEAMMATE_RESPONDER_OPEN_REPLIES: ReadonlySet<string> = new Set(['claimed', 'drafted', 'sending']);
 /** Work receipts whose queue append never confirmed 'queued' — a 'queued' row is ready.tsv's own pending work, already visible to the queue reads. */
 const TEAMMATE_RESPONDER_OPEN_JOBS: ReadonlySet<string> = new Set(['prepared', 'appending']);
 
@@ -3516,7 +3514,7 @@ function teammateResponderItems(read: NonNullable<UnifiedInboxOptions['readTeamm
   const nowMs = now();
   const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
   for (const row of result.replies) {
-    if (!TEAMMATE_RESPONDER_OPEN_REPLIES.has(row.state)) continue;
+    if (!TEAMMATE_RESPONDER_OPEN_REPLY_STATES.has(row.state)) continue;
     const sinceMs = row.state === 'sending' ? row.attemptedAt ?? row.at : row.at;
     const phrase = row.state === 'claimed'
       ? `reply claimed${row.claimUntil <= nowMs ? ', claim lease ended' : ''}, awaiting draft`

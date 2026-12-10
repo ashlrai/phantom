@@ -228,6 +228,26 @@ describe('channels status', () => {
       ],
       attempts: { dot: [], instinct: [] },
     }));
+    // The responder's own receipt store owes one outbound reply per open
+    // row; sent/suppressed rows are settled bookkeeping, never outbound
+    // queue — the same open set the unified inbox's teammate-responder
+    // source itemizes.
+    const reply = (rowid: number, state: string, extra: Record<string, unknown> = {}) => ({
+      rowid, senderId: 'imessage:0123456789abcdef', state,
+      at: 1763000000000 + rowid, claimUntil: 1763000000000 + rowid + 120000,
+      ...extra,
+    });
+    writeFileSync(join(ledger, 'teammate-replies.json'), JSON.stringify({
+      v: 1,
+      replies: [
+        reply(1, 'claimed'),
+        reply(2, 'drafted'),
+        reply(3, 'sending', { attemptedAt: 1763000003000 }),
+        reply(4, 'sent'),
+        reply(5, 'suppressed'),
+      ],
+      jobs: [{ hash: 'a'.repeat(64), id: 'RQ-DOT-phantom-1', repo: 'phantom', lane: 'devin', at: 1763000000000, state: 'prepared' }],
+    }));
     const status = await buildChannelsStatus({ homeDir: root, runsDir });
     const imessage = status.channels.find((c) => c.kind === 'imessage')!;
     expect(imessage.configured).toBe(true);
@@ -235,12 +255,25 @@ describe('channels status', () => {
     expect(imessage.paired).toBe(true);
     expect(imessage.ready).toBe(true);
     expect(imessage.next).toBeUndefined();
-    // queued + sending are still outbound; pending already sent, replied settled.
-    expect(imessage.pendingOutbound).toBe(2);
+    // queued + sending tasks and claimed/drafted/sending replies are still
+    // outbound; pending/replied tasks and sent/suppressed replies settled,
+    // and a prepared work receipt is a queue append, not an outbound
+    // message, so it never counts.
+    expect(imessage.pendingOutbound).toBe(5);
     // A corrupt ledger is unknown, never a guessed zero.
     writeFileSync(join(ledger, 'teammate-tasks.json'), '{broken');
     const degraded = await buildChannelsStatus({ homeDir: root, runsDir });
     expect(degraded.channels.find((c) => c.kind === 'imessage')!.pendingOutbound).toBe('unknown');
+    // A corrupt responder store is unknown the same way — the tasks count
+    // alone would pass a floor off as the whole.
+    writeFileSync(join(ledger, 'teammate-tasks.json'), JSON.stringify({
+      v: 1,
+      tasks: [task('JOB-A', 1, 'queued')],
+      attempts: { dot: [], instinct: [] },
+    }));
+    writeFileSync(join(ledger, 'teammate-replies.json'), '{broken');
+    const degradedReplies = await buildChannelsStatus({ homeDir: root, runsDir });
+    expect(degradedReplies.channels.find((c) => c.kind === 'imessage')!.pendingOutbound).toBe('unknown');
   });
 
   it('marks iMessage not-ready with the honest next step when chat.db is absent', async () => {

@@ -21,6 +21,7 @@ import {
 } from '../comms/email-drop-config.js';
 import { commsEnabled, imessageAllowlist, probeChatDb } from '../integrations/imessage.js';
 import { listTeammateTasks } from '../comms/imessage-teammate-tasks.js';
+import { readTeammateResponderReceipts, TEAMMATE_RESPONDER_OPEN_REPLY_STATES } from '../comms/imessage-teammate-receipts.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
 import { INBOUND_CHANNELS, type InboundChannel } from './channel-envelope.js';
 import { readInboxEntries } from './mason-inbox.js';
@@ -199,17 +200,27 @@ function emailPendingOutbound(config: EmailDropConfig | undefined): CountOrUnkno
  * iMessage outbound work still queued: Dot/Instinct teammate tasks reserved
  * or mid-dispatch in the `imessage.teammate-tasks.v1` ledger — the same read
  * `phm fleet imessage-tasks list` and the unified inbox's teammate-tasks
- * source serve. 'pending' tasks were already sent and await the peer's
- * result, so they are not outbound queue; a missing ledger is a verified
- * zero and an unreadable or invalid one is 'unknown', never a guessed 0.
+ * source serve — plus the teammate responder's own reply receipts still
+ * owed a send outcome (`claimed`/`drafted`/`sending`, the same open set the
+ * unified inbox's `teammate-responder` source itemizes) in
+ * `<imessageStateDir>/teammate-replies.json`. 'pending' tasks were already
+ * sent and await the peer's result and 'sent'/'suppressed' replies are
+ * settled bookkeeping, so neither is outbound queue; a missing store on
+ * either side is a verified zero and an unreadable or invalid one is
+ * 'unknown', never a guessed 0 — one leg's proven count alone would pass
+ * a floor off as the whole.
  */
 function imessagePendingOutbound(runsDir: string): CountOrUnknown {
+  let tasks: number;
   try {
-    return listTeammateTasks({ runsDir }).tasks
+    tasks = listTeammateTasks({ runsDir }).tasks
       .filter((task) => task.state === 'queued' || task.state === 'sending').length;
   } catch {
     return 'unknown';
   }
+  const replies = readTeammateResponderReceipts({ runsDir });
+  if (replies.state === 'unavailable') return 'unknown';
+  return tasks + replies.replies.filter((row) => TEAMMATE_RESPONDER_OPEN_REPLY_STATES.has(row.state)).length;
 }
 
 const BUILT_IN: ReadonlySet<InboundChannel> = new Set(['cli', 'desktop', 'page']);
