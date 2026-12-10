@@ -5816,6 +5816,10 @@ Statuses from that owner update retained jobs in cursor order with receipt time
 as `updatedAt`; when the read layer supplies `ownerKeyFor`, any sender label
 resolving to the job owner's key counts as that owner, while labels it cannot
 resolve still require exact label equality. Orphan statuses are ignored.
+Cursor order — never the receipt clock — also picks which `work.result` a job
+cites when several report it: the newest report in cursor order wins even when
+receipt clocks move backwards, and its `receivedAt` stays receipt-clock
+evidence the `--diverged` verdict compares rather than an ordering key.
 Duplicate posts and malformed work bodies are refused. The projection accepts
 any snapshot the bus store can retain (`BUS_INBOX_MAX_MESSAGES` receipts) and
 refuses one that would emit more than the feed's 1024-job wire bound. A body-level refusal
