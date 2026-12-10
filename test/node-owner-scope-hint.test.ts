@@ -431,6 +431,34 @@ describe('unrouted-job join fixes carry --watch on the standalone path', () => {
       expect(lines.at(-1)).toContain("job j1 pending — No live node belongs to owner 'acme'. Run: phm node join --owner acme --watch");
     } finally { vi.restoreAllMocks(); }
   });
+
+  it('plan text groups unrouted jobs that share one fix; distinct fixes keep their own lines', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      // Three jobs under 'acme', a scope no node serves: every route carries
+      // the same owner fix, so text plan prints them as one comma-joined
+      // line instead of repeating the sentence per job.
+      const shared = new MemoryStore();
+      const sharedNodes = new DriveNodes(shared);
+      for (const jobId of ['a1', 'a2', 'a3']) {
+        executeNodeFleet('enqueue', ['--job', jobId, '--owner', 'acme'], sharedNodes);
+      }
+      expect(await cmdNodeFleet('plan', ['--owner', 'acme'], { store: shared })).toBe(0);
+      expect(lines.at(-1)).toBe("a1, a2, a3 -> nobody. No live node belongs to owner 'acme'. Run: phm node join --owner acme --watch");
+      lines.length = 0;
+      // seed()'s j2/j3 sit under 'ops' and each carry a different fix (caps,
+      // capacity), so each keeps its own line — grouping never merges
+      // distinct reasons. (plan --owner is a single scope; j1's 'acme' owner
+      // fix is covered by the shared-fix case above.)
+      const { store } = seed();
+      expect(await cmdNodeFleet('plan', ['--owner', 'ops'], { store })).toBe(0);
+      const out = lines.at(-1)!;
+      expect(out.split('\n')).toHaveLength(2);
+      expect(out).toContain("j2 -> nobody.");
+      expect(out).toContain("j3 -> nobody.");
+    } finally { vi.restoreAllMocks(); }
+  });
 });
 
 describe('join names the other owner scopes the store knows', () => {

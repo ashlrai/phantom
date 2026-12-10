@@ -254,7 +254,9 @@ values never transit the registry, each node resolves them from its own
 custody or releases `--decline`.
 
 `phm node plan` prints one `job -> node` line per routable job, or `nobody`
-with the fix when no live node can take it. With `--owner`, the preview shows
+with the fix when no live node can take it — unrouted jobs sharing one fix
+print comma-joined on a single line, since the fix names the scope's missing
+node or caps, never the job. With `--owner`, the preview shows
 only that owner's routes. It accounts for earlier queued jobs from every
 owner when allocating shared slots, just like `pull` and `status`.
 An empty route set is not the
