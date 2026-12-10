@@ -23,19 +23,40 @@ import { runsRoot } from '../metrics/loop-collect.js';
 
 const DISPATCH_EVENTS_TAIL = 8 * 1024 * 1024;
 
-/** Tail of the runs-root dispatch journal; null when it is not a readable regular file. */
-export async function readDispatchEventsLog(runsDir?: string): Promise<string | null> {
-  return readEventsTail(join(runsDir ?? runsRoot(), 'dispatch-events.log'));
+/** A bounded tail read plus whether older bytes were cut at the cap — the
+ * same {text, truncated} shape readJobsTail and the idle-slots log read
+ * return, so a caller folding launch→finish joins can disclose a severed
+ * join instead of passing partial counts off as whole history. */
+export interface DispatchEventsWindow {
+  /** Retained tail text; null when the journal is absent or unreadable. */
+  text: string | null;
+  /** True when dispatch-events.log exceeded the tail bound; older lines were not read. */
+  truncated: boolean;
 }
 
-async function readEventsTail(path: string): Promise<string | null> {
+/** Tail of the runs-root dispatch journal; null when it is not a readable regular file. */
+export async function readDispatchEventsLog(runsDir?: string): Promise<string | null> {
+  return (await readDispatchEventsLogWindow(runsDir)).text;
+}
+
+/** The same bounded tail read, keeping the cut flag: `truncated` marks a
+ * retained tail so event-folding readers (lanes held, lane streaks) can say
+ * when launches older than the tail — and the deferred/finish events that
+ * join back to them — were not seen. `tailBytes` is injectable so tests can
+ * exercise the cut without an 8 MiB fixture. */
+export async function readDispatchEventsLogWindow(runsDir?: string, tailBytes = DISPATCH_EVENTS_TAIL): Promise<DispatchEventsWindow> {
+  return readEventsTail(join(runsDir ?? runsRoot(), 'dispatch-events.log'), tailBytes);
+}
+
+async function readEventsTail(path: string, maxBytes: number): Promise<DispatchEventsWindow> {
+  const absent: DispatchEventsWindow = { text: null, truncated: false };
   try {
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const info = await file.stat();
-      if (!info.isFile() || info.size <= 0) return null;
-      const start = Math.max(0, info.size - DISPATCH_EVENTS_TAIL);
-      const bytes = Buffer.alloc(Math.min(info.size, DISPATCH_EVENTS_TAIL));
+      if (!info.isFile() || info.size <= 0) return absent;
+      const start = Math.max(0, info.size - maxBytes);
+      const bytes = Buffer.alloc(Math.min(info.size, maxBytes));
       let offset = 0;
       while (offset < bytes.length) {
         const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, start + offset);
@@ -43,7 +64,8 @@ async function readEventsTail(path: string): Promise<string | null> {
         offset += bytesRead;
       }
       const text = bytes.subarray(0, offset).toString('utf8');
-      return start ? text.slice(text.indexOf('\n') < 0 ? text.length : text.indexOf('\n') + 1) : text;
+      const truncated = info.size > maxBytes;
+      return { text: start ? text.slice(text.indexOf('\n') < 0 ? text.length : text.indexOf('\n') + 1) : text, truncated };
     } finally { await file.close(); }
-  } catch { return null; }
+  } catch { return absent; }
 }
