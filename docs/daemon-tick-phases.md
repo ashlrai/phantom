@@ -804,6 +804,32 @@ row). Recurring adverse rows fold into `improve discover` through
 with a 72-hour recency bound — observations can be days apart on a quiet
 fleet — and no stall item, since the observer runs only inside a sentinel
 pass that produced a fresh green observation.
+Inside the same ancillary maintenance, the `counterfactual-replay` stage
+(`foundry.counterfactual === true`, on a roughly every-twentieth-tick
+cadence with a pending-retry flag) runs `runCounterfactualReplay`
+(`src/core/fleet/counterfactual.ts`) — the judge-calibration replay that
+re-judges outcome-linked proposals with the CURRENT frontier judge and
+persists per-engine kappa plus per-work-source accuracy to
+`~/.ashlr/fleet/calibration.json`. Every completed replay also journals
+one bounded row to `metrics/improve-counterfactual.jsonl`
+(`src/core/improve/counterfactual-pass-journal.ts`) — healthy and
+designed-quiet passes included, so the journal doubles as the pass's
+heartbeat — carrying the report's measured tallies (replayed/
+agreements/disagreements plus the judge-engine and work-source cell
+counts and the note count) and, on a degraded return, the pass's own
+signals classified once from the report's fixed note strings:
+`source-withheld` (the proposal-source read stayed degraded so the pass
+returned before persist — the case the report feed is structurally blind
+to until its week-long staleness window), `judge-unavailable`,
+`diffs-unrecoverable`, `authority-unrecoverable`, `replay-error` (the
+replay's never-throws catch-all) and `pass-error` (a throw before
+reporting — a contract violation the stage's catch journals). An
+interrupted pass (`replay skipped`) writes no row: the ancillary budget's
+own skip record is already its evidence. Recurring adverse rows fold
+into `improve discover` through `counterfactual-pass-backlog.ts` at the
+sibling feeds' recurring bars with a 72-hour recency bound, report cells
+staying owned by `counterfactual-calibration-backlog.ts`, and no stall
+item since the stage is flag-gated and cadence-gated.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;

@@ -4709,6 +4709,7 @@ import { commsStoreBacklogItems } from './comms-store-backlog.js';
 import { routeShadowStarvationBacklogItems } from './route-shadow-starvation-backlog.js';
 import { routeShadowEvalSyncPassBacklogItems } from './route-shadow-eval-pass-backlog.js';
 import { postMergeStabilityPassBacklogItems } from './post-merge-stability-pass-backlog.js';
+import { counterfactualPassBacklogItems } from './counterfactual-pass-backlog.js';
 import { routeJournalBacklogItems } from './route-journal-backlog.js';
 import { laneCapacityBacklogItems } from './lane-capacity-backlog.js';
 import { diskGuardBacklogItems } from './disk-guard-backlog.js';
@@ -9864,6 +9865,42 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // only for the fleet's own repository since the machinery is this
   // install's daemon (postMergeStabilityPassBacklogItems below).
   await feed('postMergeStabilityPassBacklogItems', () => postMergeStabilityPassBacklogItems({ repo }));
+
+  // Counterfactual replay pass journal (<runs>/metrics/improve-
+  // counterfactual.jsonl — the {v:1, at, state, signals[], detail}
+  // rows appendCounterfactualPass writes per completed
+  // runCounterfactualReplay pass): the judge-calibration replay the
+  // daemon's ancillary-maintenance budget runs when
+  // foundry.counterfactual === true re-judges outcome-linked
+  // proposals with the CURRENT frontier judge and persists per-
+  // engine kappa plus per-work-source accuracy to
+  // ~/.ashlr/fleet/calibration.json — until now the pass's whole
+  // CounterfactualReport was discarded on return, and the returns
+  // that never persist ('calibration withheld' on a degraded
+  // proposal-source read, 'replay skipped' on an interrupted pass)
+  // left no durable trace at all, so a starved calibration pipeline
+  // looked identical to a healthy quiet window until the report
+  // feed's week-long staleness window fired. appendCounterfactualPass
+  // now journals every completed pass — healthy and designed-quiet
+  // passes included, so the journal doubles as the pass's heartbeat —
+  // plus 'pass-error' rows for throws before reporting; a signal
+  // cell ('judge-unavailable', 'diffs-unrecoverable',
+  // 'authority-unrecoverable', 'replay-error', 'source-withheld',
+  // 'pass-error') emits only at the recurring bars of three adverse
+  // rows across two distinct UTC days inside the window AND only
+  // while the signal's last sighting sits inside the 72-hour recency
+  // bound with no clean pass after it — a recovered condition never
+  // queues a session. Report cells (per-engine kappa, per-source
+  // accuracy, persisted-note classes, staleness) stay owned by
+  // counterfactualCalibrationBacklogItems, whose artifact this feed
+  // deliberately does not re-item; there is deliberately no stall
+  // item since the stage is flag-gated and cadence-gated and an
+  // interrupted pass is the budget's own skip record rather than a
+  // journal row; a missing journal reads as empty while an
+  // unreadable one emits the degraded-source item alone; and items
+  // emit only for the fleet's own repository since the machinery is
+  // this install's daemon (counterfactualPassBacklogItems below).
+  await feed('counterfactualPassBacklogItems', () => counterfactualPassBacklogItems({ repo }));
 
   // Owner spend-budget audit journal: the {at, provider, period, fromUsd,
   // toUsd, by:'owner'} rows setSpendBudget appends to
