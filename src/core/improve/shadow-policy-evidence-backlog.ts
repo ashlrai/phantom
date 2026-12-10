@@ -1,0 +1,430 @@
+/**
+ * Route shadow-policy prospective matched evidence → self-improvement
+ * backlog items.
+ *
+ * `phm route decide` journals route.shadow-request.v1 rows and the
+ * daemon's route-shadow-eval-sync off-tick job
+ * (src/core/router/shadow-request-sync.ts) replays every registered
+ * shadow policy — class-failure-avoidance always, tune-weights whenever
+ * metrics/router-weights.jsonl retains a class-scoped proposal — into
+ * advisory route.shadow.v1 records on <runs>/metrics/route.shadow.jsonl
+ * (recordShadowPolicyDecision, src/core/router/shadow-policy.ts). Each
+ * record carries the live pick, the policy's pick, the support verdict
+ * and the job id the outcome join resolves.
+ *
+ * buildShadowPolicyReport (`phm route shadow report --policy <name>`,
+ * also surfaced as shadow_comparison inside `phm route explain` and the
+ * router-tune cohort shadow block) folds those records into the
+ * off-policy IPS/SNIPS estimate and stamps promotion_gate —
+ * requires_prospective_matched_evidence: true, automatic_escalation:
+ * false, "a statement of principle, not a threshold". The gate's whole
+ * premise is that live routing may change only after the shadow policy
+ * has accumulated prospective matched evidence: records whose job id
+ * joins a resolved outcome. Until now that aggregate had exactly one
+ * producer — the manual report — so evidence could accrue for weeks
+ * with nobody ever computing the verdict it exists to feed. The
+ * sibling feeds watch the two failure directions (adverse divergence
+ * in shadow-route-backlog, thin supply in
+ * route-shadow-starvation-backlog) but neither fires when the evidence
+ * is simply SUFFICIENT: matched pairs at a level where the off-policy
+ * estimate is worth reading.
+ *
+ * shadowPolicyEvidenceBacklogItems carries the sufficiency direction
+ * into discoverBacklog: for each registered policy whose in-window
+ * records join to at least SHADOW_POLICY_EVIDENCE_MIN_PAIRS resolved
+ * record↔outcome pairs — the same join buildShadowPolicyReport applies
+ * (job-id lookup, repo-match guard, reverted-or-unmerged is failure,
+ * merged is good, anything else stays unknown) — with at least
+ * SHADOW_POLICY_EVIDENCE_MIN_DISAGREED of those pairs disagreeing with
+ * the live pick, it emits ONE item naming the policy, quoting the
+ * tallies and pointing the session at the report that holds the actual
+ * off-policy verdict. A policy whose records never disagree with live
+ * has nothing to promote; a policy whose evidence is still thin stays
+ * silent (the starvation feed owns that direction for
+ * class-failure-avoidance).
+ *
+ * Honesty rules, same as every other backlog source:
+ *  - Read-only. The journal is read once through readLedgerTail's
+ *    bounded no-follow tail at SHADOW_POLICY_LEDGER_LIMIT — the same
+ *    8 MiB bound the report itself uses; the outcome join runs
+ *    readRouterOutcomes only when at least one policy's joinable
+ *    records could reach the pairs bar, so a quiet journal never pays
+ *    for the heavy fold. A missing or unreadable journal yields no
+ *    items; malformed lines are counted and quoted, never guessed.
+ *  - Rows count only under the writer's contract, field by field:
+ *    schema 'route.shadow.v1', advisory true, dispatched false, a
+ *    registered policy name, routeId-shaped repo/lanes/job-or-null, a
+ *    support_status inside the writer's vocabulary, both lanes
+ *    lane-shaped-or-null and a parseable `at` inside the window plus
+ *    the sibling folds' five-minute future skew. Disagreement is
+ *    recomputed as live_lane !== shadow_lane with both lanes non-null —
+ *    the stored disagreed flag is never trusted, and insufficient_
+ *    support echoes plus no_candidates rows can never count as
+ *    divergence.
+ *  - Matched evidence mirrors the report's own definition: a record
+ *    pairs only when its job joins an outcome through the canonical
+ *    readRouterOutcomes projection under the repo-match guard
+ *    (a joined outcome with a different recorded repo never counts)
+ *    AND resolves good or failure AND carries both lanes — the exact
+ *    set summarizeOffPolicy scores. Records with job:null are
+ *    structurally unjoinable and counted separately; joinable records
+ *    whose outcome never resolves stay unresolved, never guessed.
+ *  - Emitted only for the fleet's own repository. The journal describes
+ *    this install's routing machinery and carries no repo column the
+ *    item could self-target, so items emit only when the backlog
+ *    target's repository name is 'phantom' — the same last-segment
+ *    rule the sibling fleet-evidence sources apply.
+ *  - Truncation is stated, never hidden: when the bounded tail cuts
+ *    older rows every prompt says the tallies are lower bounds.
+ *  - Dedup is downstream: the item id hashes the policy name — never
+ *    counts or timestamps — so a refresh re-derives the same id while
+ *    the policy stays over the bar and a policy whose evidence ages out
+ *    simply stops re-adding.
+ */
+import { createHash } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import type { CloudBacklogItem } from '../cloud/types.js';
+import { routeIdSchema } from '../routing/decision-schema.js';
+import { readLedgerTail, readRouterOutcomes } from '../router/outcomes.js';
+import {
+  isShadowPolicyName,
+  SHADOW_POLICY_LEDGER_LIMIT,
+  SHADOW_POLICY_LEDGER_RELATIVE,
+  SHADOW_POLICY_RECORD_SCHEMA,
+  type ShadowPolicyName,
+} from '../router/shadow-policy.js';
+
+/** Evidence window: the sibling fleet-evidence convention, in milliseconds because the journal stamps ISO `at`. */
+export const SHADOW_POLICY_EVIDENCE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+/** Future-skew allowance on row timestamps, the sibling folds' convention. */
+const SHADOW_POLICY_EVIDENCE_FUTURE_SKEW_MS = 300_000;
+/**
+ * Resolved record↔outcome pairs a policy needs before its prospective
+ * matched evidence is worth an off-policy read — the sibling feeds'
+ * fleet-level materiality bar (weight-replay's eight-divergence floor).
+ * Below it the IPS/SNIPS estimate is inside sampling noise.
+ */
+export const SHADOW_POLICY_EVIDENCE_MIN_PAIRS = 8;
+/**
+ * Disagreed pairs among the resolved set a policy needs before there is
+ * anything to promote — a policy that never routes differently from
+ * live has no counterfactual verdict to evaluate.
+ */
+export const SHADOW_POLICY_EVIDENCE_MIN_DISAGREED = 2;
+/** Items one call may emit; two registered policies bound the set. */
+export const SHADOW_POLICY_EVIDENCE_MAX_ITEMS = 4;
+const SHADOW_POLICY_EVIDENCE_ITEM_HARD_MAX = 8;
+/** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
+const MAX_TITLE_CHARS = 200;
+/** The fleet's own repository label: shadow evidence is this install's machinery, never another target's. */
+const FLEET_REPO_NAME = 'phantom';
+
+export interface ShadowPolicyEvidenceItemsOptions {
+  /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
+  repo: string;
+  /** Runs dir holding metrics/route.shadow.jsonl; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
+  runsDir?: string;
+  /** Home for the default runs dir (default: os.homedir()). */
+  homeDir?: string;
+  /** Evidence window in milliseconds (default SHADOW_POLICY_EVIDENCE_WINDOW_MS). */
+  windowMs?: number;
+  /** Journal override (default: <runsDir>/metrics/route.shadow.jsonl). */
+  journalPath?: string;
+  /** Most items one call emits (default SHADOW_POLICY_EVIDENCE_MAX_ITEMS, hard-capped). */
+  limit?: number;
+  /** Clock anchoring the window (default: now). */
+  now?: Date;
+}
+
+/** The repository name the fleet machinery records: the last path segment, lowercased. */
+function fleetRepoName(repo: string): string {
+  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
+}
+
+const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const SUPPORT_STATUSES: ReadonlySet<string> = new Set(['supported', 'insufficient_support', 'no_candidates']);
+const isLane = (value: unknown): value is string => typeof value === 'string' && routeIdSchema.safeParse(value).success;
+const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+const isoOrNull = (ms: number | null): string | null => ms === null ? null : new Date(ms).toISOString();
+
+// ---------------------------------------------------------------------------
+// Fold — per-policy record census plus the joinable pending set
+// ---------------------------------------------------------------------------
+
+/** One both-lanes record awaiting the outcome join. */
+interface PendingPair {
+  job: string | null;
+  repo: string;
+  disagreed: boolean;
+  day: string;
+}
+
+/** Per-policy in-window evidence; resolved fields fill in during the join phase. */
+interface PolicyEvidence {
+  policy: ShadowPolicyName;
+  records: number;
+  supported: number;
+  insufficientSupport: number;
+  noCandidates: number;
+  /** Both lanes recorded and different — recomputed, the stored flag is never trusted. */
+  disagreed: number;
+  /** Both lanes recorded — the maximum possible resolved pairs. */
+  pending: PendingPair[];
+  // Join phase:
+  pairs: number;
+  pairsGood: number;
+  pairsFailures: number;
+  pairsDisagreed: number;
+  pairDays: Set<string>;
+  unresolvedJoinable: number;
+  noJobPairs: number;
+  firstMs: number | null;
+  lastMs: number | null;
+}
+
+const newPolicyEvidence = (policy: ShadowPolicyName): PolicyEvidence => ({
+  policy, records: 0, supported: 0, insufficientSupport: 0, noCandidates: 0, disagreed: 0,
+  pending: [], pairs: 0, pairsGood: 0, pairsFailures: 0, pairsDisagreed: 0,
+  pairDays: new Set(), unresolvedJoinable: 0, noJobPairs: 0, firstMs: null, lastMs: null,
+});
+
+export interface ShadowPolicyEvidenceFold {
+  /** Valid in-window shadow records across every registered policy. */
+  records: number;
+  /** Retained-tail lines that failed JSON parse or the producer contract. */
+  invalidRows: number;
+  /** Per-policy evidence, keyed by policy name; insertion order follows first sighting. */
+  policies: Map<ShadowPolicyName, PolicyEvidence>;
+}
+
+/**
+ * Pure: fold one journal tail into per-policy evidence. Rows outside the
+ * window, malformed JSON, wrong schema/advisory/dispatched envelope,
+ * unregistered policy names, bad routeId shapes, unsupported
+ * support_status values and unparseable `at` stamps are skipped —
+ * counted invalid when they fail the contract, ignored when merely
+ * out of window. Only records carrying BOTH lanes enter `pending`:
+ * insufficient_support echoes live (live === shadow, never a
+ * disagreement) and no_candidates carries no shadow pick, so neither
+ * can produce a counterfactual pair — though both still count toward
+ * the policy's support tallies and the records total.
+ */
+export function foldShadowPolicyJournal(text: string, nowMs: number, windowMs: number): ShadowPolicyEvidenceFold {
+  const fold: ShadowPolicyEvidenceFold = { records: 0, invalidRows: 0, policies: new Map() };
+  const since = nowMs - windowMs;
+  const until = nowMs + SHADOW_POLICY_EVIDENCE_FUTURE_SKEW_MS;
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (trimmed === '') continue;
+    // Cheap prefilter: shadow records are a minority of rows and the
+    // pinned writer emits compact JSON, so '"schema":"route.shadow.v1"'
+    // is verbatim.
+    if (!trimmed.includes(`"schema":"${SHADOW_POLICY_RECORD_SCHEMA}"`)) continue;
+    let row: unknown;
+    try { row = JSON.parse(trimmed); } catch { fold.invalidRows += 1; continue; }
+    if (!isRecord(row) || row['schema'] !== SHADOW_POLICY_RECORD_SCHEMA ||
+        row['advisory'] !== true || row['dispatched'] !== false) {
+      fold.invalidRows += 1;
+      continue;
+    }
+    const policy = row['policy'];
+    const repo = row['repo'];
+    const taskClass = row['task_class'];
+    const support = row['support_status'];
+    const live = row['live_lane'];
+    const shadow = row['shadow_lane'];
+    const job = row['job'];
+    const at = row['at'];
+    const lanes = row['eligible_lanes'];
+    if (typeof policy !== 'string' || !isShadowPolicyName(policy) ||
+        typeof repo !== 'string' || !routeIdSchema.safeParse(repo).success ||
+        typeof taskClass !== 'string' || taskClass === '' ||
+        typeof support !== 'string' || !SUPPORT_STATUSES.has(support) ||
+        (live !== null && !isLane(live)) || (shadow !== null && !isLane(shadow)) ||
+        (job !== null && !isLane(job)) ||
+        !Array.isArray(lanes) || !lanes.every(isLane) ||
+        typeof at !== 'string') {
+      fold.invalidRows += 1;
+      continue;
+    }
+    const atMs = Date.parse(at);
+    if (!Number.isFinite(atMs) || atMs < 0) {
+      fold.invalidRows += 1;
+      continue;
+    }
+    if (atMs < since || atMs > until) continue;
+    fold.records += 1;
+    let cell = fold.policies.get(policy);
+    if (cell === undefined) {
+      cell = newPolicyEvidence(policy);
+      fold.policies.set(policy, cell);
+    }
+    cell.records += 1;
+    if (support === 'supported') cell.supported += 1;
+    else if (support === 'insufficient_support') cell.insufficientSupport += 1;
+    else cell.noCandidates += 1;
+    const disagreed = live !== null && shadow !== null && live !== shadow;
+    if (disagreed) cell.disagreed += 1;
+    cell.firstMs = cell.firstMs === null ? atMs : Math.min(cell.firstMs, atMs);
+    cell.lastMs = cell.lastMs === null ? atMs : Math.max(cell.lastMs, atMs);
+    if (live !== null && shadow !== null) {
+      cell.pending.push({
+        job: typeof job === 'string' ? job : null,
+        repo,
+        disagreed,
+        day: dayOf(atMs),
+      });
+    }
+  }
+  return fold;
+}
+
+// ---------------------------------------------------------------------------
+// Join — resolved record↔outcome pairs, the report's own matched evidence
+// ---------------------------------------------------------------------------
+
+/** The outcome fields the join needs — a structural subset of RouterOutcome. */
+export interface ShadowPolicyOutcomeRef {
+  merged: boolean | null;
+  reverted: boolean | null;
+  repo: string | null;
+}
+
+/** The report's own outcome rule: a recorded revert or an explicit unmerged close is failure; merged is good; else unknown. */
+const classifyOutcome = (o: ShadowPolicyOutcomeRef): 'good' | 'failure' | null => {
+  if (o.reverted === true || o.merged === false) return 'failure';
+  if (o.merged === true) return 'good';
+  return null;
+};
+
+/**
+ * Pure: resolve each policy's pending records against the outcome map.
+ * `outcomes` is the job-id → outcome map readRouterOutcomes produces;
+ * the repo-match guard mirrors buildShadowPolicyReport (a joined outcome
+ * with a different recorded repo never counts). A pending record pairs
+ * only when its outcome resolves good or failure — the exact set
+ * summarizeOffPolicy scores; job:null records are structurally
+ * unjoinable, unresolved joins stay unresolved, never guessed.
+ */
+export function resolveShadowPolicyPairs(
+  fold: ShadowPolicyEvidenceFold,
+  outcomes?: ReadonlyMap<string, ShadowPolicyOutcomeRef>,
+): void {
+  for (const cell of fold.policies.values()) {
+    for (const pending of cell.pending) {
+      if (pending.job === null) { cell.noJobPairs += 1; continue; }
+      const joined = outcomes?.get(pending.job);
+      const matched = joined !== undefined && (joined.repo === null || joined.repo === pending.repo) ? joined : undefined;
+      const verdict = matched === undefined ? null : classifyOutcome(matched);
+      if (verdict === null) { cell.unresolvedJoinable += 1; continue; }
+      cell.pairs += 1;
+      if (verdict === 'good') cell.pairsGood += 1; else cell.pairsFailures += 1;
+      if (pending.disagreed) { cell.pairsDisagreed += 1; }
+      cell.pairDays.add(pending.day);
+    }
+    cell.pending = [];
+  }
+}
+
+/** True when a policy's resolved pairs clear both materiality bars. */
+function crossesEvidenceBar(cell: PolicyEvidence): boolean {
+  return cell.pairs >= SHADOW_POLICY_EVIDENCE_MIN_PAIRS && cell.pairsDisagreed >= SHADOW_POLICY_EVIDENCE_MIN_DISAGREED;
+}
+
+// ---------------------------------------------------------------------------
+// Item builders
+// ---------------------------------------------------------------------------
+
+/** How each registered policy's pick is named inside item text — exhaustive over the union so a new policy must name itself here. */
+const POLICY_PHRASE: Record<ShadowPolicyName, string> = {
+  'class-failure-avoidance': 'the class-failure-avoidance shadow policy',
+  'tune-weights': 'the tune-weights shadow policy (the recorded `phm router tune --apply` weight proposals replayed on live requests)',
+};
+
+const EVIDENCE = 'The evidence is <runs>/metrics/route.shadow.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR) — one advisory route.shadow.v1 record per evaluated dispatch request, appended by recordShadowPolicyDecision (src/core/router/shadow-policy.ts) as `phm route shadow eval --record` and, on real traffic, by the daemon\'s route-shadow-eval-sync off-tick job (syncRouteShadowEvaluations in src/core/router/shadow-request-sync.ts) folding the route.shadow-request.v1 rows `phm route decide` appends per sampled dispatch. buildShadowPolicyReport (`phm route shadow report --policy <name>`) folds the same journal into the off-policy IPS/SNIPS estimate and stamps promotion_gate — requires_prospective_matched_evidence: true, automatic_escalation: false, a statement of principle rather than a threshold — and its matched evidence is exactly this feed\'s resolved record↔outcome pairs: records whose job id joins a resolved outcome under the repo-match guard with both lanes recorded.';
+
+const NO_CHANGE = 'If the window has rolled forward, the policy\'s records stopped disagreeing with live (the recorded proposals were re-tuned or retired, or the failure-avoidance premise was fixed), the matched pairs trace to a misjoined outcome source already corrected, the fleet\'s routing moved off the sampled typed path so fresh evidence stopped accruing, or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
+
+function evidencePrompt(cell: PolicyEvidence, lowerBound: boolean, invalidRows: number): string {
+  const policy = cell.policy;
+  const firstSeen = isoOrNull(cell.firstMs);
+  const lastSeen = isoOrNull(cell.lastMs);
+  const support = `${cell.supported} supported, ${cell.insufficientSupport} insufficient_support, ${cell.noCandidates} no_candidates`;
+  const unresolved = cell.unresolvedJoinable + cell.noJobPairs;
+  const unresolvedNote = unresolved > 0 ? ` ${unresolved} further both-lane record(s) stayed unresolved or carried no job id.` : '';
+  const invalidNote = invalidRows > 0 ? ` ${invalidRows} retained line(s) failed the producer contract.` : '';
+  const boundNote = lowerBound ? ' The journal tail was truncated at the bounded read, so these counts cover only the retained window — a lower bound, not the full window.' : '';
+  return [
+    `Phantom's route shadow journal holds prospective matched evidence for ${POLICY_PHRASE[policy]}: inside the 7-day window its records join to ${cell.pairs} resolved record↔outcome pair(s) — ${cell.pairsGood} good, ${cell.pairsFailures} failure — of which ${cell.pairsDisagreed} disagreed with the lane the live router actually chose. First recorded ${firstSeen ?? 'unknown'}, last ${lastSeen ?? 'unknown'}.`,
+    '',
+    `That is the evidence buildShadowPolicyReport's promotion_gate requires before any live routing change (requires_prospective_matched_evidence: true, automatic_escalation: false — a statement of principle, not a threshold). The gate's matched evidence has now accrued to a level where the off-policy estimate is worth reading, and until now the only producer of that verdict was \`phm route shadow report --policy ${policy}\` — a report someone had to run — so accrued evidence never became work.`,
+    '',
+    `Support tally: ${support}; ${cell.disagreed} in-window record(s) disagreed with live overall; the ${cell.pairs} resolved pair(s) span ${cell.pairDays.size} distinct day(s).${unresolvedNote}${invalidNote}${boundNote}`,
+    '',
+    EVIDENCE,
+    '',
+    `Run \`phm route shadow report --policy ${policy} --json\` and read the verdict it computes over this same journal: off_policy.ips/snips/effective_sample_size/max_weight (the IPS/SNIPS estimate of what the shadow policy's picks would have earned against the recorded behavior), outcomes.live_good_rate versus disagreed_live_good_rate, and by_task_class for where the disagreement concentrates. If the estimate favors the shadow policy on evidence the gate accepts — enough effective sample, no dominating weight, disagreements recurring rather than one burst — propose the smallest live-routing change the evidence supports: for tune-weights that is a bounded consumer of the recorded router.weights.v1 multipliers in the routing/market decision path; for class-failure-avoidance it is wiring the failure-avoidance signal into the live scorer. If the estimate is null, degenerate or driven by a misjoined outcome source (wrong repo guard, a work_class that never populates, stale proposals), fix the join or the proposals instead — and if the evidence does not justify promotion, document why where the next audit reads it so this item stops re-asserting. ${NO_CHANGE}`,
+  ].join('\n');
+}
+
+function evidenceItem(cell: PolicyEvidence, repo: string, lowerBound: boolean, invalidRows: number): CloudBacklogItem {
+  return {
+    id: `shadow-policy-evidence-${sha(cell.policy)}`,
+    title: `Shadow policy '${cell.policy}' accrued ${cell.pairs} prospective matched pairs — evaluate promotion`.slice(0, MAX_TITLE_CHARS),
+    prompt: evidencePrompt(cell, lowerBound, invalidRows),
+    area: 'route-shadow',
+    priority: 3,
+    ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+  };
+}
+
+/**
+ * Backlog items for the shadow policies' accrued prospective matched
+ * evidence. Total: a missing journal, another repository, a quiet
+ * journal (no policy past the pairs/disagreed bars — the outcome read
+ * is skipped entirely unless a policy's joinable records could reach
+ * the bar) or any read or fold failure yields no items rather than
+ * throwing into discovery.
+ */
+export async function shadowPolicyEvidenceBacklogItems(opts: ShadowPolicyEvidenceItemsOptions): Promise<CloudBacklogItem[]> {
+  try {
+    const repo = opts.repo.trim();
+    if (repo === '' || fleetRepoName(repo) !== FLEET_REPO_NAME) return [];
+    const home = opts.homeDir ?? homedir();
+    const envRuns = process.env['ASHLR_RUNS_DIR'];
+    const runsDir = opts.runsDir ?? (envRuns !== undefined && envRuns.startsWith('/') ? envRuns : join(home, '.ashlr-runs'));
+    const nowMs = (opts.now ?? new Date()).getTime();
+    const windowMs = opts.windowMs ?? SHADOW_POLICY_EVIDENCE_WINDOW_MS;
+    const path = opts.journalPath ?? join(runsDir, SHADOW_POLICY_LEDGER_RELATIVE);
+    const tail = await readLedgerTail(path, SHADOW_POLICY_LEDGER_LIMIT);
+    if (tail.state !== 'read') return [];
+    const fold = foldShadowPolicyJournal(tail.text, nowMs, windowMs);
+    if (fold.policies.size === 0) return [];
+    // Cheap gate before the heavy outcome read: a policy can cross the
+    // bar only when its both-lane records could reach the pairs bar AND
+    // its disagreed records could reach the disagreed bar — cell.disagreed
+    // counts both-lane disagreements, the maximum possible pairsDisagreed.
+    const joinable = [...fold.policies.values()].filter((c) =>
+      c.pending.length >= SHADOW_POLICY_EVIDENCE_MIN_PAIRS && c.disagreed >= SHADOW_POLICY_EVIDENCE_MIN_DISAGREED);
+    if (joinable.length === 0) return [];
+    const outcomesRead = await readRouterOutcomes({ runsDir });
+    const outcomeMap = new Map<string, ShadowPolicyOutcomeRef>(
+      outcomesRead.outcomes.map((o) => [o.job_id, { merged: o.merged, reverted: o.reverted, repo: o.repo }]),
+    );
+    resolveShadowPolicyPairs(fold, outcomeMap);
+    const cells = [...fold.policies.values()]
+      .filter(crossesEvidenceBar)
+      .sort((a, b) => b.pairs - a.pairs || a.policy.localeCompare(b.policy));
+    const limit = Math.max(1, Math.min(opts.limit ?? SHADOW_POLICY_EVIDENCE_MAX_ITEMS, SHADOW_POLICY_EVIDENCE_ITEM_HARD_MAX));
+    return cells.slice(0, limit).map((cell) => evidenceItem(cell, repo, tail.truncated, fold.invalidRows));
+  } catch {
+    return [];
+  }
+}

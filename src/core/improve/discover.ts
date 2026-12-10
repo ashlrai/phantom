@@ -1934,6 +1934,25 @@
  *     failures at the adverse bar, truncated tails are stated as
  *     lower bounds, and only the fleet's own repository inherits
  *     the items since the journal describes this install's routing;
+ *   - the shadow policies' accrued prospective matched evidence:
+ *     the same route.shadow.jsonl records folded per registered
+ *     policy into resolved record↔outcome pairs — the exact set
+ *     buildShadowPolicyReport's off_policy IPS/SNIPS scores and its
+ *     promotion_gate's requires_prospective_matched_evidence demands
+ *     (shadowPolicyEvidenceBacklogItems below). The sibling feeds
+ *     watch the two failure directions — adverse divergence and
+ *     class-failure-avoidance's thin supply — but neither fires when
+ *     the evidence is simply sufficient, and the only producer of
+ *     the off-policy verdict stayed `phm route shadow report
+ *     --policy <name>`, a report someone had to run, so accrued
+ *     evidence never became work. A policy emits one item at the
+ *     pairs/disagreed materiality bars inside the 7-day window,
+ *     quoting its support and resolution tallies and pointing the
+ *     session at the report; the outcome join runs only when a
+ *     policy's both-lane records could reach the bar, truncated
+ *     tails are stated as lower bounds, and only the fleet's own
+ *     repository inherits the items since the journal describes
+ *     this install's routing;
  *   - the community feedback pipeline's recurring adverse submission
  *     classes: the {at, job, source, ref, kind} admission rows
  *     recordFeedbackQueued appends to feedback/feedback-queued.jsonl
@@ -4717,6 +4736,7 @@ import { tunablesCountBacklogItems } from './tunables-count-backlog.js';
 import { inboxAckBacklogItems } from './inbox-ack-backlog.js';
 import { commsStoreBacklogItems } from './comms-store-backlog.js';
 import { routeShadowStarvationBacklogItems } from './route-shadow-starvation-backlog.js';
+import { shadowPolicyEvidenceBacklogItems } from './shadow-policy-evidence-backlog.js';
 import { routeShadowEvalSyncPassBacklogItems } from './route-shadow-eval-pass-backlog.js';
 import { postMergeStabilityPassBacklogItems } from './post-merge-stability-pass-backlog.js';
 import { outcomeWatcherPassBacklogItems } from './outcome-watcher-pass-backlog.js';
@@ -10926,6 +10946,25 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   await feed('inboxAckBacklogItems', () => inboxAckBacklogItems({ repo }));
   await feed('commsStoreBacklogItems', () => commsStoreBacklogItems({ repo }));
   await feed('routeShadowStarvationBacklogItems', () => routeShadowStarvationBacklogItems({ repo }));
+
+  // Route shadow-policy prospective matched evidence
+  // (<runs>/metrics/route.shadow.jsonl): the same advisory
+  // route.shadow.v1 records the divergence and starvation feeds read,
+  // folded per registered policy into resolved record↔outcome pairs —
+  // the set buildShadowPolicyReport's off_policy IPS/SNIPS scores and
+  // its promotion_gate's requires_prospective_matched_evidence demands.
+  // The sibling feeds watch adverse divergence and class-failure-
+  // avoidance's thin supply, but neither fires when the evidence is
+  // simply sufficient, and the only producer of the off-policy verdict
+  // stayed `phm route shadow report --policy <name>` — a report
+  // someone had to run — so accrued evidence never became work. A
+  // policy emits one item at the pairs/disagreed materiality bars
+  // inside the 7-day window; the outcome join runs only when a
+  // policy's both-lane records could reach the bar, truncated tails
+  // are stated as lower bounds, and only the fleet's own repository
+  // inherits the items since the journal describes this install's
+  // routing.
+  await feed('shadowPolicyEvidenceBacklogItems', () => shadowPolicyEvidenceBacklogItems({ repo }));
 
   // Route-shadow-eval producer pass journal
   // (<runs>/metrics/improve-route-shadow-eval-sync.jsonl): the daemon's
