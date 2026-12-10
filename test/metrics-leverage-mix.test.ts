@@ -25,6 +25,19 @@ describe('merged PR leverage mix', () => {
   it('classifies ten representative PRs with explicit precedence', () => {
     for (const fixture of fixtures) expect(classifyLeverage(fixture.paths, fixture.job)).toBe(fixture.expected);
   });
+  it('reads PR titles as intent evidence when paths are absent', () => {
+    expect(classifyLeverage([], 'RQ-DVL-RSI-123')).toBe('fleet/self-improvement');
+    expect(classifyLeverage([], 'RQ-DVL-RSI-123', 'feat(rsi): journal the probe into improve discover')).toBe('fleet/self-improvement');
+    expect(classifyLeverage([], 'RQ-DVL-BUS-9', 'fix(bus): retry dead-letter delivery')).toBe('fleet/self-improvement');
+    expect(classifyLeverage([], 'RQ-OTHER-3', 'feat: add panel to the dashboard')).toBe('feature');
+    expect(classifyLeverage([], 'RQ-OTHER-4', 'fix(cli): repair the crash on launch')).toBe('fix');
+    expect(classifyLeverage([], null, 'docs: update the router queue guide')).toBe('docs');
+    expect(classifyLeverage([], 'RQ-DOCS-GUIDE', null)).toBe('docs');
+    expect(classifyLeverage([], 'RQ-OTHER-5', 'feat(ui): add docs link to settings')).toBe('feature');
+    expect(classifyLeverage(['test/a.test.ts'], null, 'feat: add coverage')).toBe('test-only');
+    expect(classifyLeverage(['src/app.ts'], null, 'docs: typo')).toBe('unknown');
+    expect(classifyLeverage([], 'RQ-MISC-6', null)).toBe('unknown');
+  });
   it('exposes the report through the metrics CLI', async () => {
     const output: string[] = [];
     expect(await cmdMetrics(['leverage-mix', '--json'], { out: s => output.push(s), err: s => output.push(s) })).toBe(0);
@@ -46,6 +59,23 @@ describe('merged PR leverage mix', () => {
     expect(buildLeverageMix('', null, now).improvedShare).toBeNull();
     expect(buildLeverageMix(JSON.stringify({ event: 'outcome', state: 'MERGED', ts: '2026-11-09T11:00:00Z', job: 'RQ-OTHER' }), null, now).improvedShare).toBeNull();
   });
+  it('classifies pathless merges on exported PR titles', () => {
+    const now = Date.parse('2026-11-09T12:00:00Z');
+    const rows = [
+      { job: 'RQ-DVL-RSI-1', title: 'feat(rsi): journal the probe into improve discover' },
+      { job: 'RQ-DVL-BUS-2', title: 'fix(bus): retry dead-letter delivery' },
+      { job: 'RQ-OTHER-3', title: 'feat: add panel to the dashboard' },
+      { job: null, title: 'docs: update the router queue guide' },
+      { job: 'RQ-MISC-4', title: null },
+    ];
+    const jobs = rows.map((r, i) => JSON.stringify({ event: 'outcome', state: 'MERGED', ts: '2026-11-09T11:00:00Z', url: `https://github.com/ashlrai/phantom/pull/${i + 1}`, job: r.job })).join('\n');
+    const prs = JSON.stringify(rows.map((r, i) => ({ url: `https://github.com/ashlrai/phantom/pull/${i + 1}`, mergedAt: '2026-11-09T11:00:00Z', title: r.title })));
+    const report = buildLeverageMix(jobs, prs, now);
+    expect(report.total).toBe(5);
+    expect(report.classes.map(c => c.count)).toEqual([0, 1, 1, 2, 0, 1]);
+    expect(report.improvedShare).toBe(0.6);
+    expect(report.sources.pullRequests).toBe('available');
+  });
   it('reports jobsTruncated only for a bounded tail read', () => {
     const jobs = JSON.stringify({ event: 'outcome', state: 'MERGED', ts: '2026-11-09T11:00:00Z', job: 'RQ-FIX-BUG', url: 'https://github.com/ashlrai/phantom/pull/1' });
     const now = Date.parse('2026-11-09T12:00:00Z');
@@ -64,6 +94,27 @@ describe('merged PR leverage mix', () => {
     expect(report.sources).toMatchObject({ jobs: 'available', jobsTruncated: true });
     expect(report.total).toBe(1);
     expect(report.classes.find(c => c.name === 'fix')?.count).toBe(1);
+  });
+  it('reads the fleet eval-prs export by default and honors an explicit --prs', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'leverage-mix-prs-'));
+    mkdirSync(join(dir, 'metrics'));
+    const now = Date.now();
+    const ts = new Date(now - 60_000).toISOString();
+    writeFileSync(join(dir, 'metrics', 'jobs.jsonl'), JSON.stringify({ event: 'outcome', state: 'MERGED', ts, job: 'RQ-MISC-9', url: 'https://github.com/ashlrai/phantom/pull/77' }) + '\n');
+    const bare = mkdtempSync(join(tmpdir(), 'leverage-mix-bare-'));
+    mkdirSync(join(bare, 'metrics'));
+    writeFileSync(join(bare, 'metrics', 'jobs.jsonl'), JSON.stringify({ event: 'outcome', state: 'MERGED', ts, job: 'RQ-MISC-9', url: 'https://github.com/ashlrai/phantom/pull/77' }) + '\n');
+    const missing = await readLeverageMix({ runsDir: bare, now });
+    expect(missing.sources.pullRequests).toBe('missing');
+    expect(missing.classes.find(c => c.name === 'unknown')?.count).toBe(1);
+    writeFileSync(join(dir, 'metrics', 'eval-prs.json'), JSON.stringify([{ url: 'https://github.com/ashlrai/phantom/pull/77', number: 77, title: 'docs: fleet merge mix evidence', state: 'MERGED', mergedAt: ts }]));
+    const report = await readLeverageMix({ runsDir: dir, now });
+    expect(report.sources.pullRequests).toBe('available');
+    expect(report.classes.find(c => c.name === 'docs')?.count).toBe(1);
+    writeFileSync(join(dir, 'metrics', 'custom-prs.json'), JSON.stringify([{ url: 'https://github.com/ashlrai/phantom/pull/77', number: 77, title: 'feat: explicit override evidence', state: 'MERGED', mergedAt: ts }]));
+    const override = await readLeverageMix({ runsDir: dir, now, prsPath: join(dir, 'metrics', 'custom-prs.json') });
+    expect(override.classes.find(c => c.name === 'feature')?.count).toBe(1);
+    expect(override.classes.find(c => c.name === 'docs')?.count).toBe(0);
   });
 });
 
