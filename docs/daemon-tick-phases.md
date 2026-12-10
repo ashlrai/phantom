@@ -797,7 +797,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `mirror-prep`    | prep + abort grace + 30 s | wraps the existing per-repo mirror deadline      |
 | `backlog-refresh`| 5 min            | `TICK_PHASE_BACKLOG_REFRESH_MS`                         |
 | `self-heal`      | 5 min            | `TICK_PHASE_MAINTENANCE_MS`; 2 min cycle budget, 2 min per repo |
-| `invent`         | 3 min            | `TICK_PHASE_INVENT_MS`; frontier probe ≤30 s            |
+| `invent`         | 3 min            | `TICK_PHASE_INVENT_MS`; frontier probe ≤30 s; journals each pass to `metrics/improve-invent.jsonl` |
 | `ancillary`      | 5 min            | `TICK_PHASE_MAINTENANCE_MS`                             |
 | `reflection`     | 3 min            | `TICK_PHASE_REFLECTION_MS`; separate resident off-tick job |
 | `reward-sync`    | 1 min            | `TICK_PHASE_REWARD_SYNC_MS`; resident off-tick reward-ledger feed |
@@ -946,7 +946,30 @@ watcher, so it cannot leak past the run.
 `invent` probes `resolvePlanningClient` against a 30-second bound. `null`
 records `skipped: no-frontier`; a wedged probe records `timeout`. Neither
 holds the tick open, so "no frontier client available" can never freeze
-`lastTickAt` again.
+`lastTickAt` again. A wedged probe also journals a `pass-error` row before
+the phase throws.
+
+Every completed `runInventCycle` pass also journals one bounded row to
+`metrics/improve-invent.jsonl`
+(`src/core/improve/invent-pass-journal.ts`) — healthy passes included, so
+the journal doubles as the pass's heartbeat — carrying the result's own
+`observation` verdict (`disabled`, `unauthorized`, `no-repos`,
+`goal-deferred`, `ran`, `error`), its tallies and, on `ran`, the degraded
+counters `repoErrors`/`authoritySkips`/`persistRefusals`; a pass that
+reported `error` or threw before reporting leaves a `pass-error` row, and
+an aborted or stop-requested pass journals nothing — a designed absence,
+not evidence. Until the journal existed the result was read for one bit
+(`enqueued > 0` → rescan the backlog) and dropped, so a cycle whose every
+repo's invent call threw (the per-repo catch swallows by design), whose
+enqueues the persist gate refused, or whose authority lapsed mid-loop
+looked identical to a healthy quiet cycle; now a recurring adverse
+signal (`pass-error`, `authority-refused`, `no-repos`, `repo-errors`,
+`authority-skips`, `persist-refusals`) emits a backlog item through
+`invent-pass-backlog.ts` at the usual recurring bars — three adverse rows
+across two UTC days inside the window, still seen inside the last day,
+no clean pass since. There is no stall item: the phase runs only while
+`foundry.generative` is armed with a resolvable frontier client on the
+tick cadence, so silence is a designed absence.
 
 ## Mirror prep
 

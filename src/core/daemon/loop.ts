@@ -4807,6 +4807,17 @@ export async function tick(
       }),
     ]);
     if (probed === 'probe-timeout') {
+      // Journal the failed pass before the phase wrapper settles it —
+      // the probe deadline means the cycle never ran, so without the
+      // row a wedged frontier scan leaves only the tick ledger's phase
+      // bit. Best-effort: a journal problem never surfaces as a pass
+      // failure.
+      if (!stopRequested()) {
+        try {
+          const { appendInventPassError } = await import('../improve/invent-pass-journal.js');
+          appendInventPassError(`frontier client probe exceeded its ${TICK_PHASE_FRONTIER_PROBE_MS / 1_000} s deadline`);
+        } catch { /* pass journal is observability only */ }
+      }
       throw new Error(`frontier client probe exceeded its ${TICK_PHASE_FRONTIER_PROBE_MS / 1_000} s deadline`);
     }
     if (probed === null) return skipTickPhase('no-frontier');
@@ -4817,11 +4828,34 @@ export async function tick(
     try {
       const result = await runInventCycle(liveCfg, phaseSignal ? { signal: phaseSignal } : {});
       enqueued = result.enqueued;
+      // Journal every completed pass — healthy rows included, so the
+      // journal doubles as the pass's heartbeat and a cycle whose repos
+      // all errored, whose enqueues were refused or whose authority
+      // lapsed mid-loop stops looking identical to a healthy quiet one.
+      // An aborted pass measured nothing durable — skip it. A journal
+      // problem must never surface as a pass failure.
+      if (!stopRequested() && phaseSignal?.aborted !== true) {
+        try {
+          const { appendInventPass } = await import('../improve/invent-pass-journal.js');
+          appendInventPass(result);
+        } catch { /* pass journal is observability only */ }
+      }
       // Self-heal/repair changes already receive their own fresh scan. Invention
       // only adds queue entries, so a completed zero-enqueue cycle needs none.
       return enqueued > 0;
     } catch (err) {
       observationOutcome = 'failed';
+      // Journal the failed pass before the tick wrapper settles it —
+      // except a stop-requested abort, which is the daemon's normal
+      // shutdown (a designed absence, not evidence). Best-effort like
+      // the success row: a journal problem never surfaces as a pass
+      // failure.
+      if (!stopRequested()) {
+        try {
+          const { appendInventPassError } = await import('../improve/invent-pass-journal.js');
+          appendInventPassError(err instanceof Error ? err.message : String(err));
+        } catch { /* pass journal is observability only */ }
+      }
       console.warn('[ashlr] daemon:tick runInventCycle failed:', (err as Error)?.message ?? err);
       return false;
     } finally {
