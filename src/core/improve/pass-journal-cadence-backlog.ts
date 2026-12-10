@@ -185,6 +185,7 @@ export const PASS_JOURNAL_CADENCE_WATCHED: readonly string[] = [
  */
 export const PASS_JOURNAL_CADENCE_EXCLUDED: Readonly<Record<string, string>> = {
   'improve-ci-baseline.jsonl': 'on-demand `phm ci baseline` CLI pass — no scheduled cadence to go stale against',
+  'improve-ci-rerun.jsonl': 'interval-gated resident-tick job on offTickMaintenance — outside the selfImprove+20 block',
   'improve-cloud-refresh.jsonl': 'cloud scheduler\'s 10-minute delivery-tracker refresh — cloud-refresh-backlog owns its stall fold',
   'improve-discovery.jsonl': 'owned by the dedicated discovery-cadence feed (discovery-cadence-backlog.ts)',
   'improve-eval-prs-export.jsonl': 'interval-gated resident-tick job on offTickMaintenance — outside the selfImprove+20 block',

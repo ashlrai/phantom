@@ -4880,14 +4880,36 @@ export async function tick(
         (!lastCiLaunch || Date.now() - Date.parse(lastCiLaunch.since) >= Math.max(1, ci.intervalMinutes ?? 10) * 60_000)) {
       launchOffTickJob('ci-rerun', async signal => {
         const { runCiRerunMaintenance } = await import('../fleet/ci-rerun.js');
-        const status = await runCiRerunMaintenance({ repos: ci.repos!, maxPerHour: ci.maxPerHour, signal });
+        const { appendCiRerunPass, appendCiRerunPassError } = await import('../improve/ci-rerun-pass-journal.js');
+        let status;
+        try {
+          status = await runCiRerunMaintenance({ repos: ci.repos!, maxPerHour: ci.maxPerHour, signal });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead maintenance pass leaves
+          // a durable trace instead of only the tick ledger's error
+          // bit.
+          try {
+            appendCiRerunPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
         if (signal.aborted) return skipTickPhase('ci-rerun: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a pass whose
+        // analyzer kept reading degraded evidence (report.errors) or
+        // whose per-repo maintenance kept throwing while sibling repos
+        // stayed healthy stops looking identical to a healthy quiet
+        // interval: status.json keeps only the LAST pass, so the
+        // tick ledger kept only the newest error and the ci-rerun
+        // journal feed only sees rows a completed pass wrote. A
+        // journal problem must never surface as a pass failure.
+        try {
+          appendCiRerunPass(status);
+        } catch { /* pass journal is observability only */ }
         // The pass isolates per-repo failures instead of throwing: a repo
         // whose maintenance threw records passError (report.errors stays the
-        // analyzer's own partial-input markers, never a pass failure). The
-        // status used to be discarded whole, so a repo whose analyzer kept
-        // failing recorded 'ok' every pass — and the ci-rerun journal feed
-        // only sees rows a completed pass wrote.
+        // analyzer's own partial-input markers, never a pass failure).
         const failed = Object.entries(status.repos).flatMap(([repo, s]) =>
           s.passError === undefined ? [] : [`${repo}: ${s.passError}`]);
         if (failed.length > 0) throw new Error(`ci-rerun: ${failed.join('; ')}`);
