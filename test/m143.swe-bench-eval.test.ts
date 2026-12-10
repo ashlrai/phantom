@@ -734,9 +734,10 @@ describe('loadSweBenchDataset — repo_path validation (LOW-2)', () => {
       tmpFile,
       JSON.stringify({ instance_id: 'd', problem_statement: 'p', repo: 'org/project', test_cmd: 'pytest', FAIL_TO_PASS: [] }),
     );
-    const tasks = loadSweBenchDataset(tmpFile, '/repos');
+    const repoBasePath = path.join(os.tmpdir(), 'repos');
+    const tasks = loadSweBenchDataset(tmpFile, repoBasePath);
     expect(tasks).toHaveLength(1);
-    expect(tasks[0]!.repoPath).toBe('/repos/org__project');
+    expect(tasks[0]!.repoPath).toBe(path.join(repoBasePath, 'org__project'));
   });
 });
 
