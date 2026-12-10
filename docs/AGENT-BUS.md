@@ -3972,7 +3972,7 @@ coordinates scope only — holding one never permits a merge, a push, or
 spending, and the claimed body is still untrusted data, never executed.
 
 **Status.** `phm agents bus status [--json]` is a read-only probe of the
-twenty-nine dependencies every verb above touches, the owner-channel
+thirty dependencies every verb above touches, the owner-channel
 bridge health verdicts and the outbound send gate every write verb passes
 through: the message store (retained/live/expired
 counts against its caps through the same tolerant inspection every sibling
@@ -4253,6 +4253,31 @@ reports when coverage was partial — the cursor's own
 `pendingSince` instant and the feed's `omitted`/`windowed` coverage
 qualifiers; 0 counts on a verified-missing feed, null when the read is
 not ok, never event text, job ids, envelope ids or bodies), the
+inbound→bus mirror debt — the accepted-message→bus-mirror ledgers the
+`busMirror` section's dispatch direction does not cover, read through the
+same projections the unified inbox's `owner-mirror` and `channel-mirror`
+sources itemize so this probe and those surfaces can never disagree about
+which inbound traffic the bus never saw. An accepted owner-thread message
+or channel-receiver envelope whose bus mirror post never confirmed stays
+invisible to every bus-only read (`work mine`, the feed, the
+conversations) until a later write retries the post; until now no bus
+health surface counted that debt outside the unified inbox's itemized
+page, and channel-receiver mirror debt had no count surface at all. Both
+ledgers resolve the same runs root the wake, session-handoff and
+`busMirror` probes use (`options.runsRoot`, else `ASHLR_RUNS_DIR` or
+`~/.ashlr-runs`), each keeps its own try so one unreadable store degrades
+only its own half, and the section reports counts only — never message
+text, idempotency keys, channel names or handles. `ownerThread` reads
+`readOwnerMirrorPending` over `<runsDir>/leader/owner-thread.json` —
+`source` `'ok'`/`'unavailable'` with `pending` the owed-mirror count and
+`live` the subset still holding a postable message (a null `message`
+marks rotated residue the next thread write drops unposted). `channelReceipts`
+reads `readChannelReceipts` over `<runsDir>/channel-receipts` — `source`
+`'ok'`/`'missing'`/`'unavailable'` with `pending` the receipts whose
+`mirror.pending` is still set and `retryable` the subset whose envelope
+digest is retained inside the dedupe window; 0 counts on a
+verified-missing ledger, null when unreadable, never message text,
+idempotency keys, channel names or handles), the
 channel adapter
 registry `listChannelRegistry` reads — the same projection `agents bus
 channels list`, `agents bus channels test` and the comms-agent adapter

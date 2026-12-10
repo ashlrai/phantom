@@ -53,6 +53,8 @@ const probe = (over: Partial<UnifiedBusStatus> = {}): UnifiedBusStatus => ({
   subagents: { source: 'missing', records: 0, unsettled: 0, unreadable: 0, truncated: false },
   trail: { source: 'missing', claims: 0, live: 0, expired: 0, unreadable: 0, truncated: false },
   busMirror: { state: 'missing', pending: 0, stale: 0, cursor: null, pendingSince: null, omitted: null, windowed: null },
+  inboundMirror: { ownerThread: { source: 'ok', pending: 0, live: 0 },
+    channelReceipts: { source: 'missing', pending: 0, retryable: 0 } },
   channels: { source: 'available', adapters: [
     { id: 'bus', adapterRegistered: true, healthy: true },
     { id: 'slack', adapterRegistered: false, healthy: 'unknown' },

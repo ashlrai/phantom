@@ -348,10 +348,10 @@ describe('native MCP tool inventory', () => {
     expect(commsInboxBytes).toBeLessThanOrEqual(4508);
     const agentBusWork = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work')!;
     const agentBusWorkBytes = Buffer.byteLength(JSON.stringify(agentBusWork)) + 1;
-    // ashlr_agent_bus_work measured 4,819 bytes with its comma after its
-    // description and schema gained the claim-key `key` filter on top of the
-    // notice-debt disclosure; no headroom.
-    expect(agentBusWorkBytes).toBeLessThanOrEqual(4819);
+    // ashlr_agent_bus_work measured 5,277 bytes with its comma after its
+    // description and schema gained the diverged feed-verdict filter on top
+    // of the claim-key `key` filter and notice-debt disclosure; no headroom.
+    expect(agentBusWorkBytes).toBeLessThanOrEqual(5277);
     const agentBusWorkWrite = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work_write')!;
     const agentBusWorkWriteBytes = Buffer.byteLength(JSON.stringify(agentBusWorkWrite)) + 1;
     // ashlr_agent_bus_work_write measured 4,388 bytes with its comma; no headroom.
@@ -516,10 +516,10 @@ describe('native MCP tool inventory', () => {
     expect(agentBusEdgesBytes).toBeLessThanOrEqual(11835);
     const agentBusStatus = addedTools.find(tool => tool.name === 'ashlr_agent_bus_status')!;
     const agentBusStatusBytes = Buffer.byteLength(JSON.stringify(agentBusStatus)) + 1;
-    // ashlr_agent_bus_status measured 3,905 bytes with its comma after its
-    // description gained the busMirror and channelHealth probe disclosures;
-    // no headroom.
-    expect(agentBusStatusBytes).toBeLessThanOrEqual(3905);
+    // ashlr_agent_bus_status measured 3,986 bytes with its comma after its
+    // description gained the inbound→bus mirror debt probe disclosure on
+    // top of the busMirror and channelHealth disclosures; no headroom.
+    expect(agentBusStatusBytes).toBeLessThanOrEqual(3986);
     const agentBusMesh = addedTools.find(tool => tool.name === 'ashlr_agent_bus_mesh')!;
     const agentBusMeshBytes = Buffer.byteLength(JSON.stringify(agentBusMesh)) + 1;
     // ashlr_agent_bus_mesh measured 2,761 bytes with its comma; no headroom.

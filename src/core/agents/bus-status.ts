@@ -84,6 +84,9 @@ import type { ChannelHealth as OwnerChannelHealth } from '../fleet/channel-healt
 import { orgRunsRoot } from '../org/agent-plane-reader.js';
 import { previewOrgOutbox } from '../org/agent-plane-outbox.js';
 import { probeBusMirrorLagSync, type BusMirrorLagProbe } from '../fleet/bus-mirror-dispatch.js';
+import { readChannelReceipts } from '../fleet/channel-dedupe-store.js';
+import { CHANNEL_DEDUPE_WINDOW_MS } from '../fleet/channel-envelope.js';
+import { readOwnerMirrorPending } from '../comms/owner-thread.js';
 import type { BusWorkMineBoardOptions } from './bus-work-mine.js';
 
 export interface UnifiedBusStatusOptions {
@@ -718,6 +721,52 @@ export interface UnifiedBusStatus {
    * which events are uncovered. Counts and the cursor's own state only —
    * never event text, job ids, envelope ids or bodies. */
   busMirror: BusMirrorLagProbe;
+  /** Inbound→bus mirror debt — the two accepted-message→bus-mirror
+   * ledgers `busMirror`'s dispatch direction does not cover: owner-thread
+   * messages whose `ot-<key>` bus post never confirmed
+   * (`readOwnerMirrorPending` — the same read the unified inbox's
+   * `owner-mirror` source itemizes and `phm comms status` counts as
+   * `pendingMirrors`) and channel-receiver receipts whose `mirror.pending`
+   * bus interjection still owes a post (`readChannelReceipts` — the same
+   * read the unified inbox's `channel-mirror` source itemizes). Until the
+   * mirror lands, the inbound traffic is invisible to every bus-only read
+   * — `work mine`, the feed, conversations — even though the owning store
+   * recorded it fine, so the health probe names the debt directly under
+   * the same runs root the wake, session-handoff and `busMirror` probes
+   * resolve (`options.runsRoot`, else `ASHLR_RUNS_DIR` or
+   * `~/.ashlr-runs`). Each ledger keeps its own read verdict so one
+   * unreadable store degrades only its own half; counts only — never
+   * message text, idempotency keys, channel names or handles. */
+  inboundMirror: {
+    ownerThread: {
+      /** 'ok' the thread read (a verified-absent thread is an empty debt
+       * list, real zeros); 'unavailable' it could not be read — never an
+       * invented empty list. */
+      source: 'ok' | 'unavailable';
+      /** `pendingMirror` keys recorded — the count `phm comms status`
+       * reports as `pendingMirrors`; null when unreadable. */
+      pending: number | null;
+      /** Of those, still backed by a live message — the next thread
+       * write's `flushPendingMirrors` retries these; the remainder are
+       * rotated residue the next write drops unposted. null when
+       * unreadable. */
+      live: number | null;
+    };
+    channelReceipts: {
+      /** 'ok' the receipts read; 'missing' a verified-absent store (real
+       * zeros); 'unavailable' a file the dedupe transaction would refuse —
+       * the pending set is unknown, never an empty list passed off as
+       * fact. */
+      source: 'ok' | 'missing' | 'unavailable';
+      /** Receipts whose `mirror.pending` bus interjection still owes a
+       * post; 0 on a verified-missing store, null when unreadable. */
+      pending: number | null;
+      /** Of those, still provably republishable — a recorded
+       * `envelopeDigest` inside the dedupe window an identical resend
+       * could still prove; the rest can never post. null when unreadable. */
+      retryable: number | null;
+    };
+  };
   /** Channel adapter registry (`listChannelRegistry`, the same read
    * `agents bus channels list`, `agents bus channels test` and the
    * comms-agent adapter probe serve) behind every channel-addressed send's
@@ -1574,6 +1623,46 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   // state only — never event text, job ids, envelope ids or bodies.
   const busMirror = probeBusMirrorLagSync({ runsDir: options.runsRoot, now });
 
+  // Inbound→bus mirror debt — the accepted-message→bus-mirror ledgers
+  // `busMirror`'s dispatch direction does not cover, read through the same
+  // projections the unified inbox's `owner-mirror`/`channel-mirror`
+  // sources itemize so this probe and those surfaces can never disagree
+  // about which inbound traffic the bus never saw. Both resolve the same
+  // runs root the wake, session-handoff and `busMirror` probes use
+  // (`options.runsRoot`, else `ASHLR_RUNS_DIR` or `~/.ashlr-runs`); each
+  // keeps its own try so one unreadable store degrades only its own half,
+  // and counts only — never message text, idempotency keys, channel names
+  // or handles.
+  const inboundRunsDir = options.runsRoot ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let ownerThreadMirror: UnifiedBusStatus['inboundMirror']['ownerThread'];
+  try {
+    const read = readOwnerMirrorPending({ runsDir: inboundRunsDir });
+    ownerThreadMirror = read.status === 'ok'
+      ? { source: 'ok', pending: read.entries.length,
+          live: read.entries.filter(entry => entry.message !== null).length }
+      : { source: 'unavailable', pending: null, live: null };
+  } catch {
+    ownerThreadMirror = { source: 'unavailable', pending: null, live: null };
+  }
+  let channelMirror: UnifiedBusStatus['inboundMirror']['channelReceipts'];
+  try {
+    const read = readChannelReceipts(inboundRunsDir);
+    if (read.status === 'ok') {
+      const nowMs = now();
+      const pending = read.receipts.filter(entry => entry.receipt.mirror?.pending === true);
+      channelMirror = { source: 'ok', pending: pending.length,
+        retryable: pending.filter(entry => entry.receipt.mirror?.envelopeDigest !== undefined &&
+          nowMs - entry.receipt.at < CHANNEL_DEDUPE_WINDOW_MS).length };
+    } else {
+      channelMirror = { source: read.status, pending: read.status === 'missing' ? 0 : null,
+        retryable: read.status === 'missing' ? 0 : null };
+    }
+  } catch {
+    channelMirror = { source: 'unavailable', pending: null, retryable: null };
+  }
+  const inboundMirror: UnifiedBusStatus['inboundMirror'] =
+    { ownerThread: ownerThreadMirror, channelReceipts: channelMirror };
+
   // The channel adapter registry behind every channel-addressed send's
   // delivery decision — `agents bus channels list`/`test` answer it on a
   // separate dispatch path, so the health probe names it here too: which
@@ -1600,5 +1689,5 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   // fail-closed rule the send path itself applies.
   const sendGate = probeLocalWriteGate();
 
-  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, workerHandoffs, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, forum, subagents, trail, busMirror, channels, sendGate };
+  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, workerHandoffs, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, forum, subagents, trail, busMirror, inboundMirror, channels, sendGate };
 }
