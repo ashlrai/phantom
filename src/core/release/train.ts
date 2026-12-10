@@ -592,6 +592,42 @@ function isNextCanonicalMajor(current: string, proposed: string): boolean {
   return Number.isSafeInteger(major) && proposed === `${major}.0.0`;
 }
 
+/** Read-only nomination proof shared with the hosted cadence scheduler. */
+export async function containsActiveMajorNomination(
+  read: (path: string) => Promise<unknown>, base: string, masterVersion: string, currentTagPresent: boolean,
+  headTag: string, tagSha: string, masterSha: string, prSha: string, version: string,
+): Promise<boolean> {
+  const parts = masterVersion.split('.').map(Number);
+  if (!VERSION.test(masterVersion) || !parts.every(Number.isSafeInteger) || !isNextCanonicalMajor(masterVersion, version)) return false;
+  const baseline = currentTagPresent ? masterVersion : parts[2]! > 0 ? `${parts[0]}.${parts[1]}.${parts[2]! - 1}` : null;
+  if (!baseline || headTag !== `v${baseline}`) return false;
+  const compare = record(await read(`${base}/compare/${tagSha}...${masterSha}`));
+  const aheadBy = compare?.ahead_by;
+  if (compare?.status !== 'ahead' || typeof aheadBy !== 'number' || !Number.isSafeInteger(aheadBy) || aheadBy <= 0) return false;
+  const commits: unknown[] = Array.isArray(compare.commits) && compare.commits.length >= aheadBy ? compare.commits : [];
+  if (commits.length === 0) {
+    for (let page = 1; page <= 10; page += 1) {
+      const batch = record(await read(`${base}/compare/${tagSha}...${masterSha}?per_page=100&page=${page}`));
+      if (!Array.isArray(batch?.commits) || batch.commits.length === 0) break;
+      commits.push(...batch.commits);
+      if (commits.length >= aheadBy || batch.commits.length < 100) break;
+    }
+  }
+  if (commits.length !== aheadBy || record(commits.at(-1))?.sha !== masterSha) return false;
+  const shas = new Set<string>();
+  let nomination: { version: string; sha: string } | null = null;
+  for (const raw of commits) {
+    const row = record(raw), sha = text(row?.sha), message = text(record(row?.commit)?.message);
+    if (!sha || !SHA.test(sha) || shas.has(sha) || message === null) return false;
+    shas.add(sha);
+    const matches = [...message.matchAll(/^\s*Release-As:\s*v?([^\s]+)\s*$/gim)].map(match => match[1]!);
+    if (matches.length > 0) nomination = new Set(matches).size === 1 ? { version: matches[0]!, sha } : null;
+  }
+  if (nomination?.version !== version) return false;
+  const included = record(await read(`${base}/compare/${nomination.sha}...${prSha}`));
+  return included?.status === 'ahead' || included?.status === 'identical';
+}
+
 /** A green, mergeable, unqueued release-please PR for exactly `version`. */
 function readyReleasePr(pr: OpenReleasePr, checks: TrainObservation['pullChecks'], version: string): NonNullable<OpenReleasePr> | null {
   const ready = pr !== null && checks !== null && pr.state === 'OPEN' && !pr.queued && pr.version === version
@@ -1345,12 +1381,11 @@ export async function observeTrain(
       && headRef === 'release-please--branches--master--components--phantom'
       && record(record(detail.head)?.repo)?.full_name === REPOSITORY
       && record(record(detail.base)?.repo)?.full_name === REPOSITORY && record(detail.base)?.ref === 'master') {
-      // The cadence module belongs to the hosted checkout. Installed CLI consumers
-      // can inspect train state without including or loading the hosted scheduler.
+      // Major nomination belongs to the hosted checkout. Installed CLI consumers
+      // can inspect train state without activating the hosted scheduler's policy.
       const scheduler = new URL('../../../.github/scripts/release-cadence.mjs', import.meta.url);
       if (head?.ancestry === 'ancestor' && head.committedAt && import.meta.url.endsWith('/src/core/release/train.ts') && existsSync(scheduler)
         && await readPackageVersionAt(read, headSha) === version) {
-        const { containsActiveMajorNomination } = await import(scheduler.href);
         const approved = await containsActiveMajorNomination(read, `repos/${REPOSITORY}`, masterVersion,
           current !== null, head.tag, head.sha, masterSha, headSha, version);
         if (approved === true) nominatedMajor = { version, masterSha, headSha, taggedAt: head.committedAt };
