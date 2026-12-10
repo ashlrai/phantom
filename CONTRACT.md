@@ -4458,17 +4458,22 @@ See [node runner](docs/NODES.md#reference-runner-security-review-before-installa
 
 `src/core/drive/nodes/cap-suggest.ts` exports
 `capSpellSuggestions(caps) => Record<string, string>`, the explicit
-`phm node join --caps` "did you mean" check: each advertised cap that
-near-misses a known lane spelling — the sign-in providers, the community
-harnesses, `gh`, the `LOCAL_MODEL_CAPS` oMLX names and the four
-`pack:<provider>-file|-worktree` caps — maps to that spelling
+`phm node join --caps` and `phm node enqueue --requires` "did you mean"
+check: each cap that near-misses a known lane spelling — the sign-in
+providers, the community harnesses, `gh`, the `LOCAL_MODEL_CAPS` oMLX names
+and the four `pack:<provider>-file|-worktree` caps — maps to that spelling
 (`{ 'gkemini': 'gemini' }`). Capability names are an open namespace, so the
-join stands as typed: exact known spellings, `phm-<version>` stamps, caps
-under three characters, strict prefixes of four characters or fewer
-(`code` for `codex`), and ambiguous near-ties never appear. The standalone
+join and the enqueue stand as typed: exact known spellings,
+`phm-<version>` stamps, caps under three characters, strict prefixes of four
+characters or fewer (`code` for `codex`), and ambiguous near-ties never
+appear. The standalone
 join reply carries the map as `capSuggestions` in `--json` and names each
 pair plus the leave+rejoin fix in text; a bare join's machine-detected caps
-are never checked. See [add a computer](docs/add-a-computer.md).
+are never checked. A fresh enqueue (`enqueued: true`) carries the same map
+for its `--requires` — an idempotent retry does not, since the stored spec
+governs routing — and text names each pair with the new-job-id remedy,
+because job ids are single-use and the stored requires cannot change. See
+[add a computer](docs/add-a-computer.md).
 
 ## Node route fleet footprint costs
 

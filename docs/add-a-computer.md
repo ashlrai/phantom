@@ -414,7 +414,15 @@ fields differ — pick a new id for different work.
 capabilities the claiming node must advertise, so a job that needs `codex`
 never lands on a node that only runs `aider`. An unmatched requirement is
 reported, not hidden — `plan` (and the enqueue reply) prints `nobody` with the
-missing caps and the rejoin that advertises them:
+missing caps and the rejoin that advertises them. A `--requires` name that
+near-misses a known lane spelling — `gkemini` for `gemini` — earns the same
+`capSuggestions` map the join reply carries, naming the likely spelling in
+`--json` and in text: jobs route on exact cap names, so the queued job waits
+for a node advertising the misspelling, and since job ids are single-use the
+correction is a new `enqueue` under a new id with the fixed `--requires` —
+the suggestion is advice for a likely typo, never a refusal, and exact known
+spellings, `phm-<version>` stamps, short prefixes and custom names never
+appear:
 
 ```sh
 phm node enqueue --job codex-only-1 --owner acme --requires codex --json

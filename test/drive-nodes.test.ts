@@ -2586,6 +2586,46 @@ describe('text output names outcomes in plain words', () => {
       expect(retry).not.toHaveProperty('route');
     } finally { vi.restoreAllMocks(); }
   });
+  it('enqueue names the likely spelling of a near-miss --requires cap', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      // --requires is the same open cap namespace --caps advertises: a
+      // near-miss queues a job that routes only to a node advertising the
+      // misspelling, and cap names are open so the enqueue stands as typed —
+      // capSuggestions is the same advice-only map the join reply carries.
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme',
+        '--requires', 'gkemini,codx', '--json'], deps)).toBe(0);
+      const out = JSON.parse(last(lines));
+      expect(out).toMatchObject({ command: 'enqueue', jobId: 'j1', enqueued: true,
+        capSuggestions: { gkemini: 'gemini', codx: 'codex' } });
+      // The stored spec is unchanged — the suggestion never rewrites the job
+      // (requires are stored sorted, the same canonical order spec diffs use).
+      expect(deps.store.state.jobs.find(j => j.id === 'j1')?.requires).toEqual(['codx', 'gkemini']);
+      // Text mode names each pair and the single-use-id remedy: the stored
+      // requires cannot change, so the correction is a new job id.
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme',
+        '--requires', 'gkemini'], deps)).toBe(0);
+      const text = last(lines);
+      expect(text).toContain("'gkemini' looks like 'gemini'");
+      expect(text).toContain('jobs route on exact cap names');
+      expect(text).toContain('job ids are single-use');
+      // Exact known spellings, custom names and a missing --requires earn no
+      // field — the same silence join keeps for non-suspect caps.
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j3', '--owner', 'acme',
+        '--requires', 'gemini,build', '--json'], deps)).toBe(0);
+      expect(JSON.parse(last(lines))).not.toHaveProperty('capSuggestions');
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j4', '--owner', 'acme', '--json'], deps)).toBe(0);
+      expect(JSON.parse(last(lines))).not.toHaveProperty('capSuggestions');
+      // A retry is enqueued:false — the stored spec governs routing, so the
+      // request's requires earn no suggestion even when they near-miss.
+      executeNodeFleet('enqueue', ['--job', 'j5', '--owner', 'acme', '--requires', 'gemini'], nodes());
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j5', '--owner', 'acme',
+        '--requires', 'gkemini', '--json'], deps)).toBe(0);
+      const retry = JSON.parse(last(lines));
+      expect(retry).toMatchObject({ enqueued: false });
+      expect(retry).not.toHaveProperty('capSuggestions');
+    } finally { vi.restoreAllMocks(); }
+  });
   it('beat confirms the heartbeat in plain words, naming auth only when probed', async () => {
     const { deps, nodes, lines } = harness();
     try {

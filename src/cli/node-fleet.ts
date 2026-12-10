@@ -1295,10 +1295,19 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       // first enqueue answers "who takes this" — a node id, or the same fix
       // `phm node plan` prints when no live node can.
       const route = out['route'] as { nodeId?: string | null; fix?: string } | undefined;
-      if (route === undefined) return `Enqueued ${jobId}.`;
-      return route.nodeId
-        ? `Enqueued ${jobId}. Routes to ${route.nodeId}.`
-        : `Enqueued ${jobId}. ${route.fix ?? 'No live node can take it yet.'}`;
+      const enqueued = route === undefined ? `Enqueued ${jobId}.`
+        : route.nodeId
+          ? `Enqueued ${jobId}. Routes to ${route.nodeId}.`
+          : `Enqueued ${jobId}. ${route.fix ?? 'No live node can take it yet.'}`;
+      // A --requires name that near-misses a known lane queues a job that
+      // routes only to a node advertising the misspelling — the same open
+      // namespace join's capSuggestions advises on, one side over. The
+      // enqueue stands as typed; the correction is a new job id because ids
+      // are single-use and the stored requires cannot change.
+      const suggestions = out['capSuggestions'] as Record<string, string> | undefined;
+      if (suggestions === undefined || Object.keys(suggestions).length === 0) return enqueued;
+      const pairs = Object.entries(suggestions).map(([typed, fix]) => `'${typed}' looks like '${fix}'`).join(', ');
+      return `${enqueued} Required caps that look like misspellings of known lanes: ${pairs} — jobs route on exact cap names; if the corrected name was meant, enqueue a new job id with --requires naming it (job ids are single-use, capability names are open, so the enqueue stands as typed).`;
     }
     const existing = out['existing'] as { state?: string; owner?: string | null; producerWithdrawn?: true;
       differs?: { field: string; queued: string; requested: string }[] } | undefined;
@@ -2386,6 +2395,23 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         // annotation, not a reason to fail the enqueue that just succeeded —
         // the reply falls back to the bare id, the same degrade liveSession
         // and the join gh probe already use.
+      }
+      // --requires is the same open cap namespace --caps advertises, typed by
+      // the same hand: a near-miss (`gkemini` for `gemini`) queues a job that
+      // routes only to a node advertising the misspelling — and the plan's
+      // caps fix would bake the typo into the rejoin --caps it prints. The
+      // join already names the likely spelling under capSuggestions; the
+      // enqueue reply carries the same map for the requires it just stored.
+      // enqueued:true only — a retry's stored spec governs routing, so the
+      // request's requires are not what the job waits on. capSpellSuggestions
+      // never refuses or rewrites: names are open, the enqueue stands as
+      // typed, and exact known spellings, version stamps, short prefixes,
+      // custom names and ambiguous near-ties never appear.
+      const required = nodeFleetListItems(flags.get('--requires'), '--requires');
+      if (required.length > 0) {
+        const { capSpellSuggestions } = await import('../core/drive/nodes/cap-suggest.js');
+        const capSuggestions = capSpellSuggestions(required);
+        if (Object.keys(capSuggestions).length > 0) out['capSuggestions'] = capSuggestions;
       }
     }
     // status/list name each expired node's rejoin command. Text only: the
