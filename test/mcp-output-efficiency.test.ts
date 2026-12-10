@@ -516,11 +516,12 @@ describe('native MCP tool inventory', () => {
     expect(agentBusEdgesBytes).toBeLessThanOrEqual(11835);
     const agentBusStatus = addedTools.find(tool => tool.name === 'ashlr_agent_bus_status')!;
     const agentBusStatusBytes = Buffer.byteLength(JSON.stringify(agentBusStatus)) + 1;
-    // ashlr_agent_bus_status measured 4,051 bytes with its comma after its
-    // description gained the work-claims live/completed/expired split
-    // disclosure on top of the inbound→bus mirror debt, busMirror and
-    // channelHealth disclosures; no headroom.
-    expect(agentBusStatusBytes).toBeLessThanOrEqual(4051);
+    // ashlr_agent_bus_status measured 4,574 bytes with its comma after its
+    // description gained the agent-to-agent conversation backlog disclosure
+    // on top of the work-claims live/completed/expired split, inbound→bus
+    // mirror debt, busMirror, channelHealth and agentSessions disclosures;
+    // no headroom.
+    expect(agentBusStatusBytes).toBeLessThanOrEqual(4574);
     const agentBusMesh = addedTools.find(tool => tool.name === 'ashlr_agent_bus_mesh')!;
     const agentBusMeshBytes = Buffer.byteLength(JSON.stringify(agentBusMesh)) + 1;
     // ashlr_agent_bus_mesh measured 2,761 bytes with its comma; no headroom.

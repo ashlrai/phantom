@@ -19,7 +19,8 @@
  * and drift verdict, work feed, mailbox, owner-chat receipts, task board,
  * seat store, peer dispatch/ledger/bindings/policy/inbox, dead letters,
  * the fleet-wide worker-handoff assignment backlog, context-reply spool,
- * session handoffs, fleet coordination, org outbox, the subagent record
+ * session handoffs, fleet coordination, the agent-to-agent conversation
+ * backlog, org outbox, the subagent record
  * store, the stigmergy trail store, the dispatch→bus mirror lag, channel
  * adapters, the owner-channel bridge health verdicts, the resumable
  * agent-session store's retained/rescheduling/degraded counts and the

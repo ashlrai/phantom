@@ -70,6 +70,7 @@ const probe = (over: Partial<UnifiedBusStatus> = {}): UnifiedBusStatus => ({
   workClaims: { source: 'available', claims: 3, live: 2, completed: 1, expired: 0 },
   claimDrift: { state: 'VERIFIED', matched: 2, busOnly: 0, coordOnly: 0, ownerMismatch: 0 },
   feed: { status: 'ok', jobs: 7, skipped: 0 },
+  conversations: { source: 'available', threads: 9, waiting: 2, blocked: 1, skipped: 0 },
   mailbox: { source: 'missing', pending: 0 },
   ownerChat: { source: 'missing', receipts: 0 },
   board: { source: 'available', threads: 1, tasks: 2, pendingDeliveries: 1, claims: 'readable' },

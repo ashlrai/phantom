@@ -1673,6 +1673,9 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         `feed ${result.feed.status}${result.feed.reason === undefined ? '' : `:${result.feed.reason}`} ` +
           `jobs=${result.feed.jobs ?? unknown} skipped=${result.feed.skipped ?? unknown}` +
           `${result.feed.receipt === undefined ? '' : ` receipt=${result.feed.receipt}`}`,
+        `conversations ${result.conversations.source} threads=${result.conversations.threads ?? unknown} ` +
+          `waiting=${result.conversations.waiting ?? unknown} blocked=${result.conversations.blocked ?? unknown} ` +
+          `skipped=${result.conversations.skipped ?? unknown}`,
         `mailbox ${result.mailbox.source} pending=${result.mailbox.pending ?? unknown}`,
         `ownerChat ${result.ownerChat.source} receipts=${result.ownerChat.receipts ?? unknown}`,
         `board ${result.board.source} threads=${result.board.threads ?? unknown} ` +

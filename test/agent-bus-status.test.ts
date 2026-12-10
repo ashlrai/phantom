@@ -64,6 +64,9 @@ describe('readUnifiedBusStatus', () => {
     // A missing store is an empty feed, matching `work feed` semantics —
     // and a verified-missing store proves 0 skipped rows, never unknown.
     expect(status.feed).toEqual({ status: 'ok', jobs: 0, skipped: 0 });
+    // A verified-empty bus store groups no agent threads: real zeros.
+    expect(status.conversations).toEqual({ source: 'missing', threads: 0,
+      waiting: 0, blocked: 0, skipped: 0 });
     // A verifiably absent mailbox holds no pending mail: 0 is proven.
     expect(status.mailbox).toEqual({ source: 'missing', pending: 0 });
     // A verifiably absent receipts ledger holds no rows: 0 is proven.
@@ -165,8 +168,32 @@ describe('readUnifiedBusStatus', () => {
     expect(status.coordination.source).toBe('available');
     expect(status.coordination.liveClaims).toBe(1);
     expect(status.feed).toEqual({ status: 'ok', jobs: 1, skipped: 0 });
+    expect(status.conversations.source).toBe('available');
     expect(status.mailbox).toEqual({ source: 'missing', pending: 0 });
     expect(status.ownerChat).toEqual({ source: 'missing', receipts: 0 });
+  });
+
+  it('counts the agent conversation backlog the shared projection computes', () => {
+    const options = setup();
+    const post = (id: string, from: string, to: string, body: Record<string, unknown>) =>
+      expect(appendBusInbox({ id, from, to, priority: 'P2', ttl: 86_400_000, body },
+        { root: options.root, now: options.now }).status).toBe('posted');
+    // A work.post classifies as an ask: unanswered, its job thread waits.
+    post('cv-1', 'atlas', 'nova', { kind: 'work.post', jobId: 'RQ-CV-1', title: 'Waiting work',
+      repo: 'a/b', claimKeys: ['repo:a/b'] });
+    // A failed work.result leaves its job thread blocked.
+    post('cv-2', 'atlas', 'nova', { kind: 'work.post', jobId: 'RQ-CV-2', title: 'Blocked work',
+      repo: 'a/b', claimKeys: ['repo:a/b'] });
+    post('cv-3', 'nova', 'atlas', { kind: 'work.result', jobId: 'RQ-CV-2', claimKey: 'repo:a/b',
+      queueId: 'peer-work-cccccccccccccccccccccccccccccccc',
+      receiptId: 'pw-dddddddddddddddddddddddddddddddd',
+      outcome: 'failed', reason: 'tier-ceiling' });
+    // An answered exchange groups a thread that is neither waiting nor blocked.
+    post('cv-4', 'atlas', 'nova', { text: 'status?' });
+    post('cv-5', 'nova', 'atlas', { text: 'all good', replyTo: 'cv-4' });
+    const status = readUnifiedBusStatus(options);
+    expect(status.conversations).toEqual({ source: 'available', threads: 3,
+      waiting: 1, blocked: 1, skipped: 0 });
   });
 
   it('keeps the store section readable with skipped coverage on one damaged row, matching its siblings', () => {
@@ -2006,6 +2033,7 @@ describe('phm agents bus status', () => {
     expect(lines.join('\n')).toContain('workClaims missing claims=unknown');
     expect(lines.join('\n')).toContain('claimDrift VERIFIED matched=0 busOnly=0 coordOnly=0 ownerMismatch=0');
     expect(lines.join('\n')).toContain('feed ok jobs=0 skipped=0');
+    expect(lines.join('\n')).toContain('conversations missing threads=0 waiting=0 blocked=0 skipped=0');
     expect(lines.join('\n')).toContain('mailbox missing pending=0');
     expect(lines.join('\n')).toContain('ownerChat missing receipts=0');
     expect(lines.join('\n')).toContain('board missing threads=0 tasks=0 pending=0 claims=readable');
