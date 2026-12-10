@@ -98,8 +98,14 @@ describe('fleet waiting', () => {
     await cmdFleetWaiting([], input(), now);
     expect(output.mock.calls).toEqual([['RQ-A pool=codex-personal repo=phantom age=unknown']]);
     output.mockClear();
+    // An empty report still prints its own "nothing" line in text mode —
+    // the same explicit empty state every sibling fleet read carries —
+    // while --json keeps the typed {rows: []} envelope.
     expect(await cmdFleetWaiting([], input(''), now)).toBe(0);
-    expect(output).not.toHaveBeenCalled();
+    expect(output.mock.calls).toEqual([['No READY leader jobs waiting.']]);
+    output.mockClear();
+    expect(await cmdFleetWaiting(['--json'], input(''), now)).toBe(0);
+    expect(JSON.parse(String(output.mock.calls[0]![0]))).toEqual({ schema: 'fleet.waiting.v1', readOnly: true, rows: [] });
   });
   it('reports read failures without echoing their contents', async () => {
     const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -156,7 +162,7 @@ describe('fleet waiting', () => {
       expect(JSON.parse(String(output.mock.calls.at(-1)![0]))).toEqual({ schema: 'fleet.waiting.v1', readOnly: true, rows: [] });
       output.mockClear();
       expect(await cmdFleetWaiting([], undefined, now)).toBe(0);
-      expect(output).not.toHaveBeenCalled();
+      expect(output.mock.calls).toEqual([['No READY leader jobs waiting.']]);
     });
   });
   it('lists READY rows with unknown age when only the queue file exists', async () => {
