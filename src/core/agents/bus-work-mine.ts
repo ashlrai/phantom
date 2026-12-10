@@ -4226,6 +4226,15 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
         (claim.message?.status === 'resolved' &&
           claim.message.claimKeys?.some(declared => claimKeysOverlap(options.key!, declared)) === true));
     }
+    // Soonest lease expiry first: a held claim is committed work the agent
+    // must renew or settle before the lease lapses and the scope frees for
+    // another claimant, so the claim nearest that boundary is the one
+    // needing attention — the same urgency-first order every other
+    // section applies to its recency signal. `key` breaks ties so the
+    // order stays deterministic; the order is display-only and changes no
+    // filter verdict.
+    claims.claims.sort((a, b) => a.leaseUntil - b.leaseUntil ||
+      (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   }
 
   const page = readAgentWakes(agent, sinceMs,
