@@ -1092,7 +1092,6 @@ export function readOwnerCommsStatus(options: OwnerThreadOptions): OwnerCommsSta
   };
 }
 
-/** Pull one configured adapter. Halted adapters do not call the transport. */
 /** Best-effort copy of an authenticated receipt. Failures never change the caller's receipt. */
 export async function noteOwnerReceipt(input: OwnerInboundInput, options: OwnerThreadOptions): Promise<void> {
   try {
@@ -1101,6 +1100,7 @@ export async function noteOwnerReceipt(input: OwnerInboundInput, options: OwnerT
   } catch { /* The existing leader receipt stays authoritative. */ }
 }
 
+/** Pull one configured adapter. Halted adapters do not call the transport. */
 export async function pullOwnerChannel(channel: OwnerChannel, options: OwnerThreadOptions): Promise<OwnerThreadResult[]> {
   if (halted(options) || paused(options)) return [{ status: 'halted', reason: 'Adapters are halted.' }];
   const gate = adapterStatus(channel, options.settings, halted(options), paused(options));

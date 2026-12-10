@@ -18,7 +18,6 @@ const MAX_MESSAGES = 1024;
 export interface SlackSendReceiptRead {
   state: 'ok' | 'missing' | 'degraded';
   receipts: SentReceipt[];
-  /** Verified count of damaged rows skipped during parsing. Present only for a nonzero count. */
   /**
    * Damaged store rows the per-key parse skipped and counted — a verified
    * count, present only when at least one row was skipped. Absent on a

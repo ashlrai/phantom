@@ -42,8 +42,7 @@ export interface AgentBusFollowFilters {
   before?: number;
   /** Keep only mail addressed to `group:<name>:*` of one registry channel the agent belongs to. */
   channel?: string;
-  /** Keep only mail addressed under that exact topic component of a well-formed `group:<room>:<topic>` address. */
-  /** Keep only mail addressed to a well-formed `group:<room>:<topic>` label carrying that exact topic component. */
+  /** Keep only mail whose `to` label is a well-formed `group:<room>:<topic>` address carrying that exact topic component — the same `groupAddressTopicOf` verdict every bus read's shared group-topic filter applies. */
   topic?: string;
   /** Keep only mail whose scrubbed one-line summary carries the needle. */
   contains?: string;
