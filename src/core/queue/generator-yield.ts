@@ -1,9 +1,9 @@
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { canonicalJson } from '../authority/canonical-json.js';
 import { prKeyOf } from '../fleet/eval-report.js';
 import { isNodePoolLedgerRow, ledgerEventTs, ledgerJobId } from '../fleet/jobs-ledger-dialect.js';
 import { defaultRunsDir } from '../fleet/landed-closes-read.js';
+import { readLedgerTail, tailTruncated } from '../router/outcomes.js';
 import {
   isNonNegativeFinite, isPlainRecord,
   LEDGER_EVENT_KEYS, LEDGER_PHASE_KEYS,
@@ -19,8 +19,25 @@ export interface GeneratorYieldRow {
   drafted: number; rejected: number; launched: number; rejections: Record<string, number>;
   emptyRate: number | null; medianDiffLines: number | null; tokensPerMergedPr: number | null;
 }
+/** Newest-bytes bounds for the two yield journals, read through
+ * readLedgerTail like every other fleet ledger fold: jobs.jsonl gets the
+ * same 32 MiB tail bound phm lanes yield/route/fit and fleet unfed apply,
+ * generation.jsonl the 4 MiB bound the generator-yield backlog feed uses.
+ * Older rows are not read; the report flags the cut as jobsTruncated /
+ * generationTruncated instead of passing partial window counts off as the
+ * whole history. */
+export const GENERATOR_YIELD_JOBS_TAIL_BYTES = 32 * 1024 * 1024;
+export const GENERATOR_YIELD_GENERATION_TAIL_BYTES = 4 * 1024 * 1024;
+
 export interface GeneratorYieldReport {
   schema: 'queue.generator-yield.v1'; sinceHours: number; known: boolean; jobsKnown: boolean; generationKnown: boolean; malformedLines: number; generators: GeneratorYieldRow[];
+  /** True when metrics/jobs.jsonl exceeded its tail bound and only the
+   * newest bytes were folded — window counts are then a lower bound.
+   * Absent on reports folded from caller-supplied text (generatorYield),
+   * where no file read happened to truncate. */
+  jobsTruncated?: boolean;
+  /** Same disclosure for metrics/generation.jsonl. */
+  generationTruncated?: boolean;
 }
 type Job = { generator: string | null; explicit: boolean; empty: boolean | null; pr: boolean; merged: boolean; diff: number | null; tokens: number | null;
   launched: boolean };
@@ -174,17 +191,29 @@ export function generatorYield(raw: string, hours = 24, now = Date.now(), decisi
   }).sort((a, b) => a.generator.localeCompare(b.generator));
   return { schema: 'queue.generator-yield.v1', sinceHours: hours, known: true, jobsKnown: true, generationKnown: true, malformedLines, generators };
 }
-export async function readGeneratorYield(runsDir = defaultRunsDir(), hours = 24, now = Date.now()): Promise<GeneratorYieldReport> {
-  const [jobs, decisions] = await Promise.allSettled([
-    readFile(join(runsDir, 'metrics', 'jobs.jsonl'), 'utf8'),
-    readFile(join(runsDir, 'metrics', 'generation.jsonl'), 'utf8'),
+export interface GeneratorYieldReadBounds {
+  /** Newest-bytes bound for metrics/jobs.jsonl; defaults to GENERATOR_YIELD_JOBS_TAIL_BYTES. */
+  jobs?: number;
+  /** Newest-bytes bound for metrics/generation.jsonl; defaults to GENERATOR_YIELD_GENERATION_TAIL_BYTES. */
+  generation?: number;
+}
+
+/** Bounded tail reads of both journals. A missing, unreadable or non-regular
+ * file leaves that journal unknown — never a claimed zero — and a retained
+ * tail that does not reach the window start is disclosed as truncated. */
+export async function readGeneratorYield(runsDir = defaultRunsDir(), hours = 24, now = Date.now(), bounds: GeneratorYieldReadBounds = {}): Promise<GeneratorYieldReport> {
+  const [jobs, decisions] = await Promise.all([
+    readLedgerTail(join(runsDir, 'metrics', 'jobs.jsonl'), bounds.jobs ?? GENERATOR_YIELD_JOBS_TAIL_BYTES),
+    readLedgerTail(join(runsDir, 'metrics', 'generation.jsonl'), bounds.generation ?? GENERATOR_YIELD_GENERATION_TAIL_BYTES),
   ]);
-  const jobsKnown = jobs.status === 'fulfilled';
-  const generationKnown = decisions.status === 'fulfilled';
+  const jobsKnown = jobs.state === 'read';
+  const generationKnown = decisions.state === 'read';
   return {
-    ...generatorYield(jobsKnown ? jobs.value : '', hours, now, generationKnown ? decisions.value : ''),
+    ...generatorYield(jobsKnown ? jobs.text : '', hours, now, generationKnown ? decisions.text : ''),
     known: jobsKnown || generationKnown,
     jobsKnown,
     generationKnown,
+    jobsTruncated: tailTruncated(jobs),
+    generationTruncated: tailTruncated(decisions),
   };
 }
