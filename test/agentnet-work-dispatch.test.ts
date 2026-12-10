@@ -393,7 +393,7 @@ describe('bounded peer work feed dispatch', () => {
     // the same unavailable verdict its fleet-wide siblings give.
     writeFileSync(join(root, 'agentnet/coordination.json'), 'not-json', { mode: 0o600 });
     const read = readPeerInbox(session(1), 0, options());
-    expect(read).toEqual({ status: 'unavailable', workResults: 'missing', coordination: 'unavailable' });
+    expect(read).toEqual({ status: 'unavailable', callsign: 'agent1', workResults: 'missing', coordination: 'unavailable' });
     // The consumer maps the same typed verdict to its refusal — the apply
     // pass claims nothing: no queue job, no journaled receipt, no reply.
     expect(await consumePeerWork(session(1), { apply: true }, options()))
@@ -407,7 +407,7 @@ describe('bounded peer work feed dispatch', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdAgentnet(['peers', 'read', '--json'], options(), session(1))).toBe(1);
     expect(JSON.parse(log.mock.calls.at(-1)![0] as string))
-      .toEqual({ status: 'unavailable', workResults: 'available', coordination: 'unavailable' });
+      .toEqual({ status: 'unavailable', callsign: 'agent1', workResults: 'available', coordination: 'unavailable' });
   });
   it('narrows the work.post candidate set with the shared peer read filters', async () => {
     admit();

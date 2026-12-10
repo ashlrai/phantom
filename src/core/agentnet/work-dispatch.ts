@@ -229,7 +229,7 @@ export async function consumePeerWork(session: PeerSession, input: { apply?: boo
     // status probe report — the tolerant scan's whole-store count, 0 on a
     // clean scan — so a dispatch over a partially-readable store never passes
     // its admitted/matched counts off as complete coverage it did not verify.
-    return { status: 'ok', dryRun: !apply, results, admitted: proposals.length, matched: feed.length,
+    return { status: 'ok', callsign: consumer.callsign, dryRun: !apply, results, admitted: proposals.length, matched: feed.length,
       skipped: page.skipped, nextCursor: feed.length > 8 ? feed[7]!.cursor : page.nextCursor };
   } catch { return { status: 'refused', reason: 'dispatch-unavailable-or-gated', dryRun: !apply, results }; }
   finally { releaseLocalStoreLock(lock); }

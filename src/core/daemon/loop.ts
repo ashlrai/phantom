@@ -5937,10 +5937,34 @@ export async function tick(
         await budget.run('outcome-watcher', async (controls) => {
           try {
             const { scanRealWorldOutcomes } = await import('../fleet/outcome-watcher.js');
-            await scanRealWorldOutcomes(liveCfg, { enrolledRepos: enrolled, ...controls });
+            const scan = await scanRealWorldOutcomes(liveCfg, { enrolledRepos: enrolled, ...controls });
+            // Journal every completed outcome-watch scan — healthy
+            // passes included, throttled deferrals marked throttled=1,
+            // so the journal doubles as the pass's heartbeat. Until
+            // now the whole OutcomeScan was awaited and dropped: a
+            // degraded source base, a starved inspection backlog or a
+            // budget-cut pass looked identical to a healthy quiet
+            // scan while the observation stream feeding judge
+            // calibration and router weights silently thinned.
+            // Best-effort: a journal problem must never surface as a
+            // pass failure.
+            try {
+              const { appendOutcomeWatcherPass } = await import('../improve/outcome-watcher-pass-journal.js');
+              appendOutcomeWatcherPass(scan, { repos: enrolled.length });
+            } catch { /* pass journal is observability only */ }
           } catch (err) {
             noteAncillaryFailure('outcome-watcher', err);
             console.warn('[ashlr] daemon:tick outcomeWatcher failed:', (err as Error)?.message ?? err);
+            // A pass that threw before scanRealWorldOutcomes could
+            // report still heartbeats the journal as 'pass-error' —
+            // the scan's own catch converts internal failures into
+            // sourceComplete:false, so reaching this catch means the
+            // pass never measured anything. Best-effort like the
+            // success-path append.
+            try {
+              const { appendOutcomeWatcherPassError } = await import('../improve/outcome-watcher-pass-journal.js');
+              appendOutcomeWatcherPassError(err instanceof Error ? err.message : String(err));
+            } catch { /* pass journal is observability only */ }
           }
         });
       }

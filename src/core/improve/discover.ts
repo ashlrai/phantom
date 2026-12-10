@@ -4710,6 +4710,7 @@ import { commsStoreBacklogItems } from './comms-store-backlog.js';
 import { routeShadowStarvationBacklogItems } from './route-shadow-starvation-backlog.js';
 import { routeShadowEvalSyncPassBacklogItems } from './route-shadow-eval-pass-backlog.js';
 import { postMergeStabilityPassBacklogItems } from './post-merge-stability-pass-backlog.js';
+import { outcomeWatcherPassBacklogItems } from './outcome-watcher-pass-backlog.js';
 import { routeJournalBacklogItems } from './route-journal-backlog.js';
 import { laneCapacityBacklogItems } from './lane-capacity-backlog.js';
 import { diskGuardBacklogItems } from './disk-guard-backlog.js';
@@ -9882,6 +9883,43 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // only for the fleet's own repository since the machinery is this
   // install's daemon (postMergeStabilityPassBacklogItems below).
   await feed('postMergeStabilityPassBacklogItems', () => postMergeStabilityPassBacklogItems({ repo }));
+
+  // Real-world outcome watcher pass journal: the producer-maintenance
+  // ancillary stage (foundry.outcomeWatcher-gated, src/core/daemon/
+  // loop.ts) runs scanRealWorldOutcomes — the detector that inspects
+  // auto-merged proposals' merge windows for post-merge reverts and
+  // follow-up fixes and writes the signed observations judge
+  // calibration and router weights consume. Until
+  // appendOutcomeWatcherPass journaled each pass the stage awaited
+  // the whole OutcomeScan and dropped it, so a degraded source base
+  // (sourceComplete:false — degraded trace/proposal/cursor reads and
+  // every skipped candidate funnel here), a starved inspection
+  // backlog (candidateLimitReached — more inspectable merge windows
+  // than the 25-per-pass bound, re-scanning every tick since a
+  // degraded scan never re-arms the 6h throttle), an interrupted
+  // pass (skippedReason — the shared ancillary budget or a phase
+  // cancel) or a pass that threw before reporting (pass-error)
+  // looked identical to a healthy quiet scan while the observation
+  // stream silently thinned. appendOutcomeWatcherPass now journals
+  // every completed scan — healthy passes included, throttled
+  // deferrals marked throttled=1, so the journal doubles as the
+  // pass's heartbeat — and a signal cell ('pass-error',
+  // 'pass-interrupted', 'candidate-limit', 'source-incomplete')
+  // emits only at the recurring bars of three adverse rows across
+  // two distinct UTC days inside the window AND only while the
+  // signal's last sighting sits inside the 24-hour recency bound
+  // with no clean pass after it — a recovered condition never queues
+  // a session. Outcome tallies stay owned by the post-merge
+  // observation stream and postmerge-backlog, whose journals this
+  // feed deliberately does not re-item; there is deliberately no
+  // stall item since the stage's gates (the outcomeWatcher flag, the
+  // maintenance cadence, the metered and shared ancillary budgets, a
+  // stopped daemon) are designed silences this fold cannot see; a
+  // missing journal reads as empty while an unreadable one emits the
+  // degraded-source item alone; and items emit only for the fleet's
+  // own repository since the machinery is this install's daemon
+  // (outcomeWatcherPassBacklogItems below).
+  await feed('outcomeWatcherPassBacklogItems', () => outcomeWatcherPassBacklogItems({ repo }));
 
   // Owner spend-budget audit journal: the {at, provider, period, fromUsd,
   // toUsd, by:'owner'} rows setSpendBudget appends to

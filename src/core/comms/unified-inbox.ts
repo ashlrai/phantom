@@ -1995,6 +1995,7 @@ import { commsRunsRoot, listDrafts as listCommsAgentDrafts, readInbox as readCom
 import { compareRanked, needsYouPriorityHeuristic, type AttentionItem, type NeedsYouPriority, type RankedAttentionItem } from '../decide/needs-you.js';
 import { NEEDS_YOU_PRIORITIES } from '../decide/registry.js';
 import { busPathMissing, scanBusInbox, BUS_INBOX_ORDINARY_CAPACITY, BUS_INBOX_SNAPSHOT_VERSION, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
+import { BUS_HOPLOG_MAX_BYTES, readBusHoplogTail, type BusHoplogTail } from '../fleet/bus-hoplog.js';
 import { createBusMailbox, type BusMailboxPendingMessage } from '../fleet/bus-mailbox.js';
 import { readBusBoardPending, type BusBoardPendingRead } from '../fleet/bus-board.js';
 import { busBoardDeliveryText } from '../fleet/bus-delivery.js';
@@ -2915,6 +2916,12 @@ export interface UnifiedInboxOptions {
    * through `inspectForumStore` — the same bounded file probe
    * `agents bus status`'s forum section runs, minus the state read. */
   readForumStore?: () => ForumStoreInspection;
+  /** Bus hoplog seam; default reads `readBusHoplogTail` over
+   * `<busRoot>/bus/hops.jsonl` — the same path `agents bus status`'s
+   * hoplog probe and the send path's `hoplogFile` resolve for writes
+   * (or `busHoplogPath()` when no bus root is set), so the store-capacity
+   * leg and the status probe can never disagree about the log. */
+  readBusHops?: (options: { busRoot?: string }) => BusHoplogTail;
   /** Owner-chat seam; default reads `<busRoot>/owner-chat-receipts/receipts.json`
    * through `readOwnerChatReceipts` — the same ledger `agents bus chat`,
    * `agents bus inbox` and `work mine`'s inbox section consult for
@@ -10143,14 +10150,23 @@ function readForumStoreDefault(): ForumStoreInspection {
   }
 }
 
+/** Default bus-hoplog seam: `readBusHoplogTail` over
+ * `<busRoot>/bus/hops.jsonl` — the same path `agents bus status`'s hoplog
+ * probe resolves for writes when a root is set (`busHoplogPath()` covers
+ * the unset case itself), so this leg and the status probe read one log. */
+function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
+  return readBusHoplogTail(1,
+    options.busRoot === undefined ? undefined : join(options.busRoot, 'bus', 'hops.jsonl'));
+}
+
 /**
  * Bounded comms-store capacity — the write walls every bus and channel verb
- * hits and no other surface itemizes. Seven durable stores refuse or throw
+ * hits and no other surface itemizes. Eight durable stores refuse or throw
  * once they fill, and until now an agent polling this inbox saw a healthy
  * feed right up until `agents bus send`/`post` answered 'full', every claim
  * acquire failed, channel receives could not commit a dedupe receipt, peer
- * sends refused 'peer-store-full', context replies had nowhere to spool and
- * the forum stopped accepting posts:
+ * sends refused 'peer-store-full', context replies had nowhere to spool, the
+ * forum stopped accepting posts and the hop audit stopped recording:
  *
  * - the bus inbox snapshot (`bus-inbox/messages.json`): `appendBusInbox`
  *   prunes TTL-expired rows, serializes the live set and answers 'full'
@@ -10188,7 +10204,13 @@ function readForumStoreDefault(): ForumStoreInspection {
  * - the fleet forum (`forum.json`): posts and threads are never pruned —
  *   `FORUM_POST_MAX` posts makes every new post and reply answer 'full'
  *   permanently, `FORUM_THREAD_MAX` threads refuses only new threads while
- *   replies to existing ones still land.
+ *   replies to existing ones still land;
+ * - the bus hop log (`bus/hops.jsonl`): `appendBusHop` answers false once
+ *   the log reaches `BUS_HOPLOG_MAX_BYTES` and the file never prunes, so
+ *   every wake-enabled send keeps landing while recording
+ *   `hoplog: 'failed'` — the audit tail `agents bus hops`, `fleet
+ *   bus-hops` and `agents bus status`'s hoplog probe read goes
+ *   permanently blind until the file is cleaned up by hand.
  *
  * Each leg reads through the same seams its sibling source uses, so this
  * source and `agents bus status`, `work mine`, the forum/read surfaces and
@@ -10389,7 +10411,31 @@ function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInbo
     }
   }
 
-  const state: UnifiedInboxSourceState = failed === 7 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 7 ? 'missing' : 'healthy';
+  // Bus hop log: appendBusHop refuses once the log reaches
+  // BUS_HOPLOG_MAX_BYTES and hops.jsonl never prunes — every wake-enabled
+  // send keeps landing while recording hoplog:'failed', so the audit tail
+  // `agents bus hops`/`fleet bus-hops`/the status hoplog probe read goes
+  // permanently blind until the file is cleaned up by hand. `logBytes` is
+  // the same on-disk size the status probe reports; an 'unreadable' log is
+  // a failed leg like every sibling store, 'missing' a verified-absent one.
+  let hoplog: BusHoplogTail;
+  try { hoplog = (options.readBusHops ?? readBusHoplogTailSource)({ busRoot: options.busRoot }); }
+  catch { hoplog = { state: 'unreadable', logBytes: null, hops: null, skippedRows: null, truncated: null }; }
+  if (hoplog.state === 'unreadable') failed += 1;
+  else if (hoplog.state === 'missing') absent += 1;
+  else if (hoplog.logBytes !== null) {
+    if (hoplog.logBytes >= BUS_HOPLOG_MAX_BYTES) {
+      push('bus-hops', 'high', 'Bus hop log full — sends record hoplog failed',
+        `${hoplog.logBytes} bytes reach the ${BUS_HOPLOG_MAX_BYTES}-byte bound — hops.jsonl never prunes, so appendBusHop answers false for every new hop and each wake-enabled send keeps landing while recording hoplog:'failed'; the audit tail stops growing until the file is cleaned up by hand`,
+        ['phm agents bus hops --json', 'phm agents bus status --json']);
+    } else if (hoplog.logBytes >= warnFloor(BUS_HOPLOG_MAX_BYTES)) {
+      push('bus-hops', 'warn', 'Bus hop log nearing capacity',
+        `${hoplog.logBytes} of ${BUS_HOPLOG_MAX_BYTES} hoplog bytes — appendBusHop answers false past the bound and hops.jsonl never prunes, so the audit tail has no recovery short of manual cleanup`,
+        ['phm agents bus hops --json', 'phm agents bus status --json']);
+    }
+  }
+
+  const state: UnifiedInboxSourceState = failed === 8 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 8 ? 'missing' : 'healthy';
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 
