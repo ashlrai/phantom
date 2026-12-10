@@ -4434,6 +4434,7 @@ import { skillEvidenceBacklogItems } from './skill-evidence-backlog.js';
 import { skillJobsBacklogItems } from './skill-jobs-backlog.js';
 import { skillNudgeBacklogItems } from './skill-nudge-pass-backlog.js';
 import { weightReplaySyncPassBacklogItems } from './weight-replay-pass-backlog.js';
+import { tuneWeightsSyncPassBacklogItems } from './tune-weights-pass-backlog.js';
 import { promptEvalSyncPassBacklogItems } from './prompt-eval-pass-backlog.js';
 import { learnedRoutingBacklogItems } from './learned-routing-backlog.js';
 import { precheckSkipBacklogItems } from './precheck-skip-backlog.js';
@@ -9378,6 +9379,38 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items emit only for the fleet's own repository since the
   // machinery is this install's daemon.
   await feed('weightReplaySyncPassBacklogItems', () => weightReplaySyncPassBacklogItems({ repo }));
+
+  // Tune-weights producer pass journal
+  // (<runs>/metrics/improve-tune-weights-sync.jsonl): the daemon's
+  // tune-weights-sync off-tick job — syncTuneWeights on the
+  // self-improvement cadence, running the same tuneRouterWeights fold
+  // `phm router tune --apply` performs by hand over the bounded
+  // outcome, work-market and route-shadow reads and appending the
+  // deduplicated router.weights.v1 proposals the route-shadow
+  // tune-weights policy replays on live traffic — ended in a {state,
+  // ledgerState, journalState, cohorts, weightsProposed, appended,
+  // deduplicated} result the tick wrapper reduced to the
+  // ok/degraded/skipped verdict, and a reported 'error' carried no
+  // failure text at all: a dark outcome fold, an unverifiable weights
+  // journal blocking every append or a starved cohort fold looked
+  // identical to a healthy pass over an unchanged evidence window.
+  // appendTuneWeightsPass now journals every completed pass — healthy
+  // passes included, so the journal doubles as the pass's heartbeat —
+  // plus 'pass-error' rows for passes that reported or threw a
+  // failure; a signal cell (a dark fold's 'src-ledger-<state>', an
+  // unverifiable journal's 'src-journal-<state>', 'empty-cohorts',
+  // 'pass-error') emits only at the recurring bars of three adverse
+  // rows across two distinct UTC days inside the window AND only
+  // while the signal's last sighting sits inside the 24-hour recency
+  // bound with no clean pass after it — a recovered condition never
+  // queues a session. There is deliberately no stall item: the pass
+  // launches only while self-improvement is armed on the off-tick
+  // cadence, so silence is a designed absence this fold cannot
+  // distinguish from a dead daemon. A missing journal reads as empty
+  // while an unreadable one emits the degraded-source item alone, and
+  // items emit only for the fleet's own repository since the
+  // machinery is this install's daemon.
+  await feed('tuneWeightsSyncPassBacklogItems', () => tuneWeightsSyncPassBacklogItems({ repo }));
 
   // Prompt-eval producer pass journal
   // (<runs>/metrics/improve-prompt-eval-sync.jsonl): the daemon's
