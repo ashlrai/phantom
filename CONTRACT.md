@@ -8763,7 +8763,7 @@ carries the block as `framed` beside the full read the same way, and the
 write verbs (`claim`, `beat`, `release`, `save`, `sweep`) take no frame.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
-read-only probe over the twenty-nine dependencies the unified verbs touch — the
+read-only probe over the thirty dependencies the unified verbs touch — the
 message store (the tolerant `inspectBusInbox` read every sibling probe
 shares — one damaged retained row is skipped and counted in `skipped`
 rather than failing the whole section `unavailable` while `deadLetters`,
@@ -9001,6 +9001,22 @@ reports when coverage was partial — the cursor's own
 `pendingSince` instant and the feed's `omitted`/`windowed` coverage
 qualifiers; 0 counts on a verified-missing feed, null when the read is
 not ok, never event text, job ids, envelope ids or bodies), the
+inbound→bus mirror debt (two ledgers the same reads the unified inbox's
+`owner-mirror` and `channel-mirror` sources itemize, under the same runs
+root — `options.runsRoot`, else `ASHLR_RUNS_DIR` or `~/.ashlr-runs`; the
+owner-thread mirror ledger `readOwnerMirrorPending` reads over
+`<runsDir>/leader/owner-thread.json` — accepted owner messages whose bus
+mirror post is still owed, a null `message` marking rotated residue the
+mirror dropped unposted — plus the channel-receipts store
+`readChannelReceipts` reads over `<runsDir>/channel-receipts`; `ownerThread`
+carries `source` `'ok'`/`'unavailable'` with `pending` owed-mirror count
+and `live` the subset still holding a postable message, `channelReceipts`
+carries `source` `'ok'`/`'missing'`/`'unavailable'` with `pending`
+receipts whose `mirror.pending` is still set and `retryable` the subset
+whose envelope digest is retained inside the dedupe window; 0 counts on
+a verified-missing ledger, null when unreadable, never message text,
+idempotency keys, channel names or handles — each ledger degrades
+independently so one unreadable store cannot mask the other's count), the
 channel adapter
 registry
 (`listChannelRegistry` over the process-local adapter table — the same

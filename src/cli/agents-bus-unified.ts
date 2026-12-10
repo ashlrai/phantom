@@ -1729,6 +1729,12 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           `${result.busMirror.pendingSince === null ? '' : ` since=${result.busMirror.pendingSince}`}` +
           `${result.busMirror.omitted === null ? '' : ` omitted=${result.busMirror.omitted}`}` +
           `${result.busMirror.windowed === null ? '' : ` windowed=${result.busMirror.windowed}`}`,
+        `inboundMirror ownerThread=${result.inboundMirror.ownerThread.source} ` +
+          `pending=${result.inboundMirror.ownerThread.pending ?? unknown} ` +
+          `live=${result.inboundMirror.ownerThread.live ?? unknown} ` +
+          `channelReceipts=${result.inboundMirror.channelReceipts.source} ` +
+          `pending=${result.inboundMirror.channelReceipts.pending ?? unknown} ` +
+          `retryable=${result.inboundMirror.channelReceipts.retryable ?? unknown}`,
         `channels ${result.channels.adapters === null ? 'unavailable' : result.channels.adapters.map(a =>
           `${a.id}=${a.adapterRegistered ? (a.healthy === 'unknown' ? 'unknown' : a.healthy ? 'ok' : 'down') : 'no-adapter'}`).join(' ')}`,
         // The async read always sets channelHealth; the guard keeps a
