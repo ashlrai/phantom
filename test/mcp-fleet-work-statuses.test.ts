@@ -61,13 +61,13 @@ describe('fleet_work_statuses argument parsing', () => {
       provider: 'claude',
       repo: 'AshlrAI/Phantom', key: 'repo:ashlrai/phantom',
       since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
-      contains: 'worker', limit: 25, claims: true,
+      contains: 'worker', limit: 25, claims: true, open: true, claimable: true,
     })).toEqual({
       job: 'RQ-9', owner: 'agent:worker', excludeOwner: 'agent:other', holder: 'agent:seat', status: 'blocked',
       provider: 'claude',
       repo: 'ashlrai/phantom', key: 'repo:ashlrai/phantom',
       since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
-      contains: 'worker', limit: 25, claims: true,
+      contains: 'worker', limit: 25, claims: true, open: true, claimable: true,
     });
     expect(parseFleetWorkStatusesArgs({ job: 'RQ-1', status: 'done', limit: 1 }))
       .toEqual({ job: 'RQ-1', status: 'done', limit: 1 });
@@ -76,6 +76,11 @@ describe('fleet_work_statuses argument parsing', () => {
     expect(parseFleetWorkStatusesArgs({ claims: false })).toEqual({});
     expect(parseFleetWorkStatusesArgs({ claims: true, job: 'RQ-1' }))
       .toEqual({ claims: true, job: 'RQ-1' });
+    // open/claimable are the same join-implying switches: only literal true
+    // sets them — false and absent are the same unfiltered read.
+    expect(parseFleetWorkStatusesArgs({ open: false, claimable: false })).toEqual({});
+    expect(parseFleetWorkStatusesArgs({ open: true, claimable: true }))
+      .toEqual({ open: true, claimable: true });
   });
 
   it('rejects unknown keys, caller roots and malformed values before any read', () => {
@@ -94,6 +99,8 @@ describe('fleet_work_statuses argument parsing', () => {
       { before: 5 }, { before: 'bogus' }, { before: null }, { before: '' },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 }, { contains: null },
       { claims: 'yes' }, { claims: 1 }, { claims: 0 }, { claims: null }, { claims: {} },
+      { open: 'yes' }, { open: 1 }, { open: 0 }, { open: null }, { open: {} },
+      { claimable: 'yes' }, { claimable: 1 }, { claimable: 0 }, { claimable: null }, { claimable: {} },
       { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 513 },
     ]) expect(parseFleetWorkStatusesArgs(bad)).toBeNull();
   });
@@ -184,6 +191,8 @@ describe('fleet_work_statuses MCP tool', () => {
         before: { type: 'string' },
         contains: { type: 'string' },
         claims: { type: 'boolean' },
+        open: { type: 'boolean' },
+        claimable: { type: 'boolean' },
         limit: { type: 'integer', minimum: 1, maximum: 512 },
       },
       additionalProperties: false,
@@ -222,13 +231,14 @@ describe('fleet_work_statuses MCP tool', () => {
       job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', holder: 'agent:seat', status: 'running',
       repo: 'AshlrAI/Phantom', key: 'repo:ashlrai/phantom',
       since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
-      contains: 'worker', limit: 7, claims: true,
+      contains: 'worker', limit: 7, claims: true, open: true, claimable: true,
     });
     expect(workStatuses).toHaveBeenCalledWith({
       job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', holder: 'agent:seat', status: 'running',
       repo: 'ashlrai/phantom', key: 'repo:ashlrai/phantom',
       since: 1_800_000_000_000,
       before: Date.parse('2026-06-01T00:00:00.000Z'), contains: 'worker', limit: 7, claims: true,
+      open: true, claimable: true,
     });
     expect(parsed).toEqual(payload);
     expect((parsed.statuses as unknown[]).length).toBe(0);
