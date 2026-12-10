@@ -6,7 +6,9 @@
  *
  *   addDelta(section, text)     — append a new lesson, dedup near-identical
  *   curate(section, opts?)      — merge duplicates, retire stale/low-hit entries
- *                                 PAST a cap WITHOUT dropping the live set
+ *                                 PAST a cap WITHOUT dropping the live set;
+ *                                 retired rows are audit for
+ *                                 PLAYBOOK_RETIRED_RETENTION_DAYS, then dropped
  *   renderPlaybook(section, budget) — top entries by recency+hits, budget-bound
  *
  * Never throws.
@@ -31,6 +33,16 @@ export interface PlaybookEntry {
   lastUsedAt: string;
   retired?: boolean;
 }
+
+/**
+ * How long a retired row stays in the file as audit. curate measures the
+ * horizon on lastUsedAt — the same freshness axis the retire pass scores —
+ * so a row retired yesterday but unused for a year still ages out on its
+ * last-relevance clock. Past the horizon the row is physically dropped:
+ * the audit trail is bounded, and every readEntries() parse stops paying
+ * for dead weight forever.
+ */
+export const PLAYBOOK_RETIRED_RETENTION_DAYS = 365;
 
 // ---------------------------------------------------------------------------
 // Path helpers
@@ -194,27 +206,33 @@ export function addDelta(section: PlaybookSection, text: string): void {
 /**
  * INCREMENTAL curation — NEVER a full rewrite that drops the live set.
  *
- * Steps (all within-section):
+ * Steps 1–2 are within-section; step 3 prunes the shared file's retired
+ * audit tail regardless of section (the rewrite covers every row anyway):
  *   1. Merge near-duplicates: keep the one with higher hits, retire the rest.
  *   2. Retire stale low-hit entries that exceed the cap.
  *      "Stale" = lastUsedAt older than staleDays (default 30).
  *      "Low-hit" = hits < minHits (default 1).
  *      Retire only entries past the cap (default 50) — never drop entries
  *      below the cap regardless of staleness.
- *
- * Retired entries are KEPT in the file (marked retired:true) so the audit
- * trail is preserved; renderPlaybook ignores retired entries.
+ *   3. Drop retired rows whose lastUsedAt is older than
+ *      retiredRetentionDays (default PLAYBOOK_RETIRED_RETENTION_DAYS).
+ *      Retired entries are KEPT as audit only inside that horizon —
+ *      past it they are physically removed so the file stays bounded;
+ *      renderPlaybook ignores retired entries either way. The drop is
+ *      file-wide (the rewrite covers both sections) and a row whose
+ *      age cannot be proven is kept: never drop audit on a guess.
  *
  * Never throws.
  */
 export function curate(
   section: PlaybookSection,
-  opts: { cap?: number; staleDays?: number; minHits?: number } = {},
+  opts: { cap?: number; staleDays?: number; minHits?: number; retiredRetentionDays?: number } = {},
 ): void {
   try {
     const cap = opts.cap ?? 50;
     const staleDays = opts.staleDays ?? 30;
     const minHits = opts.minHits ?? 1;
+    const retiredRetentionMs = (opts.retiredRetentionDays ?? PLAYBOOK_RETIRED_RETENTION_DAYS) * 24 * 60 * 60 * 1000;
 
     const entries = readEntries();
     const now = Date.now();
@@ -283,7 +301,14 @@ export function curate(
       }
     }
 
-    if (changed) writeEntries(entries);
+    // ── Step 3: drop retired rows past the audit horizon ──────────────────
+    const kept = entries.filter((e) => {
+      if (!e.retired) return true;
+      const ageMs = now - new Date(e.lastUsedAt).getTime();
+      return !Number.isFinite(ageMs) || ageMs <= retiredRetentionMs;
+    });
+
+    if (changed || kept.length !== entries.length) writeEntries(kept);
   } catch { /* best-effort — never throws */ }
 }
 

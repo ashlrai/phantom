@@ -208,12 +208,13 @@ describe('visionPlaybookBacklogItems', () => {
   });
 
   it('emits unread-store for a flag-off store holding entries, and nothing for a missing journal', async () => {
-    // No config at all: flag off, entries present → write-only.
+    // No config at all: flag off, entries present → gated readers cannot see them.
     await writePlaybook([entry({ text: 'Mason vetoed the Leader merge proposal' })]);
     const items = await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom' });
     expect(items).toHaveLength(1);
-    expect(items[0]!.prompt).toContain('write-only');
+    expect(items[0]!.prompt).toContain('cannot see');
     expect(items[0]!.prompt).toContain('vetoPlaybook');
+    expect(items[0]!.prompt).toContain('leaderLessons');
     expect(items[0]!.prompt).toContain('1 valid row(s)');
 
     // Flag off and no journal: the store was never written — clean empty.
@@ -252,6 +253,7 @@ describe('visionPlaybookBacklogItems', () => {
     expect(starved).toBeDefined();
     expect(dead.prompt).toContain(`${VISION_PLAYBOOK_DEAD_FLOOR} retired`);
     expect(dead.prompt).toContain('audit trail');
+    expect(dead.prompt).toContain('PLAYBOOK_RETIRED_RETENTION_DAYS');
     expect(validBacklogItem(dead)).not.toBeNull();
     expect(validBacklogItem(starved)).not.toBeNull();
   });
@@ -264,11 +266,11 @@ describe('visionPlaybookBacklogItems', () => {
     expect(await visionPlaybookBacklogItems({ repo: 'AshlrAI/Phantom' })).toHaveLength(1);
 
     // Flag off, same file: the starvation verdict clears and the honest
-    // write-only verdict takes its place — the cells track recorded state.
+    // gated-reader verdict takes its place — the cells track recorded state.
     await rm(configPath(), { force: true });
     const off = await visionPlaybookBacklogItems({ repo: 'ashlrai/phantom' });
     expect(off).toHaveLength(1);
-    expect(off[0]!.prompt).toContain('write-only');
+    expect(off[0]!.prompt).toContain('cannot see');
   });
 
   it('derives stable ids so a refresh re-adds nothing and honours the limit', async () => {

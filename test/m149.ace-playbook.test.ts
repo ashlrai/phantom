@@ -297,6 +297,73 @@ describe('M149 — curate (incremental, no collapse)', () => {
 });
 
 // ---------------------------------------------------------------------------
+// 2b. curate — retired-row audit retention horizon
+// ---------------------------------------------------------------------------
+
+describe('M149 — curate retired-row retention', () => {
+  const writeRows = (rows: Record<string, unknown>[]): void => {
+    fs.mkdirSync(path.join(tmpHome, '.ashlr', 'vision'), { recursive: true });
+    fs.writeFileSync(playbookPath(), rows.map((e) => JSON.stringify(e)).join('\n') + '\n', 'utf8');
+  };
+  const daysAgo = (days: number): string => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+
+  it('drops retired rows past the horizon and keeps the audit tail inside it', async () => {
+    const { curate, getEntries, PLAYBOOK_RETIRED_RETENTION_DAYS } = await import('../src/core/vision/playbook.js');
+    const now = new Date().toISOString();
+    writeRows([
+      { id: 'live', section: 'strategy', text: 'Live lesson', addedAt: now, hits: 5, lastUsedAt: now },
+      { id: 'audit-fresh', section: 'strategy', text: 'Recently retired', addedAt: daysAgo(10), hits: 0, lastUsedAt: daysAgo(10), retired: true },
+      { id: 'audit-expired', section: 'strategy', text: 'Long retired', addedAt: daysAgo(PLAYBOOK_RETIRED_RETENTION_DAYS + 30), hits: 0, lastUsedAt: daysAgo(PLAYBOOK_RETIRED_RETENTION_DAYS + 30), retired: true },
+    ]);
+
+    curate('strategy');
+
+    const ids = getEntries().map((e) => e.id).sort();
+    expect(ids).toEqual(['audit-fresh', 'live']);
+  });
+
+  it('prunes expired retired rows even when the pass retires and merges nothing', async () => {
+    const { curate, getEntries } = await import('../src/core/vision/playbook.js');
+    const now = new Date().toISOString();
+    writeRows([
+      { id: 'live', section: 'strategy', text: 'Live lesson', addedAt: now, hits: 5, lastUsedAt: now },
+      { id: 'audit-expired', section: 'judge', text: 'Old judge audit', addedAt: daysAgo(800), hits: 0, lastUsedAt: daysAgo(800), retired: true },
+    ]);
+
+    // No retire/merge work for either section — the prune must still fire,
+    // and it is file-wide: curate('strategy') drops the expired judge row.
+    curate('strategy');
+
+    expect(getEntries().map((e) => e.id)).toEqual(['live']);
+  });
+
+  it('honours a retiredRetentionDays override', async () => {
+    const { curate, getEntries } = await import('../src/core/vision/playbook.js');
+    const now = new Date().toISOString();
+    writeRows([
+      { id: 'live', section: 'strategy', text: 'Live lesson', addedAt: now, hits: 5, lastUsedAt: now },
+      { id: 'audit-40d', section: 'strategy', text: '40-day audit', addedAt: daysAgo(40), hits: 0, lastUsedAt: daysAgo(40), retired: true },
+    ]);
+
+    curate('strategy', { retiredRetentionDays: 30 });
+    expect(getEntries().map((e) => e.id)).toEqual(['live']);
+  });
+
+  it('keeps retired rows whose lastUsedAt cannot be parsed — never drop audit on a guess', async () => {
+    const { curate, getEntries } = await import('../src/core/vision/playbook.js');
+    const now = new Date().toISOString();
+    writeRows([
+      { id: 'live', section: 'strategy', text: 'Live lesson', addedAt: now, hits: 5, lastUsedAt: now },
+      { id: 'audit-bad-date', section: 'strategy', text: 'Undated audit', addedAt: now, hits: 0, lastUsedAt: 'not-a-date', retired: true },
+    ]);
+
+    curate('strategy', { retiredRetentionDays: 0 });
+
+    expect(getEntries().map((e) => e.id).sort()).toEqual(['audit-bad-date', 'live']);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 3. renderPlaybook — budget-bounded + recency/hit ranked
 // ---------------------------------------------------------------------------
 
