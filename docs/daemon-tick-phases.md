@@ -783,6 +783,27 @@ learning pipeline starved; `fresh`, `disabled` and `stopped` are designed
 absences and emit no signal, and per-source sweep degradation stays owned by
 the retro-sweep and nightly-retro journals) fold into `improve discover`
 through `retro-sweep-pass-backlog.ts` at the sibling feeds' recurring bars.
+Inside the same ancillary maintenance, the regression-sentinel block
+(`foundry.regressionSentinel`-gated) runs `observePostMergeStability` for the
+monitored repo on each pass that ends in a fresh green observation — the
+stable-window witness producer whose signed cohorts are release witness #4
+for post-merge credit. Every completed observation also journals one bounded
+row to `metrics/improve-post-merge-stability.jsonl`
+(`src/core/improve/post-merge-stability-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying the
+result's measured tallies (attempted/stable/alreadyStable/adverse/
+inconclusive/witnesses/cohorts/replayed) and, on a degraded return, the
+pass's own signals: `write-failed` (recordStableWindowWitnesses lost proven-
+stable witnesses), `candidate-limit` (the inspectable backlog outgrew the
+one-inspection-per-pass bound) and `source-incomplete` (the umbrella
+`sourceComplete:false` — a green observation failing the observer's stricter
+checks, degraded stores, a failed re-read or an internal fault; the observer
+catches every internal failure into that flag, so there is no pass-error
+row). Recurring adverse rows fold into `improve discover` through
+`post-merge-stability-pass-backlog.ts` at the sibling feeds' recurring bars
+with a 72-hour recency bound — observations can be days apart on a quiet
+fleet — and no stall item, since the observer runs only inside a sentinel
+pass that produced a fresh green observation.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
