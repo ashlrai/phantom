@@ -425,6 +425,70 @@ test('green release PR checks stay frozen for the train enqueue; only decisive r
   assert.equal((await planReleaseCadence(red.input)).due, true);
 });
 
+test('major release head refreshes after terminal Windows failure despite green Merge Gate', async () => {
+  const f = fixture();
+  const head = openReleasePr(f, { title: 'chore(master): release 4.0.0' });
+  f.data[`/compare/${tagged}...${revision}`] = { status: 'ahead', ahead_by: 1,
+    commits: [{ commit: { message: 'chore: nominate\n\nRelease-As: 4.0.0' } }] };
+  const pass = name => ({ name, status: 'completed', conclusion: 'success', app: { id: 15368 } });
+  const checks = ['Merge Gate', 'Fast gate (typecheck + affected tests)', 'Fast gate (windows 1/2)',
+    'Fast gate (windows 2/2)', 'Fast gate (macos)'].map(pass);
+  f.data[CHECK_RUNS_KEY(head)] = { total_count: checks.length, check_runs: checks };
+  assert.deepEqual(await planReleaseCadence(f.input), { due: false, reason: 'release-pr-checks-in-flight' });
+  checks[2].conclusion = 'failure';
+  checks[3].conclusion = 'cancelled';
+  const recovered = await planReleaseCadence(f.input);
+  assert.equal(recovered.due, true);
+  assert.equal(recovered.version, '4.0.0');
+  Object.assign(checks[3], { status: 'in_progress', conclusion: null, started_at: new Date(now - 60_000).toISOString() });
+  assert.deepEqual(await planReleaseCadence(f.input), { due: false, reason: 'release-pr-checks-in-flight' });
+  checks[3].started_at = new Date(now - 61 * 60_000).toISOString();
+  assert.equal((await planReleaseCadence(f.input)).due, true);
+});
+
+test('only canonical majors need green or recently active native evidence to freeze refresh', async () => {
+  for (const [options, due] of [[{ title: 'chore(master): release 4.0.0' }, true],
+    [{ title: 'chore(master): release 4.0.0', branch: `${RELEASE_PR_BRANCH}--sidecar` }, false],
+    [{ title: 'chore(master): release 4.0.1' }, false], [{ title: 'chore(master): release 4.1.0' }, false]]) {
+    const f = fixture();
+    const head = openReleasePr(f, options);
+    const gate = { name: 'Merge Gate', status: 'completed', conclusion: 'success', app: { id: 15368 } };
+    for (const native of [[], [{ ...gate, name: 'Fast gate (macos)' }],
+      ...['failure', 'timed_out', 'cancelled', 'neutral', 'skipped', 'action_required'].map(conclusion =>
+        [{ ...gate, name: 'Fast gate (macos)', status: 'in_progress', conclusion, started_at: new Date(now).toISOString() }]),
+      [{ ...gate, name: 'Fast gate (macos)', status: 'in_progress', conclusion: null }],
+      [{ ...gate, name: 'Fast gate (macos)', status: 'in_progress', conclusion: null, started_at: new Date(now - 60 * 60_000).toISOString() }],
+      [{ ...gate, name: 'Fast gate (macos)', status: 'in_progress', conclusion: null, started_at: new Date(now).toISOString(), app: { id: 1 } }]]) {
+      f.data[CHECK_RUNS_KEY(head)] = { total_count: native.length + 1, check_runs: [gate, ...native] };
+      assert.equal((await planReleaseCadence(f.input)).due, due, JSON.stringify({ options, native }));
+    }
+  }
+});
+
+test('cadence CLI emits a major refresh after native failure and freezes active native checks', () => {
+  const root = mkdtempSync(join(tmpdir(), 'major-cadence-'));
+  try {
+    const f = fixture(), head = openReleasePr(f, { title: 'chore(master): release 4.0.0' });
+    f.data[`/compare/${tagged}...${revision}`] = { status: 'ahead', ahead_by: 1,
+      commits: [{ commit: { message: 'chore: nominate\n\nRelease-As: 4.0.0' } }] };
+    for (const [conclusion, due] of [['failure', true], [null, false]]) {
+      f.data[CHECK_RUNS_KEY(head)] = { total_count: 2, check_runs: [
+        { name: 'Merge Gate', status: 'completed', conclusion: 'success', app: { id: 15368 } },
+        { name: 'Fast gate (windows 1/2)', status: 'in_progress', conclusion, started_at: new Date(now).toISOString(), app: { id: 15368 } }] };
+      const output = join(root, `output-${due}`), preload = join(root, 'fetch.mjs');
+      writeFileSync(preload, `Date.now = () => ${now}; const data = ${JSON.stringify(f.data)};
+        globalThis.fetch = async url => ({ status: 200, text: async () => JSON.stringify(data[url.replace('https://api.github.com/repos/ashlrai/phantom', '')]) });`);
+      const result = spawnSync(process.execPath, ['--import', preload,
+        fileURLToPath(new URL('../scripts/release-cadence.mjs', import.meta.url))], {
+        env: { ...process.env, HOME: root, GITHUB_REF: 'refs/heads/master', GITHUB_REPOSITORY: 'ashlrai/phantom', GITHUB_OUTPUT: output }, encoding: 'utf8', timeout: 10_000,
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(JSON.parse(result.stdout).due, due);
+      assert.equal(readFileSync(output, 'utf8'), `due=${due}\nversion=${due ? '4.0.0' : ''}\n`);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('a ghost in_progress check run with a failure conclusion is settled red and releases the freeze', async () => {
   const f = fixture();
   const head = openReleasePr(f);
