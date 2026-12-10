@@ -103,6 +103,23 @@ describe('claim keys and overlap', () => {
     ['path:a/b:.', 'path:a/b:**', true],
     ['path:a/b:.', 'path:a/b:x', false],
     ['path:a/b:.', 'path:a/b:src/**', false],
+    // A concrete directory claim conflicts with every glob covering the
+    // directory itself: `src/*`/`src/**` match the `src/` spelling, which
+    // canonizes to the same `src` scope — a miss here would let two live
+    // claims cover overlapping files undetected.
+    ['path:a/b:src', 'path:a/b:src/**', true],
+    ['path:a/b:src', 'path:a/b:src/*', true],
+    ['path:a/b:src/', 'path:a/b:src/*', true],
+    ['path:a/b:src/', 'path:a/b:src/**', true],
+    ['path:a/b:src/core', 'path:a/b:src/**', true],
+    ['path:a/b:a*', 'path:a/b:a/*', true],
+    // The same directory coverage never widens past the dir: a glob that
+    // cannot match the `<dir>/` spelling stays disjoint, and a sibling
+    // prefix is not the directory.
+    ['path:a/b:src', 'path:a/b:src/*.ts', false],
+    ['path:a/b:src', 'path:a/b:src2/*', false],
+    ['path:a/b:src', 'path:a/b:other/**', false],
+    ['path:a/b:src/x.ts', 'path:a/b:src/*.ts', true],
     ['queue:q1', 'queue:q1', true],
     ['queue:q1', 'queue:q2', false],
     ['pr:a/b#1', 'pr:a/b#1', true],
