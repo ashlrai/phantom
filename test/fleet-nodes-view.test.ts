@@ -847,6 +847,16 @@ describe('phm nodes', () => {
     expect(JSON.parse((await run(['--json'], deps(tailnet([]), NO_POOL))).out).schema).toBe('phantom.nodes-view.v1');
   });
 
+  it('the overview always lists this computer — no lane-less empty state exists', async () => {
+    // buildNodesView seeds self into every view, so `phm nodes` without a
+    // --can-take filter can never render an empty list; only the lane filter
+    // leaves `nodes` empty. Pin that invariant: the self row is always
+    // present and the removed "No computers known." line never prints.
+    const solo = await run([], deps(tailnet([]), NO_POOL));
+    expect(solo.out).not.toContain('No computers known.');
+    expect(solo.out).toContain('(this computer)');
+  });
+
   it('prints one plain row per computer and refuses bad flags', async () => {
     expect((await run([])).out).toBe([
       'node-a (this computer): ready for work | memory free 12.0 GB | disk free unknown | CPU free 75% | lanes claude,codex | free slots 2 | jobs 0 | open 0',

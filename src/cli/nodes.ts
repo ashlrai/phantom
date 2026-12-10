@@ -356,12 +356,15 @@ async function cmdNodesView(args: string[], deps: NodesCliDeps): Promise<number>
     console.log(JSON.stringify({ ...view, ...(discover ? { discovered } : {}), ...(lane === null ? {} : { canTake: lane, placement }), nodes }, null, 2));
     return 0;
   }
-  const empty = lane === null ? 'No computers known.' : `No computer can take a ${lane} job now. Run \`phm nodes\` to see why.`;
+  // `view.nodes` always carries this computer — buildNodesView seeds self — so
+  // the lane-less overview can never render an empty list; only `--can-take`
+  // <lane> leaves `nodes` empty, which is the one case `empty` covers.
+  const empty = lane === null ? null : `No computer can take a ${lane} job now. Run \`phm nodes\` to see why.`;
   const choice = placement?.node ? [`Suggested computer: ${placement.node}. ${placement.explanation}`] : [];
   const only = lane === null && nodes.length === 1 && nodes[0]!.isSelf ? ['Only this computer.'] : [];
   const found = discover ? ['', discovered.length ? 'Not joined (on your Tailscale network):' : 'No computers waiting to join.',
     ...discovered.map(node => `${node.name} (${node.reachable === true ? 'online' : node.reachable === false ? 'offline' : 'unknown'}): ${node.joinCommand === null ? 'not joined; this computer has no node pool to join it' : `not joined. On ${node.name}, run: ${node.joinCommand}`}`)] : [];
-  console.log([...choice, ...(nodes.length ? nodes.map(node => line(node, unverified, omlxEndpointDown)) : [empty]), ...found, ...only, ...view.reasons.map(reason => `note: ${reason}`)].join('\n'));
+  console.log([...choice, ...(nodes.length ? nodes.map(node => line(node, unverified, omlxEndpointDown)) : empty ? [empty] : []), ...found, ...only, ...view.reasons.map(reason => `note: ${reason}`)].join('\n'));
   return 0;
 }
 
