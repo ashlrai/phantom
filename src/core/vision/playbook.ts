@@ -12,7 +12,7 @@
  * Never throws.
  */
 
-import { existsSync, mkdirSync, readFileSync, appendFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, appendFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -76,7 +76,20 @@ function writeEntries(entries: PlaybookEntry[]): void {
   try {
     ensureDir();
     const lines = entries.map((e) => JSON.stringify(e)).join('\n');
-    writeFileSync(playbookPath(), lines ? lines + '\n' : '', 'utf8');
+    const target = playbookPath();
+    // Sibling temp + rename: an in-place writeFileSync truncates the live
+    // file first, so a crash or ENOSPC mid-write leaves a torn JSONL every
+    // reader then skips line-by-line. The rename publishes the whole new
+    // content or nothing; the temp name carries pid+time so a stale litter
+    // file from a dead pass can never be mistaken for ours.
+    const tmp = `${target}.rewrite-${process.pid}-${Date.now()}.tmp`;
+    try {
+      writeFileSync(tmp, lines ? lines + '\n' : '', 'utf8');
+      renameSync(tmp, target);
+    } catch (err) {
+      try { unlinkSync(tmp); } catch { /* best-effort cleanup only */ }
+      throw err;
+    }
   } catch { /* best-effort */ }
 }
 
