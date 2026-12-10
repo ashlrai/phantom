@@ -327,7 +327,14 @@ function directoryFor(root: string): string {
   if (!isAbsolute(root) || root.includes('\0')) throw new Error('Unavailable');
   ensurePrivateDirectory(root);
   const directory = join(root, 'coordination');
-  try { mkdirSync(directory, { mode: 0o700 }); } catch (error) {
+  try {
+    mkdirSync(directory, { mode: 0o700 });
+    // Windows mkdir inherits a DACL; mode 0700 alone does not make it private.
+    // Secure only a directory we created. Existing paths remain inspection-only.
+    if (!assurePrivateStoragePath(directory, 'directory', 'secure-created', { anchorPath: root }).ok) {
+      throw new Error('Unavailable');
+    }
+  } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
   }
   privateDirectory(directory, root);
