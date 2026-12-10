@@ -269,6 +269,14 @@ describe('cmdCommsDiagnose email leg', () => {
     writeFileSync(join(busDir, 'messages.json'), JSON.stringify({ version: 2, highWater: 0, rows: [] }), { mode: 0o600 });
     mkdirSync(join(home, '.ashlr-runs', 'leader'), { recursive: true });
     writeFileSync(join(home, '.ashlr-runs', 'leader', 'MASON-INBOX.md'), '');
+    // The teammate reply-gap leg reads the same bounded teammate-texts
+    // store `phm comms status` reports as replyGap — a verified-empty
+    // file proves no late replies; a missing one can only report
+    // unknown, so the all-healthy fixture provisions it.
+    const imDir = join(home, '.ashlr-runs', 'imessage');
+    mkdirSync(imDir, { recursive: true });
+    chmodSync(imDir, 0o700);
+    writeFileSync(join(imDir, 'teammates.jsonl'), '', { mode: 0o600 });
     const emailRuns = join(home, '.ashlr-runs');
     await writeEmailDropConfig(emailRuns, { v: 1, inboxDir, outboxDir, from: [sender], sendReplies: true });
     mkdirSync(outboxDir, { recursive: true });
@@ -302,11 +310,12 @@ describe('cmdCommsDiagnose owner-thread leg', () => {
     const result = JSON.parse(logs[0]!);
     expect(ownerCheck(result)).toMatchObject({ state: 'ok', reason: 'owner-thread-clear' });
     expect(result.ownerThread).toEqual({
-      availability: 'ok', awaitingReply: 0, archivesCoverage: null, undeliveredReplies: 0, receiptsCoverage: null, pendingMirrors: 0, pendingPlanReplies: 0, halted: false,
+      availability: 'ok', awaitingReply: 0, archivesCoverage: null, undeliveredReplies: 0, receiptsCoverage: null, pendingMirrors: 0, pendingPlanReplies: 0, replyGapLate: 0, halted: false,
     });
     // The leg sits between the email checks and the always-last delivery check.
     const ids = result.checks.map((entry: { id: string }) => entry.id);
     expect(ids.indexOf('owner-thread')).toBeGreaterThan(ids.indexOf('local-receiver'));
+    expect(ids.indexOf('teammate-reply-gap')).toBeGreaterThan(ids.indexOf('owner-thread'));
     expect(ids.at(-1)).toBe('delivery');
   });
 
@@ -347,6 +356,39 @@ describe('cmdCommsDiagnose owner-thread leg', () => {
     expect(ownerCheck(JSON.parse(logs[1]!))).toMatchObject({ state: 'blocked', reason: 'owner-mirror-debt' });
   });
 
+  it('blocks on a proven-late teammate reply gap beside the owner-thread leg', async () => {
+    await cmdCommsDiagnose(true, {
+      runsDir,
+      ownerStatus: () => ownerStatus({
+        replyGap: [
+          { teammate: 'Dot', lastInboundAt: 1, lastOutboundAt: null, unansweredCount: 1, oldestUnansweredMs: 600_000, state: 'late' },
+        ],
+      }),
+    });
+    const result = JSON.parse(logs[0]!);
+    const gapCheck = result.checks.find((entry: { id: string }) => entry.id === 'teammate-reply-gap');
+    expect(gapCheck).toMatchObject({ state: 'blocked', reason: 'teammate-replies-late', nextStep: 'phm fleet teammate-texts' });
+    // The owner-thread leg itself stays clear — the gap is teammate debt,
+    // not owner<->leader thread debt — and only the proven-late count
+    // projects, never the teammate label.
+    expect(ownerCheck(result)).toMatchObject({ state: 'ok', reason: 'owner-thread-clear' });
+    expect(result.ownerThread.replyGapLate).toBe(1);
+    expect(logs[0]).not.toContain('Dot');
+    // An unproven bounded read reports unavailable with a null count.
+    await cmdCommsDiagnose(true, {
+      runsDir,
+      ownerStatus: () => ownerStatus({
+        replyGap: [
+          { teammate: 'Teammates', lastInboundAt: null, lastOutboundAt: null, unansweredCount: 0, oldestUnansweredMs: 0, state: 'unknown' },
+        ],
+      }),
+    });
+    const unproven = JSON.parse(logs[1]!);
+    expect(unproven.checks.find((entry: { id: string }) => entry.id === 'teammate-reply-gap'))
+      .toMatchObject({ state: 'unavailable', reason: 'teammate-reply-gap-unproven' });
+    expect(unproven.ownerThread.replyGapLate).toBeNull();
+  });
+
   it('reports an unreadable thread or a throwing reader as unavailable, never a fabricated zero', async () => {
     await cmdCommsDiagnose(true, {
       runsDir,
@@ -355,7 +397,7 @@ describe('cmdCommsDiagnose owner-thread leg', () => {
     const unreadable = JSON.parse(logs[0]!);
     expect(ownerCheck(unreadable)).toMatchObject({ state: 'unavailable', reason: 'owner-thread-unreadable' });
     expect(unreadable.ownerThread).toEqual({
-      availability: 'unavailable', awaitingReply: null, archivesCoverage: null, undeliveredReplies: null, receiptsCoverage: null, pendingMirrors: null, pendingPlanReplies: null, halted: false,
+      availability: 'unavailable', awaitingReply: null, archivesCoverage: null, undeliveredReplies: null, receiptsCoverage: null, pendingMirrors: null, pendingPlanReplies: null, replyGapLate: 0, halted: false,
     });
     await cmdCommsDiagnose(true, { runsDir, ownerStatus: () => { throw new Error('status exploded'); } });
     const thrown = JSON.parse(logs[1]!);
