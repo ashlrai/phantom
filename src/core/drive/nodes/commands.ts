@@ -370,6 +370,20 @@ export function knownOwnerScopes(nodes: DriveNodes): string[] | null {
   return ownerScopeContext(nodes).scopes;
 }
 
+/** The owner scopes an `absent` result/withdraw names when --owner is a
+ * scope the store does not know — the same "this store knows" list
+ * missingOwnerFix and the status empty-scope hint print, carried under the
+ * `knownScopes` field join already uses for the identical correction. Only
+ * scopes are named, never which holds the job: another scope's job still
+ * answers absent, so the hint cannot reveal cross-scope work. Undefined when
+ * the owner is known, the store is unreadable, or it knows no scopes — an
+ * empty store's absent is a plain "no such job", not a typo. */
+function absentScopeHints(nodes: DriveNodes, owner: string): string[] | undefined {
+  const scopes = knownOwnerScopes(nodes);
+  if (scopes === null || scopes.length === 0 || scopes.includes(owner)) return undefined;
+  return scopes;
+}
+
 /** A missing --owner is the first-run dead end (`phm node status` on a machine
  * that never joined): the fix names the scopes the store holds, or — on an
  * empty store — the join that creates the first, instead of a bare "Add
@@ -959,7 +973,15 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
     case 'withdraw': {
       const jobId = needId(flags, '--job');
       requireOwnerFlag(flags, nodes, 'withdraw');
-      return { jobId, ...nodes.withdraw(jobId, needId(flags, '--owner')) };
+      const owner = needId(flags, '--owner');
+      const outcome = nodes.withdraw(jobId, owner);
+      // absent under an owner the store does not know is the typo case the
+      // scoped read verbs already correct for — name the scopes it does.
+      if (outcome.state === 'absent') {
+        const knownScopes = absentScopeHints(nodes, owner);
+        if (knownScopes !== undefined) return { jobId, ...outcome, knownScopes };
+      }
+      return { jobId, ...outcome };
     }
     case 'result': {
       // Read-only: the owner reads back what a completed job answered, or the
@@ -981,6 +1003,12 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
           return { jobId, ...outcome,
             fix: opts.rejoinWatch === true ? routeFixWithJoinWatch(route.fix) : route.fix };
         }
+      }
+      // absent under an owner the store does not know is the typo case the
+      // scoped read verbs already correct for — name the scopes it does.
+      if (outcome.state === 'absent') {
+        const knownScopes = absentScopeHints(nodes, owner);
+        if (knownScopes !== undefined) return { jobId, ...outcome, knownScopes };
       }
       return { jobId, ...outcome };
     }
