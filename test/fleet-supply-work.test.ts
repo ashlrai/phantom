@@ -4369,6 +4369,35 @@ describe('fleet supply work', () => {
       expect(items[1]).not.toHaveProperty('labels');
     });
 
+    it('supplyContributorItems collapses a checkout-local item into a later issue twin regardless of scan order', () => {
+      // The production gather emits issues before ROADMAP/TODO rows, but the
+      // function takes any candidate list: a local item scanned ahead of the
+      // issue describing the same work must still yield one listing — the
+      // authoritative issue — never two. The local side consults every issue
+      // candidate's title, not only the ones already emitted.
+      const items = supplyContributorItems([
+        // The checkout-local row scans first here; without the whole-issue
+        // title set it would emit, then the issue would emit beside it.
+        { title: 'Fix the flaky probe', source: 'src/core/probe.ts:11' },
+        { title: 'Fix the flaky probe', source: 'GitHub issue #5', labels: ['good first issue'] },
+        // A local item sharing only a non-issue title still emits on its own.
+        { title: 'Distinct local work', source: 'ROADMAP.md:3' },
+      ], 10);
+      expect(items.map(i => i.ref)).toEqual([
+        'GitHub issue #5', 'ROADMAP.md:3',
+      ]);
+      // The surviving item is the issue — tracker metadata, labels and the
+      // starter mark — not the weaker local row that named the same work.
+      expect(items[0]).toMatchObject({ kind: 'issue', ref: 'GitHub issue #5', goodFirstIssue: true });
+      // Order-independence holds in reverse too: issue first collapses the
+      // later local twin exactly as before.
+      const reversed = supplyContributorItems([
+        { title: 'Fix the flaky probe', source: 'GitHub issue #5' },
+        { title: 'Fix the flaky probe', source: 'src/core/probe.ts:11' },
+      ], 10);
+      expect(reversed.map(i => i.ref)).toEqual(['GitHub issue #5']);
+    });
+
     it('supplyContributorItems links checkout-local refs only when they parse as repo paths', () => {
       const items = supplyContributorItems([
         // Windows separators normalize to the repo's forward slashes in the
