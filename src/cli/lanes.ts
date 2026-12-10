@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { readDispatchEventsLog } from '../core/fleet/dispatch-events-read.js';
+import { readDispatchEventsLogWindow } from '../core/fleet/dispatch-events-read.js';
 import { computeLanesHeld, lanesHeldLines } from '../core/fleet/lane-held.js';
 import { jobsTailNote, readJobsTail } from '../core/fleet/report-ledger.js';
 import { inferRequiredCapabilities, laneCanRun, laneCapabilities, LANE_CAPABILITIES } from '../core/fleet/lane-capabilities.js';
@@ -171,6 +171,10 @@ export interface LanesDeps extends PausePaths {
    * fit verbs fold; defaults to LANES_JOBS_TAIL_BYTES. Tests inject a small
    * bound to exercise the truncated-ledger path without a 32 MiB fixture. */
   jobsLedgerBytes?: number;
+  /** Newest-bytes bound for the dispatch-events.log tail the held verb folds;
+   * defaults to the reader's own bound. Tests inject a small bound to exercise
+   * the truncated-log disclosure without an 8 MiB fixture. */
+  dispatchEventsTailBytes?: number;
 }
 
 export async function cmdLanes(args: string[], deps: LanesDeps = {}): Promise<number> {
@@ -207,7 +211,13 @@ export async function cmdLanes(args: string[], deps: LanesDeps = {}): Promise<nu
   if (args[0] === 'held') {
     const flags = args.slice(1);
     if (flags.some(x => x !== '--json') || flags.length > 1) { console.error(USAGE); return 2; }
-    const report = computeLanesHeld(await readDispatchEventsLog(runsDir).catch(() => null), Date.now());
+    // The window read keeps the tail's cut flag: launches older than the
+    // retained tail cannot be matched to their lane, so a severed join is
+    // disclosed (logTruncated + a closing note) rather than read as whole
+    // history — the same discipline the jobs-ledger verbs apply.
+    const events = await readDispatchEventsLogWindow(runsDir, deps.dispatchEventsTailBytes)
+      .catch(() => ({ text: null as string | null, truncated: false }));
+    const report = computeLanesHeld(events.text, Date.now(), events.truncated);
     if (flags.length) console.log(JSON.stringify(sanitizePublicJson(report)));
     else for (const line of lanesHeldLines(report)) console.log(line);
     return 0;

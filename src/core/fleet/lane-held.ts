@@ -38,6 +38,11 @@ export interface LanesHeldReport {
   /** unavailable: the event log could not be read; `lanes` is then empty, never "nothing held". */
   source: 'ok' | 'unavailable';
   malformedLines: number;
+  /** True when the event-log read was a bounded tail that cut older lines:
+   *  a deferred or finish event whose LAUNCH scrolled out of the tail cannot
+   *  be matched to its lane and is not counted, so held/finish counts — and
+   *  the self-held verdict built on them — may undercount. */
+  logTruncated: boolean;
   /** Lanes with any held launch in the window, most held first. */
   lanes: LaneHeldRow[];
   selfHeld: string[];
@@ -59,8 +64,8 @@ function localMs(m: RegExpExecArray): number {
     ? date.getTime() : NaN;
 }
 
-export function computeLanesHeld(text: string | null, nowMs: number): LanesHeldReport {
-  const base = { schema: LANES_HELD_SCHEMA, generatedAt: new Date(nowMs).toISOString(), windowMinutes: LANE_HELD_WINDOW_MINUTES } as const;
+export function computeLanesHeld(text: string | null, nowMs: number, logTruncated = false): LanesHeldReport {
+  const base = { schema: LANES_HELD_SCHEMA, generatedAt: new Date(nowMs).toISOString(), windowMinutes: LANE_HELD_WINDOW_MINUTES, logTruncated } as const;
   if (text === null) return { ...base, source: 'unavailable', malformedLines: 0, lanes: [], selfHeld: [] };
   const fromMs = nowMs - LANE_HELD_WINDOW_MINUTES * 60_000;
   const laneOf = new Map<string, string>();
@@ -101,13 +106,19 @@ export function computeLanesHeld(text: string | null, nowMs: number): LanesHeldR
   return { ...base, source: 'ok', malformedLines, lanes, selfHeld: lanes.filter(r => r.selfHeld).map(r => r.lane) };
 }
 
-/** One plain line per lane, or one sentence when nothing is held. */
+/** One plain line per lane, or one sentence when nothing is held. A truncated
+ * event-log tail gets a closing note: launches older than the retained tail
+ * cannot be matched to their lane, so the counts above may undercount. */
 export function lanesHeldLines(report: LanesHeldReport): string[] {
-  if (report.source === 'unavailable') return ['The dispatch event log is unreadable, so held launches are unknown.'];
-  if (!report.lanes.length) return [`No lane has had a held launch in the last ${report.windowMinutes} min.`];
-  return report.lanes.map(r => r.selfHeld
-    ? `${r.lane}: ${r.reason}; skipped until a launch there finishes`
-    : `${r.lane}: ${r.held} held in ${report.windowMinutes} min, ${r.finishes} finished; not self-held`);
+  const lines = report.source === 'unavailable' ? ['The dispatch event log is unreadable, so held launches are unknown.']
+    : !report.lanes.length ? [`No lane has had a held launch in the last ${report.windowMinutes} min.`]
+    : report.lanes.map(r => r.selfHeld
+      ? `${r.lane}: ${r.reason}; skipped until a launch there finishes`
+      : `${r.lane}: ${r.held} held in ${report.windowMinutes} min, ${r.finishes} finished; not self-held`);
+  if (report.logTruncated) {
+    lines.push('Note: dispatch-events.log exceeded the read tail; launches older than it cannot be matched to a lane, so held and finish counts may undercount.');
+  }
+  return lines;
 }
 
 /**

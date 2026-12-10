@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { computeLanesHeld, lanesHeldLines, laneHeldReason, LANES_HELD_SCHEMA } from '../src/core/fleet/lane-held.js';
+import { readDispatchEventsLogWindow } from '../src/core/fleet/dispatch-events-read.js';
 import { cmdLanes } from '../src/cli/lanes.js';
 
 const NOW = new Date(2026, 10, 20, 6, 0, 0).getTime();
@@ -64,6 +65,47 @@ describe('computeLanesHeld', () => {
     expect(laneHeldReason('zai', 6)).toBe('lane zai holds every launch (6 in 60 min)');
     expect(lanesHeldLines(run([]))).toEqual(['No lane has had a held launch in the last 60 min.']);
   });
+
+  it('discloses a truncated event-log tail on the report and in plain words', () => {
+    // The bounded read keeps only the newest bytes; a launch older than the
+    // retained tail cannot be matched to its lane, so held/finish counts may
+    // undercount. The report carries the cut and the lines name it.
+    const whole = run([launch(50, 'A'), held(48, 'A'), launch(40, 'B'), held(38, 'B'), launch(20, 'C'), held(18, 'C')]);
+    expect(whole.logTruncated).toBe(false);
+    expect(lanesHeldLines(whole).some(l => l.includes('may undercount'))).toBe(false);
+    const cut = computeLanesHeld([launch(50, 'A'), held(48, 'A'), launch(40, 'B'), held(38, 'B'), launch(20, 'C'), held(18, 'C')].join('\n'), NOW, true);
+    expect(cut.logTruncated).toBe(true);
+    expect(cut.selfHeld).toEqual(['zai']);
+    expect(lanesHeldLines(cut).at(-1)).toMatch(/may undercount/);
+    // The unavailable verdict keeps the flag too — a cut tail is still a read.
+    expect(computeLanesHeld(null, NOW, true).logTruncated).toBe(true);
+  });
+});
+
+describe('readDispatchEventsLogWindow', () => {
+  it('returns the tail text and marks the cut when the log exceeds the bound', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dispatch-events-'));
+    try {
+      // Three ~80-byte event lines; a 120-byte bound keeps only the newest
+      // complete line(s) and reports the cut.
+      const lines = [
+        '2026-11-20 05:00:00 LAUNCH RQ-AAA phantom zai mid',
+        '2026-11-20 05:30:00 LAUNCH_DEFERRED RQ-AAA HELD (requeued)',
+        '2026-11-20 05:50:00 PUBLISHED RQ-AAA https://x/pr/1',
+      ];
+      await writeFile(join(dir, 'dispatch-events.log'), lines.join('\n') + '\n');
+      const whole = await readDispatchEventsLogWindow(dir);
+      expect(whole.truncated).toBe(false);
+      expect(whole.text).toContain('LAUNCH RQ-AAA');
+      const cut = await readDispatchEventsLogWindow(dir, 120);
+      expect(cut.truncated).toBe(true);
+      expect(cut.text).not.toBeNull();
+      expect(cut.text).not.toContain('LAUNCH RQ-AAA');
+      // A missing log is absent evidence, not a truncation.
+      const missing = await readDispatchEventsLogWindow(join(dir, 'nope'));
+      expect(missing).toEqual({ text: null, truncated: false });
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
 });
 
 describe('phm lanes held', () => {
@@ -99,6 +141,43 @@ describe('phm lanes held', () => {
       try { expect(await cmdLanes(['held'], { runsDir: dir })).toBe(0); }
       finally { console.log = out; }
       expect(lines.join('\n')).toContain('heldlane: lane heldlane holds every launch (3 in 60 min); skipped until a launch there finishes');
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it('discloses the event-log tail cut under --json and in text', async () => {
+    // A dispatch-events.log larger than the injected tail bound keeps only
+    // the newest bytes; the held report must say the join may be severed
+    // rather than read the retained tail as whole history.
+    const dir = await mkdtemp(join(tmpdir(), 'lanes-held-tail-'));
+    const stamp = (min: number): string => {
+      const d = new Date(Date.now() - min * 60_000);
+      const p = (n: number): string => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    };
+    try {
+      // Enough event lines that a 160-byte tail cannot hold them all; the
+      // oldest LAUNCH lines fall out, severing their lane join.
+      const rows = [
+        `${stamp(9)} LAUNCH RQ-TAIL111111A phantom heldlane mid`,
+        `${stamp(8)} LAUNCH_DEFERRED RQ-TAIL111111A HELD (requeued, backoff 1800s)`,
+        `${stamp(7)} LAUNCH RQ-TAIL222222A phantom heldlane mid`,
+        `${stamp(6)} LAUNCH_DEFERRED RQ-TAIL222222A HELD (requeued, backoff 1800s)`,
+        `${stamp(5)} LAUNCH RQ-TAIL333333A phantom heldlane mid`,
+        `${stamp(4)} LAUNCH_DEFERRED RQ-TAIL333333A HELD (requeued, backoff 1800s)`,
+        `${stamp(3)} PUBLISHED RQ-TAIL999999Z https://x/pr/9`,
+      ];
+      await writeFile(join(dir, 'dispatch-events.log'), rows.join('\n') + '\n');
+      const jsonLines: string[] = [];
+      const out = console.log; console.log = (line?: unknown) => { jsonLines.push(String(line)); };
+      try { expect(await cmdLanes(['held', '--json'], { runsDir: dir, dispatchEventsTailBytes: 160 })).toBe(0); }
+      finally { console.log = out; }
+      const report = JSON.parse(jsonLines.join('\n')) as { logTruncated?: boolean };
+      expect(report.logTruncated).toBe(true);
+      const textLines: string[] = [];
+      console.log = (line?: unknown) => { textLines.push(String(line)); };
+      try { expect(await cmdLanes(['held'], { runsDir: dir, dispatchEventsTailBytes: 160 })).toBe(0); }
+      finally { console.log = out; }
+      expect(textLines.join('\n')).toContain('may undercount');
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 });
