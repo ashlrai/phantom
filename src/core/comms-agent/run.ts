@@ -827,10 +827,11 @@ export async function commsInbox(
 
 /**
  * The one argument rule every MCP surface applies to the comms-agent
- * `drafts`, `inbox` and `runs` reads: `ashlr_comms_agent_drafts` /
- * `ashlr_comms_agent_inbox` / `ashlr_comms_agent_runs` on the native gateway and
+ * `drafts`, `inbox`, `runs` and `sends` reads: `ashlr_comms_agent_drafts` /
+ * `ashlr_comms_agent_inbox` / `ashlr_comms_agent_runs` /
+ * `ashlr_comms_agent_sends` on the native gateway and
  * `fleet_comms_agent_drafts` / `fleet_comms_agent_inbox` /
- * `fleet_comms_agent_runs` on the isolated
+ * `fleet_comms_agent_runs` / `fleet_comms_agent_sends` on the isolated
  * fleet server all parse caller arguments through these functions, so a
  * value one surface accepts can never mean something different — or be
  * refused — on another, and the fleet server's parse-to-null contract and
@@ -1103,6 +1104,41 @@ export interface CommsSendsResult {
   /** Newest first — the log's own append order reversed, so `sends[0]` is
    * the most recent confirmed send, paralleling `runs[0]`'s newest pass. */
   sends: CommsSendRecord[];
+}
+
+const COMMS_AGENT_SENDS_ARG_KEYS: ReadonlySet<string> = new Set([
+  'transport', 'to', 'contains', 'since', 'before', 'limit',
+]);
+
+/** Parse `ashlr_comms_agent_sends` / `fleet_comms_agent_sends` arguments into the `commsSends` filter — the same shared rule the drafts, inbox and runs reads keep, narrowed to the fields a send record carries. */
+export function parseCommsAgentSendsArgs(args: Record<string, unknown>): CommsAgentArgsParse<CommsSendsFilter> {
+  if (Object.keys(args).some(key => !COMMS_AGENT_SENDS_ARG_KEYS.has(key))) {
+    return { ok: false, error: 'unknown argument.' };
+  }
+  const transport = args.transport;
+  if (transport !== undefined && (typeof transport !== 'string' || !isCommsTransport(transport))) {
+    return { ok: false, error: `transport must be one of: ${COMMS_TRANSPORTS.join(', ')}.` };
+  }
+  const to = args.to;
+  if (to !== undefined && (typeof to !== 'string' || to.trim() === '' || to.length > COMMS_DRAFTS_TO_MAX)) {
+    return { ok: false, error: `to must be a non-empty recipient of at most ${COMMS_DRAFTS_TO_MAX} characters.` };
+  }
+  const contains = args.contains;
+  if (contains !== undefined && (typeof contains !== 'string' || contains.trim() === '' || contains.length > COMMS_DRAFTS_CONTAINS_MAX)) {
+    return { ok: false, error: `contains must be a non-empty needle of at most ${COMMS_DRAFTS_CONTAINS_MAX} characters.` };
+  }
+  const limit = args.limit;
+  if (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > COMMS_SENDS_LIMIT_MAX)) {
+    return { ok: false, error: `limit must be an integer between 1 and ${COMMS_SENDS_LIMIT_MAX}.` };
+  }
+  const filter: CommsSendsFilter = {};
+  if (transport !== undefined) filter.transport = transport;
+  if (to !== undefined) filter.to = to.trim();
+  if (contains !== undefined) filter.contains = contains;
+  if (limit !== undefined) filter.limit = limit;
+  const windowError = commsAgentWindow(args, filter);
+  if (windowError !== null) return { ok: false, error: windowError };
+  return { ok: true, filter };
 }
 
 /**
