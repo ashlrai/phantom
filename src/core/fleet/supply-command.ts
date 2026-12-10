@@ -103,7 +103,7 @@ const GITHUB_SOURCE_FIX = 'the GitHub scan could not be read — it uses the ano
 // at all: "sign in to gh" is impossible advice there, so the fix names the
 // install before the login. The retry stays — the anonymous REST read needs
 // no gh, and its rate-limit window still resets.
-const GITHUB_SOURCE_FIX_GH_ABSENT = 'the GitHub scan could not be read — it uses the anonymous REST read or `gh api` under `gh auth login`; gh is not installed on this machine — install gh and run `gh auth login`, or retry once an anonymous rate-limit window resets';
+const GITHUB_SOURCE_FIX_GH_ABSENT = 'the GitHub scan could not be read — it uses the anonymous REST read or `gh api` under `gh auth login`; gh is not installed on this machine — install gh from https://cli.github.com and run `gh auth login`, or retry once an anonymous rate-limit window resets';
 const GITHUB_SOURCES = new Set(['issues', 'prs', 'timelines']);
 // The remediation a checkout whose remotes prove no upstream tracking needs
 // named once on the report: the same divergence that withholds

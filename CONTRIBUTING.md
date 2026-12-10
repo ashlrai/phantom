@@ -46,7 +46,8 @@ full walkthrough and recovery steps.
    ```
 
 2. **Install.** Node 22.15+, git 2.23+ (`git switch`; on older git
-   `git checkout -b` does the same), and the GitHub CLI signed in to your
+   `git checkout -b` does the same), and the GitHub CLI (`gh`, installed from
+   [cli.github.com](https://cli.github.com)) signed in to your
    account (`gh auth login`; the pull-request step runs `gh pr create`).
    Use `npm ci`
    for one checkout. For several trusted local worktrees, use

@@ -1728,6 +1728,7 @@ describe('carried G02 plan behavior', () => {
       f.box.enqueue('j', { owner: 'o', requires: ['gh'] });
       const unknown = f.box.plan()[0]!.fix;
       expect(unknown).toContain('Install gh');
+      expect(unknown).toContain('cli.github.com');
       expect(unknown).not.toBe(unprobed);
     });
   it('keeps shared slot reservations in owner-scoped previews', () => {

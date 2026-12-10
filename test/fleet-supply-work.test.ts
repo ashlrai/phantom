@@ -634,7 +634,7 @@ describe('fleet supply work', () => {
       // the fix names the install first — the same remediation --contributor
       // prints for its GitHub sources.
       expect(report.sources.prs.fix).toContain('gh is not installed on this machine');
-      expect(report.sources.prs.fix).toContain('install gh and run `gh auth login`');
+      expect(report.sources.prs.fix).toContain('install gh from https://cli.github.com and run `gh auth login`');
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
@@ -4012,7 +4012,7 @@ describe('fleet supply work', () => {
         // the retry survives because the anonymous read needs no gh.
         for (const name of ['issues', 'prs']) {
           expect(report.sources[name]!.fix).toContain('gh is not installed on this machine');
-          expect(report.sources[name]!.fix).toContain('install gh and run `gh auth login`');
+          expect(report.sources[name]!.fix).toContain('install gh from https://cli.github.com and run `gh auth login`');
           expect(report.sources[name]!.fix).not.toContain('sign in to gh');
         }
         // The probe ran once for the whole report, not once per source, and
@@ -4055,7 +4055,7 @@ describe('fleet supply work', () => {
           expect(text).toContain(`${name}: the GitHub scan could not be read`);
         }
         expect(text).toContain('gh is not installed on this machine');
-        expect(text).toContain('install gh and run `gh auth login`');
+        expect(text).toContain('install gh from https://cli.github.com and run `gh auth login`');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
