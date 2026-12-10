@@ -1739,11 +1739,18 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           `retryable=${result.inboundMirror.channelReceipts.retryable ?? unknown}`,
         `channels ${result.channels.adapters === null ? 'unavailable' : result.channels.adapters.map(a =>
           `${a.id}=${a.adapterRegistered ? (a.healthy === 'unknown' ? 'unknown' : a.healthy ? 'ok' : 'down') : 'no-adapter'}`).join(' ')}`,
-        // The async read always sets channelHealth; the guard keeps a
-        // hand-built probe result from printing an invented verdict.
+        // The async read always sets channelHealth and agentSessions;
+        // the guards keep a hand-built probe result from printing an
+        // invented verdict.
         ...(result.channelHealth === undefined ? [] : [
           `channelHealth ${result.channelHealth.channels === null ? 'unavailable' :
             result.channelHealth.channels.map(c => `${c.channel}=${c.state}`).join(' ')}`,
+        ]),
+        ...(result.agentSessions === undefined ? [] : [
+          `agentSessions ${result.agentSessions.source === 'unavailable' ? 'unavailable' :
+            `${result.agentSessions.source} sessions=${result.agentSessions.sessions ?? unknown} ` +
+            `rescheduling=${result.agentSessions.rescheduling ?? unknown} ` +
+            `degraded=${result.agentSessions.degraded ?? unknown}`}`,
         ]),
         `sendGate ${result.sendGate.state} kill=${result.sendGate.kill.state}:${result.sendGate.kill.reason} ` +
           `pause=${result.sendGate.pause.state}` +

@@ -3973,7 +3973,8 @@ spending, and the claimed body is still untrusted data, never executed.
 
 **Status.** `phm agents bus status [--json]` is a read-only probe of the
 thirty dependencies every verb above touches, the owner-channel
-bridge health verdicts and the outbound send gate every write verb passes
+bridge health verdicts, the resumable agent-session census and the
+outbound send gate every write verb passes
 through: the message store (retained/live/expired
 counts against its caps through the same tolerant inspection every sibling
 bus read runs — one damaged retained row is skipped and counted in
@@ -4318,6 +4319,20 @@ optional-section contract `work mine`'s async reads keep (`source`
 verbatim under the probe's `runsRoot` runs dir and `now` clock;
 `'unavailable'` with `channels: null` when the projection itself cannot
 complete — never an invented healthy report), plus the
+resumable agent-session census `agentSessions` — the same
+`inspectAgentSessions` read `phm sessions list`, `work mine`'s
+`agentSessions` section and the unified inbox `agent-sessions` source
+share, run over the host-enrolled `<ASHLR_HOME>/agent-sessions` store (or
+the probe's `agentSessions.dir` override, the same seam `work mine`
+applies): `sessions` the folded `agent-session.v1` count across every
+status, `rescheduling` the subset whose latest observed state waits on
+`phm sessions resume`, and `degraded` the `work mine` formula's
+unreadable-log plus queue-unreadable count — counts only, never session
+ids, agent identities, queue job ids or error text; a verified-missing
+store reports real zeros, an uninspectable one `unavailable` with null
+counts, and like `channelHealth` the section rides only the async
+composition — the synchronous `readUnifiedBusStatus` leaves it absent —
+plus the
 claim-store drift verdict the claim journal and the
 coordination table imply — the same `fleet.claim-drift.v1` read
 `ashlr fleet claim-drift` serves, run over the probe's own two reads so the

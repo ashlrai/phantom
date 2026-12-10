@@ -9048,7 +9048,21 @@ LIVE/DEGRADED/BLOCKED/UNKNOWN `ChannelHealth` rows verbatim — configured
 and processAlive verdicts, unanswered counts, last receipt times,
 reply-coverage proof and missing-piece names, never credential values,
 handles or bodies — `'unavailable'` with `channels: null` when the
-projection cannot complete, never an invented healthy report), and — as a
+projection cannot complete, never an invented healthy report), and — on
+the same async composition, absent on the synchronous read — the
+resumable agent-session census (`agentSessions`: the same
+`inspectAgentSessions` read `phm sessions list`, `work mine`'s
+`agentSessions` section and the unified inbox `agent-sessions` source
+share, run over the host-enrolled session store or the probe's
+`agentSessions.dir` override — `sessions` the folded
+`agent-session.v1` count across every status, `rescheduling` the subset
+whose latest observed state waits on `phm sessions resume`, `degraded`
+the unreadable-log plus queue-unreadable count under the `work mine`
+formula; counts only, never session ids, agent identities, queue job
+ids or error text; a verified-missing store reports real zeros,
+`'unavailable'` with null counts when the census cannot inspect the
+store, a throwing or malformed census degrading only this section),
+and — as a
 verdict over the claim journal and
 coordination table rather than another dependency — the claim-store drift
 comparison (`readClaimStoreDrift` run over the probe's own two reads, the
@@ -9072,15 +9086,23 @@ See [Unified bus](docs/AGENT-BUS.md#unified-bus-identities-dms-channels-handoffs
 `src/core/agents/bus-status-channels.ts`: `readUnifiedBusStatusWithChannelHealth(options?,
 deps?)` is the async composition the `agents bus status` verb and both
 bus-status MCP tools serve — the synchronous `readUnifiedBusStatus` probe
-plus the `channelHealth` section merged on top, resolved under the probe's
+plus the `channelHealth` and `agentSessions` sections merged on top, the
+health read resolved under the probe's
 `runsRoot` runs dir and `now` clock exactly as the unified inbox's
-`channel-health` source resolves them. The section is optional on
-`UnifiedBusStatus`: the synchronous read leaves it absent rather than
-reporting a section it never read — the same optional-section contract
+`channel-health` source resolves them and the session census under the
+probe's `agentSessions.dir` override exactly as `work mine`'s
+agentSessions section and the unified inbox agent-sessions source
+resolve theirs; the two async reads run independently so one section's
+failure degrades only its own verdict. Both sections are optional on
+`UnifiedBusStatus`: the synchronous read leaves them absent rather than
+reporting sections it never read — the same optional-section contract
 `work mine`'s async-only reads keep — and a thrown or malformed health
-read degrades the section to `source:'unavailable'` with `channels: null`
-rather than failing the probe, so the composition never throws either.
-`deps.channelHealth` injects the health read for tests; production callers
+read degrades `channelHealth` to `source:'unavailable'` with
+`channels: null`, a thrown, unavailable or malformed census degrading
+`agentSessions` to `source:'unavailable'` with null counts, rather than
+failing the probe, so the composition never throws either.
+`deps.channelHealth` and `deps.agentSessions` inject the two reads for
+tests; production callers
 pass only `options`.
 
 `src/core/agents/bus-thread.ts`: `readAgentBusThread(id, options?, filters?, limit?)`
