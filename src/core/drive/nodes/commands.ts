@@ -813,7 +813,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         }
         if (pack !== 'codex-file') {
           throw new UsageError('bad-pack', 'Invalid embedded node task: an embedded task requires --pack codex-file.',
-            'Add --pack codex-file, or drop --task-part/--task-sha256. Run: phm node --help');
+            'Add --pack codex-file, or drop the embedded task (--task-part/--task-sha256 or --task-file). Run: phm node --help');
         }
       }
       // The pair is required both ways: codex-file's only input is the embedded
@@ -821,8 +821,8 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // job could be claimed but never run. Refuse it here instead of letting a
       // node discover the dead job after pull.
       if (pack === 'codex-file' && task === undefined) {
-        throw new UsageError('bad-pack', 'Invalid embedded node task: --pack codex-file requires --task-part and --task-sha256.',
-          'Add --task-part <text> and --task-sha256 sha256:<hex> (phm node task-digest prints the digest) to embed the task the pack runs, or drop --pack. Run: phm node --help');
+        throw new UsageError('bad-pack', 'Invalid embedded node task: --pack codex-file requires the embedded task text (--task-file, or --task-part with --task-sha256).',
+          'Add --task-file <path> (or - for stdin) for the whole text, or --task-part <text> with --task-sha256 sha256:<hex> (phm node task-digest prints the digest), or drop --pack. Run: phm node --help');
       }
       const spec: JobSpec = { owner, requires,
         ...(pack === undefined ? {} : { pack }), secrets, ...(task ? { task } : {}) };

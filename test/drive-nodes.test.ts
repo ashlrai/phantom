@@ -3662,6 +3662,7 @@ describe('fleet flag value validation', () => {
     const taskless = run('enqueue', ['--job', 'j1', '--owner', 'acme', '--pack', 'codex-file'], f);
     expect(taskless).toMatchObject({ code: 'bad-pack', exit: 2 });
     expect(taskless.fix).toContain('--task-part');
+    expect(taskless.fix).toContain('--task-file');
     expect(taskless.fix).toContain('task-digest');
     // The half-given pair is the first embedded-task dead end: --task-part
     // alone or --task-sha256 alone must point at the same store-free
