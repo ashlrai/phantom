@@ -13,7 +13,9 @@ export async function cmdFleetLaneSlots(args: string[]): Promise<number> {
     console.log(usage);
     return 0;
   }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) return 2;
+  // Every sibling lane report names the refused shape on stderr; a silent
+  // exit 2 leaves a first-run operator or agent guessing which flag broke.
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) { console.error(usage); return 2; }
   await refreshFleetReplicaOnRead();
   const replica = readFleetLiveReplica();
   const local = replica ? null : await buildFleetLiveSnapshot();
