@@ -1065,6 +1065,7 @@
     "src/core/devin/service.ts",
     "src/core/devin/session-state.ts",
     "src/core/devin/store.ts",
+    "src/core/devin/task-attention.ts",
     "src/core/devin/tracker.ts",
     "src/core/devin/types.ts",
     "src/core/devin/weekly-capacity.ts",

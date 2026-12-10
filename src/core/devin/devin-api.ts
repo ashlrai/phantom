@@ -60,7 +60,6 @@ import type { ApiModule } from '../verse/api-modules.js';
 import { sendJson } from '../web/api.js';
 import {
   isNeedsYouItem,
-  NEEDS_YOU_DETAIL_MAX,
   NEEDS_YOU_TITLE_MAX,
   type NeedsYouItem,
 } from '../verse/workbench-types.js';
@@ -68,6 +67,7 @@ import { devinBudgetView, devinTaskActive } from './budget.js';
 import { DEVIN_CLI_PR_WINDOW_MS, devinCliPrKey, dismissDevinCliPr, listDevinCliPrs, readDismissedDevinCliPrs, type DevinCliChatPrs } from './cli-prs.js';
 import { devinOverview, launchDevinTask, messageDevinTask, devinEnabled, refreshDevinConsumption, resetDevinConsumptionForTest, type DevinServiceDeps } from './service.js';
 import { listDevinTasks, readDevinTaskInventory, readDevinTask, updateDevinBudget, writeDevinTask } from './store.js';
+import { DEVIN_ATTENTION_TASK_LIMIT, devinTaskAttentionItems } from './task-attention.js';
 import { devinTaskNeedsObservation, refreshDevinTasks } from './tracker.js';
 import {
   DEVIN_TASK_ID_PATTERN,
@@ -204,7 +204,6 @@ const TRIAGE: Readonly<Record<string, (id: string, headSha: string, deps: CloudP
 // Needs-you producer
 // ---------------------------------------------------------------------------
 
-const DEVIN_FAILED_WINDOW_MS = 24 * 60 * 60 * 1000;
 const NEEDS_YOU_CACHE_MS = 15_000;
 const PREVIEW_RETRY_MS = 60_000;
 
@@ -214,81 +213,68 @@ function clip(text: string, max: number): string {
   return flat.length <= max ? flat : `${flat.slice(0, max - 1).trimEnd()}…`;
 }
 
-const titleOf = (task: DevinTaskV1): string => clip(task.title ?? '', 80) || 'Untitled Devin task';
-const isoOr = (value: string | null | undefined, fallback: string): string =>
-  typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? new Date(value).toISOString() : fallback;
-
 /**
  * PURE: Devin's Needs-you items. Same closed contract as the cloud lane
  * (workbench-types.ts §2 — no new kind): a verified Devin PR is an
  * `owner-lane-pr` (the fleet never merges Devin work on its own), with the
  * shared triage actions once previewed; a session waiting for Mason or a
- * failed launch is a `chats` item that opens the session.
+ * failed launch is a `chats` item that opens the session. The verdicts
+ * themselves come from `devinTaskAttentionItems` — the same fold the
+ * unified inbox's `devin-tasks` source reads, so the two surfaces can
+ * never disagree about which tasks wait.
  */
 export function devinNeedsYouItems(tasks: readonly DevinTaskV1[], now: Date, previews: ReadonlyMap<string, CloudPrPreview> = new Map()): NeedsYouItem[] {
-  const nowIso = now.toISOString();
   const out: NeedsYouItem[] = [];
-  for (const task of tasks) {
-    let item: NeedsYouItem | null = null;
-    if (task.state === 'pr-open' && task.pr) {
-      const report = task.report;
-      const summary = report ? `Devin reports (unverified): ${scrubSecrets(report.summary)}` : 'No report yet: the pull request has no ashlr-devin-report block.';
-      const status = report && report.status !== 'done' ? ` (${report.status})` : '';
-      const cached = previews.get(task.id);
-      const preview = cached && cached.prNumber === task.pr.number && cached.open ? cached : null;
+  for (const attention of devinTaskAttentionItems(tasks, now, previews)) {
+    const task = attention.task;
+    let item: NeedsYouItem;
+    if (attention.verdict === 'pr-review') {
       item = {
-        id: `fleet:owner-lane-pr:devin-${task.id}`,
+        id: attention.itemId,
         source: 'fleet',
         kind: 'owner-lane-pr',
         severity: 'info',
-        title: clip(`Devin task ready for review: ${titleOf(task)}`, NEEDS_YOU_TITLE_MAX),
-        detail: clip(preview ? `${preview.reason} ${summary}${status}` : `${summary}${status}`, NEEDS_YOU_DETAIL_MAX) || null,
-        since: isoOr(task.updatedAt, nowIso),
-        expiresAt: null,
+        title: attention.title,
+        detail: attention.detail,
+        since: attention.since,
+        expiresAt: attention.expiresAt,
         // 3.15: a PR from a Devin CHAT names its chat, so Needs-you can open it.
-        subject: { repo: task.repo, pr: task.pr.number, seatId: task.verseSessionId ? 'devin' : null, sessionId: task.verseSessionId ?? null, engine: null },
-        target: { kind: 'url', url: task.pr.url },
-        actions: preview
-          ? [...triageActions(task, preview, VERSE_DEVIN_TASKS_PATH), dismissAction(task, true, VERSE_DEVIN_TASKS_PATH, 'Devin task')]
+        subject: { repo: task.repo, pr: attention.prNumber, seatId: task.verseSessionId ? 'devin' : null, sessionId: task.verseSessionId ?? null, engine: null },
+        target: { kind: 'url', url: attention.prUrl },
+        actions: attention.preview
+          ? [...triageActions(task, attention.preview, VERSE_DEVIN_TASKS_PATH), dismissAction(task, true, VERSE_DEVIN_TASKS_PATH, 'Devin task')]
           : [dismissAction(task, true, VERSE_DEVIN_TASKS_PATH, 'Devin task')],
       };
-    } else if (task.verseSessionId) {
-      // 3.15: a Devin CHAT's waiting / failed states live in its own
-      // transcript ("waiting for you" is how every chat turn ends); only its
-      // pull requests are Needs-you items.
-      continue;
-    } else if (task.state === 'blocked' && task.sessionUrl) {
+    } else if (attention.verdict === 'waiting') {
       item = {
-        id: `chats:chat-failed:devin-${task.id}`,
+        id: attention.itemId,
         source: 'chats',
         kind: 'chat-failed',
         severity: 'warn',
-        title: clip(`Devin is waiting: ${titleOf(task)}`, NEEDS_YOU_TITLE_MAX),
-        detail: clip(scrubSecrets(task.stateReason ?? 'Devin is waiting for you.') + ' Reply from the Devin card or in Devin.', NEEDS_YOU_DETAIL_MAX) || null,
-        since: isoOr(task.updatedAt, nowIso),
-        expiresAt: null,
+        title: attention.title,
+        detail: attention.detail,
+        since: attention.since,
+        expiresAt: attention.expiresAt,
         subject: { repo: task.repo, pr: null, seatId: null, sessionId: null, engine: null },
-        target: { kind: 'url', url: task.sessionUrl },
+        target: { kind: 'url', url: attention.sessionUrl },
         actions: [dismissAction(task, true, VERSE_DEVIN_TASKS_PATH, 'Devin task')],
       };
-    } else if (task.state === 'failed') {
-      const at = Date.parse(task.updatedAt);
-      if (Number.isNaN(at) || now.getTime() - at > DEVIN_FAILED_WINDOW_MS) continue;
+    } else {
       item = {
-        id: `chats:chat-failed:devin-${task.id}`,
+        id: attention.itemId,
         source: 'chats',
         kind: 'chat-failed',
         severity: 'warn',
-        title: clip(`Devin launch failed: ${titleOf(task)}`, NEEDS_YOU_TITLE_MAX),
-        detail: clip(scrubSecrets(task.stateReason ?? 'The Devin session could not be started.'), NEEDS_YOU_DETAIL_MAX) || null,
-        since: isoOr(task.updatedAt, nowIso),
-        expiresAt: new Date(at + DEVIN_FAILED_WINDOW_MS).toISOString(),
+        title: attention.title,
+        detail: attention.detail,
+        since: attention.since,
+        expiresAt: attention.expiresAt,
         subject: { repo: task.repo, pr: null, seatId: null, sessionId: null, engine: null },
-        target: task.sessionUrl ? { kind: 'url', url: task.sessionUrl } : { kind: 'section', section: 'command', anchor: 'devin' },
+        target: attention.sessionUrl ? { kind: 'url', url: attention.sessionUrl } : { kind: 'section', section: 'command', anchor: 'devin' },
         actions: [dismissAction(task, false, VERSE_DEVIN_TASKS_PATH, 'Devin task')],
       };
     }
-    if (item && isNeedsYouItem(item)) out.push(item);
+    if (isNeedsYouItem(item)) out.push(item);
   }
   return out;
 }
@@ -340,7 +326,7 @@ let lastPreviewStartedAt = Number.NEGATIVE_INFINITY;
 
 function rebuildNeedsYou(): void {
   try {
-    const tasks = listDevinTasks(200);
+    const tasks = listDevinTasks(DEVIN_ATTENTION_TASK_LIMIT);
     const now = new Date();
     needsYouCache = {
       at: Date.now(),
@@ -377,7 +363,7 @@ function invalidateNeedsYou(): void {
 
 /** Run one preview sweep now (tests). */
 export function refreshDevinPrPreviewsGuarded(): Promise<{ checked: number; updated: number }> {
-  return guarded('preview', () => refreshCloudPrPreviews<DevinTaskV1>(listDevinTasks(200), prActionDeps));
+  return guarded('preview', () => refreshCloudPrPreviews<DevinTaskV1>(listDevinTasks(DEVIN_ATTENTION_TASK_LIMIT), prActionDeps));
 }
 
 // ---------------------------------------------------------------------------
