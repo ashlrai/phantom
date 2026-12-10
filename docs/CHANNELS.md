@@ -1136,7 +1136,25 @@ and the fence waits for its re-settlement, never a guessed deadline; a
 confirmed or absent marker is a verified-open source with a real zero,
 and a throwing seam reports `unavailable` with a null pending — unknown
 stays unknown, never an open lane passed off as fact; deep links
-`phm devin status --json`, `phm devin connect`) — and READY jobs in
+`phm devin status --json`, `phm devin connect`) — and the Devin lane's
+tracked tasks that want attention (the same `devinTaskAttentionItems`
+fold the Verse needs-you drawer's `devinNeedsYouItems` renders, over
+`readDevinTaskInventory`'s complete-or-unavailable observation of the
+task store, so the inbox and the drawer can never disagree about which
+tasks wait: until now a session waiting on a reply, a failed launch
+inside its day-long window or a verified PR awaiting review listed only
+in the drawer while `phm devin list` was the one place agents saw them;
+a `pr-open` task with a verified PR lists once as info `owner-lane-pr`
+review backlog, a `blocked` task with a session URL as warn
+`devin-task-waiting` and a `failed` task inside the window as warn
+`devin-task-failed` with `expiresAt` the window's own bound, chat-owned
+waiting/failed states and in-flight or terminal tasks never list, the id
+keeps the drawer's item id verbatim under the `devin-tasks:` namespace,
+an unavailable or inconsistent store reports `unavailable` with a null
+pending rather than a proven subset, and a verified-absent directory is
+`missing` with a real zero; deep links `phm devin review <pr-url>`,
+`phm devin message <task-id> "<reply>"`, `phm devin list`, `phm devin
+status`) — and READY jobs in
 the dispatch
 router queue that no recorded launch proves ever started (the same
 `readStuckQueue` read `phm queue stuck` and the desktop Queue view

@@ -59,6 +59,8 @@ import type { AgentConversations } from '../src/core/fleet/agent-conversations.j
 import type { SlackJournalRead, SlackObservation } from '../src/core/agents/slack-journal.js';
 import type { SlackSendReceiptRead } from '../src/core/agents/slack-send-receipts.js';
 import type { SentReceipt } from '../src/core/agents/slack-reply-binding.js';
+import type { DevinTaskInventory } from '../src/core/devin/store.js';
+import type { DevinTaskV1 } from '../src/core/devin/types.js';
 import type { SlackRequestTraceRead, SlackTraceRow } from '../src/core/agents/slack-request-trace.js';
 import type { LeaderThreadUndeliveredItem, LeaderThreadUndeliveredRead } from '../src/core/vision/leader-thread.js';
 import type { LeaderNetworkDigestFact, LeaderNetworkRequestFact, LeaderNetworkStateRead } from '../src/core/agents/leader-network-read.js';
@@ -189,6 +191,11 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   // temp dirs; pin a verified-settled read so the suite stays hermetic.
   // The source has its own describe block below with injected verdicts.
   readDevinConsumptionUnconfirmed: () => false,
+  // The Devin task store resolves under the same worker-shared
+  // `<ashlrHome>/devin/tasks/`; pin a verified-absent inventory so the
+  // suite stays hermetic. The devin-tasks describe block below exercises
+  // the source through injected inventories.
+  readDevinTasks: () => ({ tasks: [], sourceState: 'missing' as const }),
   // The peer admission ledger resolves under the real-home fleet root and
   // the forum store probe under ASHLR_HOME — both outside this file's temp
   // dirs; pin verified-absent reads so the suite stays hermetic. The
@@ -7737,6 +7744,123 @@ describe('readUnifiedInbox devin consumption', () => {
     // The verdict names no job — --job never matches it.
     const byJob = await readConsumption(true, { filter: { job: 'job-1' } });
     expect(byJob.items.filter(i => i.source === 'devin-consumption')).toHaveLength(0);
+  });
+});
+
+describe('readUnifiedInbox devin tasks', () => {
+  // The inventory arrives through the option seam so this suite stays out of
+  // the devin store's owner lane; the default read is pinned missing above.
+  let seq = 0;
+  const devinTask = (patch: Partial<DevinTaskV1> = {}): DevinTaskV1 => {
+    seq += 1;
+    const id = `dv_20261107T1200_${seq.toString(36).padStart(6, '0')}`;
+    const at = new Date(now).toISOString();
+    return {
+      v: 1, id, repo: 'ashlrai/phantom', baseBranch: 'main', branch: `ashlr-devin/${id}`,
+      title: 'Add a helper', prompt: 'p', origin: 'operator', requestedBy: 'mason',
+      sessionId: 'devin-s1', sessionUrl: 'https://app.devin.ai/sessions/devin-s1',
+      state: 'running', stateReason: null, failure: null,
+      createdAt: at, launchedAt: at, updatedAt: at,
+      session: { status: 'running', statusDetail: 'working', acusConsumed: 2, prUrls: [], readAt: at },
+      maxAcu: 10, devinMode: 'normal', pr: null, headSha: null, report: null, backlogItemId: null,
+      ...patch,
+    };
+  };
+  const inventory = (tasks: DevinTaskV1[], sourceState: DevinTaskInventory['sourceState'] = 'ready'): DevinTaskInventory =>
+    ({ tasks, sourceState });
+  const readTasks = (inv: DevinTaskInventory | (() => DevinTaskInventory), extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readDevinTasks: typeof inv === 'function' ? inv : () => inv, ...extra });
+
+  it('reports a verified-absent task store missing with a real zero', async () => {
+    const inbox = await readTasks(inventory([], 'missing'));
+    expect(inbox.sources['devin-tasks']).toEqual({ state: 'missing', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'devin-tasks')).toHaveLength(0);
+  });
+
+  it('reports an unavailable or throwing read unavailable with a null pending — unknown stays unknown', async () => {
+    const partial = await readTasks(inventory([devinTask({ state: 'blocked', sessionUrl: 'https://app.devin.ai/sessions/x' })], 'unavailable'));
+    expect(partial.sources['devin-tasks']).toEqual({ state: 'unavailable', pending: null });
+    expect(partial.items.filter(i => i.source === 'devin-tasks')).toHaveLength(0);
+    const throwing = await readTasks(() => { throw new Error('store boom'); });
+    expect(throwing.sources['devin-tasks']).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'devin-tasks')).toHaveLength(0);
+  });
+
+  it('lists a verified PR as info owner-lane-pr review backlog with its drawer id verbatim', async () => {
+    const prOpen = devinTask({
+      state: 'pr-open',
+      pr: { number: 9, url: 'https://github.com/ashlrai/phantom/pull/9', state: 'open', draft: false, title: 't' },
+      report: { status: 'done', summary: 'shipped the helper', testsRun: [], risks: [] },
+    });
+    const inbox = await readTasks(inventory([prOpen]));
+    expect(inbox.sources['devin-tasks']).toEqual({ state: 'healthy', pending: 1 });
+    const item = inbox.items.find(i => i.source === 'devin-tasks')!;
+    expect(item).toMatchObject({
+      id: `devin-tasks:fleet:owner-lane-pr:devin-${prOpen.id}`,
+      source: 'devin-tasks', kind: 'owner-lane-pr', severity: 'info', blocking: false,
+      title: 'Devin task ready for review: Add a helper',
+      since: new Date(now).toISOString(), expiresAt: null,
+    });
+    expect(item.detail).toContain('Devin reports (unverified): shipped the helper');
+    expect(item.act).toEqual(['phm devin review https://github.com/ashlrai/phantom/pull/9', 'phm devin list --json']);
+    expect(item.jobIds).toBeUndefined();
+  });
+
+  it('lists a blocked session as warn devin-task-waiting and a fresh failure as warn devin-task-failed', async () => {
+    const waiting = devinTask({ state: 'blocked', stateReason: 'Devin is waiting for your reply.' });
+    const failed = devinTask({ state: 'failed', sessionId: null, sessionUrl: null, stateReason: 'The Devin session could not be started.', failure: 'auth' });
+    const inbox = await readTasks(inventory([waiting, failed]));
+    expect(inbox.sources['devin-tasks']).toEqual({ state: 'healthy', pending: 2 });
+    const waitItem = inbox.items.find(i => i.id === `devin-tasks:chats:chat-failed:devin-${waiting.id}`)!;
+    expect(waitItem).toMatchObject({
+      kind: 'devin-task-waiting', severity: 'warn', blocking: false,
+      title: 'Devin is waiting: Add a helper', since: new Date(now).toISOString(), expiresAt: null,
+    });
+    expect(waitItem.detail).toContain('Reply from the Devin card or in Devin.');
+    expect(waitItem.act).toEqual([`phm devin message ${waiting.id} "<reply>"`, 'phm devin list --json']);
+    const failItem = inbox.items.find(i => i.id === `devin-tasks:chats:chat-failed:devin-${failed.id}`)!;
+    expect(failItem).toMatchObject({ kind: 'devin-task-failed', severity: 'warn', expiresAt: new Date(now + 24 * 3_600_000).toISOString() });
+    expect(failItem.act).toEqual(['phm devin list --json', 'phm devin status --json']);
+  });
+
+  it('never lists in-flight, expired or terminal states, chat-owned waiting, stale failures or PR-less pr-open', async () => {
+    const quiet = [
+      devinTask({ state: 'queued' }),
+      devinTask({ state: 'launching' }),
+      devinTask({ state: 'running' }),
+      devinTask({ state: 'expired' }),
+      devinTask({ state: 'merged' }),
+      devinTask({ state: 'closed' }),
+      devinTask({ state: 'blocked', sessionUrl: null }),
+      devinTask({ state: 'blocked', verseSessionId: 'chat-1' }),
+      devinTask({ state: 'failed', verseSessionId: 'chat-2' }),
+      devinTask({ state: 'pr-open', pr: null }),
+      devinTask({ state: 'failed', updatedAt: new Date(now - 25 * 3_600_000).toISOString() }),
+    ];
+    const inbox = await readTasks(inventory(quiet));
+    expect(inbox.sources['devin-tasks']).toEqual({ state: 'healthy', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'devin-tasks')).toHaveLength(0);
+  });
+
+  it('scrubs secret-shaped text out of the listed detail', async () => {
+    const waiting = devinTask({ state: 'blocked', stateReason: 'waiting on token cog_abc123def456ghi789' });
+    const inbox = await readTasks(inventory([waiting]));
+    const item = inbox.items.find(i => i.source === 'devin-tasks')!;
+    expect(item.detail).not.toContain('cog_abc123def456ghi789');
+  });
+
+  it('narrows under --source and --kind like every other source', async () => {
+    const prOpen = devinTask({ state: 'pr-open', pr: { number: 4, url: 'https://github.com/ashlrai/phantom/pull/4', state: 'open', draft: false, title: 't' } });
+    const waiting = devinTask({ state: 'blocked' });
+    const bySource = await readTasks(inventory([prOpen, waiting]), { filter: { source: 'devin-tasks' } });
+    expect(bySource.items).toHaveLength(2);
+    expect(bySource.items.every(i => i.source === 'devin-tasks')).toBe(true);
+    const byKind = await readTasks(inventory([prOpen, waiting]), { filter: { kind: 'devin-task-waiting' } });
+    expect(byKind.items.map(i => i.id)).toEqual([`devin-tasks:chats:chat-failed:devin-${waiting.id}`]);
+    expect(byKind.sources['devin-tasks']).toEqual({ state: 'healthy', pending: 2 });
+    // Attention items name no bus job — --job never matches them.
+    const byJob = await readTasks(inventory([prOpen, waiting]), { filter: { job: 'job-1' } });
+    expect(byJob.items.filter(i => i.source === 'devin-tasks')).toHaveLength(0);
   });
 });
 

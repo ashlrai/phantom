@@ -1046,6 +1046,45 @@
  *               pending — unknown stays unknown, never an open lane
  *               passed off as fact. Act: `phm devin status --json`,
  *               `phm devin connect`.
+ *   devin-tasks  the Devin lane's tracked tasks that want attention —
+ *               the same `devinTaskAttentionItems` fold the Verse
+ *               needs-you drawer's `devinNeedsYouItems` renders, over
+ *               `readDevinTaskInventory`'s complete-or-unavailable
+ *               observation of `<ashlrHome>/devin/tasks/`, so this
+ *               source and that drawer can never disagree about which
+ *               tasks wait. Until now a Devin session waiting on a
+ *               reply, a failed launch inside its day-long window or a
+ *               verified PR awaiting review listed only in the Verse
+ *               drawer — `phm comms inbox`, the MCP read and every agent
+ *               checking "what needs attention" saw none of them while
+ *               `phm devin list` was the one place they surfaced. A
+ *               `pr-open` task with a verified PR lists once as info
+ *               `owner-lane-pr` review backlog (chat-launched or not —
+ *               the fold's own rule), a `blocked` task with a session
+ *               URL as warn `devin-task-waiting` and a `failed` task
+ *               inside `DEVIN_ATTENTION_FAILED_WINDOW_MS` as warn
+ *               `devin-task-failed` with `expiresAt` the window's own
+ *               bound; every other chat-launched task's waiting/failed
+ *               state stays inside its transcript, exactly the skip the
+ *               drawer applies, and in-flight `queued`/`launching`/
+ *               `running`/`expired`/terminal states never list — the
+ *               fold judges the same newest-first
+ *               `DEVIN_ATTENTION_TASK_LIMIT` set the drawer's rebuild
+ *               reads. `since`/`expiresAt` are the fold's own ISO times
+ *               (unparseable stays null, never a guessed clock) and the
+ *               id keeps the drawer's `<source>:<kind>:<ref>` verbatim
+ *               under the `devin-tasks:` namespace so an agent can
+ *               correlate the inbox row with the drawer's item. The
+ *               read is the strict inventory — a corrupt or inconsistent
+ *               task file makes the complete pending set unknown, so it
+ *               reports 'unavailable' with a null pending rather than a
+ *               proven subset passed off as the whole; a verified-absent
+ *               tasks directory is 'missing' with a real 0. Acts are CLI
+ *               hints — `phm devin review <pr-url>` for review backlog,
+ *               `phm devin message <task-id> "<reply>"` for a waiting
+ *               session, `phm devin list/status` for a failed launch —
+ *               the drawer's dismiss/triage POSTs stay Verse-route
+ *               actions this read never performs.
  *   router-queue  READY jobs in the dispatch router queue
  *               (`<runsDir>/queue/router-queue.md`) that no recorded
  *               LAUNCH in `dispatch-events.log` proves ever started —
@@ -2045,7 +2084,8 @@ import { readInboxAcks, type InboxAcksRead } from '../fleet/inbox-acks-read.js';
 import { inboxEntryMs } from '../fleet/inbox-ack-match.js';
 import { commsRequestAgeStartMs, commsRequestTtlMs, DEFAULT_REQUEST_TTL_HOURS, readCommsRequests, type CommsRequest, type CommsRequestsRead } from './requests.js';
 import { probePauseState, type PauseProbe } from './pause.js';
-import { devinConsumptionConnectionUnconfirmed } from '../devin/store.js';
+import { devinConsumptionConnectionUnconfirmed, readDevinTaskInventory, type DevinTaskInventory } from '../devin/store.js';
+import { DEVIN_ATTENTION_TASK_LIMIT, devinTaskAttentionItems } from '../devin/task-attention.js';
 import { readAgentConversations, plainAge, waitingRequest, type AgentConversations } from '../fleet/agent-conversations.js';
 import { readSlackJournal, type SlackJournalRead, type SlackObservation } from '../agents/slack-journal.js';
 import { readSlackSendReceipts, type SlackSendReceiptRead } from '../agents/slack-send-receipts.js';
@@ -2177,7 +2217,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'owner-delivery', 'owner-reply', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'comms-agent', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'agent-sessions', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'slack-replies', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
-  'send-gate', 'devin-consumption', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
+  'send-gate', 'devin-consumption', 'devin-tasks', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
   'job-control', 'orders', 'fleet-live', 'fleet-held', 'main-health', 'autofix-incidents', 'cos-delivery', 'node-pool', 'pins', 'holds', 'work-claims',
   'orchestration', 'bus-mirror', 'leader-office', 'store-capacity'
@@ -2219,7 +2259,7 @@ export const UNIFIED_INBOX_KINDS = [
   'coordination-message', 'coordination-assignment', 'coordination-return-unposted',
   'claim-drift-bus', 'claim-drift-coordination', 'claim-drift-owner',
   'claim-unbound', 'claim-notice-pending',
-  'send-gate-kill', 'send-gate-pause', 'devin-consumption-unconfirmed', 'router-queue-job',
+  'send-gate-kill', 'send-gate-pause', 'devin-consumption-unconfirmed', 'devin-task-waiting', 'devin-task-failed', 'router-queue-job',
   'stuck-ghost', 'stuck-job',
   'channel-blocked', 'channel-degraded', 'channel-unknown',
   'parked-dep-waiting', 'parked-dep-stale', 'parked-group', 'queue-defect', 'stuck-fix',
@@ -3036,6 +3076,8 @@ export interface UnifiedInboxOptions {
   probePause?: typeof probePauseState;
   /** Devin consumption-connection seam; default reads `devinConsumptionConnectionUnconfirmed` — the same inspection the consumption cache and the launch refusal apply. */
   readDevinConsumptionUnconfirmed?: () => boolean;
+  /** Devin task-store seam; default reads `readDevinTaskInventory` — the same complete-or-unavailable observation the tracker's accounting read applies, so a partial task set never passes as the whole attention fold. */
+  readDevinTasks?: () => DevinTaskInventory;
   /** Router-queue seam; default reads `<runsDir>/queue/router-queue.md` and
    * `dispatch-events.log` through `readStuckQueue` — the same bounded read
    * `phm queue stuck` and the desktop Queue view serve. */
@@ -7950,6 +7992,70 @@ function devinConsumptionItems(read: () => boolean): { report: UnifiedInboxSourc
   };
 }
 
+/**
+ * The Devin lane's tracked tasks that want attention — the same
+ * `devinTaskAttentionItems` fold the Verse needs-you drawer's
+ * `devinNeedsYouItems` renders, over `readDevinTaskInventory`'s
+ * complete-or-unavailable observation, so this source and that drawer
+ * can never disagree about which tasks wait. Until now a Devin session
+ * waiting on a reply, a failed launch inside its day-long window or a
+ * verified PR awaiting review listed only in the Verse drawer:
+ * `phm comms inbox`, the MCP read and every agent checking "what needs
+ * attention" saw none of them while `phm devin list` was the one place
+ * they surfaced. A `pr-open` task with a verified PR lists once as info
+ * `owner-lane-pr` review backlog, a `blocked` task with a session URL as
+ * warn `devin-task-waiting` and a `failed` task inside
+ * `DEVIN_ATTENTION_FAILED_WINDOW_MS` as warn `devin-task-failed` with
+ * `expiresAt` the window's own bound; every other chat-launched task's
+ * waiting/failed state stays inside its transcript — the fold's own skip
+ * — and in-flight or terminal states never list. The fold judges the
+ * same newest-first `DEVIN_ATTENTION_TASK_LIMIT` set the drawer's
+ * rebuild reads. `since`/`expiresAt` are the fold's own ISO times
+ * (unparseable stays null, never a guessed clock) and the id keeps the
+ * drawer's `<source>:<kind>:<ref>` verbatim under the `devin-tasks:`
+ * namespace so an agent can correlate the inbox row with the drawer's
+ * item. The strict inventory means a corrupt or inconsistent task file
+ * makes the complete pending set unknown — 'unavailable' with a null
+ * pending, never a proven subset passed off as the whole — and a
+ * verified-absent tasks directory is 'missing' with a real 0. Acts are
+ * CLI hints; the drawer's dismiss/triage POSTs stay Verse-route actions
+ * this read never performs.
+ */
+function devinTaskItems(read: () => DevinTaskInventory, now: () => number): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let inventory: DevinTaskInventory;
+  try { inventory = read(); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (inventory.sourceState === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  if (inventory.sourceState === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  const nowMs = now();
+  const items = devinTaskAttentionItems(inventory.tasks.slice(0, DEVIN_ATTENTION_TASK_LIMIT), new Date(nowMs))
+    .map((attention): Omit<UnifiedInboxItem, 'priority'> => {
+      const sinceMs = Date.parse(attention.since);
+      const expiresMs = attention.expiresAt === null ? Number.NaN : Date.parse(attention.expiresAt);
+      const base = {
+        id: `devin-tasks:${attention.itemId}`,
+        source: 'devin-tasks' as const,
+        severity: attention.severity,
+        blocking: false,
+        title: oneLine(attention.title, TITLE_MAX),
+        detail: attention.detail === null ? null : oneLine(attention.detail, DETAIL_MAX) || null,
+        since: Number.isFinite(sinceMs) && sinceMs >= 0 && sinceMs <= 8_640_000_000_000_000 ? iso(sinceMs) : null,
+        expiresAt: Number.isFinite(expiresMs) && expiresMs >= 0 && expiresMs <= 8_640_000_000_000_000 ? iso(expiresMs) : null,
+      };
+      if (attention.verdict === 'pr-review') {
+        return { ...base, kind: 'owner-lane-pr' as const,
+          act: [`phm devin review ${attention.prUrl}`, 'phm devin list --json'] };
+      }
+      if (attention.verdict === 'waiting') {
+        return { ...base, kind: 'devin-task-waiting' as const,
+          act: [`phm devin message ${attention.task.id} "<reply>"`, 'phm devin list --json'] };
+      }
+      return { ...base, kind: 'devin-task-failed' as const,
+        act: ['phm devin list --json', 'phm devin status --json'] };
+    });
+  return { report: { state: 'healthy', pending: items.length }, items };
+}
+
 /** Compact wait label for a queue job's recorded age: `42s`, `18m`, `5h12m`, `3d4h`. */
 const queueWaitLabel = (ageS: number): string => {
   if (ageS < 90) return `${ageS}s`;
@@ -11063,6 +11169,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const claimNotices = await claimNoticeItems(options.readClaimNotices ?? readClaimNoticesDefault, options);
   const sendGate = sendGateItems(options.readKillSwitch ?? readKillSwitch, options.probePause ?? probePauseState);
   const devinConsumption = devinConsumptionItems(options.readDevinConsumptionUnconfirmed ?? devinConsumptionConnectionUnconfirmed);
+  const devinTasks = devinTaskItems(options.readDevinTasks ?? readDevinTaskInventory, now);
   const routerQueue = await routerQueueItems(options.readRouterQueue ?? readRouterQueueSource, options);
   const jobsStuck = await jobsStuckItems(options.readJobsStuck ?? readJobsStuckSource, options);
   const channelHealth = await channelHealthItems(options);
@@ -11141,6 +11248,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'claim-notices': claimNotices.report,
     'send-gate': sendGate.report,
     'devin-consumption': devinConsumption.report,
+    'devin-tasks': devinTasks.report,
     'router-queue': routerQueue.report,
     'jobs-stuck': jobsStuck.report,
     'channel-health': channelHealth.report,
@@ -11169,7 +11277,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'leader-office': leaderOffice.report,
     'store-capacity': storeCapacity.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...teammateFindings.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...teammateFindings.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...devinTasks.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
