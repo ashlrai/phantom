@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AGENT_BUS_V2_VERSION, BODY_KINDS, PROVIDERS, busBodyClaimKeys, busBodyClaimKeyMatch, busBodySchema,
-  busV2ContractSummary, claimKeysOverlap,
+  busV2ContractSummary, canonClaimPath, claimKeysOverlap,
   claimSchema, findClaimConflict, globMatches, literalPrefix, mayMutateClaim, parseClaimKey,
   participantSchema, workJobSchema, type Claim,
 } from '../src/core/agents/bus-v2-schema.js';
@@ -129,6 +129,76 @@ describe('claim keys and overlap', () => {
   ])('%s vs %s -> %s (symmetric)', (a, b, want) => {
     expect(claimKeysOverlap(a, b)).toBe(want);
     expect(claimKeysOverlap(b, a)).toBe(want);
+  });
+  it('never reads two path globs sharing a concrete path as disjoint', () => {
+    // Exhaustive check over a bounded alphabet: every glob up to length 4
+    // over {a,/,*,?} plus canonicalization edge spellings, deduped to
+    // distinct canonical forms, crossed with concrete subjects — '.', every
+    // wildcard-free canonical form (the literal-file case), and paths over
+    // {a,b,x} to depth 3. A glob covers a subject when it matches the
+    // subject or its directory spelling `subject/`, the same coverage
+    // pathGlobsOverlap's wildcard-free branch and dir-accept positions
+    // implement; a canonical-empty glob is the root subject `.` itself.
+    // For every pair whose covered sets intersect, claimKeysOverlap must
+    // answer true in both directions — the coordination table treats false
+    // as proof of disjoint scopes, so a miss lets two live claims cover
+    // the same files. False positives stay allowed and unasserted.
+    const alpha = ['a', '/', '*', '?'];
+    const raws: string[] = [];
+    for (const a of alpha) raws.push(a);
+    for (const a of alpha) for (const b of alpha) raws.push(a + b);
+    for (const a of alpha) for (const b of alpha) for (const c of alpha) raws.push(a + b + c);
+    for (const a of alpha) for (const b of alpha) for (const c of alpha) for (const d of alpha) raws.push(a + b + c + d);
+    raws.push('.', './', 'a/.', 'a//b', './a', 'a/', '*/', '**/', 'a/**', '**/a', 'a/*/', '**',
+      'a/**/b', '**//**', 'a/**/**/b', '?/?/?', 'a/?/b', '*/**/*');
+
+    const byCanon = new Map<string, string>();
+    for (const raw of raws) {
+      if (parseClaimKey(`path:o/r:${raw}`) === undefined) continue;
+      const canon = canonClaimPath(raw);
+      if (!byCanon.has(canon)) byCanon.set(canon, raw);
+    }
+    expect(byCanon.size).toBeGreaterThan(150);
+
+    const subjects = new Set<string>(['.']);
+    for (const canon of byCanon.keys()) {
+      if (!/[*?]/.test(canon) && canon !== '') subjects.add(canon);
+    }
+    const segs = ['a', 'b', 'x'];
+    for (const s of segs) subjects.add(s);
+    for (const s of segs) for (const t of segs) subjects.add(`${s}/${t}`);
+    for (const s of segs) for (const t of segs) for (const u of segs) subjects.add(`${s}/${t}/${u}`);
+    const subjectList = [...subjects];
+    expect(subjectList.length).toBeGreaterThan(40);
+
+    const covers = (canon: string): Set<number> => {
+      const covered = new Set<number>();
+      if (canon === '') { covered.add(subjectList.indexOf('.')); return covered; }
+      for (let i = 0; i < subjectList.length; i += 1) {
+        const s = subjectList[i]!;
+        if (globMatches(canon, s) || globMatches(canon, `${s}/`)) covered.add(i);
+      }
+      return covered;
+    };
+    const canons = [...byCanon.keys()];
+    const coverage = canons.map(covers);
+    let provenPairs = 0;
+    for (let i = 0; i < canons.length; i += 1) {
+      for (let j = i + 1; j < canons.length; j += 1) {
+        const smaller = coverage[i]!.size <= coverage[j]!.size ? coverage[i]! : coverage[j]!;
+        let shared = false;
+        for (const s of smaller) {
+          if ((coverage[i]!.has(s) && coverage[j]!.has(s))) { shared = true; break; }
+        }
+        if (!shared) continue;
+        provenPairs += 1;
+        const keyA = `path:o/r:${byCanon.get(canons[i]!)!}`;
+        const keyB = `path:o/r:${byCanon.get(canons[j]!)!}`;
+        expect(claimKeysOverlap(keyA, keyB), `${keyA} vs ${keyB}`).toBe(true);
+        expect(claimKeysOverlap(keyB, keyA), `${keyB} vs ${keyA}`).toBe(true);
+      }
+    }
+    expect(provenPairs).toBeGreaterThan(5000);
   });
   it('reads the claim keys a body declares and matches them under claimKeysOverlap', () => {
     // work.post declares the claimKeys list; claim/result/release declare
