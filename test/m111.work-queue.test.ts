@@ -28,6 +28,15 @@ import {
   selectWorkQueueCoordinator,
 } from '../src/core/seams/work-queue-coordinator.js';
 import { SharedStore } from '../src/core/fleet/shared-store.js';
+import { workedLedgerPath } from '../src/core/fleet/worked-ledger.js';
+import {
+  _setPrivateStorageTestControlForTest,
+  PRIVATE_STORAGE_TEST_CONTROL,
+} from '../src/core/util/private-storage.js';
+import {
+  createSemanticPrivateStorageHarness,
+  trustedWindowsSystemRootForTest,
+} from './helpers/semantic-private-storage.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -62,6 +71,35 @@ function makeUnusableStorePath(): string {
   const blocker = path.join(tmpDir, 'blocker-file');
   fs.writeFileSync(blocker, 'not a directory');
   return path.join(blocker, 'ashlr-fleet', 'shared');
+}
+
+// Run `fn` with the worked ledger rooted at tmpDir: USERPROFILE keeps native
+// homedir resolution on Windows inside the isolated dir, and on win32 the
+// semantic harness answers the ACL adapter protocol without PowerShell.
+function withIsolatedLedgerHome(fn: () => void): void {
+  const origHome = process.env.HOME;
+  const origUserProfile = process.env.USERPROFILE;
+  const origAshlrHome = process.env.ASHLR_HOME;
+  process.env.HOME = tmpDir;
+  process.env.USERPROFILE = tmpDir;
+  process.env.ASHLR_HOME = path.join(tmpDir, '.ashlr');
+  if (process.platform === 'win32') {
+    _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, {
+      runner: createSemanticPrivateStorageHarness({
+        systemRoot: trustedWindowsSystemRootForTest(),
+      }).runner,
+    });
+  }
+  try {
+    fn();
+  } finally {
+    _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, undefined);
+    process.env.HOME = origHome;
+    if (origUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = origUserProfile;
+    if (origAshlrHome === undefined) delete process.env.ASHLR_HOME;
+    else process.env.ASHLR_HOME = origAshlrHome;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -112,16 +150,19 @@ describe('M111 LocalWorkQueueCoordinator', () => {
 
   it('recordOutcome writes to local ledger and shouldSkip picks it up', () => {
     const coord = new LocalWorkQueueCoordinator();
-    // Override HOME to tmpDir so the local ledger stays isolated.
-    const origHome = process.env.HOME;
-    process.env.HOME = tmpDir;
-    try {
-      coord.recordOutcome('item-local', 'empty', 'machine-1');
+    withIsolatedLedgerHome(() => {
+      // The ledger must resolve under the relocated home — a real-home
+      // worked.json can never satisfy this read (no false-positive read).
+      expect(workedLedgerPath()).toBe(
+        path.join(tmpDir, '.ashlr', 'fleet', 'worked.json'),
+      );
+      expect(coord.recordOutcome('item-local', 'empty', 'machine-1')).toBe(true);
+      expect(coord.readWorkedEvents()).toEqual([
+        expect.objectContaining({ itemId: 'item-local', outcome: 'empty' }),
+      ]);
       // shouldSkip uses DEFAULT_COOLDOWN_MS (6h) — 'empty' just recorded = true.
       expect(coord.shouldSkip('item-local', 6 * 60 * 60 * 1000)).toBe(true);
-    } finally {
-      process.env.HOME = origHome;
-    }
+    });
   });
 
   it('shouldSkip returns false for unknown item', () => {
@@ -131,14 +172,13 @@ describe('M111 LocalWorkQueueCoordinator', () => {
 
   it('shouldSkip returns false after "diff" outcome', () => {
     const coord = new LocalWorkQueueCoordinator();
-    const origHome = process.env.HOME;
-    process.env.HOME = tmpDir;
-    try {
-      coord.recordOutcome('item-diff', 'diff', 'machine-1');
+    withIsolatedLedgerHome(() => {
+      expect(coord.recordOutcome('item-diff', 'diff', 'machine-1')).toBe(true);
+      expect(coord.readWorkedEvents()).toEqual([
+        expect.objectContaining({ itemId: 'item-diff', outcome: 'diff' }),
+      ]);
       expect(coord.shouldSkip('item-diff', 6 * 60 * 60 * 1000)).toBe(false);
-    } finally {
-      process.env.HOME = origHome;
-    }
+    });
   });
 });
 
