@@ -7,6 +7,7 @@ import {
 import { validGenerationPath, validateGenerationConfig } from './generation.js';
 import type { UniverseDiagnostic, UniverseFeedback, UniverseGenerationReceipt, UniverseSummary, UniverseVariant } from './types.js';
 import { readUniverseFileOperationInputs } from './file-operations-context.js';
+import { assurePrivateStoragePath } from '../util/private-storage.js';
 
 const MAX_FEEDBACK_FILE_BYTES = 64 * 1024;
 const MAX_FEEDBACK_CONTEXT_BYTES = 128 * 1024;
@@ -126,6 +127,11 @@ export function buildUniverseFeedback(summary: UniverseSummary, variant: Univers
       throw new Error('Universe feedback artifact is outside its exact archive slot');
     }
     inspectPrivateDirectory(directory);
+    // Mode bits are not Windows authority (and Darwin ACLs sit beside them):
+    // refuse the slot unless the native adapter proves no untrusted principal
+    // can write it or replace any link from the configured Universe directory.
+    const acl = assurePrivateStoragePath(path, 'directory', 'inspect-owned', { anchorPath: directory });
+    if (!acl.ok) throw new Error(`Universe feedback artifact slot is not private: ${acl.reason}`);
     if (realpathSync(path) !== path || artifactDigest(path) !== trial.artifact.digest) throw new Error('Universe feedback artifact changed before reading');
     // Legacy mode still requires every path and keeps its exact feedback bytes.
     // The explicit new protocol binds absent paths in a separate file-state
