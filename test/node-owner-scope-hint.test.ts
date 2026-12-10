@@ -265,7 +265,7 @@ describe('an --owner the store does not know names the scopes it does', () => {
     try {
       expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], { store })).toBe(0);
       const parsed = JSON.parse(lines.at(-1)!);
-      expect(Object.keys(parsed).sort()).toEqual(['asOf', 'command', 'hostLatency', 'jobs', 'nodes', 'owners', 'routes', 'schemaVersion']);
+      expect(Object.keys(parsed).sort()).toEqual(['asOf', 'command', 'hostLatency', 'jobs', 'nodes', 'owners', 'readOnly', 'routes', 'schemaVersion']);
       expect(parsed.nodes).toEqual([]);
       expect(parsed.jobs).toEqual([]);
     } finally { vi.restoreAllMocks(); }
@@ -328,7 +328,7 @@ describe('plan on an empty queue names the scopes the store knows', () => {
       const nodes = new DriveNodes(populated);
       executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
       expect(await cmdNodeFleet('plan', ['--owner', 'typo', '--json'], { store: populated })).toBe(0);
-      expect(JSON.parse(lines.at(-1)!)).toEqual({ schemaVersion: 1, command: 'plan', routes: [] });
+      expect(JSON.parse(lines.at(-1)!)).toEqual({ schemaVersion: 1, command: 'plan', readOnly: true, routes: [] });
     } finally { vi.restoreAllMocks(); }
   });
 
