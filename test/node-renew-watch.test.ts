@@ -94,6 +94,19 @@ describe('phm node renew --watch', () => {
     }
   });
 
+  it('refuses a repeated --watch like every other doubled flag', async () => {
+    for (const args of [['--watch'], ['--watch', '--watch', '--watch']]) {
+      const lines = capture();
+      const ac = new AbortController();
+      const run = vi.fn(async () => 0);
+      expect(await cmdNodeRenewWatch([...LEASE, '--watch', ...args, '--json'], baseDeps(ac, { run }))).toBe(2);
+      expect(run).not.toHaveBeenCalled();
+      expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'renew',
+        error: { code: 'usage', message: '--watch was given more than once.',
+          fix: 'Run: phm node renew --help' } });
+    }
+  });
+
   it('accepts --every=N and fractional seconds inside the bound', async () => {
     const ac = new AbortController();
     const { seen, run } = recorder(1, ac);
