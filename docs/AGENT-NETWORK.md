@@ -667,9 +667,9 @@ same reason.
 `peers work-feed` accepts
 the shared work-feed query instead —
 `--claims`, `--open`, `--claimable`, `--diverged`, `--status`, `--job`,
-`--repo`, `--provider`, `--tier`, `--to`, `--with`, `--owner`,
+`--repo`, `--provider`, `--priority`, `--tier`, `--to`, `--with`, `--owner`,
 `--exclude-owner`, `--holder`, `--channel`, `--topic`, `--result`, `--id`,
-`--since`, `--before`, `--contains` and `--limit` — the same
+`--key`, `--since`, `--before`, `--contains` and `--limit` — the same
 `parseBusWorkFeedQuery` validation `phm fleet work-feed` and the feed
 HTTP/MCP surfaces apply, projected through `readPeerFleet`'s authenticated
 read. `peers mesh` takes no filters. `peers read --frame <cli>` and
