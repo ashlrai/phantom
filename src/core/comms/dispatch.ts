@@ -498,7 +498,10 @@ export async function runCommsCycle(cfg: AshlrConfig, opts: CycleOptions = {}): 
         if (msg.ts > newWatermark) newWatermark = msg.ts;
         const out = outstanding();
         if (!out) continue;
-        const match = /^\s*(\d+)\b/.exec(msg.text);
+        // The same whole-message numeric rule the Telegram path applies: a
+        // leading integer with trailing text ("2 things I want…") is
+        // conversation, never an option pick.
+        const match = NUMERIC_ANSWER_RE.exec(msg.text);
         if (!match) continue; // non-numeric — safe start: ignore
         const num = parseInt(match[1]!, 10);
         if (num < 1 || num > out.options.length) continue; // out-of-range
