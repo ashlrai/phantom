@@ -81,6 +81,9 @@ describe('standalone join gh sign-in', () => {
       expect(text).toBe(0);
       expect(lines.at(-1)!).toContain('could not check its gh login');
       expect(lines.at(-1)!).toContain('gh auth login');
+      // The install advice names where gh comes from — a gh-less machine
+      // should not have to guess the source.
+      expect(lines.at(-1)!).toContain('cli.github.com');
     } finally { vi.restoreAllMocks(); }
   });
 
@@ -107,6 +110,8 @@ describe('standalone join gh sign-in', () => {
       expect(lines.at(-1)!).toContain('gh is not installed on this machine');
       expect(lines.at(-1)!).toContain('gh auth login');
       expect(lines.at(-1)!).toContain('join again');
+      // The install advice names where gh comes from.
+      expect(lines.at(-1)!).toContain('cli.github.com');
       // 'absent' never reads as the unverifiable 'unknown' line.
       expect(lines.at(-1)!).not.toContain('could not check its gh login');
     } finally { vi.restoreAllMocks(); }

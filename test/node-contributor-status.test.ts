@@ -1351,11 +1351,14 @@ describe('phm node contributor status reads the local registry', () => {
     const unknown = await run('unknown');
     expect(unknown).toContain('could not be checked');
     expect(unknown).toContain('gh auth login');
+    expect(unknown).toContain('cli.github.com');
     // 'absent' names the install fix outright — the same shape git's
-    // 'missing' clause takes — instead of 'unknown's could-not-check hedge.
+    // 'missing' clause takes — instead of 'unknown's could-not-check hedge,
+    // and names where gh comes from so a gh-less machine need not guess.
     const absent = await run('absent');
     expect(absent).toContain('gh) is not installed');
     expect(absent).toContain('gh auth login');
+    expect(absent).toContain('cli.github.com');
     expect(absent).not.toContain('gh) could not be checked');
   });
 
@@ -4910,8 +4913,9 @@ describe('phm node contributor status nextStep', () => {
       .toContain('lockfile changed after the last install');
     expect((await statusJson({ gitIdentity: () => 'missing' })).out['nextStep'])
       .toContain('git config --global user.name');
-    expect((await statusJson({ ghAuth: () => 'absent' })).out['nextStep'])
-      .toContain('Install GitHub CLI');
+    const ghAbsentNext = (await statusJson({ ghAuth: () => 'absent' })).out['nextStep'];
+    expect(ghAbsentNext).toContain('Install GitHub CLI');
+    expect(ghAbsentNext).toContain('cli.github.com');
     expect((await statusJson({ ghAuth: () => 'missing' })).out['nextStep'])
       .toContain('gh auth login');
     expect((await statusJson({ ghScopes: () => 'missing' })).out['nextStep'])
