@@ -182,6 +182,26 @@ export interface JobsTailRead {
   missing: boolean;
 }
 
+/** What a jobs-ledger read dep may carry across the fleet rollup commands:
+ * raw ledger text, or the newest bounded tail plus its cut flag (`truncated`
+ * true exactly when older bytes were not read). A bare string is a complete,
+ * untruncated read. */
+export type JobsLedgerRead = string | { text: string; truncated: boolean };
+
+/** Normalize a JobsLedgerRead to text plus the retained-tail cut flag. */
+export function jobsLedgerTail(read: JobsLedgerRead): { text: string; truncated: boolean } {
+  return typeof read === 'string' ? { text: read, truncated: false } : read;
+}
+
+/** One text-mode line naming the retained-tail bound when the ledger was cut,
+ * so partial counts are never passed off as whole history. */
+export function jobsTailNote(truncated: boolean, maxBytes: number): string | null {
+  if (!truncated) return null;
+  const mib = maxBytes / (1024 * 1024);
+  const bound = Number.isInteger(mib) ? `${mib} MiB` : `${Math.ceil(maxBytes / 1024)} KiB`;
+  return `Job history covered only the newest ${bound} of metrics/jobs.jsonl; older rows were not counted.`;
+}
+
 /** Last maxBytes of the ledger, first partial line dropped; never throws. */
 export async function readJobsTail(path: string, maxBytes = JOBS_TAIL_BYTES): Promise<JobsTailRead> {
   const absent: JobsTailRead = { text: null, truncated: false, missing: true };

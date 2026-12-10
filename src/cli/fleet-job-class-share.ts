@@ -2,26 +2,28 @@
 import { join } from 'node:path';
 import { runsRoot } from '../core/metrics/loop-collect.js';
 import { jobClassShare } from '../core/fleet/job-class-share.js';
-import { readJobsTail } from '../core/fleet/report-ledger.js';
-
-const usage = 'Usage: ashlr fleet job-class-share [--root <dir>] [--hours <1..168>] [--json]';
+import { jobsLedgerTail, jobsTailNote, readJobsTail, type JobsLedgerRead } from '../core/fleet/report-ledger.js';
 
 /** Retained tail bound for the job-class-share ledger read. */
 const JOB_CLASS_SHARE_JOBS_TAIL_BYTES = 32 * 1024 * 1024;
 
-/** An absent metrics file is an empty report; other read failures still propagate. */
-export async function readJobClassShareJobs(root: string): Promise<string> {
+const usage = 'Usage: ashlr fleet job-class-share [--root <dir>] [--hours <1..168>] [--json]';
+
+/** An absent metrics file is an empty report; other read failures still propagate.
+ * `truncated` is true exactly when older ledger bytes were not read, so callers
+ * disclose the cut instead of passing partial counts off as whole history. */
+export async function readJobClassShareJobs(root: string): Promise<{ text: string; truncated: boolean }> {
   const read = await readJobsTail(join(root, 'metrics', 'jobs.jsonl'), JOB_CLASS_SHARE_JOBS_TAIL_BYTES);
-  if (read.missing) return '';
+  if (read.missing) return { text: '', truncated: false };
   if (read.text === null) throw new Error('Unavailable metrics');
-  return read.text;
+  return { text: read.text, truncated: read.truncated };
 }
 
 const percent = (value: number | null): string => value === null ? '-' : value.toFixed(1);
 
-export async function cmdFleetJobClassShare(args: string[], readJobs = readJobClassShareJobs, now = Date.now()): Promise<number> {
+export async function cmdFleetJobClassShare(args: string[], readJobs: (root: string) => Promise<JobsLedgerRead> = readJobClassShareJobs, now = Date.now()): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
-    console.log(`${usage}\nShare of each lane's finished-job tokens by class in the trailing window: author (auto-authored filler), drain and real. Reads <root>/metrics/jobs.jsonl (default the runs root: ASHLR_RUNS_DIR, else ~/.ashlr-runs); a missing file reports empty totals.`);
+    console.log(`${usage}\nShare of each lane's finished-job tokens by class in the trailing window: author (auto-authored filler), drain and real. Reads <root>/metrics/jobs.jsonl (default the runs root: ASHLR_RUNS_DIR, else ~/.ashlr-runs); a missing file reports empty totals. Only the newest ${JOB_CLASS_SHARE_JOBS_TAIL_BYTES / (1024 * 1024)} MiB is read and ledgerTruncated reports when older rows were cut.`);
     return 0;
   }
   let root = runsRoot();
@@ -48,8 +50,11 @@ export async function cmdFleetJobClassShare(args: string[], readJobs = readJobCl
     }
   }
   let report;
+  let truncated = false;
   try {
-    report = jobClassShare(await readJobs(root), hours, now);
+    const ledger = jobsLedgerTail(await readJobs(root));
+    truncated = ledger.truncated;
+    report = jobClassShare(ledger.text, hours, now);
   } catch {
     // --json consumers parse stdout: the failure is a schema document, the
     // same shape fleet bet-trace and fleet admission emit, never the thrown
@@ -58,7 +63,12 @@ export async function cmdFleetJobClassShare(args: string[], readJobs = readJobCl
     else console.error('fleet job-class-share: metrics unavailable');
     return 1;
   }
-  console.log(json ? JSON.stringify(report) : [
+  if (json) {
+    console.log(JSON.stringify({ ...report, ledgerTruncated: truncated }));
+    return 0;
+  }
+  const note = jobsTailNote(truncated, JOB_CLASS_SHARE_JOBS_TAIL_BYTES);
+  console.log([...(note === null ? [] : [note]),
     'lane jobs tokens author_pct drain_pct real_pct',
     ...report.rows.map(row => `${row.lane} ${row.jobs} ${row.tokens} ${percent(row.author_pct)} ${percent(row.drain_pct)} ${percent(row.real_pct)}`),
     `Malformed rows: ${report.malformed}`,

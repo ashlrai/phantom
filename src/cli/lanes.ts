@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readDispatchEventsLog } from '../core/fleet/dispatch-events-read.js';
 import { computeLanesHeld, lanesHeldLines } from '../core/fleet/lane-held.js';
-import { readJobsTail } from '../core/fleet/report-ledger.js';
+import { jobsTailNote, readJobsTail } from '../core/fleet/report-ledger.js';
 import { inferRequiredCapabilities, laneCanRun, laneCapabilities, LANE_CAPABILITIES } from '../core/fleet/lane-capabilities.js';
 import { ORG_LANES } from '../core/fleet/org-map.js';
 import { computeLaneFit } from '../core/fleet/lane-fit.js';
@@ -113,12 +113,7 @@ async function readLanesLedger(runsDir: string, maxBytes: number): Promise<{ tex
 }
 
 /** One text-mode line naming the retained-tail bound when the ledger was cut. */
-function ledgerTailNote(truncated: boolean, maxBytes: number): string | null {
-  if (!truncated) return null;
-  const mib = maxBytes / (1024 * 1024);
-  const bound = Number.isInteger(mib) ? `${mib} MiB` : `${Math.ceil(maxBytes / 1024)} KiB`;
-  return `Job history covered only the newest ${bound} of metrics/jobs.jsonl; older rows were not counted.`;
-}
+const ledgerTailNote = jobsTailNote;
 
 /** `phm lanes route [--size <size>] [--lane <name>] [--since <dur>] [--json]`: which lane may take the next job. */
 async function lanesRoute(flags: string[], runsDir: string, jobsBytes: number): Promise<number> {

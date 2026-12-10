@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cmdFleet } from '../src/cli/fleet-entry.js';
 import { cmdFleetLaneMerges, type LaneLimitsRead } from '../src/cli/fleet-lane-merges.js';
+import type { JobsLedgerRead } from '../src/core/fleet/report-ledger.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
 
@@ -12,7 +13,7 @@ const NOW = Date.parse('2026-11-01T12:00:00Z');
 const at = (clock: string, day = '2026-11-01') => `${day}T${clock}:00Z`;
 const row = (value: Record<string, unknown>) => JSON.stringify(value);
 const noLimits: LaneLimitsRead = { state: 'missing', limits: new Map() };
-const deps = (jobs: string | null, limits: LaneLimitsRead = noLimits) => ({
+const deps = (jobs: JobsLedgerRead | null, limits: LaneLimitsRead = noLimits) => ({
   readJobs: async () => jobs,
   readLimits: async () => limits,
   now: () => NOW,
@@ -40,7 +41,7 @@ describe('cmdFleetLaneMerges', () => {
     const output = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdFleetLaneMerges(['--json'], deps(jobs))).toBe(0);
     const report = JSON.parse(String(output.mock.calls[0]![0]));
-    expect(report).toMatchObject({ schema: 'fleet.lane-merges.v1', hours: 24, source: 'healthy', limits: 'missing', malformed: 0 });
+    expect(report).toMatchObject({ schema: 'fleet.lane-merges.v1', hours: 24, source: 'healthy', limits: 'missing', malformed: 0, ledgerTruncated: false });
     expect(report.lanes).toEqual([
       { lane: 'codex-personal', launches: 2, prs: 1, prUrls: ['ashlrai/phantom#7'], merges: 1, limit: null },
       { lane: 'devin', launches: 1, prs: 1, prUrls: ['ashlrai/phantom#9'], merges: 1, limit: null },
@@ -293,10 +294,20 @@ describe('cmdFleetLaneMerges', () => {
     const output = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdFleetLaneMerges(['--root', root, '--json'], { now: () => NOW })).toBe(0);
     const report = JSON.parse(String(output.mock.calls[0]![0]));
-    expect(report).toMatchObject({ source: 'healthy', malformed: 0 });
+    expect(report).toMatchObject({ source: 'healthy', malformed: 0, ledgerTruncated: true });
     expect(report.lanes).toEqual([
       { lane: 'devin', launches: 1, prs: 0, prUrls: [], merges: 1, limit: null },
     ]);
+  });
+
+  it('discloses a retained-tail read as ledgerTruncated in JSON and a note in text', async () => {
+    const jobs = row({ event: 'launch', job: 'RQ-A', lane: 'devin', ts: at('10:00') });
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdFleetLaneMerges(['--json'], deps({ text: jobs, truncated: true }))).toBe(0);
+    expect(JSON.parse(String(output.mock.calls[0]![0]))).toMatchObject({ ledgerTruncated: true });
+    expect(await cmdFleetLaneMerges([], deps({ text: jobs, truncated: true }))).toBe(0);
+    expect(String(output.mock.calls[1]![0]).split('\n')[0])
+      .toBe('Job history covered only the newest 32 MiB of metrics/jobs.jsonl; older rows were not counted.');
   });
 
   it('resolves through the fleet registry and dispatches ashlr fleet lane-merges --help', async () => {
