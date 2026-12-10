@@ -78,9 +78,15 @@ export async function cmdNodeSelfUpdate(args: string[], deps: SelfUpdateDeps = {
     return 2;
   };
   const values = new Map<string, string>();
+  let jsonSeen = false;
   for (let i = 0; i < args.length; i++) {
     const [name, inline] = args[i]!.split(/=(.*)/s, 2) as [string, string | undefined];
-    if (name === '--json' && inline === undefined) continue;
+    if (name === '--json' && inline === undefined) {
+      // --json is a once-only switch like the valued flags' single value: a
+      // doubled spelling is a usage error, not a silently accepted repeat.
+      if (jsonSeen) return fail('--json was given more than once.');
+      jsonSeen = true; continue;
+    }
     if (name !== '--owner' && name !== '--target') return fail(`Unsupported flag for self-update: ${name}. It is plan-only.`);
     const value = inline ?? args[++i];
     if (value === undefined || value.startsWith('--') || values.has(name)) return fail(`${name} needs exactly one value.`);
