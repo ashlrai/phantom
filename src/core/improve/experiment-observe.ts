@@ -25,13 +25,20 @@
  * tally reports). Jobs still in flight — or whose verdict rows aged out
  * of the retained tail — stay `unfinished`, never guessed complete.
  *
- * What this report deliberately does NOT compute: `observedDelta`. The
- * record's `metric.name` is a free-text declaration with no registry
- * mapping it to a measured column, so inventing a delta would fabricate
- * evidence. The report echoes the declared metric verbatim; the caller
- * picks the measured column (merge_rate, ci_first_pass_rate,
- * cost_usd_mean, wall_s_mean — each with its own coverage count) and
- * writes the expand/contain event itself.
+ * observedDelta used to be the one field this report could not produce:
+ * the record's `metric.name` is free text with no registry mapping it to
+ * a measured column, so inventing a delta would fabricate evidence. The
+ * report now resolves the declared name through EXPERIMENT_METRIC_COLUMNS
+ * — a closed registry, not a convention — and emits `metric_delta`: the
+ * candidate-minus-control value on the mapped arm column, the per-arm
+ * inputs and the expand gate's bound check (`bound_met`, the same
+ * direction rule experiments.ts meetsBound applies). An unregistered
+ * name, an unreadable jobs ledger or an unmeasured column still yields
+ * null with a recorded reason — unknown stays unknown, never a guessed
+ * 0. The report still writes nothing and journals nothing: it is
+ * evidence for the caller, which picks the expand/contain event and
+ * writes it itself after checking windowComplete, guardrailBreaches and
+ * the completedPerArm floors.
  *
  * Honesty rules, same as every other outcome consumer:
  *  - Read-only. This module writes nothing, journals nothing, and
@@ -70,6 +77,29 @@ import {
 } from './experiments.js';
 
 export const EXPERIMENT_OBSERVE_SCHEMA = 'improve.experiment-observe.v1';
+
+/**
+ * The measured arm-tally columns a declared metric name may resolve to —
+ * the same keys ExperimentArmEvidence carries. `metric.name` is free
+ * text bounded only by EXPERIMENT_ID_RE, so the mapping is an explicit
+ * closed registry rather than a naming convention: each measured column
+ * answers to its kebab-case declaration and its snake_case column
+ * spelling. Any other name stays unregistered and observed_delta stays
+ * null — the report never guesses which column the author meant.
+ */
+export type ExperimentMetricColumn = 'merge_rate' | 'ci_first_pass_rate' | 'cost_usd_mean' | 'wall_s_mean';
+export const EXPERIMENT_METRIC_COLUMNS: Readonly<Record<string, ExperimentMetricColumn>> = Object.freeze({
+  'merge-rate': 'merge_rate',
+  'merge_rate': 'merge_rate',
+  'ci-first-pass-rate': 'ci_first_pass_rate',
+  'ci_first_pass_rate': 'ci_first_pass_rate',
+  'cost-usd-mean': 'cost_usd_mean',
+  'cost_usd_mean': 'cost_usd_mean',
+  'wall-s-mean': 'wall_s_mean',
+  'wall_s_mean': 'wall_s_mean',
+});
+
+const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;
 
 /**
  * One declared arm's measured evidence. The completion fields are this
@@ -184,6 +214,33 @@ export interface ExperimentObserveReport {
     control: ExperimentArmEvidence;
     other: ExperimentArmTally[];
   } | null;
+  /**
+   * The observedDelta evidence an outcome/expand event would carry:
+   * candidate minus control on the measured column the declared metric
+   * name resolves to through EXPERIMENT_METRIC_COLUMNS. Suggestion
+   * only — the report writes nothing; the caller still checks
+   * windowComplete, guardrailBreaches and the completedPerArm floors
+   * and journals the event itself. `observed_delta` is null unless the
+   * name is registered, the jobs ledger read and BOTH arms measured the
+   * column — unknown stays unknown, never a guessed 0. `bound_met`
+   * applies the expand gate's direction rule (the same check
+   * experiments.ts meetsBound runs on the journaled delta) to the
+   * computed value; it is null whenever observed_delta is.
+   */
+  metric_delta: {
+    /** The resolved measured column; null when the declared name is not registered. */
+    column: ExperimentMetricColumn | null;
+    /** The candidate arm's value on the column; null when unmeasured, unregistered or arms unreadable. */
+    candidate: number | null;
+    /** The control arm's value on the column; same null rules as candidate. */
+    control: number | null;
+    /** candidate - control on the resolved column; null unless both arms measured it. */
+    observed_delta: number | null;
+    /** Whether observed_delta meets the declared bound in the metric's direction; null with observed_delta. */
+    bound_met: boolean | null;
+    /** Why observed_delta is null; null when a delta was computed. */
+    reason: 'unregistered-metric' | 'arms-unreadable' | 'column-unmeasured' | null;
+  };
 }
 
 export type ExperimentObserveResult =
@@ -237,6 +294,43 @@ function armEvidence(
     cost_usd_mean: cell?.cost_usd_mean ?? null,
     wall_known: cell?.wall_known ?? 0,
     wall_s_mean: cell?.wall_s_mean ?? null,
+  };
+}
+
+/**
+ * Resolve the declared metric name to a measured column and compute the
+ * candidate-minus-control delta the expand/contain event's observedDelta
+ * would carry. bound_met mirrors experiments.ts meetsBound — increase
+ * requires observed >= predictedDelta, decrease observed <= predictedDelta
+ * — applied to the computed value only; it is evidence for the caller's
+ * event decision, never a journaled transition.
+ */
+function metricDelta(
+  metric: ExperimentRecord['metric'],
+  arms: ExperimentObserveReport['arms'],
+): ExperimentObserveReport['metric_delta'] {
+  const column = EXPERIMENT_METRIC_COLUMNS[metric.name] ?? null;
+  if (column === null) {
+    return { column: null, candidate: null, control: null, observed_delta: null, bound_met: null, reason: 'unregistered-metric' };
+  }
+  if (arms === null) {
+    return { column, candidate: null, control: null, observed_delta: null, bound_met: null, reason: 'arms-unreadable' };
+  }
+  const candidate = arms.candidate[column];
+  const control = arms.control[column];
+  if (candidate === null || control === null) {
+    return { column, candidate, control, observed_delta: null, bound_met: null, reason: 'column-unmeasured' };
+  }
+  const observed = round6(candidate - control);
+  return {
+    column,
+    candidate,
+    control,
+    observed_delta: observed,
+    bound_met: metric.direction === 'increase'
+      ? observed >= metric.predictedDelta
+      : observed <= metric.predictedDelta,
+    reason: null,
   };
 }
 
@@ -330,6 +424,7 @@ export async function observeExperiment(opts: {
       labeled_outcomes: labeled.length,
     },
     arms,
+    metric_delta: metricDelta(record.metric, arms),
   };
   return { state: 'read', ...base, report };
 }

@@ -424,7 +424,10 @@ function nightlyLines(report: NightlyReport): string[] {
 // assign reports the deterministic arm (and ab=/arm= dispatch labels) a
 // task id draws under live exposure; observe folds the jobs-ledger
 // outcome window into per-arm completion and standing tallies for one
-// experiment — the completedPerArm evidence expand needs; stamp resolves
+// experiment — the completedPerArm/observedDelta evidence expand needs
+// (metric_delta resolves the declared metric name to a measured arm
+// column: candidate-minus-control plus the bound check, unknown stays
+// unknown); stamp resolves
 // arms for queued tasks and stamps the labels onto router-queue.md
 // lines — dry-run by default, --apply rewrites the queue under ready.lock.
 // ---------------------------------------------------------------------------
@@ -662,6 +665,10 @@ async function experimentAssignCmd(args: string[]): Promise<number> {
  * and reports each declared arm's completed count against the record's
  * minCompletedPerArm floor plus the standing merge/CI/cost/wall tallies —
  * the completedPerArm/observedDelta evidence an expand event needs.
+ * metric_delta resolves the declared metric name through the module's
+ * closed column registry and reports the candidate-minus-control delta
+ * with the expand bound check; unregistered names, unreadable ledgers
+ * and unmeasured columns report unknown, never a guessed number.
  * Read-only; writes nothing.
  */
 async function experimentObserveCmd(args: string[]): Promise<number> {
@@ -698,6 +705,8 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
       console.log(`  other arm=${c.arm ?? 'null'}: jobs=${c.jobs} resolved=${c.resolved}`);
     }
   }
+  const d = r.metric_delta;
+  console.log(`  metric_delta name=${e.metric.name} column=${d.column ?? 'unregistered'} candidate=${d.candidate ?? 'unknown'} control=${d.control ?? 'unknown'} observed_delta=${d.observed_delta ?? 'unknown'} bound_met=${d.bound_met ?? 'unknown'}${d.reason !== null ? ` reason=${d.reason}` : ''}`);
   const degraded = ['unreadable', 'not-file', 'too-large', 'error'].includes(r.evidence.jobs_state);
   return degraded ? 1 : 0;
 }
