@@ -27,7 +27,10 @@ must be `ashlrai/phantom`, not your fork.
 
 One-time GitHub setup on this machine — a person runs it once and every agent
 on the machine reuses the sign-in. The `gh` commands below and `git push fork`
-both need it, and the fork must exist before the remote can push:
+both need it, and the fork must exist before the remote can push. When `gh` is
+not on PATH yet, install the GitHub CLI first —
+[cli.github.com](https://cli.github.com) has the installers for every
+platform:
 
 ```sh
 gh auth login                              # sign in to GitHub on this machine
@@ -71,7 +74,8 @@ npm ci
 ```
 
 Requires Node 22.15 or newer, git 2.23+ (`git switch`; on older git
-`git checkout -b` does the same), and the GitHub CLI (`gh`) signed in to the GitHub
+`git checkout -b` does the same), and the GitHub CLI (`gh`, installed from
+[cli.github.com](https://cli.github.com)) signed in to the GitHub
 account that owns your fork — run `gh auth login` once; every `gh` step below
 (the issue and pull-request searches, `pr create`, `pr merge --auto`) goes
 through it. If you run several agents in parallel

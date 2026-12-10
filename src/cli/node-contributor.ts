@@ -2248,8 +2248,8 @@ function githubApiLine(githubApi: ContributorGithubApiVerdict | undefined): stri
 function ghAuthLine(ghAuth: GhAuthVerdict): string {
   if (ghAuth === 'ok') return ' GitHub CLI (gh) is signed in on this machine — the fork pull-request path\'s GitHub setup is done.';
   if (ghAuth === 'missing') return ' GitHub CLI (gh) is installed but not signed in — run `gh auth login` once on this machine to unlock `gh pr create` and the supply scan\'s authenticated reads.';
-  if (ghAuth === 'absent') return ' GitHub CLI (gh) is not installed on this machine — install it, then run `gh auth login` once; the fork pull-request path and the supply scan\'s authenticated fallback need it.';
-  return ' GitHub CLI (gh) could not be checked — a signed-in gh lands here too when its api.github.com read fails on the network, proxy, SSL-inspection or DNS; install gh if it is missing and run `gh auth login` — the fork pull-request path and the supply scan\'s authenticated fallback need it.';
+  if (ghAuth === 'absent') return ' GitHub CLI (gh) is not installed on this machine — install it from https://cli.github.com, then run `gh auth login` once; the fork pull-request path and the supply scan\'s authenticated fallback need it.';
+  return ' GitHub CLI (gh) could not be checked — a signed-in gh lands here too when its api.github.com read fails on the network, proxy, SSL-inspection or DNS; install gh from https://cli.github.com if it is missing and run `gh auth login` — the fork pull-request path and the supply scan\'s authenticated fallback need it.';
 }
 
 /** status's gh-scope clause: rides only a working gh sign-in — the same

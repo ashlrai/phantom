@@ -18,6 +18,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { parse as parseToml } from 'smol-toml';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { claudeAdapter } from '../src/core/verse/adapters/claude.js';
@@ -201,7 +202,10 @@ describe('per-seat injection', () => {
       ]);
       expect(keys.every((k) => strictConfigVerified.includes(k))).toBe(true);
       const tokenFile = verseMcpTokenFile('s1');
-      expect(mcp.join('\n')).toContain(tokenFile);
+      // Each override is TOML (Codex's -c format): on Windows the path is a
+      // basic string with escaped separators, so decode before comparing.
+      const decoded = parseToml(mcp.join('\n')) as { mcp_servers: Record<string, { env: Record<string, unknown> }> };
+      expect(decoded.mcp_servers['ashlr-verse']!.env.ASHLR_VERSE_MCP_TOKEN_FILE).toBe(tokenFile);
       const stored = JSON.parse(fs.readFileSync(tokenFile, 'utf8')) as { token: string; url: string };
       expectPrivate(tokenFile, 'file');
       expect(argv.join('\n')).not.toContain(stored.token);

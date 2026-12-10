@@ -81,6 +81,10 @@ export interface CommsDiagnoseResult {
     archivesCoverage: OwnerThreadArchiveCoverage | null;
     undeliveredReplies: number | null;
     pendingMirrors: number | null;
+    /** PLAN-LOG reply sends the owner-reply ledger still records 'pending'
+     * — projected from the same `readOwnerCommsStatus` count; null when the
+     * ledger could not be read, never a fabricated zero. */
+    pendingPlanReplies: number | null;
     halted: boolean;
   } | null;
   email: Omit<EmailDiagnosis, 'checks'>;
@@ -164,10 +168,12 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
   }
   // Owner-thread leg: the canonical owner<->leader record's own health —
   // an unreadable thread, halted or paused adapters, owner messages still
-  // awaiting a reply, replies with unconfirmed fanout destinations and bus
-  // mirrors still owed. The status read never throws on a damaged thread —
-  // it reports null counts — and a throwing reader degrades this leg to
-  // unavailable like every other evidence source; unknown stays unknown.
+  // awaiting a reply, replies with unconfirmed fanout destinations, bus
+  // mirrors still owed and PLAN-LOG reply sends the owner-reply ledger
+  // still records 'pending'. The status read never throws on a damaged
+  // thread — it reports null counts — and a throwing reader degrades this
+  // leg to unavailable like every other evidence source; unknown stays
+  // unknown.
   let ownerThread: OwnerCommsStatus | null = null;
   try {
     ownerThread = (deps.ownerStatus ?? ((dir: string) => readOwnerCommsStatus({
@@ -187,6 +193,12 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
     add('owner-thread', 'blocked', 'owner-replies-undelivered', 'phm comms thread --undelivered --json');
   } else if ((ownerThread.pendingMirrors ?? 0) > 0) {
     add('owner-thread', 'blocked', 'owner-mirror-debt', 'phm comms thread --mirror-pending --json');
+  } else if ((ownerThread.pendingPlanReplies ?? 0) > 0) {
+    // A plan-reply send the ledger still records 'pending' answers
+    // 'Previous send is unconfirmed; not sending twice.' on every later
+    // pass — agent work to reconcile the unproven send, the same debt the
+    // unified inbox's `owner-reply` source itemizes.
+    add('owner-thread', 'blocked', 'owner-plan-reply-unconfirmed', 'phm owner reply --dry-run --json');
   } else {
     add('owner-thread', 'ok', 'owner-thread-clear');
   }
@@ -204,6 +216,7 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
       archivesCoverage: ownerThread.archivesCoverage,
       undeliveredReplies: ownerThread.undeliveredReplies,
       pendingMirrors: ownerThread.pendingMirrors,
+      pendingPlanReplies: ownerThread.pendingPlanReplies,
       halted: ownerThread.kill || ownerThread.paused,
     },
     email, checks,

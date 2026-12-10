@@ -816,7 +816,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     if (ghAuth === 'missing') {
       lines.push('gh is advertised but gh reports no login on this machine — gh jobs will not route here until `gh auth login` runs and a --probe-auth beat reports ok.');
     } else if (ghAuth === 'unknown') {
-      lines.push('gh is advertised but this machine could not check its gh login — gh jobs route only while a --probe-auth beat reports ok; install gh and run `gh auth login` if it is missing.');
+      lines.push('gh is advertised but this machine could not check its gh login — gh jobs route only while a --probe-auth beat reports ok; install gh from https://cli.github.com and run `gh auth login` if it is missing.');
     }
     // The bare join probed gh even when the verdict kept the lane out of the
     // advertisement — only an 'ok' sign-in advertises it — so a missing,
@@ -831,9 +831,9 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     if (ghSignIn === 'missing') {
       lines.push('gh is installed but reports no login on this machine, so the gh lane is not advertised — run `gh auth login`, then join again so gh jobs can route here.');
     } else if (ghSignIn === 'absent') {
-      lines.push('gh is not installed on this machine, so the gh lane is not advertised — install gh, run `gh auth login`, then join again so gh jobs can route here.');
+      lines.push('gh is not installed on this machine, so the gh lane is not advertised — install gh from https://cli.github.com, run `gh auth login`, then join again so gh jobs can route here.');
     } else if (ghSignIn === 'unknown') {
-      lines.push('This machine could not check its gh login, so the gh lane is not advertised — install gh and run `gh auth login` if needed, then join again.');
+      lines.push('This machine could not check its gh login, so the gh lane is not advertised — install gh from https://cli.github.com and run `gh auth login` if needed, then join again.');
     }
     // An explicit --caps names agent CLIs this machine may not have: the
     // reply checked file presence at the allowlisted install paths and names
@@ -1130,7 +1130,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       if (cmd === undefined || (auth !== 'missing' && auth !== 'unknown')) return '';
       return auth === 'missing'
         ? ` — gh auth missing: gh jobs will not route here until \`gh auth login\` runs and ${cmd} reports ok`
-        : ` — gh auth unverified: gh jobs route only while ${cmd} reports ok; install gh and run \`gh auth login\` if needed`;
+        : ` — gh auth unverified: gh jobs route only while ${cmd} reports ok; install gh from https://cli.github.com and run \`gh auth login\` if needed`;
     };
     // A node whose advertised caps carry only the phm-<version> build stamp —
     // or none — has no work lane: only jobs with no --requires can route to

@@ -1988,7 +1988,7 @@ function contributorOrderedFixes(v: ContributorReadiness): ContributorBlocker[] 
   if (v.githubApi === 'unreachable') {
     fixes.push({ verdict: 'githubApi', fix: 'Restore the route to api.github.com — the supply scan\'s issue and pull-request reads and every `gh api`/`gh pr create` call fail the same way the status read did; check the network, proxy, SSL-inspection settings and DNS, then re-run status.' });
   }
-  if (v.ghAuth === 'absent') fixes.push({ verdict: 'ghAuth', fix: 'Install GitHub CLI (gh), then run `gh auth login` once — `gh repo fork`, `gh pr create` and the supply scan\'s authenticated reads all need it.' });
+  if (v.ghAuth === 'absent') fixes.push({ verdict: 'ghAuth', fix: 'Install GitHub CLI (gh) from https://cli.github.com, then run `gh auth login` once — `gh repo fork`, `gh pr create` and the supply scan\'s authenticated reads all need it.' });
   if (v.ghAuth === 'missing') fixes.push({ verdict: 'ghAuth', fix: 'Run `gh auth login` once on this machine — the fork pull-request path\'s `gh repo fork` and `gh pr create` steps need the sign-in.' });
   // The scope half of the same credential: ghAuth 'ok' proves the token
   // validates, not that it may write — a token without `repo`/

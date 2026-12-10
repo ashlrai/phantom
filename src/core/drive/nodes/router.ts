@@ -482,8 +482,8 @@ function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState, authSt
   const ghMissing = authStates.size > 0 && [...authStates].every(s => s === 'unknown');
   if (ghMissing) {
     return blocked === undefined
-      ? `Nodes owned by '${job.owner}' could not confirm a gh login — the GitHub CLI may be missing on them. Install gh and run 'gh auth login' on a machine running a node in that scope; its own beats report the login.`
-      : `Nodes owned by '${job.owner}' could not confirm a gh login — the GitHub CLI may be missing on them. Install gh and run 'gh auth login' on this computer, then: phm node beat --node ${blocked.nodeId} --session ${blocked.session} --probe-auth`;
+      ? `Nodes owned by '${job.owner}' could not confirm a gh login — the GitHub CLI may be missing on them. Install gh from https://cli.github.com and run 'gh auth login' on a machine running a node in that scope; its own beats report the login.`
+      : `Nodes owned by '${job.owner}' could not confirm a gh login — the GitHub CLI may be missing on them. Install gh from https://cli.github.com and run 'gh auth login' on this computer, then: phm node beat --node ${blocked.nodeId} --session ${blocked.session} --probe-auth`;
   }
   return blocked === undefined
     ? `Nodes owned by '${job.owner}' lack local gh auth. Run 'gh auth login' on a machine running a node in that scope; its own beats report the login.`

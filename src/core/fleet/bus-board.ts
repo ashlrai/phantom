@@ -149,6 +149,11 @@ export interface BusBoardStateSummary {
   receipts: number;
   /** Deliveries no receipt row acknowledges — board mail still awaiting receipt. */
   pendingDeliveries: number;
+  /** Serialized `state.json` size in bytes — the same measure the write
+   * transaction's `MAX_BYTES` bound checks (`Buffer.byteLength` of the
+   * committed `JSON.stringify(state)`), so a capacity read reports the exact
+   * figure the next write compares against, never a re-measured approximation. */
+  bytes: number;
 }
 
 export interface BusBoardOptions {
@@ -239,6 +244,13 @@ const MAX_RECORDS = 10_000;
 /** Item rows one pending digest section shows; `matched` keeps the true totals. */
 const BUS_BOARD_PENDING_MAX = 50;
 const WRITE_RESERVE_BYTES = 4_096;
+/** The serialized-state byte bound a board write refuses past — exported so
+ * the store-capacity read reports the live `state.json` size against the same
+ * wall `transaction` enforces, never a re-typed copy of the number. */
+export const BUS_BOARD_MAX_BYTES = MAX_BYTES;
+/** The per-collection row bound (`threads`/`tasks`/`deliveries`/`receipts`)
+ * the strict `read` validates and the write transaction refuses past. */
+export const BUS_BOARD_MAX_RECORDS = MAX_RECORDS;
 const LOCK_WAIT_MS = 2_000;
 
 const emptyState = (): BoardState => ({ schemaVersion: 1, threads: [], tasks: [], deliveries: [] });
@@ -921,6 +933,7 @@ export class BusBoard {
       deliveries: state.deliveries.length,
       receipts: state.receipts?.length ?? 0,
       pendingDeliveries: state.deliveries.filter((delivery) => !acknowledged.has(delivery.id)).length,
+      bytes: Buffer.byteLength(JSON.stringify(state)),
     };
   }
 
@@ -1126,6 +1139,58 @@ export function readBusBoardPending(options: BusBoardPendingReadOptions = {}): B
       source: 'available',
       pending: new BusBoard({ root: paths.boardRoot, fleet, cfg })
         .pendingAll(options.now?.(), options.jobId, options.contains, options.sinceMs, options.beforeMs, sender, options.id),
+    };
+  } catch {
+    return { source: 'unavailable' };
+  }
+}
+
+/** The resolved fleet-wide board capacity read `readBusBoardCapacity` returns —
+ * the store's own write-wall measures, never a pending-work projection. */
+export type BusBoardCapacityRead =
+  | { source: 'available'; bytes: number; threads: number; tasks: number; deliveries: number; receipts: number }
+  | { source: 'missing' }
+  | { source: 'unavailable' };
+
+/**
+ * The board's capacity probe for the unified inbox `store-capacity` source —
+ * the same `busBoardStoragePaths` derivation, config gate and `BusBoard`
+ * construction `readBusBoardPending` and `agents bus status`'s board probe
+ * share, so this leg and every sibling board read can never disagree about
+ * the store's state. `inspect()` is the same lock-free, non-creating state
+ * read the status probe runs — full `read()` validation, so an unsafe,
+ * unreadable or invalid `state.json` reports 'unavailable' exactly as the
+ * pending digest does, never an empty capacity passed off as fact. A
+ * never-written board is 'missing' (verified empty) before `BusBoard` can
+ * create the directory or lock a write would leave. On 'available' the read
+ * carries the committed `state.json` serialized byte size (`bytes`, the same
+ * `Buffer.byteLength(JSON.stringify(state))` measure `transaction`'s
+ * `MAX_BYTES` write check applies) and the four collection row counts
+ * (`threads`/`tasks`/`deliveries`/`receipts`, each bounded by
+ * `BUS_BOARD_MAX_RECORDS`) — the exact figures the next board write compares
+ * against, so a store nearing `BUS_BOARD_MAX_BYTES` or any collection nearing
+ * `BUS_BOARD_MAX_RECORDS` is visible before `createThread`/`postDelivery`/
+ * `claimTask` start answering 'Bus storage is full'. Read-only: the probe
+ * takes no writer lock and writes nothing.
+ */
+export function readBusBoardCapacity(options: { busRoot?: string } = {}): BusBoardCapacityRead {
+  let cfg: AshlrConfig;
+  try { cfg = loadConfigReadOnlyStrict(); } catch { return { source: 'unavailable' }; }
+  const paths = busBoardStoragePaths(options.busRoot ?? join(ashlrHome(), 'fleet'), cfg);
+  if (paths.status !== 'ok') return { source: 'unavailable' };
+  if (!existsSync(join(paths.boardRoot, 'state.json'))) return { source: 'missing' };
+  try {
+    const shared = cfg.fleet?.sharedQueue;
+    const fleet = new SharedStore(paths.queueRoot, shared?.leaseMs);
+    const summary = new BusBoard({ root: paths.boardRoot, fleet, cfg }).inspect();
+    if (summary === null) return { source: 'missing' };
+    return {
+      source: 'available',
+      bytes: summary.bytes,
+      threads: summary.threads,
+      tasks: summary.tasks,
+      deliveries: summary.deliveries,
+      receipts: summary.receipts,
     };
   } catch {
     return { source: 'unavailable' };

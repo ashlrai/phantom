@@ -4379,6 +4379,7 @@ import {
   ROUTER_OUTCOME_LEDGER_RELATIVE,
 } from '../router/outcomes.js';
 import { kindOf } from './outcomes.js';
+import { rankWork } from './api.js';
 import type { Proposal } from './loop.js';
 import { nightlyLearningBacklogItems } from './nightly-backlog.js';
 import { fleetPolicyBacklogItems } from './policy-backlog.js';
@@ -4792,7 +4793,13 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
     });
   }
 
-  for (const p of deps.proposals ?? []) {
+  // Steward proposals rank by the realized leverage of their kind: kinds
+  // whose registered proposals already improved their metric surface first,
+  // unmeasured kinds keep their gather order, and kinds with a flat or
+  // negative record fall to the back — the outcome ledger feeding back into
+  // which self-improvement work the loop proposes next. rankWork leaves the
+  // order untouched on a missing or broken ledger (unknown stays unmeasured).
+  for (const p of rankWork(deps.proposals ?? [], (p) => area(p.kind ?? 'proposal'))) {
     items.push({
       id: `proposal-${p.id}`, priority: 2, area: area(p.kind ?? 'proposal'), repo, title: p.title,
       prompt: [`Implement this evidence-backed improvement in ${repo}.`, '', `Why: ${p.rationale}`, '', 'Evidence:', ...p.evidence.map((e) => `- ${e.summary} (${e.ref})`),
