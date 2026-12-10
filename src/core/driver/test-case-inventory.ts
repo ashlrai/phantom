@@ -12,7 +12,9 @@
  *
  * What counts as a case: a call to `it`, `test`, `xit` or `xtest` —
  * including the member-call forms vitest registers (`it.each(table)(...)`,
- * `it.skip(...)`, `test.todo(...)`, `test.extend(fixtures)(...)`, …) —
+ * `it.skip(...)`, `test.todo(...)`, `test.extend(fixtures)(...)`,
+ * `it.skipIf(cond)(...)`, `test.runIf(cond)(...)`,
+ * `test.override(fixtures)(...)`, `test.scoped(fixtures)(...)`, …) —
  * whose first argument is a string literal or a no-substitution template
  * literal. The recorded `title` is the literal's cooked text: the exact
  * test title, or the printf-style template `it.each` expands at run
@@ -20,6 +22,14 @@
  * through the TypeScript parser (the same compiler the repo already
  * depends on for preparation-typecheck), never regexed, so comments,
  * strings and nested syntax cannot forge or hide a case.
+ *
+ * Conditional and fixture-scoped forms count as cases because they
+ * register real ones: `skipIf`/`runIf` gates decide at run time whether
+ * the case executes, never whether it exists — a candidate proposing a
+ * `skipIf` case's title would still mint a duplicate on the platforms
+ * where it runs, so the dedup oracle must see it. `override`/`scoped`
+ * return the same callable `extend` does. `fit`/`ftest` are not vitest
+ * API and never register cases, so they stay out of the callee set.
  *
  * Honesty rules, same as every other evidence producer:
  *  - Read-only over the checkout. Nothing under `root` is written; the
@@ -72,11 +82,13 @@ const TEST_CALLEES = new Set(['it', 'test', 'xit', 'xtest']);
 /**
  * Member calls that still register a case when chained off a test callee:
  * `it.each(table)(title)`, `it.skip(title)`, `test.todo(title)`,
- * `test.extend(fixtures)(title)`, and the concurrency/retry modifiers.
+ * `test.extend(fixtures)(title)`, the conditional `skipIf`/`runIf`
+ * gates (which return the same callable), the fixture-scoped
+ * `override`/`scoped` forms, and the concurrency/retry modifiers.
  */
 const TEST_MODIFIERS = new Set([
-  'each', 'for', 'skip', 'todo', 'only', 'concurrent', 'sequential',
-  'fails', 'retry', 'extend',
+  'each', 'for', 'skip', 'skipIf', 'runIf', 'todo', 'only', 'concurrent',
+  'sequential', 'fails', 'retry', 'extend', 'override', 'scoped',
 ]);
 
 const TEST_FILE_NAME = /\.test\.[cm]?[jt]sx?$/;
@@ -90,18 +102,20 @@ function scriptKind(file: string): ts.ScriptKind {
 
 /**
  * True when `expr` names a vitest case call: an `it`/`test`/`xit`/`xtest`
- * identifier, or a property-access chain rooted at one whose every member
- * is a case modifier (`it.each`, `test.skip.concurrent`, …). Nested calls
- * are unwrapped first so `it.each(table)('title')` resolves through the
- * outer call's callee.
+ * identifier, or a member chain rooted at one whose every member is a
+ * case modifier (`it.each`, `test.skip.concurrent`, …). Calls and
+ * property accesses interleave freely — `it.skipIf(c)` returns a
+ * callable, so `it.skipIf(c).each(table)('title')` chains a call between
+ * two members — so the walk unwraps both node kinds until the root
+ * identifier; every recorded member must still be a modifier.
  */
 function isTestCallee(expr: ts.Expression): boolean {
-  let e = expr;
-  while (ts.isCallExpression(e)) e = e.expression;
   const members: string[] = [];
-  while (ts.isPropertyAccessExpression(e)) {
-    members.push(e.name.text);
-    e = e.expression;
+  let e = expr;
+  for (;;) {
+    if (ts.isCallExpression(e)) { e = e.expression; continue; }
+    if (ts.isPropertyAccessExpression(e)) { members.push(e.name.text); e = e.expression; continue; }
+    break;
   }
   return ts.isIdentifier(e) && TEST_CALLEES.has(e.text) && members.every((m) => TEST_MODIFIERS.has(m));
 }
