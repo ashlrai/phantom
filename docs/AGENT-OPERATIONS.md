@@ -1346,8 +1346,9 @@ The cloud scheduler's hourly improve tick also journals each read into
 `fleet.outside-pr-closed.v1` / `fleet.outside-pr-scan.v1` rows via
 [core/fleet/outside-outcome-sync.ts](../src/core/fleet/outside-outcome-sync.ts);
 the sync re-journals a PR only when its recorded evidence — verdict, open
-timestamp, review evidence, CI verdict, merge-size triple or surface-area
-labels — changes,
+timestamp, review evidence, CI verdict, merge-size triple, surface-area
+labels or the recorded base branch and its default-branch verdict —
+changes,
 so steady state costs one scan row
 per pass),
 and `phm improve discover` folds repos whose outside merges keep carrying

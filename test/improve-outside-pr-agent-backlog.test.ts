@@ -69,7 +69,8 @@ const row = (
 ): OutsidePrOutcomeJournalRow => ({
   v: 1, kind: OUTSIDE_PR_OUTCOME_SCHEMA, at: AT,
   repo, number, title: `fix ${number}`, author: 'ext-dev', agent: 'devin', model: null,
-  mergedAt, createdAt: null, reviews: null, ci: null, diff: null, areas: null, reverted: verdict, ...over,
+  mergedAt, createdAt: null, reviews: null, ci: null, diff: null, areas: null,
+  baseRefName: null, baseIsDefault: null, reverted: verdict, ...over,
 });
 
 describe('foldOutsidePrAgentCells', () => {

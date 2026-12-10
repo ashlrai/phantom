@@ -9,7 +9,9 @@
  * reviewer count, review decision), merge size (`diff`: additions,
  * deletions, changed files — null when gh returned no parseable fields)
  * and the bounded per-PR `gh pr view` check-rollup verdict (`ci`) when
- * the read returned one.
+ * the read returned one, plus the recorded base branch (`baseRefName`)
+ * and its default-branch verdict (`baseIsDefault`) the deployment
+ * stamp downstream reads.
  * Read-only: it runs `gh pr
  * list` and reads the local revert ledger; it never merges, records or
  * dispatches. Agent is recorded attribution (branch/login convention
@@ -107,6 +109,7 @@ function renderText(r: OutsidePrOutcomesV1): string {
       }
       if (pr.ci !== null) bits.push(`ci ${pr.ci}`);
       if (pr.diff !== null) bits.push(`+${pr.diff.additions}/-${pr.diff.deletions} in ${pr.diff.changedFiles} files`);
+      if (pr.baseRefName !== null) bits.push(`base ${pr.baseRefName}${pr.baseIsDefault === true ? ' (default)' : pr.baseIsDefault === false ? ' (non-default)' : ''}`);
       lines.push(`  #${pr.number} ${pr.title} — ${pr.author ?? 'unknown author'}${pr.agent !== null ? ` [${pr.agent}${pr.model !== null ? `/${pr.model}` : ''}]` : ''} — ${bits.join(' — ')}`);
     }
   }
