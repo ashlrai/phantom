@@ -442,6 +442,28 @@ describe('channels add', () => {
     expect(status.channels.find((c) => c.kind === 'email')!.pendingOutbound).toBe(2);
   });
 
+  it('counts the outbox sibling of inboxDir when the config leaves outboxDir unset', async () => {
+    const root = useHome();
+    const runsDir = join(root, '.ashlr-runs');
+    // `phm channels add email <inboxDir>` writes no outboxDir by default;
+    // every other consumer resolves the `outbox` sibling of inboxDir, so
+    // pendingOutbound must measure that directory instead of reporting
+    // 'unknown' on a queue `phm fleet email-outbox` reads fine.
+    const inbox = join(root, 'mail-in');
+    await addChannel('email', { runsDir, inboxDir: inbox, from: ['a@b.c'] });
+    const outbox = join(root, 'outbox');
+    mkdirSync(outbox, { recursive: true });
+    writeFileSync(join(outbox, 'ack.reply.eml'), 'x');
+    writeFileSync(join(outbox, 'result-1.result.eml'), 'x');
+    writeFileSync(join(outbox, 'note.txt'), 'x');
+    let status = await buildChannelsStatus({ homeDir: root, runsDir });
+    expect(status.channels.find((c) => c.kind === 'email')!.pendingOutbound).toBe(2);
+    // A verified-absent sibling outbox is a real zero, never 'unknown'.
+    rmSync(outbox, { recursive: true, force: true });
+    status = await buildChannelsStatus({ homeDir: root, runsDir });
+    expect(status.channels.find((c) => c.kind === 'email')!.pendingOutbound).toBe(0);
+  });
+
   it('reports a paused email-drop config as configured but not ready', async () => {
     const root = useHome();
     const runsDir = join(root, '.ashlr-runs');
