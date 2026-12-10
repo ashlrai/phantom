@@ -1434,6 +1434,26 @@ merges. The stale item honors the same deliberate-silence gates the
 scheduler applies (self-improvement disabled or an unattended hold
 means expected silence, not a stall). See
 [core/improve/outside-pr-scan-backlog.ts](../src/core/improve/outside-pr-scan-backlog.ts).
+The sync's own per-pass verdicts — distinct from the receipts it
+writes into the outcome journal — are journaled too: every completed
+pass appends one bounded row to
+`metrics/improve-outside-pr-syncs.jsonl` (healthy passes included, so
+the journal doubles as the sync's heartbeat), recording the
+journal-gate state, the outcomes read's `sourceState`, the append
+tallies and the dedup-tail truncation flag, plus `pass-error` rows for
+passes that threw. `phm improve discover` folds recurring adverse
+signals — an unreadable, non-file or oversized outcome journal that
+skips every pass before its gh read, an absent `gh`, a failed append,
+a truncated dedup tail — into fleet-repo items at the usual recurring
+bars, and a stall item when the newest row ages past the staleness
+bound (gated on no unattended hold only: the improve job runs and
+journals the sync even with self-improvement off). Per-repo read
+health and degraded source coverage stay with the scan-receipt feed —
+this feed owns the pass-level axis the receipts cannot see, since a
+pass that skips before its gh read writes no receipt at all. See
+[core/improve/outside-pr-sync-pass-journal.ts](../src/core/improve/outside-pr-sync-pass-journal.ts)
+and
+[core/improve/outside-pr-sync-pass-backlog.ts](../src/core/improve/outside-pr-sync-pass-backlog.ts).
 
 `phm fleet pr-hygiene [--repo <owner/name>] [--stale-days <n>] [--limit <n>] [--json]`
 audits one repo's open PRs and emits the `fleet.pr-hygiene.v1` triage report

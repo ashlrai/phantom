@@ -110,6 +110,10 @@ import {
   appendRevertSyncPass,
   appendRevertSyncPassError,
 } from '../improve/revert-sync-pass-journal.js';
+import {
+  appendOutsidePrSyncPass,
+  appendOutsidePrSyncPassError,
+} from '../improve/outside-pr-sync-pass-journal.js';
 
 // ---------------------------------------------------------------------------
 // Input validation (pure, exported for tests)
@@ -713,8 +717,20 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
     try {
       const { syncOutsidePrOutcomes } = await import('../fleet/outside-outcome-sync.js');
       const synced = await syncOutsidePrOutcomes();
+      // Every completed pass journals one row to
+      // metrics/improve-outside-pr-syncs.jsonl so
+      // outside-pr-sync-pass-backlog folds recurring adverse
+      // signals and stalls — until now the pass's whole degraded
+      // verdict (an unreadable outcome journal, an absent gh, a
+      // truncated dedup tail, a failed append) was computed then
+      // dropped, and a thrown pass left no trace at all. The
+      // journal is best-effort and never blocks the pass.
+      try { appendOutsidePrSyncPass(synced); } catch { /* journal best-effort */ }
       if (synced.appended > 0) try { log(`cloud improve: recorded ${synced.appended} outside-PR outcome(s)`) } catch { /* never throws */ }
-    } catch { /* never throws */ }
+    } catch (err) {
+      try { appendOutsidePrSyncPassError(errorText(err)); } catch { /* journal best-effort */ }
+      try { log(`cloud improve: outside-PR outcome sync failed (${errorText(err)})`) } catch { /* never throws */ }
+    }
     // Discovery is best-effort evidence gathering and must never stop the
     // launch: a pass that throws before autoDiscover's own never-throws
     // catch can run — a failed module import or any future contract break —
