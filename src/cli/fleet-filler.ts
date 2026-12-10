@@ -1,5 +1,5 @@
 /** Read-only filler job activity from the bounded jobs ledger tail. */
-import { readJobsTail, type SkipsReader } from './fleet-skips.js';
+import { readJobsTail, skipsTailNote, type SkipsRead, type SkipsReader } from './fleet-skips.js';
 import { parseTs } from './fleet-running.js';
 import { isPrecheckSkipRow } from '../core/fleet/jobs-ledger-dialect.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
@@ -16,6 +16,8 @@ export interface FleetFillerReport {
   schema: 'fleet.filler.v1';
   readOnly: true;
   known: boolean;
+  /** True when the retained tail cut older ledger rows; counts are then a lower bound. */
+  ledgerTruncated: boolean;
   window_hours: 24;
   groups: FillerGroup[];
 }
@@ -23,11 +25,13 @@ const USAGE = 'Usage: ashlr fleet filler [--json]';
 
 /** Count rows, not unique jobs: repeated attempts remain visible. */
 export async function fleetFiller(read: SkipsReader = readJobsTail, now = Date.now()): Promise<FleetFillerReport> {
-  const report: FleetFillerReport = { schema: 'fleet.filler.v1', readOnly: true, known: false, window_hours: 24, groups: [] };
-  let lines: string[] | null;
-  try { lines = await read(3000); } catch { lines = null; }
-  if (!lines) return report;
+  const report: FleetFillerReport = { schema: 'fleet.filler.v1', readOnly: true, known: false, ledgerTruncated: false, window_hours: 24, groups: [] };
+  let tail: SkipsRead | null;
+  try { tail = await read(3000); } catch { tail = null; }
+  if (tail === null) return report;
+  const { lines, truncated } = Array.isArray(tail) ? { lines: tail, truncated: false } : tail;
   report.known = true;
+  report.ledgerTruncated = truncated;
   const groups = new Map<string, FillerGroup>();
   for (const line of lines.slice(-3000)) {
     let row: Record<string, unknown>;
@@ -64,14 +68,19 @@ export async function fleetFiller(read: SkipsReader = readJobsTail, now = Date.n
 
 export async function cmdFleetFiller(args: string[], read: SkipsReader = readJobsTail, now = Date.now()): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
-    console.log(`${USAGE}\nRead-only: last 3000 ledger lines, last 24 hours. One line per filler prefix, most skips first. --json returns the same counts.`);
+    console.log(`${USAGE}\nRead-only: last 3000 ledger lines within the newest 8 MiB, last 24 hours; reports ledgerTruncated when older rows were cut. One line per filler prefix, most skips first. --json returns the same counts.`);
     return 0;
   }
   if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) { console.error(USAGE); return 2; }
   const report = await fleetFiller(read, now);
-  console.log(args[0] === '--json' ? JSON.stringify(report) : !report.known
-    ? 'Filler: unknown (metrics unreadable)'
+  if (args[0] === '--json') {
+    console.log(JSON.stringify(report));
+    return report.known ? 0 : 1;
+  }
+  const note = skipsTailNote(report.ledgerTruncated);
+  const body = !report.known ? 'Filler: unknown (metrics unreadable)'
     : report.groups.length === 0 ? 'No filler activity in the last 24 hours.'
-      : report.groups.map(g => `${g.prefix}: ${g.launches} launches, ${g.skips} skips (${Object.entries(g.skips_by_code).sort(([a], [b]) => a.localeCompare(b)).map(([code, n]) => `${code}=${n}`).join(', ') || 'none'}), ${g.empty_finishes} empty finishes, ${g.merged} merged`).join('\n'));
+      : report.groups.map(g => `${g.prefix}: ${g.launches} launches, ${g.skips} skips (${Object.entries(g.skips_by_code).sort(([a], [b]) => a.localeCompare(b)).map(([code, n]) => `${code}=${n}`).join(', ') || 'none'}), ${g.empty_finishes} empty finishes, ${g.merged} merged`).join('\n');
+  console.log([note, body].filter((part): part is string => part !== null).join('\n'));
   return report.known ? 0 : 1;
 }

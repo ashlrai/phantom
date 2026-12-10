@@ -10,8 +10,12 @@ const HOUR = 3_600_000;
 const TAIL_LINES = 3000;
 const TAIL_BYTES = 8 * 1024 * 1024;
 
+/** What a jobs-tail read may carry: bare lines are a complete read;
+ * { lines, truncated } marks a retained tail whose older rows were cut —
+ * the same disclosure contract JobsLedgerRead gives the text-mode reports. */
+export type SkipsRead = string[] | { lines: string[]; truncated: boolean };
 /** Injected reader: the last lines of jobs.jsonl, or null when unreadable. */
-export type SkipsReader = (lines: number) => Promise<string[] | null>;
+export type SkipsReader = (lines: number) => Promise<SkipsRead | null>;
 
 export interface SkipCounts { launches: number; skips: number; skip_share: number }
 export interface SkipGroup extends SkipCounts { name: string }
@@ -19,6 +23,8 @@ export interface FleetSkipsReport {
   schema: 'fleet.skips.v1';
   window_hours: number;
   known: boolean;
+  /** True when the retained tail cut older ledger rows; counts are then a lower bound. */
+  ledgerTruncated: boolean;
   totals: SkipCounts | null;
   by_repo: SkipGroup[];
   by_lane: SkipGroup[];
@@ -33,11 +39,20 @@ export const readJobsTail: SkipsReader = async (lines) => {
       const buf = Buffer.alloc(len);
       await fh.read(buf, 0, len, size - len);
       const all = buf.toString('utf8').split(/\r?\n/);
-      if (size > len) all.shift(); // first line may be cut mid-row
-      return all.filter(Boolean).slice(-lines);
+      const cut = size > len;
+      if (cut) all.shift(); // first line may be cut mid-row
+      const kept = all.filter(Boolean);
+      return { lines: kept.slice(-lines), truncated: cut || kept.length > lines };
     } finally { await fh.close(); }
   } catch { return null; }
 };
+
+/** One text-mode line naming both retained bounds when the ledger was cut,
+ * so partial counts are never passed off as whole history. */
+export function skipsTailNote(truncated: boolean): string | null {
+  if (!truncated) return null;
+  return `Job history covered only the newest ${TAIL_LINES} lines within the newest ${TAIL_BYTES / (1024 * 1024)} MiB of metrics/jobs.jsonl; older rows were not counted.`;
+}
 
 const bump = (c: SkipCounts, skip: boolean): void => {
   if (skip) c.skips++; else c.launches++;
@@ -46,11 +61,13 @@ const bump = (c: SkipCounts, skip: boolean): void => {
 const label = (v: unknown): string => typeof v === 'string' && v.trim() ? v.trim() : 'unknown';
 
 export async function fleetSkips(read: SkipsReader = readJobsTail, hours = 6, now = Date.now()): Promise<FleetSkipsReport> {
-  const report: FleetSkipsReport = { schema: 'fleet.skips.v1', window_hours: hours, known: false, totals: null, by_repo: [], by_lane: [] };
-  let lines: string[] | null;
-  try { lines = await read(TAIL_LINES); } catch { lines = null; }
-  if (!lines) return report;
+  const report: FleetSkipsReport = { schema: 'fleet.skips.v1', window_hours: hours, known: false, ledgerTruncated: false, totals: null, by_repo: [], by_lane: [] };
+  let tail: SkipsRead | null;
+  try { tail = await read(TAIL_LINES); } catch { tail = null; }
+  if (tail === null) return report;
+  const { lines, truncated } = Array.isArray(tail) ? { lines: tail, truncated: false } : tail;
   report.known = true;
+  report.ledgerTruncated = truncated;
   report.totals = { launches: 0, skips: 0, skip_share: 0 };
   const maps = [new Map<string, SkipGroup>(), new Map<string, SkipGroup>()];
   for (const line of lines.slice(-TAIL_LINES)) {
@@ -82,7 +99,7 @@ const line = (g: SkipGroup): string => `${g.name}: ${g.launches} launches, ${g.s
 
 export async function cmdFleetSkips(args: string[], read: SkipsReader = readJobsTail, now = Date.now()): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
-    console.log(`${usage}\nRead the last ${TAIL_LINES} lines of jobs.jsonl. Over --hours (positive number, default 6) count launches and precheck skips per repo and per lane, worst skip share first. One plain line per repo. Unreadable metrics print unknown.`);
+    console.log(`${usage}\nRead the last ${TAIL_LINES} lines within the newest ${TAIL_BYTES / (1024 * 1024)} MiB of jobs.jsonl and report ledgerTruncated when older rows were cut. Over --hours (positive number, default 6) count launches and precheck skips per repo and per lane, worst skip share first. One plain line per repo. Unreadable metrics print unknown.`);
     return 0;
   }
   let hours = 6;
@@ -97,8 +114,13 @@ export async function cmdFleetSkips(args: string[], read: SkipsReader = readJobs
     } else { console.error(usage); return 2; }
   }
   const r = await fleetSkips(read, hours, now);
-  console.log(sanitizePublicJson(json ? JSON.stringify(sanitizePublicJson(r)) : r.totals === null
-    ? 'Skips: unknown (metrics unreadable)'
-    : r.by_repo.length ? r.by_repo.map(line).join('\n') : `No launches or skips in the last ${hours} hours.`));
+  if (json) {
+    console.log(JSON.stringify(sanitizePublicJson(r)));
+    return 0;
+  }
+  const note = skipsTailNote(r.ledgerTruncated);
+  const body = r.totals === null ? 'Skips: unknown (metrics unreadable)'
+    : r.by_repo.length ? r.by_repo.map(line).join('\n') : `No launches or skips in the last ${hours} hours.`;
+  console.log(sanitizePublicJson([note, body].filter((part): part is string => part !== null).join('\n')));
   return 0;
 }

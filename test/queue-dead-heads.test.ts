@@ -124,6 +124,34 @@ describe('queue dead heads', () => {
     });
     expect(error).toHaveBeenCalledWith('fleet dead-heads: queue evidence unavailable');
   });
+  it('discloses a cut jobs-ledger tail as ledgerTruncated in JSON and a note in text', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dead-heads-trunc-'));
+    try {
+      mkdirSync(join(root, 'queue', 'run'), { recursive: true });
+      mkdirSync(join(root, 'metrics'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'ready.tsv'),
+        'RQ-TRUNC-DEAD-01\tdevin\tmid\tfake/repo\tFake truncated ledger job\n');
+      // Over the 2 MiB ledger bound: one torn pad line, then the verdict rows
+      // the retained tail still folds.
+      writeFileSync(join(root, 'metrics', 'jobs.jsonl'),
+        `${'x'.repeat(2 * 1024 * 1024)}\n` +
+        '{"event":"skipped_empty","job":"RQ-TRUNC-DEAD-01","lane":"devin","reason":"task_empty_repeat_24h","ts":"2026-11-20T10:00:00+0000"}\n');
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      expect(await cmdFleetDeadHeads(['--root', root, '--json'])).toBe(0);
+      const report = JSON.parse(String(log.mock.calls.at(-1)![0]));
+      expect(report.ledgerTruncated).toBe(true);
+      expect(report.lanes).toEqual([{
+        lane: 'devin',
+        deadLines: [{ job: 'RQ-TRUNC-DEAD-01', position: 1, reason: 'task_empty_repeat_24h' }],
+        firstLaunchablePosition: null, roundsLost: 1,
+      }]);
+      expect(await cmdFleetDeadHeads(['--root', root])).toBe(0);
+      expect(String(log.mock.calls.at(-1)![0])).toMatch(
+        /^Job history covered only the newest 2 MiB of metrics\/jobs\.jsonl; older rows were not counted\.\ndevin: /);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   it('reads live skipped_empty ledger events when no marker files exist', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const root = fileURLToPath(new URL('./fixtures/queue-dead-heads-ledger', import.meta.url));

@@ -5,13 +5,16 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { queueDeadHeads, ledgerDeadHeadSkips } from '../core/fleet/queue-dead-heads.js';
 import { parseReadyTsv } from '../core/fleet/lane-console.js';
-import { readJobsTail } from '../core/fleet/report-ledger.js';
+import { jobsTailNote, readJobsTail } from '../core/fleet/report-ledger.js';
 
 const usage = `ashlr fleet dead-heads [--json] [--root PATH] [--cap N]
-Read-only skip evidence; positions are one-based per lane. Default cap: 4 launchable lines. Default root: ASHLR_RUNS_DIR or ~/.ashlr-runs.`;
+Read-only skip evidence; positions are one-based per lane. Default cap: 4 launchable lines. Default root: ASHLR_RUNS_DIR or ~/.ashlr-runs.
+Reads only the newest 2 MiB of metrics/jobs.jsonl for ledger skip verdicts and reports ledgerTruncated when older rows were cut.`;
 
 /** router-queue.md is append-mostly Markdown history; same 32 MiB bound the other market readers use. */
 const ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
+/** The jobs-ledger verdict fold reads the same retained tail report-ledger defaults to. */
+const LEDGER_TAIL_BYTES = 2 * 1024 * 1024;
 
 async function readText(path: string, limit: number): Promise<string> {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -56,17 +59,21 @@ export async function cmdFleetDeadHeads(args: string[]): Promise<number> {
     }
     // The live dispatcher records empty-gate skips as jobs.jsonl events, not
     // marker files; its newest verdict per job overrides (or vetoes) markers.
-    const ledger = await readJobsTail(join(root, 'metrics', 'jobs.jsonl'));
+    const ledger = await readJobsTail(join(root, 'metrics', 'jobs.jsonl'), LEDGER_TAIL_BYTES);
     if (ledger.text !== null) {
       for (const [id, verdict] of ledgerDeadHeadSkips(ledger.text)) {
         if (verdict.dead) reasons.set(id, verdict.reason ?? 'skipped_empty');
         else reasons.delete(id);
       }
     }
-    const result = { schema: 'fleet.dead-heads.v1', perLaneCap: cap, lanes: queueDeadHeads(ready, reasons, cap, routerQueue) };
-    console.log(json ? JSON.stringify(result) : result.lanes.map(lane =>
-      `${lane.lane}: ${lane.deadLines.length} dead lines; first launchable ${lane.firstLaunchablePosition ?? 'none'}; ${lane.roundsLost} rounds lost\n` +
-      lane.deadLines.map(line => `  ${line.position}. ${line.job}: ${line.reason}`).join('\n')).join('\n'));
+    const result = { schema: 'fleet.dead-heads.v1', perLaneCap: cap, ledgerTruncated: ledger.truncated, lanes: queueDeadHeads(ready, reasons, cap, routerQueue) };
+    const note = jobsTailNote(ledger.truncated, LEDGER_TAIL_BYTES);
+    console.log(json ? JSON.stringify(result) : [
+      ...(note === null ? [] : [note]),
+      ...result.lanes.map(lane =>
+        `${lane.lane}: ${lane.deadLines.length} dead lines; first launchable ${lane.firstLaunchablePosition ?? 'none'}; ${lane.roundsLost} rounds lost\n` +
+        lane.deadLines.map(line => `  ${line.position}. ${line.job}: ${line.reason}`).join('\n')),
+    ].join('\n'));
     return 0;
   } catch {
     // --json still answers with the report envelope: no lanes key, an error
