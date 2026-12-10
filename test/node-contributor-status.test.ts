@@ -70,6 +70,7 @@ import { checkoutElsewhereCandidates, probeCheckoutElsewhere } from '../src/core
 import { contributorAutoCapsHint, contributorCapsHint, contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorGitSigningVerdict, contributorGitVersion, contributorOriginSync, contributorPnpmVersion, contributorPushTransport, contributorUpstreamRemote, PNPM_WORKTREE_PIN, type ContributorGitSigningRead } from '../src/core/drive/nodes/contributor.js';
 import { PNPM_VERSION } from '../scripts/worktree-install.mjs';
 import type { LocalLaneProbeDeps } from '../src/core/drive/nodes/local-model-caps.js';
+import type { NodeCapacity } from '../src/core/drive/nodes/capacity.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
 import { canonicalPath, privateDirectory } from '../src/core/universe/artifacts.js';
 
@@ -2198,6 +2199,77 @@ describe('phm node contributor status reads the local registry', () => {
     try {
       expect(await cmdNodeContributor(['join', '--json'], { memory: boom })).toBe(1);
       expect(await cmdNodeContributor(['leave', '--json'], { memory: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reports capacity — the compute offer — on status --json', async () => {
+    // The capacity seam owns the whole {slots, ramBytes, held} read, the
+    // same shape `phm node pool status --json` emits: held null offers the
+    // slots a join starts from, a held code names why it offers nothing.
+    const ok = await statusJson({ capacity: () => ({ slots: 6, ramBytes: 32 * 1024 ** 3, held: null }) });
+    expect(ok.out).toMatchObject({ verb: 'status', capacity: { slots: 6, ramBytes: 32 * 1024 ** 3, held: null } });
+    const held = await statusJson({ capacity: () => ({ slots: 0, ramBytes: 8 * 1024 ** 3, held: 'memory-pressure' }) });
+    expect(held.out).toMatchObject({ capacity: { slots: 0, held: 'memory-pressure' } });
+    // Advisory like gitVersion: the offer rides --json beside the verdicts
+    // but never enters `readiness` or gates nextStep — offering compute is
+    // optional, so a held offer must not read as a contribution blocker.
+    expect(JSON.stringify(held.out['blockers'])).not.toContain('capacity');
+  });
+
+  it('derives capacity from the same memory and disk readings status already pays for', async () => {
+    // No capacity seam: assessNodeCapacity(totalmem(), memory, disk) folds
+    // the resolved probes — a pressure-level-4 memory reading holds the
+    // offer under the pool's own floor whatever this machine's RAM reads.
+    const { out } = await statusJson({ memory: () => ({ freePercent: 3, swapGb: 18, pressureLevel: 4 }) });
+    expect(out).toMatchObject({ capacity: { slots: 0, held: 'memory-pressure' } });
+    // And the healthy default the other statusJson tests ride: pressure
+    // level 1 plus the above-floor disk seam leaves the offer unheld on any
+    // machine with RAM to spare — slots is the machine's own count, so only
+    // its shape is pinned.
+    const ok = await statusJson();
+    const capacity = ok.out['capacity'] as { slots: number; held: string | null };
+    expect(Number.isSafeInteger(capacity.slots)).toBe(true);
+    expect(capacity.slots).toBeGreaterThanOrEqual(0);
+    expect(capacity.held === null || typeof capacity.held === 'string').toBe(true);
+  });
+
+  it('leaves capacity unreported when its probe cannot run', async () => {
+    const { out } = await statusJson({ capacity: () => null });
+    expect(out['capacity']).toBeUndefined();
+  });
+
+  it('prints the capacity clause per verdict in text mode', async () => {
+    const run = async (capacity: NodeCapacity | null) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}),
+          checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000,
+          memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), capacity: () => capacity,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const ok = await run({ slots: 6, ramBytes: 32 * 1024 ** 3, held: null });
+    expect(ok).toContain('Compute capacity on this machine offers 6 slots');
+    expect(ok).toContain('could take compute work today');
+    const held = await run({ slots: 0, ramBytes: 8 * 1024 ** 3, held: 'memory-pressure' });
+    expect(held).toContain('Compute capacity on this machine is held (memory pressure)');
+    expect(held).toContain('offers no slots until the hold clears');
+    const unknown = await run(null);
+    expect(unknown).not.toContain('Compute capacity');
+  });
+
+  it('does not run the capacity probe on join or leave', async () => {
+    // capacity is a status-only read: the public-session verbs never assess
+    // this machine's compute offer, so a throwing seam would surface if
+    // either reached.
+    const boom = () => { throw new Error('capacity must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { capacity: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { capacity: boom })).toBe(0);
     } finally { vi.restoreAllMocks(); }
   });
 
@@ -5620,7 +5692,7 @@ describe('phm node contributor status --json verdict coverage in the contributor
     const envelope = new Set(['schemaVersion', 'command', 'verb', 'enrolled', 'broker', 'repo', 'repoUrl', 'plan', 'workDiscovery', 'readiness', 'nodeJoin', 'guide', 'guideUrl', 'today']);
     const verdicts = Object.keys(out).filter((key) => !envelope.has(key)).sort();
     expect(verdicts).toEqual([
-      'blockers', 'capsHint', 'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
+      'blockers', 'capacity', 'capsHint', 'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
       'git', 'gitIdentity', 'gitRepo', 'gitSigning', 'gitVersion', 'githubApi', 'githubGit',
       'installedClis', 'localNodes', 'memory', 'nextStep', 'npm', 'npmRegistry',
       'originSync', 'phm', 'pnpm', 'pnpmVersion', 'providerSignIn', 'pushAuth', 'runtime', 'tree', 'upstreamRemote',

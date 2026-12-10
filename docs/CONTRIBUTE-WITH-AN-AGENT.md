@@ -839,7 +839,18 @@ same admission `phm node capacity` pays, so `ok` at pressure level 1,
 `pressure` at the held levels 2 and 4 and `unknown` when telemetry
 cannot be read; every other probe can pass on a thrashing machine that
 still dead-ends at `npm ci`, a test run or `verify-changed.mjs`, so
-`pressure` names the close-apps fix in text), `nextStep` (the single
+`pressure` names the close-apps fix in text), `capacity` (the compute
+offer — `{slots, ramBytes, held}` from the node pool's own
+`assessNodeCapacity` admission read over this machine's RAM and the same
+memory and disk readings the verdicts above already pay for, so the field
+costs no third probe; `held` is `null` when the machine can offer slots —
+the count a `phm node join` starts from — and one of the admission hold
+codes (`memory-pressure`, `disk-unmeasured`, `cpu-pressure`,
+`host-slots-exhausted`, ...) when it cannot, the pre-lease offer
+`phm node measure` refines with live host-slot leases; advisory like
+`gitVersion` — offering compute is optional, so it never enters
+`nextStep`/`blockers` and text mode prints the same offer or hold as a
+clause), `nextStep` (the single
 highest-priority missing prerequisite the same verdicts imply, in the
 order the fork pull-request path hits them — a fix string, or `null`
 when no reported verdict names a blocker and text mode stays silent;
