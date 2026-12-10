@@ -17,6 +17,10 @@ export interface SupplyHour extends SupplyCounts { hour: string }
 export interface SupplyBatch { batch: string; total: SupplyCounts; hours: SupplyHour[] }
 export interface SupplyReport {
   schema: 'fleet.supply.v1';
+  /** The report only reads the metrics ledger — the same read-only marker
+   *  the sibling fleet reports carry so a --json consumer knows a speculative
+   *  call writes nothing. */
+  readOnly: true;
   /** false when the metrics file could not be read; batches is then 'unknown', never an empty list. */
   known: boolean;
   window_hours: 24;
@@ -60,7 +64,7 @@ function classify(row: Record<string, unknown>): Count[] {
 }
 
 export async function fleetSupply(read: SupplyReader, now = Date.now()): Promise<SupplyReport> {
-  const base = { schema: 'fleet.supply.v1', window_hours: WINDOW_HOURS } as const;
+  const base = { schema: 'fleet.supply.v1', readOnly: true, window_hours: WINDOW_HOURS } as const;
   let text: string | null;
   try { text = await read(); } catch { text = null; }
   // The contributor pointer is the literal CONTRIBUTOR_WORK_COMMAND, repeated
