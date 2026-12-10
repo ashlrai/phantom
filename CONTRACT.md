@@ -6429,7 +6429,18 @@ through the identity registry under the board's fleet root into the
 `--from`/`--exclude-from` read applies, exact-label fallback on an
 unresolvable ref or unreadable registry — and `phm bus
 board pending --all` serves the same `pendingAll` digest directly. The
-single-peer form `phm bus board pending` serves,
+board's capacity read, `readBusBoardCapacity`, is the sibling the unified
+inbox's `store-capacity` source itemizes as `store-capacity:bus-board`:
+it resolves the same `busBoardStoragePaths`/`loadConfigReadOnlyStrict`/
+`SharedStore` paths `readBusBoardPending` does, returns `missing` for a
+verified-absent `state.json` and `unavailable` when the board cannot be
+read, and on `available` reports the `inspect()` `bytes` (serialized
+`state.json` size) plus the per-collection `threads`/`tasks`/`deliveries`/
+`receipts` counts the write wall bounds — `BUS_BOARD_MAX_BYTES` on the
+serialized state and `BUS_BOARD_MAX_RECORDS` per collection, the two
+exported constants `transaction`'s `'Bus storage is full'` verdict and
+`claimWriteCapacity`'s earlier reserve check enforce — as the
+`BusBoardCapacityRead` union; the single-peer form `phm bus board pending` serves,
 `BusBoard.pending(actor, now?, jobId?, contains?, sinceMs?, beforeMs?, sender?, id?)`, takes the
 same optional filters under the identical `pendingDigest` rules while
 keeping its `peer` display shape. `peers` names the queried
@@ -8821,8 +8832,10 @@ share receipts ledger (`readOwnerChatReceipts` under the same fleet root —
 require before showing `agent-chat-owner` envelopes, 0 on a verified-missing
 ledger, null when unreadable), the shared task board with its fleet queue
 (`BusBoard.inspect()` plus `SharedStore.readClaimIndex()` under the paths
-`busBoardStoragePaths` derives — `source` plus stored `threads`, `tasks` and
-`pendingDeliveries` counts, 0 on a verified-missing board, null when
+`busBoardStoragePaths` derives — `source` plus stored `threads`, `tasks`,
+`pendingDeliveries` and `bytes` counts — `bytes` the serialized `state.json`
+size `inspect()` measures so the capacity read and this probe share the one
+inspection — 0 on a verified-missing board, null when
 unreadable, and a `claims` readability flag that stays null only when the
 queue was never probed), and the bot-seat store (`inspectSeatStore` under
 `<home>/.phantom/bots`, the same `SeatOptions.home` `work mine`'s seats

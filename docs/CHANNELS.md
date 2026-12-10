@@ -1716,13 +1716,14 @@ work item id `--job` already matches; a verified-absent office file is
 `missing` (no assignment can exist) and an unreadable or invalid one
 `unavailable` — an open assignment it may hide stays unknown, never an
 empty office passed off as fact; deep links `phm leader status`, `phm
-leader assign`) — and the bounded comms stores' capacity walls (eight
+leader assign`) — and the bounded comms stores' capacity walls (nine
 durable stores refuse or throw once they fill, and until now an agent
 polling this inbox saw a healthy feed right up until `agents bus
 send`/`post` answered 'full', every claim acquire failed, channel
 receives could not commit a dedupe receipt, peer sends refused
 'peer-store-full', context replies had nowhere to spool, the forum
-stopped accepting posts and the hop audit stopped recording; each leg
+stopped accepting posts, the hop audit stopped recording and the
+shared task board refused every write; each leg
 reads through the same seam its
 sibling source uses — the bus inbox snapshot's post-prune live set
 reconstructs the next append's serialized size byte-exactly (expired
@@ -1741,7 +1742,13 @@ and threads and the bus hop log's `BUS_HOPLOG_MAX_BYTES` bound —
 `appendBusHop` answers false past it while `hops.jsonl` never prunes,
 so sends keep landing but record `hoplog: 'failed'` and the audit
 tail `agents bus hops`, `fleet bus-hops` and the status hoplog probe
-read goes permanently blind — each warn at 80% of their bound and go
+read goes permanently blind — and the shared task board's
+`state.json` (`BUS_BOARD_MAX_BYTES` serialized and
+`BUS_BOARD_MAX_RECORDS` per collection across threads, tasks,
+deliveries and receipts) — `transaction` throws 'Bus storage is
+full' past either bound while reads keep serving, so every `phm bus
+board`/`bus thread`/`bus task` write and fleet claim answers full
+until the board drains — each warn at 80% of their bound and go
 high once the
 store's own verdict proves writes refuse now — warn approaching, high
 at the wall, `since`/`expiresAt` null since a capacity snapshot has

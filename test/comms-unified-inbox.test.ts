@@ -50,7 +50,7 @@ import { SPOOL_MAX_RECORDS, type ContextReplySpoolListing } from '../src/core/fl
 import type { PeerLedgerReport } from '../src/core/agentnet/peer-ledger.js';
 import { createAgentChannel, registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { createBusMailbox, type BusMailboxPendingMessage } from '../src/core/fleet/bus-mailbox.js';
-import { BusBoard, type BusBoardPendingPeers, type BusBoardPendingTask, type BusBoardTaskHold } from '../src/core/fleet/bus-board.js';
+import { BusBoard, BUS_BOARD_MAX_BYTES, BUS_BOARD_MAX_RECORDS, type BusBoardCapacityRead, type BusBoardPendingPeers, type BusBoardPendingTask, type BusBoardTaskHold } from '../src/core/fleet/bus-board.js';
 import type { BusBoardDelivery } from '../src/core/fleet/bus-delivery.js';
 import { SharedStore } from '../src/core/fleet/shared-store.js';
 import type { AshlrConfig } from '../src/core/types.js';
@@ -203,6 +203,11 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   // suite stays hermetic. The store-capacity describe block exercises the
   // leg through injected tails.
   readBusHops: (): BusHoplogTail => ({ state: 'missing', logBytes: null, hops: null, skippedRows: null, truncated: null }),
+  // The shared task board resolves under the bus root's `state.json` —
+  // absent in every fixture unless a test writes it; pin a verified-absent
+  // capacity read so the suite stays hermetic. The store-capacity describe
+  // block exercises the leg through injected reads.
+  readBusBoardCapacity: (): BusBoardCapacityRead => ({ source: 'missing' }),
   // The teammate reply-gap rollup reads the same teammates.jsonl store the
   // imessage source's own tests seed; pin a verified-clear read so generic
   // tests stay hermetic. The reply-gap tests below exercise the real
@@ -11970,6 +11975,39 @@ describe('readUnifiedInbox store capacity', () => {
     expect(capacityItems(down)).toHaveLength(0);
   });
 
+  it('warns on the shared task board — serialized bytes and per-collection rows both prove the write wall', async () => {
+    const boardCap = (over: Partial<Extract<BusBoardCapacityRead, { source: 'available' }>>): BusBoardCapacityRead =>
+      ({ source: 'available', bytes: 0, threads: 0, tasks: 0, deliveries: 0, receipts: 0, ...over });
+    // Approaching the serialized bound warns without proving a refusal.
+    const warnBytes = await read({ readBusBoardCapacity: () => boardCap({ bytes: Math.floor(BUS_BOARD_MAX_BYTES * 0.8) }) });
+    const warnItem = warnBytes.items.find(i => i.id === 'store-capacity:bus-board');
+    expect(warnItem).toMatchObject({ source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false, since: null, expiresAt: null });
+    expect(warnItem!.detail).toContain(`${BUS_BOARD_MAX_BYTES}`);
+    expect(warnItem!.act).toContain('phm bus board pending --all');
+
+    // A collection nearing its row bound warns on the same leg.
+    const warnRecords = await read({ readBusBoardCapacity: () => boardCap({ deliveries: Math.floor(BUS_BOARD_MAX_RECORDS * 0.8) }) });
+    expect(warnRecords.items.find(i => i.id === 'store-capacity:bus-board')).toMatchObject({ severity: 'warn' });
+
+    // At the serialized bound transaction throws 'Bus storage is full' — proven refuse.
+    const highBytes = await read({ readBusBoardCapacity: () => boardCap({ bytes: BUS_BOARD_MAX_BYTES }) });
+    expect(highBytes.items.find(i => i.id === 'store-capacity:bus-board')).toMatchObject({ severity: 'high' });
+
+    // A collection at the record bound refuses the same way — rows alone prove it.
+    const highRecords = await read({ readBusBoardCapacity: () => boardCap({ deliveries: BUS_BOARD_MAX_RECORDS }) });
+    expect(highRecords.items.find(i => i.id === 'store-capacity:bus-board')).toMatchObject({ severity: 'high' });
+
+    // Under both warn floors the board is honestly silent.
+    const silent = await read({ readBusBoardCapacity: () => boardCap({
+      bytes: Math.floor(BUS_BOARD_MAX_BYTES * 0.8) - 1, deliveries: Math.floor(BUS_BOARD_MAX_RECORDS * 0.8) - 1 }) });
+    expect(silent.items.filter(i => i.id === 'store-capacity:bus-board')).toHaveLength(0);
+
+    // An unreadable board degrades the source like every sibling store leg.
+    const down = await read({ readBusBoardCapacity: () => ({ source: 'unavailable' }) });
+    expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+    expect(capacityItems(down)).toHaveLength(0);
+  });
+
   it('reports unavailable when every store read fails — never an empty capacity report', async () => {
     const inbox = await read({
       scanBus: () => ({ source: 'unavailable', rows: [], skipped: 0, highWater: null }),
@@ -11980,6 +12018,7 @@ describe('readUnifiedInbox store capacity', () => {
       readChannelReceipts: () => ({ status: 'unavailable' }),
       readForumStore: () => ({ source: 'unavailable', posts: null, threads: null, channels: null, wakes: null }),
       readBusHops: () => ({ state: 'unreadable', logBytes: null, hops: null, skippedRows: null, truncated: null }),
+      readBusBoardCapacity: () => ({ source: 'unavailable' }),
     });
     expect(inbox.sources['store-capacity']).toEqual({ state: 'unavailable', pending: null });
     expect(capacityItems(inbox)).toHaveLength(0);

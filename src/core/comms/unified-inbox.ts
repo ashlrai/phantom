@@ -1997,7 +1997,7 @@ import { NEEDS_YOU_PRIORITIES } from '../decide/registry.js';
 import { busPathMissing, scanBusInbox, BUS_INBOX_ORDINARY_CAPACITY, BUS_INBOX_SNAPSHOT_VERSION, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
 import { BUS_HOPLOG_MAX_BYTES, readBusHoplogTail, type BusHoplogTail } from '../fleet/bus-hoplog.js';
 import { createBusMailbox, type BusMailboxPendingMessage } from '../fleet/bus-mailbox.js';
-import { readBusBoardPending, type BusBoardPendingRead } from '../fleet/bus-board.js';
+import { BUS_BOARD_MAX_BYTES, BUS_BOARD_MAX_RECORDS, readBusBoardCapacity, readBusBoardPending, type BusBoardCapacityRead, type BusBoardPendingRead } from '../fleet/bus-board.js';
 import { busBoardDeliveryText } from '../fleet/bus-delivery.js';
 import { defaultContextReplySpoolDir, listContextReplySpool, SPOOL_MAX_RECORDS, type ContextReplySpoolListing } from '../fleet/context-reply-spool-read.js';
 import { BUS_PROTOCOL_KEY, isClaimableWork, type BusPriority } from '../fleet/bus-envelope.js';
@@ -2922,6 +2922,13 @@ export interface UnifiedInboxOptions {
    * (or `busHoplogPath()` when no bus root is set), so the store-capacity
    * leg and the status probe can never disagree about the log. */
   readBusHops?: (options: { busRoot?: string }) => BusHoplogTail;
+  /** Shared task board capacity seam; default reads `readBusBoardCapacity`
+   * — the same `busBoardStoragePaths` derivation, `BusBoard.inspect()`
+   * state read and write-wall bounds (`BUS_BOARD_MAX_BYTES` serialized
+   * bytes, `BUS_BOARD_MAX_RECORDS` per collection) `agents bus status`'s
+   * board probe and `phm bus board` writes enforce, so the store-capacity
+   * leg and every sibling board read can never disagree about the store. */
+  readBusBoardCapacity?: (options: { busRoot?: string }) => BusBoardCapacityRead;
   /** Owner-chat seam; default reads `<busRoot>/owner-chat-receipts/receipts.json`
    * through `readOwnerChatReceipts` — the same ledger `agents bus chat`,
    * `agents bus inbox` and `work mine`'s inbox section consult for
@@ -10161,12 +10168,13 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
 
 /**
  * Bounded comms-store capacity — the write walls every bus and channel verb
- * hits and no other surface itemizes. Eight durable stores refuse or throw
+ * hits and no other surface itemizes. Nine durable stores refuse or throw
  * once they fill, and until now an agent polling this inbox saw a healthy
  * feed right up until `agents bus send`/`post` answered 'full', every claim
  * acquire failed, channel receives could not commit a dedupe receipt, peer
  * sends refused 'peer-store-full', context replies had nowhere to spool, the
- * forum stopped accepting posts and the hop audit stopped recording:
+ * forum stopped accepting posts, the hop audit stopped recording and the
+ * shared task board stopped taking threads, deliveries and task claims:
  *
  * - the bus inbox snapshot (`bus-inbox/messages.json`): `appendBusInbox`
  *   prunes TTL-expired rows, serializes the live set and answers 'full'
@@ -10210,7 +10218,18 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
  *   every wake-enabled send keeps landing while recording
  *   `hoplog: 'failed'` — the audit tail `agents bus hops`, `fleet
  *   bus-hops` and `agents bus status`'s hoplog probe read goes
- *   permanently blind until the file is cleaned up by hand.
+ *   permanently blind until the file is cleaned up by hand;
+ * - the shared task board (`<boardRoot>/state.json`): `transaction`'s write
+ *   throws 'Bus storage is full' once the committed `JSON.stringify(state)`
+ *   passes `BUS_BOARD_MAX_BYTES` (16 MiB) or any of the `threads`/`tasks`/
+ *   `deliveries`/`receipts` collections passes `BUS_BOARD_MAX_RECORDS`
+ *   (10,000 rows), and `claimWriteCapacity` refuses task claims even earlier
+ *   at `MAX_BYTES - WRITE_RESERVE_BYTES` — the board keeps serving reads
+ *   while every `phm bus board`/`bus thread`/`bus task` write and fleet
+ *   claim answers full, so pending board mail stays visible right up until
+ *   coordination itself stops. `inspect()`'s lock-free validated read is the
+ *   same state read `agents bus status`'s board probe runs, so this leg and
+ *   the status probe can never disagree about the store.
  *
  * Each leg reads through the same seams its sibling source uses, so this
  * source and `agents bus status`, `work mine`, the forum/read surfaces and
@@ -10435,7 +10454,43 @@ function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInbo
     }
   }
 
-  const state: UnifiedInboxSourceState = failed === 8 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 8 ? 'missing' : 'healthy';
+  // Shared task board: transaction's write throws 'Bus storage is full' once
+  // the committed state serializes past BUS_BOARD_MAX_BYTES or any of the
+  // threads/tasks/deliveries/receipts collections passes BUS_BOARD_MAX_RECORDS,
+  // and claimWriteCapacity refuses task claims even earlier at
+  // MAX_BYTES - WRITE_RESERVE_BYTES — the board keeps serving reads while
+  // every `phm bus board`/`bus thread`/`bus task` write and fleet claim
+  // answers full, so pending board mail stays visible right up until
+  // coordination itself stops. `bytes` is the same
+  // Buffer.byteLength(JSON.stringify(state)) measure the write check applies
+  // and the counts are inspect()'s validated rows, so this leg and the
+  // status board probe read one store; an 'unavailable' board is a failed
+  // leg like every sibling store, 'missing' a verified-absent one.
+  let boardCap: BusBoardCapacityRead;
+  try { boardCap = (options.readBusBoardCapacity ?? readBusBoardCapacity)({ busRoot: options.busRoot }); }
+  catch { boardCap = { source: 'unavailable' }; }
+  if (boardCap.source === 'unavailable') failed += 1;
+  else if (boardCap.source === 'missing') absent += 1;
+  else {
+    const collections: readonly (readonly [string, number])[] = [
+      ['threads', boardCap.threads], ['tasks', boardCap.tasks],
+      ['deliveries', boardCap.deliveries], ['receipts', boardCap.receipts],
+    ];
+    const [topName, topCount] = collections.reduce((a, b) => (b[1] > a[1] ? b : a));
+    const byteBound = `serialized state ${boardCap.bytes} of ${BUS_BOARD_MAX_BYTES} bytes`;
+    const recordBound = `largest collection ${topName} ${topCount} of ${BUS_BOARD_MAX_RECORDS} rows`;
+    if (boardCap.bytes >= BUS_BOARD_MAX_BYTES || topCount >= BUS_BOARD_MAX_RECORDS) {
+      push('bus-board', 'high', 'Shared task board at capacity — board writes answer full',
+        `${byteBound} and ${recordBound} — transaction throws 'Bus storage is full' past either bound and claimWriteCapacity refuses task claims at MAX_BYTES - WRITE_RESERVE_BYTES, so every phm bus board/bus thread/bus task write and fleet claim answers full while reads keep serving; the store never prunes`,
+        ['phm bus board pending --all', 'phm agents bus status --json']);
+    } else if (boardCap.bytes >= warnFloor(BUS_BOARD_MAX_BYTES) || topCount >= warnFloor(BUS_BOARD_MAX_RECORDS)) {
+      push('bus-board', 'warn', 'Shared task board nearing capacity',
+        `${byteBound} and ${recordBound} — transaction throws 'Bus storage is full' past either bound, so board writes and fleet task claims start refusing as the store fills; the store never prunes`,
+        ['phm bus board pending --all', 'phm agents bus status --json']);
+    }
+  }
+
+  const state: UnifiedInboxSourceState = failed === 9 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 9 ? 'missing' : 'healthy';
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 
