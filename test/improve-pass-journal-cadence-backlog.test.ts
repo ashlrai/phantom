@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   PASS_JOURNAL_CADENCE_BACKLOG_MAX_ITEMS,
   PASS_JOURNAL_CADENCE_DAEMON_ALIVE_HOURS,
+  PASS_JOURNAL_CADENCE_EXCLUDED,
   PASS_JOURNAL_CADENCE_SILENCE_HOURS,
   PASS_JOURNAL_CADENCE_WATCHED,
   passJournalCadenceBacklogItems,
@@ -271,5 +272,72 @@ describe('PASS_JOURNAL_CADENCE_WATCHED', () => {
     for (const name of PASS_JOURNAL_CADENCE_WATCHED) {
       expect(name).toMatch(/^improve-[a-z0-9-]+\.jsonl$/);
     }
+  });
+});
+
+describe('pass-journal cadence coverage contract', () => {
+  const IMPROVE_DIR = join(import.meta.dirname, '..', 'src', 'core', 'improve');
+
+  /**
+   * Every improve-*.jsonl journal the src/core/improve/*-pass-journal.ts
+   * modules can write, mapped to the module that writes it. Literal
+   * filenames are matched directly; modules that build
+   * `improve-${name}.jsonl` paths (fleet-evidence, metrics-producer)
+   * are expanded through their exported *NAMES job lists. A module
+   * using the template shape without an exported names array fails
+   * loudly here rather than silently under-counting the universe.
+   */
+  async function discoverPassJournals(): Promise<Map<string, string>> {
+    const found = new Map<string, string>();
+    const files = (await readdir(IMPROVE_DIR)).filter((f) => f.endsWith('-pass-journal.ts')).sort();
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const src = await readFile(join(IMPROVE_DIR, file), 'utf8');
+      for (const m of src.matchAll(/improve-[a-z0-9-]+\.jsonl/g)) {
+        found.set(m[0], file);
+      }
+      if (!src.includes('improve-${')) continue;
+      const names = new Set<string>();
+      for (const m of src.matchAll(/export\s+const\s+\w*NAMES\w*\s*(?::[^=]+)?=\s*\[([^\]]+)\]/g)) {
+        for (const s of m[1]!.matchAll(/'([^']+)'/g)) {
+          if (/^[a-z][a-z0-9-]*$/.test(s[1]!)) names.add(s[1]!);
+        }
+      }
+      expect(names.size,
+        `${file} builds improve-\${name}.jsonl journal paths but exposes no exported *NAMES job list to expand`,
+      ).toBeGreaterThan(0);
+      for (const name of names) found.set(`improve-${name}.jsonl`, file);
+    }
+    return found;
+  }
+
+  it('every pass journal a *-pass-journal.ts module writes is watched or explicitly excluded', async () => {
+    const discovered = await discoverPassJournals();
+    const watched = new Set(PASS_JOURNAL_CADENCE_WATCHED);
+    const excluded = new Set(Object.keys(PASS_JOURNAL_CADENCE_EXCLUDED));
+    const undecided = [...discovered.keys()].filter((j) => !watched.has(j) && !excluded.has(j)).sort();
+    expect(undecided,
+      `new improve-* pass journal(s) with no cadence decision — add each to PASS_JOURNAL_CADENCE_WATCHED (selfImprove+20-tick heartbeat producers) or PASS_JOURNAL_CADENCE_EXCLUDED (with its reason): ${undecided.join(', ')}`,
+    ).toEqual([]);
+  });
+
+  it('watched and excluded journal sets are disjoint', () => {
+    const watched = new Set(PASS_JOURNAL_CADENCE_WATCHED);
+    const overlap = Object.keys(PASS_JOURNAL_CADENCE_EXCLUDED).filter((j) => watched.has(j)).sort();
+    expect(overlap,
+      `journal(s) in both PASS_JOURNAL_CADENCE_WATCHED and PASS_JOURNAL_CADENCE_EXCLUDED — pick one: ${overlap.join(', ')}`,
+    ).toEqual([]);
+  });
+
+  it('every exclusion names a journal a pass-journal module actually writes', async () => {
+    const discovered = await discoverPassJournals();
+    const stale = Object.keys(PASS_JOURNAL_CADENCE_EXCLUDED).filter((j) => !discovered.has(j)).sort();
+    expect(stale,
+      `PASS_JOURNAL_CADENCE_EXCLUDED entries name journals no *-pass-journal.ts module writes — remove or fix: ${stale.join(', ')}`,
+    ).toEqual([]);
+  });
+
+  it('the watched list carries no duplicates', () => {
+    expect(new Set(PASS_JOURNAL_CADENCE_WATCHED).size).toBe(PASS_JOURNAL_CADENCE_WATCHED.length);
   });
 });
