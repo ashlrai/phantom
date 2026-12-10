@@ -1111,7 +1111,7 @@ and a throwing seam reports `unavailable` with a null pending — unknown
 stays unknown, never an open lane passed off as fact; deep links
 `phm devin status --json`, `phm devin connect`) — and READY jobs in
 the dispatch
-router queue that no recorded launch proves ever started (the same
+router queue whose current wait no recorded launch proves started (the same
 `readStuckQueue` read `phm queue stuck` and the desktop Queue view
 serve, so the surfaces can never disagree: work sitting READY in
 `queue/router-queue.md` while every bus, board, feed and coordination
