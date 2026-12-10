@@ -120,9 +120,12 @@ template `it.each` expands at run time. `skipIf`/`runIf` decide at run
 time whether a case executes, never whether it exists, so they count —
 a candidate naming one would still duplicate real coverage. `describe`/
 `suite` containers, dynamic titles, comments, strings and regex
-literals never count. Cases registered through an aliased test function
-(`const myTest = test.extend(...)` then `myTest('...')`) are a stated
-blind spot.
+literals never count. `const` aliases of a test callable resolve
+file-wide by name — `const posixIt = it.skipIf(...)`,
+`const myTest = test.extend(...)`, plain re-exports and chains of them —
+so `posixIt('...')` and `myTest.each(table)('...')` count; `let`/`var`
+bindings, destructured aliases and `describe`-scoped helpers that wrap
+`it` remain a stated blind spot.
 
 The scan is bounded (file count, per-file bytes, total bytes) and skips
 dependency trees, VCS internals and build output; a truncated scan says
