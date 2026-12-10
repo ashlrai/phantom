@@ -109,7 +109,8 @@ describe('ashlr_agent_bus_work_statuses registration', () => {
         status: { type: 'string' }, provider: { type: 'string' }, repo: { type: 'string' },
         key: { type: 'string' },
         since: { type: 'string' }, before: { type: 'string' },
-        contains: { type: 'string' }, claims: { type: 'boolean' }, limit: { type: 'integer' },
+        contains: { type: 'string' }, claims: { type: 'boolean' },
+        open: { type: 'boolean' }, claimable: { type: 'boolean' }, limit: { type: 'integer' },
       },
     });
   });
@@ -130,6 +131,8 @@ describe('ashlr_agent_bus_work_statuses argument gates', () => {
       { before: 5 }, { before: 'bogus' }, { before: null }, { before: '' },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 }, { contains: null },
       { claims: 'yes' }, { claims: 1 }, { claims: 0 }, { claims: null }, { claims: {} },
+      { open: 'yes' }, { open: 1 }, { open: 0 }, { open: null }, { open: {} },
+      { claimable: 'yes' }, { claimable: 1 }, { claimable: 0 }, { claimable: null }, { claimable: {} },
       { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 513 },
     ];
     for (const args of bad) {
@@ -306,6 +309,38 @@ describe('ashlr_agent_bus_work_statuses read', () => {
     expect((await read({ holder: 'nobody' })).statuses).toEqual([]);
     expect((await read({ holder: 'fake-holder', status: 'done' })).statuses.map(row => row.jobId))
       .toEqual(['RQ-DONE']);
+  });
+
+  it('filters by open and claimable candidate rules — both imply the claims join', async () => {
+    record('RQ-OPEN-FREE', { status: 'queued', claimKeys: ['queue:RQ-OPEN-FREE'], updatedAt: NOW });
+    record('RQ-OPEN-MIXED', { status: 'rescheduled', claimKeys: ['repo:fake/repo', 'queue:RQ-OPEN-MIXED'],
+      updatedAt: NOW - 10_000 });
+    record('RQ-OPEN-HELD', { status: 'rescheduled', claimKeys: ['repo:fake/repo'], updatedAt: NOW - 20_000 });
+    record('RQ-OPEN-SCOPELESS', { status: 'queued', claimKeys: [], updatedAt: NOW - 30_000 });
+    record('RQ-DONE', { status: 'done', claimKeys: ['queue:RQ-DONE'], updatedAt: NOW - 40_000 });
+    const claim = { root: fleetRoot, origin: 'resource' as const, key: 'repo:fake/repo', owner: 'fake-holder',
+      leaseMs: 60_000, leaseUntil: NOW + 60_000, sourceId: 'work:fake-claim', now: NOW };
+    expect(acquireCoordination(claim).status).toBe('acquired');
+
+    // open keeps queued/rescheduled rows still declaring claim scope — the
+    // scopeless queued row, the done row and RQ-OPEN-HELD (its only declared
+    // key a complete hold set provably blocks) drop out; RQ-OPEN-MIXED stays
+    // because its queue: key is unheld. claimable keeps only rows whose
+    // claimable verdict is provably true — the same two survivors here
+    // since complete coverage makes the rules coincide.
+    const open = await read({ open: true });
+    expect(open.statuses.map(row => row.jobId)).toEqual(['RQ-OPEN-FREE', 'RQ-OPEN-MIXED']);
+    expect(open['claims']).toMatchObject({ source: 'available', truncated: false });
+    const claimable = await read({ claimable: true });
+    expect(claimable.statuses.map(row => row.jobId)).toEqual(['RQ-OPEN-FREE', 'RQ-OPEN-MIXED']);
+    expect(claimable['claims']).toMatchObject({ source: 'available', truncated: false });
+    const mixed = claimable.statuses.find(row => row.jobId === 'RQ-OPEN-MIXED');
+    expect(mixed).toMatchObject({ claimable: true, heldKeys: ['repo:fake/repo'], freeKeys: ['queue:RQ-OPEN-MIXED'] });
+    // false parses like absent — the unfiltered read, never a refused call.
+    const plain = await read({ open: false, claimable: false });
+    expect(plain.statuses.map(row => row.jobId))
+      .toEqual(['RQ-OPEN-FREE', 'RQ-OPEN-MIXED', 'RQ-OPEN-HELD', 'RQ-OPEN-SCOPELESS', 'RQ-DONE']);
+    expect(plain).not.toHaveProperty('claims');
   });
 
   it('keeps unavailable honest — a damaged registry never reads as an empty list', async () => {
