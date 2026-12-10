@@ -380,7 +380,7 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     usage: 'phm fleet supply [--json] | phm fleet supply --lane <lane> --n <N> [--json] | phm fleet supply --contributor [--n <N>] [--skip <n>] [--json]',
     description: 'Read-only work supply in three modes: bare counts batch launches, skipped work, opened PRs and merges per hour over the last 24 h; --lane <lane> --n <N> suggests READY queue lines for an idle fleet lane from open issues, ROADMAP.md and TODO comments, writing nothing; --contributor [--n <N>] [--skip <n>] lists the same open work as items an outside contributor can pick up on a fork — issue refs carry URLs, a bounded body excerpt, the "Fixes #N" closing guidance and in-flight, assigned, conversation-locked, good-first-issue, triage-hold, not-workable, merged-reference and closed-unmerged-attempt marks; --skip pages the ranked list past the first --n items. Exit 0 report, 2 bad usage.',
     safety: 'read',
-    jsonShape: 'fleet.supply.v1 {known,batches} | fleet.supply-work.v1 {sources,lines,inFlight} | fleet.supply-contributor.v1 {repo,repoUrl,guide,guideUrl,sources,items,inFlight,mergedRefs,unmergedRefs}',
+    jsonShape: 'fleet.supply.v1 {readOnly,known,batches} | fleet.supply-work.v1 {readOnly,sources,lines,inFlight} | fleet.supply-contributor.v1 {readOnly,repo,repoUrl,guide,guideUrl,sources,items,inFlight,mergedRefs,unmergedRefs}',
   },
   {
     usage: 'phm node join|beat|enqueue|plan|pull|renew|complete|release|withdraw|result|list|status|leave [flags] [--json]',
