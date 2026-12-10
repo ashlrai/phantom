@@ -50,15 +50,18 @@
  *     when it resolves consistently with the row's attribution —
  *     author-declared evidence, never a gh-verified claim, and absent
  *     whenever the declaration did not record one.
- *   - deployedToProduction FOLLOWS THE FLEET CONVENTION, WITH ITS
- *     LIMIT RECORDED. Fleet repos' default branch is the sanctioned
- *     production ref and pr-lifecycle sets the flag on that reasoning;
- *     gh's merged list does not record the base ref, so a hypothetical
- *     merge into a non-default base would over-credit — the same
- *     assumption class the fleet channel already records, bounded by
- *     the outside scan's own repo surface. Without the flag no consumer
- *     counts the merge at all, and first-write-wins would make that
- *     loss permanent.
+ *   - deployedToProduction IS THE JOURNALED BASE VERDICT, NOT AN
+ *     ASSUMPTION. The outcome journal records gh's base ref
+ *     (`baseRefName`) and whether it is the repo's recorded default
+ *     branch (`baseIsDefault`) — evidence the sync resolves through
+ *     one bounded `gh api repos/{owner}/{repo}` read per repo with
+ *     surviving outside merges, the same production ref the fleet
+ *     convention names. Only a recorded `baseIsDefault: true` stamps
+ *     the flag on the merge row: a merge into any other recorded base
+ *     (a stacked PR's feature branch) did not reach the production
+ *     ref, and pre-fields rows or unreadable evidence stay unstamped —
+ *     missing deployment evidence earns no shipment credit, and
+ *     first-write-wins would make a guessed stamp permanent.
  *   - AREAS AND USER-FACING ARE THE JOURNALED PATH DERIVATION. The
  *     outcome journal's `areas` carries the surface labels the sync
  *     derived from gh's recorded per-PR file paths through the shared
@@ -244,7 +247,17 @@ export function foldOutsidePrOutcomeJournal(
     }
     candidates.push({
       ...base, kind: 'pr.merged', ts: iso(mergedMs),
-      pr: { ...base.pr, deployedToProduction: true },
+      pr: {
+        ...base.pr,
+        // deployedToProduction is recorded evidence now, not the fleet
+        // convention's assumption: the journal's baseIsDefault verdict
+        // compares gh's recorded base ref against the repo's recorded
+        // default branch. Only a recorded 'true' stamps the flag —
+        // pre-fields rows, unreadable base evidence and merges into
+        // non-default bases all stay unstamped: missing deployment
+        // evidence earns no shipment credit.
+        ...(row.baseIsDefault === true ? { deployedToProduction: true } : {}),
+      },
     });
     // The parser's throughMs bound already proved row.at parseable and
     // not future-dated, so the revert stamp is honest recorded time.

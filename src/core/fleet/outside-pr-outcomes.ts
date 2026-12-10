@@ -65,8 +65,16 @@
  * evidence, the same bounded honesty every field in this read carries;
  * null when the read failed, the PR sat past MAX_CI_READS or gh
  * returned no usable file paths, [] when the recorded paths named no
- * directory. An absent
- * `gh` reports
+ * directory. `baseRefName`/`baseIsDefault` carry the merge's target
+ * evidence: gh's merged list records the base branch each PR merged
+ * into, and one bounded `gh api repos/{owner}/{name}` read per repo
+ * with surviving outside merges records the repo's default branch —
+ * the production ref the fleet convention names — so a merge into the
+ * default branch reads baseIsDefault true, a merge into any other
+ * recorded base (a stacked PR's feature branch) reads false, and
+ * either side unrecorded reads null, an honest unknown rather than
+ * the assumption that every outside merge reached production. An
+ * absent `gh` reports
  * sourceState 'missing'; an unreadable revert ledger marks every revert
  * verdict 'unknown' rather than implying "not reverted"; a missing ledger
  * is a genuine empty evidence set. The per-author and per-agent rollups
@@ -112,7 +120,7 @@ const ENROLLED_SCAN_MAX_PATHS = 256;
 const ENROLLED_ROTATION_MS = 3_600_000;
 const DEFAULT_WINDOW_DAYS = 30;
 const MAX_WINDOW_DAYS = 365;
-const MERGED_PR_FIELDS = 'number,title,author,mergedAt,headRefName,createdAt,latestReviews,reviewDecision,additions,deletions,changedFiles';
+const MERGED_PR_FIELDS = 'number,title,author,mergedAt,headRefName,baseRefName,createdAt,latestReviews,reviewDecision,additions,deletions,changedFiles';
 /**
  * The `gh pr list --state closed` field set for the closures read — the
  * merged list's fields with `closedAt` standing in for `mergedAt` (gh's
@@ -452,7 +460,21 @@ export interface OutsidePrDiffEvidence {
 export interface OutsidePrOutcomeV1 {
   repo: string; number: number; title: string;
   /** gh author login, or null when gh recorded none (ghost author). */
-  author: string | null; head: string; mergedAt: string;
+  author: string | null; head: string;
+  /**
+   * gh's recorded base branch the merge targeted — the ref the change
+   * landed on, never the PR's own head; null when gh returned none.
+   */
+  baseRefName: string | null;
+  /**
+   * Whether `baseRefName` is the repo's recorded default branch — the
+   * production-ref verdict the telemetry fold's deployedToProduction
+   * stamp reads. true on a recorded match, false on a recorded
+   * mismatch, null when either side was unrecorded (pre-field gh rows,
+   * an absent or failed `gh api` read): unknown, never guessed.
+   */
+  baseIsDefault: boolean | null;
+  mergedAt: string;
   /** When the PR opened (ISO), or null when gh recorded none — open→merge latency needs both stamps. */
   createdAt: string | null;
   /** gh's review evidence for the merge; null when gh returned no parseable review fields. */
@@ -488,6 +510,13 @@ export interface OutsidePrOutcomeRepoV1 {
   listed: number;
   /** True when gh's --limit may have cut the merged list short. */
   hitLimit: boolean;
+  /**
+   * The repo's default branch per one bounded `gh api repos/{owner}/{name}`
+   * read — paid only when outside merges survived the window/author
+   * filters; null when the read failed, gh is absent or nothing
+   * survived, an honest unknown rather than a guessed production ref.
+   */
+  defaultBranch: string | null;
   prs: OutsidePrOutcomeV1[];
 }
 
@@ -650,7 +679,7 @@ function isoTime(value: unknown): string | null {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
-interface RawMergedPr { number: number; title: string; author: string | null; head: string; mergedAt: string; createdAt: string | null; reviews: OutsidePrReviewEvidence | null; diff: OutsidePrDiffEvidence | null }
+interface RawMergedPr { number: number; title: string; author: string | null; head: string; baseRefName: string | null; mergedAt: string; createdAt: string | null; reviews: OutsidePrReviewEvidence | null; diff: OutsidePrDiffEvidence | null }
 
 const REVIEW_DECISIONS: ReadonlySet<string> = new Set(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']);
 /** Check conclusions/states that mark a failed head check — the same set cloud/tracker.ts's parseOutcome applies. */
@@ -773,6 +802,7 @@ function parseMergedList(parsed: unknown): RawMergedPr[] {
     if (n === null || title === null || head === null || mergedAt === null) continue;
     out.push({
       number: n, title, author: authorLogin(raw['author']), head, mergedAt,
+      baseRefName: text(raw['baseRefName']),
       createdAt: isoTime(raw['createdAt']), reviews: parseReviewEvidence(raw), diff: parseDiffEvidence(raw),
     });
   }
@@ -938,23 +968,37 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
   const agentCounts = new Map<string | null, { prs: number; reverted: number; kept: number; unknown: number }>();
   result.repos = await mapConcurrent(scanEntries, 4, async ([repo, cwd]) => {
     const listed = safeJson(await gh(cwd, ['pr', 'list', '--state', 'merged', '--limit', String(limit), '--json', MERGED_PR_FIELDS]));
-    if (!Array.isArray(listed)) return { repo, state: 'degraded' as const, listed: 0, hitLimit: false, prs: [] };
+    if (!Array.isArray(listed)) return { repo, state: 'degraded' as const, listed: 0, hitLimit: false, defaultBranch: null, prs: [] };
     const rows = parseMergedList(listed);
     const outside = rows.filter(
       (pr) => !pr.head.startsWith(FLEET_BRANCH_PREFIX) && !FLEET_BOT_LOGINS.has((pr.author ?? '').toLowerCase()));
-    const prs: OutsidePrOutcomeV1[] = outside
+    const surviving = outside
       .filter((pr) => Date.parse(pr.mergedAt) >= sinceMs
         && (authorWanted === null || (pr.author ?? '').toLowerCase() === authorWanted))
-      .sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt) || b.number - a.number)
-      .map((pr) => {
-        const reverted: OutsidePrRevertVerdict = !revertKnown ? 'unknown' : revertedKeys.has(prKey(repo, pr.number)) ? 'yes' : 'no';
-        return {
-          repo, number: pr.number, title: pr.title, author: pr.author, head: pr.head, mergedAt: pr.mergedAt,
-          createdAt: pr.createdAt, reviews: pr.reviews, ci: null, diff: pr.diff, areas: null,
-          agent: outsidePrAgentAttribution(pr.head, pr.author), model: null, reverted,
-        };
-      });
-    return { repo, state: 'healthy' as const, listed: rows.length, hitLimit: rows.length >= limit, prs };
+      .sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt) || b.number - a.number);
+    // gh's merged list records each PR's base ref but not which ref is the
+    // repo's production branch. One bounded `gh api` read per repo with
+    // surviving outside merges supplies the default branch, so the
+    // journaled baseIsDefault verdict — and the deployedToProduction
+    // stamp it feeds — rests on recorded evidence instead of the fleet
+    // convention's blind assumption. An absent or unparseable read
+    // stays null: unknown, never a guessed production ref.
+    let defaultBranch: string | null = null;
+    if (surviving.length > 0) {
+      const info = safeJson(await gh(cwd, ['api', `repos/${repo}`]));
+      if (isRecord(info)) defaultBranch = text(info['default_branch']);
+    }
+    const prs: OutsidePrOutcomeV1[] = surviving.map((pr) => {
+      const reverted: OutsidePrRevertVerdict = !revertKnown ? 'unknown' : revertedKeys.has(prKey(repo, pr.number)) ? 'yes' : 'no';
+      return {
+        repo, number: pr.number, title: pr.title, author: pr.author, head: pr.head, mergedAt: pr.mergedAt,
+        baseRefName: pr.baseRefName,
+        baseIsDefault: pr.baseRefName !== null && defaultBranch !== null ? pr.baseRefName === defaultBranch : null,
+        createdAt: pr.createdAt, reviews: pr.reviews, ci: null, diff: pr.diff, areas: null,
+        agent: outsidePrAgentAttribution(pr.head, pr.author), model: null, reverted,
+      };
+    });
+    return { repo, state: 'healthy' as const, listed: rows.length, hitLimit: rows.length >= limit, defaultBranch, prs };
   });
   if (result.repos.some((repo) => repo.state === 'degraded')) degrade();
 

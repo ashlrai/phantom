@@ -70,7 +70,15 @@
  * real "recorded paths named no directory" answer, never missing
  * evidence. gh caps `files` at 100 entries, so a larger diff's areas
  * are partial by construction — bounded evidence, same as every other
- * field in the row.
+ * field in the row. `baseRefName` is gh's recorded base branch the
+ * merge targeted and `baseIsDefault` the verdict the sync resolved it
+ * against — the repo's `gh api`-recorded default branch, the
+ * production ref the fleet convention names — true on a recorded
+ * match, false on a recorded mismatch (a stacked merge into a feature
+ * branch), null when either side was unrecorded; both stay null on
+ * pre-fields rows until the sync's next pass rewrites them once, and
+ * the telemetry fold stamps deployedToProduction only on a recorded
+ * true — missing deployment evidence earns no shipment credit.
  */
 import { join } from 'node:path';
 
@@ -144,6 +152,20 @@ export interface OutsidePrOutcomeJournalRow {
    * surface recorded" answer.
    */
   areas: string[] | null;
+  /**
+   * gh's recorded base branch the merge targeted — the ref the change
+   * landed on, never the PR's own head; null when the row carries none
+   * (pre-fields rows, gh gaps) or the record is malformed.
+   */
+  baseRefName: string | null;
+  /**
+   * Whether `baseRefName` is the repo's recorded default branch at
+   * journal time — the deployment verdict the telemetry fold's
+   * deployedToProduction stamp reads. true on a recorded match, false
+   * on a recorded mismatch, null when either side was unrecorded;
+   * absent or non-boolean records read null, never guessed.
+   */
+  baseIsDefault: boolean | null;
   reverted: OutsidePrRevertVerdict;
 }
 
@@ -214,6 +236,8 @@ export interface OutsidePrScanJournalRow {
 const VERDICTS: ReadonlySet<string> = new Set(['yes', 'no', 'unknown']);
 /** Recorded attribution labels — agent slugs and declared model labels — share one bounded lowercase shape; anything else reads as absent, never carried raw. */
 const AGENT_SLUG = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+/** Bound on a journaled base-branch name — git refnames are far longer in pathological cases, but a recorded base beyond this is not evidence worth carrying raw. */
+const MAX_BRANCH_NAME_CHARS = 256;
 const SOURCE_STATES: ReadonlySet<string> = new Set(['healthy', 'missing', 'degraded']);
 const REPO_STATES: ReadonlySet<string> = new Set(['healthy', 'degraded']);
 const REVERT_LEDGER_STATES: ReadonlySet<string> = new Set(['read', 'missing', 'unreadable']);
@@ -298,6 +322,8 @@ function parseOutcomeRow(row: Record<string, unknown>): OutsidePrOutcomeJournalR
   const ci = typeof ciRaw === 'string' && CI_VERDICTS.has(ciRaw) ? ciRaw as OutsidePrCiVerdict : null;
   const diff = row['diff'] === undefined || row['diff'] === null ? null : parseDiffRow(row['diff']);
   const areas = row['areas'] === undefined || row['areas'] === null ? null : parseAreasRow(row['areas']);
+  const baseRefRaw = row['baseRefName'];
+  const baseIsDefaultRaw = row['baseIsDefault'];
   return {
     v: 1,
     kind: OUTSIDE_PR_OUTCOME_SCHEMA,
@@ -314,6 +340,8 @@ function parseOutcomeRow(row: Record<string, unknown>): OutsidePrOutcomeJournalR
     ci,
     diff,
     areas,
+    baseRefName: typeof baseRefRaw === 'string' && baseRefRaw !== '' && baseRefRaw.length <= MAX_BRANCH_NAME_CHARS ? baseRefRaw : null,
+    baseIsDefault: typeof baseIsDefaultRaw === 'boolean' ? baseIsDefaultRaw : null,
     reverted: reverted as OutsidePrRevertVerdict,
   };
 }

@@ -274,6 +274,69 @@ describe('listOutsidePrOutcomes', () => {
     expect(byNumber.get(55)?.diff).toBeNull();
   });
 
+  it('records each merge\'s base ref and resolves the repo default branch once', async () => {
+    const rows = [
+      { number: 70, title: 'on default', author: { login: 'ext-dev' }, headRefName: 'fix/a', mergedAt: '2026-11-15T00:00:00Z', baseRefName: 'master' },
+      { number: 71, title: 'stacked', author: { login: 'ext-dev' }, headRefName: 'fix/b', mergedAt: '2026-11-14T00:00:00Z', baseRefName: 'feature/parent' },
+      // No baseRefName field at all → honest unknowns, never a guessed verdict.
+      { number: 72, title: 'no base field', author: { login: 'ext-dev' }, headRefName: 'fix/c', mergedAt: '2026-11-13T00:00:00Z' },
+    ];
+    const apiCalls: string[] = [];
+    const gh: NonNullable<ListOutsidePrOutcomesOptions['gh']> = async (_cwd, args) => {
+      const key = args.join(' ');
+      if (key === '--version') return 'gh version 2.99.0';
+      if (key.startsWith('pr list')) return JSON.stringify(rows);
+      if (key.startsWith('api ')) {
+        apiCalls.push(key);
+        return JSON.stringify({ default_branch: 'master' });
+      }
+      return null;
+    };
+    const result = await listOutsidePrOutcomes(await fixtureOpts({ gh }));
+    const repo = result.repos[0]!;
+    expect(repo.defaultBranch).toBe('master');
+    // One bounded repo read per repo with surviving outside merges — not per PR.
+    expect(apiCalls).toEqual(['api repos/acme/widgets']);
+    const byNumber = new Map(repo.prs.map((pr) => [pr.number, pr]));
+    expect(byNumber.get(70)).toMatchObject({ baseRefName: 'master', baseIsDefault: true });
+    expect(byNumber.get(71)).toMatchObject({ baseRefName: 'feature/parent', baseIsDefault: false });
+    expect(byNumber.get(72)).toMatchObject({ baseRefName: null, baseIsDefault: null });
+  });
+
+  it('keeps the base verdict unknown when the default-branch read fails or nothing survives', async () => {
+    const rows = [
+      { number: 70, title: 'on default', author: { login: 'ext-dev' }, headRefName: 'fix/a', mergedAt: '2026-11-15T00:00:00Z', baseRefName: 'master' },
+    ];
+    const gh: NonNullable<ListOutsidePrOutcomesOptions['gh']> = async (_cwd, args) => {
+      const key = args.join(' ');
+      if (key === '--version') return 'gh version 2.99.0';
+      if (key.startsWith('pr list')) return JSON.stringify(rows);
+      if (key.startsWith('api ')) return 'not json';
+      return null;
+    };
+    const result = await listOutsidePrOutcomes(await fixtureOpts({ gh }));
+    expect(result.repos[0]!.defaultBranch).toBeNull();
+    expect(result.repos[0]!.prs[0]).toMatchObject({ baseRefName: 'master', baseIsDefault: null });
+
+    // A repo whose merged list holds only fleet work never pays the
+    // default-branch read — there is no outside merge to judge.
+    const apiCalls: string[] = [];
+    const fleetOnly = await listOutsidePrOutcomes(await fixtureOpts({
+      gh: async (_cwd, args) => {
+        const key = args.join(' ');
+        if (key === '--version') return 'gh version 2.99.0';
+        if (key.startsWith('pr list')) return JSON.stringify([
+          { number: 8, title: 'fleet bridge', author: { login: 'ext-dev' }, headRefName: 'codex-bridge/RQ-FAKE-1', mergedAt: '2026-11-16T00:00:00Z' },
+        ]);
+        if (key.startsWith('api ')) { apiCalls.push(key); return '{}'; }
+        return null;
+      },
+    }));
+    expect(fleetOnly.repos[0]!.prs).toEqual([]);
+    expect(fleetOnly.repos[0]!.defaultBranch).toBeNull();
+    expect(apiCalls).toEqual([]);
+  });
+
   it('reads bounded per-PR check-rollup CI verdicts for surviving outside PRs only', async () => {
     const rows = [
       { number: 40, title: 'green', author: { login: 'ext-dev' }, headRefName: 'fix/a', mergedAt: '2026-11-15T00:00:00Z' },

@@ -88,7 +88,7 @@ const outcomeRow = (
   v: 1, kind: OUTSIDE_PR_OUTCOME_SCHEMA, at: AT,
   repo, number, title: `fix ${number}`, author: 'ext-dev', agent: 'devin', model: null,
   mergedAt, createdAt: null, reviews: null, ci: null, diff: null,
-  areas: ['src/core'], reverted: verdict, ...over,
+  areas: ['src/core'], baseRefName: null, baseIsDefault: null, reverted: verdict, ...over,
 });
 
 const closedRow = (

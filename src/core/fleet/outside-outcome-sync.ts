@@ -34,10 +34,12 @@
  *     declared model label arriving or changing on the same evidence
  *     rule, or
  *     the merge's open timestamp / review evidence / CI verdict /
- *     recorded diff size / area labels changing as gh reports them (a
- *     review landing after merge, a bounded evidence read arriving
- *     late, or a row journaled before the fields existed being
- *     rewritten once).
+ *     recorded diff size / area labels / recorded base branch and its
+ *     default-branch verdict changing as gh reports them (a review
+ *     landing after merge, a bounded evidence read arriving late, the
+ *     repo's `gh api` default-branch read landing after the row was
+ *     first journaled, or a row journaled before the fields existed
+ *     being rewritten once).
  *     An unchanged evidence tuple appends nothing, so steady state
  *     costs one scan row per pass.
  *   - SCAN ROW IS THE RECEIPT. Every pass that got a real gh read
@@ -127,13 +129,17 @@ function skipped(
  * The mutable evidence one outcome row records, as the dedup compares it:
  * the revert verdict plus the recorded agent attribution and declared
  * model label, the merge's
- * open timestamp, review evidence, CI verdict, recorded diff size and
- * area labels. gh's fields are frozen at merge except reviews (a review
+ * open timestamp, review evidence, CI verdict, recorded diff size,
+ * area labels, recorded base branch and its default-branch verdict.
+ * gh's fields are frozen at merge except reviews (a review
  * can land after merge), ci, agent, model and areas (the bounded per-PR
  * evidence read can fail, arrive after the row was first journaled, or
  * newly fill the declared "Agent used:" line / its model aside / file-path labels on a
- * row journaled before those reads existed) and diff (a row journaled
- * before the fields existed gets its first recorded triple once), so
+ * row journaled before those reads existed), diff (a row journaled
+ * before the fields existed gets its first recorded triple once) and
+ * the base pair (the merged list's baseRefName arrives with the field
+ * itself, the `gh api` default-branch read can land or recover on a
+ * later pass), so
  * any change here is a real evidence change worth a new row —
  * last-line-wins keeps the newest.
  */
@@ -146,11 +152,14 @@ function outcomeEvidence(row: {
   ci: OutsidePrOutcomeJournalRow['ci'];
   diff: OutsidePrOutcomeJournalRow['diff'];
   areas: OutsidePrOutcomeJournalRow['areas'];
+  baseRefName: OutsidePrOutcomeJournalRow['baseRefName'];
+  baseIsDefault: OutsidePrOutcomeJournalRow['baseIsDefault'];
 }): string {
   return JSON.stringify([
     row.reverted, row.agent ?? null, row.model ?? null, row.createdAt, row.reviews?.decision ?? null, row.reviews?.latest ?? null, row.ci ?? null,
     row.diff === null ? null : [row.diff.additions, row.diff.deletions, row.diff.changedFiles],
     row.areas ?? null,
+    row.baseRefName ?? null, row.baseIsDefault ?? null,
   ]);
 }
 
@@ -176,6 +185,12 @@ function outcomeJournalRow(at: string, repo: string, pr: OutsidePrOutcomeV1): Ou
     ci: pr.ci,
     diff: pr.diff,
     areas: pr.areas,
+    // The merge's recorded target: gh's base ref plus the repo's
+    // default-branch verdict the outcomes read resolved — the
+    // deployment evidence the telemetry fold stamps on, never an
+    // assumption that every outside merge reached production.
+    baseRefName: pr.baseRefName,
+    baseIsDefault: pr.baseIsDefault,
     reverted: pr.reverted,
   };
 }
