@@ -109,13 +109,20 @@ the file.
 
 What counts as a case: a call to `it`, `test`, `xit` or `xtest` —
 including vitest's member forms (`it.each(table)(...)`, `it.skip(...)`,
-`test.todo(...)`, `test.extend(fixtures)(...)`) — whose first argument
-is a string literal or a no-substitution template literal. The title is
-the literal's cooked text: the exact test title, or the printf-style
-template `it.each` expands at run time. `describe`/`suite` containers,
-dynamic titles, comments, strings and regex literals never count. Cases
-registered through an aliased test function (`const myTest =
-test.extend(...)` then `myTest('...')`) are a stated blind spot.
+`test.todo(...)`, `test.extend(fixtures)(...)`, the conditional
+`it.skipIf(cond)(...)`/`test.runIf(cond)(...)` gates, and the
+fixture-scoped `test.override(fixtures)(...)`/`test.scoped(fixtures)(...)`
+chains, which may interleave calls and members such as
+`it.skipIf(c).each(table)('title')`) — whose first argument is a string
+literal or a no-substitution template literal. The title is the
+literal's cooked text: the exact test title, or the printf-style
+template `it.each` expands at run time. `skipIf`/`runIf` decide at run
+time whether a case executes, never whether it exists, so they count —
+a candidate naming one would still duplicate real coverage. `describe`/
+`suite` containers, dynamic titles, comments, strings and regex
+literals never count. Cases registered through an aliased test function
+(`const myTest = test.extend(...)` then `myTest('...')`) are a stated
+blind spot.
 
 The scan is bounded (file count, per-file bytes, total bytes) and skips
 dependency trees, VCS internals and build output; a truncated scan says
