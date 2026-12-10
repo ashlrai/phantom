@@ -79,7 +79,7 @@ import type { AgentMessageKind } from '../fleet/agent-messages.js';
 import { conversationScope, readAgentConversations, waitingRequest, type AgentConversations, type Conversation, type ConversationScope } from '../fleet/agent-conversations.js';
 import { plainAge } from '../fleet/agent-conversation-model.js';
 import { BUS_FEED_OPEN_STATUSES, busWorkFeedClaimOverlapIndex, busWorkFeedHoldIndex, busWorkFeedJobCitesEnvelope, busWorkFeedJobHold, busWorkFeedJobSearchText, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher,
-  busWorkJobDispatch, busWorkJobResultSuffix, readBusWorkFeed, type BusWorkFeedHold, type BusWorkFeedHoldCoverage, type BusWorkFeedJob,
+  busWorkJobDivergedResult, busWorkJobDispatch, busWorkJobResultSuffix, readBusWorkFeed, type BusWorkFeedHold, type BusWorkFeedHoldCoverage, type BusWorkFeedJob,
   type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { agentWakeClaimHolderSuffix, agentWakeMessageSuffix, busBodyFallbackSummary, busBodyInReplyToMatch, busBodyJobIds, busBodyJobId, busBodyJobMatch,
   busBodySummary, busInboxJobMarker, busReadContains, busReadContainsMatch, jobAnnotationFromFeed, readAgentInbox, readAgentWakes,
@@ -865,6 +865,30 @@ export interface BusWorkMineOptions {
    * section's count stays the filtered total, never the unfiltered
    * one. */
   key?: string;
+  /** Keep only the feed jobs whose newest retained `work.result`
+   * citation diverges from the job's last status move — the same
+   * `busWorkJobDivergedResult` verdict `work feed --diverged`,
+   * `claim list --diverged`, `claim-next --diverged`, the peers
+   * work-feed read and the unified inbox's reconciliation items
+   * share: a terminal outcome (`complete`/`failed`) reported NEWER
+   * than the job's `updatedAt` while the job still reads open, so
+   * the dispatch already answered and only the announcer can post
+   * the `work.status` that reconciles it. `jobs`/`announced` keep
+   * only the flagged feed jobs; every other section carries no
+   * result-vs-status divergence evidence the digest can prove — a
+   * `statuses` row is a registry record with no result citation,
+   * the pending-work and mail sections are envelope-level reads,
+   * and the board/thread/registry/context sections have no feed-job
+   * projection at all — so those sections stay unfiltered, the same
+   * "unknown stays unfiltered" rule every section-scoped filter
+   * follows. Needs no claims join: the verdict reads each job's own
+   * citations. The marker rides every read, filter or not: a
+   * `jobs`/`announced` item whose verdict fires carries
+   * `diverged: true` and its human line a trailing ` diverged`, so
+   * an unfiltered digest still shows which feed jobs await
+   * reconciliation, and an applied filter echoes `diverged` for JSON
+   * consumers and the human header. */
+  diverged?: boolean;
   /** Injectable clock, frozen once so every section reads the same instant. */
   now?: () => number;
 }
@@ -903,6 +927,8 @@ export interface BusWorkMineJob extends BusWorkFeedJob {
    * coverage the list is the shown lower bound, the same honesty `heldKeys`
    * keeps. Fencing tokens and lease source ids never leave the store. */
   holders: BusWorkMineJobHold[] | null;
+  /** Present only when the job's newest retained `work.result` citation reports a terminal outcome (`complete`/`failed`) newer than the job's last status move while the job still reads open — the `busWorkJobDivergedResult` verdict `work feed --diverged`, `claim list --diverged`, `claim-next --diverged` and the unified inbox's reconciliation items share: the dispatch already answered and only the announcer can post the `work.status` that reconciles it. Absent otherwise — never a `false` passed off as a verdict. */
+  diverged?: true;
 }
 
 export interface BusWorkMineAgent {
@@ -1067,6 +1093,8 @@ export interface BusWorkMineAnnouncedJob extends BusWorkFeedJob {
    * lease without a `claim list --jobs` read. Null when hold coverage is
    * `unknown`; under `truncated` the list is the shown lower bound. */
   holders: BusWorkMineJobHold[] | null;
+  /** Present only when the job's newest retained `work.result` citation reports a terminal outcome (`complete`/`failed`) newer than the job's last status move while the job still reads non-terminal — the same `busWorkJobDivergedResult` verdict the jobs section marks, so the announcer sees which of its live announcements await the status reconciliation only it can post. Absent otherwise — never a `false` passed off as a verdict. */
+  diverged?: true;
 }
 
 /** The feed jobs the agent announced that have not reached a terminal state. */
@@ -2153,6 +2181,8 @@ export type BusWorkMineResult =
       with?: string;
       /** The claim-key filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
       key?: string;
+      /** The divergence filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
+      diverged?: true;
       claims: BusWorkMineClaims; claimDrift: BusWorkMineClaimDrift;
       jobs: BusWorkMineJobs; announced: BusWorkMineAnnounced; statuses: BusWorkMineStatuses;
       next: BusWorkMineNext;
@@ -2265,7 +2295,8 @@ export function busWorkMineJobAnnotation(
   addressed: boolean, announced = false, holds?: readonly BusWorkFeedHold[],
 ): BusWorkMineJob {
   return { ...job, addressed, announced, ...busWorkFeedJobHold(job, held, coverage),
-    holders: busWorkMineHolders(holds, coverage) };
+    holders: busWorkMineHolders(holds, coverage),
+    ...(busWorkJobDivergedResult(job) === undefined ? {} : { diverged: true as const }) };
 }
 
 /**
@@ -2292,7 +2323,8 @@ export function busWorkMineAnnouncedAnnotation(
     : coverage === 'unknown' || coverage === 'truncated' ? null
     : false;
   return { ...rest, held: heldState, heldKeys, freeKeys,
-    holders: busWorkMineHolders(holds, coverage) };
+    holders: busWorkMineHolders(holds, coverage),
+    ...(busWorkJobDivergedResult(job) === undefined ? {} : { diverged: true as const }) };
 }
 
 /**
@@ -2349,7 +2381,7 @@ function jobsSection(feed: BusWorkFeedReadResult, agent: string, root: string | 
   jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number, channelPrefix?: string,
   from?: string, excludeFrom?: string, envelopeId?: string, bodyKind?: string,
   resultOutcome?: WorkResultOutcome, topic?: string, withPeer?: string,
-  priority?: BusPriority, key?: string): BusWorkMineJobs {
+  priority?: BusPriority, key?: string, diverged?: boolean): BusWorkMineJobs {
   if (feed.status === 'refused') return { status: 'refused', reason: feed.reason, receipts: feed.receipts,
     skipped: feed.skipped,
     ...(feed.receipt === undefined ? {} : { receipt: feed.receipt }) };
@@ -2388,7 +2420,11 @@ function jobsSection(feed: BusWorkFeedReadResult, agent: string, root: string | 
       (bodyKind === undefined || busWorkFeedJobCitesBodyKind(job, bodyKind)) &&
       (resultOutcome === undefined || busWorkFeedJobCitesResultOutcome(job, resultOutcome)) &&
       (priority === undefined || job.priority === priority) &&
-      (key === undefined || job.claimKeys.some(declared => claimKeysOverlap(key, declared))))
+      (key === undefined || job.claimKeys.some(declared => claimKeysOverlap(key, declared))) &&
+      // `--diverged` keeps only the jobs whose newest terminal `work.result`
+      // postdates the last status move — the same verdict the item marker
+      // reports, so the filter never hides a job the marker would not flag.
+      (diverged !== true || busWorkJobDivergedResult(job) !== undefined))
     .sort((a, b) => b.updatedAt - a.updatedAt);
   // `addressed` is the pending-work rule the feed `--to` filter and the
   // next/handoffs sections share: identity labels plus member `group:`
@@ -2431,7 +2467,7 @@ function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: stri
   jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number, channelPrefix?: string,
   from?: string, excludeFrom?: string, envelopeId?: string, bodyKind?: string,
   resultOutcome?: WorkResultOutcome, topic?: string, withPeer?: string,
-  priority?: BusPriority, key?: string): BusWorkMineAnnounced {
+  priority?: BusPriority, key?: string, diverged?: boolean): BusWorkMineAnnounced {
   if (feed.status === 'refused') return { status: 'refused', reason: feed.reason, receipts: feed.receipts,
     skipped: feed.skipped,
     ...(feed.receipt === undefined ? {} : { receipt: feed.receipt }) };
@@ -2467,7 +2503,12 @@ function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: stri
       (bodyKind === undefined || busWorkFeedJobCitesBodyKind(job, bodyKind)) &&
       (resultOutcome === undefined || busWorkFeedJobCitesResultOutcome(job, resultOutcome)) &&
       (priority === undefined || job.priority === priority) &&
-      (key === undefined || job.claimKeys.some(declared => claimKeysOverlap(key, declared))))
+      (key === undefined || job.claimKeys.some(declared => claimKeysOverlap(key, declared))) &&
+      // `--diverged` keeps only the announcements whose newest terminal
+      // `work.result` postdates the last status move — the same verdict
+      // the item marker reports, and the section where the announcer
+      // actually sees its own pending reconciliations.
+      (diverged !== true || busWorkJobDivergedResult(job) !== undefined))
     .sort((a, b) => b.updatedAt - a.updatedAt);
   return { status: 'ok', matched: live.length,
     items: live.slice(0, WORK_MINE_ANNOUNCED_MAX)
@@ -3942,10 +3983,10 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   const feed = readBusWorkFeed({ root: options.root, now: () => nowMs, claims: true });
   const jobs = jobsSection(feed, agent, options.root, options.job, contains, sinceMs, beforeMs, channelPrefix,
     options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with,
-    options.priority, options.key);
+    options.priority, options.key, options.diverged);
   const announced = announcedSection(feed, agent, options.root, options.job, contains, sinceMs, beforeMs, channelPrefix,
     options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with,
-    options.priority, options.key);
+    options.priority, options.key, options.diverged);
   // The durable status registry covers the announced side the feed can no
   // longer project — the same coordination read `agents bus status` counts
   // and `agents bus work statuses` lists, at the digest's frozen instant.
@@ -4354,6 +4395,7 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     ...(options.thread === undefined ? {} : { thread: options.thread }),
     ...(options.with === undefined ? {} : { with: options.with }),
     ...(options.key === undefined ? {} : { key: options.key }),
+    ...(options.diverged === true ? { diverged: true as const } : {}),
     claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies,
     threads, awaiting, blocked, wakes, inbox, mailbox, board,
     workBoard, sessions, subagents, coordination, channels, sendGate, orgOutbox, busMirror };
@@ -5071,7 +5113,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     (result.result === undefined ? '' : ` result=${result.result}`) +
     (result.thread === undefined ? '' : ` thread=${result.thread}`) +
     (result.with === undefined ? '' : ` with=${result.with}`) +
-    (result.key === undefined ? '' : ` key=${result.key}`));
+    (result.key === undefined ? '' : ` key=${result.key}`) +
+    (result.diverged === true ? ' diverged' : ''));
 
   const claims = result.claims;
   if (claims.status !== 'ok') {
@@ -5125,7 +5168,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         `claimable=${claimable} addressed=${job.addressed} announced=${job.announced} owner=${job.owner} repo=${job.repo}` +
         `${job.priority === undefined ? '' : ` priority=${job.priority}`}${busWorkJobDispatch(job.dispatch)} ` +
         `free=${keys(job.freeKeys)} held=${keys(job.heldKeys)} holders=${mineHolders(job.holders)} post=${job.postId}` +
-        `${job.statusId === null ? '' : ` status=${job.statusId}`}${busWorkJobResultSuffix(job)}`);
+        `${job.statusId === null ? '' : ` status=${job.statusId}`}${busWorkJobResultSuffix(job)}` +
+        `${job.diverged === true ? ' diverged' : ''}`);
     }
   }
 
@@ -5150,7 +5194,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         `${job.priority === undefined ? '' : ` priority=${job.priority}`}${busWorkJobDispatch(job.dispatch)} keys=${keys} ` +
         `held=${held} free=${keyList(job.freeKeys)} heldkeys=${keyList(job.heldKeys)} holders=${mineHolders(job.holders)} ` +
         `updated=${new Date(job.updatedAt).toISOString()} post=${job.postId}` +
-        `${job.statusId === null ? '' : ` status=${job.statusId}`}${busWorkJobResultSuffix(job)}`);
+        `${job.statusId === null ? '' : ` status=${job.statusId}`}${busWorkJobResultSuffix(job)}` +
+        `${job.diverged === true ? ' diverged' : ''}`);
     }
   }
 

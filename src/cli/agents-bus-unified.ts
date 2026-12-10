@@ -80,7 +80,7 @@ ashlr agents bus work statuses [--job <id>] [--owner <agent>] [--exclude-owner <
 ashlr agents bus work claims [--state <${BUS_WORK_CLAIM_STATES.join('|')}>] [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>] [--job <id>] [--key <claimKey>] [--body-kind <kind>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_CLAIMS_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work claim --job <id> --lease-ms <1..3600000> [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]
 ashlr agents bus work claim-next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--job <id>] [--key <claimKey>] [--repo <owner/name>] [--provider <p>] [--priority P0..P3] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--with <peer>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]
-ashlr agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--thread <t>] [--key <claimKey>] [--no-seats] [--frame <cli>]
+ashlr agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--thread <t>] [--key <claimKey>] [--diverged] [--no-seats] [--frame <cli>]
 ashlr agents bus work next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--id <envelope-id>] [--in-reply-to <id>] [--body-kind <kind>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--wait-ms <1..300000>] [--frame <cli>]
 ashlr agents bus status [--frame <cli>]
 Common: [--root <abs>] [--json]. <agent> is a handle, agent:<handle>, agt_ id or alias;
@@ -1125,7 +1125,27 @@ identities —
 and
 seats carry no exchange endpoint pair and stay unfiltered; a peer
 nothing on the bus carries is an honest empty match and every count
-stays the filtered total. --frame on work mine prints the
+stays the filtered total. --diverged on work mine keeps only the feed
+jobs whose newest retained work.result citation reports a terminal
+outcome (complete/failed) newer than the job's last status move while
+the job still reads open — the same busWorkJobDivergedResult verdict
+work feed --diverged, claim list --diverged, claim-next --diverged and
+the unified inbox's reconciliation items apply — so "which of my
+announced jobs already reported an outcome but never got the
+work.status that reconciles them" is one filtered digest read needing
+no claims join: jobs and announced keep only the flagged feed jobs,
+while every other section carries no result-vs-status divergence
+evidence the digest can prove — a statuses row is a registry record
+with no result citation, the pending-work and mail sections are
+envelope-level reads, and the board, thread, registry and context
+sections have no feed-job projection at all — so those stay
+unfiltered, the same "unknown stays unfiltered" rule every
+section-scoped filter follows. The marker rides every read, filter or
+not: a jobs or announced item whose verdict fires carries
+diverged:true in JSON and a trailing " diverged" on its human line, so
+an unfiltered digest still shows which feed jobs await reconciliation,
+and an applied filter echoes diverged in the header and result.
+--frame on work mine prints the
 digest as the same bounded block the inbox, channel-read and wakes
 --frame reads produce — BEGIN/END UNTRUSTED AGENT BUS WORK DIGEST
 markers, the same scrub and 32 KiB clip bound with the cut stated — so a
@@ -2383,6 +2403,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           ...(resultOutcome === undefined ? {} : { result: resultOutcome }),
           ...(thread === undefined ? {} : { thread }),
           ...(key === undefined ? {} : { key }),
+          ...(p.bools.has('--diverged') ? { diverged: true } : {}),
           ...(p.bools.has('--no-seats') ? { includeSeats: false } : {}) });
       if (result.status !== 'ok') {
         out(json ? JSON.stringify(result) : `${result.status}: ${result.reason}`);

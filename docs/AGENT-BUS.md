@@ -2323,7 +2323,7 @@ otherwise — `capped` included, since the budget stop is not the proven dry
 well. Claims still coordinate scope only — holding one never permits
 a merge, a push, or spending.
 
-**Per-agent work view.** `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--key <claimKey>] [--no-seats] [--frame <cli>]` is the read-only
+**Per-agent work view.** `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--key <claimKey>] [--diverged] [--no-seats] [--frame <cli>]` is the read-only
 digest that answers "what is pending for this agent" in one call: the live
 coordination claims it holds under any of its labels (with the
 announced jobs each claim's keys block — the reverse of `work feed --claims`,
@@ -3189,7 +3189,18 @@ label resolves to it — the agent posted them and owns their status reports,
 so the digest distinguishes driveable announcements from claimable work. Each job also
 carries the feed's `postId`/`statusId` envelope citations plus any
 `work.result` report, so the digest
-names the `agents bus show` handles behind every open job. The same feed
+names the `agents bus show` handles behind every open job. A job whose
+newest retained `work.result` citation reports a terminal outcome
+(`complete`/`failed`) newer than its last status move while it still
+reads non-terminal carries `diverged: true` — the same
+`busWorkJobDivergedResult` verdict `work feed --diverged`, `claim list
+--diverged`, `claim-next --diverged` and the unified inbox's
+reconciliation items share: the dispatch already answered and only the
+announcer can post the `work.status` that reconciles it — on `jobs` and
+`announced` items alike (`diverged: true` in JSON, a trailing
+` diverged` on the human line), never a `false` passed off as a verdict;
+a job already `done`/`failed`/`terminated`, or whose newest result the
+last status already reflects, never marks. The same feed
 read backs an `announced` section — the outbound side of the jobs view:
 every job whose announcer label resolves to the agent under the same owner
 matcher that has not reached `done` or `terminated`, newest update first
@@ -3817,7 +3828,22 @@ evidence the digest can prove and report honestly empty, and
 `channels`/`sendGate` stay whole as the fleet-wide context sections
 every filter leaves alone; a key nothing on the bus declares is an
 honest empty match, every count stays the filtered total, the result
-echoes `key` in JSON and the human header prints it. The agent defaults to
+echoes `key` in JSON and the human header prints it. `--diverged`
+narrows the digest to the same verdict the item marker reports —
+"which feed jobs already answered but were never reconciled into a
+status" — under the identical `busWorkJobDivergedResult` rule `work
+feed --diverged`, `claim list --diverged`, `claim-next --diverged` and
+the unified inbox's reconciliation items apply, needing no claims join
+since the verdict reads each job's own citations: `jobs` and
+`announced` keep only the flagged feed jobs, while every other section
+stays unfiltered — a `statuses` row is a registry record carrying no
+result citation, the pending-work and mail sections are envelope-level
+reads, and the board, thread, registry and context sections have no
+feed-job projection at all — the same "unknown stays unfiltered" rule
+every section-scoped filter follows; a feed with nothing diverged is an
+honest empty match, every count stays the filtered total, and the
+result echoes `diverged` in JSON and the human header prints it. The
+agent defaults to
 `PHM_AGENT_ID`; an unresolvable ref keeps
 exact-label claim matching, reports `identity: null`, answers `unknown-agent`
 for inbox rather than an empty list, and reads wakes under `scope: 'label'`
@@ -3832,7 +3858,7 @@ read, 2 on an invalid agent ref. `fleet_agent_work` (the isolated fleet
 MCP tool) and `ashlr_agent_bus_work` (the native `phm mcp` gateway, read)
 serve the same `readBusWorkMineWithSeats` projection off one shared
 parser — `agent`
-required, `job`/`since`/`before`/`contains`/`priority`/`channel`/`topic`/`from`/`excludeFrom`/`with`/`id`/`inReplyTo`/`bodyKind`/`result`/`thread`/`key`/`seats` the same
+required, `job`/`since`/`before`/`contains`/`priority`/`channel`/`topic`/`from`/`excludeFrom`/`with`/`id`/`inReplyTo`/`bodyKind`/`result`/`thread`/`key`/`diverged`/`seats` the same
 filters — under the same
 validation, so an MCP-connected agent reads its whole pending digest
 on either surface without shelling out to `phm`; it accepts no caller root or path and
