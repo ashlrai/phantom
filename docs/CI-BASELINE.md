@@ -23,7 +23,12 @@ the `caps-adapters` surface (the repair there is `phm caps generate`, not a docs
 regen); a third class, `refresh-generated-manifest`, covers the clean-tree job's
 `scripts/canonical-launcher-digests.json > (generated)` identity as the
 `launcher-digests` surface (the repair is
-`canonical-launcher-digests.mjs --write`, not a docs regen). The `docs-llms`
+`canonical-launcher-digests.mjs --write`, not a docs regen); and a fourth
+class, `sync-candidate-version`, covers the build step's
+`scripts/sync-candidate-version.mjs > (version-sync)` identity as the
+`version-sync` surface (the check derives the expected version from
+`package.json`, so the repair is the same script's write mode with that
+version — a deterministic metadata sync, not a docs regen). The `docs-llms`
 surface is the same `docs/llms.txt` drift seen through the clean-tree job's own
 `(generated)` group identity rather than the docs-sync vitest assertion, and it
 folds into the same `refresh-generated-docs` candidate. Each class emits its own

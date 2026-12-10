@@ -10,8 +10,9 @@ type Evidence = Pick<BaselineReport['groups'][number],
   'testId' | 'classification' | 'master' | 'unaffectedPrs' | 'runs'>;
 type Input = Pick<BaselineReport, 'repo' | 'master'> & { groups: readonly Evidence[] };
 type Surface = 'cli-docs' | 'cli-reference' | 'codemap' | 'versioned-docs' | 'caps-adapters'
-  | 'docs-llms' | 'launcher-digests';
-type RepairClass = 'refresh-generated-docs' | 'refresh-generated-adapters' | 'refresh-generated-manifest';
+  | 'docs-llms' | 'launcher-digests' | 'version-sync';
+type RepairClass = 'refresh-generated-docs' | 'refresh-generated-adapters' | 'refresh-generated-manifest'
+  | 'sync-candidate-version';
 
 const SHA = /^[a-f0-9]{40}$/;
 const MAX_EXAMPLES = 8;
@@ -34,6 +35,17 @@ const surfaces = new Map<string, { surface: Surface; repairClass: RepairClass }>
   // and reads the manifest.
   ['docs/llms.txt > (generated)', { surface: 'docs-llms', repairClass: 'refresh-generated-docs' }],
   ['scripts/canonical-launcher-digests.json > (generated)', { surface: 'launcher-digests', repairClass: 'refresh-generated-manifest' }],
+  // The build step's check:version gate (`npm run build` opens with
+  // `sync-candidate-version.mjs --check`) prints its drift report or
+  // `sync-candidate-version: <message>` and exits nonzero, which
+  // ci-baseline groups as the single `scripts/sync-candidate-version.mjs
+  // > (version-sync)` identity. The check derives the expected version
+  // from package.json itself, so the drift is exactly the ten tracked
+  // metadata files disagreeing with it — and the repair is the same
+  // script's write mode with that version
+  // (`node scripts/sync-candidate-version.mjs <package.json version>`),
+  // a deterministic regen like the docs surfaces, not a docs regen.
+  ['scripts/sync-candidate-version.mjs > (version-sync)', { surface: 'version-sync', repairClass: 'sync-candidate-version' }],
 ]);
 
 export interface CiRepairShadow {
