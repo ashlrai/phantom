@@ -1,8 +1,10 @@
 /** Cloudflare Access identity check and shared helpers for the opt-in phone gateway. */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeSync, type Stats } from 'node:fs';
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import { isIP } from 'node:net';
+import { writePrivateFileAtomically } from '../util/private-file-write.js';
+import { assurePrivateStoragePath, trustAnchorFor } from '../util/private-storage.js';
 
 export const REMOTE_UUID_RE = /^[0-9a-f-]{36}$/;
 export const REMOTE_SUBJECT_RE = /^[A-Za-z0-9_-]{8,256}$/;
@@ -41,21 +43,55 @@ export function lstatOrNull(path: string): Stats | null {
   }
 }
 
+/** Captured at load, as private-storage does: a later `process.platform`
+ * assignment must not move a private-path check onto another host's rules. */
+export const WINDOWS_PRIVATE_HOST = process.platform === 'win32';
+
+/** POSIX proof only. Windows reports no owner or group/other mode bits, so a
+ * stat alone never proves privacy there and this stays false (fail closed). */
 export function isPrivateOwnedStat(stat: Stats, kind: 'file' | 'directory' | 'socket'): boolean {
   const matchesKind = kind === 'directory' ? stat.isDirectory() : kind === 'socket' ? stat.isSocket() : stat.isFile();
-  return !stat.isSymbolicLink() && matchesKind
+  return !WINDOWS_PRIVATE_HOST && !stat.isSymbolicLink() && matchesKind
     && (stat.mode & 0o077) === 0
     && (typeof process.getuid !== 'function' || stat.uid === process.getuid());
 }
 
+/**
+ * Windows proof for a file or directory: the shared private-storage adapter
+ * must report this user as owner and exactly the protected current-user +
+ * SYSTEM DACL, with no reparse point and no untrusted writer on any ancestor
+ * up to the profile or Ashlr home. `secure-created` first writes that DACL and
+ * is only for a path this process has just created. Any adapter failure,
+ * timeout or path outside the anchor is a refusal.
+ */
+function isPrivateOnWindows(path: string, stat: Stats, kind: 'file' | 'directory' | 'socket', mode: 'inspect-existing' | 'secure-created'): boolean {
+  if (kind === 'socket' || stat.isSymbolicLink() || !(kind === 'directory' ? stat.isDirectory() : stat.isFile())) return false;
+  return assurePrivateStoragePath(path, kind, mode, { anchorPath: trustAnchorFor(path) }).ok;
+}
+
 export function assertPrivatePath(path: string, kind: 'file' | 'directory' | 'socket', message: string): Stats {
   const stat = lstatSync(path);
-  if (!isPrivateOwnedStat(stat, kind)) throw new Error(message);
+  if (!(WINDOWS_PRIVATE_HOST ? isPrivateOnWindows(path, stat, kind, 'inspect-existing') : isPrivateOwnedStat(stat, kind))) throw new Error(message);
   return stat;
 }
 
+/**
+ * Atomic replace that is private before it holds anything. The shared writer
+ * creates an empty same-directory temporary, has the host adapter secure it
+ * (Windows: owner plus the exact protected DACL, which the rename carries to
+ * the target), re-checks its identity, and only then writes and renames. Any
+ * failure removes the temporary and leaves the current target as it was.
+ */
+export function replacePrivateFileSealed(path: string, bytes: string, label: string): void {
+  const temporary = `${path}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+  writePrivateFileAtomically(temporary, path, bytes, { anchorPath: trustAnchorFor(temporary), label });
+}
+
 export function ensurePrivateDirectory(root: string, message: string): void {
-  mkdirSync(root, { recursive: true, mode: 0o700 });
+  // Windows: only a directory this call created gets the DACL written (it is
+  // still empty); an existing one is inspected, never rewritten.
+  if (mkdirSync(root, { recursive: true, mode: 0o700 }) !== undefined && WINDOWS_PRIVATE_HOST
+    && !isPrivateOnWindows(root, lstatSync(root), 'directory', 'secure-created')) throw new Error(message);
   assertPrivatePath(root, 'directory', message);
 }
 
@@ -71,7 +107,10 @@ export function withExclusivePrivateLock<T>(
   try {
     writeSync(fd, `${process.pid}\n`);
     fsyncSync(fd);
-    if ((fstatSync(fd).mode & 0o077) !== 0) throw new Error(messages.lock);
+    // Windows: the lock holds only a pid and was created exclusively inside the
+    // directory whose protected DACL was verified above, so it inherits exactly
+    // that DACL; mode bits say nothing there.
+    if (!WINDOWS_PRIVATE_HOST && (fstatSync(fd).mode & 0o077) !== 0) throw new Error(messages.lock);
     return run();
   } finally {
     closeSync(fd);

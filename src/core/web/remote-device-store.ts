@@ -8,7 +8,8 @@ import { defaultVerseRoot } from '../verse/preferences.js';
 import { writePrivateFileAtomically } from '../verse/session-store.js';
 import {
   REMOTE_BASE64URL_RE as ENCODED, REMOTE_UUID_RE, assertPrivatePath, isRemoteRecord,
-  lstatOrNull, readPrivateJsonObject, withExclusivePrivateLock,
+  lstatOrNull, readPrivateJsonObject, replacePrivateFileSealed, withExclusivePrivateLock,
+  WINDOWS_PRIVATE_HOST,
 } from './remote-access.js';
 
 export interface RemoteDevice {
@@ -87,7 +88,11 @@ export function createRemoteDeviceStore(root = defaultVerseRoot()) {
         const result = update(registry);
         const bytes = `${JSON.stringify(registry)}\n`;
         if (Buffer.byteLength(bytes) > MAX_BYTES) throw new Error('Remote device registry is too large');
-        writePrivateFileAtomically(root, path, bytes);
+        // A file renamed into place on Windows carries its own DACL, and one
+        // sealed after the rename could fail with the readable registry
+        // already replaced. So it is sealed while still an empty temporary.
+        if (WINDOWS_PRIVATE_HOST) replacePrivateFileSealed(path, bytes, 'Remote device registry');
+        else writePrivateFileAtomically(root, path, bytes);
         return result;
       },
     );
