@@ -4733,6 +4733,7 @@ import { queueSteerBacklogItems } from './queue-steer-backlog.js';
 import { restockRunBacklogItems } from './restock-run-backlog.js';
 import { researchIntakeBacklogItems } from './research-intake-backlog.js';
 import { testSupplyBacklogItems } from './test-supply-backlog.js';
+import { testSupplyProbePassBacklogItems } from './test-supply-probe-pass-backlog.js';
 import { goalDriftBacklogItems } from './goal-drift-backlog.js';
 
 export interface DiscoverDeps {
@@ -11169,6 +11170,19 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // only the fleet's own repository inherits the item since the runs
   // dir describes this install's phantom checkout.
   await feed('testSupplyBacklogItems', () => testSupplyBacklogItems({ repo }));
+
+  // Scheduled test-supply probe pass journal: the daemon's
+  // test-supply-probe off-tick job (selfImprove + every-20th-tick
+  // cadence, child-process checkout scan throttled to one per day)
+  // journals every pass to improve-test-supply-probe.jsonl — 'fresh'
+  // heartbeats included — carrying the measured supply tallies the
+  // starvation feed above could never see. This fold turns recurring
+  // adverse signals (pass-error, src-queue-<state>, scan-truncated)
+  // into backlog items while they are still occurring; a recovered
+  // condition stops re-adding on its own. Missing journal is a clean
+  // empty source (the writer creates it lazily); only the fleet's own
+  // repository inherits items.
+  await feed('testSupplyProbePassBacklogItems', () => testSupplyProbePassBacklogItems({ repo }));
 
   // Conductor-goal drift: the fleet's own declared objectives bound to
   // measured numbers (bindGoalMetrics, the same binding the Verse goals

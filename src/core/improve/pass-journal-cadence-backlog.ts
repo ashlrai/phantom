@@ -169,6 +169,7 @@ export const PASS_JOURNAL_CADENCE_WATCHED: readonly string[] = [
   'improve-telemetry-sync.jsonl',
   'improve-route-shadow-eval-sync.jsonl',
   'improve-retro-sweep-sync.jsonl',
+  'improve-test-supply-probe.jsonl',
 ];
 
 /**

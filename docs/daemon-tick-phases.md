@@ -51,8 +51,8 @@ The state-reporting producer syncs — `reward-sync`, `pr-telemetry-sync`,
 `swapout-sync`, `visit-sync`, `ci-boundary-sync`, `learn-propose`,
 `weight-replay-sync`, `tune-weights-sync`, `prompt-eval-sync`,
 `judge-playbook-sync`, `experiment-stamp`, `route-shadow-eval-sync`,
-`retro-sweep-sync` and `eval-prs-export` — never throw; they return a
-`state` (or, for
+`retro-sweep-sync`, `test-supply-probe` and `eval-prs-export` — never
+throw; they return a `state` (or, for
 `experiment-stamp` and `visit-sync`, per-source read states) describing the
 health of the ledger or journal they folded. Each job settles its off-tick
 phase from that report through `settleOffTickSyncState`
@@ -825,6 +825,28 @@ learning pipeline starved; `fresh`, `disabled` and `stopped` are designed
 absences and emit no signal, and per-source sweep degradation stays owned by
 the retro-sweep and nightly-retro journals) fold into `improve discover`
 through `retro-sweep-pass-backlog.ts` at the sibling feeds' recurring bars.
+A `test-supply-probe` off-tick job on the same `selfImprove` cadence runs
+the scheduled consumer docs/TEST-SUPPLY.md named as missing: it spawns
+`src/core/driver/test-supply-probe-child.ts` by path in a child process
+(the fleet checkout's `inventoryTestCases` scan is a synchronous
+multi-second parse that must never block the tick loop — the same
+spawn-by-path pattern `node-bridge` uses), dry-runs the
+supply gate — the same scan the `--emit-*` flags use, the same bounded
+queue read, the pure `planTestSupply` preview — and journals one bounded
+row per pass to `metrics/improve-test-supply-probe.jsonl`
+(`src/core/improve/test-supply-probe-pass-journal.ts`), 'fresh'
+heartbeats included. The scan self-throttles to one per
+`TEST_SUPPLY_PROBE_MIN_INTERVAL_MS` (24h) against the journal's newest
+scanned row, so most cadence passes journal `fresh` without spawning;
+the supply block carries counts only, never titles, paths or queue
+text. `missing` (no fleet checkout) and `fresh` settle `skipped` as
+designed absences, a `queue-dark` pass skips only when the queue is
+genuinely absent and degrades on `unreadable`/`not-file`/`too-large`,
+and `error` or a child that never reported journals `pass-error` and
+degrades. Recurring adverse rows (`pass-error`, `src-queue-<state>`,
+`scan-truncated`) fold into `improve discover` through
+`test-supply-probe-pass-backlog.ts` at the sibling feeds' recurring
+bars, and the starvation feed quotes the newest measured supply.
 Inside the same ancillary maintenance, the regression-sentinel block
 (`foundry.regressionSentinel`-gated) runs `observePostMergeStability` for the
 monitored repo on each pass that ends in a fresh green observation — the
@@ -973,6 +995,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `tune-weights-sync` | 2 min          | `TICK_PHASE_TUNE_WEIGHTS_SYNC_MS`; resident off-tick learned-weight proposal → router-weights.jsonl writer feed |
 | `prompt-eval-sync` | 2 min          | `TICK_PHASE_PROMPT_EVAL_SYNC_MS`; resident off-tick prompt-arm eval → promotions-registry refresh feed |
 | `retro-sweep-sync` | 5 min           | `TICK_PHASE_RETRO_SWEEP_SYNC_MS`; resident off-tick retro sweep + nightly retro, freshness-gated |
+| `test-supply-probe` | 3 min          | `TICK_PHASE_TEST_SUPPLY_PROBE_MS`; selfImprove off-tick child-process supply-gate dry run, 24h scan throttle; journals each pass to `metrics/improve-test-supply-probe.jsonl` |
 | `model-race`      | 30 min           | `TICK_PHASE_MODEL_RACE_MS`; sampled local-vs-frontier race, `foundry.modelRacing`-gated; journals each pass to `metrics/improve-model-race.jsonl` |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance; journals each pass to `metrics/improve-ci-rerun.jsonl` |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |

@@ -72,6 +72,14 @@ export const TICK_PHASE_TUNE_WEIGHTS_SYNC_MS = 120_000;
 export const TICK_PHASE_PROMPT_EVAL_SYNC_MS = 120_000;
 /** Retro sweep + nightly retro: the heaviest self-improvement feed (multi-store reads, daily-capped model calls). */
 export const TICK_PHASE_RETRO_SWEEP_SYNC_MS = 5 * 60_000;
+/**
+ * Test-supply probe: a child-process checkout scan (~7s of synchronous
+ * TypeScript parsing over every .test.* file) plus the queue read and
+ * dry-run plan, throttled to one scan per day — the budget covers child
+ * startup, the scan and a slow-disk margin while the parent stays
+ * responsive.
+ */
+export const TICK_PHASE_TEST_SUPPLY_PROBE_MS = 180_000;
 export const TICK_PHASE_CAPACITY_MS = 30_000;
 export const TICK_PHASE_DISPATCH_PLAN_MS = 60_000;
 export const TICK_PHASE_NODE_BRIDGE_MS = 30_000;

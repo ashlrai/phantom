@@ -57,10 +57,12 @@ describe('testSupplyBacklogItems', () => {
     expect(item.prompt).toContain('restockTestQueue');
     expect(item.prompt).toContain('generateTestSupply');
     expect(item.prompt).toContain('fleet test-supply');
-    // One producer now exists (--emit-candidates); the other evidence
-    // classes and the scheduled consumer are still missing.
+    // One producer now exists (--emit-candidates) and a scheduled
+    // dry-run consumer (the test-supply-probe job) — the other evidence
+    // classes and an apply-time consumer are still missing.
     expect(item.prompt).toContain('emit-candidates');
-    expect(item.prompt).toContain('no scheduled consumer');
+    expect(item.prompt).toContain('test-supply-probe');
+    expect(item.prompt).toContain('apply-time consumer');
     expect(item.prompt).toContain('no-change');
   });
 
