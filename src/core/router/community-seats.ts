@@ -117,6 +117,7 @@
 import {
   outsidePrJournalKey,
   outsidePrOutcomeJournalPath,
+  outsidePrStandingVerdict,
   parseOutsidePrOutcomeJournal,
   type OutsidePrClosedJournalRow,
   type OutsidePrOutcomeJournalRow,
@@ -466,9 +467,7 @@ export function foldCommunitySeats(
     cell.prs += 1;
     cell.repos.add(row.repo);
     if (row.model !== null) cell.models.add(row.model);
-    if (row.reverted === 'yes') cell.reverted += 1;
-    else if (row.reverted === 'unknown' || row.baseIsDefault === false) cell.unknown += 1;
-    else cell.kept += 1;
+    cell[outsidePrStandingVerdict(row)] += 1;
     const openedMs = createdMs(row);
     if (Number.isFinite(openedMs) && openedMs <= mergedAtMs) {
       cell.ttmKnown += 1;
@@ -644,9 +643,7 @@ export function foldCommunityAreas(
         const cell = cellFor(area);
         cell.agents.add(row.agent);
         cell.prs += 1;
-        if (row.reverted === 'yes') cell.reverted += 1;
-        else if (row.reverted === 'unknown' || row.baseIsDefault === false) cell.unknown += 1;
-        else cell.kept += 1;
+        cell[outsidePrStandingVerdict(row)] += 1;
       }
     });
   }

@@ -1354,6 +1354,13 @@ per pass),
 and `phm improve discover` folds repos whose outside merges keep carrying
 standing revert verdicts into self-targeted backlog items — see
 [core/improve/outside-pr-backlog.ts](../src/core/improve/outside-pr-backlog.ts).
+Every fold over these rows applies the same standing-verdict rule the
+community-seat report documents: a merge journaled `baseIsDefault: false`
+— recorded evidence it merged into a non-default branch — tallies its
+revert verdict `unknown`, never `kept`, because the standing revert
+ledger scans only default-branch history; `baseIsDefault: null` keeps
+the journaled verdict, absent evidence never reclassifying recorded
+evidence.
 The same journal is also folded per recorded agent attribution, so an
 agent product whose outside merges recurently revert across repos — too
 spread out for any single repo cell to reach the bar — becomes a

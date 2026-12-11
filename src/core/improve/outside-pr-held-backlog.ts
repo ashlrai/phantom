@@ -32,21 +32,26 @@
  *    no network is touched. A missing journal folds as empty — no sync
  *    has recorded outcomes yet, a clean empty source, not a guess; an
  *    unreadable or non-file journal yields no items.
- *  - 'unknown' never counts. A revert verdict is 'no' only when the
- *    standing revert ledger positively cleared the PR; 'unknown' rows
- *    are context, never evidence toward the held bar. A null `ci` or
+ *  - 'unknown' never counts. A merge's standing revert verdict is
+ *    'kept' only when the standing revert ledger positively cleared
+ *    the PR on a verifiable base — a merge journaled
+ *    `baseIsDefault: false` targeted a non-default branch the
+ *    default-branch ledger cannot check, so even its 'no' tallies
+ *    unverifiable, never held; `baseIsDefault: null` never
+ *    reclassifies the journaled verdict — absent evidence is not
+ *    counter-evidence. A null `ci` or
  *    null `reviews` record is missing evidence — pre-fields rows and
  *    unparseable gh reads — and likewise never counts, so a merge
  *    journaled before the evidence fields existed cannot inflate the
  *    held count.
  *  - Held-clean means all three legs recorded. A merge counts toward
- *    the bar only when its newest journaled row carries reverted 'no',
- *    ci 'success' and a reviews record with latest >= 1 — gh's
+ *    the bar only when its newest journaled row carries a verifiable
+ *    standing 'no', ci 'success' and a reviews record with latest >= 1 — gh's
  *    latestReviews array non-empty, meaning at least one reviewer
- *    stood on the merge. Merges standing without a revert that miss a
- *    leg (red/pending/empty CI, zero or unrecorded reviewers) tally as
- *    `kept` context with their leg breakdown quoted, since they are
- *    good outcomes the full-evidence bar cannot claim.
+ *    stood on the merge. Merges with a verifiable standing 'no' that
+ *    miss a leg (red/pending/empty CI, zero or unrecorded reviewers)
+ *    tally as `kept` context with their leg breakdown quoted, since
+ *    they are good outcomes the full-evidence bar cannot claim.
  *  - Recurring means recorded. An agent cell emits only at
  *    OUTSIDE_PR_HELD_RECURRING held-clean merges inside the window —
  *    the fleet's RECURRING_FAILURES convention the sibling feeds apply
@@ -106,6 +111,7 @@ import {
 } from './outside-pr-backlog.js';
 import {
   outsidePrOutcomeJournalPath,
+  outsidePrStandingVerdict,
   parseOutsidePrOutcomeJournal,
   type OutsidePrJournalParse,
   type OutsidePrOutcomeJournalRow,
@@ -158,11 +164,11 @@ export interface OutsidePrHeldBacklogCell {
   agent: string;
   /** This agent's outside merges inside the window (all verdicts). */
   merged: number;
-  /** Merges meeting the held-clean bar: reverted 'no', ci 'success', at least one recorded reviewer. */
+  /** Merges meeting the held-clean bar: a verifiable standing 'no' (journaled `baseIsDefault` not false), ci 'success', at least one recorded reviewer. */
   held: number;
   /** Merges carrying a standing revert verdict — the adverse siblings' signal, quoted as context. */
   reverted: number;
-  /** Merges whose revert verdict the ledger could not support. */
+  /** Merges whose standing revert verdict is unverifiable — journaled 'unknown', or a recorded non-default base the default-branch revert ledger cannot check. */
   revertUnknown: number;
   /**
    * Merges standing without a revert that missed at least one held leg
@@ -230,11 +236,13 @@ const mergedMs = (row: OutsidePrOutcomeJournalRow): number => Date.parse(row.mer
 /**
  * The held-clean bar: the merge stands without a revert, its head
  * checks all passed, and gh recorded at least one reviewer. Each leg is
- * a positive journaled verdict — 'unknown' reverts, null ci and null or
- * empty reviews records are missing evidence and never satisfy a leg.
+ * a positive journaled verdict — an unverifiable standing ('unknown',
+ * or a recorded non-default base the default-branch revert ledger
+ * cannot check), null ci and null or empty reviews records are missing
+ * evidence and never satisfy a leg.
  */
 const isHeldClean = (row: OutsidePrOutcomeJournalRow): boolean =>
-  row.reverted === 'no' && row.ci === 'success' && row.reviews !== null && row.reviews.latest > 0;
+  outsidePrStandingVerdict(row) === 'kept' && row.ci === 'success' && row.reviews !== null && row.reviews.latest > 0;
 
 /**
  * Pure: fold the journal's newest-per-PR outcome rows into per-agent
@@ -279,14 +287,17 @@ export function foldOutsidePrHeldCells(
         repoCell.held += 1;
         heldRows.push(row);
         authorCounts.set(row.author, (authorCounts.get(row.author) ?? 0) + 1);
-      } else if (row.reverted === 'yes') reverted += 1;
-      else if (row.reverted === 'unknown') revertUnknown += 1;
-      else {
-        keptOther += 1;
-        if (row.ci === 'success') keptCiSuccess += 1;
-        if (row.reviews !== null) {
-          keptReviewsKnown += 1;
-          if (row.reviews.latest > 0) keptReviewed += 1;
+      } else {
+        const standing = outsidePrStandingVerdict(row);
+        if (standing === 'reverted') reverted += 1;
+        else if (standing === 'unknown') revertUnknown += 1;
+        else {
+          keptOther += 1;
+          if (row.ci === 'success') keptCiSuccess += 1;
+          if (row.reviews !== null) {
+            keptReviewsKnown += 1;
+            if (row.reviews.latest > 0) keptReviewed += 1;
+          }
         }
       }
       repoCounts.set(row.repo, repoCell);
@@ -385,7 +396,7 @@ function seenText(cell: OutsidePrHeldBacklogCell): string {
 function tallyText(cell: OutsidePrHeldBacklogCell): string {
   const parts = [`${cell.merged} outside merges attributed to '${cell.agent}'`];
   if (cell.reverted > 0) parts.push(`${cell.reverted} carrying a standing revert verdict (the adverse sibling feeds own that signal)`);
-  if (cell.revertUnknown > 0) parts.push(`${cell.revertUnknown} with an 'unknown' revert verdict (the revert ledger could not be read — they never count)`);
+  if (cell.revertUnknown > 0) parts.push(`${cell.revertUnknown} without a verifiable standing verdict (journaled 'unknown', or merged into a non-default branch the default-branch revert ledger cannot check — they never count)`);
   if (cell.keptOther > 0) {
     const legs = [
       `${cell.keptCiSuccess} of those with a green CI verdict`,

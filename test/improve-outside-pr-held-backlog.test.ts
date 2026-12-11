@@ -5,10 +5,11 @@
  *
  * Contract:
  *   - A merge is held-clean only when all three recorded legs stand:
- *     reverted 'no', ci 'success', and a reviews record with latest
- *     above zero. 'unknown' reverts, null ci/reviews records, empty
- *     latestReviews and kept-but-not-clean merges never count toward
- *     the bar.
+ *     a verifiable standing 'no' (journaled baseIsDefault not false),
+ *     ci 'success', and a reviews record with latest above zero.
+ *     'unknown' reverts, unverifiable non-default-base 'no's, null
+ *     ci/reviews records, empty latestReviews and kept-but-not-clean
+ *     merges never count toward the bar.
  *   - An agent cell emits only at OUTSIDE_PR_HELD_RECURRING (3)
  *     held-clean merges inside the 30-day window; merges outside the
  *     window, unattributed rows and dependency-automation slugs
@@ -166,6 +167,30 @@ describe('foldOutsidePrHeldCells', () => {
     expect(cells).toEqual([]);
   });
 
+  it('never counts a non-default-base merge toward the held bar — its journaled \'no\' is unverifiable', () => {
+    const cells = foldOutsidePrHeldCells([
+      row('acme/a', 1, 'no', daysAgo(2)),
+      row('acme/b', 2, 'no', daysAgo(3)),
+      row('acme/c', 3, 'no', daysAgo(4)),
+      // #4 merged into a feature branch carrying perfect held evidence:
+      // the recorded baseIsDefault false leaves its 'no' unverifiable
+      // against default-branch history — it tallies revertUnknown,
+      // never held and never keptOther.
+      row('acme/d', 4, 'no', daysAgo(5), { baseRefName: 'feature/parent', baseIsDefault: false }),
+      // #5's default-branch read failed (baseIsDefault null): absent
+      // evidence never reclassifies the journaled verdict — 'no' with
+      // the full evidence stack stays held-clean.
+      row('acme/e', 5, 'no', daysAgo(6), { baseRefName: 'master', baseIsDefault: null }),
+      // #6 is the same non-default merge carrying a standing revert —
+      // the positive default-branch match still counts reverted.
+      row('acme/f', 6, 'yes', daysAgo(7), { baseRefName: 'feature/parent', baseIsDefault: false }),
+    ], opts);
+    expect(cells).toHaveLength(1);
+    expect(cells[0]).toMatchObject({
+      merged: 6, held: 4, reverted: 1, revertUnknown: 1, keptOther: 0,
+    });
+  });
+
   it('forms no cell for unattributed or dependency-automation rows', () => {
     const cells = foldOutsidePrHeldCells([
       row('acme/a', 1, 'no', daysAgo(2), { agent: null }),
@@ -295,7 +320,7 @@ describe('outsidePrHeldBacklogItems', () => {
     expect(item!.prompt).toContain("3 of the recorded 5 outside merges inside the 720-hour window meet the held-clean bar");
     expect(item!.prompt).toContain("5 outside merges attributed to 'devin'");
     expect(item!.prompt).toContain('1 carrying a standing revert verdict');
-    expect(item!.prompt).toContain("1 with an 'unknown' revert verdict");
+    expect(item!.prompt).toContain("1 without a verifiable standing verdict");
     expect(item!.prompt).toContain('acme/widgets (1 held of 2)');
     expect(item!.prompt).toContain('acme/other (1 held of 2)');
     expect(item!.prompt).toContain('acme/third (1 held of 1)');

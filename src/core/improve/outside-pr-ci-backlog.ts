@@ -70,7 +70,10 @@
  *  - Reverts are context, not the signal. An adverse row's standing
  *    revert verdict is quoted per example and tallied, since a merge
  *    that was both red-CI and reverted corroborates the pattern — but
- *    the sibling feeds own the revert signal itself.
+ *    the sibling feeds own the revert signal itself. A merge journaled
+ *    `baseIsDefault: false` targeted a non-default branch the
+ *    default-branch revert ledger cannot check, so its 'no' quotes as
+ *    unverifiable, never implied standing.
  *  - Dedup is downstream. The item id embeds a stable hash of the repo
  *    identity (never the counts or timestamps), so a refresh
  *    re-derives the same id and appendUserBacklogItems adds only what
@@ -168,7 +171,7 @@ export interface OutsidePrCiBacklogCell {
   /** Adverse merges by journaled agent attribution (null = unattributed), most adverse first. */
   agents: Array<{ agent: string | null; adverse: number }>;
   /** Up to MAX_EXAMPLES adverse merges, most recent merge first. */
-  examples: Array<{ number: number; title: string; author: string | null; mergedAt: string; ci: OutsidePrCiVerdict; reverted: OutsidePrOutcomeJournalRow['reverted'] }>;
+  examples: Array<{ number: number; title: string; author: string | null; mergedAt: string; ci: OutsidePrCiVerdict; reverted: OutsidePrOutcomeJournalRow['reverted']; baseIsDefault: OutsidePrOutcomeJournalRow['baseIsDefault'] }>;
   /** ISO bounds of the adverse merges' mergedAt; null when none carried a parseable one. */
   firstAdverse: string | null;
   lastAdverse: string | null;
@@ -263,6 +266,7 @@ export function foldOutsidePrCiCells(
           mergedAt: row.mergedAt,
           ci: row.ci as OutsidePrCiVerdict,
           reverted: row.reverted,
+          baseIsDefault: row.baseIsDefault,
         })),
       firstAdverse: times.length === 0 ? null : new Date(Math.min(...times)).toISOString(),
       lastAdverse: times.length === 0 ? null : new Date(Math.max(...times)).toISOString(),
@@ -327,7 +331,7 @@ function examplesText(cell: OutsidePrCiBacklogCell): string {
   const parts = cell.examples.map((example) => {
     const title = example.title === '' ? '' : ` '${example.title}'`;
     const author = example.author === null ? '' : ` by ${example.author}`;
-    const reverted = example.reverted === 'yes' ? ', now standing reverted' : example.reverted === 'unknown' ? ', revert verdict unknown' : '';
+    const reverted = example.reverted === 'yes' ? ', now standing reverted' : example.reverted === 'unknown' ? ', revert verdict unknown' : example.baseIsDefault === false ? ', revert verdict unverifiable (non-default base)' : '';
     return `#${example.number}${title}${author} (merged ${example.mergedAt}, ${CI_LABELS[example.ci]}${reverted})`;
   });
   return ` Example adverse merges (most recent first): ${parts.join('; ')}.`;

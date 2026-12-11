@@ -77,7 +77,10 @@
  *  - Reverts are context, not the signal. An oversized row's standing
  *    revert verdict is quoted per example and tallied, since a merge
  *    that was both oversized and reverted corroborates the pattern —
- *    but the sibling feeds own the revert signal itself.
+ *    but the sibling feeds own the revert signal itself. A merge
+ *    journaled `baseIsDefault: false` targeted a non-default branch the
+ *    default-branch revert ledger cannot check, so its 'no' quotes as
+ *    unverifiable, never implied standing.
  *  - Dedup is downstream. The item id embeds a stable hash of the repo
  *    identity (never the counts or timestamps), so a refresh
  *    re-derives the same id and appendUserBacklogItems adds only what
@@ -181,7 +184,7 @@ export interface OutsidePrDiffBacklogCell {
   /** Oversized merges by journaled agent attribution (null = unattributed), most oversized first. */
   agents: Array<{ agent: string | null; oversized: number }>;
   /** Up to MAX_EXAMPLES oversized merges, most recent merge first. */
-  examples: Array<{ number: number; title: string; author: string | null; mergedAt: string; lines: number; files: number; reverted: OutsidePrOutcomeJournalRow['reverted'] }>;
+  examples: Array<{ number: number; title: string; author: string | null; mergedAt: string; lines: number; files: number; reverted: OutsidePrOutcomeJournalRow['reverted']; baseIsDefault: OutsidePrOutcomeJournalRow['baseIsDefault'] }>;
   /** ISO bounds of the oversized merges' mergedAt; null when none carried a parseable one. */
   firstOversized: string | null;
   lastOversized: string | null;
@@ -284,6 +287,7 @@ export function foldOutsidePrDiffCells(
           lines: diffLines(row),
           files: diffFiles(row),
           reverted: row.reverted,
+          baseIsDefault: row.baseIsDefault,
         })),
       firstOversized: times.length === 0 ? null : new Date(Math.min(...times)).toISOString(),
       lastOversized: times.length === 0 ? null : new Date(Math.max(...times)).toISOString(),
@@ -342,7 +346,7 @@ function examplesText(cell: OutsidePrDiffBacklogCell): string {
   const parts = cell.examples.map((example) => {
     const title = example.title === '' ? '' : ` '${example.title}'`;
     const author = example.author === null ? '' : ` by ${example.author}`;
-    const reverted = example.reverted === 'yes' ? ', now standing reverted' : example.reverted === 'unknown' ? ', revert verdict unknown' : '';
+    const reverted = example.reverted === 'yes' ? ', now standing reverted' : example.reverted === 'unknown' ? ', revert verdict unknown' : example.baseIsDefault === false ? ', revert verdict unverifiable (non-default base)' : '';
     return `#${example.number}${title}${author} (merged ${example.mergedAt}, ${example.lines.toLocaleString('en-US')} lines across ${example.files} files${reverted})`;
   });
   return ` Example oversized merges (most recent first): ${parts.join('; ')}.`;

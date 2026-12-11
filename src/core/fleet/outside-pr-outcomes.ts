@@ -78,9 +78,12 @@
  * sourceState 'missing'; an unreadable revert ledger marks every revert
  * verdict 'unknown' rather than implying "not reverted"; a missing ledger
  * is a genuine empty evidence set. The per-author and per-agent rollups
- * keep the three verdicts distinct — `reverted`, `kept` ('no') and
- * `unknown` — so merges whose verdict the ledger cannot support never
- * read as held work (reverted + kept + unknown === prs). Never throws;
+ * keep the three standing verdicts distinct — `reverted`, `kept` (a
+ * verifiable 'no') and `unknown` — through the journal folds' shared
+ * outsidePrStandingVerdict rule, so merges whose verdict the ledger
+ * cannot support — journaled 'unknown', or a recorded non-default base
+ * the default-branch revert ledger cannot check — never read as held
+ * work (reverted + kept + unknown === prs). Never throws;
  * malformed gh rows are
  * dropped, not defaulted.
  *
@@ -99,6 +102,7 @@ import { scrubSecrets } from '../util/scrub.js';
 import { prKey } from '../improve/lesson-trial.js';
 import { readRevertOutcomeRecords, standingRevertKeys } from '../improve/revert-ledger.js';
 import { repoIdentityOfPath } from './repo-identity.js';
+import { outsidePrStandingVerdict } from './outside-pr-outcome-ledger.js';
 import {
   discoverFleetRepos,
   FLEET_BOT_LOGINS,
@@ -537,11 +541,12 @@ export interface OutsidePrAuthorOutcomeV1 {
   prs: number;
   /** Merges carrying a standing revert verdict ('yes'). */
   reverted: number;
-  /** Merges standing without a revert verdict ('no'). */
+  /** Merges standing without a revert verdict whose journaled `baseIsDefault` is not false — a non-default-base merge's 'no' is unverifiable and tallies `unknown`. */
   kept: number;
   /**
-   * Merges whose revert verdict the ledger could not support ('unknown')
-   * — an unreadable or absent-evidence revert read, never a kept merge.
+   * Merges whose standing revert verdict is unverifiable — journaled
+   * 'unknown', or a recorded non-default base the default-branch
+   * revert ledger cannot check — never a kept merge.
    * reverted + kept + unknown === prs, so missing evidence can never
    * read as a clean record.
    */
@@ -565,11 +570,12 @@ export interface OutsidePrAgentOutcomeV1 {
   prs: number;
   /** Merges carrying a standing revert verdict ('yes'). */
   reverted: number;
-  /** Merges standing without a revert verdict ('no'). */
+  /** Merges standing without a revert verdict whose journaled `baseIsDefault` is not false — a non-default-base merge's 'no' is unverifiable and tallies `unknown`. */
   kept: number;
   /**
-   * Merges whose revert verdict the ledger could not support ('unknown')
-   * — an unreadable or absent-evidence revert read, never a kept merge.
+   * Merges whose standing revert verdict is unverifiable — journaled
+   * 'unknown', or a recorded non-default base the default-branch
+   * revert ledger cannot check — never a kept merge.
    * reverted + kept + unknown === prs, so missing evidence can never
    * read as a clean record.
    */
@@ -1049,17 +1055,18 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
   // bucket rather than the unattributed one.
   for (const repoRow of result.repos) {
     for (const pr of repoRow.prs) {
+      // The standing classification is the journal folds' shared rule:
+      // a merge recorded baseIsDefault false left its 'no' unverifiable
+      // against the default-branch revert ledger, so it tallies
+      // 'unknown' here exactly as it does in every sibling fold.
+      const standing = outsidePrStandingVerdict(pr);
       const cell = authorCounts.get(pr.author) ?? { prs: 0, reverted: 0, kept: 0, unknown: 0 };
       cell.prs += 1;
-      if (pr.reverted === 'yes') cell.reverted += 1;
-      else if (pr.reverted === 'unknown') cell.unknown += 1;
-      else cell.kept += 1;
+      cell[standing] += 1;
       authorCounts.set(pr.author, cell);
       const agentCell = agentCounts.get(pr.agent) ?? { prs: 0, reverted: 0, kept: 0, unknown: 0 };
       agentCell.prs += 1;
-      if (pr.reverted === 'yes') agentCell.reverted += 1;
-      else if (pr.reverted === 'unknown') agentCell.unknown += 1;
-      else agentCell.kept += 1;
+      agentCell[standing] += 1;
       agentCounts.set(pr.agent, agentCell);
     }
   }

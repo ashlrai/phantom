@@ -326,6 +326,24 @@ describe('outsidePrDiffBacklogItems', () => {
     expect(prompt).not.toContain('3 of the oversized merges now stand reverted');
   });
 
+  it('quotes a non-default-base merge\'s unverifiable \'no\' on oversized examples', async () => {
+    const dir = await runsDir('runs-nondefault', [
+      outcomeLine('acme/widgets', 11, bigLines(), 2, { reverted: 'yes' }),
+      // #12 merged into a feature branch: its journaled 'no' cannot be
+      // verified against default-branch history — quoted unverifiable,
+      // never implied standing.
+      outcomeLine('acme/widgets', 12, bigFiles(), 4, { reverted: 'no', baseRefName: 'feature/parent', baseIsDefault: false }),
+      // #13's 'no' on the recorded default base stays a plain example.
+      outcomeLine('acme/widgets', 13, bigBoth(), 6, { reverted: 'no', baseRefName: 'master', baseIsDefault: true }),
+      scanLine(),
+    ]);
+    const items = await outsidePrDiffBacklogItems({ runsDir: dir, now: new Date(NOW) });
+    expect(items).toHaveLength(1);
+    const prompt = items[0]!.prompt;
+    expect(prompt).toContain('now standing reverted');
+    expect(prompt.match(/unverifiable \(non-default base\)/g)).toHaveLength(1);
+  });
+
   it('emits nothing below the bar, below the share bar, for a missing journal, or an unreadable one', async () => {
     expect(OUTSIDE_PR_DIFF_RECURRING).toBe(3);
     // Only two oversized merges — below the recurring bar.
