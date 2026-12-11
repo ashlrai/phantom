@@ -8693,7 +8693,8 @@ shared validation `GET /api/verse/comms/inbox`
 `kind`, `severity`, `priority` (`now`/`today`/`this-week`/`whenever` — the
 item's computed attention priority, the `[priority]` tag and rank-order
 value, never a bus envelope's `P0..P3` band), `blocking` (`true`/`false`),
-`id`, `job`, `key`, `since`, `before`, `contains` and `channel`, each at
+`id`, `job`, `key`, `repo`, `since`, `before`, `contains`, `channel` and
+`topic`, each at
 most once — `channel` requires an exact channel name in the item's
 `channels`
 citations, derived from recorded bus `group:<name>:<topic>` recipients
@@ -8713,7 +8714,13 @@ staying out of the match — `key` (`UnifiedInboxFilter.key`,
 provably cite a job whose feed-declared claim keys overlap the v2 claim
 key under the same `claimKeysOverlap` verdict every bus read's key
 filter applies, an item naming no job, a job the feed no longer
-projects or a feed that could not be read staying out — so the HTTP
+projects or a feed that could not be read staying out — `repo`
+(`UnifiedInboxFilter.repo`, `comms inbox --repo`, normalized through
+`busWorkFeedRepoKey`) keeps only items that provably cite a job
+announced for that `owner/name` repo under the same
+`busWorkFeedJobIdsInRepo` join the work feed's `--repo` filter applies,
+an item naming no job, a job the feed no longer projects or a feed that
+could not be read staying out the same way — so the HTTP
 read narrows by exactly the
 rules `phm comms inbox` and `fleet_comms_inbox` apply and passes the
 resulting `filter` to `readUnifiedInbox`, echoing the report's applied

@@ -281,9 +281,9 @@ function postV2Body(body: BusJsonValue, extra: { priority?: 'P0' | 'P1' | 'P2' |
   expect(receipt.status).toBe('posted');
   return id;
 }
-function postJob(jobId: string, over: { title?: string; claimKeys?: string[]; provider?: string; priority?: 'P0' | 'P1' | 'P2' | 'P3'; ttl?: number; at?: number; from?: string; to?: string } = {}) {
+function postJob(jobId: string, over: { title?: string; claimKeys?: string[]; provider?: string; repo?: string; priority?: 'P0' | 'P1' | 'P2' | 'P3'; ttl?: number; at?: number; from?: string; to?: string } = {}) {
   return postV2Body({ kind: 'work.post', jobId, title: over.title ?? `fake job ${jobId}`,
-    provider: over.provider ?? 'codex-cmp', repo: 'ashlrai/phantom',
+    provider: over.provider ?? 'codex-cmp', repo: over.repo ?? 'ashlrai/phantom',
     claimKeys: over.claimKeys ?? [`queue:${jobId}`] }, over);
 }
 function postStatus(jobId: string, status: string, from = 'agent:peer') {
@@ -1057,6 +1057,29 @@ describe('v2 work-feed jobs in the bus source', () => {
     expect(both.items).toEqual([]);
     const either = await read({ filter: { key: 'repo:ashlrai/phantom', job: 'RQ-KEY-A' } });
     expect(either.items.map(i => i.id)).toEqual(['bus-feed:RQ-KEY-A']);
+  });
+
+  it('filters pending items by the repo their cited jobs are announced for', async () => {
+    postJob('RQ-REPO-A', { repo: 'ashlrai/phantom' });
+    postJob('RQ-REPO-B', { repo: 'other/repo' });
+    // A repo no feed job is announced for scopes to nothing — an honest
+    // empty view, never a widened match.
+    const byPhantom = await read({ filter: { repo: 'ashlrai/phantom' } });
+    expect(byPhantom.items.map(i => i.id)).toEqual(['bus-feed:RQ-REPO-A']);
+    expect(byPhantom.filter).toEqual({ repo: 'ashlrai/phantom' });
+    const byOther = await read({ filter: { repo: 'other/repo' } });
+    expect(byOther.items.map(i => i.id)).toEqual(['bus-feed:RQ-REPO-B']);
+    const byNone = await read({ filter: { repo: 'nobody/nothing' } });
+    expect(byNone.items).toEqual([]);
+    // The filter normalizes through the shared busWorkFeedRepoKey rule, so a
+    // mixed-case slug scopes to the same lowercase repo key.
+    const byMixed = await read({ filter: { repo: 'AshlrAI/Phantom' } });
+    expect(byMixed.items.map(i => i.id)).toEqual(['bus-feed:RQ-REPO-A']);
+    // --repo composes with --job conjunctively: the cited job must satisfy both.
+    const both = await read({ filter: { repo: 'ashlrai/phantom', job: 'RQ-REPO-B' } });
+    expect(both.items).toEqual([]);
+    const either = await read({ filter: { repo: 'ashlrai/phantom', job: 'RQ-REPO-A' } });
+    expect(either.items.map(i => i.id)).toEqual(['bus-feed:RQ-REPO-A']);
   });
 
   it('carries the newest status detail into the feed item detail', async () => {
@@ -6452,7 +6475,7 @@ describe('phm comms inbox cli', () => {
   it('keeps read/post and help while refusing malformed unified invocations', async () => {
     const { command, lines } = setupCli();
     expect(await command(['--help'])).toBe(0);
-    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
+    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--key <claimKey>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
     for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json']]) {
       expect(await command(args)).toBe(2);
       expect(JSON.parse(lines().at(-1)!)).toEqual({ status: 'invalid' });
