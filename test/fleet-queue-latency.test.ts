@@ -128,6 +128,19 @@ it('is registered and offers plain and JSON output without writing its input', a
       expect(await cmdFleetQueueLatency(['--input', path])).toBe(1);
     }
     expect(await cmdFleetQueueLatency(['--input', join(dir, 'missing')])).toBe(1);
+    // --json failure answers with the same typed envelope the unfed/
+    // skip-reasons family emits, not prose alone on stderr.
+    log.mockClear(); err.mockClear();
+    expect(await cmdFleetQueueLatency(['--input', join(dir, 'missing'), '--json'])).toBe(1);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toEqual({
+      schema: 'fleet.queue-latency.v1', readOnly: true, error: 'unable to read a valid queue snapshot',
+    });
+    expect(String(err.mock.calls.at(-1)![0])).toContain('unable to read a valid queue snapshot');
+    // Text mode still prints no stdout on failure — only the stderr sentence.
+    log.mockClear();
+    expect(await cmdFleetQueueLatency(['--input', join(dir, 'missing')])).toBe(1);
+    expect(log).not.toHaveBeenCalled();
+    expect(String(err.mock.calls.at(-1)![0])).toContain('unable to read a valid queue snapshot');
     for (const args of [[], ['--input'], ['--admin'], ['--json', '--json'], ['--input', path, '--input', path]]) {
       expect(await cmdFleetQueueLatency(args)).toBe(2);
     }

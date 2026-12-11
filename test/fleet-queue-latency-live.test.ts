@@ -55,6 +55,14 @@ it('exits 2 with a plain message when gh is unavailable or arguments are wrong',
   const none = async () => ({ ok: false, stdout: '', stderr: '' });
   expect((await run(['--live'], { gh: none })).code).toBe(2);
   expect(String(err.mock.calls[0]![0])).toMatch(/GitHub CLI \(gh\)/);
+  // --json failure answers with the same typed envelope the unfed/
+  // skip-reasons family emits, not prose alone on stderr.
+  const missing = await run(['--live', '--json'], { gh: none });
+  expect(missing.code).toBe(2);
+  expect(JSON.parse(missing.out)).toEqual({
+    schema: 'fleet.queue-latency.v1', readOnly: true,
+    error: '--live needs the GitHub CLI (gh) installed and signed in',
+  });
   expect((await run(['--recover'])).code).toBe(2);
   expect((await run(['--live', '--apply'])).code).toBe(2);
   expect((await run(['--live', '--repos', 'bad name'])).code).toBe(2);

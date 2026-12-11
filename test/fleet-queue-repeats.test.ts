@@ -25,12 +25,25 @@ it('shows at most five examples while counting every repeat', () => {
 });
 it('offers plain and JSON output through the fleet registry', async () => {
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
   expect(await cmdFleetQueueRepeats(['--lines', fixture, '--json'])).toBe(0);
   expect(JSON.parse(log.mock.calls[0]![0] as string).schema).toBe('fleet.queue-repeats.v1');
   expect(await cmdFleetQueueRepeats(['--help'])).toBe(0);
   expect(await cmdFleetQueueRepeats([])).toBe(2);
   expect(await cmdFleetQueueRepeats(['--lines', '/missing'])).toBe(1);
   expect(await cmdFleetQueueRepeats(['--lines', 'package.json'])).toBe(1);
+  // --json failure answers with the same typed envelope the unfed/
+  // skip-reasons family emits, not prose alone on stderr.
+  log.mockClear(); err.mockClear();
+  expect(await cmdFleetQueueRepeats(['--lines', '/missing', '--json'])).toBe(1);
+  expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toEqual({
+    schema: 'fleet.queue-repeats.v1', readOnly: true, error: 'unable to read valid queue lines',
+  });
+  expect(err.mock.calls.at(-1)![0]).toBe('error: unable to read valid queue lines; use --help for the format');
+  // Text mode still prints no stdout on failure — only the stderr sentence.
+  log.mockClear();
+  expect(await cmdFleetQueueRepeats(['--lines', '/missing'])).toBe(1);
+  expect(log).not.toHaveBeenCalled();
+  expect(err.mock.calls.at(-1)![0]).toBe('error: unable to read valid queue lines; use --help for the format');
   expect(typeof (await FLEET_SUBCOMMAND_LOADERS['queue-repeats']!()).cmdFleetQueueRepeats).toBe('function');
 });
