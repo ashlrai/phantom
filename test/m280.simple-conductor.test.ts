@@ -27,6 +27,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { AshlrConfig } from '../src/core/types.js';
 import type { TaskSpec } from '../src/core/simple-conductor.js';
+import { assurePrivateStoragePath } from '../src/core/util/private-storage.js';
 
 vi.mock('../src/core/daemon/activation-permit.js', () => ({
   liveConductorActivationAuthorized: () => true,
@@ -88,7 +89,7 @@ vi.mock('../src/core/fleet/automerge-pass.js', () => ({
 }));
 
 // listProposals — controls pending set
-const mockListProposals = vi.fn(() => []);
+const mockListProposals = vi.fn((..._args: unknown[]): Array<Record<string, unknown>> => []);
 const mockLoadProposal = vi.fn((id: string) => ({ id, status: 'pending' }));
 function defaultDetailedProposalSnapshot() {
   const listed = mockListProposals() as Array<{ id: string }>;
@@ -108,7 +109,7 @@ function defaultDetailedProposalSnapshot() {
     sourceState: 'healthy',
     sourcePresent: true,
     complete: true,
-    stopReasons: [],
+    stopReasons: [] as string[],
     filesDiscovered: ids.size,
     filesRead: ids.size,
     bytesRead: 1,
@@ -120,11 +121,11 @@ const mockListProposalsDetailed = vi.fn(defaultDetailedProposalSnapshot);
 vi.mock('../src/core/inbox/store.js', () => ({
   ensureProposalInbox: () => true,
   listProposals: (...args: unknown[]) => mockListProposals(...args),
-  loadProposal: (...args: unknown[]) => mockLoadProposal(...args),
-  listProposalsDetailed: (...args: unknown[]) => mockListProposalsDetailed(...args),
+  loadProposal: (id: string) => mockLoadProposal(id),
+  listProposalsDetailed: () => mockListProposalsDetailed(),
 }));
 
-const mockVerifyPendingAuthority = vi.fn(() => true);
+const mockVerifyPendingAuthority = vi.fn((..._args: unknown[]) => true);
 vi.mock('../src/core/inbox/pending-authority.js', () => ({
   isAuthoritativeDurablePendingProposal: (...args: unknown[]) =>
     mockVerifyPendingAuthority(...args),
@@ -159,7 +160,14 @@ function makeConfig(simpleConductor = true): AshlrConfig {
 
 function writeTasks(tasks: TaskSpec[]): void {
   const dir = join(tmpHome, '.ashlr');
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  if (!existsSync(dir)) {
+    // The task store only inspects a state root it did not create, and a bare
+    // mkdir holds no private Windows DACL: the store then refused the root and
+    // claimed nothing. Seed it the way the store's own first run creates it.
+    mkdirSync(dir, { mode: 0o700 });
+    const secured = assurePrivateStoragePath(dir, 'directory', 'secure-created', { anchorPath: tmpHome });
+    expect(secured, secured.reason).toMatchObject({ ok: true });
+  }
   writeFileSync(join(dir, 'tasks.json'), JSON.stringify(tasks, null, 2) + '\n', 'utf8');
 }
 

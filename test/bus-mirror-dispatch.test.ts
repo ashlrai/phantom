@@ -21,6 +21,12 @@ import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
 const dirs: string[] = [];
 const dir = () => { const root = mkdtempSync(join(tmpdir(), 'bus-mirror-')); dirs.push(root); return root; };
 afterEach(() => dirs.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
+// A real bus store must create its own root. On Windows the store can only make
+// a directory private when it creates it or finds it inside the profile trust
+// anchor; a raw mkdtemp root in %TEMP% is neither, so every append read as
+// `unavailable` and nothing posted. Like production's `<ashlr home>/fleet`,
+// the first append creates this child (see private-directory-windows.test.ts).
+const busRoot = (runs: string) => join(runs, 'fleet');
 
 const event = (at: string, kind: BusFeedEventKind, text: string): BusFeedEvent => ({ at, kind, text });
 const feed = (events: BusFeedEvent[]) => async () => ({ events });
@@ -85,7 +91,7 @@ describe('fleet dispatch bus mirror', () => {
   });
 
   it('advances the {at, key} cursor and skips covered rows on the next run', { timeout: 30_000 }, async () => {
-    const root = dir(), cursorFile = join(root, 'queue', 'bus-mirror.cursor');
+    const runs = dir(), root = busRoot(runs), cursorFile = join(runs, 'queue', 'bus-mirror.cursor');
     const events = [
       event('2026-10-31 23:51:00', 'launch', 'RQ-PHX-A1 phantom claude frontier'),
       event('2026-10-31 23:52:00', 'published', 'RQ-PHX-A1 pr opened'),
@@ -137,7 +143,7 @@ describe('fleet dispatch bus mirror', () => {
   });
 
   it('stops on a full store without throwing and lets the next run retry', { timeout: 30_000 }, async () => {
-    const root = dir(), cursorFile = join(root, 'queue', 'bus-mirror.cursor');
+    const runs = dir(), root = busRoot(runs), cursorFile = join(runs, 'queue', 'bus-mirror.cursor');
     const events = [event('2026-10-31 23:51:00', 'launch', 'RQ-PHX-A1 x')];
     const failing = await mirrorDispatchToBus({
       read: feed(events),
