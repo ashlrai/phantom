@@ -60,7 +60,7 @@ ashlr agents bus inbox [<agent>] [--after <cursor>] [--limit <1..100>] [--thread
 ashlr agents bus follow [<agent>] [--after <cursor>] --duration-ms <1..3600000> [--interval-ms <100..60000>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claimKey>] [--repo <owner/name>] [--until-reply] --json
 ashlr agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--from <agent>] [--exclude-from <agent>] [--to <ref>] [--with <agent>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claimKey>] [--referent <resolved|unresolved>] [--frame <cli>]
 ashlr agents bus hops [--from <agent>] [--to <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--channel <name>] [--topic <topic>] [--limit <1-${AGENT_BUS_HOPS_MAX_LIMIT}>] [--frame <cli>]
-ashlr agents bus dead-letters [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--priority P0..P3] [--id <id>] [--reason <${BUS_DEAD_LETTER_REASONS.join('|')}>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--body-kind <kind>] [--job <id>] [--key <claimKey>] [--thread <t>] [--in-reply-to <id>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--limit <1-100>] [--frame <cli>]
+ashlr agents bus dead-letters [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--priority P0..P3] [--id <id>] [--reason <${BUS_DEAD_LETTER_REASONS.join('|')}>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--body-kind <kind>] [--job <id>] [--key <claimKey>] [--thread <t>] [--in-reply-to <id>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--repo <owner/name>] [--limit <1-100>] [--frame <cli>]
 ashlr agents bus show <id> [--frame <cli>]
 ashlr agents bus thread <id> [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--with <ref>] [--channel <name>] [--topic <topic>] [--job <id>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_THREAD_READ_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus adapters
@@ -323,7 +323,8 @@ proven matches on the resolved page.
 --repo on inbox and follow keeps only mail whose body provably scopes to
 one owner/name repo — the same busBodyRepoMatch verdict and
 busWorkFeedRepoKey normalization the work feed's --repo, work statuses
---repo, claim list --repo, claim-next --repo and work mine --repo apply:
+--repo, claim list --repo, claim-next --repo, work mine --repo and
+dead-letters --repo apply:
 a work.post body's own repo slug equal case-insensitively, or any claim
 key the body declares repo-scoped to it (a repo:, path: or pr: key; a
 queue: key names no repo and never matches) — so "which of my pending
@@ -1357,7 +1358,13 @@ keeps letters whose retained ORIGINAL envelope body is a work.result
 reporting that one outcome — the same WORK_RESULT_OUTCOMES vocabulary
 and kind-scoped busBodyResultOutcome own-field match every bus read's
 --result applies, every other body kind and a work.result carrying no
-outcome never matching — all three reading payload.envelope.body the
+outcome never matching; --repo keeps letters whose retained ORIGINAL
+envelope body provably scopes to one owner/name repo — the same
+busBodyRepoMatch verdict and repoSlugSchema normalization every bus
+read's --repo applies: a work.post body's own repo slug equal
+case-insensitively, or any claim key the body declares repo-scoped to it
+(a repo:, path: or pr: key; a queue: key names no repo and never
+matches) — all four reading payload.envelope.body the
 sink keeps only when the payload fit the wire bound, so a dropped
 payload, a report that kept no envelope or a body carrying no such
 field never matches and unknown stays out; --limit caps the page while matched reports the filtered
@@ -2261,7 +2268,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         from: one('--from'), excludeFrom: one('--exclude-from'), to: one('--to'), with: one('--with'),
         channel: one('--channel'), topic: one('--topic'), bodyKind: one('--body-kind'),
         job: one('--job'), key: keyArg(), thread: one('--thread'), inReplyTo: one('--in-reply-to'),
-        result: resultArg(), limit: integer(one('--limit'), '--limit') });
+        result: resultArg(), repo: one('--repo'), limit: integer(one('--limit'), '--limit') });
       if (result.status !== 'ok') {
         if (result.status === 'invalid') {
           out(json ? JSON.stringify(result) : `invalid: ${result.reason}`);

@@ -16,8 +16,8 @@ import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, reso
 import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains } from './bus-unified.js';
 import { busDeadLetterRetainedBody, BUS_DEAD_LETTER_ADDRESS, BUS_DEAD_LETTER_REASONS, busDeadLetterContainsText, busDeadLetterReason,
   busDeadLetterReport, busDeadLetterSummary, type BusDeadLetterReason, type BusDeadLetterReport } from './bus-dead-letter.js';
-import { busBodyClaimKeyMatch, busBodyResultOutcome, busBodyThread, parseClaimKey, WORK_RESULT_OUTCOMES,
-  type WorkResultOutcome } from './bus-v2-schema.js';
+import { busBodyClaimKeyMatch, busBodyRepoMatch, busBodyResultOutcome, busBodyThread, parseClaimKey, repoSlugSchema,
+  WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 
 /** Letters one page returns at most — the same bound `agents bus inbox --limit` keeps. */
@@ -131,6 +131,18 @@ export interface BusDeadLettersOptions {
    * never a widened match. The value takes the `WORK_RESULT_OUTCOMES`
    * vocabulary; anything else is an invalid read. */
   result?: WorkResultOutcome;
+  /** Keep only letters whose retained ORIGINAL envelope body provably
+   * scopes to this `owner/name` repo — the same `busBodyRepoMatch` verdict
+   * and `repoSlugSchema` normalization every bus read's `--repo` applies:
+   * a `work.post` body's own `repo` slug equal case-insensitively, or any
+   * claim key the body declares repo-scoped to it (`repo:`/`path:`/`pr:` —
+   * `queue:` keys name no repo and never match). The verdict reads the
+   * original body the letter retained (`payload.envelope.body`, kept only
+   * when the payload fit the wire bound): a `payloadDropped` letter, a
+   * report that kept no envelope or a body naming no repo never matches —
+   * unknown stays out, never a widened match. The value takes the
+   * owner/name slug grammar; anything else is an invalid read. */
+  repo?: string;
   /** Cap the returned `letters`; `matched` still reports the filtered total
    * and `omitted` the filtered rows beyond the shown page. */
   limit?: number;
@@ -281,6 +293,15 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
       !(WORK_RESULT_OUTCOMES as readonly string[]).includes(options.result)) {
     return invalid(`--result must be one of ${WORK_RESULT_OUTCOMES.join(', ')}.`);
   }
+  // `repo` takes the same owner/name slug grammar the work feed's `--repo`
+  // and every other bus read's `--repo` validates through `repoSlugSchema`,
+  // normalized to the lowercase key `busBodyRepoMatch` compares — a
+  // malformed value is an invalid read rather than an empty page.
+  const repoKey = options.repo === undefined ? undefined :
+    repoSlugSchema.safeParse(options.repo).success ? options.repo.toLowerCase() : null;
+  if (repoKey === null) {
+    return invalid('--repo must be an owner/name repo slug.');
+  }
 
   // One tolerant snapshot scan replaces the strict page walk: it keeps every
   // live retained receipt in cursor order, skips and counts damaged rows,
@@ -381,15 +402,17 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
     // or a keyless body can never match, so unknown stays out. `job`
     // reads the same retained body under the shared `busBodyJobMatch`
     // citation rule — a dropped payload or a body naming no job never
-    // matches either — and `thread`, `inReplyTo` and `result` read it
-    // under the same own-field rules every bus read's filters apply: a
+    // matches either — and `thread`, `inReplyTo`, `result` and `repo` read
+    // it under the same own-field rules every bus read's filters apply: a
     // `note`/`context` body's thread label or reply citation, a
-    // `work.result` body's outcome, every other body kind never matching.
+    // `work.result` body's outcome, a `work.post` body's own repo slug or
+    // a repo-scoped claim key, every other body kind never matching.
     if (options.key !== undefined && !busBodyClaimKeyMatch(candidate.originalBody, options.key)) return false;
     if (options.job !== undefined && !busBodyJobMatch(candidate.originalBody, options.job)) return false;
     if (options.thread !== undefined && busBodyThread(candidate.originalBody) !== options.thread) return false;
     if (options.inReplyTo !== undefined && !busBodyInReplyToMatch(candidate.originalBody, options.inReplyTo)) return false;
     if (options.result !== undefined && busBodyResultOutcome(candidate.originalBody) !== options.result) return false;
+    if (repoKey !== undefined && !busBodyRepoMatch(candidate.originalBody, repoKey)) return false;
     return true;
   });
   // The same claim order `work mine`'s deadLetters section lists: priority
