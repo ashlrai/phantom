@@ -2140,6 +2140,17 @@ same `health`, which the 2D map, the 3D map and the desktop lane card show as a
 colored badge with the reason as its tooltip; `phm fleet lanes` prints a line for
 each lane that is not ok.
 
+`ashlr fleet lane-stall [--min-minutes N] [--json]` lists unfinished jobs older
+than N minutes (default 45) on lanes whose status.json reports running 0,
+grouped by lane; age is the `.line` marker's modification time under
+`queue/run`. It exits 1 when it finds stalls or cannot read the markers, 0 when
+none, and 2 on bad usage or a missing, unreadable, invalid or stale
+status.json. The verdict needs a fresh `status.json`: `last_tick` must parse,
+not be in the future, and be within two minutes of now — the same freshness
+rule `fleet unfed` applies. `--json` carries `statusAsOf` and `statusFresh`; a
+stale or untimestamped snapshot still lists the last published state, flagged
+never live, and the command exits 2.
+
 Locks are never stolen on age or PID heuristics. If a writer crashes, an operator
 must confirm that no writer is running before removing its orphaned
 `queue.v1.lock`. A busy lock leaves the snapshot unchanged. A crash before rename

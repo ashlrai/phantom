@@ -7,12 +7,15 @@ import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.j
 
 const now = 1_800_000_000_000;
 const row = (job: string, lane: string, age: number) => ({ text: `${job}\tphantom\t${lane}\twork\n`, mtimeMs: now - age * 60_000 });
+/** A dispatchd.status.v1 document whose last_tick is fresh against the given clock. */
+const statusDoc = (lanes: Record<string, unknown>, over: Record<string, unknown> = {}) =>
+  JSON.stringify({ schema: 'dispatchd.status.v1', last_tick: new Date(now).toISOString(), ...over, lanes });
 function reader(): LaneStallReader {
   return {
     runLines: vi.fn(async () => [row('OLD', 'idle', 80), row('DONE', 'idle', 90), row('NEW', 'idle', 44),
       row('BUSY', 'busy', 80), row('OTHER', 'alpha', 60), row('UNKNOWN', 'unknown', 70), row('INVALID', 'invalid', 80)]),
     finishedJobs: async () => new Set(['DONE']),
-    queueStatus: async () => JSON.stringify({ lanes: { idle: { running: 0 }, alpha: { running: 0 }, busy: { running: 1 }, invalid: { running: '0' } } }),
+    queueStatus: async () => statusDoc({ idle: { running: 0 }, alpha: { running: 0 }, busy: { running: 1 }, invalid: { running: '0' } }),
   };
 }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
@@ -21,10 +24,13 @@ it('groups old unfinished jobs by explicit idle lane and orders oldest first', a
   const r = reader();
   const rows = await r.runLines();
   r.runLines = async () => [...rows, row('OLDER', 'idle', 100), row('BOUNDARY', 'idle', 45), row('FUTURE', 'idle', -1), { text: 'bad', mtimeMs: 0 }];
-  expect((await readFleetLaneStall(r, now)).lanes).toEqual([
+  const view = await readFleetLaneStall(r, now);
+  expect(view.lanes).toEqual([
     { lane: 'alpha', jobs: [{ job: 'OTHER', ageMinutes: 60 }] },
     { lane: 'idle', jobs: [{ job: 'OLDER', ageMinutes: 100 }, { job: 'OLD', ageMinutes: 80 }] },
   ]);
+  expect(view.statusFresh).toBe(true);
+  expect(view.statusAsOf).toBe(new Date(now).toISOString());
 });
 
 it.each([[], ['--min-minutes', '79.5'], ['--min-minutes', '0']].map(args => ({ args })))('prints JSON with exit 1 for stalls ($args)', async ({ args }) => {
@@ -69,6 +75,46 @@ it.each(['null', '{}', '{"lanes":[]}', 'invalid'])('reports invalid status as an
   expect(log).toHaveBeenCalledWith(expect.stringContaining('/runs/queue/status.json is not a valid dispatchd status document'));
 });
 
+it('exits 2 and flags the snapshot when status.json is stale, untimestamped or not a dispatchd status', async () => {
+  const lanes = { idle: { running: 0 } };
+  const cases: Array<[string, string, string | null]> = [
+    ['stale tick', statusDoc(lanes, { last_tick: new Date(now - 120_001).toISOString() }), new Date(now - 120_001).toISOString()],
+    ['future tick', statusDoc(lanes, { last_tick: new Date(now + 60_000).toISOString() }), new Date(now + 60_000).toISOString()],
+    ['missing tick', statusDoc(lanes, { last_tick: undefined }), null],
+    ['unparseable tick', statusDoc(lanes, { last_tick: 'not a time' }), null],
+    ['missing schema', JSON.stringify({ last_tick: new Date(now).toISOString(), lanes }), new Date(now).toISOString()],
+    ['wrong schema', statusDoc(lanes, { schema: 'other.v1' }), new Date(now).toISOString()],
+  ];
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  for (const [name, data, asOf] of cases) {
+    const r: LaneStallReader = { ...reader(), queueStatus: async () => data };
+    expect(await cmdFleetLaneStall(['--json'], { reader: r, now: () => now }), name).toBe(2);
+    const body = JSON.parse(log.mock.calls.at(-1)![0]);
+    expect(body.statusFresh, name).toBe(false);
+    expect(body.statusAsOf, name).toBe(asOf);
+    // The stalled lanes still print — they are the last published state, not a live verdict.
+    expect(body.lanes.some((g: { lane: string }) => g.lane === 'idle'), name).toBe(true);
+  }
+});
+
+it('prints the stale-snapshot note in text mode and still exits 2', async () => {
+  const staleTick = new Date(now - 300_000).toISOString();
+  const r: LaneStallReader = { ...reader(), queueStatus: async () => statusDoc({ idle: { running: 0 } }, { last_tick: staleTick }) };
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  expect(await cmdFleetLaneStall([], { reader: r, now: () => now })).toBe(2);
+  expect(log).toHaveBeenCalledWith('idle (running 0):');
+  expect(log).toHaveBeenCalledWith(`Status snapshot is stale: last dispatcher tick ${staleTick}; the lane list above is the last published state, not live.`);
+});
+
+it('holds the freshness boundary at two minutes', async () => {
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  const withTick = (tick: string): LaneStallReader => ({ ...reader(), queueStatus: async () => statusDoc({ idle: { running: 0 } }, { last_tick: tick }) });
+  // Fresh at exactly two minutes: the stall verdict stands.
+  expect(await cmdFleetLaneStall(['--json'], { reader: withTick(new Date(now - 120_000).toISOString()), now: () => now })).toBe(1);
+  // One millisecond over: the snapshot can no longer carry a live verdict.
+  expect(await cmdFleetLaneStall(['--json'], { reader: withTick(new Date(now - 120_001).toISOString()), now: () => now })).toBe(2);
+});
+
 it('classifies a missing status like the sibling lane reports, naming the probed path and the no-fleet fix', async () => {
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   const enoent = Object.assign(new Error('missing'), { code: 'ENOENT' });
@@ -87,7 +133,7 @@ it('reads real TSV fields, mtime and job-id completion markers under the configu
     vi.stubEnv('ASHLR_RUNS_DIR', root);
     const run = join(root, 'queue', 'run');
     await mkdir(run, { recursive: true });
-    await writeFile(join(root, 'queue', 'status.json'), '{"lanes":{"idle":{"running":0}}}');
+    await writeFile(join(root, 'queue', 'status.json'), statusDoc({ idle: { running: 0 } }));
     for (const [file, job] of [['alias', 'OLD'], ['finished-alias', 'DONE']]) {
       const path = join(run, `${file}.line`);
       await writeFile(path, row(job!, 'idle', 80).text);
