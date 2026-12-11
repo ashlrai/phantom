@@ -5,11 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appendLedger, readLedger, scoreOutcomes, type LedgerEvent, type MetricSpec } from '../src/core/improve/outcomes.js';
 import { backlogProposalId } from '../src/core/improve/backlog-sync.js';
 import {
+  joinKindCosts,
   proposalDeliveryCosts,
   summarizeProposalCosts,
   type ProposalCostCloudTask,
   type ProposalCostDevinTask,
 } from '../src/core/improve/proposal-cost.js';
+import { writeDevinTask } from '../src/core/devin/store.js';
+import { DEVIN_BRANCH_PREFIX, DEVIN_TASK_SCHEMA_VERSION } from '../src/core/devin/types.js';
 import { cmdImprove } from '../src/cli/improve.js';
 
 const A = 'a'.repeat(40), B = 'b'.repeat(40);
@@ -139,6 +142,35 @@ describe('summarizeProposalCosts', () => {
   });
 });
 
+describe('joinKindCosts', () => {
+  it('attaches each row\'s kind cost cell, preserves row fields and order, and leaves unknown kinds null', () => {
+    const perfId = backlogProposalId('dv_i');
+    const outcomes = write(
+      reg(perfId, 'perf'), m(perfId, 'base', A, 1), m(perfId, 'head', B, 2),
+      reg('0123456789', 'docs'),
+    );
+    const report = summarizeProposalCosts(outcomes, proposalDeliveryCosts({
+      devin: [devinTask('dv_i', { session: { acusConsumed: 4 } })],
+    }));
+    const rows = joinKindCosts([
+      { kind: 'perf', tier: 0 as const, leverage: 0.5, held: 2, reverted: 0 },
+      { kind: 'docs', tier: 1 as const, leverage: null, held: null, reverted: null },
+      // An area-outcomes-only kind: merge/revert evidence, no scored outcome.
+      { kind: 'area-only', tier: 1 as const, leverage: null, held: 1, reverted: 0 },
+    ], report);
+    expect(rows.map((r) => r.kind)).toEqual(['perf', 'docs', 'area-only']);
+    expect(rows[0]).toMatchObject({ kind: 'perf', tier: 0, leverage: 0.5, held: 2, reverted: 0,
+      cost: { kind: 'perf', priced: 1, devinPriced: 1, acusKnown: 1, acusTotal: 4, acusPerNetImprovement: 4 } });
+    // 'docs' has a scored outcome but no delivery-task join: priced 0, not null.
+    expect(rows[1].cost).toMatchObject({ kind: 'docs', outcomes: 1, priced: 0 });
+    expect(rows[2].cost).toBeNull();
+  });
+
+  it('joins nothing onto an empty row set', () => {
+    expect(joinKindCosts([], summarizeProposalCosts([], new Map()))).toEqual([]);
+  });
+});
+
 describe('phm improve outcomes cost section', () => {
   it('reports delivery-cost coverage in --json and degrades honestly with empty stores', async () => {
     process.env.ASHLR_HOME = dir;
@@ -157,5 +189,36 @@ describe('phm improve outcomes cost section', () => {
     const text = log.mock.calls.map((c) => String(c[0])).join('\n');
     expect(text).toContain('delivery cost');
     expect(text).toContain('0 of 1 scored proposals joined');
+    // The pick-order table carries the same kind's cost cell inline.
+    expect(text).toMatch(/team-feedback\s+unmeasured\s+leverage unmeasured merges -\s+cost 0\/1 priced/);
+  });
+
+  it('joins a priced delivery cost onto the kind\'s pick-order row in --json and text', async () => {
+    process.env.ASHLR_HOME = dir;
+    const taskId = 'dv_20261126T0100_aaaaaa';
+    const now = new Date().toISOString();
+    writeDevinTask({
+      v: DEVIN_TASK_SCHEMA_VERSION, id: taskId, repo: 'ashlrai/phantom', baseBranch: 'master',
+      branch: `${DEVIN_BRANCH_PREFIX}${taskId}`, title: 'perf work', prompt: 'p', origin: 'fleet', requestedBy: 'fleet',
+      sessionId: null, sessionUrl: null,
+      state: 'pr-open', stateReason: null, failure: null, createdAt: now, launchedAt: now, updatedAt: now,
+      session: { status: 'exit', statusDetail: null, acusConsumed: 4, prUrls: [], readAt: now },
+      maxAcu: 10, devinMode: 'normal', pr: null, headSha: null, report: null,
+      backlogItemId: 'item-x',
+    });
+    const proposalId = backlogProposalId(taskId);
+    const file = join(dir, 'p-priced.json');
+    fs.writeFileSync(file, JSON.stringify({ id: proposalId, title: 'Faster gate', kind: 'perf', predictedDelta: 0.1,
+      source: { kind: 'deterministic', rule: 'perf' }, metric }));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdImprove(['register', file])).toBe(0);
+    expect(await cmdImprove(['outcomes', '--json'])).toBe(0);
+    const report = JSON.parse(String(log.mock.calls.at(-1)![0]));
+    const row = report.pickOrder.find((r: { kind: string }) => r.kind === 'perf');
+    expect(row).toMatchObject({ kind: 'perf', cost: { kind: 'perf', priced: 1, devinPriced: 1, acusKnown: 1, acusTotal: 4 } });
+    log.mockClear();
+    expect(await cmdImprove(['outcomes'])).toBe(0);
+    const text = log.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(text).toMatch(/perf\s+unmeasured\s+leverage unmeasured merges -\s+cost 1\/1 priced; 4 ACU across 1 devin/);
   });
 });

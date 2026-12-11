@@ -259,3 +259,29 @@ export function summarizeProposalCosts(
     .sort((a, b) => b.priced - a.priced || a.kind.localeCompare(b.kind));
   return report;
 }
+
+/**
+ * Attach each row's kind delivery-cost cell. `phm improve outcomes`
+ * reports the backlog pick-order evidence (area-outcomes.ts
+ * kindPickOrder — the signals cloud/backlog.ts's ordered() ranks on) and
+ * the per-kind delivery-cost report (summarizeProposalCosts) side by
+ * side, and both key on the same kindOf-normalized kind, but the report
+ * left the reader to correlate the two lists by hand. This join makes
+ * each pick-order row self-contained: `cost` is the kind's
+ * ProposalKindCost cell, or null when the kind has no scored outcome at
+ * all — an area-outcomes-only kind (merge/revert evidence with no
+ * registered proposal) has no delivery-cost evidence, which stays
+ * unknown rather than a zeroed cell.
+ *
+ * Cost remains evidence, never a ranking input: the join changes what
+ * the report shows, not what ordered() picks — ranking and admission
+ * still key on measured outcome leverage (docs/architecture/
+ * context-and-self-improvement.md §4).
+ */
+export function joinKindCosts<T extends { kind: string }>(
+  rows: readonly T[],
+  report: ProposalCostReport,
+): Array<T & { cost: ProposalKindCost | null }> {
+  const byKind = new Map(report.kinds.map((k) => [k.kind, k]));
+  return rows.map((row) => ({ ...row, cost: byKind.get(row.kind) ?? null }));
+}

@@ -198,8 +198,10 @@ describe('phm improve CLI', () => {
     expect(report.sources[0]).toMatchObject({ key: 'model:claude/claude-opus-5-5', improvementRate: null });
     // The pick-order evidence the backlog ordering ranks on: the registered
     // kind has no measured outcome, so it reports unmeasured with unknown
-    // (null) merge/revert cells — never zeroed.
-    expect(report.pickOrder).toEqual([{ kind: 'team-feedback', tier: 1, leverage: null, held: null, reverted: null }]);
+    // (null) merge/revert cells — never zeroed. Its cost cell joins the same
+    // kind's delivery-cost evidence: one scored outcome, none priced.
+    expect(report.pickOrder).toEqual([{ kind: 'team-feedback', tier: 1, leverage: null, held: null, reverted: null,
+      cost: expect.objectContaining({ kind: 'team-feedback', outcomes: 1, priced: 0 }) }]);
     vi.spyOn(console, 'error').mockImplementation(() => {});
     fs.writeFileSync(file, JSON.stringify({ title: 'x', kind: 'k', source: { kind: 'deterministic', rule: 'k' }, metric: { ...metric, runner: { kind: 'node', path: '../escape.mjs' } } }));
     expect(await cmdImprove(['register', file])).toBe(1);
