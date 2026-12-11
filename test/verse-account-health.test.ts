@@ -52,6 +52,25 @@ import {
 } from '../src/core/verse/health-api.js';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 
+// Windows has no POSIX execute bit: libuv's lstat never reports 0o111 there, so
+// the unchanged isExecutableFile() gate refuses every fixture on native Windows.
+// On win32 only, files executableFile() chmods 0o755 get that bit reported back,
+// keeping real enumeration, version ordering and the .partial/unversioned
+// rejections covered. Files never chmodded stay non-executable, production code
+// is untouched, and the "native lstat gate" test below runs with this seam off.
+const posixExecBit = vi.hoisted(() => ({ files: new Set<string>(), enabled: true }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  if (process.platform !== 'win32') return actual;
+  const { resolve } = await import('node:path');
+  const lstatSync = ((file: fs.PathLike, options?: fs.StatSyncOptions) => {
+    const stat = actual.lstatSync(file, options as fs.StatSyncOptions);
+    if (typeof stat?.mode === 'number' && posixExecBit.enabled && posixExecBit.files.has(resolve(String(file)))) stat.mode |= 0o111;
+    return stat;
+  }) as typeof actual.lstatSync;
+  return { ...actual, lstatSync, default: { ...actual, lstatSync } };
+});
+
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
@@ -64,6 +83,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  posixExecBit.files.clear();
+  posixExecBit.enabled = true;
   stopVerseHealth();
   vi.useRealTimers();
   fs.rmSync(root, { recursive: true, force: true });
@@ -161,6 +182,7 @@ function executableFile(file: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, '#!/bin/sh\n');
   fs.chmodSync(file, 0o755);
+  posixExecBit.files.add(path.resolve(file));
 }
 
 function fakeProbes(over: Partial<SeatHealthProbes> = {}): SeatHealthProbes & { calls: string[] } {
@@ -271,6 +293,19 @@ describe('status parsing and installed builds', () => {
     fs.writeFileSync(path.join(downloads, 'grok-0.9.0-macos-aarch64.partial'), '');
     expect(newestGrokBuild(downloads)).toEqual({ version: '0.2.118', executable: path.join(downloads, 'grok-0.2.118-macos-aarch64') });
     expect(newestGrokBuild(path.join(root, 'missing'))).toBeNull();
+  });
+
+  it('gates grok downloads on the native lstat execute bit', () => {
+    // Seam off: whatever the host's real lstat reports decides. POSIX keeps the
+    // chmod 0o755 bit; Windows reports none, so a macOS build is never offered there.
+    posixExecBit.enabled = false;
+    const downloads = path.join(root, 'grok-downloads');
+    executableFile(path.join(downloads, 'grok-0.2.118-macos-aarch64'));
+    fs.writeFileSync(path.join(downloads, 'grok-0.2.120-macos-aarch64'), '#!/bin/sh\n');
+    fs.chmodSync(path.join(downloads, 'grok-0.2.120-macos-aarch64'), 0o644);
+    expect(newestGrokBuild(downloads)).toEqual(process.platform === 'win32'
+      ? null
+      : { version: '0.2.118', executable: path.join(downloads, 'grok-0.2.118-macos-aarch64') });
   });
 
   it('finds the newest claude version file', () => {
