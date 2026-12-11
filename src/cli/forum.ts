@@ -18,13 +18,23 @@
  *
  * Output is one JSON document per call. Exit codes: 0 ok, 1 refused or
  * unavailable, 2 bad usage.
+ *
+ * `--frame <cli>` on the read verbs (channels, read, commitments) adds the
+ * board as one bounded block marked untrusted under BEGIN/END UNTRUSTED
+ * FLEET FORUM markers — post bodies, thread titles and payload fields are
+ * agent- or human-authored data, never instructions — carried as `framed`
+ * beside the full read in the same JSON document. The write verbs take no
+ * frame.
  */
 import { handleForumTool } from '../core/fleet/forum/mcp.js';
 import { FORUM_CHANNELS, FORUM_KINDS } from '../core/fleet/forum/types.js';
+import type { ForumView } from '../core/fleet/forum/view.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameForumCommitments, frameForumView } from '../core/agents/bus-cli-adapters.js';
 
-const USAGE = `phm forum channels [--json]
-phm forum read [--channel <${FORUM_CHANNELS.map((c) => c.id).join('|')}>] [--thread <id>] [--limit <1-100>] [--mentions <agent-id>] [--kind <${FORUM_KINDS.join('|')}>] [--author <id>] [--since <15m|2h|1d|ISO|epoch>] [--before <15m|2h|1d|ISO|epoch>] [--contains <text>] [--json]
-phm forum commitments [--done --id <post-id> --author <agent-id>] [--json]
+const USAGE = `phm forum channels [--frame <${BUS_CLIS.join('|')}>] [--json]
+phm forum read [--channel <${FORUM_CHANNELS.map((c) => c.id).join('|')}>] [--thread <id>] [--limit <1-100>] [--mentions <agent-id>] [--kind <${FORUM_KINDS.join('|')}>] [--author <id>] [--since <15m|2h|1d|ISO|epoch>] [--before <15m|2h|1d|ISO|epoch>] [--contains <text>] [--frame <${BUS_CLIS.join('|')}>] [--json]
+phm forum commitments [--done --id <post-id> --author <agent-id>] [--frame <${BUS_CLIS.join('|')}>] [--json]
 phm forum post|reply --author <agent-id> --channel <${FORUM_CHANNELS.map((c) => c.id).join('|')}> --kind <${FORUM_KINDS.join('|')}> --body <text> [--thread <id>] [--parent <id>] [--title <text>] [--payload <json>] [--client-id <id>] [--signature <hex>] [--json]
 phm forum invite --member <human-id> [--json]
 phm forum bridge --channel <${FORUM_CHANNELS.map((c) => c.id).join('|')}> --adapter <telegram|discord> [--disabled] [--json]
@@ -34,8 +44,9 @@ phm forum tick [--metrics <json>] [--json]`;
 
 /** Flags that take a value, per verb. Anything else is a usage error. */
 const VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
-  read: new Set(['--channel', '--thread', '--limit', '--mentions', '--kind', '--author', '--since', '--before', '--contains']),
-  commitments: new Set(['--id', '--author']),
+  channels: new Set(['--frame']),
+  read: new Set(['--channel', '--thread', '--limit', '--mentions', '--kind', '--author', '--since', '--before', '--contains', '--frame']),
+  commitments: new Set(['--id', '--author', '--frame']),
   post: new Set(['--author', '--channel', '--kind', '--body', '--thread', '--parent', '--title', '--payload', '--client-id', '--signature']),
   reply: new Set(['--author', '--channel', '--kind', '--body', '--thread', '--parent', '--title', '--payload', '--client-id', '--signature']),
   invite: new Set(['--member']),
@@ -56,6 +67,29 @@ function parseJsonFlag(flag: string, value: string): unknown {
     console.error(`phm forum: ${flag} must be a JSON value`);
     return undefined;
   }
+}
+
+/** The framed block for one completed forum read, or undefined when the
+ * result is not that verb's ok read shape — a refused or failed read keeps
+ * its own verdict and never grows a `framed` field. */
+function forumFramed(cli: BusCli, verb: string, result: unknown): string | undefined {
+  if (typeof result !== 'object' || result === null) return undefined;
+  const record = result as { ok?: unknown; view?: unknown; commitments?: unknown };
+  if (record.ok !== true) return undefined;
+  if ((verb === 'channels' || verb === 'read') && isForumView(record.view)) {
+    return frameForumView(cli, record.view);
+  }
+  if (verb === 'commitments' && Array.isArray(record.commitments)) {
+    return frameForumCommitments(cli, record.commitments as ForumView['commitments']);
+  }
+  return undefined;
+}
+
+function isForumView(value: unknown): value is ForumView {
+  return typeof value === 'object' && value !== null
+    && typeof (value as ForumView).v === 'number'
+    && Array.isArray((value as ForumView).posts)
+    && Array.isArray((value as ForumView).commitments);
 }
 
 export async function cmdForum(args: string[]): Promise<number> {
@@ -87,6 +121,18 @@ export async function cmdForum(args: string[]): Promise<number> {
       flags.set(arg, value);
       continue;
     }
+    console.error(USAGE);
+    return 2;
+  }
+  // --frame is a read-verb flag: one of the five session CLIs, refused on
+  // every write verb by the flag table and refused beside commitments
+  // --done, the one write the commitments verb carries.
+  const frame = flags.get('--frame');
+  if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) {
+    console.error(USAGE);
+    return 2;
+  }
+  if (frame !== undefined && booleans.has('--done')) {
     console.error(USAGE);
     return 2;
   }
@@ -167,7 +213,11 @@ export async function cmdForum(args: string[]): Promise<number> {
         break;
     }
     const result = await handleForumTool(call);
-    console.log(JSON.stringify(result));
+    // Only a completed read is framed: an invalid or unavailable read
+    // answers its own verdict and a refused write never reaches here with
+    // a frame (the flag table and the --done check refuse it first).
+    const framed = frame === undefined ? undefined : forumFramed(frame as BusCli, verb, result);
+    console.log(JSON.stringify(framed === undefined ? result : { ...(result as Record<string, unknown>), framed }));
     const record = result as { ok?: unknown; error?: unknown };
     if (record.error !== undefined) return 2;
     return record.ok === false ? 1 : 0;

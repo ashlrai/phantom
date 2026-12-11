@@ -263,3 +263,90 @@ describe('phm forum writes', () => {
     expect(await cmdForum(['standup', '--metrics', '{bad'])).toBe(2);
   });
 });
+
+describe('phm forum --frame', () => {
+  const BEGIN = 'BEGIN UNTRUSTED FLEET FORUM';
+  const END = 'END UNTRUSTED FLEET FORUM';
+
+  it('frames the read view as untrusted data beside the full read', async () => {
+    expect(await cmdForum([
+      'post', '--author', 'codex', '--channel', 'reviews', '--kind', 'review-request',
+      '--body', 'please review the bus filter change',
+      '--payload', JSON.stringify({ subject: 'bus filter change', reviewer: 'claude' }),
+    ])).toBe(0);
+
+    expect(await cmdForum(['read', '--frame', 'claude'])).toBe(0);
+    const result = lastJson() as { ok: boolean; view: { posts: unknown[] }; framed?: string };
+    expect(result.ok).toBe(true);
+    expect(result.view.posts).toHaveLength(1);
+    expect(result.framed).toBeDefined();
+    expect(result.framed).toContain(BEGIN);
+    expect(result.framed).toContain(END);
+    expect(result.framed!.indexOf(BEGIN)).toBeLessThan(result.framed!.indexOf('please review the bus filter change'));
+    expect(result.framed!.indexOf('please review the bus filter change')).toBeLessThan(result.framed!.indexOf(END));
+    // The ask's own fields ride the post row: reviewer and subject survive the frame.
+    expect(result.framed).toContain('reviewer=claude');
+    expect(result.framed).toContain('subject=bus filter change');
+    expect(result.framed).toContain('author=codex:agent');
+  });
+
+  it('frames channels and commitments reads under the same markers', async () => {
+    expect(await cmdForum([
+      'post', '--author', 'codex', '--channel', 'incidents', '--kind', 'commitment',
+      '--body', 'fix the flaky suite',
+      '--payload', JSON.stringify({ owner: 'claude', deadline: '2026-11-05T00:00:00Z', summary: 'fix the flaky suite' }),
+    ])).toBe(0);
+
+    expect(await cmdForum(['channels', '--frame', 'devin'])).toBe(0);
+    const channels = lastJson() as { ok: boolean; framed?: string };
+    expect(channels.framed).toContain(BEGIN);
+    expect(channels.framed).toContain(END);
+    expect(channels.framed).toContain('[channel goals');
+
+    expect(await cmdForum(['commitments', '--frame', 'grok'])).toBe(0);
+    const commitments = lastJson() as { ok: boolean; commitments: unknown[]; framed?: string };
+    expect(commitments.commitments).toHaveLength(1);
+    expect(commitments.framed).toContain(BEGIN);
+    expect(commitments.framed).toContain('commitments=1');
+    expect(commitments.framed).toContain('owner=claude');
+    expect(commitments.framed).toContain('fix the flaky suite');
+  });
+
+  it('reports matched and omitted honestly on a limited read, framed or not', async () => {
+    for (const body of ['first post', 'second post', 'third post']) {
+      expect(await cmdForum([
+        'post', '--author', 'codex', '--channel', 'goals', '--kind', 'note', '--body', body,
+      ])).toBe(0);
+    }
+    expect(await cmdForum(['read', '--limit', '2', '--frame', 'cursor'])).toBe(0);
+    const result = lastJson() as {
+      view: { matched: number; omitted: number; posts: { body: string }[] };
+      framed?: string;
+    };
+    expect(result.view.matched).toBe(3);
+    expect(result.view.omitted).toBe(1);
+    expect(result.view.posts).toHaveLength(2);
+    expect(result.framed).toContain('matched=3 omitted=1');
+    // The unpaged reads keep the same coverage pair at zero omitted.
+    expect(await cmdForum(['channels'])).toBe(0);
+    const board = lastJson() as { view: { matched: number; omitted: number } };
+    expect(board.view.matched).toBe(3);
+    expect(board.view.omitted).toBe(0);
+  });
+
+  it('refuses an unknown --frame cli and a frame on write verbs as usage', async () => {
+    expect(await cmdForum(['read', '--frame', 'notacli'])).toBe(2);
+    expect(await cmdForum(['post', '--author', 'codex', '--channel', 'goals', '--kind', 'note',
+      '--body', 'hi', '--frame', 'claude'])).toBe(2);
+    expect(await cmdForum(['invite', '--member', 'ada', '--frame', 'claude'])).toBe(2);
+    expect(await cmdForum(['commitments', '--done', '--id', 'p1', '--author', 'claude',
+      '--frame', 'claude'])).toBe(2);
+  });
+
+  it('never frames a read that cannot complete', async () => {
+    expect(await cmdForum(['read', '--channel', 'bogus', '--frame', 'claude'])).toBe(1);
+    const failed = lastJson() as Record<string, unknown>;
+    expect(failed).toEqual({ ok: false, reason: 'invalid' });
+    expect(failed.framed).toBeUndefined();
+  });
+});
