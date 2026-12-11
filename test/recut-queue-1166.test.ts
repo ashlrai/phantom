@@ -154,6 +154,27 @@ describe('phm fleet dispatch-events', () => {
     expect(String(output.mock.calls[0]![0])).toMatch(/^Usage: phm fleet dispatch-events/);
   });
 
+  it('answers --json read failures with a typed envelope and keeps the stderr line', async () => {
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await withDir(async (dir) => {
+      expect(await cmdFleetDispatchEvents(['--file', dir, '--json'])).toBe(1);
+      expect(JSON.parse(String(output.mock.calls.at(-1)![0]))).toEqual({
+        schema: 'fleet.dispatch-events.v1', readOnly: true, error: 'unable to read the log',
+      });
+      expect(errors).toHaveBeenLastCalledWith('fleet dispatch-events: unable to read the log');
+      expect(await cmdFleetDispatchEvents(['--since', 'not-a-time', '--json'])).toBe(1);
+      expect(JSON.parse(String(output.mock.calls.at(-1)![0]))).toEqual({
+        schema: 'fleet.dispatch-events.v1', readOnly: true,
+        error: '--since requires an ISO timestamp with a timezone',
+      });
+      const calls = output.mock.calls.length;
+      expect(await cmdFleetDispatchEvents(['--file', dir])).toBe(1);
+      expect(output.mock.calls.length).toBe(calls);
+      expect(errors).toHaveBeenLastCalledWith('fleet dispatch-events: unable to read the log');
+    });
+  });
+
   it.each([['--since'], ['--unknown'], ['unexpected'], ['--json', '--json'], ['--since', 'bad']])(
     'rejects invalid arguments %j', async (...args) => {
       vi.spyOn(console, 'error').mockImplementation(() => {});

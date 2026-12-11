@@ -44,6 +44,9 @@ export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadin
   try {
     result = await read(pool);
   } catch {
+    // --json still answers with the report envelope so a script never parses
+    // prose on stderr for the failure verdict.
+    if (json) console.log(JSON.stringify({ schema: 'fleet.pool-readings.v1', readOnly: true, error: 'pool readings unavailable' }));
     console.error('error: pool readings unavailable');
     return 1;
   }

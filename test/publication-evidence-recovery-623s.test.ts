@@ -100,9 +100,9 @@ it('only issues read-only argv and bounds concurrency to two repos', async () =>
     expect(args.join(' ')).not.toMatch(/create|tag -|push|workflow|auth|token|--web/);
   }
   // A runner asked for anything else is never reached.
-  const spy = vi.fn(async () => 'x');
+  const spy = vi.fn<OpsRunner>(async () => 'x');
   await readReleases({ repo: 'phantom', now, run: spy });
-  expect(spy.mock.calls.every(([bin, args]) => bin === 'git' ? (args as string[])[0] === '-C' : (args as string[])[1] === 'list')).toBe(true);
+  expect(spy.mock.calls.every(([bin, args]) => bin === 'git' ? args[0] === '-C' : args[1] === 'list')).toBe(true);
 });
 
 it('CLI prints the report or plain words and validates flags without reading', async () => {
@@ -122,6 +122,16 @@ it('CLI reports a safe error without raw diagnostics when the read fails', async
   vi.spyOn(console, 'log').mockImplementation(() => {}); const err = vi.spyOn(console, 'error').mockImplementation(() => {});
   expect(await cmdFleetPublicationEvidence([], async () => { throw new Error('/Users/someone/secret failed'); })).toBe(1);
   expect(err.mock.calls.flat().join(' ')).toBe('Publication evidence could not be read.');
+});
+
+it('CLI answers --json read failures with a typed envelope and no raw diagnostics', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {}); const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  expect(await cmdFleetPublicationEvidence(['--json'], async () => { throw new Error('/Users/someone/secret failed'); })).toBe(1);
+  expect(JSON.parse(String(log.mock.calls.at(-1)![0]))).toEqual({
+    schema: 'phantom.publication-evidence.v1', readOnly: true, error: 'publication evidence could not be read',
+  });
+  expect(log.mock.calls.flat().join(' ')).not.toContain('someone');
+  expect(err).toHaveBeenLastCalledWith('Publication evidence could not be read.');
 });
 
 it('is registered and reachable through the fleet dispatcher', async () => {
