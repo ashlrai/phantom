@@ -299,7 +299,7 @@ Or edit `~/.ashlr/config.json` directly:
 `user.id` should be the email that matches their pulse account (used as the
 `ashlr.fleet.owner` attribute on all OTLP spans from that machine). Absent
 `cfg.user`, owner stamps are omitted and pulse cannot attribute that machine's
-activity — set this before connecting to pulse.
+activity — set this before enabling the pulse export.
 
 ### 4. Enroll repos
 
@@ -316,21 +316,24 @@ machine. The fleet will not touch unenrolled repos.
 
 ## Shared pulse setup
 
-Both teammates must point at the same pulse instance.
+Both teammates must point at the same pulse instance. The fleet exporter
+ships daemon ticks and inbox proposals to pulse as OTLP spans; every span
+carries `ashlr.fleet.owner` so pulse groups activity by teammate.
+
+This is a different path from `ashlr pulse connect`, which configures the
+per-run telemetry bridge (`telemetry.pulse` + `ASHLR_PULSE_TOKEN` — see
+[docs/PULSE-BRIDGE.md](PULSE-BRIDGE.md)). The fleet export reads
+`pulse.endpoint`, `pulse.enabled` and `ASHLR_PULSE_PAT` instead; running
+`pulse connect` alone does not enable it.
 
 ### 1. Set the endpoint (both machines)
 
 ```bash
-ashlr pulse connect https://pulse.ashlr.ai/api/otlp/v1/traces
+ashlr config set pulse.endpoint https://pulse.ashlr.ai
 ```
 
-Or for a self-hosted instance:
-
-```bash
-ashlr pulse connect https://your-pulse-host/api/otlp/v1/traces
-```
-
-This writes `cfg.pulse.endpoint` to `~/.ashlr/config.json`.
+The value is the pulse base URL — the exporter posts to
+`<endpoint>/api/otlp/v1/traces`. For a self-hosted instance use its base URL.
 
 ### 2. Enable the pulse export (both machines)
 
@@ -338,37 +341,30 @@ This writes `cfg.pulse.endpoint` to `~/.ashlr/config.json`.
 ashlr config set pulse.enabled true
 ```
 
-### 3. Store your PAT (each person mints their own)
+### 3. Export your PAT (each person mints their own)
 
-The PAT is never stored in `config.json`. It lives in Phantom or the
-environment.
-
-**Preferred — Phantom vault:**
-
-```bash
-ashlr pulse connect --token     # hidden prompt
-# or, from a pipe:
-printf %s "$PAT" | ashlr pulse connect --token-stdin
-```
-
-This stores the token as `ASHLR_PULSE_TOKEN` in your Phantom vault.
-
-**Fallback — shell environment:**
+The PAT is never stored in `config.json`, and the exporter reads it from the
+process environment only — the Phantom vault does not feed this path:
 
 ```bash
 export ASHLR_PULSE_PAT=<your-pulse-pat>
 ```
 
-Add to `~/.zshrc` / `~/.bashrc` to persist.
+Add to `~/.zshrc` / `~/.bashrc` to persist, and export it in any shell that
+runs `ashlr pulse export` or starts the daemon.
 
 ### 4. Verify
 
 ```bash
-ashlr pulse connect --status   # show config + sink state
-ashlr pulse connect --test     # send one test span and confirm receipt
+ashlr pulse-test    # POST one probe span to cfg.pulse.endpoint
 ```
 
-Once both machines pass `--test`, the Fleet/Team view in pulse will show both
+`pulse-test` exits 0 on HTTP 200, 1 when the endpoint is unreachable or the
+PAT is rejected, and 2 when `pulse.enabled` or `ASHLR_PULSE_PAT` is missing.
+To backfill history on either machine, `ashlr pulse export --since <iso>`
+sends the same span stream (`--dry-run` previews it without posting).
+
+Once both machines pass `pulse-test`, the Fleet/Team view in pulse shows both
 teammates' activity grouped by `ashlr.fleet.owner`.
 
 ---
@@ -463,12 +459,12 @@ touch the live working tree. All mutations flow through the inbox.
 
 | Symptom | Check | Fix |
 |---------|-------|-----|
-| Pulse not receiving spans | `ashlr pulse connect --status` | Verify `pulse.enabled true` + PAT set |
+| Pulse not receiving spans | `ashlr pulse-test` | Verify `pulse.endpoint`, `pulse.enabled true` + `ASHLR_PULSE_PAT` set |
 | Fleet activity not attributed in pulse | pulse Fleet/Team view shows no owner | Set `cfg.user.id` on that machine |
 | Daemon not running | `ashlr daemon status` | Expected while compiled roots are empty; use `ashlr daemon start --once --dry-run` or owner-invoked `ashlr run`/`ashlr swarm` |
 | Kill switch engaged | `ashlr doctor` shows WARN | `ashlr enroll kill off` |
 | Repo not being worked | `ashlr enroll list` | `ashlr enroll add <path>` |
-| PAT rejected (401) | `ashlr pulse connect --test` | Re-run `ashlr pulse connect --token` (hidden prompt) with a fresh PAT |
+| PAT rejected (401) | `ashlr pulse-test` | Mint a fresh PAT in pulse and `export ASHLR_PULSE_PAT=<pat>` |
 
 ---
 
@@ -490,7 +486,7 @@ touch the live working tree. All mutations flow through the inbox.
 | File | What it does |
 |------|-------------|
 | `src/cli/setup.ts` | First-run wizard (`ashlr setup`) |
-| `src/cli/pulse.ts` | `ashlr pulse connect` — bridge config + PAT storage |
+| `src/cli/pulse.ts` | `ashlr pulse connect` bridge config + `pulse export`/`pulse-test` dispatch |
 | `src/cli/sandbox.ts` | `ashlr enroll` + kill switch |
 | `src/cli/daemon.ts` | `ashlr daemon` subcommands |
 | `src/cli/inbox.ts` | `ashlr inbox` — proposal review |
