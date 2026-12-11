@@ -240,6 +240,13 @@ describe('M142 — durable candidate run observation', () => {
   });
 
   it('refuses a reused completed attempt id without changing its state or output', async () => {
+    // attemptId acquires an execution lease before the stream claim. Its
+    // mkdir/chmod does not protect a Windows DACL, so prepare a fresh private
+    // root before the lease can create it and the stream must inspect it.
+    const stateRoot = join(testHome, '.ashlr');
+    mkdirSync(stateRoot, { mode: 0o700 });
+    const secured = assurePrivateStoragePath(stateRoot, 'directory', 'secure-created', { anchorPath: testHome });
+    expect(secured, secured.reason).toMatchObject({ ok: true });
     const attemptId = 'attempt-22222222-2222-4222-8222-222222222222' as const;
     const runId = deriveCandidateAttemptIdentity(attemptId, 0);
     const firstRunner = vi.fn(async () => ({ state: terminalCandidateState(runId) }));
@@ -253,13 +260,22 @@ describe('M142 — durable candidate run observation', () => {
       },
     } as never;
     const firstModule = await import('../src/core/run/best-of-n.js?first-attempt=' + randomUUID());
-    await firstModule.runBestOfN(makeItem(), cfg, { n: 1, attemptId });
+    const first = await firstModule.runBestOfN(makeItem(), cfg, { n: 1, attemptId });
+    expect(first.candidates[0]?.error).toBeUndefined();
+    expect(first.candidates[0]).toMatchObject({ runId, providerDispatchAttempted: true });
     expect(firstRunner).toHaveBeenCalledOnce();
 
     const { loadRun } = await import('../src/core/run/orchestrator.js');
+    expect(loadRun(runId)).toMatchObject({ id: runId, status: 'done', result: 'safe terminal result' });
     const beforeState = JSON.stringify(loadRun(runId));
+    const statePath = join(stateRoot, 'runs', `${runId}.json`);
+    const beforeStateBytes = readFileSync(statePath);
     const streamPath = join(testHome, '.ashlr', 'run-streams', `${runId}.log`);
+    // Seed retained output in the stream the first execution claimed; r+
+    // refuses to create a missing stream and preserves its secured custody.
+    writeFileSync(streamPath, '{"kind":"log","text":"original candidate output"}\n', { flag: 'r+' });
     const beforeStream = readFileSync(streamPath);
+    expect(beforeStream.toString('utf8')).toContain('original candidate output');
 
     vi.resetModules();
     const replayRunner = vi.fn();
@@ -276,6 +292,7 @@ describe('M142 — durable candidate run observation', () => {
     });
     const freshOrchestrator = await import('../src/core/run/orchestrator.js');
     expect(JSON.stringify(freshOrchestrator.loadRun(runId))).toBe(beforeState);
+    expect(readFileSync(statePath)).toEqual(beforeStateBytes);
     expect(readFileSync(streamPath)).toEqual(beforeStream);
   });
 
