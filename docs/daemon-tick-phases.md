@@ -50,10 +50,12 @@ The state-reporting producer syncs — `reward-sync`, `pr-telemetry-sync`,
 `telemetry-sync`, `skill-nudge`, `empty-tag-sync`, `model-cap-sync`,
 `swapout-sync`, `visit-sync`, `ci-boundary-sync`, `learn-propose`,
 `weight-replay-sync`, `tune-weights-sync`, `prompt-eval-sync`,
-`judge-playbook-sync`, `experiment-stamp`, `route-shadow-eval-sync`,
-`retro-sweep-sync`, `test-supply-probe` and `eval-prs-export` — never
+`judge-playbook-sync`, `experiment-stamp`, `experiment-routing-apply`,
+`route-shadow-eval-sync`, `retro-sweep-sync`, `test-supply-probe` and
+`eval-prs-export` — never
 throw; they return a `state` (or, for
-`experiment-stamp` and `visit-sync`, per-source read states) describing the
+`experiment-stamp`, `experiment-routing-apply` and `visit-sync`,
+per-source read states) describing the
 health of the ledger or journal they folded. Each job settles its off-tick
 phase from that report through `settleOffTickSyncState`
 (`src/core/daemon/off-tick-jobs.ts`) or an equivalent translation at the
@@ -70,9 +72,11 @@ or `healthy` (a `degraded` memstat throws), `weight-replay-sync`'s
 absences, `tune-weights-sync`'s `unavailable` follows the same
 jobs-ledger rule as `weight-replay-sync`'s while its `ledger-blocked`
 (the weights journal's dedup read failed, so no append was verifiable)
-is always degraded, `visit-sync` and `experiment-stamp` derive the
+is always degraded, `visit-sync`, `experiment-stamp` and
+`experiment-routing-apply` derive the
 verdict from their
-secondary read states (an unreadable dedup journal or queue degrades even
+secondary read states (an unreadable dedup journal, queue or policy store
+degrades even
 when the jobs ledger read fine), and `eval-prs-export` treats `error` and
 `degraded` reports as failures rather than skips. `ci-rerun` returns a
 per-repo status object rather than a `state`: an aborted pass settles
@@ -681,6 +685,32 @@ exposure stamps nothing; queue rewrites go through the dispatcher's
 never throws, and writes only `queue/router-queue.md` under the runs
 dir; `phm improve experiment stamp [--apply] [--json]` runs the same
 pass by hand.
+An `experiment-routing-apply` off-tick job on the same `selfImprove`
+cadence is the 'routing'-kind per-arm policy consumer
+(`src/core/improve/experiment-routing-apply.ts`) — the dispatch-side
+sibling of `experiment-policy-apply.ts`'s prompt-kind consumer and the
+remaining kind with a real per-job dispatch surface. For every
+READY/CLAIMED `router-queue.md` line whose complete `ab=`/`arm=` pair
+names a live (canary/expanded) routing-kind experiment, it resolves the
+arm's `policyDigest` through the verified policy-document store and
+reconciles the job's attribute envelope to carry
+`preferred_lane=<lane>` — or removes the hint when the arm's document
+names no lane. A routing policy document's `content.preferredLane`
+(validated against the work market's lane grammar) becomes the spec-less
+row's `preferred_lane` hint, which `work_market.from_envelope` resolves
+ahead of the producer's `pool=` stamp and dispatchd materializes into the
+ready spec on the next routed pass — a bounded hint the market still
+enforces eligibility, budgets, hysteresis and posture ahead of, never an
+override. Reconciliation is idempotent and sticky exactly like the
+labels: only live-exposure experiments are touched, dead-experiment and
+partial/bad-arm labels are left byte-identical, every other attr
+(`pool=`, `needs=`, tiers, `ab=`/`arm=`) is preserved, and queue rewrites
+go through the same `ready.lock` plus before-snapshot check. The journal
+and store are verified before anything is planned — an unverifiable
+journal or store produces zero intents and zero writes, and a verified
+empty store strips stale hints rather than leaving applied policy
+dangling. It is best-effort, never throws, and writes only
+`queue/router-queue.md` under the runs dir.
 A `weight-replay-sync` off-tick job on the same `selfImprove` cadence
 folds the same bounded outcome projection `phm eval dataset` uses into a
 router-eval.v1 dataset, replays both the learned weight table
