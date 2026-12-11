@@ -145,6 +145,9 @@ describe('ashlr_agent_bus_work_claims registration', () => {
         from: { type: 'string' }, excludeFrom: { type: 'string' },
         to: { type: 'string' }, with: { type: 'string' },
         channel: { type: 'string' }, topic: { type: 'string' },
+        priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] },
+        thread: { type: 'string' }, inReplyTo: { type: 'string' },
+        result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] },
       },
     });
   });
@@ -179,6 +182,13 @@ describe('ashlr_agent_bus_work_claims argument gates', () => {
       // `repo` takes the owner/name slug grammar busWorkFeedRepoKey
       // validates every bus --repo under — normalized to the lowercase key.
       { repo: 'has space' }, { repo: 'noslash' }, { repo: 'a/b/c' }, { repo: '' }, { repo: 5 }, { repo: null },
+      // `priority` is the closed P0..P3 band enum and `result` the closed
+      // WORK_RESULT_OUTCOMES enum; `thread`/`inReplyTo` take the same
+      // printable routing-label bound `id`/`job`/`bodyKind` validate under.
+      { priority: 'P9' }, { priority: 'p1' }, { priority: '' }, { priority: 5 }, { priority: null },
+      { result: 'bogus' }, { result: 'COMPLETE' }, { result: '' }, { result: 5 }, { result: null },
+      { thread: 'has space' }, { thread: '' }, { thread: 'x'.repeat(129) }, { thread: 5 }, { thread: null },
+      { inReplyTo: 'has space' }, { inReplyTo: '' }, { inReplyTo: 'x'.repeat(129) }, { inReplyTo: 5 }, { inReplyTo: null },
     ];
     for (const args of bad) {
       const result = await callNativeTool(NAME, args);
@@ -335,6 +345,37 @@ describe('ashlr_agent_bus_work_claims read', () => {
     // match, and a case-differing needle never widens it.
     expect((await read({ bodyKind: 'work.post' })).claims).toEqual([]);
     expect((await read({ bodyKind: 'Note' })).claims).toEqual([]);
+  });
+
+  it('filters by priority, thread, inReplyTo and result on the leased envelope', async () => {
+    const posted = (id: string, body: unknown, priority: 'P0' | 'P1' = 'P1'): void => {
+      const res = appendBusInbox({ id, from: 'planner', to: 'worker', priority,
+        ttl: 3_600_000, body }, { root: fleetRoot, now: () => NOW - 5_000 });
+      expect(res.status).toBe('posted');
+      acquire(id, 'worker');
+    };
+    posted('env-p0', { kind: 'note', thread: 't-mcp', text: 'urgent' }, 'P0');
+    posted('env-note', { kind: 'note', thread: 't-mcp', text: 'ping' });
+    posted('env-reply', { kind: 'note', thread: 't-other', text: 'answer', inReplyTo: 'env-parent' });
+    posted('env-result', { kind: 'work.result', jobId: 'job-mcp', claimKey: 'repo:ashlrai/phantom',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      outcome: 'complete' });
+    // The plain claim's string body carries no thread, citation or outcome
+    // and stays out of every content filter; --priority decides on the
+    // leased envelope's own band.
+    seedClaim('env-plain', 'worker', { receivedAt: NOW - 4_000 });
+    expect((await read({ priority: 'P0' })).claims.map(row => row.id)).toEqual(['env-p0']);
+    expect((await read({ thread: 't-mcp' })).claims.map(row => row.id).sort())
+      .toEqual(['env-note', 'env-p0']);
+    expect((await read({ thread: 't-absent' })).claims).toEqual([]);
+    expect((await read({ inReplyTo: 'env-parent' })).claims.map(row => row.id)).toEqual(['env-reply']);
+    expect((await read({ inReplyTo: 'env-par' })).claims).toEqual([]);
+    expect((await read({ result: 'complete' })).claims.map(row => row.id)).toEqual(['env-result']);
+    expect((await read({ result: 'failed' })).claims).toEqual([]);
+    // The resolved message carries the evidence the filters matched.
+    const page = await read({ id: 'env-reply' });
+    expect(page.claims[0]!.message).toMatchObject({ status: 'resolved',
+      inReplyTo: 'env-parent', thread: 't-other' });
   });
 
   it('filters by repo on the leased body\'s repo scope', async () => {

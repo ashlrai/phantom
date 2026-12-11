@@ -59,7 +59,18 @@
  * dead-letters` decides on a report's ORIGINAL labels, so "which of my
  * claims cover mail from this agent, to this agent, or in this room" is
  * one filtered journal read; a row whose message cannot be resolved names
- * no provable endpoint and never satisfies a routing filter either.
+ * no provable endpoint and never satisfies a routing filter either. The
+ * leased envelope's own band and body-citation fields feed the remaining
+ * dims every sibling bus read applies — `--priority` the resolved
+ * message's `priority` band, `--thread` the kind-scoped `busBodyThread`
+ * label a `note`/`context` body carries, `--result` the kind-scoped
+ * `busBodyResultOutcome` a `work.result` body reports and
+ * `--in-reply-to` the body's own `inReplyTo` citation — the same
+ * evidence `work mine`'s claims section annotates and filters on, so
+ * "which of my claims leased P0 mail, a reply to envelope X, or a
+ * failed result receipt" is one filtered journal read; a row whose
+ * message cannot be resolved, or whose body carries no such field,
+ * names no provable value and never matches either.
  *
  * Rows sort newest `receivedAt` first (the claimed envelope's arrival, id
  * then cursor breaking ties), the recency order a claim-journal read
@@ -71,11 +82,12 @@ import { CLAIM_MAX_ROWS, busWorkClaimState, inspectBusWorkClaims,
   type BusWorkClaimState, type BusWorkClaimView } from '../fleet/bus-work-claims.js';
 import { scanBusInbox, type BusInboxReceipt } from '../fleet/bus-inbox.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
-import type { BusPriority } from '../fleet/bus-envelope.js';
+import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
-import { busBodyFallbackSummary, busBodyJobId, busBodyJobIds, busBodySummary, busReadContains,
+import { busBodyFallbackSummary, busBodyInReplyTo, busBodyJobId, busBodyJobIds, busBodySummary, busReadContains,
   busReadContainsMatch, jobAnnotationFromFeed, type BusEnvelopeLookupJob } from './bus-unified.js';
-import { busBodyClaimKeys, busBodyKind, busBodyRepo, claimKeyRepoMatch, claimKeysOverlap, parseClaimKey } from './bus-v2-schema.js';
+import { WORK_RESULT_OUTCOMES, busBodyClaimKeys, busBodyKind, busBodyRepo, busBodyResultOutcome, busBodyThread,
+  claimKeyRepoMatch, claimKeysOverlap, parseClaimKey, type WorkResultOutcome } from './bus-v2-schema.js';
 import { busWorkFeedRepoKey, readBusWorkFeed, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { scrubSecrets } from '../util/scrub.js';
 
@@ -135,7 +147,22 @@ export type BusWorkClaimMessage =
        * its repo through `claimKeys` instead). The `--repo` filter's
        * own-slug leg reads it beside `claimKeys`, the same evidence
        * `busBodyRepoMatch` decides on the raw body. */
-      repo?: string }
+      repo?: string
+      /** The leased body's own `inReplyTo` citation verbatim — the same
+       * own-property field every bus read's `--in-reply-to` matches,
+       * never the `replyTo` alias; absent when the body cites nothing
+       * through that field. */
+      inReplyTo?: string
+      /** The leased body's own v2 `thread` label verbatim — the same
+       * kind-scoped `busBodyThread` field every bus read's `--thread`
+       * matches; absent when the body is not a `note`/`context` or
+       * declares none, so it never matches a thread filter. */
+      thread?: string
+      /** The leased body's own `work.result` outcome verbatim — the same
+       * kind-scoped `busBodyResultOutcome` field every bus read's
+       * `--result` matches; absent when the body is not a `work.result`
+       * or reports no outcome, so it never matches a result filter. */
+      resultOutcome?: string }
   | { status: 'not-found'; id: string }
   | { status: 'unavailable'; id: string };
 
@@ -289,6 +316,48 @@ export interface BusWorkClaimsListOptions {
    */
   topic?: string;
   /**
+   * When set, keep only rows whose leased envelope reports this exact
+   * P0..P3 band — the resolved message's own `priority`, the same
+   * envelope-band equality every bus read's `--priority` applies. A row
+   * whose message cannot be resolved names no provable band and never
+   * matches — unknown stays out, never a widened match.
+   */
+  priority?: BusPriority;
+  /**
+   * When set, keep only rows whose leased envelope's body carries this
+   * exact v2 thread label under the kind-scoped `busBodyThread` own-field
+   * match every bus read's `--thread` applies — a `note`/`context`
+   * body's `thread` field; every other body kind and a note declaring
+   * none never match. The value takes the printable routing-label bound
+   * `id`/`job` validate under. A row whose message cannot be resolved,
+   * or whose body carries no thread label, names no provable thread and
+   * never matches — unknown stays out, never a widened match.
+   */
+  thread?: string;
+  /**
+   * When set, keep only rows whose leased envelope's body cites this
+   * envelope id through its own `inReplyTo` field — the same
+   * own-property exact match `busBodyInReplyToMatch` gives every bus
+   * read's `--in-reply-to`, never the `replyTo` alias or a substring.
+   * The value takes the printable routing-label bound `id`/`job`
+   * validate under. A row whose message cannot be resolved, or whose
+   * body cites no `inReplyTo`, names no provable citation and never
+   * matches — unknown stays out, never a widened match.
+   */
+  inReplyTo?: string;
+  /**
+   * When set, keep only rows whose leased envelope's body is a
+   * `work.result` reporting this outcome — the same kind-scoped
+   * `busBodyResultOutcome` own-field match every bus read's `--result`
+   * applies, so every other body kind and a `work.result` carrying no
+   * outcome never match. The value takes the `WORK_RESULT_OUTCOMES`
+   * vocabulary the work feed's `--result` filter validates; anything
+   * else is an invalid read. A row whose message cannot be resolved
+   * names no provable outcome and never matches — unknown stays out,
+   * never a widened match.
+   */
+  result?: WorkResultOutcome;
+  /**
    * When set, only rows whose `receivedAt` — the claimed envelope's arrival
    * stamp — lands at or after this epoch-ms cutoff: the inclusive lower
    * bound every bus read's `--since` applies.
@@ -404,6 +473,14 @@ function annotateClaimMessages(seeds: BusWorkClaimSeed[], root: string | undefin
     const jobIds = busBodyJobIds(body);
     const claimKeys = [...new Set(busBodyClaimKeys(body))].sort();
     const repoSlug = busBodyRepo(body);
+    // The body's own `inReplyTo` citation, read verbatim like every other
+    // bus read's `--in-reply-to` match — own property only, never the
+    // `replyTo` alias — and the kind-scoped `busBodyThread`/`busBodyResultOutcome`
+    // labels `--thread`/`--result` match: the same evidence `work mine`'s
+    // claims section annotates, absent when the body carries none.
+    const inReplyTo = busBodyInReplyTo(body);
+    const thread = busBodyThread(body);
+    const resultOutcome = busBodyResultOutcome(body);
     // The shared scan leaves the wire ttl unrewritten, so expiry is receipt
     // time plus the ttl the sender set — the same math `agents bus show`
     // reports for the same receipt.
@@ -414,6 +491,9 @@ function annotateClaimMessages(seeds: BusWorkClaimSeed[], root: string | undefin
       priority: pinned.envelope.priority, to: pinned.envelope.to, from: pinned.envelope.from,
       fromAgent: registry === undefined ? null : resolveAgent(registry, pinned.envelope.from)?.handle ?? null,
       bodyKind: busBodyKind(body),
+      ...(inReplyTo === undefined ? {} : { inReplyTo }),
+      ...(thread === null ? {} : { thread }),
+      ...(resultOutcome === null ? {} : { resultOutcome }),
       summary: claimRowField(busBodySummary(body) ?? busBodyFallbackSummary(body), WORK_CLAIMS_SUMMARY_MAX),
       ...(jobIds.length === 0 ? {} : { jobIds }),
       ...(claimKeys.length === 0 ? {} : { claimKeys }),
@@ -473,6 +553,26 @@ function busWorkClaimRowRepo(row: BusWorkClaimRow, repo: string): boolean {
   if (message.status !== 'resolved') return false;
   if (message.repo !== undefined && message.repo.toLowerCase() === repo) return true;
   return message.claimKeys?.some(declared => claimKeyRepoMatch(declared, repo)) === true;
+}
+
+/** The `--priority` verdict: only a resolved message's own band can prove the match; unresolved rows never match. */
+function busWorkClaimRowPriority(row: BusWorkClaimRow, priority: BusPriority): boolean {
+  return row.message.status === 'resolved' && row.message.priority === priority;
+}
+
+/** The `--thread` verdict: only a resolved message's own v2 thread label can prove the match; unresolved rows and threadless bodies never match. */
+function busWorkClaimRowThread(row: BusWorkClaimRow, thread: string): boolean {
+  return row.message.status === 'resolved' && row.message.thread === thread;
+}
+
+/** The `--in-reply-to` verdict: only a resolved message's own `inReplyTo` citation can prove the match; unresolved rows and uncited bodies never match. */
+function busWorkClaimRowInReplyTo(row: BusWorkClaimRow, inReplyTo: string): boolean {
+  return row.message.status === 'resolved' && row.message.inReplyTo === inReplyTo;
+}
+
+/** The `--result` verdict: only a resolved message's own work.result outcome can prove the match; unresolved rows and non-result bodies never match. */
+function busWorkClaimRowResult(row: BusWorkClaimRow, result: WorkResultOutcome): boolean {
+  return row.message.status === 'resolved' && row.message.resultOutcome === result;
 }
 
 /** The matchers the leased-envelope routing filters share, built once per read. */
@@ -542,6 +642,23 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   // the match compares — a bad slug is invalid before any store read.
   const repo = options.repo === undefined ? undefined : busWorkFeedRepoKey(options.repo);
   if (options.repo !== undefined && repo === undefined) return { status: 'invalid', asOf };
+  // `priority` takes the closed P0..P3 band enum every bus read's
+  // `--priority` validates; `thread`/`inReplyTo` the same printable
+  // routing-label bound `id`/`job` validate under; `result` the
+  // WORK_RESULT_OUTCOMES vocabulary the work feed's `--result` filter
+  // validates — a bad value is invalid before any store read.
+  const priority = options.priority;
+  if (priority !== undefined && !(BUS_PRIORITIES as readonly string[]).includes(priority)) {
+    return { status: 'invalid', asOf };
+  }
+  const thread = options.thread;
+  if (thread !== undefined && !ID_LABEL.test(thread)) return { status: 'invalid', asOf };
+  const inReplyTo = options.inReplyTo;
+  if (inReplyTo !== undefined && !ID_LABEL.test(inReplyTo)) return { status: 'invalid', asOf };
+  const result = options.result;
+  if (result !== undefined && !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) {
+    return { status: 'invalid', asOf };
+  }
   // The leased-envelope routing refs take the same printable routing-label
   // bound `id`/`job` validate under; `channel`/`topic` the strict
   // channel-name grammar every bus read's room filters share, and `with`
@@ -639,6 +756,10 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   if (key !== undefined) rows = rows.filter(row => busWorkClaimRowKey(row, key));
   if (bodyKind !== undefined) rows = rows.filter(row => busWorkClaimRowBodyKind(row, bodyKind));
   if (repo !== undefined) rows = rows.filter(row => busWorkClaimRowRepo(row, repo));
+  if (priority !== undefined) rows = rows.filter(row => busWorkClaimRowPriority(row, priority));
+  if (thread !== undefined) rows = rows.filter(row => busWorkClaimRowThread(row, thread));
+  if (inReplyTo !== undefined) rows = rows.filter(row => busWorkClaimRowInReplyTo(row, inReplyTo));
+  if (result !== undefined) rows = rows.filter(row => busWorkClaimRowResult(row, result));
   if (routeFiltered) rows = rows.filter(row => busWorkClaimRowRoute(row, route));
   if (containsNeedle !== undefined) rows = rows.filter(row => busWorkClaimRowContains(row, containsNeedle));
   if (since !== undefined || before !== undefined) {

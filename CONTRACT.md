@@ -5844,7 +5844,8 @@ lines as one bounded block under BEGIN/END UNTRUSTED AGENT BUS WORK
 STATUSES markers, carried as `framed` beside the JSON result.
 `listBusWorkClaims(BusWorkClaimsListOptions)` (`root?`, `now?`, `state?`,
 `id?`, `owner?`, `excludeOwner?`, `job?`, `key?`, `bodyKind?`, `repo?`,
-`from?`, `excludeFrom?`, `to?`, `with?`, `channel?`, `topic?`, `since?`,
+`from?`, `excludeFrom?`, `to?`, `with?`, `channel?`, `topic?`,
+`priority?`, `thread?`, `inReplyTo?`, `result?`, `since?`,
 `before?`, `contains?`, `limit?`) is the read-side companion over the
 `bus-work-claims` journal —
 the durable per-envelope table `mutateBusWorkClaim` writes one row per
@@ -5873,7 +5874,14 @@ body's own `claimKey`, sorted and deduplicated, absent when the body
 declares none), the leased body's own `owner/name` repo slug (`repo` —
 the `work.post` body's `repo` field verbatim under the shared
 `busBodyRepo` read, absent when the body declares none; every other
-body kind names its repo through `claimKeys` instead), and `job` — the
+body kind names its repo through `claimKeys` instead), the leased
+body's own v2 thread label (`thread` — the `busBodyThread` read, a
+`note`/`context` body's `thread` field, absent for every other body
+kind or a note declaring none), its own-property `inReplyTo` citation
+(`inReplyTo`, absent when the body cites nothing through that field)
+and — for a `work.result` body — its `resultOutcome` under the shared
+`busBodyResultOutcome` read (absent for every other body kind), and
+`job` — the
 live work-feed state
 of the primary citation, reporting the feed's own refusal/unavailable
 state when the projection cannot answer. A row whose pinned generation
@@ -5889,7 +5897,7 @@ arrival, id then cursor breaking ties — with `source` of `missing`
 (verified empty), `available` or `unavailable` (claims unknown, not
 absent), plus `asOf`. A malformed `id`, `owner`, `excludeOwner`, `job`,
 `key`, `bodyKind`, `repo`, `from`, `excludeFrom`, `to`, `with`, `channel`,
-`topic`, `state`,
+`topic`, `priority`, `thread`, `inReplyTo`, `result`, `state`,
 `contains`, `since`, `before` or `limit` answers `invalid`; a set `id`
 keeps one exact bus envelope id, `job` one printable routing label
 matched against the leased body's job citations — a row whose message
@@ -5914,6 +5922,21 @@ case-insensitively, or any declared claim key repo-scoped to it under
 `claimKeyRepoMatch` (`repo:`/`path:`/`pr:` keys — `queue:` keys name no
 repo and never match) — a row whose message cannot be resolved or whose
 body names no repo never matching —
+`priority` one `BUS_PRIORITIES` member matched against the resolved
+message's own envelope band — the same band equality every bus read's
+`--priority` applies — `thread` one printable routing label matched
+under the shared `busBodyThread` rule every bus read's `--thread`
+applies — a `note`/`context` body's own `thread` field, every other body
+kind and a note declaring none never matching — `inReplyTo` one
+printable routing label matched under the shared own-property
+`inReplyTo` exact match every bus read's `--in-reply-to` applies, never
+the `replyTo` alias or a substring — and `result` one
+`WORK_RESULT_OUTCOMES` member matched under the shared
+`busBodyResultOutcome` rule every bus read's `--result` applies — a
+`work.result` body's own outcome, every other body kind and a result
+carrying no outcome never matching — a row whose message cannot be
+resolved, or whose body carries no such field, naming no provable value
+and never matching —
 `state` one `BUS_WORK_CLAIM_STATES`
 member, `since`/`before` bound `receivedAt` as the same `[since, before)`
 window every bus read's time filters share. A set `owner`/`excludeOwner`
@@ -5939,7 +5962,8 @@ pair `claim list --limit` and `work statuses --limit` report;
 `phm agents bus work claims [--state] [--id] [--owner] [--exclude-owner]
 [--job] [--key] [--body-kind <kind>] [--repo <owner/name>] [--from <agent>]
 [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>]
-[--topic <topic>] [--since] [--before] [--contains] [--limit] [--frame <cli>]`
+[--topic <topic>] [--priority] [--thread] [--in-reply-to] [--result]
+[--since] [--before] [--contains] [--limit] [--frame <cli>]`
 prints it —
 one line per row (`id owner=… state=… cursor=… received=<iso>
 leaseUntil=<iso> [completed=<iso>]` plus the `msg=<id> <kind> "<summary>"

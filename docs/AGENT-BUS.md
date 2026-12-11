@@ -2176,6 +2176,8 @@ passes a degraded source through untouched.
 [--from <agent>] [--exclude-from <agent>]
 [--to <agent>]
 [--with <agent>] [--channel <name>] [--topic <topic>]
+[--priority P0..P3] [--thread <t>] [--in-reply-to <id>]
+[--result <reserved|admitted|complete|failed>]
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
 [--contains <text>] [--limit <1-1024>] [--frame <cli>]` reads the durable
 per-envelope
@@ -2200,7 +2202,10 @@ covered in the same read instead of one `agents bus show` per row: a
 discriminator, the scrubbed one-line summary, every job id the body cites
 under the shared `busBodyJobMatch` rule, every claim key the body declares
 under the shared `busBodyClaimKeys` rule, the leased body's own
-`owner/name` repo slug under the shared `busBodyRepo` read, and `job` —
+`owner/name` repo slug under the shared `busBodyRepo` read, the leased
+body's own v2 `thread` label under the shared `busBodyThread` match, its
+own-property `inReplyTo` citation and — for a `work.result` body — its
+`resultOutcome` under the shared `busBodyResultOutcome` read, and `job` —
 the live feed state
 of the primary citation. A row whose pinned generation expired or was
 reclaimed reports `message` `not-found` — a same-id receipt that replaced
@@ -2248,7 +2253,23 @@ filters apply — a `group:` address resolving to no identity, so
 room-addressed mail answers `--channel`/`--topic`, never `--to`/`--with`.
 A row whose message cannot be resolved names no provable endpoint and
 never satisfies a routing filter — unknown stays out of every verdict,
-`excludeFrom` included. `--since`/`--before` bound `receivedAt` as the same
+`excludeFrom` included. `--priority` keeps only rows whose leased envelope
+reports that exact P0..P3 band — the resolved message's own priority,
+the same envelope-band equality every bus read's `--priority` applies —
+`--thread` keeps rows whose leased body's own v2 thread label strictly
+equals the value under the same kind-scoped `busBodyThread` match every
+bus read's `--thread` applies — a `note`/`context` body's `thread` field,
+every other body kind and a note declaring none never matching —
+`--in-reply-to` keeps rows whose leased body's own `inReplyTo` field
+cites that envelope id under the same own-property exact match every bus
+read's `--in-reply-to` applies, never the `replyTo` alias or a substring,
+and `--result` keeps rows whose leased body is a `work.result` reporting
+that one `WORK_RESULT_OUTCOMES` outcome under the same kind-scoped
+`busBodyResultOutcome` match every bus read's `--result` applies — a row
+whose message cannot be resolved, or whose body carries no such field,
+naming no provable value and never matching, the same "unknown stays
+out" rule `--job`, `--key`, `--body-kind` and `--repo` keep.
+`--since`/`--before` bound `receivedAt` as the same
 `[since, before)` window every bus read applies, and
 `--owner`/`--exclude-owner` resolve through the identity registry under
 the same label rule `claim list` and `work statuses` apply — a ref
@@ -2269,7 +2290,7 @@ unknown, never an invented empty journal. `fleet_work_claims` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_claims` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkClaims` projection
 off one shared parser — `state`/`owner`/`excludeOwner`/`id`/`job`/`key`/`bodyKind`/`repo`/`from`/
-`excludeFrom`/`to`/`with`/`channel`/`topic`/`since`/
+`excludeFrom`/`to`/`with`/`channel`/`topic`/`priority`/`thread`/`inReplyTo`/`result`/`since`/
 `before`/`contains`/`limit` the same filters under the same validation —
 so an MCP-connected agent audits its own claim history on either surface
 without shelling out to `phm`; it accepts no caller root or path and

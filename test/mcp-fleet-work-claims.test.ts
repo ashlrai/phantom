@@ -62,6 +62,7 @@ describe('fleet_work_claims argument parsing', () => {
       job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post', repo: 'AshlrAI/Phantom',
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
+      priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete',
       since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
       contains: 'worker', limit: 25,
     })).toEqual({
@@ -69,6 +70,7 @@ describe('fleet_work_claims argument parsing', () => {
       job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post', repo: 'ashlrai/phantom',
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
+      priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete',
       since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
       contains: 'worker', limit: 25,
     });
@@ -107,6 +109,13 @@ describe('fleet_work_claims argument parsing', () => {
       // `repo` takes the owner/name slug grammar busWorkFeedRepoKey
       // validates every bus --repo under — normalized to the lowercase key.
       { repo: 'has space' }, { repo: 'noslash' }, { repo: 'a/b/c' }, { repo: '' }, { repo: 5 }, { repo: null },
+      // `priority` is the closed P0..P3 band enum and `result` the closed
+      // WORK_RESULT_OUTCOMES enum; `thread`/`inReplyTo` take the same
+      // printable routing-label bound `id`/`job` validate under.
+      { priority: 'P9' }, { priority: 'p1' }, { priority: '' }, { priority: 5 }, { priority: null },
+      { result: 'bogus' }, { result: 'COMPLETE' }, { result: '' }, { result: 5 }, { result: null },
+      { thread: 'has space' }, { thread: '' }, { thread: 'x'.repeat(129) }, { thread: 5 }, { thread: null },
+      { inReplyTo: 'has space' }, { inReplyTo: '' }, { inReplyTo: 'x'.repeat(129) }, { inReplyTo: 5 }, { inReplyTo: null },
     ]) expect(parseFleetWorkClaimsArgs(bad)).toBeNull();
   });
 
@@ -136,6 +145,7 @@ describe('fleet_work_claims reader', () => {
         job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post', repo: 'ashlrai/phantom',
         from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
         channel: 'releases', topic: 'deploys',
+        priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete',
         since: 1_700_000_000_000, before: 1_900_000_000_000,
         contains: 'worker', limit: 10 },
       { list },
@@ -145,6 +155,7 @@ describe('fleet_work_claims reader', () => {
       job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post', repo: 'ashlrai/phantom',
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
+      priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete',
       since: 1_700_000_000_000, before: 1_900_000_000_000,
       contains: 'worker', limit: 10,
     }]);
@@ -204,6 +215,10 @@ describe('fleet_work_claims MCP tool', () => {
         with: { type: 'string' },
         channel: { type: 'string' },
         topic: { type: 'string' },
+        priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] },
+        thread: { type: 'string' },
+        inReplyTo: { type: 'string' },
+        result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] },
       },
       additionalProperties: false,
     });
@@ -223,6 +238,10 @@ describe('fleet_work_claims MCP tool', () => {
     [{ with: 'has space' }], [{ with: '' }], [{ with: 5 }], [{ with: 'peer' }],
     [{ channel: 'Bad Channel' }], [{ channel: 'has space' }], [{ channel: '' }], [{ channel: 5 }],
     [{ topic: 'has space' }], [{ topic: 'Bad Topic' }], [{ topic: '' }], [{ topic: 5 }],
+    [{ priority: 'P9' }], [{ priority: 'p1' }], [{ priority: '' }], [{ priority: 5 }],
+    [{ result: 'bogus' }], [{ result: 'COMPLETE' }], [{ result: '' }], [{ result: 5 }],
+    [{ thread: 'has space' }], [{ thread: '' }], [{ thread: 'x'.repeat(129) }], [{ thread: 5 }],
+    [{ inReplyTo: 'has space' }], [{ inReplyTo: '' }], [{ inReplyTo: 'x'.repeat(129) }], [{ inReplyTo: 5 }],
     [{ since: 'bogus' }], [{ before: 5 }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
     [{ limit: 0 }], [{ limit: 1.5 }], [{ limit: '5' }], [{ limit: 1025 }],
     [{ extra: 1 }],
@@ -247,6 +266,7 @@ describe('fleet_work_claims MCP tool', () => {
       job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post',
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
+      priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete',
       since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
       contains: 'worker', limit: 7,
     });
@@ -255,6 +275,7 @@ describe('fleet_work_claims MCP tool', () => {
       job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post',
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
+      priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete',
       since: 1_800_000_000_000,
       before: Date.parse('2026-06-01T00:00:00.000Z'), contains: 'worker', limit: 7,
     });
