@@ -64,7 +64,7 @@ import {
 } from './outcomes.js';
 import {
   CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, evaluateShadowPolicy, parseShadowRouteRequestRow, recordShadowPolicyDecision,
-  SHADOW_REQUESTS_LEDGER_RELATIVE, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY,
+  SHADOW_REQUESTS_LEDGER_RELATIVE, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   type ShadowPolicyName, type ShadowPolicyRecord, type ShadowRouteRequestRow,
 } from './shadow-policy.js';
 import { readTuneWeightTable, type TuneWeightTableRead } from './tune-weight-ledger.js';
@@ -281,13 +281,14 @@ export async function syncRouteShadowEvaluations(opts: {
           ? weightRead.weights : null;
         evidence = {
           sources, outcomes, quality, weightTable,
-          // tokens-per-merge and ci-first-pass rank on the same outcome
-          // fold the class-failure-avoidance policy already requires, so
-          // they evaluate unconditionally beside it; tune-weights joins
-          // only while the weights journal retains a usable proposal.
+          // tokens-per-merge, ci-first-pass and wall-time-per-merge rank
+          // on the same outcome fold the class-failure-avoidance policy
+          // already requires, so they evaluate unconditionally beside
+          // it; tune-weights joins only while the weights journal
+          // retains a usable proposal.
           policies: weightTable === null
-            ? [DEFAULT_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY]
-            : [DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY],
+            ? [DEFAULT_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY]
+            : [DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY],
         };
       } catch {
         evidenceFailed = true;

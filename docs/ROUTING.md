@@ -4795,3 +4795,33 @@ same per-cohort `ci_first_pass_rate` as advisory context only. Each
 record's `lane_stats` entries also carry `ci_known`/
 `ci_first_pass_rate` for every policy, so the per-lane CI-verdict
 evidence rides the journal whatever pick the record names.
+
+A fifth registered policy, `wall-time-per-merge`, ranks the same
+eligible candidates by recorded delivery speed: for each lane it
+averages the finish-row `wall_s` over that lane's held merges
+(merged and not reverted) in the request's `(repo, work_class)`
+cohort — the same held-merge conditioning `tokens-per-merge` applies,
+in the run's own wall-clock seconds the dispatcher's launch/log-mtime
+measurement records across lanes. `wall_s` is the lane-attributable
+duration — unlike `ttm_s`, which also absorbs queue, review and CI
+waits outside the lane's own run — so lanes stay comparable in one
+recorded unit, and per-lane `max_runtime_s` overrides or job mixes
+that make raw wall incomparable are exactly what the matched-evidence
+window exists to weigh. A lane is evidenced only when at least
+`minSupport` (3) of its held merges recorded `wall_s`; lanes below
+that bar stay unranked — unknown speed is never scored as fast or
+slow — and the policy reports `insufficient_support`
+(`no_wall_evidence`) when no eligible lane reaches the bar, never a
+guessed pick. The lowest recorded mean wins, live keeps ties, and a
+disagreement means an evidenced lane strictly undercut the live
+lane's recorded merge wall. Its evidence is the outcome fold the sync
+already reads, so `route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no separate journal —
+and `phm route shadow eval --policy wall-time-per-merge` runs the
+same comparison by hand. This is the prospective matched-evidence
+channel for the delivery-speed objective the outcome signals already
+carry but nothing routes on: `weight-proposals` and the tune report
+expose the same per-cohort `mean_wall_s` as advisory context only.
+Each record's `lane_stats` entries also carry `wall_known`/
+`wall_s_mean` for every policy, so the per-lane merge-wall evidence
+rides the journal whatever pick the record names.

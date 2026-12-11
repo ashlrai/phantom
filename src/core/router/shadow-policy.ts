@@ -15,17 +15,18 @@ export const DEFAULT_SHADOW_POLICY = 'class-failure-avoidance' as const;
 export const TUNE_WEIGHTS_SHADOW_POLICY = 'tune-weights' as const;
 export const TOKENS_PER_MERGE_SHADOW_POLICY = 'tokens-per-merge' as const;
 export const CI_FIRST_PASS_SHADOW_POLICY = 'ci-first-pass' as const;
+export const WALL_TIME_PER_MERGE_SHADOW_POLICY = 'wall-time-per-merge' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -62,6 +63,22 @@ export interface ShadowLaneStats {
    * existed.
    */
   ci_first_pass_rate?: number | null;
+  /**
+   * Held merges (merged:true, not reverted) in this lane's cohort that
+   * recorded a wall_s — the wall-time-per-merge policy's evidence
+   * count, under the same held-merge conditioning token_known applies.
+   * Absent on records written before the field existed.
+   */
+  wall_known?: number;
+  /**
+   * Mean recorded wall_s over those wall-known held merges — the
+   * delivery-speed figure the tune cohort's mean_wall_s reports over
+   * every member outcome, re-scoped here to held merges only so a
+   * lane's speed never absorbs failed or unresolved work's wall. Null
+   * when wall_known is 0 — unknown, never zero. Absent on records
+   * written before the field existed.
+   */
+  wall_s_mean?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -185,7 +202,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -200,6 +217,14 @@ export function evaluateShadowPolicy(
       // >= 0 guard keeps a missing or non-finite figure out of the
       // mean — unknown stays unknown, never a NaN pick.
       if (o.tokens_total !== null && o.tokens_total >= 0) { cell.tokenKnown += 1; cell.tokenSum += o.tokens_total; }
+      // The wall-time-per-merge evidence accumulates under the same
+      // held-merge conditioning: only a held merge's own recorded
+      // wall_s counts, so a lane's delivery-speed figure never absorbs
+      // failed or unresolved work's wall — a lane that fails fast is
+      // not thereby "fast". The >= 0 guard keeps a missing or
+      // non-finite figure out of the mean — unknown stays unknown,
+      // never a NaN pick.
+      if (o.wall_s !== null && o.wall_s >= 0) { cell.wallKnown += 1; cell.wallSum += o.wall_s; }
     } else if (outcome === 'failure') cell.failures += 1; else cell.unknown += 1;
     // The ci-first-pass evidence accumulates under the same coverage
     // rule the tune cohort's ci_known applies: every member outcome
@@ -218,6 +243,7 @@ export function evaluateShadowPolicy(
       supported: resolved >= minSupport, controller_quality_score: qualityByLane.get(lane) ?? null,
       token_known: c.tokenKnown, tokens_per_merged: c.tokenKnown > 0 ? round4(c.tokenSum / c.tokenKnown) : null,
       ci_known: c.ciKnown, ci_first_pass_rate: c.ciKnown > 0 ? round4(c.ciPass / c.ciKnown) : null,
+      wall_known: c.wallKnown, wall_s_mean: c.wallKnown > 0 ? round4(c.wallSum / c.wallKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -326,6 +352,47 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['ci_first_pass_preference', 'no_escalation']
         : winners.length > 1 ? ['top_ci_tie'] : ['live_ci_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === WALL_TIME_PER_MERGE_SHADOW_POLICY) {
+    // wall-time-per-merge ranks the same eligible candidates by the
+    // mean recorded wall_s over each lane's held merges in this
+    // (repo, work_class) cohort — the delivery-speed objective the
+    // outcome fold's finish-row wall evidence already carries and the
+    // tune cohort's mean_wall_s publishes over every member outcome,
+    // re-scoped here to held merges so the figure measures how fast a
+    // lane delivers a merge, not how fast it fails. wall_s is the
+    // job's own run wall measured off the launch and log mtimes — the
+    // lane-attributable duration, unlike ttm_s which also absorbs
+    // queue, review and CI waits outside the lane's control — so
+    // lanes stay comparable in one recorded unit and a lane whose
+    // finishes never recorded a wall contributes no evidence, never a
+    // guessed zero. A lane is evidenced only when at least minSupport
+    // of its held merges recorded wall_s; lanes below that bar stay
+    // unranked — unknown speed is never scored as fast or slow. The
+    // lowest mean wins, live keeps ties, and a disagreement means an
+    // evidenced lane strictly undercut the live lane's recorded merge
+    // wall. 'supported' requires at least one eligible lane carrying
+    // the evidence — anything less is the same honest absence the
+    // sibling policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.wall_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_wall_evidence'], lane_stats: laneStats };
+    }
+    let bestWall = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.wall_s_mean!;
+      if (v < bestWall) { bestWall = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestWall) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['wall_time_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_wall_tie'] : ['live_wall_best'],
       lane_stats: laneStats,
     };
   }
