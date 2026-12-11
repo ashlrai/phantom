@@ -23,9 +23,16 @@ export async function cmdFleetSessionEconomics(args: string[]): Promise<number> 
   let result;
   try {
     const info = await stat(input);
-    if (!info.isFile() || info.size > MAX_SNAPSHOT_BYTES) { console.error('error: snapshot must be a file of at most 64 KiB'); return 1; }
+    if (!info.isFile() || info.size > MAX_SNAPSHOT_BYTES) {
+      // --json still answers with the report envelope, so a script never
+      // parses prose on stderr for the failure verdict.
+      if (json) console.log(JSON.stringify({ schema: 'fleet.session-economics.v1', readOnly: true, error: 'snapshot must be a file of at most 64 KiB' }));
+      console.error('error: snapshot must be a file of at most 64 KiB');
+      return 1;
+    }
     result = sizeWorkerSession(JSON.parse(await readFile(input, 'utf8')));
   } catch {
+    if (json) console.log(JSON.stringify({ schema: 'fleet.session-economics.v1', readOnly: true, error: 'unable to read a valid session snapshot' }));
     console.error('error: unable to read a valid session snapshot');
     return 1;
   }

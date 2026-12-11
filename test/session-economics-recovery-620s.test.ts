@@ -62,8 +62,8 @@ describe('fleet session-economics CLI (exported handler)', () => {
   let log: ReturnType<typeof vi.spyOn>;
   let err: ReturnType<typeof vi.spyOn>;
   const write = (name: string, body: string) => { const path = join(dir, name); writeFileSync(path, body); return path; };
-  const out = () => log.mock.calls.map(call => String(call[0])).join('\n');
-  const errOut = () => err.mock.calls.map(call => String(call[0])).join('\n');
+  const out = () => log.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
+  const errOut = () => err.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'session-economics-620s-'));
@@ -122,5 +122,24 @@ describe('fleet session-economics CLI (exported handler)', () => {
     expect(errOut()).not.toContain(marker);
     expect(errOut()).not.toContain(dir);
     expect(out()).not.toContain(marker);
+    // --json failure answers with the same typed envelope the unfed/
+    // skip-reasons family emits, not prose alone on stderr.
+    log.mockClear(); err.mockClear();
+    expect(await cmdFleetSessionEconomics(['--input', cases[3]!, '--json'])).toBe(1);
+    expect(JSON.parse(out())).toEqual({
+      schema: 'fleet.session-economics.v1', readOnly: true, error: 'snapshot must be a file of at most 64 KiB',
+    });
+    expect(errOut()).toBe('error: snapshot must be a file of at most 64 KiB');
+    log.mockClear(); err.mockClear();
+    expect(await cmdFleetSessionEconomics(['--input', cases[0]!, '--json'])).toBe(1);
+    expect(JSON.parse(out())).toEqual({
+      schema: 'fleet.session-economics.v1', readOnly: true, error: 'unable to read a valid session snapshot',
+    });
+    expect(errOut()).toBe('error: unable to read a valid session snapshot');
+    // Text mode still prints no stdout on failure — only the stderr sentence.
+    log.mockClear(); err.mockClear();
+    expect(await cmdFleetSessionEconomics(['--input', cases[0]!])).toBe(1);
+    expect(out()).toBe('');
+    expect(errOut()).toBe('error: unable to read a valid session snapshot');
   });
 });

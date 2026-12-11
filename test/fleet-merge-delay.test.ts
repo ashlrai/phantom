@@ -70,6 +70,19 @@ describe('fleet merge-delay', () => {
     }
     expect(await cmdFleetMergeDelay(['--input', 'fixture'], { readEvents: async () => { throw new Error('private'); }, output })).toBe(1);
     expect(JSON.stringify(output.error.mock.calls)).not.toContain('private');
+    // --json failure answers with the same typed envelope the unfed/
+    // skip-reasons family emits, not prose alone on stderr.
+    output.log.mockClear(); output.error.mockClear();
+    expect(await cmdFleetMergeDelay(['--input', 'fixture', '--json'], { readEvents: async () => { throw new Error('private'); }, output })).toBe(1);
+    expect(JSON.parse(output.log.mock.calls.at(-1)![0])).toEqual({
+      schema: 'fleet.merge-delay.v1', readOnly: true, error: 'unable to read a valid merge-delay event array',
+    });
+    expect(JSON.stringify(output.error.mock.calls)).not.toContain('private');
+    // Text mode still prints no stdout on failure — only the stderr sentence.
+    output.log.mockClear();
+    expect(await cmdFleetMergeDelay(['--input', 'fixture'], { readEvents: async () => { throw new Error('private'); }, output })).toBe(1);
+    expect(output.log).not.toHaveBeenCalled();
+    expect(JSON.stringify(output.error.mock.calls)).not.toContain('private');
     for (const args of [[], ['--input'], ['--bad'], ['--input', 'x', '--json', '--json']]) {
       expect(await cmdFleetMergeDelay(args, { output })).toBe(2);
     }
