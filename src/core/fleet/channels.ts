@@ -23,6 +23,8 @@ import { commsEnabled, imessageAllowlist, probeChatDb } from '../integrations/im
 import { listTeammateTasks } from '../comms/imessage-teammate-tasks.js';
 import { readTeammateResponderReceipts, TEAMMATE_RESPONDER_OPEN_REPLY_STATES } from '../comms/imessage-teammate-receipts.js';
 import { readLeaderRepliesLedger, type LeaderRepliesLedgerRead } from '../comms/leader-replies-ledger.js';
+import { isOwnerChannel, type OwnerChannel } from '../comms/leader-mailbox.js';
+import { readOwnerUndeliveredReplies } from '../comms/owner-thread.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
 import { INBOUND_CHANNELS, type InboundChannel } from './channel-envelope.js';
 import { readInboxEntries } from './mason-inbox.js';
@@ -43,7 +45,7 @@ export interface ChannelStatusRow {
   received: CountOrUnknown;
   /** `at` string of the newest attributed entry; null when none; 'unknown' when unreadable. */
   lastSeenAt: string | null | 'unknown';
-  /** Messages queued for the channel's outbound path. */
+  /** Outbound work the channel still owes — queued sends plus recorded deliveries not yet confirmed delivered. */
   pendingOutbound: CountOrUnknown;
   /** True when nothing stands between the channel and its next message. */
   ready: boolean;
@@ -278,6 +280,44 @@ async function imessagePendingOutbound(runsDir: string, now: () => Date): Promis
   return tasks + replies.replies.filter((row) => TEAMMATE_RESPONDER_OPEN_REPLY_STATES.has(row.state)).length + leader;
 }
 
+/**
+ * Owner-thread reply destinations still owed a confirmed delivery, counted
+ * per channel — the same `readOwnerUndeliveredReplies` items the unified
+ * inbox's `owner-delivery` source itemizes and the `undeliveredReplies`
+ * count on `phm comms status` reports. A recorded reply's fanout
+ * destination stays owed until the thread's sent-mark or a 'delivered'
+ * receipt proves it landed; `failed`, `pending` and unproven `unknown`
+ * attempts are all unconfirmed, and `send-owner --reply-to` retries
+ * exactly this set. 'slack' destinations fold into the map but have no
+ * row on this surface — Slack is a relay channel outside INBOUND_CHANNELS.
+ * The counts are exact only under a complete thread read AND a complete
+ * receipts fold: an unreadable thread, or a truncated/damaged receipts
+ * tail that can hide the 'delivered' proof a destination needs, makes
+ * the whole leg 'unknown' — a missing thread file is a verified zero (no
+ * reply was ever recorded), never an error.
+ */
+function ownerDeliveryPendingOutbound(runsDir: string): ReadonlyMap<OwnerChannel, number> | 'unknown' {
+  try {
+    const read = readOwnerUndeliveredReplies({ runsDir });
+    if (read.status !== 'ok') return 'unknown';
+    if (read.receiptsCoverage.truncated || read.receiptsCoverage.skipped > 0) return 'unknown';
+    const perChannel = new Map<OwnerChannel, number>();
+    for (const item of read.items) {
+      for (const destination of item.destinations) {
+        perChannel.set(destination.channel, (perChannel.get(destination.channel) ?? 0) + 1);
+      }
+    }
+    return perChannel;
+  } catch {
+    return 'unknown';
+  }
+}
+
+/** Two measured legs sum; either 'unknown' makes the whole 'unknown' — one leg's proven count alone would pass a partial total off as the whole. */
+function sumPendingOutbound(a: CountOrUnknown, b: CountOrUnknown): CountOrUnknown {
+  return a === 'unknown' || b === 'unknown' ? 'unknown' : a + b;
+}
+
 const BUILT_IN: ReadonlySet<InboundChannel> = new Set(['cli', 'desktop', 'page']);
 
 export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Promise<ChannelsStatus> {
@@ -336,6 +376,15 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
   const chatDbState = probeChatDb(join(homeDir, 'Library', 'Messages', 'chat.db'));
   const imessageReady = imessageConfigured && chatDbState === 'ok';
 
+  const ownerPending = ownerDeliveryPendingOutbound(runsDir);
+  // The owner thread only fans out to OWNER_CHANNELS, so a row kind
+  // outside that set (mobile, page, cli) can never carry owner outbound —
+  // its leg is a verified 0 even when the thread read is unavailable.
+  const ownerLeg = (kind: InboundChannel): CountOrUnknown => {
+    if (!isOwnerChannel(kind)) return 0;
+    return ownerPending === 'unknown' ? 'unknown' : ownerPending.get(kind) ?? 0;
+  };
+
   const rows: ChannelStatusRow[] = [
     {
       kind: 'telegram',
@@ -344,7 +393,7 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
       paired: telegramPaired(runsDir),
       received: receivedOf('telegram'),
       lastSeenAt: lastSeenOf('telegram'),
-      pendingOutbound: telegramPendingOutbound(homeDir),
+      pendingOutbound: sumPendingOutbound(telegramPendingOutbound(homeDir), ownerLeg('telegram')),
       ready: telegramConfigured && telegramCred !== 'missing',
       ...(telegramConfigured && telegramCred !== 'missing' ? {} : {
         next: telegramConfigured
@@ -359,7 +408,7 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
       paired: emailPairs === 'unknown' ? 'unknown' : emailPairs > 0,
       received: receivedOf('email'),
       lastSeenAt: lastSeenOf('email'),
-      pendingOutbound: emailPendingOutbound(emailConfig.config),
+      pendingOutbound: sumPendingOutbound(emailPendingOutbound(emailConfig.config), ownerLeg('email')),
       ready: emailConfigured && !emailPaused,
       ...(emailPaused ? { paused: true } : {}),
       ...(emailConfigured && !emailPaused ? {} : {
@@ -377,7 +426,7 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
       paired: imessagePaired,
       received: receivedOf('imessage'),
       lastSeenAt: lastSeenOf('imessage'),
-      pendingOutbound: await imessagePendingOutbound(runsDir, now),
+      pendingOutbound: sumPendingOutbound(await imessagePendingOutbound(runsDir, now), ownerLeg('imessage')),
       ready: imessageReady,
       ...(imessageReady ? {} : {
         next: !imessageConfigured
@@ -407,7 +456,7 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
       paired: null,
       received: receivedOf(kind),
       lastSeenAt: lastSeenOf(kind),
-      pendingOutbound: 0,
+      pendingOutbound: ownerLeg(kind),
       ready: true,
     })),
   ];

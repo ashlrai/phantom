@@ -211,8 +211,16 @@ sends and never-claimed outbox replies, the same owed set the unified inbox's
 `leader-replies` source itemizes, counted only under a complete ledger fold
 and outbox coverage — for `pendingOutbound` — `phm imessage
 doctor` is its next step when not
-ready. `phm channels add imessage` refuses: iMessage setup needs macOS Full
-Disk Access and handle detection a config write cannot grant.
+ready. Every owner-channel row — telegram, email, imessage and desktop —
+also counts the owner thread's recorded reply destinations still owed a
+confirmed delivery: the same set the unified inbox's `owner-delivery`
+items name and `phm comms status` reports as `undeliveredReplies`, folded
+per channel under a complete thread read and receipts-fold coverage, with
+`failed`, `pending` and unproven attempts all counting as owed; an
+unreadable thread or a truncated/damaged receipts tail reports `unknown`
+rather than a count decided on partial evidence. `phm channels add
+imessage` refuses: iMessage setup needs macOS Full Disk Access and handle
+detection a config write cannot grant.
 
 The same `ChannelsStatus` rollup is served to MCP-connected agents as
 `ashlr_comms_channels_status` on the native `phm mcp` gateway and as
