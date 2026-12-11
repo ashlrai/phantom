@@ -68,10 +68,15 @@ async function renderReport(
   console.log(`    merged:             ${metrics.merged}`);
   console.log(`    rejected:           ${metrics.rejected}`);
   console.log(`    pending:            ${metrics.pending}`);
+  // Derived rates are 0/0-undefined until a proposal lands in the window, so
+  // show them as unknown rather than a misleading "0.0%"; the counts above
+  // stay honest (same rule as `fleet scorecard`).
+  const hasProposals = metrics.proposalsCreated > 0;
+  const rateOrUnknown = (rendered: string) => (hasProposals ? rendered : dim('unknown'));
   const arColor = metrics.acceptRate >= 0.5 ? green : metrics.acceptRate >= 0.25 ? yellow : red;
-  console.log(`    accept rate:        ${arColor(pct(metrics.acceptRate))}`);
-  console.log(`    trivial ratio:      ${pct(metrics.trivialRatio)}`);
-  console.log(`    empty-diff rate:    ${pct(metrics.emptyRate)}`);
+  console.log(`    accept rate:        ${hasProposals ? arColor(pct(metrics.acceptRate)) : dim('unknown')}`);
+  console.log(`    trivial ratio:      ${rateOrUnknown(pct(metrics.trivialRatio))}`);
+  console.log(`    empty-diff rate:    ${rateOrUnknown(pct(metrics.emptyRate))}`);
   console.log('');
 
   // Verdicts table

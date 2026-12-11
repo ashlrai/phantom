@@ -2467,11 +2467,18 @@ async function cmdFleetScorecard(args: string[]): Promise<number> {
   console.log(`    with diff:          ${metrics.withDiff}`);
   console.log('');
 
-  // Quality rates
+  // Quality rates. The proposal-derived rates are 0/0-undefined until a
+  // proposal lands in the window, so an empty fleet would otherwise print a
+  // misleading "0.0%" (accept rate even in red). Show them as unknown — the
+  // counts above stay honest, and this matches how the same report renders
+  // cross-provider reviews ("unavailable"), verify pass rate (hidden) and
+  // every self-evaluation metric ("—"/"[missing]").
   console.log('  ' + bold('Quality'));
+  const hasProposals = metrics.proposalsCreated > 0;
+  const rateOrUnknown = (rendered: string) => (hasProposals ? rendered : dim('unknown'));
   const acceptColor = metrics.acceptRate >= 0.5 ? green : metrics.acceptRate >= 0.25 ? yellow : red;
-  console.log(`    accept rate:        ${acceptColor(pct(metrics.acceptRate))}`);
-  console.log(`    reject rate:        ${pct(metrics.rejectRate)}`);
+  console.log(`    accept rate:        ${hasProposals ? acceptColor(pct(metrics.acceptRate)) : dim('unknown')}`);
+  console.log(`    reject rate:        ${rateOrUnknown(pct(metrics.rejectRate))}`);
   if (metrics.verifyPassRate > 0 || metrics.proposalsCreated > 0) {
     console.log(`    verify pass rate:   ${pct(metrics.verifyPassRate)}`);
   }
@@ -2479,9 +2486,9 @@ async function cmdFleetScorecard(args: string[]): Promise<number> {
     const { share, comparable, unknown } = metrics.crossReview;
     console.log(`    cross-provider reviews: ${share === null ? 'unavailable' : pct(share)} (${comparable} comparable, ${unknown} unknown)`);
   }
-  console.log(`    trivial ratio:      ${pct(metrics.trivialRatio)}`);
-  console.log(`    empty-diff rate:    ${pct(metrics.emptyRate)}`);
-  console.log(`    avg diff lines:     ${metrics.avgDiffLines.toFixed(1)}`);
+  console.log(`    trivial ratio:      ${rateOrUnknown(pct(metrics.trivialRatio))}`);
+  console.log(`    empty-diff rate:    ${rateOrUnknown(pct(metrics.emptyRate))}`);
+  console.log(`    avg diff lines:     ${rateOrUnknown(metrics.avgDiffLines.toFixed(1))}`);
   console.log('');
 
   // Per-engine breakdown
@@ -2940,8 +2947,12 @@ async function cmdFleetOversight(args: string[]): Promise<number> {
   console.log('  ' + bold('Productivity'));
   console.log(`    proposals:    ${sc.proposalsCreated}  merged: ${sc.merged}  pending: ${sc.pending}`);
   console.log('  ' + bold('Quality'));
+  // Same empty-window rule as `fleet scorecard`: proposal-derived rates are
+  // 0/0-undefined with no proposals, so show unknown rather than "0.0%".
+  const hasProposals = sc.proposalsCreated > 0;
+  const rateOrUnknown = (rendered: string) => (hasProposals ? rendered : dim('unknown'));
   const acceptColor = sc.acceptRate >= 0.5 ? green : sc.acceptRate >= 0.25 ? yellow : red;
-  console.log(`    accept rate:  ${acceptColor(pct(sc.acceptRate * 100))}  trivial: ${pct(sc.trivialRatio * 100)}  empty-diff: ${pct(sc.emptyRate * 100)}`);
+  console.log(`    accept rate:  ${hasProposals ? acceptColor(pct(sc.acceptRate * 100)) : dim('unknown')}  trivial: ${rateOrUnknown(pct(sc.trivialRatio * 100))}  empty-diff: ${rateOrUnknown(pct(sc.emptyRate * 100))}`);
   console.log('');
 
   // Manager
