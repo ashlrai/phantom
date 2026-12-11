@@ -3,7 +3,7 @@
  *   propose  [--team t] [--open-pr --repo <dir>] [--json]   evidence-backed proposals, ranked by realized leverage; draft PRs
  *   register <proposal.json>                                 record a proposal's hypothesis and deterministic metric
  *   measure  <id> --repo <dir> [--repeat N]                  measure the metric at the PR's exact merge base and head
- *   outcomes [--json]                                        measured outcomes, proposer comparison vs the deterministic baseline, delivery cost joined onto backlog pick-order evidence
+ *   outcomes [--json]                                        measured outcomes, proposer comparison vs the deterministic baseline, delivery cost joined onto backlog pick-order evidence, opened proposal PRs' journaled GitHub states
  *   sync-backlog                                             register cloud backlog PRs whose item declares a metric and record checkout-free merge/revert observations
  *   observe  --repo <dir>                                    record merges of registered PRs and reverts that undo them
  *   discover [--repo owner/name] [--dry-run] [--json]        add backlog items from member issues, a red default branch and proposals
@@ -283,7 +283,12 @@ async function outcomes(json: boolean): Promise<number> {
     cells = backlogAreaOutcomes([...cloudTasks, ...devinTasks], [...BUILTIN_IMPROVEMENT_BACKLOG, ...readUserBacklogItems()]);
   } catch { /* unreadable sources contribute no cells */ }
   const pickOrder = joinKindCosts(kindPickOrder(leverage, cells), costs);
-  if (json) { console.log(JSON.stringify({ intact: read.intact, reasons: read.reasons, outcomes: scored, sources, costs, pickOrder }, null, 2)); return 0; }
+  // The draft-proposal loop's only outcome signal: opened proposal PRs
+  // joined to the states journal the scheduled sync keeps. Total — an
+  // unreadable opened journal reports null evidence, never a throw.
+  const { proposalPrOutcomeReport } = await import('../core/improve/proposal-pr-states.js');
+  const proposalPrs = await proposalPrOutcomeReport();
+  if (json) { console.log(JSON.stringify({ intact: read.intact, reasons: read.reasons, outcomes: scored, sources, costs, pickOrder, proposalPrs }, null, 2)); return 0; }
   const pct = (v: number | null) => v === null ? 'unknown' : `${Math.round(v * 100)}%`;
   const fmtAcu = (v: number | null) => v === null ? 'unknown' : `${Math.round(v * 100) / 100} ACU`;
   const fmtUsd = (v: number | null) => v === null ? 'unknown' : `$${v.toFixed(2)}`;
@@ -315,8 +320,26 @@ async function outcomes(json: boolean): Promise<number> {
       console.log(`  ${row.kind.padEnd(24)} ${tierLabel[row.tier].padEnd(11)} leverage ${lev.padEnd(10)} merges ${merges}  cost ${pickCostText(row.cost)}`);
     }
   };
+  // The draft-proposal loop's lifecycle evidence: every PR `improve
+  // propose --open-pr` recorded, joined to the newest scheduled GitHub
+  // state read. Quiet when nothing was ever opened; a warning when the
+  // opened journal itself cannot be read.
+  const printProposalPrs = () => {
+    if (proposalPrs.opened.state === 'unreadable') {
+      console.log('warn proposal-PR journal unreadable — opened draft PRs cannot be reported');
+      return;
+    }
+    const byState = proposalPrs.byState;
+    if (proposalPrs.opened.rows === 0 || byState === null) return;
+    console.log('');
+    console.log(`proposal PRs — ${proposalPrs.opened.rows} recorded draft PR(s); state is the newest scheduled GitHub read (merged = accepted, closed = rejected):`);
+    console.log(`  ${byState.merged} merged, ${byState.closed} closed, ${byState.open} open, ${byState.unresolved} unresolved`);
+    for (const k of proposalPrs.byKind ?? []) {
+      console.log(`  ${k.kind.padEnd(24)} ${k.opened} opened — ${k.merged} merged, ${k.closed} closed, ${k.open} open, ${k.unresolved} unresolved`);
+    }
+  };
   if (!read.intact) console.log(`warn ledger not intact: ${read.reasons.join(', ')}`);
-  if (!scored.length) { console.log('No registered proposals yet.'); printPickOrder(); return 0; }
+  if (!scored.length) { console.log('No registered proposals yet.'); printPickOrder(); printProposalPrs(); return 0; }
   for (const o of scored) console.log(`${o.proposalId}  ${o.status.padEnd(9)} ${o.metric.name}${o.effect !== null ? ` ${o.effect > 0 ? '+' : ''}${o.effect}` : ''}  ${o.title}`);
   console.log('');
   for (const s of sources) console.log(`${s.key}: ${s.measured} measured, ${s.unknown} unknown, improvement rate ${pct(s.improvementRate)}${s.key === 'deterministic' ? ' (baseline)' : `, vs deterministic ${s.versusDeterministic === null ? 'unknown' : `${s.versusDeterministic > 0 ? '+' : ''}${Math.round(s.versusDeterministic * 100)} pts`}`}`);
@@ -328,6 +351,7 @@ async function outcomes(json: boolean): Promise<number> {
     console.log(`  ${k.kind.padEnd(24)} ${k.priced}/${k.outcomes} priced — ${costBits(k).join('; ') || 'no recorded cost figure'}`);
   }
   printPickOrder();
+  printProposalPrs();
   return 0;
 }
 
