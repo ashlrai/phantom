@@ -86,6 +86,7 @@ describe('ashlr_agent_bus_page registration', () => {
         with: { type: 'string' },
         id: { type: 'string' },
         key: { type: 'string' },
+        repo: { type: 'string' },
         priority: { enum: ['P0', 'P1', 'P2', 'P3'] },
         kind: { enum: ['task', 'result', 'review', 'status', 'question'] },
         result: { enum: ['reserved', 'admitted', 'complete', 'failed'] },
@@ -123,6 +124,8 @@ describe('ashlr_agent_bus_page argument gates', () => {
       { thread: 'has space' }, { thread: '' }, { job: 'has space' }, { bodyKind: 'has space' },
       { key: 'not a claim key' }, { key: '' }, { key: 'repo:' }, { key: 'path:a/b:../x' },
       { key: 5 }, { key: null },
+      { repo: 'not a repo' }, { repo: 'a/b/c' }, { repo: '' }, { repo: '/leading' },
+      { repo: 5 }, { repo: null },
       { channel: 'Bad Name' }, { channel: 'a'.repeat(33) }, { groupTopic: 'Bad Name' },
       { since: 'not-a-time' }, { before: 'not-a-time' }, { since: 42 },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },
@@ -267,6 +270,30 @@ describe('ashlr_agent_bus_page read', () => {
     expect(await ids('queue:missing')).toEqual([]);
     // A path: glob may carry spaces — wider than the printable-label bound.
     expect(await ids('path:acme/widgets:src/my dir/**')).toEqual(['k-post', 'k-result']);
+  });
+
+  it('keeps only rows whose body provably scopes to the repo filter', async () => {
+    post('r-post', { body: { kind: 'work.post', jobId: 'job-1', title: 't', repo: 'Acme/Widgets',
+      claimKeys: ['repo:acme/widgets'] } });
+    post('r-release', { body: { kind: 'work.release', claimKey: 'pr:acme/widgets#7', token: 'tok', outcome: 'released' } });
+    post('r-claim', { body: { kind: 'work.claim', op: 'acquire', claimKey: 'queue:deploy', owner: 'alice', leaseMs: 60_000 } });
+    post('r-other', { body: { kind: 'work.post', jobId: 'job-2', title: 't', repo: 'acme/other',
+      claimKeys: ['path:acme/other:src/**'] } });
+    post('r-note', { body: { kind: 'note', text: 'repo:acme/widgets is busy' } });
+    post('r-plain', { body: { kind: 'work.post', jobId: 'job-3', title: 'no repo' } });
+
+    const ids = async (repo: string) =>
+      rows(payload(await callNativeTool(NAME, { repo }))).map(row => row.envelope.id);
+    // A work.post body's own repo slug matches case-insensitively and the
+    // arg normalizes to the lowercase key busBodyRepoMatch compares under;
+    // a repo-scoped claim key (repo:, path:, pr:) proves the same scope —
+    // the same verdict `phm comms bus read --repo` and every bus read apply.
+    expect(await ids('acme/widgets')).toEqual(['r-post', 'r-release']);
+    expect(await ids('ACME/WIDGETS')).toEqual(['r-post', 'r-release']);
+    // A queue: claim key names no repo; a path: key counts only under its
+    // own repo; bodies naming no repo — notes, repo-less posts — never match.
+    expect(await ids('acme/other')).toEqual(['r-other']);
+    expect(await ids('acme/missing')).toEqual([]);
   });
 
   it('keeps only the to↔peer exchange the with filter names', async () => {

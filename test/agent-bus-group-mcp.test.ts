@@ -95,6 +95,7 @@ describe('ashlr_agent_bus_group registration', () => {
         kind: { enum: ['task', 'result', 'review', 'status', 'question'] },
         result: { enum: ['reserved', 'admitted', 'complete', 'failed'] },
         key: { type: 'string' },
+        repo: { type: 'string' },
       },
     });
   });
@@ -139,6 +140,8 @@ describe('ashlr_agent_bus_group argument gates', () => {
       { thread: 'has space' }, { thread: '' }, { job: 'has space' },
       { key: 'not a claim key' }, { key: '' }, { key: 'repo:' }, { key: 'path:a/b:../x' },
       { key: 5 }, { key: null },
+      { repo: 'not a repo' }, { repo: 'a/b/c' }, { repo: '' }, { repo: '/leading' },
+      { repo: 5 }, { repo: null },
       { from: 5 }, { excludeFrom: null }, { with: 'has space' }, { with: '' },
       { id: 'has space' }, { id: '' }, { inReplyTo: 'has space' }, { inReplyTo: 5 },
       { bodyKind: 'has space' }, { bodyKind: 5 },
@@ -274,6 +277,35 @@ describe('ashlr_agent_bus_group read', () => {
     expect(await byKey('pr:acme/widgets#7')).toEqual(['k-release']);
     expect(await byKey('repo:acme/other')).toEqual(['k-post']);
     expect(await byKey('queue:missing')).toEqual([]);
+  });
+
+  it('keeps only rows whose body provably scopes to the repo filter', async () => {
+    postRaw('r-post', 'group:ops:general', { body: { kind: 'work.post', jobId: 'job-1', title: 't',
+      repo: 'Acme/Widgets', claimKeys: ['repo:acme/widgets'] } });
+    postRaw('r-release', 'group:ops:general', { body: { kind: 'work.release',
+      claimKey: 'pr:acme/widgets#7', token: 'tok', outcome: 'released' } });
+    postRaw('r-claim', 'group:ops:general', { body: { kind: 'work.claim', op: 'acquire',
+      claimKey: 'queue:deploy', owner: 'alice', leaseMs: 60_000 } });
+    postRaw('r-other', 'group:ops:general', { body: { kind: 'work.post', jobId: 'job-2', title: 't',
+      repo: 'acme/other', claimKeys: ['path:acme/other:src/**'] } });
+    postRoom('ops', 'general', 'r-room', 'agent:sender', { text: 'repo:acme/widgets chatter' });
+    // The same repo scope in another room's transcript never enters this page.
+    postRaw('r-elsewhere', 'group:ops:alerts', { body: { kind: 'work.post', jobId: 'job-3', title: 't',
+      repo: 'acme/widgets' } });
+
+    const byRepo = async (repo: string) =>
+      ids(payload(await callNativeTool(NAME, { room: 'ops', topic: 'general', repo })));
+    // A work.post body's own repo slug matches case-insensitively and the
+    // arg normalizes to the lowercase key busBodyRepoMatch compares under;
+    // a repo-scoped claim key (repo:, path:, pr:) proves the same scope —
+    // the same verdict `phm comms bus group read --repo` and every bus
+    // read's repo filter apply.
+    expect(await byRepo('acme/widgets')).toEqual(['r-post', 'r-release']);
+    expect(await byRepo('ACME/WIDGETS')).toEqual(['r-post', 'r-release']);
+    // A queue: claim key names no repo; a path: key counts only under its
+    // own repo; the room chatter names no repo and never matches.
+    expect(await byRepo('acme/other')).toEqual(['r-other']);
+    expect(await byRepo('acme/missing')).toEqual([]);
   });
 
   it('keeps the peer side of an exchange under with — authored posts plus inReplyTo citations', async () => {

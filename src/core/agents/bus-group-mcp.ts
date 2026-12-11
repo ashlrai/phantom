@@ -37,7 +37,7 @@
  * authored, wherever that envelope was addressed — the room analog of
  * every other bus read's `--with`, since a subscription has no addressed
  * agent for the pairwise `to`↔peer rule to bind — and `id`, `inReplyTo`,
- * `priority`, `kind`, `thread`, `job`, `key`, `bodyKind`, `result`,
+ * `priority`, `kind`, `thread`, `job`, `key`, `repo`, `bodyKind`, `result`,
  * `since`/`before` and `contains` map onto the same `busPageRowMatch`
  * fields the CLI flags fill. `after` resumes the shared durable cursor
  * (default 0) and `limit` caps scanned live records before filtering
@@ -64,6 +64,7 @@
  * transcript.
  */
 import { agentChannelNameSchema } from './bus-identity.js';
+import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { busReadContains } from './bus-unified.js';
 import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
 import { parseSince } from '../fleet/agent-messages.js';
@@ -90,7 +91,7 @@ export const AGENT_BUS_GROUP_LIMIT_DEFAULT = 50;
 const GROUP_KEYS = new Set([
   'room', 'topic', 'after', 'limit', 'matched',
   'from', 'excludeFrom', 'with', 'id', 'inReplyTo', 'priority', 'kind',
-  'thread', 'job', 'key', 'bodyKind', 'result', 'since', 'before', 'contains',
+  'thread', 'job', 'key', 'repo', 'bodyKind', 'result', 'since', 'before', 'contains',
 ]);
 /** The printable-label rule `from`, `excludeFrom`, `with`, `id`, `inReplyTo`, `thread`, `job` and `bodyKind` share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
@@ -182,6 +183,17 @@ export function parseAgentBusGroupArgs(args: Record<string, unknown>): AgentBusG
   if (key !== undefined) {
     if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
     filters.key = key;
+  }
+  // `repo` takes the owner/name slug grammar every other bus read's repo
+  // filter shares — `busWorkFeedRepoKey` owns the normalization (a bad slug
+  // is an argument error, never a silently widened or emptied page), and
+  // the filter stores the lowercase key `busBodyRepoMatch` compares under.
+  const repo = args.repo;
+  if (repo !== undefined) {
+    if (typeof repo !== 'string') return null;
+    const normalized = busWorkFeedRepoKey(repo);
+    if (normalized === undefined) return null;
+    filters.repo = normalized;
   }
   const priority = args.priority;
   if (priority !== undefined) {

@@ -23,7 +23,7 @@ rule `fleet bus-follow --with`, `agents bus inbox --with` and `phm messages
 exchange to bind — `id` and
 `inReplyTo` are exact own-field matches, `priority` is one P0–P3 band,
 `kind` one protocol kind, `topic` a topic name or `ns.*` prefix, and
-`thread`, `job`, `key`, `channel`, `groupTopic`, `bodyKind`, `result`, `since`, `before` and
+`thread`, `job`, `key`, `repo`, `channel`, `groupTopic`, `bodyKind`, `result`, `since`, `before` and
 `contains` are the same body, address and receipt-time matches
 `phm comms bus read|watch --…`, `fleet bus-follow` and `fleet_bus_inbox`
 apply — all validated by `parseBusPageQuery` and narrowed by
@@ -5531,7 +5531,10 @@ shared `BusPageFilters` set `filterBusInboxPage` applies identically for
 the CLI, the verse page and this tool: `id`/`inReplyTo` exact matches,
 `priority` one P0–P3 band, `kind` one protocol-v1 body kind, `topic` a
 protocol topic name or namespace prefix, `thread` the v2 note/context
-label, `job` one job id, `bodyKind` the body's own kind discriminator,
+label, `job` one job id, `key` one validated claim key the body's
+declared claim keys overlap, `repo` one normalized owner/name repo key
+the body's own repo field or repo-scoped claim keys prove, `bodyKind`
+the body's own kind discriminator,
 `result` one `work.result` outcome, `channel` the `group:<channel>:*`
 address prefix, `groupTopic` the exact topic component of a well-formed
 group address, `since`/`before` the shared `[since, before)` receipt
@@ -5630,7 +5633,7 @@ body cites through its own `inReplyTo` field a retained envelope the
 peer authored, wherever that envelope was addressed — the room analog of
 every other bus read's `--with`, since a subscription has no addressed
 agent for the pairwise `to`↔peer rule to bind; `id`, `inReplyTo`,
-`priority`, `kind`, `thread`, `job`, `bodyKind`, `result`,
+`priority`, `kind`, `thread`, `job`, `key`, `repo`, `bodyKind`, `result`,
 `since`/`before` and `contains` map onto the same fields the CLI flags
 fill. The room+topic address already fixes the `to`/`channel` scope and
 the protocol topic, so those address-implied filters are refused rather
@@ -5859,7 +5862,21 @@ kind and a body declaring no key never matching; the value takes the
 `parseClaimKey` grammar — wider than the printable-label bound, since a
 `path:` glob may run to 256 chars and carry spaces — so a malformed key is
 an invalid request, never a silently widened match, and filtered rows
-still advance checkpoints exactly like every other filter. `fleet bus-follow` also narrows on
+still advance checkpoints exactly like every other filter. `--repo
+<owner/name>` narrows `comms bus read|watch`, `comms bus group read`,
+`fleet job --bus` and the shared page surfaces — `fleet_bus_inbox`'s
+`repo`, `ashlr_agent_bus_page`'s and `ashlr_agent_bus_group`'s `repo`,
+and `GET /api/verse/agent-bus`'s `repo` — to envelopes whose body
+provably scopes to that one repo, the same `busBodyRepoMatch` verdict
+and `busWorkFeedRepoKey` normalization every other bus read's `--repo`
+applies: a `work.post` body's own `repo` slug equal case-insensitively,
+or any claim key the body declares repo-scoped to it (a `repo:`, `path:`
+or `pr:` key; a `queue:` key names no repo) — every other body kind and
+a body naming no repo never matching, the value taking the owner/name
+slug grammar so a malformed repo is an invalid request, never a widened
+or emptied page, and a `comms bus --checkpoint` consumer binding the raw
+`--repo` value into its filter identity the same way every other filter
+binds. `fleet bus-follow` also narrows on
 the fields the inbox reads filter by: `--from` keeps envelopes sent under any
 registered spelling of one identity — the same `agentRefAddressMatcher` rule
 `agents bus inbox --from` applies, resolved once at stream start, with an
