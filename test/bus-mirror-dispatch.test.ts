@@ -17,11 +17,15 @@ import { appendBusInbox, inspectBusInbox, listBusInboxAfter, type BusInboxInspec
 import { CHANNEL_BUS_TTL_MS } from '../src/core/fleet/channel-bus-publish.js';
 import type { BusFeedEvent, BusFeedEventKind } from '../src/core/fleet/bus-feed.js';
 import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
-import { assurePrivateStoragePath } from '../src/core/util/private-storage.js';
+import { PRIVATE_STORAGE_TEST_CONTROL, _setPrivateStorageTestControlForTest, assurePrivateStoragePath } from '../src/core/util/private-storage.js';
+import { createSemanticPrivateStorageHarness, trustedWindowsSystemRootForTest, type SemanticPrivateStorageHarness } from './helpers/semantic-private-storage.js';
 
 const dirs: string[] = [];
 const dir = () => { const root = mkdtempSync(join(tmpdir(), 'bus-mirror-')); dirs.push(root); return root; };
-afterEach(() => dirs.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
+afterEach(() => {
+  _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, undefined);
+  dirs.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true }));
+});
 /**
  * A real bus store root. On POSIX the first append creates `fleet/` and
  * `fleet/bus-inbox/` itself, as production does under `<ashlr home>`, so the
@@ -39,6 +43,11 @@ afterEach(() => dirs.splice(0).forEach((root) => rmSync(root, { recursive: true,
  * stops at the anchor check, before PowerShell runs, for a root outside the
  * profile. Asserting each result makes a refusal fail here, with its reason.
  * The cursor's `queue/` directory has no private-storage precondition.
+ *
+ * Cost, counted per store call with the adapter stubbed: 2 PowerShell starts
+ * here, 14 for the first append, 16 for each later one, 4 for a list or an
+ * inspection of a store that has rows (2 when it has none). Only a repeat check
+ * with no write to `bus-inbox/` in between is answered from the verdict cache.
  */
 function busRoot(runs: string): string {
   const root = join(runs, 'fleet');
@@ -49,6 +58,25 @@ function busRoot(runs: string): string {
   }
   return root;
 }
+
+/**
+ * Windows only: answer the ACL adapter from the semantic harness instead of
+ * starting PowerShell. The store still runs every lstat, lock, staged write and
+ * rename for real, and still sends each private-path request. The harness
+ * checks the request (executable, script hash, path inside the anchor, kind)
+ * before it answers. The native case below covers the real adapter.
+ */
+function semanticAclAdapter(): SemanticPrivateStorageHarness | null {
+  if (process.platform !== 'win32') return null;
+  const harness = createSemanticPrivateStorageHarness({ systemRoot: trustedWindowsSystemRootForTest() });
+  _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, { runner: harness.runner });
+  return harness;
+}
+/** The whole budget of the native case, the same 30 seconds its siblings get. */
+const NATIVE_BUDGET_MS = 30_000;
+/** Adapter starts the native case may cost with no cache hit at all:
+ * 2 (fixture) + 2 (inspection) + 14 (first append) + 4 (list). */
+const NATIVE_ADAPTER_STARTS = 22;
 
 const event = (at: string, kind: BusFeedEventKind, text: string): BusFeedEvent => ({ at, kind, text });
 const feed = (events: BusFeedEvent[]) => async () => ({ events });
@@ -113,6 +141,9 @@ describe('fleet dispatch bus mirror', () => {
   });
 
   it('advances the {at, key} cursor and skips covered rows on the next run', { timeout: 30_000 }, async () => {
+    // Four real appends cost 60 to 80 PowerShell starts on Windows, more than
+    // this budget holds, so the adapter answers come from the harness there.
+    const adapter = semanticAclAdapter();
     const runs = dir(), root = busRoot(runs), cursorFile = join(runs, 'queue', 'bus-mirror.cursor');
     const events = [
       event('2026-10-31 23:51:00', 'launch', 'RQ-PHX-A1 phantom claude frontier'),
@@ -152,6 +183,62 @@ describe('fleet dispatch bus mirror', () => {
     expect(JSON.parse(readFileSync(cursorFile, 'utf8'))).toMatchObject({ at: next[3]!.at });
     const page = listBusInboxAfter(0, 50, { root });
     expect(page.status === 'ok' && page.messages.map((m) => m.envelope.from)).toEqual(['fleet', 'fleet', 'fleet', 'fleet']);
+    // The store asked for its strict directory check; nothing went around it.
+    if (adapter) {
+      expect(adapter.requests).toContainEqual(
+        expect.objectContaining({ mode: 'inspect-existing', kind: 'directory', paths: [join(root, 'bus-inbox')] }));
+    }
+  });
+
+  it('round-trips one event through the native ACL-protected store in a bounded number of adapter starts', { timeout: NATIVE_BUDGET_MS }, async () => {
+    // The real adapter with the production verdict cache; the observer only counts.
+    let starts = 0;
+    _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, {
+      observeInvocation: () => { starts++; }, enableVerdictCache: true,
+    });
+    // Where the time went, per phase, attached to every assertion below.
+    const phases: string[] = [], began = Date.now();
+    const phase = async <T>(name: string, run: () => T | Promise<T>): Promise<T> => {
+      const at = Date.now(), before = starts;
+      try { return await run(); }
+      finally { phases.push(`${name}: ${starts - before} adapter starts, ${Date.now() - at} ms`); }
+    };
+    const report = () => phases.join('; ');
+    const runs = dir(), cursorFile = join(runs, 'queue', 'bus-mirror.cursor');
+    const only = event('2026-10-31 23:51:00', 'launch', 'RQ-PHX-A1 phantom claude frontier');
+    const root = await phase('fixture', () => busRoot(runs));
+    const answers: string[] = [];
+    const deps = {
+      read: feed([only]),
+      append: (envelope: BusEnvelope, o?: { now?: () => number }) => {
+        const post = appendBusInbox(envelope, { root, now: o?.now });
+        answers.push(`append:${post.status}`);
+        return post;
+      },
+      inspect: (o?: { now?: () => number }) => {
+        const inspection = inspectBusInbox({ root, now: o?.now });
+        answers.push(`inspect:${inspection.source}`);
+        return inspection;
+      },
+      cursorFile,
+    };
+    const first = await phase('mirror', () => mirrorDispatchToBus(deps));
+    expect(answers, report()).toEqual(['inspect:missing', 'append:posted']);
+    expect(first, report()).toMatchObject({ scanned: 1, posted: 1, duplicate: 0, skipped: 0, reason: 'ok' });
+    const page = await phase('read', () => listBusInboxAfter(0, 50, { root }));
+    expect(page, report()).toMatchObject({
+      status: 'ok', nextCursor: 1,
+      messages: [{ cursor: 1, envelope: { id: fleetBusEventId('launch', only.at, only.text), from: 'fleet', to: 'all' } }],
+    });
+    // The covered row is settled by the cursor alone: no store call, no adapter start.
+    const settled = starts;
+    expect(await phase('replay', () => mirrorDispatchToBus(deps)), report())
+      .toMatchObject({ scanned: 1, posted: 0, duplicate: 0, skipped: 1, reason: 'ok' });
+    expect(answers).toHaveLength(2);
+    expect(starts - settled, report()).toBe(0);
+    expect(starts, report()).toBeLessThanOrEqual(NATIVE_ADAPTER_STARTS);
+    // Synchronous work is only timed out after it returns; fail with the phases instead.
+    expect(Date.now() - began, report()).toBeLessThan(NATIVE_BUDGET_MS);
   });
 
   it('posts only the rows after the cursor key within one timestamp', async () => {
