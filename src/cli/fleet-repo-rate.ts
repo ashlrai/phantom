@@ -52,7 +52,7 @@ export function fleetRepoRate(text: string, hours: number, target: number, all: 
       newest_merge_at: rows.length ? new Date(rows.reduce((max, row) => Math.max(max, row.at), -Infinity)).toISOString() : null,
       checked, red: checked && rows.length < target };
   });
-  return { schema: 'fleet.repo-rate.v1', hours, target, all, by_repo, red: by_repo.some(row => row.red), ignored_rows: ignored };
+  return { schema: 'fleet.repo-rate.v1', readOnly: true, hours, target, all, by_repo, red: by_repo.some(row => row.red), ignored_rows: ignored };
 }
 
 export async function cmdFleetRepoRate(args: string[], deps: FleetRepoRateDependencies = {
@@ -86,5 +86,12 @@ export async function cmdFleetRepoRate(args: string[], deps: FleetRepoRateDepend
       ...report.by_repo.map(row => `${row.repo}: ${row.merged} merged, median ${row.median_ttm_s ?? 'unknown'} seconds, newest ${row.newest_merge_at ?? 'unknown'}${row.red ? ' — RED' : ''}`),
     ].join('\n'));
     return report.red ? 1 : 0;
-  } catch { console.error('Unable to read jobs ledger.'); return 1; }
+  } catch {
+    // --json still answers with the report envelope — the same shape the
+    // unfed/lane-starve/dead-heads family uses — so a script never parses
+    // prose on stderr for the failure verdict.
+    if (json) console.log(JSON.stringify({ schema: 'fleet.repo-rate.v1', readOnly: true, error: 'unable to read jobs ledger' }));
+    console.error('Unable to read jobs ledger.');
+    return 1;
+  }
 }
