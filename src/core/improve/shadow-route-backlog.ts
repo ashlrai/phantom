@@ -47,7 +47,13 @@
  * fold already carries (ci_first_pass, the same rate the tune cohort
  * publishes as ci_first_pass_rate) finally accruing prospective
  * matched evidence beside merge rate, token cost and the weight
- * proposals. A policy whose records stop
+ * proposals. wall-time-per-merge's divergence says an eligible
+ * lane's held merges recorded a strictly lower mean wall_s than the
+ * live lane's in the same cohort — the delivery-speed signal the
+ * outcome fold already carries (finish-row wall_s, the same figure
+ * the tune cohort publishes as mean_wall_s) finally accruing
+ * prospective matched evidence beside merge rate, token cost, CI
+ * cleanliness and the weight proposals. A policy whose records stop
  * accruing
  * simply forms no cells; absence is never counted as agreement.
  * shadowRouteBacklogItems carries the journal into discoverBacklog, so
@@ -128,6 +134,7 @@ import {
   SHADOW_POLICY_RECORD_SCHEMA,
   TOKENS_PER_MERGE_SHADOW_POLICY,
   TUNE_WEIGHTS_SHADOW_POLICY,
+  WALL_TIME_PER_MERGE_SHADOW_POLICY,
 } from '../router/shadow-policy.js';
 import { scrubSecrets } from '../util/scrub.js';
 
@@ -429,6 +436,7 @@ const POLICY_PHRASE: Record<ShadowPolicyName, string> = {
   [TUNE_WEIGHTS_SHADOW_POLICY]: 'the tune-weights shadow policy (the recorded `phm router tune --apply` weight proposals replayed on live requests)',
   [TOKENS_PER_MERGE_SHADOW_POLICY]: 'the tokens-per-merge shadow policy (the lane whose held merges recorded the fewest tokens per merge, replayed on live requests)',
   [CI_FIRST_PASS_SHADOW_POLICY]: 'the ci-first-pass shadow policy (the lane whose recorded CI first-pass rate in the cohort is highest, replayed on live requests)',
+  [WALL_TIME_PER_MERGE_SHADOW_POLICY]: 'the wall-time-per-merge shadow policy (the lane whose held merges recorded the lowest mean wall_s per merge, replayed on live requests)',
 };
 
 const evidenceText = (policy: ShadowPolicyName): string =>
@@ -441,6 +449,8 @@ const NO_CHANGE_TUNE_WEIGHTS = 'If the window has rolled forward, a newer `phm r
 const NO_CHANGE_TOKENS_PER_MERGE = 'If the window has rolled forward, the usage capture on the cheaper lane\'s finish rows degraded so its token evidence thinned below the support bar, the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage), a newer fold changed which outcomes count as held merges or recorded tokens, or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
 
 const NO_CHANGE_CI_FIRST_PASS = 'If the window has rolled forward, the CI-verdict coverage on the winning lane\'s outcomes thinned below the support bar (a jobs-ledger or merge-events read went dark, or the repo\'s check reporting changed so first-pass verdicts stopped recording), the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage), a newer fold changed which outcomes carry a ci_first_pass verdict, or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
+
+const NO_CHANGE_WALL_TIME_PER_MERGE = 'If the window has rolled forward, the wall_s coverage on the faster lane\'s finish rows thinned below the support bar (a dispatcher dialect stopped stamping wall_s, or the repo\'s jobs stopped reaching finish receipts), the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage), a newer fold changed which outcomes count as held merges or recorded wall_s, or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
 
 const pct = (part: number, whole: number): string =>
   whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : 'unknown';
@@ -459,6 +469,9 @@ function investigationText(cell: ShadowRouteCell): string {
   if (cell.policy === CI_FIRST_PASS_SHADOW_POLICY) {
     return `Investigate whether live routing should prefer the cleaner-CI lane: the ci-first-pass policy ranks each eligible lane by the recorded ci_first_pass rate over its cohort outcomes in the request's (repo, work_class) — the same coverage rule and figure the tune cohort's ci_first_pass_rate reports, counting every member outcome carrying a verdict, held merges and resolved failures alike — and disagrees when an evidenced lane strictly out-passed the live lane's recorded first-pass rate. Check whether the CI evidence is real (ci_first_pass coverage on the winning lane's outcomes — jobs-ledger verdicts and the merge-events first-pass fallback — a work_class cohort large enough for the rate to mean anything, a repo whose checks changed so verdicts stopped recording), whether live routing has any CI-quality signal at all today (weight-proposals and the tune report carry the same per-cohort ci_first_pass_rate as advisory context only — nothing routes on it), or whether the cleaner lane's first passes come from easier work self-selected into its cohort. If the matched evidence favors the shadow pick under the promotion gate the shadow report applies, propose the smallest routing change that consumes the recorded CI first-pass rate; if the evidence does not justify promotion, document why where the next audit reads it. ${NO_CHANGE_CI_FIRST_PASS}`;
   }
+  if (cell.policy === WALL_TIME_PER_MERGE_SHADOW_POLICY) {
+    return `Investigate whether live routing should prefer the faster-merge lane: the wall-time-per-merge policy ranks each eligible lane by the mean recorded wall_s over its held merges in the request's (repo, work_class) cohort — the same held-merge conditioning tokens-per-merge applies, in the run's own wall-clock seconds finish rows record across lanes — and disagrees when an evidenced lane strictly undercut the live lane's recorded merge wall. Check whether the wall evidence is real (wall_s coverage on the winning lane's finish rows — the dispatcher's launch/log-mtime measurement, a work_class cohort large enough for the mean to mean anything, per-lane max_runtime_s overrides or job mixes that make raw wall incomparable across lanes), whether live routing has any delivery-speed signal at all today (weight-proposals and the tune report carry the same per-cohort mean_wall_s as advisory context only — nothing routes on it; ttm_s and the phase waits are recorded but measure queue, review and CI time outside the lane's own run), or whether the faster lane's merges succeed for reasons outside speed (easier jobs self-selected into its cohort, a lane whose finishes only look fast because its slow jobs failed before finishing). If the matched evidence favors the shadow pick under the promotion gate the shadow report applies, propose the smallest routing change that consumes the recorded per-merge wall time; if the evidence does not justify promotion, document why where the next audit reads it. ${NO_CHANGE_WALL_TIME_PER_MERGE}`;
+  }
   return `Investigate why live routing does not already avoid these lanes for this class: the decision path lives in src/core/routing/ (decision*.ts, catalog and admission) and src/core/router/ (outcomes.ts joins, weight-proposals.ts advisory weights, shadow-policy.ts itself). Check whether the failing lanes' outcomes reach the live scorer for this task_class — work_class joins come from jobs.jsonl rows and work-market route_decision rows, lane eligibility and hysteresis may exclude the evidence, and weight-proposals stays advisory with no apply path. If the outcome evidence itself is wrong (misjoined jobs, a repo-match guard dropping rows, a work_class that never populates), fix the join; if the live scorer genuinely ignores available failure evidence, propose the smallest routing change the evidence supports. ${NO_CHANGE}`;
 }
 
@@ -474,7 +487,9 @@ function shadowPrompt(cell: ShadowRouteCell): string {
       ? ` what it does show is that on these requests an eligible lane's held merges recorded strictly fewer tokens per merge than the live lane's in the same cohort while live kept failing — the prospective verdict the efficiency replay exists to measure.`
       : cell.policy === CI_FIRST_PASS_SHADOW_POLICY
         ? ` what it does show is that on these requests an eligible lane's recorded CI first-pass rate strictly beat the live lane's in the same cohort while live kept failing — the prospective verdict the ci-first-pass replay exists to measure.`
-        : ` what it does show is that the live router keeps choosing lanes the per-(repo, work_class, lane) outcome evidence says fail, which is exactly the signal the shadow policy exists to surface.`;
+        : cell.policy === WALL_TIME_PER_MERGE_SHADOW_POLICY
+          ? ` what it does show is that on these requests an eligible lane's held merges recorded a strictly lower mean wall_s than the live lane's in the same cohort while live kept failing — the prospective verdict the delivery-speed replay exists to measure.`
+          : ` what it does show is that the live router keeps choosing lanes the per-(repo, work_class, lane) outcome evidence says fail, which is exactly the signal the shadow policy exists to surface.`;
   return [
     `Phantom's route shadow journal records recurring divergence between the live router and ${POLICY_PHRASE[cell.policy]} for ${repo}/${taskClass} (work_class ${cell.work_class ?? 'unknown'}) — ${cell.disagreements} supported disagreements inside the 7-day window ${cellDays(cell)}, where the shadow policy picked a different lane than the lane the live router actually chose and the job ran.`,
     '',
