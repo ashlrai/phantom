@@ -25,9 +25,11 @@ function status(patch: {
   running?: number; cap?: number; load1?: number; reason?: string | null;
   lanes?: Record<string, unknown>;
   gate_reason?: string | null; admit?: boolean; decision?: string; paused?: string | null;
+  last_tick?: string | null; schema?: string;
 } = {}) {
   return {
-    schema: 'dispatchd.status.v1',
+    schema: patch.schema ?? 'dispatchd.status.v1',
+    last_tick: patch.last_tick === undefined ? new Date().toISOString() : patch.last_tick,
     unrelated: SECRET,
     paused: patch.paused ?? null,
     admission: {
@@ -185,6 +187,21 @@ describe('explainFleetAdmission', () => {
     expect(report.lanes.map(row => row.reason)).toEqual(['ok', 'held']);
     expect(report.status).toBe('ok');
   });
+
+  it('flags snapshot freshness from last_tick against the evaluation clock', () => {
+    const now = Date.parse('2026-11-24T12:00:00Z');
+    const tick = new Date(now - 30_000).toISOString();
+    expect(explainFleetAdmission(status({ last_tick: tick }), null, null, now))
+      .toMatchObject({ statusAsOf: tick, statusFresh: true });
+    const edge = new Date(now - 120_000).toISOString();
+    expect(explainFleetAdmission(status({ last_tick: edge }), null, null, now).statusFresh).toBe(true);
+    expect(explainFleetAdmission(status({ last_tick: new Date(now - 121_000).toISOString() }), null, null, now))
+      .toMatchObject({ statusFresh: false });
+    expect(explainFleetAdmission(status({ last_tick: new Date(now + 60_000).toISOString() }), null, null, now).statusFresh).toBe(false);
+    expect(explainFleetAdmission(status({ last_tick: null }), null, null, now))
+      .toMatchObject({ statusAsOf: null, statusFresh: false });
+    expect(explainFleetAdmission(status({ schema: 'other.status.v9', last_tick: tick }), null, null, now).statusFresh).toBe(false);
+  });
 });
 
 describe('ashlr fleet admission', () => {
@@ -193,7 +210,9 @@ describe('ashlr fleet admission', () => {
   });
 
   it('prints the global block and each lane from a fixture file, and exits 1 on red', async () => {
+    const tick = new Date().toISOString();
     const { code, printed } = await run(status({
+      last_tick: tick,
       load1: 3.25,
       reason: 'at_cap running 8 >= cap 8',
       lanes: {
@@ -207,6 +226,8 @@ describe('ashlr fleet admission', () => {
       schema: FLEET_ADMISSION_SCHEMA,
       readOnly: true,
       status: 'red',
+      statusAsOf: tick,
+      statusFresh: true,
       launchGuard: { state: 'unknown', why: null, settleSeconds: null, load1: null, ownedLoad1: null },
       settleAdvice: settleAdvice(null, Date.now()),
       global: { cap: 8, running: 8, load1: 3.25, admit_reason: 'at_cap running 8 >= cap 8', at_cap: true, closed: true, non_cap_closed: false },
@@ -253,12 +274,13 @@ describe('ashlr fleet admission', () => {
   });
 
   it('accepts an empty lane map and a missing admit reason', async () => {
-    const { code, printed } = await run({ lanes: {}, admission: { cap: 4, running: 0, load1: 1 } }, ['--json']);
+    const empty = { schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: {}, admission: { cap: 4, running: 0, load1: 1 } };
+    const { code, printed } = await run(empty, ['--json']);
     expect(code).toBe(0);
     expect(JSON.parse(printed)).toMatchObject({
-      status: 'ok', global: { cap: 4, running: 0, load1: 1, admit_reason: null, at_cap: false }, lanes: [],
+      status: 'ok', statusFresh: true, global: { cap: 4, running: 0, load1: 1, admit_reason: null, at_cap: false }, lanes: [],
     });
-    const plain = await run({ lanes: {}, admission: { cap: 4, running: 0, load1: 1 } }, []);
+    const plain = await run(empty, []);
     expect(plain.printed).toContain('No lanes.');
     expect(plain.printed).toContain('admit reason: none');
   });
@@ -307,6 +329,34 @@ describe('ashlr fleet admission', () => {
     expect(unreadable).not.toContain(SECRET);
   });
 
+  it('exits 2 and flags the snapshot when the status tick is stale, missing, future or not a dispatchd status', async () => {
+    const now = Date.parse('2026-11-24T12:00:00Z');
+    const cases: { patch: Parameters<typeof status>[0]; asOf: string | null }[] = [
+      { patch: { last_tick: new Date(now - 121_000).toISOString() }, asOf: new Date(now - 121_000).toISOString() },
+      { patch: { last_tick: null }, asOf: null },
+      { patch: { last_tick: new Date(now + 60_000).toISOString() }, asOf: new Date(now + 60_000).toISOString() },
+      { patch: { schema: 'other.status.v9', last_tick: new Date(now).toISOString() }, asOf: new Date(now).toISOString() },
+    ];
+    const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    for (const { patch, asOf } of cases) {
+      const file = await fixture(status({ ...patch, lanes: { codex: lane(1, 3, 9) } }));
+      // Even a stale red verdict exits 2: the last published state is not live evidence.
+      expect(await cmdFleetAdmission(['--details', '--json'], file.reader, now)).toBe(2);
+      const report = JSON.parse(String(output.mock.calls.at(-1)![0]));
+      expect(report).toMatchObject({ status: 'red', statusFresh: false, statusAsOf: asOf });
+      expect(JSON.stringify(report)).not.toContain(SECRET);
+    }
+    const stale = await fixture(status({ last_tick: new Date(now - 121_000).toISOString(), lanes: {} }));
+    expect(await cmdFleetAdmission(['--details'], stale.reader, now)).toBe(2);
+    expect(String(output.mock.calls.at(-1)![0])).toContain('Status snapshot is stale');
+    const unticked = await fixture(status({ last_tick: null, lanes: {} }));
+    expect(await cmdFleetAdmission(['--details'], unticked.reader, now)).toBe(2);
+    expect(String(output.mock.calls.at(-1)![0])).toContain('Status snapshot age unknown');
+    const edge = await fixture(status({ last_tick: new Date(now - 120_000).toISOString(), lanes: {} }));
+    expect(await cmdFleetAdmission(['--details', '--json'], edge.reader, now)).toBe(0);
+    expect(JSON.parse(String(output.mock.calls.at(-1)![0]))).toMatchObject({ statusFresh: true, status: 'ok' });
+  });
+
   it('prints help and rejects unknown flags before reading', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -353,7 +403,7 @@ describe('settle advice from recorded load', () => {
   });
 
   it('prints settle, host and owned load separately in JSON and plain words without changing files', async () => {
-    const snapshot = status({ running: 3, lanes: { codex: lane(1, 3, 6) } });
+    const snapshot = status({ running: 3, last_tick: new Date(now).toISOString(), lanes: { codex: lane(1, 3, 6) } });
     const files = new Map([
       ['status.json', JSON.stringify(snapshot)],
       ['admission-ctl.json', JSON.stringify({ why: 'settle after launch', settle_s: 300, load1: 40, owned_load1: 2, private: SECRET })],
@@ -384,7 +434,7 @@ it('details report keeps observed launches distinct from unknown; status and exi
   const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   async function report(...lines: string[]) {
     const code = await cmdFleetAdmission(['--details', '--json'], async (path) => {
-      if (basename(path) === 'status.json') return JSON.stringify(status({ lanes: { codex: lane(1, 3, 9) } }));
+      if (basename(path) === 'status.json') return JSON.stringify(status({ last_tick: new Date(now).toISOString(), lanes: { codex: lane(1, 3, 9) } }));
       if (basename(path) === 'dispatchd.log') return lines.join('\n');
       throw new Error('absent optional source');
     }, now);

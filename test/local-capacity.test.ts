@@ -85,6 +85,7 @@ describe('local capacity', () => {
     // Dispatcher admission carries the running count; null means it is unknown.
     const admissionFor = (running: number | null): FleetAdmissionReport | null => running === null ? null : {
       schema: 'fleet.admission.v1', readOnly: true, status: 'ok',
+      statusAsOf: '2026-01-01T00:00:00.000Z', statusFresh: true,
       global: { cap: 18, running, load1: 1, admit_reason: null, at_cap: false, closed: false, non_cap_closed: false },
       lanes: [
         { lane: 'codex-local', running, target: 7, queued: 0, held: false, reason: 'ok', status: 'ok' },
