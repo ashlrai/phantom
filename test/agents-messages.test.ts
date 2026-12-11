@@ -193,6 +193,34 @@ describe('phm agents messages', () => {
       .toEqual({ ok: false, error: '--key takes a v2 claim key (repo:, path:, queue: or pr:).' });
   });
 
+  it('the --repo filter keeps only bodies provably scoping to that repository', () => {
+    const root = store([
+      [T0, 'leader', 'claude', { kind: 'work.post', jobId: 'RQ-REPO1', title: 'Parser fix', repo: 'Ashlrai/Phantom',
+        claimKeys: ['repo:ashlrai/phantom', 'path:ashlrai/phantom:src/**', 'queue:peer-work-abc'] }],
+      [T0 + 1_000, 'claude', 'leader', { kind: 'work.claim', claimKey: 'repo:ashlrai/phantom', token: 'tok-1' }],
+      [T0 + 2_000, 'codex', 'leader', { kind: 'work.release', claimKey: 'queue:peer-work-abc', token: 'tok-2', outcome: 'released' }],
+      [T0 + 3_000, 'leader', 'claude', { kind: 'work.result', jobId: 'RQ-REPO1', outcome: 'complete',
+        claimKey: 'path:ashlrai/phantom:src/core/**' }],
+      [T0 + 4_000, 'leader', 'codex', { kind: 'work.post', jobId: 'RQ-REPO2', title: 'Other repo',
+        repo: 'other/repo', claimKeys: ['repo:other/repo'] }],
+      // A repo slug in free text is not a declaration.
+      [T0 + 5_000, 'leader', 'claude', { text: 'repo ashlrai/phantom is busy' }],
+    ]);
+    const rows = (input: AgentsMessagesFlags) => read(root, input).messages!.map(m => `${m.from}->${m.to}`);
+    // The post's own repo slug matches case-insensitively; the claim's repo:
+    // claimKey and the result's path: claimKey scope to the same repo; the
+    // release's queue: key names no repo and never matches. The other-repo
+    // post and the free-text note carry no ashlrai/phantom evidence.
+    expect(rows({ repo: 'ashlrai/phantom' })).toEqual([
+      'leader->lane:claude', 'lane:claude->leader', 'leader->lane:claude']);
+    expect(rows({ repo: 'other/repo' })).toEqual(['leader->lane:codex']);
+    expect(read(root, { repo: 'never/existed' })).toMatchObject({ matched: 0, messages: [] });
+    // --repo composes with the other filters on the same matched set.
+    expect(rows({ repo: 'ashlrai/phantom', from: 'claude' })).toEqual(['lane:claude->leader']);
+    expect(readAgentsMessages({ repo: 'not-a-repo' }, { root, now: () => NOW }))
+      .toEqual({ ok: false, error: '--repo takes an owner/name repo slug.' });
+  });
+
   it('aggregates edge weights per node pair over the whole window, keeping the last 5 summaries', () => {
     const many: Said[] = Array.from({ length: 7 }, (_, i): Said => [T0 + i * 1_000, 'claude', 'RQ-ONE', { text: `step ${i}` }]);
     // Two labels the map does not draw pool under one unknown line.
@@ -290,9 +318,13 @@ describe('phm agents messages', () => {
     expect(byResult).toMatchObject({ handled: true, status: 200, body: { matched: 0 } });
     const byKey = await call(`${AGENT_MESSAGES_PATH}?key=repo%3Aashlrai%2Fphantom`);
     expect(byKey).toMatchObject({ handled: true, status: 200, body: { matched: 0 } });
+    const byRepo = await call(`${AGENT_MESSAGES_PATH}?repo=ashlrai%2Fphantom`);
+    expect(byRepo).toMatchObject({ handled: true, status: 200, body: { matched: 0 } });
     expect((await call(`${AGENT_MESSAGES_PATH}?bogus=1`)).status).toBe(400);
     expect((await call(`${AGENT_MESSAGES_PATH}?key=not-a-key`)).status).toBe(400);
     expect((await call(`${AGENT_MESSAGES_PATH}?key=repo%3Aa%2Fb&key=repo%3Ac%2Fd`)).status).toBe(400);
+    expect((await call(`${AGENT_MESSAGES_PATH}?repo=has%20space`)).status).toBe(400);
+    expect((await call(`${AGENT_MESSAGES_PATH}?repo=a%2Fb&repo=c%2Fd`)).status).toBe(400);
     expect((await call(`${AGENT_MESSAGES_PATH}?id=has%20space`)).status).toBe(400);
     expect((await call(`${AGENT_MESSAGES_PATH}?to=has%20space`)).status).toBe(400);
     expect((await call(`${AGENT_MESSAGES_PATH}?bodyKind=has%20space`)).status).toBe(400);

@@ -274,6 +274,49 @@ describe('fleet edges', () => {
       { key: 'repo:ashlrai/phantom', result: 'complete' }))
       .toEqual([edge('c', 'd', 1, 9_100_000)]);
   });
+  it('narrows the receipt set to the repo scope the body provably declares', () => {
+    const receipt = (cursor: number, receivedAt: number, envelope: BusInboxReceipt['envelope']): BusInboxReceipt =>
+      ({ cursor, receivedAt, envelope });
+    const rows = [
+      // a->b: work.post carrying its own repo slug plus repo-scoped claim keys.
+      receipt(0, 9_000_000, { id: 'm1', from: 'a', to: 'b', priority: 'P2', ttl: 9_000_000, channel: 'bus',
+        body: { kind: 'work.post', jobId: 'RQ-1', title: 'post', repo: 'Ashlrai/Phantom',
+          claimKeys: ['repo:ashlrai/phantom', 'path:ashlrai/phantom:src/**', 'queue:peer-work-abc'] } }),
+      // c->d: work.result whose claimKey scopes to the same repo through path:.
+      receipt(1, 9_100_000, { id: 'm2', from: 'c', to: 'd', priority: 'P2', ttl: 9_000_000, channel: 'bus',
+        body: { kind: 'work.result', jobId: 'RQ-1', outcome: 'complete', claimKey: 'path:ashlrai/phantom:src/core/**' } }),
+      // e->f: work.claim on a queue key — a queue: key names no repo and never matches.
+      receipt(2, 9_200_000, { id: 'm3', from: 'e', to: 'f', priority: 'P2', ttl: 9_000_000, channel: 'bus',
+        body: { kind: 'work.claim', claimKey: 'queue:build', owner: 'e' } }),
+      // g->h: work.post announcing a different repo slug.
+      receipt(3, 9_300_000, { id: 'm4', from: 'g', to: 'h', priority: 'P2', ttl: 9_000_000, channel: 'bus',
+        body: { kind: 'work.post', jobId: 'RQ-2', title: 'other', repo: 'other/repo',
+          claimKeys: ['repo:other/repo'] } }),
+      // i->j: note naming a repo in free text — never a declaration.
+      receipt(4, 9_400_000, { id: 'm5', from: 'i', to: 'j', priority: 'P2', ttl: 9_000_000, channel: 'bus',
+        body: { kind: 'note', text: 'repo ashlrai/phantom is busy' } }),
+    ];
+    const now = 10_000_000;
+    const edge = (from: string, to: string, messages: number, lastAt: number) =>
+      ({ from: { address: from, provider: null }, to: { address: to, provider: null },
+        messages, messagesLastHour: messages, lastAt });
+    // --repo keeps only receipts whose body provably scopes to that repo — the
+    // same busBodyRepoMatch verdict every other bus read's repo filter applies:
+    // a work.post body's own slug matches case-insensitively and repo:/path:/pr:
+    // claim keys scope to it, while queue: keys, other repos and free text
+    // never match.
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined, { repo: 'ashlrai/phantom' }))
+      .toEqual([edge('c', 'd', 1, 9_100_000), edge('a', 'b', 1, 9_000_000)]);
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined, { repo: 'other/repo' }))
+      .toEqual([edge('g', 'h', 1, 9_300_000)]);
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined, { repo: 'never/existed' })).toEqual([]);
+    // The filter composes with the rest of the slice conjunctively.
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined,
+      { repo: 'ashlrai/phantom', result: 'complete' }))
+      .toEqual([edge('c', 'd', 1, 9_100_000)]);
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined,
+      { repo: 'ashlrai/phantom', contains: 'busy' })).toEqual([]);
+  });
   it('reads --from/--to through the same identity-label rule the bus reads apply', () => {
     const root = mkdtempSync(join(tmpdir(), 'fleet-edges-filter-'));
     const options = { root, now: () => 1000 };

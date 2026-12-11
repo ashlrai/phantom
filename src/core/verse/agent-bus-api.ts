@@ -46,7 +46,9 @@
  * own-field exact match the raw bus reads' body-kind filter applies;
  * `result` keeps only `work.result` bodies whose own `outcome` strictly
  * equals one `WORK_RESULT_OUTCOMES` code — the same outcome vocabulary the
- * work feed's `--result` filter validates.
+ * work feed's `--result` filter validates; `repo` keeps only messages whose
+ * body provably scopes to that `owner/name` repository — the same
+ * `busBodyRepoMatch` verdict every other bus read's repo filter applies.
  * GET /api/verse/agent-bus/edges[?windowMinutes=60&from=claude&to=devin&with=peer&excludeFrom=bot&channel=eng&topic=deploy&since=2h&priority=P1&kind=handoff&job=RQ-1&thread=t-1&bodyKind=note&result=complete&key=repo:ashlrai/phantom&contains=deploy]
  * is the same `fleet.edges.v1` link projection `phm fleet edges` and the
  * `fleet_agent_edges` MCP tool serve: `windowMinutes` keeps only links whose
@@ -181,7 +183,7 @@ export function createAgentBusApi(deps: AgentBusApiDeps = {}): ApiModule {
     try { params = new URL(req.url ?? path, 'http://localhost').searchParams; }
     catch { sendJson(res, 400, { error: 'Invalid query.' }); return true; }
     const allowed = method === 'GET' && path === PATH ? [...BUS_PAGE_QUERY_PARAMS]
-      : method === 'GET' && path === MESSAGES ? ['since', 'before', 'agent', 'with', 'kind', 'priority', 'job', 'thread', 'channel', 'topic', 'contains', 'from', 'excludeFrom', 'inReplyTo', 'id', 'bodyKind', 'to', 'result', 'key', 'limit']
+      : method === 'GET' && path === MESSAGES ? ['since', 'before', 'agent', 'with', 'kind', 'priority', 'job', 'thread', 'channel', 'topic', 'contains', 'from', 'excludeFrom', 'inReplyTo', 'id', 'bodyKind', 'to', 'result', 'key', 'repo', 'limit']
       : method === 'GET' && path === WORK_FEED ? [...WORK_FEED_PARAMS]
       : method === 'GET' && path === `${PATH}/edges` ? [...FLEET_EDGES_QUERY_PARAMS] : [];
     if ([...params.keys()].some(key => !allowed.includes(key) || params.getAll(key).length !== 1)) {
@@ -225,6 +227,7 @@ export function createAgentBusApi(deps: AgentBusApiDeps = {}): ApiModule {
           to: params.get('to') ?? undefined,
           result: params.get('result') ?? undefined,
           key: params.get('key') ?? undefined,
+          repo: params.get('repo') ?? undefined,
           limit: params.get('limit') ?? undefined });
         if (!parsed.ok) { sendJson(res, 400, { error: parsed.error }); return true; }
         const result = (deps.messages ?? readAgentMessages)(parsed.query);

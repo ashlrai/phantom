@@ -186,6 +186,35 @@ describe('phm map edges', () => {
     expect(read(root, undefined, undefined, { key: 'repo:other/x' })).toMatchObject({ messages: 0, edges: [] });
   });
 
+  it('the --repo filter keeps only bodies provably scoping to that repository', () => {
+    const root = store();
+    const post = (id: string, at: number, from: string, to: string, body: Record<string, unknown>) =>
+      expect(appendBusInbox({ id, from, to, priority: 'P2', ttl: 86_400_000, body },
+        { root, now: () => at }).status).toBe('posted');
+    // The claim traffic's own pairs show which rows the filter kept.
+    post('r1', T0, 'leader', 'claude', { kind: 'work.post', jobId: 'RQ-REPO1', title: 'ship it', repo: 'A/B',
+      claimKeys: ['repo:a/b', 'queue:q-1'] });
+    post('r2', T0 + 1_000, 'claude', 'leader', { kind: 'work.claim', claimKey: 'repo:a/b', token: 'tok-1' });
+    post('r3', T0 + 2_000, 'codex', 'leader', { kind: 'work.release', claimKey: 'queue:q-1', token: 'tok-2', outcome: 'released' });
+    post('r4', T0 + 3_000, 'claude', 'leader', { kind: 'work.result', jobId: 'RQ-REPO1', outcome: 'complete',
+      claimKey: 'path:a/b:src/**' });
+    post('r5', T0 + 4_000, 'leader', 'codex', { kind: 'work.post', jobId: 'RQ-REPO2', title: 'other', repo: 'c/d',
+      claimKeys: ['repo:c/d'] });
+    post('r6', T0 + 5_000, 'leader', 'claude', { text: 'repo a/b is busy' });
+    // a/b keeps the post's own repo slug (case-insensitive), the claim's
+    // repo: claimKey and the result's path: claimKey — three edges; the
+    // release's queue: key, the other-repo post and the free-text note
+    // never match.
+    const scoped = read(root, undefined, undefined, { repo: 'a/b' });
+    expect(scoped.messages).toBe(3);
+    expect(scoped.edges!.map(edge => [edge.id, edge.count]).sort()).toEqual([
+      ['claude->leader', 2], ['leader->claude', 1]]);
+    const other = read(root, undefined, undefined, { repo: 'c/d' });
+    expect(other.messages).toBe(1);
+    expect(other.edges!.map(edge => edge.id)).toEqual(['leader->codex']);
+    expect(read(root, undefined, undefined, { repo: 'never/existed' })).toMatchObject({ messages: 0, edges: [] });
+  });
+
   it('an unreadable bus is unknown, never zero', () => {
     const unknown = buildMapEdges({ source: 'unavailable', rows: [] }, T0, NOW);
     expect(unknown).toMatchObject({ source: 'unavailable', edges: null, agents: null, messages: null });
@@ -205,8 +234,9 @@ describe('phm map edges', () => {
     expect(JSON.parse(log.mock.calls[2]![0] as string)).toMatchObject({ schema: 'fleet.map-edges.v1', version: 1, source: 'missing' });
     for (const bad of [['edges', '--since'], ['edges', '--since', 'soon'], ['edges', '--minutes', '0'], ['edges', '--json', '--json'], ['edges', '--before'], ['edges', '--before', 'soon'],
       ['edges', '--kind', 'bogus'], ['edges', '--with', 'claude'], ['edges', '--agent'], ['edges', '--kind', 'ask', '--kind', 'reply'],
-      ['edges', '--key'], ['edges', '--key', 'not-a-key'], ['edges', '--key', 'repo:a/b', '--key', 'repo:c/d']]) expect(await cmdMap(bad)).toBe(2);
-    expect(err).toHaveBeenCalledTimes(13);
+      ['edges', '--key'], ['edges', '--key', 'not-a-key'], ['edges', '--key', 'repo:a/b', '--key', 'repo:c/d'],
+      ['edges', '--repo'], ['edges', '--repo', 'not-a-repo'], ['edges', '--repo', 'a/b', '--repo', 'c/d']]) expect(await cmdMap(bad)).toBe(2);
+    expect(err).toHaveBeenCalledTimes(16);
     expect(await cmdMap(['--help'])).toBe(0);
     expect(log.mock.calls[3]![0]).toContain('phm map edges [--json] [--since <10m|2h|1d|ISO> | --minutes <n>] [--before <10m|2h|1d|ISO|epoch>]');
     // The phm messages filter flags parse through the shared parser and reach the read.
@@ -308,13 +338,15 @@ describe('GET /api/verse/fleet/control/map-edges', () => {
     expect((await send(api, `${MAP_EDGES_PATH}?bodyKind=note`)).body).toMatchObject({ messages: 1 });
     expect((await send(api, `${MAP_EDGES_PATH}?result=failed`)).body).toMatchObject({ messages: 0, edges: [] });
     expect((await send(api, `${MAP_EDGES_PATH}?key=repo%3Aa%2Fb`)).body).toMatchObject({ messages: 0, edges: [] });
+    expect((await send(api, `${MAP_EDGES_PATH}?repo=a%2Fb`)).body).toMatchObject({ messages: 0, edges: [] });
     // Filters compose with the window params.
     expect((await send(api, `${MAP_EDGES_PATH}?kind=status&before=${T0 + 2_500}`)).body).toMatchObject({ messages: 2 });
     // The same once-each rule and the same parser refusals the other reads apply.
     for (const url of [`${MAP_EDGES_PATH}?kind=ask&kind=reply`, `${MAP_EDGES_PATH}?agent=claude&agent=codex`,
       `${MAP_EDGES_PATH}?kind=bogus`, `${MAP_EDGES_PATH}?with=claude`, `${MAP_EDGES_PATH}?result=released`,
       `${MAP_EDGES_PATH}?bodyKind=has%20space`, `${MAP_EDGES_PATH}?inReplyTo=m1&inReplyTo=m2`, `${MAP_EDGES_PATH}?topic=BAD!`, `${MAP_EDGES_PATH}?limit=5`,
-      `${MAP_EDGES_PATH}?key=not-a-key`, `${MAP_EDGES_PATH}?key=repo%3Aa%2Fb&key=repo%3Ac%2Fd`])
+      `${MAP_EDGES_PATH}?key=not-a-key`, `${MAP_EDGES_PATH}?key=repo%3Aa%2Fb&key=repo%3Ac%2Fd`,
+      `${MAP_EDGES_PATH}?repo=has%20space`, `${MAP_EDGES_PATH}?repo=a%2Fb&repo=c%2Fd`])
       expect((await send(api, url)).status).toBe(400);
   });
 

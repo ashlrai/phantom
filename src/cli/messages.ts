@@ -2,7 +2,7 @@
 import type { BusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 import type { BusInboxOptions } from '../core/fleet/bus-inbox.js';
 
-export const MESSAGES_USAGE = `Usage: phm messages [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--limit <n>] [--frame <cli>] [--text]
+export const MESSAGES_USAGE = `Usage: phm messages [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--repo <owner/name>] [--limit <n>] [--frame <cli>] [--text]
 Agent-to-agent messages on the local agent bus, newest first: id, ts, priority,
 from, to, kind (ask, reply, handoff, status, blocker), a one-line scrubbed
 summary, and the related job or PR when known. --before keeps only messages
@@ -78,7 +78,15 @@ work feed's --key joins apply: a work.post body's claimKeys entry or a
 work.claim/work.release/work.result body's own claimKey, every other body
 kind and a body declaring no key never matching — so "which of the fleet's
 traffic touches this repo, path, queue or pull request" is one filtered
-read of the whole fleet timeline;
+read of the whole fleet timeline; --repo keeps only the messages whose body
+provably scopes to that owner/name repository — the same
+busBodyRepoMatch verdict agents bus inbox --repo, agents bus dead-letters
+--repo, agents bus follow --repo, agents bus work feed --repo and agents
+bus work statuses --repo apply: a work.post body's own repo slug or a
+declared repo:/path:/pr: claim key scoped to it, every other body kind and
+a body carrying no repo evidence never matching — so "which of the fleet's
+traffic touches this repo" is one filtered read of the whole fleet
+timeline;
 --frame <cli> prints the same read as one bounded block marked untrusted
 under BEGIN/END UNTRUSTED AGENT BUS TIMELINE markers — the same frame the
 agents bus reads produce, under its own markers so a timeline block can
@@ -93,7 +101,7 @@ export async function cmdMessages(args: string[], out: (text: string) => void = 
   err: (text: string) => void = console.error, options: BusInboxOptions = {}): Promise<number> {
   if (args.some(a => a === '--help' || a === '-h' || a === 'help')) { out(MESSAGES_USAGE); return 0; }
   let text = false, frame: string | undefined;
-  const values: { since?: string; before?: string; agent?: string; with?: string; kind?: string; priority?: string; job?: string; thread?: string; contains?: string; from?: string; excludeFrom?: string; to?: string; inReplyTo?: string; id?: string; channel?: string; topic?: string; bodyKind?: string; result?: string; key?: string; limit?: string } = {};
+  const values: { since?: string; before?: string; agent?: string; with?: string; kind?: string; priority?: string; job?: string; thread?: string; contains?: string; from?: string; excludeFrom?: string; to?: string; inReplyTo?: string; id?: string; channel?: string; topic?: string; bodyKind?: string; result?: string; key?: string; repo?: string; limit?: string } = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--text') { text = true; continue; }
@@ -107,7 +115,7 @@ export async function cmdMessages(args: string[], out: (text: string) => void = 
       : arg === '--kind' ? 'kind' : arg === '--priority' ? 'priority' : arg === '--job' ? 'job'
       : arg === '--thread' ? 'thread' : arg === '--channel' ? 'channel' : arg === '--topic' ? 'topic' : arg === '--contains' ? 'contains'
       : arg === '--from' ? 'from' : arg === '--exclude-from' ? 'excludeFrom' : arg === '--to' ? 'to' : arg === '--in-reply-to' ? 'inReplyTo'
-      : arg === '--id' ? 'id' : arg === '--body-kind' ? 'bodyKind' : arg === '--result' ? 'result' : arg === '--key' ? 'key' : arg === '--limit' ? 'limit' : null;
+      : arg === '--id' ? 'id' : arg === '--body-kind' ? 'bodyKind' : arg === '--result' ? 'result' : arg === '--key' ? 'key' : arg === '--repo' ? 'repo' : arg === '--limit' ? 'limit' : null;
     const value = args[i + 1];
     if (!key || values[key] !== undefined || value === undefined || value.startsWith('--')) { err(MESSAGES_USAGE); return 2; }
     values[key] = value; i++;

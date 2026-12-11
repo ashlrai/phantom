@@ -127,10 +127,20 @@ whose body declares a claim key overlapping that v2 claim key — the same
 own `claimKey` matches, every other body kind and a body declaring no key
 never does, so "which of the fleet's traffic touches this repo, path,
 queue or pull request" is one filtered read of the whole fleet timeline —
-`--limit <n>`)
+`--repo <owner/name>` for only the messages whose body provably scopes to
+that repository — the same `busBodyRepoMatch` verdict and
+`busWorkFeedRepoKey` normalization the work feed's `--repo`, work
+statuses `--repo`, claim list `--repo`, claim-next `--repo`, work mine
+`--repo`, inbox/follow `--repo` and dead-letters `--repo` apply: a
+`work.post` body's own `repo` slug equal case-insensitively or any
+declared claim key repo-scoped to it (a `repo:`/`path:`/`pr:` key; a
+`queue:` key names no repo and never matches), every other body kind and
+a body carrying no repo evidence never matching, so "which of the
+fleet's traffic concerns this repo" is one filtered read of the whole
+fleet timeline — `--limit <n>`)
 or GET `/api/verse/agent-bus/messages` with the same
 `since`, `before`, `agent`, `with`, `kind`, `priority`, `job`, `thread`, `channel`,
-`topic`, `contains`, `from`, `excludeFrom`, `inReplyTo`, `id`, `bodyKind`, `to`, `result`, `key` and `limit` params. Both return `agent-messages.v1`: newest
+`topic`, `contains`, `from`, `excludeFrom`, `inReplyTo`, `id`, `bodyKind`, `to`, `result`, `key`, `repo` and `limit` params. Both return `agent-messages.v1`: newest
 first, each with `id`, `ts`, `priority` (the envelope's P0–P3 band, the
 same band `comms bus read --priority` filters on), `from` and `to` (name and lane, lane `null` when
 unknown), `kind` (ask, reply, handoff, status, blocker), a scrubbed one-line
@@ -6437,7 +6447,17 @@ apply: a `work.post` body's `claimKeys` entry or a
 other body kind and a body declaring no key never matching, and a value
 `parseClaimKey` rejects refused — the grammar is deliberately wider than
 the printable-label bound the sibling filters share, since a `path:`
-glob may run to 256 chars and carry spaces; and `--contains <text>`
+glob may run to 256 chars and carry spaces; `--repo <owner/name>` keeps
+only links whose receipts' bodies provably scope to that repository —
+the same `busBodyRepoMatch` verdict and `busWorkFeedRepoKey`
+normalization the work feed's `--repo`, work statuses `--repo`, claim
+list `--repo`, work mine `--repo`, inbox/follow `--repo` and
+dead-letters `--repo` apply: a `work.post` body's own `repo` slug equal
+case-insensitively or any declared claim key repo-scoped to it (a
+`repo:`/`path:`/`pr:` key; a `queue:` key names no repo and never
+matches), every other body kind and a body carrying no repo evidence
+never matching, and a value outside the owner/name slug grammar refused;
+and `--contains <text>`
 keeps only links whose
 receipts' scrubbed one-line summaries carry the needle as a
 case-insensitive substring — the same `busReadContainsMatch` rule every
@@ -6454,7 +6474,7 @@ the traffic the edges aggregate, null when the store could not be read — so th
 links' coverage is stated, never implied. `fleet_agent_edges` (the isolated
 fleet MCP tool) serves the same `readFleetEdges` projection with the same
 `windowMinutes`/`from`/`to`/`with`/`excludeFrom`/`channel`/`topic`/`since`/`before`/`priority`/
-`kind`/`job`/`thread`/`bodyKind`/`result`/`key`/`contains` arguments — every other key
+`kind`/`job`/`thread`/`bodyKind`/`result`/`key`/`repo`/`contains` arguments — every other key
 refused and no caller root, path or working directory accepted, the bus store
 and registry roots staying server-owned — and `GET
 /api/verse/agent-bus/edges` serves it over HTTP (read session required) with

@@ -9838,9 +9838,13 @@ kind-scoped `work.result` outcome match `busBodyResultOutcome` applies,
 validated against `WORK_RESULT_OUTCOMES`; `topic` is the strict
 channel-name grammar matched as the topic component of a well-formed
 `group:<room>:<topic>` address through the shared `groupAddressTopicOf`
-parse every other bus read's `--topic` applies) and key (the v2 claim-key
+parse every other bus read's `--topic` applies), key (the v2 claim-key
 overlap match `busBodyClaimKeyMatch`/`claimKeysOverlap` applies, validated
-by `parseClaimKey`) — applied by the same
+by `parseClaimKey`) and repo (the repo-scope match `busBodyRepoMatch`
+applies to a `work.post` body's own `repo` slug or a declared claim key
+`claimKeyRepoMatch` proves repo-scoped — `repo:`/`path:`/`pr:` keys, a
+`queue:` key never matching — validated and normalized to the lowercase
+key by `busWorkFeedRepoKey`) — applied by the same
 `matchAgentMessages` pipeline every bus read uses, so a filtered question
 gets the same answer on each. The existing
 `fleet.map-messages.v1` adds optional scrubbed `text` (8192 characters); receipts
