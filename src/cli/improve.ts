@@ -31,7 +31,7 @@ const USAGE = `Usage:
   phm improve promote <id> --repo <dir> [--queue-merge] [--json]
   phm improve lessons [--json]
   phm improve nightly [--json] [--limit <1-200>]
-  phm improve experiment <status|plan|register|advance|activate|assign|stamp> [args] [--json]`;
+  phm improve experiment <status|plan|register|advance|activate|assign|observe|stamp|policy> [args] [--json]`;
 
 export async function cmdImprove(argv: string[]): Promise<number> {
   const args = [...argv];

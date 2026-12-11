@@ -115,6 +115,30 @@ describe('phm improve experiment usage', () => {
     expect(await cmdImprove(['experiment', 'activate', ID])).toBe(2);
     expect(errors.some((e) => e.includes('phm improve experiment status'))).toBe(true);
   });
+
+  it('lists every dispatched experiment verb in the top-level improve usage', async () => {
+    // The bare `phm improve` usage line advertises the experiment verbs as a
+    // <a|b|…> alternation; it once omitted observe and policy while the
+    // dispatcher, EXPERIMENT_USAGE and the agent docs all carried them.
+    // Keep the alternation in lockstep with the experiment() switch.
+    expect(await cmdImprove([])).toBe(2);
+    const usage = errors.join('\n');
+    const line = usage.split('\n').find((l) => l.includes('phm improve experiment <'));
+    expect(line).toBeDefined();
+    const alternation = /experiment <([^>]+)>/.exec(line!)?.[1];
+    expect(alternation).toBeDefined();
+    const verbs = alternation!.split('|');
+    expect(verbs).toEqual([
+      'status', 'plan', 'register', 'advance', 'activate',
+      'assign', 'observe', 'stamp', 'policy',
+    ]);
+    // Every advertised verb is a real dispatch case — none falls to unknown.
+    for (const verb of verbs) {
+      errors.length = 0;
+      await cmdImprove(['experiment', verb]);
+      expect(errors.join('\n')).not.toContain(`unknown experiment verb: ${verb}`);
+    }
+  });
 });
 
 describe('phm improve experiment status', () => {
