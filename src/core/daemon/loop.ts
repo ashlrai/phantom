@@ -5941,12 +5941,32 @@ export async function tick(
       // nothing. Best-effort; launchOffTickJob keeps it single-flight.
       launchOffTickJob('experiment-stamp', async signal => {
         const { syncExperimentStamps } = await import('../improve/experiment-stamp.js');
-        const result = await syncExperimentStamps({ signal, apply: true });
+        const { appendExperimentStampPass, appendExperimentStampPassError } = await import('../improve/experiment-stamp-pass-journal.js');
+        let result;
+        try {
+          result = await syncExperimentStamps({ signal, apply: true });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead stamp pass leaves a
+          // durable trace instead of only the tick ledger's error bit.
+          try {
+            appendExperimentStampPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        // An aborted pass measured nothing durable — skip it. Every
+        // completed pass journals one bounded row — healthy passes
+        // included, so improve-experiment-stamp.jsonl doubles as the
+        // pass's heartbeat for the pass-journal cadence feed. A
+        // journal problem must never surface as a pass failure.
+        if (signal.aborted) return skipTickPhase('experiment-stamp: aborted');
+        try {
+          appendExperimentStampPass(result);
+        } catch { /* pass journal is observability only */ }
         // The sync reports per-source states instead of throwing; derive the
         // phase verdict the same way the ledger-fold syncs settle: an
         // unverifiable journal/queue/jobs read or an exhausted apply is
         // degraded, an absent journal or queue is a designed absence.
-        if (signal.aborted) return skipTickPhase('experiment-stamp: aborted');
         if (result.error !== undefined) throw new Error(`experiment-stamp: ${result.error}`);
         const degraded = ['corrupt', 'unreadable', 'not-file', 'too-large', 'error'];
         if (degraded.includes(result.journalState) || degraded.includes(result.queueState) || degraded.includes(result.jobsState)) {
