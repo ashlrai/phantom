@@ -4729,6 +4729,7 @@ import { decisionBacklogItems } from './decision-backlog.js';
 import { sessionOutcomeBacklogItems } from './session-outcome-backlog.js';
 import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
 import { mergeBisectBacklogItems, MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from './merge-bisect-backlog.js';
+import { checkFlapBacklogItems } from './check-flap-backlog.js';
 import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
 import { processSnapshotBacklogItems } from './process-snapshot-backlog.js';
 import { nodeCapacityBacklogItems } from './node-capacity-backlog.js';
@@ -10499,6 +10500,24 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // are stated as recorded floors, and items emit only for the fleet's
   // own repository since neither journal carries a repo column.
   await feed('mergeBisectBacklogItems', () => mergeBisectBacklogItems({ repo }));
+
+  // Merge-events same-head check recoveries: the merge queue's own
+  // journal records check_observed rows (rollup conclusion + head_sha)
+  // and the once-per-PR checks_passed boundary, so a 'failure'
+  // observation later followed by a 'success' or checks_passed on the
+  // SAME head_sha is a check-rollup recovery with no new push —
+  // flake-shaped evidence at rollup level. Until now nothing folded
+  // it: foldMergeEvents collapses the ledger to per-PR counts,
+  // foldMergeEventsCiFirstPass to a binary verdict, and ci-flakes.ts
+  // reads only the fleet's own rerun journal (test-id granularity) —
+  // a check recovering through a GitHub-side retry, a manual rerun or
+  // rollup-level nondeterminism left no evidence anywhere. The fold
+  // keeps only the two read event types under the writer's contract,
+  // dedupes exact receipts, counts a flap per (PR, head) only inside
+  // the window, emits at three flaps across two PRs and two UTC days,
+  // attributes rows by exact owner/name, and states a truncated tail
+  // as a recorded floor.
+  await feed('checkFlapBacklogItems', () => checkFlapBacklogItems({ repo }));
 
   // Caps-sweep journal EMPTY_READY starvation: the pinned dispatcher's
   // dynamic-caps sweep appends one status 'event' row per transition

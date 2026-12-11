@@ -670,6 +670,7 @@
 /test/improve-catalog-refresh-backlog.test.ts @masonwyatt23
 /test/improve-catalog-refresh-run-backlog.test.ts @masonwyatt23
 /test/improve-change-requests-backlog.test.ts @masonwyatt23
+/test/improve-check-flap-backlog.test.ts @masonwyatt23
 /test/improve-ci-baseline-pass.test.ts @masonwyatt23
 /test/improve-ci-boundary-pass-backlog.test.ts @masonwyatt23
 /test/improve-ci-boundary-pass-journal.test.ts @masonwyatt23
