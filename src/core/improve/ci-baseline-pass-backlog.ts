@@ -46,6 +46,21 @@
  *    nor clear any other signal. There is deliberately no stall
  *    item: `phm ci baseline` runs on demand — silence is a designed
  *    absence, not a dead job.
+ *  - One cell is fold-derived rather than writer-recorded:
+ *    'master-unproven' fires on a completed row whose masterKnown
+ *    tally is 0 — the analysis finished but master evidence could
+ *    not prove the tip's checks (no completed head runs at the tip,
+ *    unreadable or incomplete job logs, or a failure conclusion
+ *    whose log parsed zero recognized failures), so every master
+ *    verdict in that report rested on unproven evidence. The fold
+ *    reads a tally every journaled row already carries, so analyses
+ *    recorded before this derivation existed count; a later
+ *    completed analysis recording masterKnown 1 clears the cell
+ *    like any other signal, while error rows (null tallies) neither
+ *    confirm nor clear it. Chronic master-unproven means the
+ *    analyzer is permanently unable to prove master — the failure
+ *    shape a red check prints may simply be one
+ *    parseBaselineFailures does not recognize.
  *  - The analyzer is this repository's machinery and the journal
  *    describes analyses run on this install, so items emit only when
  *    the backlog target's repository name is 'phantom', the same
@@ -99,6 +114,14 @@ const MAX_EXAMPLE_DETAILS = 2;
 const MAX_EXAMPLE_CHARS = 160;
 /** Clock skew tolerated for rows timestamped just past the read instant. */
 const CI_BASELINE_FUTURE_SKEW_MS = 60_000;
+/**
+ * Fold-derived signal key for a completed analysis whose masterKnown
+ * tally is 0 — master evidence could not prove the tip's checks, so
+ * every master verdict in that report rested on unproven evidence.
+ * Never written to the journal: the fold computes it from a tally
+ * every row already records.
+ */
+const CI_BASELINE_MASTER_UNPROVEN = 'master-unproven';
 
 /** Tally fields the writer records as finite numbers or null. */
 const TALLY_KEYS = ['groups', 'sharedBaseline', 'masterFail', 'prsUnknown', 'masterKnown', 'queued', 'applied'] as const;
@@ -234,6 +257,22 @@ interface SignalAccum {
   lastAbsentMs: number | null;
 }
 
+/**
+ * The signals one row contributes to the fold: the writer's own keys
+ * plus 'master-unproven' when a completed (non-error) analysis
+ * recorded masterKnown 0. Error rows never derive it — they measured
+ * nothing and their tallies are null by contract; the state check is
+ * defensive against a foreign row pairing 'error' with a tally. A
+ * null masterKnown (the pass did not measure it) derives nothing:
+ * unknown stays unknown.
+ */
+function effectiveSignals(row: CiBaselinePassRow): readonly string[] {
+  if (row.state === 'error' || row.masterKnown !== 0) return row.signals;
+  return row.signals.includes(CI_BASELINE_MASTER_UNPROVEN)
+    ? row.signals
+    : [...row.signals, CI_BASELINE_MASTER_UNPROVEN];
+}
+
 export interface CiBaselineFold {
   /** Per-signal accumulators for in-window rows of the target repo. */
   cells: Map<string, SignalAccum>;
@@ -275,13 +314,13 @@ export function foldCiBaselinePasses(
     inWindow.push(row);
   }
   const allSignals = new Set<string>();
-  for (const row of inWindow) for (const signal of row.signals) allSignals.add(signal);
+  for (const row of inWindow) for (const signal of effectiveSignals(row)) allSignals.add(signal);
   for (const row of inWindow) {
     fold.rows++;
     const day = dayOf(row.atMs);
     const example = row.detail === null ? null
       : scrubSecrets(row.detail).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, MAX_EXAMPLE_CHARS);
-    for (const signal of new Set(row.signals)) {
+    for (const signal of new Set(effectiveSignals(row))) {
       let accum = fold.cells.get(signal);
       if (!accum) {
         accum = { signal, rows: 0, days: new Set(), examples: [], firstMs: null, lastMs: null, lastAbsentMs: null };
@@ -302,7 +341,7 @@ export function foldCiBaselinePasses(
   // absence — they are not complete evidence.
   for (const row of inWindow) {
     if (row.state === 'error' || row.groups === null) continue;
-    const signalSet = new Set(row.signals);
+    const signalSet = new Set(effectiveSignals(row));
     for (const signal of allSignals) {
       if (signalSet.has(signal)) continue;
       const accum = fold.cells.get(signal);
@@ -345,6 +384,7 @@ function ageText(ageMs: number): string {
 
 function signalKindText(signal: string): string {
   if (signal === 'pass-error') return 'the analysis pass — `phm ci baseline` keeps throwing before reporting a result, so every tally stayed null';
+  if (signal === CI_BASELINE_MASTER_UNPROVEN) return 'the master evidence check — completed analyses keep failing to prove the master tip\'s checks, so every master verdict in those reports rested on unproven evidence';
   if (signal.startsWith('bg-')) return `the baseline analysis — the same failure group keeps classifying as a shared baseline with master still failing or unproven, blocking the unaffected PRs the report names`;
   if (signal.startsWith('shadow-')) return `the repair shadow — the same repair class keeps projecting a candidate repair across analyses, so the drift it describes is still live and no repair has landed`;
   return `the baseline analysis — it keeps recording '${signal}'`;
@@ -352,6 +392,7 @@ function signalKindText(signal: string): string {
 
 function signalTitle(signal: string): string {
   if (signal === 'pass-error') return 'CI baseline analysis keeps failing before reporting';
+  if (signal === CI_BASELINE_MASTER_UNPROVEN) return 'CI baseline cannot prove master checks'.slice(0, MAX_TITLE_CHARS);
   if (signal.startsWith('bg-')) return `CI baseline keeps flagging master failure '${signal.slice(3)}'`.slice(0, MAX_TITLE_CHARS);
   if (signal.startsWith('shadow-')) return `CI repair shadow keeps projecting '${signal.slice(7)}'`.slice(0, MAX_TITLE_CHARS);
   return `CI baseline analysis keeps recording '${signal}'`.slice(0, MAX_TITLE_CHARS);
@@ -367,12 +408,15 @@ function signalPrompt(accum: SignalAccum, fold: CiBaselineFold, repo: string, no
     fold.outOfWindow > 0 ? `${fold.outOfWindow} older row(s) aged out` : '',
     fold.otherRepoRows > 0 ? `${fold.otherRepoRows} row(s) for other repositories` : '',
   ].filter((s) => s !== '').join('; ');
+  const derivedNote = accum.signal === CI_BASELINE_MASTER_UNPROVEN
+    ? ' \'master-unproven\' is not a writer signal key: the fold derives it from the masterKnown tally every row records — 0 means the analysis completed but master evidence could not prove the tip\'s checks, so every master verdict in that report (each bg- group\'s included) rested on unproven evidence rather than a measured pass or fail.'
+    : '';
   return [
     `Phantom's CI baseline analyzer on ${repo} keeps recording '${accum.signal}' — ${accum.rows} adverse analysis row(s) carrying the signal recorded across ${accum.days.size} distinct UTC day(s) inside the ${windowDays}-day journal window, the signal still present in the newest completed analysis that carried it (last seen ${lastSeen}) with no later completed analysis omitting it, so whatever the signal names is still live evidence.` ,
     '',
-    `Each row is one completed \`phm ci baseline\` run: the analyzer groups fresh check failures on open PRs and master, classifies each group shared-baseline / probable-flake / pr-caused, projects the deterministic repairShadow advisory, and on opt-in flags enqueues master-fix briefs or applies verified update-branch calls. '${accum.signal}' is the writer's own classification of that report — 'bg-<slug>' is one shared-baseline failure group whose master verdict is not 'pass' (the slug is the group's testId lowercased and truncated; resolve the exact testId and jobId from a fresh \`phm ci baseline --repo ${repo} --json\`), 'shadow-<class>' is one repairShadow candidate repairClass, and 'pass-error' is an analysis that threw before reporting. ${fold.rows} pass row(s) for ${repo} sit inside the window.${examples}`,
+    `Each row is one completed \`phm ci baseline\` run: the analyzer groups fresh check failures on open PRs and master, classifies each group shared-baseline / probable-flake / pr-caused, projects the deterministic repairShadow advisory, and on opt-in flags enqueues master-fix briefs or applies verified update-branch calls. '${accum.signal}' is the writer's own classification of that report — 'bg-<slug>' is one shared-baseline failure group whose master verdict is not 'pass' (the slug is the group's testId lowercased and truncated; resolve the exact testId and jobId from a fresh \`phm ci baseline --repo ${repo} --json\`), 'shadow-<class>' is one repairShadow candidate repairClass, and 'pass-error' is an analysis that threw before reporting.${derivedNote} ${fold.rows} pass row(s) for ${repo} sit inside the window.${examples}`,
     '',
-    `Find why ${signalKindText(accum.signal)} keeps recurring: for 'bg-' check whether a fix for that group is already queued or in flight (the report's jobId is RQ-CIBASE-<hash> and --queue appends master-fix briefs to the router queue), whether the group's master verdict is genuinely still failing or the classification is misfiring on stale evidence, and whether update-branch applications are being skipped; for 'shadow-' check whether the drift the class covers still reproduces on master and whether a repair ran but the shadow's proof bars never saw it land; for 'pass-error' find which phase threw (gh auth, an API shape change, repo validation). Fix what lives in this repository — the analyzer, the repair-shadow projection, the queue/apply path or this feed — and run the affected suite. ${NO_CHANGE}`,
+    `Find why ${signalKindText(accum.signal)} keeps recurring: for 'bg-' check whether a fix for that group is already queued or in flight (the report's jobId is RQ-CIBASE-<hash> and --queue appends master-fix briefs to the router queue), whether the group's master verdict is genuinely still failing or the classification is misfiring on stale evidence, and whether update-branch applications are being skipped; for 'master-unproven' run a fresh \`phm ci baseline --repo ${repo} --json\` and inspect report.master.known and report.errors — determine whether the tip simply has no completed runs yet (transient: the next analysis proves it and this cell clears), whether job logs keep returning null or incomplete for a specific workflow (an API shape change, a checkout that can no longer prove the head, a cancelled or timed-out run), or whether a red master check prints a failure shape parseBaselineFailures does not recognize so every failure-concluded job reads unexplained; for 'shadow-' check whether the drift the class covers still reproduces on master and whether a repair ran but the shadow's proof bars never saw it land; for 'pass-error' find which phase threw (gh auth, an API shape change, repo validation). Fix what lives in this repository — the analyzer, the repair-shadow projection, the queue/apply path or this feed — and run the affected suite. ${NO_CHANGE}`,
     '',
     EVIDENCE,
     '',

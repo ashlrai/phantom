@@ -177,6 +177,72 @@ describe('ciBaselinePassBacklogItems', () => {
     expect(items[0]!.prompt).toContain('phm ci baseline');
   });
 
+  it('derives master-unproven from recurring masterKnown=0 tallies — no writer key needed', async () => {
+    await writeRows([
+      journalRow('2026-12-08T10:00:00.000Z', [], { masterKnown: 0 }),
+      journalRow('2026-12-09T10:00:00.000Z', [], { masterKnown: 0 }),
+      journalRow('2026-12-09T22:00:00.000Z', [], { masterKnown: 0 }),
+    ]);
+    const items = await ciBaselinePassBacklogItems(opts());
+    expect(items).toHaveLength(1);
+    expect(items[0]!.title).toContain('cannot prove master');
+    expect(items[0]!.prompt).toContain('master-unproven');
+    expect(items[0]!.prompt).toContain('masterKnown');
+    expect(items[0]!.prompt).toContain('parseBaselineFailures');
+  });
+
+  it('clears master-unproven when a later completed analysis proves master', async () => {
+    await writeRows([
+      journalRow('2026-12-08T10:00:00.000Z', [], { masterKnown: 0 }),
+      journalRow('2026-12-09T10:00:00.000Z', [], { masterKnown: 0 }),
+      journalRow('2026-12-09T12:00:00.000Z', [], { masterKnown: 0 }),
+      journalRow('2026-12-09T18:00:00.000Z', []),
+    ]);
+    expect(await ciBaselinePassBacklogItems(opts())).toEqual([]);
+  });
+
+  it('never derives master-unproven from error rows, even when a tally is present', async () => {
+    const errorRow = (at: string) => journalRow(at, ['pass-error'], {
+      state: 'error', groups: null, sharedBaseline: null, masterFail: null,
+      prsUnknown: null, masterKnown: 0, queued: null, applied: null,
+    });
+    await writeRows([
+      errorRow('2026-12-08T10:00:00.000Z'),
+      errorRow('2026-12-09T10:00:00.000Z'),
+      errorRow('2026-12-09T12:00:00.000Z'),
+    ]);
+    const items = await ciBaselinePassBacklogItems(opts());
+    // Only the pass-error cell may emit; master-unproven must not appear
+    // as the recorded signal (the shared prompt template names every
+    // signal kind, so assert on the cell's own identity instead).
+    expect(items).toHaveLength(1);
+    expect(items[0]!.title).toContain('failing before reporting');
+    expect(items[0]!.prompt).toContain("keeps recording 'pass-error'");
+    expect(items[0]!.prompt).not.toContain("keeps recording 'master-unproven'");
+  });
+
+  it('does not derive master-unproven from unmeasured (null) masterKnown tallies', async () => {
+    await writeRows([
+      journalRow('2026-12-08T10:00:00.000Z', [], { masterKnown: null }),
+      journalRow('2026-12-09T10:00:00.000Z', [], { masterKnown: null }),
+      journalRow('2026-12-09T12:00:00.000Z', [], { masterKnown: null }),
+    ]);
+    expect(await ciBaselinePassBacklogItems(opts())).toEqual([]);
+  });
+
+  it('folds master-unproven alongside writer signals on the same rows', async () => {
+    await writeRows([
+      journalRow('2026-12-08T10:00:00.000Z', ['bg-test-a-test-ts-suite-case-one'], { masterKnown: 0 }),
+      journalRow('2026-12-09T10:00:00.000Z', ['bg-test-a-test-ts-suite-case-one'], { masterKnown: 0 }),
+      journalRow('2026-12-09T12:00:00.000Z', ['bg-test-a-test-ts-suite-case-one'], { masterKnown: 0 }),
+    ]);
+    const items = await ciBaselinePassBacklogItems(opts());
+    expect(items).toHaveLength(2);
+    const titles = items.map((item) => item.title).join(' | ');
+    expect(titles).toContain('test-a-test-ts-suite-case-one');
+    expect(titles).toContain('cannot prove master');
+  });
+
   it('suppresses a cell a later completed analysis cleared', async () => {
     await writeRows([
       journalRow('2026-12-08T10:00:00.000Z', ['bg-test-a-test-ts-suite-case-one']),
