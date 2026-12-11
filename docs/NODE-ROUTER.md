@@ -121,11 +121,14 @@ the lane out of the advertisement under `ghSignIn` (`missing`, `absent` or
 install paths, so the fix names installing gh before `gh auth login`),
 with the `gh auth login` + rejoin fix — an installed-but-logged-out or
 missing gh never reads as "no sign-in detected". A provider CLI the same probe found installed
-whose sign-in check did not pass is named under `providerSignIn` in `--json`
-— `signed-out` when the CLI's own status check refuses, `unknown` when the
-check could not complete — so an installed-but-logged-out `codex` or `claude`
-never reads as "no sign-ins detected" either (`gh` is never listed there; its
-verdicts are `ghAuth` and `ghSignIn`). An explicit `--caps` that names a
+whose sign-in check did not pass — or whose binary is absent entirely, when
+the advertisement does not already claim it (a claimed provider's missing
+binary stays with `unverifiedCaps`) — is named under `providerSignIn` in
+`--json` — `signed-out` when the CLI's own status check refuses, `unknown`
+when the check could not complete, `absent` when no allowlisted binary
+exists — so an installed-but-logged-out or never-installed `codex` or
+`claude` never reads as "no sign-ins detected" either (`gh` is never listed
+there; its verdicts are `ghAuth` and `ghSignIn`). An explicit `--caps` that names a
 provider lane — `codex`, `claude` or a provider pack cap such as
 `pack:codex-file`, which runs that provider's CLI — pays the same
 per-provider sign-in check once at join and reports the same map; a `--caps`
@@ -1687,7 +1690,9 @@ No public broker is deployed, so the command is a plan, not a service:
   codex/claude sign-in verdicts — the same exit-code-only probe a bare
   `phm node join` runs to auto-advertise provider lanes, projected per
   provider. Where the join reply's `providerSignIn` lists only the providers
-  needing a fix, status's map covers every probed provider: `ok` means the
+  needing a fix — `signed-out`, `unknown`, and `absent` for a provider the
+  advertisement does not claim (a claimed provider's missing binary stays
+  with `unverifiedCaps`) — status's map covers every probed provider: `ok` means the
   CLI signed in and a bare join advertises its lane, `signed-out` is the
   CLI's own refusal (`codex login` / `claude auth login` is the fix),
   `unknown` means the check could not complete — never a verdict — and
