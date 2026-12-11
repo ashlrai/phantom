@@ -158,7 +158,14 @@ provider's CLI — is
 looked up at the same allowlisted install paths — file presence only — and
 the reply names the ones it cannot find under `unverifiedCaps`, since jobs
 requiring them would route here and could not run; a miss warns, it never
-refuses the join. Every join reply also reports `lanes` — the advertised caps
+refuses the join. Every advertised `pack:*` cap — which claims an automated
+runner for that pack, a claim only the pool's `phm node worker` `packs`
+probe earns — is reported under `packCaps`, since this reply only prints on
+the standalone registry where no node has that runner: jobs requiring the
+cap still route (caps are the operator's open-namespace claim) but arrive
+for a manual pull/complete — an embedded-task pack like `codex-file`
+finishes by hand, a runner-contract pack releases instead. Every join reply
+also reports `lanes` — the advertised caps
 minus the `phm-<version>` build stamp, the same lane list `phm node status`
 shows — so `lanes: []` reads as "no work lanes" without re-deriving the
 version-cap filter, and text mode then closes by saying only jobs with no

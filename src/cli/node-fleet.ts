@@ -884,6 +884,17 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     if (unverified !== undefined && unverified.length > 0) {
       lines.push(`Advertised caps with no agent CLI found on this machine: ${unverified.join(', ')} — jobs that require them will route here and cannot run until the CLI is installed (or rejoin without the cap).`);
     }
+    // Advertised pack caps claim an automated runner — only the SSH pool's
+    // `phm node worker` has one, and this reply only prints on the
+    // standalone registry, so pack jobs route here for a manual
+    // pull/complete: an embedded-task pack like codex-file finishes by
+    // hand; a runner-contract pack releases instead. packCaps names the
+    // advertised set; the join stands (caps are open) but the reply does
+    // not read as verified runner capacity.
+    const packCaps = out['packCaps'] as string[] | undefined;
+    if (packCaps !== undefined && packCaps.length > 0) {
+      lines.push(`Advertised pack caps claim an automated runner — only the SSH pool's \`phm node worker\` has one, so on this standalone registry pack jobs route here for manual pull/complete: an embedded-task pack like codex-file finishes by hand; a runner-contract pack releases instead (${packCaps.join(', ')}).`);
+    }
     // A --caps name that near-misses a known lane advertises a capability no
     // job requires — the join stands (names are open) but the intended lane
     // silently takes no work. capSpellSuggestions names each suspect's likely
@@ -2281,6 +2292,21 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         // explicit --caps can carry one (a bare join's detected lanes never
         // do), which is also why this rides the same gate.
         if (joinReplacedVersionCaps !== undefined) out['replacedVersionCaps'] = joinReplacedVersionCaps;
+      }
+      // A pack:* cap advertises an automated runner for that pack — the claim
+      // a pool worker's `packs` probe earns — and this reply only prints on
+      // the standalone registry, where `phm node worker` does not run. No
+      // node here has that runner, so jobs requiring the cap still route
+      // (caps are the operator's open-namespace claim) but arrive for a
+      // manual pull/complete: an embedded-task pack like codex-file finishes
+      // by hand, a runner-contract pack releases instead. Name the advertised
+      // pack caps so the reply does not read as verified runner capacity —
+      // the same honesty unverifiedCaps gives a missing CLI. Bare joins never
+      // emit pack caps (detection finds lanes, not runners), so only an
+      // explicit --caps can carry them.
+      if (Array.isArray(caps)) {
+        const packCaps = (caps as string[]).filter(cap => cap.startsWith('pack:'));
+        if (packCaps.length > 0) out['packCaps'] = packCaps;
       }
       // A join into a scope already holding routable work names it: the
       // keep-alive line says how to stay live, but a first-run node also needs
