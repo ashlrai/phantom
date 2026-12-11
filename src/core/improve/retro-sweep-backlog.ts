@@ -215,6 +215,11 @@ const SOURCE_META: Record<RetroSweepSource, SourceMeta> = {
     consequence: 'leaderActions() threw, so vetoed, refused and failed Leader actions produced no retros this pass',
     pointers: 'listLeaderActions in src/core/vision/leader-apply.ts reads the action log; check for an unreadable or oversized log and whether veto/refused/failed rows still carry the fields retroFromLeader reads',
   },
+  'outside-pr': {
+    label: 'the outside-PR outcome journal',
+    consequence: 'the outsidePrJournal read returned unreadable/not-file or threw, so outside-PR merges, reverts and unmerged closes produced no retros this pass',
+    pointers: 'the dep tail-reads <runs>/metrics/outside-pr-outcomes.jsonl through readLedgerTail (src/core/router/outcomes.ts) and folds it with parseOutsidePrOutcomeJournal (src/core/fleet/outside-pr-outcome-ledger.ts); check whether the hourly improve sync (src/core/fleet/outside-outcome-sync.ts) still appends rows, whether ASHLR_RUNS_DIR resolves to the runs dir the sync writes, and whether the journal turned non-regular or its rows stopped parsing',
+  },
   'execution-feedback': {
     label: 'the execution-feedback snapshot',
     consequence: 'executionFeedback() threw, so exact terminal-attempt failures produced no execution retros this pass',
