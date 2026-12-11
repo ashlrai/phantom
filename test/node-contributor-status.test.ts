@@ -3,7 +3,9 @@
  * the real LocalNodesStore read behind $ASHLR_HOME (no fs mocks) names a
  * joined node with its owners, lanes and session state, answers [] without
  * creating the store on a never-joined machine, and answers null (unknown
- * stays unknown) on a pool config or a corrupt store; `enrolled` stays false
+ * stays unknown) on a pool config or a corrupt store — `nodePool` then
+ * disambiguates the pool case as a known state, absent on every non-pool
+ * machine; `enrolled` stays false
  * — a local node is compute contributed, not a contributor-fleet session.
  * Status also reports `installedClis`, the community agent CLIs --caps could
  * advertise, through the installedClis/cliBinaryDeps seams, `git`, this
@@ -370,6 +372,46 @@ describe('phm node contributor status reads the local registry', () => {
     writeFileSync(join(home, 'node-pool', 'config.json'), '{}');
     const { out } = await statusJson();
     expect(out).toMatchObject({ localNodes: null });
+    // nodePool disambiguates that null: the pool config is a known state —
+    // this machine's compute path is the pool, not this store — where a
+    // corrupt store's null stays the unknown it always was.
+    expect(out).toMatchObject({ nodePool: true });
+  });
+
+  it('keeps nodePool absent on a machine with no pool config', async () => {
+    const { out } = await statusJson();
+    // existsSync is definitive for "no pool", so the field's absence is a
+    // verified negative — localNodes' [] already proves the read ran.
+    expect(out).toMatchObject({ localNodes: [] });
+    expect(out).not.toHaveProperty('nodePool');
+  });
+
+  it('names the pool compute path and drops the refused --watch pointer in text mode', async () => {
+    mkdirSync(join(home, 'node-pool'), { recursive: true });
+    writeFileSync(join(home, 'node-pool', 'config.json'), '{}');
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    // The clause explains why localNodes stays silent; the footer swaps the
+    // standalone keep-alive offer — which join --watch refuses on a pool
+    // Mac — for the pool verbs the refusal itself names.
+    expect(body).toContain('configured into the team node pool');
+    expect(body).toContain('phm node worker --runner');
+    expect(body).not.toContain('`phm node join --owner <scope> --watch` joins it as a node');
+  });
+
+  it('keeps the standalone compute pointer and no pool clause without a pool config', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    expect(body).not.toContain('configured into the team node pool');
+    expect(body).toContain('`phm node join --owner <scope> --watch` joins it as a node');
   });
 
   it('names an advertised agent-CLI cap with no binary as unverifiedCaps', async () => {

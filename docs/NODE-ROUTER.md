@@ -1373,7 +1373,17 @@ No public broker is deployed, so the command is a plan, not a service:
   when the machine holds none and `null` when the registry cannot be
   reported — a pool-configured Mac keeps its nodes on the primary's witness,
   and a corrupt or unreadable store stays unknown rather than claiming "no
-  nodes". `status` also reports `installedClis`: the community agent CLIs
+  nodes". `status` also reports `nodePool`: `true` only when this machine is
+  configured into the team node pool (`node-pool/config.json` under the
+  Phantom home — the same `hasNodePool` check `phm node` delegates on), so a
+  `localNodes: null` beside it reads as the known pool state — this store is
+  not the authority — rather than the unreadable-store unknown an absent
+  field keeps. The field is absent on every non-pool machine (the
+  configuration check is definitive, so absence is a verified negative) and
+  when the pool module cannot load; text mode adds a clause naming the pool
+  path and swaps the footer's standalone `join --watch` offer — refused on a
+  pool Mac — for the pool verbs (`phm node join --json`, `phm node worker`).
+  `status` also reports `installedClis`: the community agent CLIs
   installed on this machine that `phm node join --caps` could advertise —
   the same file-presence list the join reply names — so a contributor
   previews what compute the machine could offer before the mutating join.

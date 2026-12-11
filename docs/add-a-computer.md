@@ -598,7 +598,13 @@ transient hold correctly keeps the caps, so this liveness leg is the one
 nothing) and `recovery` (the command that
 restores routing — the profile-restoring rejoin for an expired session,
 `beat --watch` for a stale heartbeat — absent on a routing-live node)),
-`installedClis`, `capsHint` (the `--caps` value that keeps this machine's
+`nodePool` (`true` only when this machine is configured into the team
+node pool — the same `node-pool/config.json` check `phm node` delegates
+on — so a `localNodes: null` beside it reads as the known pool state,
+nodes living on the primary's witness, rather than the unreadable-store
+unknown an absent field keeps; absent on every non-pool machine, and text
+mode then names the pool compute path in place of the standalone
+`join --watch` offer that is refused there), `installedClis`, `capsHint` (the `--caps` value that keeps this machine's
 current advertisement while adding the `installedClis` — the joined
 nodes' advertised lanes minus the plan-owned local-model caps the join
 re-derives, or the lanes a bare join auto-detects when the registry

@@ -1,4 +1,4 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status and leave read this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, the local-model lane state (local-lanes.json's plan and, when it advertises caps, the loopback oMLX endpoint verdict — the join reply's own localLanes/localLaneInit pair), git presence, author-identity and commit-signing verdicts, npm verdict, the advisory pnpm verdict and its pinned-version read the parallel-worktree install needs, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its working tree carries the source-tree entries the documented commands run from, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, whether the checkout's `origin/master` tracking ref matches the head `git fetch origin` would write, memory headroom on this machine, free disk space on the home filesystem and the compute-capacity offer those readings feed (slots or the admission hold). */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status and leave read this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes and the node-pool configuration that decides whether that registry is this machine's authority, installed agent CLIs, the local-model lane state (local-lanes.json's plan and, when it advertises caps, the loopback oMLX endpoint verdict — the join reply's own localLanes/localLaneInit pair), git presence, author-identity and commit-signing verdicts, npm verdict, the advisory pnpm verdict and its pinned-version read the parallel-worktree install needs, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its working tree carries the source-tree entries the documented commands run from, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, whether the checkout's `origin/master` tracking ref matches the head `git fetch origin` would write, memory headroom on this machine, free disk space on the home filesystem and the compute-capacity offer those readings feed (slots or the admission hold). */
 import { spawnSync } from 'node:child_process';
 import { statfsSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
@@ -108,6 +108,14 @@ const READINESS_POINTER = `Machine readiness: \`${CONTRIBUTOR_READINESS_COMMAND}
 // first run from dead-ending on "not deployed" without ever learning the
 // works-today join exists; --json carries the same command as `nodeJoin`.
 const NODE_JOIN_POINTER = `Offer this machine's compute: \`${CONTRIBUTOR_NODE_JOIN_COMMAND}\` joins it as a node in a local owner scope it creates itself and keeps the session live — single-host registry, credentials never pooled (docs/add-a-computer.md); the team pool stays by invitation (docs/NODES.md).`;
+// status's pool footer pointer: on a pool-configured Mac the works-today
+// compute offer is the pool path itself — the same verbs the `join --watch`
+// refusal names — never the standalone keep-alive join NODE_JOIN_POINTER
+// spells, which this machine's dispatcher refuses. It swaps in for
+// NODE_JOIN_POINTER only on the confirmed pool read; every other surface
+// keeps the plan-level pointer since the plan names the self-serve path a
+// non-pool machine takes.
+const NODE_POOL_POINTER = 'Offer this machine\'s compute through the team pool it is configured into: `phm node join --json` re-enrolls it and `phm node worker --runner <path>` holds the batch sessions (docs/NODES.md); the standalone `phm node join --owner <scope> --watch` keep-alive is refused on a pool Mac.';
 const PLAN_POINTER = `The full plan: ${CONTRIBUTOR_PLAN_COMMAND}`;
 // The pointer sentences JOIN_FIX joins for the one-line error fixes; text
 // reports print them one per line instead, the same footer planText lays out.
@@ -2024,6 +2032,21 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
   return ` This machine's local registry holds ${localNodes.length === 1 ? 'a node' : `${localNodes.length} nodes`}: ${nodes.join('; ')} — the compute path that works today: \`phm node plan --owner <scope>\` lists the jobs routed to them and \`phm node pull --node <nodeId> --session <n>\` claims one; docs/add-a-computer.md has the keep-alive and rejoin.${driftNote}`;
 }
 
+/** status's pool clause: a pool-configured Mac keeps its nodes on the
+ *  primary's witness, so localNodes' null there is a known state — this
+ *  store is not the authority — not the unreadable-store unknown the same
+ *  null otherwise reads. The clause names that state so the silent localNodes
+ *  line stops reading as a broken registry, and points at docs/NODES.md for
+ *  the pool path; the runnable verbs ride the footer's swapped compute
+ *  pointer. Emitted only on the confirmed config — an absent or failed pool
+ *  read prints nothing, the same "check never ran" silence every optional
+ *  verdict keeps, and a non-pool machine's status is byte-identical to
+ *  before. */
+function nodePoolLine(configured: boolean): string {
+  if (!configured) return '';
+  return ' This machine is configured into the team node pool — its nodes live on the primary\'s witness, not this store, so localNodes stays unreported (docs/NODES.md).';
+}
+
 /** status's installed-CLI clause: the community agent CLIs on this machine
  *  that `phm node join --caps` could advertise — the read-only counterpart
  *  to the join reply's installedClis, so a contributor previews what compute
@@ -2739,6 +2762,18 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // (ghFork, ghScopes, the checkout-repo chain, phm) stay lazy — they
   // invoke only when their gate resolves. join and leave start nothing.
   const localNodesP = v === 'status' || v === 'leave' ? Promise.resolve((deps.localNodes ?? (() => readLocalNodes(deps.cliBinaryDeps ?? {})))()) : undefined;
+  // status's pool read: hasNodePool is the same existsSync check
+  // node-fleet delegates on — a pool-configured Mac keeps its nodes on the
+  // primary's witness, so localNodes' null there is a known state (this
+  // store is not the authority), not the unreadable-store unknown the same
+  // null otherwise reads. Resolved beside localNodes so --json and the text
+  // clause see the same answer; a module that cannot load leaves the field
+  // unreported, the same "check never ran" silence every optional verdict
+  // keeps. Status-only: join exits before this and leave answers revocation,
+  // not this machine's compute readiness.
+  const nodePoolP = v === 'status'
+    ? import('./node-pool.js').then(m => m.hasNodePool()).catch(() => undefined)
+    : undefined;
   const githubGitP = v === 'status' ? Promise.resolve((deps.githubGit ?? (async () => { try { return await probeGithubGit(); } catch { return 'unknown' as ContributorGithubGitVerdict; } }))()) : undefined;
   const githubApiP = v === 'status' ? Promise.resolve((deps.githubApi ?? (async () => { try { return await probeGithubApi(); } catch { return 'unknown' as ContributorGithubApiVerdict; } }))()) : undefined;
   const checkoutP = v === 'status' ? Promise.resolve((deps.checkout ?? readCheckout)()) : undefined;
@@ -2764,6 +2799,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
       })()
     : undefined;
   const localNodes = localNodesP === undefined ? undefined : await localNodesP;
+  const nodePool = nodePoolP === undefined ? undefined : await nodePoolP;
   const installedClis = v === 'status'
     ? (deps.installedClis ?? (() => installedAgentClis(deps.cliBinaryDeps ?? {})))()
     : undefined;
@@ -3270,6 +3306,14 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
     ...(v === 'status' ? { readOnly: true } : {}),
     ...(localNodesFinal === undefined ? {} : { localNodes: localNodesFinal === null ? null : [...localNodesFinal] }),
+    // nodePool disambiguates localNodes' null: true means this machine is
+    // configured into the team node pool — its nodes live on the primary's
+    // witness, so the standalone registry correctly reports none — while an
+    // absent field keeps null's other meaning (the store could not be
+    // read). Emitted only on the confirmed config: existsSync is definitive
+    // for "no pool", so absence is a verified negative, never an unmeasured
+    // one, and a failed pool-module load reports nothing rather than guess.
+    ...(nodePool === true ? { nodePool: true } : {}),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
     ...(capsHint === undefined ? {} : { capsHint }),
     ...(autoCapsHint === undefined ? {} : { autoCapsHint }),
@@ -3323,7 +3367,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     const { omlxEndpointFix } = await import('../core/drive/nodes/local-model-caps.js');
     console.log([
     'No contributor enrollment: the public broker is not deployed (enrolled:false).',
-    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), installedClisLine(installedClis, capsHint, autoCapsHint, (localNodesFinal?.length ?? 0) > 0), localLaneLine(laneReply, omlxEndpointFix),
+    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), nodePoolLine(nodePool === true), installedClisLine(installedClis, capsHint, autoCapsHint, (localNodesFinal?.length ?? 0) > 0), localLaneLine(laneReply, omlxEndpointFix),
     gitLine(git ?? 'unknown', gitVersion), gitIdentityLine(gitIdentity ?? 'unknown'), gitSigningLine(gitSigning ?? 'unknown'),
     npmLine(npm), pnpmLine(pnpm, pnpmVersion), npmRegistryLine(npmRegistry),
     githubGitLine(githubGit), githubApiLine(githubApi), ghAuthLine(ghAuth ?? 'unknown'), ghScopesLine(ghScopes),
@@ -3331,7 +3375,15 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     checkoutLine(checkout), gitRepoLine(gitRepo, checkout), treeLine(tree, checkout), upstreamRemoteLine(upstreamRemote),
     forkRemoteLine(forkRemote), pushAuthLine(pushAuth), originSyncLine(originSync),
     memoryLine(memory), diskLine(disk), capacityLine(capacity), blockersLine(blockers), nextStepLine(nextStep),
-  ].map(clause => clause.trim()).filter(clause => clause.length > 0).concat(JOIN_POINTERS).join('\n'));
+  ].map(clause => clause.trim()).filter(clause => clause.length > 0)
+    // A pool-configured Mac's compute offer is the pool path, not the
+    // standalone keep-alive join the plan-level pointer spells — that
+    // command is refused here, so the footer swaps in the pool verbs the
+    // refusal itself names. Every other pointer stays: the code path,
+    // readiness read and plan are unchanged by pool membership.
+    .concat(nodePool === true
+      ? JOIN_POINTERS.map(p => (p === NODE_JOIN_POINTER ? NODE_POOL_POINTER : p))
+      : JOIN_POINTERS).join('\n'));
   }
   else console.log([`Nothing to revoke: no contributor session exists and the public broker is not deployed.${leaveLocalNodesClause(localNodes ?? null)}`, ...JOIN_POINTERS].join('\n'));
   return 0;
