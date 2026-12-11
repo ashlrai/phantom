@@ -75,6 +75,12 @@ const DIAGNOSIS: CommsDiagnoseResult = {
     config: 'ok', polling: 'enabled', sendReplies: 'enabled', outbox: 'ok',
     counts: { queued: 1, drafted: 0, sent: 2, stuck: 0 }, replies: 'send-enabled', coverage: COVERAGE,
   },
+  commsAgent: {
+    inbox: 0, drafts: 0,
+    lastRun: { source: 'missing', at: null },
+    standingApprovals: { accepted: true, reason: 'missing', approvalCount: 0, ownerCount: 0 },
+    halted: false,
+  },
   checks: [
     { id: 'transport', state: 'ok', reason: 'transport-configured-not-delivery-proof', nextStep: 'phm comms diagnose --json' },
     { id: 'requests', state: 'ok', reason: 'no-requests-observed-reader-may-degrade', nextStep: 'phm comms diagnose --json' },
@@ -151,13 +157,24 @@ describe('fleet_comms_diagnose reader', () => {
     // The injected replyGap is a verified-empty read: the leg reports ok,
     // never an unproven all-clear.
     expect(byId.get('teammate-reply-gap')).toMatchObject({ state: 'ok', reason: 'no-teammate-texts-observed' });
+    // The Comms-role leg reads the real commsStatus over the temp runs
+    // dir: every store is verified-absent, so the leg reports a clear
+    // role with real zeros — never an unreadable-store unavailable.
+    expect(byId.get('comms-agent')).toMatchObject({ state: 'ok', reason: 'comms-agent-clear' });
+    expect(result.commsAgent).toEqual({
+      inbox: 0, drafts: 0,
+      lastRun: { source: 'missing', at: null },
+      standingApprovals: { accepted: true, reason: 'missing', approvalCount: 0, ownerCount: 0 },
+      halted: false,
+    });
     expect(byId.get('delivery')).toMatchObject({ state: 'unsupported' });
     // Check order is the CLI's: email legs before owner-thread, the
-    // reply-gap leg beside it, delivery last.
+    // reply-gap and Comms-role legs beside it, delivery last.
     const ids = result.checks.map(check => check.id);
     expect(ids.at(-1)).toBe('delivery');
     expect(ids.indexOf('owner-thread')).toBeGreaterThan(ids.indexOf('email-send'));
     expect(ids.indexOf('teammate-reply-gap')).toBeGreaterThan(ids.indexOf('owner-thread'));
+    expect(ids.indexOf('comms-agent')).toBeGreaterThan(ids.indexOf('teammate-reply-gap'));
     // The handle and temp paths never leave the projection.
     const text = JSON.stringify(result);
     expect(text).not.toContain('+15550001111');

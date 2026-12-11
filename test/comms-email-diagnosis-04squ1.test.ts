@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { diagnoseEmailDrop, type EmailDiagnosis } from '../src/core/comms/email-diagnosis.js';
 import { EMAIL_DROP_CONFIG_FILE, writeEmailDropConfig, type EmailDropConfig } from '../src/core/comms/email-drop-config.js';
 import { cmdCommsDiagnose } from '../src/cli/comms-diagnose.js';
+import type { CommsAgentStatusRead } from '../src/core/comms/diagnose.js';
+import { writeInbox } from '../src/core/comms-agent/store.js';
 import type { OwnerCommsStatus } from '../src/core/comms/owner-thread.js';
 import { OWNER_THREAD_CLAIM_KEY, OWNER_THREAD_ID } from '../src/core/comms/leader-mailbox.js';
 
@@ -404,5 +406,121 @@ describe('cmdCommsDiagnose owner-thread leg', () => {
     expect(ownerCheck(thrown)).toMatchObject({ state: 'unavailable', reason: 'owner-thread-unreadable' });
     expect(thrown.ownerThread).toBeNull();
     expect(logs.join('\n')).not.toContain('status exploded');
+  });
+});
+
+describe('cmdCommsDiagnose comms-agent leg', () => {
+  const agentStatus = (over: Partial<CommsAgentStatusRead> = {}): CommsAgentStatusRead => ({
+    inbox: 0, drafts: 0,
+    kill: 'inactive', paused: false,
+    standingApprovals: { accepted: true, reason: 'missing', approvalCount: 0, ownerCount: 0 },
+    lastRun: { source: 'missing', run: null },
+    ...over,
+  });
+  const agentCheck = (result: { checks: { id: string; state: string; reason: string }[] }) =>
+    result.checks.find((entry) => entry.id === 'comms-agent');
+  const availableRun: CommsAgentStatusRead['lastRun'] = { source: 'available', run: {
+    at: '2026-02-01T00:00:00.000Z', lane: null, laneReason: 'r',
+    kept: 1, archived: 0, drafted: 1,
+    sendOutcomes: { sent: 0, drafted: 1, refused: 0 }, summaries: null,
+  } };
+
+  it('reports a clear role as ok with its projected evidence and check order', async () => {
+    const code = await cmdCommsDiagnose(true, { runsDir, commsAgentStatus: async () => agentStatus() });
+    expect(code).toBe(1); // other legs still block on this bare fixture home
+    const result = JSON.parse(logs[0]!);
+    expect(agentCheck(result)).toMatchObject({ state: 'ok', reason: 'comms-agent-clear' });
+    expect(result.commsAgent).toEqual({
+      inbox: 0, drafts: 0,
+      lastRun: { source: 'missing', at: null },
+      standingApprovals: { accepted: true, reason: 'missing', approvalCount: 0, ownerCount: 0 },
+      halted: false,
+    });
+    // The leg sits after the reply-gap leg and before the always-last
+    // delivery check.
+    const ids = result.checks.map((entry: { id: string }) => entry.id);
+    expect(ids.indexOf('comms-agent')).toBeGreaterThan(ids.indexOf('teammate-reply-gap'));
+    expect(ids.at(-1)).toBe('delivery');
+  });
+
+  it('blocks when mail waits and no pass ever completed, reports pending mail once one has', async () => {
+    await cmdCommsDiagnose(true, { runsDir, commsAgentStatus: async () => agentStatus({ inbox: 3 }) });
+    expect(agentCheck(JSON.parse(logs[0]!))).toMatchObject({
+      state: 'blocked', reason: 'comms-role-never-ran', nextStep: 'phm comms-agent run --json',
+    });
+    await cmdCommsDiagnose(true, {
+      runsDir,
+      commsAgentStatus: async () => agentStatus({ inbox: 2, lastRun: availableRun }),
+    });
+    const pending = JSON.parse(logs[1]!);
+    expect(agentCheck(pending)).toMatchObject({ state: 'ok', reason: 'comms-agent-mail-pending' });
+    expect(pending.commsAgent.lastRun).toEqual({ source: 'available', at: '2026-02-01T00:00:00.000Z' });
+  });
+
+  it('reports unavailable when the run journal cannot prove passes complete', async () => {
+    await cmdCommsDiagnose(true, {
+      runsDir,
+      commsAgentStatus: async () => agentStatus({ inbox: 1, lastRun: { source: 'unavailable', run: null } }),
+    });
+    expect(agentCheck(JSON.parse(logs[0]!))).toMatchObject({ state: 'unavailable', reason: 'comms-role-run-unknown' });
+  });
+
+  it('blocks on an untrusted approvals file while replies pend and degrades when it is unreadable', async () => {
+    // The role's passes complete — the send gate is what fails closed.
+    await cmdCommsDiagnose(true, {
+      runsDir,
+      commsAgentStatus: async () => agentStatus({
+        drafts: 2, lastRun: availableRun,
+        standingApprovals: { accepted: false, reason: 'mode', approvalCount: 0, ownerCount: 0 },
+      }),
+    });
+    expect(agentCheck(JSON.parse(logs[0]!))).toMatchObject({ state: 'blocked', reason: 'comms-agent-approvals-untrusted' });
+    await cmdCommsDiagnose(true, {
+      runsDir,
+      commsAgentStatus: async () => agentStatus({ inbox: 1, lastRun: availableRun, standingApprovals: null }),
+    });
+    expect(agentCheck(JSON.parse(logs[1]!))).toMatchObject({ state: 'unavailable', reason: 'comms-agent-approvals-unreadable' });
+    // With nothing pending the same untrusted verdict stays evidence —
+    // no proven undone work, so the leg reports ok.
+    await cmdCommsDiagnose(true, {
+      runsDir,
+      commsAgentStatus: async () => agentStatus({
+        standingApprovals: { accepted: false, reason: 'mode', approvalCount: 0, ownerCount: 0 },
+      }),
+    });
+    expect(agentCheck(JSON.parse(logs[2]!))).toMatchObject({ state: 'ok', reason: 'comms-agent-clear' });
+  });
+
+  it('reports unavailable on an unreadable inbox or a throwing reader, never a fabricated zero', async () => {
+    await cmdCommsDiagnose(true, { runsDir, commsAgentStatus: async () => agentStatus({ inbox: null }) });
+    const unreadable = JSON.parse(logs[0]!);
+    expect(agentCheck(unreadable)).toMatchObject({ state: 'unavailable', reason: 'comms-agent-inbox-unreadable' });
+    expect(unreadable.commsAgent.inbox).toBeNull();
+    await cmdCommsDiagnose(true, { runsDir, commsAgentStatus: async () => { throw new Error('status exploded'); } });
+    const thrown = JSON.parse(logs[1]!);
+    expect(agentCheck(thrown)).toMatchObject({ state: 'unavailable', reason: 'comms-agent-unreadable' });
+    expect(thrown.commsAgent).toBeNull();
+    expect(logs.join('\n')).not.toContain('status exploded');
+    // A non-object read degrades the same way.
+    await cmdCommsDiagnose(true, { runsDir, commsAgentStatus: async () => 'garbage' as never });
+    expect(agentCheck(JSON.parse(logs[2]!))).toMatchObject({ state: 'unavailable', reason: 'comms-agent-unreadable' });
+  });
+
+  it('reads the real commsStatus stores: pending mail with no run journal blocks as never-ran', async () => {
+    await writeInbox(runsDir, [
+      { id: 'mail-1', transport: 'email', from: 'ada@example.com', subject: 'Question', body: 'Can you look?' },
+    ]);
+    await cmdCommsDiagnose(true, { runsDir });
+    const result = JSON.parse(logs[0]!);
+    expect(agentCheck(result)).toMatchObject({ state: 'blocked', reason: 'comms-role-never-ran' });
+    expect(result.commsAgent).toMatchObject({
+      inbox: 1, drafts: 0,
+      lastRun: { source: 'missing', at: null },
+      halted: false,
+    });
+    // The projected evidence never carries the mail's sender, subject
+    // or body — counts, verdicts and fixed codes only.
+    expect(logs[0]).not.toContain('ada@example.com');
+    expect(logs[0]).not.toContain('Can you look?');
   });
 });

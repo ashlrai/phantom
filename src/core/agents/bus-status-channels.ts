@@ -76,10 +76,10 @@
  */
 import { readChannelHealth, type ChannelHealthReport } from '../fleet/channel-health.js';
 import { inspectAgentSessions } from './session.js';
-import { commsStatus } from '../comms-agent/run.js';
+import { commsApprovals, commsStatus } from '../comms-agent/run.js';
 import { commsRunsRoot } from '../comms-agent/store.js';
 import { readUnifiedBusStatus, type UnifiedBusStatus, type UnifiedBusStatusOptions } from './bus-status.js';
-import type { CommsRunSummary, CommsStandingApprovals } from '../comms-agent/run.js';
+import type { CommsRunSummary } from '../comms-agent/run.js';
 
 export interface UnifiedBusStatusChannelHealthDeps {
   /** The shared owner-channel health projection; default `readChannelHealth`.
@@ -159,21 +159,6 @@ async function probeAgentSessionsSection(
 
 const count = (value: unknown): number | null =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-
-/** Project one `commsStatus` standing-approvals verdict — `accepted`,
- * the fixed `reason` code and the two config counts — or null when the
- * verdict is not the shape the read contract guarantees (unknown stays
- * unknown, never an invented verdict). */
-function commsApprovals(value: unknown): CommsStandingApprovals | null {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
-  const verdict = value as Record<string, unknown>;
-  const approvalCount = count(verdict.approvalCount);
-  const ownerCount = count(verdict.ownerCount);
-  if (typeof verdict.accepted !== 'boolean' || typeof verdict.reason !== 'string'
-      || approvalCount === null || ownerCount === null) return null;
-  return { accepted: verdict.accepted, reason: verdict.reason as CommsStandingApprovals['reason'],
-    approvalCount, ownerCount };
-}
 
 /** Project one `CommsRunSummary` to the probe's run shape — the pass's
  * `at`, lane verdict, triage counts and send-outcome counts, minus the

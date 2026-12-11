@@ -7,9 +7,12 @@
  * The projection joins the same per-leg reads the CLI always ran —
  * transport/credential/poller from the comms config, the request ledger,
  * the local bus inbox, the local receiver inbox, the email-drop leg
- * (`diagnoseEmailDrop`), the owner-thread status and the always-
- * unsupported end-to-end delivery check — into one fixed-code check list
- * plus the structured evidence fields. Every leg degrades independently:
+ * (`diagnoseEmailDrop`), the owner-thread status, the teammate
+ * reply-gap read, the Comms-role status (`commsStatus` — the agent that
+ * triages `comms-agent/inbox.json` and sends owner-approved replies)
+ * and the always-unsupported end-to-end delivery check — into one
+ * fixed-code check list plus the structured evidence fields. Every leg
+ * degrades independently:
  * an unreadable store reports `unavailable` with null counts — unknown
  * stays unknown, never a fabricated zero — and a throwing collector is
  * caught per leg so one broken source never takes down the report.
@@ -29,6 +32,8 @@ import { inspectBusInbox } from '../fleet/bus-inbox.js';
 import { readInboxEntries } from '../fleet/mason-inbox.js';
 import { diagnoseEmailDrop, type EmailDiagnosis } from './email-diagnosis.js';
 import { readOwnerCommsStatus, type OwnerCommsStatus } from './owner-thread.js';
+import { commsApprovals, commsStatus, type CommsStandingApprovals } from '../comms-agent/run.js';
+import { commsRunsRoot } from '../comms-agent/store.js';
 import type { OwnerThreadArchiveCoverage } from './owner-thread-archive.js';
 import type { DeliveryReceiptCoverage } from '../leader/delivery-receipts.js';
 import { fixedOwnerConfigDir, fixedOwnerRunsDir, loadOwnerThreadSettings } from './owner-channel.js';
@@ -37,10 +42,41 @@ import type { AshlrConfig } from '../types.js';
 export type CommsDiagnoseState = 'ok' | 'blocked' | 'unavailable' | 'unsupported';
 export interface CommsDiagnoseCheck { id: string; state: CommsDiagnoseState; reason: string; nextStep: string }
 
+/** The `commsStatus` fields the diagnose leg keeps — the pending
+ * inbox/draft depths, the KILL/pause halt flags the send gate answers
+ * to, the standing-approvals trust verdict and the last completed
+ * pass's journal read; ledger depths, adapter names, run summaries and
+ * store paths stay with `phm comms-agent status` and `agents bus
+ * status`. */
+export type CommsAgentStatusRead = Pick<
+  Awaited<ReturnType<typeof commsStatus>>,
+  'inbox' | 'drafts' | 'kill' | 'paused' | 'standingApprovals' | 'lastRun'
+>;
+
+/** The Comms-role leg's projection of the `commsStatus` read — the
+ * same store health `agents bus status`'s commsAgent section reports,
+ * reduced to what the verdict needs. `inbox`/`drafts` are null when
+ * their stores cannot be read, `lastRun.at` is null unless a pass
+ * record was read, `standingApprovals` is null when the owner file
+ * cannot be read at all and the whole field is null when the status
+ * read itself fails — unknown stays unknown, never a fabricated zero.
+ * `halted` mirrors the send gate's own `kill !== 'inactive' || paused`
+ * verdict. */
+export interface CommsDiagnoseAgentLeg {
+  inbox: number | null;
+  drafts: number | null;
+  lastRun: { source: 'missing' | 'available' | 'unavailable'; at: string | null };
+  standingApprovals: CommsStandingApprovals | null;
+  halted: boolean;
+}
+
 export interface CommsDiagnoseDeps {
   /** Email-drop runs root; default ~/.ashlr-runs (test seam). Also the
    * owner-thread root when `ownerStatus` is not injected — the thread's
-   * `leader/` store lives under the same runs dir. */
+   * `leader/` store lives under the same runs dir — and the Comms-role
+   * store root when `commsAgentStatus` is not injected: `commsRunsRoot`
+   * resolves $ASHLR_RUNS_DIR then ~/.ashlr-runs exactly as `phm
+   * comms-agent status` does. */
   runsDir?: string;
   /** Comms config loader; default loadConfigReadOnlyStrict (test seam). */
   cfg?: () => AshlrConfig;
@@ -49,6 +85,10 @@ export interface CommsDiagnoseDeps {
   /** Owner-thread status reader; default reads the fixed owner config/runs
    * dirs exactly as `phm comms status` does (test seam). */
   ownerStatus?: (runsDir: string) => OwnerCommsStatus;
+  /** Comms-role status reader; default `commsStatus` over
+   * `commsRunsRoot(runsDir)` — the same store root `phm comms-agent
+   * status` resolves (test seam). */
+  commsAgentStatus?: (runsDir: string) => Promise<CommsAgentStatusRead>;
 }
 
 export interface CommsDiagnoseResult {
@@ -106,7 +146,49 @@ export interface CommsDiagnoseResult {
     halted: boolean;
   } | null;
   email: Omit<EmailDiagnosis, 'checks'>;
+  /** The Comms-role leg's own counts — the same `commsStatus` read
+   * `agents bus status`'s commsAgent section and `phm comms-agent
+   * status` serve, projected to what the check verdict needs; null
+   * when the status read itself fails, never a fabricated healthy
+   * report. */
+  commsAgent: CommsDiagnoseAgentLeg | null;
   checks: CommsDiagnoseCheck[];
+}
+
+const legCount = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+
+/**
+ * Project one `commsStatus`-shaped read to the leg's evidence — every
+ * field coerces independently exactly as the bus-status probe's
+ * commsAgent section does, so the two surfaces can never disagree
+ * about what the role's stores reported: a count that is not a safe
+ * integer reads null (unknown), a verdict that is not its contract
+ * shape reads null through the shared `commsApprovals` coercion, and a
+ * `lastRun` whose source says 'available' but carries no readable `at`
+ * degrades to 'unavailable' — a pass may have run, the answer is
+ * unknown, never reported as never-ran. A non-object read reports null
+ * — the whole leg unreadable.
+ */
+function projectCommsAgentLeg(read: unknown): CommsDiagnoseAgentLeg | null {
+  if (read === null || typeof read !== 'object' || Array.isArray(read)) return null;
+  const status = read as Record<string, unknown>;
+  const lastRunRaw = status.lastRun;
+  const lastRun = lastRunRaw !== null && typeof lastRunRaw === 'object' && !Array.isArray(lastRunRaw)
+    ? lastRunRaw as Record<string, unknown> : null;
+  const run = lastRun?.run;
+  const at = run !== null && typeof run === 'object' && !Array.isArray(run)
+    && typeof (run as Record<string, unknown>).at === 'string'
+    ? (run as Record<string, unknown>).at as string : null;
+  const source = lastRun?.source === 'missing' || lastRun?.source === 'available' || lastRun?.source === 'unavailable'
+    ? lastRun.source : 'unavailable';
+  return {
+    inbox: legCount(status.inbox),
+    drafts: legCount(status.drafts),
+    lastRun: { source: source === 'available' && at === null ? 'unavailable' : source, at },
+    standingApprovals: commsApprovals(status.standingApprovals),
+    halted: status.kill !== 'inactive' || status.paused === true,
+  };
 }
 
 /**
@@ -241,6 +323,44 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
     add('teammate-reply-gap', 'ok',
       (replyGaps ?? []).length === 0 ? 'no-teammate-texts-observed' : 'teammate-replies-current');
   }
+  // Comms-role leg: the agent that triages comms-agent/inbox.json and
+  // sends owner-approved replies is the one comms surface no diagnose
+  // check covered — `agents bus status` probes the same `commsStatus`
+  // read but the "is comms healthy" rollup never asked whether the
+  // role's passes complete or its send gate trusts the owner file.
+  // Pending mail with no completed pass ever journaled blocks as
+  // never-ran; an unreadable run journal while mail waits reports
+  // unavailable rather than guessing; and a standing-approvals verdict
+  // the send gate cannot prove — unreadable, or present-but-untrusted
+  // while replies still pend — degrades or blocks because executeSend
+  // fails closed on it and pending replies would sit drafted forever.
+  // The read resolves its store root through commsRunsRoot exactly as
+  // `phm comms-agent status` does, and a throwing read degrades like
+  // every other leg.
+  let commsAgent: CommsDiagnoseAgentLeg | null = null;
+  try {
+    commsAgent = projectCommsAgentLeg(await (deps.commsAgentStatus ?? commsStatus)(
+      commsRunsRoot(deps.runsDir)));
+  } catch { commsAgent = null; }
+  if (commsAgent === null) {
+    add('comms-agent', 'unavailable', 'comms-agent-unreadable', 'phm comms-agent status --json');
+  } else if (commsAgent.inbox === null) {
+    add('comms-agent', 'unavailable', 'comms-agent-inbox-unreadable', 'phm comms-agent status --json');
+  } else if (commsAgent.inbox > 0 && commsAgent.lastRun.source === 'missing') {
+    add('comms-agent', 'blocked', 'comms-role-never-ran', 'phm comms-agent run --json');
+  } else if (commsAgent.inbox > 0 && commsAgent.lastRun.source === 'unavailable') {
+    add('comms-agent', 'unavailable', 'comms-role-run-unknown', 'phm comms-agent status --json');
+  } else {
+    const approvals = commsAgent.standingApprovals;
+    const workPends = commsAgent.inbox > 0 || (commsAgent.drafts ?? 0) > 0;
+    if (workPends && approvals === null) {
+      add('comms-agent', 'unavailable', 'comms-agent-approvals-unreadable', 'phm comms-agent status --json');
+    } else if (workPends && approvals !== null && !approvals.accepted) {
+      add('comms-agent', 'blocked', 'comms-agent-approvals-untrusted', 'phm comms-agent status --json');
+    } else {
+      add('comms-agent', 'ok', commsAgent.inbox === 0 ? 'comms-agent-clear' : 'comms-agent-mail-pending');
+    }
+  }
   add('delivery', 'unsupported', 'local-evidence-cannot-verify-end-to-end-delivery');
   return {
     schemaVersion: 1, readOnly: true, transport, enabled, configured, credential,
@@ -261,6 +381,6 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
         : ownerThread.replyGap.filter(gap => gap.state === 'late' && gap.unansweredCount > 0).length,
       halted: ownerThread.kill || ownerThread.paused,
     },
-    email, checks,
+    email, commsAgent, checks,
   };
 }

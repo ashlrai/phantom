@@ -430,6 +430,27 @@ function standingApprovalsVerdict(found: OwnerApprovals): CommsStandingApprovals
     approvalCount: found.approvals.length, ownerCount: found.owners.length };
 }
 
+/**
+ * The tolerant read every comms surface applies to a `commsStatus`
+ * standing-approvals field it did not produce itself — the bus-status
+ * probe's commsAgent section and comms diagnose both project the same
+ * owner-file verdict, so the coercion lives beside the type it guards:
+ * a value that is not the contract shape reports null (unknown), never
+ * a half-shape passed off as the file's answer.
+ */
+export function commsApprovals(value: unknown): CommsStandingApprovals | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const verdict = value as Record<string, unknown>;
+  const safeCount = (entry: unknown): number | null =>
+    typeof entry === 'number' && Number.isSafeInteger(entry) && entry >= 0 ? entry : null;
+  const approvalCount = safeCount(verdict.approvalCount);
+  const ownerCount = safeCount(verdict.ownerCount);
+  if (typeof verdict.accepted !== 'boolean' || typeof verdict.reason !== 'string'
+      || approvalCount === null || ownerCount === null) return null;
+  return { accepted: verdict.accepted, reason: verdict.reason as CommsStandingApprovals['reason'],
+    approvalCount, ownerCount };
+}
+
 export async function commsStatus(runsDir: string, deps: {
   /** Standing-approvals reader seam; default reads the fixed owner file. */
   readApprovals?: () => Promise<OwnerApprovals>;

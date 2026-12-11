@@ -8,9 +8,10 @@
  * `fleet_channels_overview`/`fleet_email_diagnosis` their own legs on
  * the isolated server; none answers "is comms healthy overall —
  * transport, credential, poller, requests, local bus, local receiver,
- * email drop, owner thread — with each leg's fixed-code verdict" in one
- * call, so an MCP-connected agent had to shell out to `phm comms
- * diagnose` for the one comms question no native read covered.
+ * email drop, owner thread, Comms role — with each leg's fixed-code
+ * verdict" in one call, so an MCP-connected agent had to shell out to
+ * `phm comms diagnose` for the one comms question no native read
+ * covered.
  *
  * Served twice off this one implementation: `fleet_comms_diagnose` on
  * the isolated phantom-fleet server (through the
@@ -22,8 +23,10 @@
  * No arguments: every store root stays server-owned — the config
  * resolves under the process home exactly as `phm comms diagnose`
  * resolves it, the email-drop runs dir is `~/.ashlr-runs`, the
- * owner-thread leg reads the fixed real-home config/runs dirs and the
- * request/bus/receiver legs read their fixed fleet stores — and every
+ * owner-thread leg reads the fixed real-home config/runs dirs, the
+ * Comms-role leg resolves `commsRunsRoot` exactly as `phm comms-agent
+ * status` does, and the request/bus/receiver legs read their fixed
+ * fleet stores — and every
  * key, caller root, path, cwd or environment override is refused
  * before the read runs. Read-only: the projection joins existing
  * reads, writes nothing, sends nothing, polls nothing and alters no
