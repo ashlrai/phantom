@@ -1733,7 +1733,7 @@ surfaces take the shared bus-read filters —
 `--to`/`--from`/`--exclude-from` resolved through the identity registry
 with exact-label fallback, `--with`, `--channel`, `--topic`, `--job`,
 `--priority`, `--thread`, `--in-reply-to`, `--body-kind`, `--result`,
-`--key`, the
+`--key`, `--repo`, the
 `[since, before)` receivedAt window and `--contains` (the MCP tools'
 camelCase twins) — which narrow the listed chain members only: the
 `inReplyTo` walk, `rootFound` and the scan honesty fields still describe
@@ -1748,7 +1748,17 @@ read's `--key` applies — a body declaring no key never matching, and a
 value `parseClaimKey` rejects a usage error on the CLI and an `invalid`
 page through the core and MCP reads, never a silent empty chain — so
 "which members of this exchange touch this repo, path, queue or pull
-request" is one filtered read. `--with`
+request" is one filtered read. `--repo` keeps only members whose body
+provably scopes to that owner/name repo — a `work.post` body's own
+`repo` slug equal case-insensitively, or any claim key the body
+declares repo-scoped to it (a `repo:`, `path:` or `pr:` key; a `queue:`
+key names no repo) — under the same `busBodyRepoMatch` verdict and
+`busWorkFeedRepoKey` normalization every other bus read's `--repo`
+applies: a body naming no repo never matching, and a value outside the
+repo-slug grammar a usage error on the CLI and an `invalid` page through
+the core and MCP reads, never a silent empty chain — so "which members
+of this exchange touch this repository" is one filtered read.
+`--with`
 keeps only the two-way exchange the `--to` agent and one peer name — one
 endpoint an agent-identity label, the other the peer's, in either
 direction, decided on each member's own `to`/`from` through
@@ -4656,7 +4666,8 @@ To move an agent onto the unified bus:
    read takes the same filter grammar every other bus read shares —
    `--from`/`--exclude-from`/`--with` through the identity registry,
    `--priority`, `--job`, `--channel`, `--since`/`--before`, `--contains`,
-   `--in-reply-to`, `--thread`, `--id`, `--body-kind` and `--result` — so a
+   `--in-reply-to`, `--thread`, `--id`, `--body-kind`, `--result`, `--key`
+   and `--repo` — so a
    large leftover mailbox filters to one job's, one sender's, one peer
    exchange's or one outcome's mail instead of paging raw. `--with` keeps
    only the peer→`--to` leg of the exchange the mailbox label and one peer

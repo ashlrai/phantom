@@ -1118,6 +1118,55 @@ describe('phm agents bus (unified)', () => {
     }
   });
 
+  it('filters the reply chain by repo scope', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['dm', '--from', 'atlas', '--to', 'nova', '--text', 'root ask', '--id', 'rp-1'])).json)
+      .toMatchObject({ status: 'posted' });
+    // A work.post's own repo field matches case-insensitively; claim-scoped
+    // bodies name their repo through claimKey — repo:/path:/pr: count,
+    // queue: never does, and a body naming no repo never matches.
+    expect(appendBusInbox({ id: 'rp-2', from: 'agent:nova', to: 'agent:atlas', priority: 'P2', ttl: 60_000,
+      body: { inReplyTo: 'rp-1', kind: 'work.post', text: 'scoped work', repo: 'AshlrAI/Phantom' } },
+      { root }).status).toBe('posted');
+    expect(appendBusInbox({ id: 'rp-3', from: 'agent:atlas', to: 'agent:nova', priority: 'P2', ttl: 60_000,
+      body: { inReplyTo: 'rp-1', kind: 'work.claim', claimKey: 'path:ashlrai/phantom:src/core/**', jobId: 'RQ-1' } },
+      { root }).status).toBe('posted');
+    expect(appendBusInbox({ id: 'rp-4', from: 'agent:nova', to: 'agent:atlas', priority: 'P2', ttl: 60_000,
+      body: { inReplyTo: 'rp-1', kind: 'work.release', claimKey: 'queue:rq-other', jobId: 'RQ-2' } },
+      { root }).status).toBe('posted');
+    expect(appendBusInbox({ id: 'rp-5', from: 'agent:atlas', to: 'agent:nova', priority: 'P2', ttl: 60_000,
+      body: { inReplyTo: 'rp-1', kind: 'note', text: 'plain note' } }, { root }).status).toBe('posted');
+
+    const ids = (json: { messages: { envelope: { id: string } }[] }) =>
+      json.messages.map(m => m.envelope.id);
+    const all = await run(['thread', 'rp-1']);
+    expect(all.code).toBe(0);
+    expect(ids(all.json)).toEqual(['rp-1', 'rp-2', 'rp-3', 'rp-4', 'rp-5']);
+    expect(all.json.total).toBe(5);
+    // The lowercase slug matches the mixed-case work.post repo field and
+    // the path:-scoped claim; the queue: release and repo-less bodies
+    // never match, and mixed case normalizes to the same key.
+    expect(ids((await run(['thread', 'rp-1', '--repo', 'ashlrai/phantom'])).json))
+      .toEqual(['rp-2', 'rp-3']);
+    expect(ids((await run(['thread', 'rp-1', '--repo', 'AshlrAI/Phantom'])).json))
+      .toEqual(['rp-2', 'rp-3']);
+    // A repo nothing declares keeps an honest empty page — rootFound
+    // stays true and total still reports the whole chain.
+    const none = await run(['thread', 'rp-1', '--repo', 'nobody/else']);
+    expect(none.code).toBe(0);
+    expect(none.json).toMatchObject({ rootFound: true, messages: [], total: 5, complete: true });
+    // --repo composes conjunctively with the other member filters.
+    expect(ids((await run(['thread', 'rp-1', '--repo', 'ashlrai/phantom', '--from', 'atlas'])).json))
+      .toEqual(['rp-3']);
+    // A malformed repo slug is a usage error before any store read — the
+    // same refusal every other bad thread filter gets on this surface.
+    for (const bad of ['bogus', 'has space', 'a/b/c']) {
+      expect(await run(['thread', 'rp-1', '--repo', bad]))
+        .toMatchObject({ code: 2 });
+    }
+  });
+
   it('frames the reply chain as untrusted data', async () => {
     expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
     expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });

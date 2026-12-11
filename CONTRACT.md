@@ -6573,9 +6573,14 @@ and `phm bus inbox` composes the shared bus read filters
 (`--from`/`--exclude-from` sender matching, `--priority`, `--job`,
 `--channel`, `--topic`, the `[since, before)` acceptance-time window,
 `--contains`, `--in-reply-to`, `--thread`, `--id`, `--body-kind`,
-`--result` and `--key` — the same `busBodyClaimKeyMatch`/`claimKeysOverlap`
+`--result`, `--key` — the same `busBodyClaimKeyMatch`/`claimKeysOverlap`
 verdict every other bus read's `key` filter applies, a `parseClaimKey`
-rejection a usage error) into that one
+rejection a usage error — and `--repo`, the same `busBodyRepoMatch`
+verdict under `busWorkFeedRepoKey` normalization every other bus read's
+`repo` filter applies: a `work.post` body's own `repo` slug equal
+case-insensitively or any claim key the body declares repo-scoped to it
+stays, a body naming no repo never matching, a slug outside the repo-slug
+grammar a usage error) into that one
 predicate, so the legacy mailbox read answers the same filter grammar every
 other bus read shares. Labels are the
 resolved identity's `agentLabels` set, or the literal ref alone when no
@@ -9494,7 +9499,7 @@ unsafe path or invalid clock still answers `unavailable`/`clock` — and
 `scannedThrough` reports the store's high-water mark. `filters` is the
 shared bus-read filter set `BusThreadFilters` declares — `to`/`from`/
 `excludeFrom`/`with`/`channel`/`topic`/`job`/`priority`/`thread`/`inReplyTo`/
-`bodyKind`/`result`/`key`/`since`/`before`/`contains` — applied by `readBusThread` to the
+`bodyKind`/`result`/`key`/`repo`/`since`/`before`/`contains` — applied by `readBusThread` to the
 projected chain members only under the same matcher rules `followBusStream`
 builds, so the walk, `rootFound` and the scan honesty fields still describe
 the whole chain and a root whose every member a filter excludes reports
@@ -9505,7 +9510,13 @@ since a `path:` glob may carry spaces) and `busBodyClaimKeyMatch`/
 `claimKeysOverlap` decides each member: a `work.post` body's `claimKeys`
 entry or a `work.claim`/`work.release`/`work.result` body's own
 `claimKey` overlapping it stays, every other body kind and a body
-declaring no key never matches. `with` is
+declaring no key never matches. `repo` is the repo-scope filter every
+other bus read's `--repo` shares — `busWorkFeedRepoKey` normalizes the
+owner/name slug to the lowercase key `busBodyRepoMatch` compares, so a
+`work.post` body's own `repo` slug equal case-insensitively, or any
+claim key the body declares repo-scoped to it (`repo:`, `path:` or `pr:`;
+a `queue:` key names no repo) stays, while every other body kind and a
+body naming no repo never matches. `with` is
 the pairwise exchange filter the `phm messages --agent --with`, `agents
 conversations --with`, `work mine --with` and v1 claim-scan `--with`
 reads share — one endpoint a label of the `to` identity, the other a
