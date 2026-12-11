@@ -5018,3 +5018,41 @@ on every request — no separate journal — and `phm route shadow eval
 `review_load_known`/`review_findings_mean` for every policy, so the
 per-lane review-load evidence rides the journal whatever pick the
 record names.
+
+An eleventh registered policy, `launch-failure-rate`, ranks the same
+eligible candidates by recorded launch-side churn: for each lane it
+computes the share of dispatched cohort outcomes whose standing
+`launch_failed` receipt recorded a cause over the cohort outcomes
+whose retained window records a launch attempt — a surviving claim
+or `batch_claim` receipt (`claimed`), or a `launch_failed` receipt
+itself, which is post-claim execution proof the job reached dispatch
+even when its claim row aged out of the retained tail. This is the
+churn signal merge rate and `failure_class` structurally cannot see:
+a job whose first launch died retryable and whose retry merged reads
+a clean held merge — merge rate scores the outcome, `failure_class`
+joins only the `give_up` deaths that never retried, and
+`empty-finish-rate` scores the finish the retry eventually produced —
+while this measures the attempts themselves, retry or `give_up`
+alike, since a retried-then-merged job still burned launch attempts.
+The tune cohort's `launch_failures` block and weight-proposals'
+`launch_fail_*` tallies already publish the same receipts per cohort
+as advisory context; nothing routes on them. The tally runs over
+every member outcome like the sibling evidence fields — launch churn
+is recorded on the job regardless of its merge resolution — and an
+outcome carrying neither marker never reached a recorded launch
+attempt in the retained window, so it contributes nothing: unknown
+launch behavior is never scored as clean or churned. A lane is
+evidenced only when at least `minSupport` (3) of its cohort outcomes
+carry recorded dispatch evidence; lanes below that bar stay unranked,
+and the policy reports `insufficient_support` (`no_launch_evidence`)
+when no eligible lane reaches the bar, never a guessed pick. The
+lowest recorded rate wins, live keeps ties, and a disagreement means
+an evidenced lane strictly undercut the live lane's recorded launch
+failures. Its evidence is the outcome fold the sync already reads, so
+`route-shadow-eval-sync` evaluates it beside `class-failure-avoidance`
+on every request — no separate journal — and `phm route shadow eval
+--policy launch-failure-rate` runs the same comparison by hand. Each
+record's `lane_stats` entries also carry
+`launch_known`/`launch_fail_rate` for every policy, so the per-lane
+launch-churn evidence rides the journal whatever pick the record
+names.
