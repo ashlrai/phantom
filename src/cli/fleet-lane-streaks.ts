@@ -53,7 +53,7 @@ export async function cmdFleetLaneStreaks(args: string[], deps: FleetLaneStreaks
   let text: string | null = null;
   try { text = await readEvents(); } catch { text = null; }
   const report: LaneEmptyStreaksV1 = text === null
-    ? { v: 1, generatedAt: new Date(now()).toISOString(), source: 'unavailable', windowMinutes: minutes, lanes: [], malformedLines: 0 }
+    ? { v: 1, readOnly: true, generatedAt: new Date(now()).toISOString(), source: 'unavailable', windowMinutes: minutes, lanes: [], malformedLines: 0 }
     : laneEmptyStreaks(text, now(), minutes);
   if (json) {
     out(JSON.stringify(report));

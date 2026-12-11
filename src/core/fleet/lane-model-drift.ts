@@ -15,7 +15,7 @@ export interface LaneModelDriftRow {
   lane: string; tier: string; model: string; via: string; status: LaneModelStatus;
 }
 export interface LaneModelDriftReport {
-  schema: 'fleet.lane-model-drift.v1'; generatedAt: string;
+  schema: 'fleet.lane-model-drift.v1'; readOnly: true; generatedAt: string;
   rows: LaneModelDriftRow[];
   counts: Record<LaneModelStatus, number>;
   /** Passed through from the lane-models snapshot unchanged. */
@@ -82,7 +82,7 @@ export function laneModelDrift(
     }
   }
   return {
-    schema: 'fleet.lane-model-drift.v1', generatedAt: snapshot.generatedAt,
+    schema: 'fleet.lane-model-drift.v1', readOnly: true, generatedAt: snapshot.generatedAt,
     rows, counts, sources: snapshot.sources,
   };
 }

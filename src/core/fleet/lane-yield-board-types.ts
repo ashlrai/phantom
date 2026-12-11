@@ -21,6 +21,7 @@ export interface LaneYieldRow {
 
 export interface LaneYieldReport {
   schema: typeof LANE_YIELD_SCHEMA;
+  readOnly: true;
   version: 1;
   window_hours: number;
   /** False when the ledger could not be read. */

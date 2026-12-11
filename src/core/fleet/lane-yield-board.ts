@@ -47,7 +47,7 @@ export function laneYieldFromRuns(runs: readonly YieldRun[], hours: number): Lan
     return { ...row, sentence: sentence(row) };
   }).sort((a, b) => b.merged_per_launch - a.merged_per_launch || b.merged - a.merged || b.launches - a.launches || a.lane.localeCompare(b.lane));
   const merged = lanes.reduce((sum, l) => sum + l.merged, 0);
-  return { schema: LANE_YIELD_SCHEMA, version: 1, window_hours: hours, known: true, launches: runs.length, merged, summary: laneYieldSummary(lanes, merged, hours), lanes };
+  return { schema: LANE_YIELD_SCHEMA, readOnly: true, version: 1, window_hours: hours, known: true, launches: runs.length, merged, summary: laneYieldSummary(lanes, merged, hours), lanes };
 }
 
 function laneYieldSummary(lanes: readonly LaneYieldRow[], merged: number, hours: number): string {
@@ -59,7 +59,7 @@ function laneYieldSummary(lanes: readonly LaneYieldRow[], merged: number, hours:
 }
 
 export function unknownLaneYield(hours: number): LaneYieldReport {
-  return { schema: LANE_YIELD_SCHEMA, version: 1, window_hours: hours, known: false, launches: null, merged: null,
+  return { schema: LANE_YIELD_SCHEMA, readOnly: true, version: 1, window_hours: hours, known: false, launches: null, merged: null,
     summary: 'Lane yield: unknown (job metrics file unreadable).', lanes: [] };
 }
 

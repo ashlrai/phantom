@@ -42,7 +42,7 @@ export interface LaneRewardLane {
   tokensPerVerifiedResult: number | null;
 }
 export interface LaneRewardV1 {
-  schema: typeof LANE_REWARD_SCHEMA; generatedAt: string; source: 'healthy' | 'missing' | 'degraded';
+  schema: typeof LANE_REWARD_SCHEMA; readOnly: true; generatedAt: string; source: 'healthy' | 'missing' | 'degraded';
   /** true when the ledger exceeded the bounded tail window; counts cover recent rows only. */
   truncated: boolean;
   weight: number; attempts: number; scored: number; unscored: number;
@@ -252,7 +252,7 @@ export async function readLaneReward(opts: {
   const nowMs = deps.nowMs();
   // Pin one observation time across every attempt's window inspection.
   const pinned: LaneRewardDeps = { ...deps, nowMs: () => nowMs };
-  const base: LaneRewardV1 = { schema: LANE_REWARD_SCHEMA,
+  const base: LaneRewardV1 = { schema: LANE_REWARD_SCHEMA, readOnly: true,
     generatedAt: new Date(Number.isFinite(nowMs) ? nowMs : Date.now()).toISOString(), source: 'healthy',
     truncated: ledger?.truncated ?? false,
     weight: LANE_REWARD_WEIGHT, attempts: 0, scored: 0, unscored: 0, meanReward: null, lanes: [],

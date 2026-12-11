@@ -138,7 +138,7 @@ export function createRunsHistoryApi(deps: RunsHistoryApiDeps = {}): ApiModule {
       let text: string | null = null;
       try { text = await readEvents(); } catch { text = null; }
       sendJson(res, 200, text === null
-        ? { v: 1, generatedAt: new Date().toISOString(), source: 'unavailable', windowMinutes: minutes, lanes: [], malformedLines: 0 }
+        ? { v: 1, readOnly: true, generatedAt: new Date().toISOString(), source: 'unavailable', windowMinutes: minutes, lanes: [], malformedLines: 0 }
         : laneEmptyStreaks(text, Date.now(), minutes));
       return true;
     }

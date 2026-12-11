@@ -53,6 +53,7 @@ export interface LaneYieldRow {
 }
 export interface LaneYieldReport {
   schema: 'fleet.lane-yield.v1';
+  readOnly: true;
   window_hours: number;
   /** false when the ledger could not be read; lanes is then empty and red false. */
   known: boolean;
@@ -71,7 +72,7 @@ export interface LaneYieldReport {
  */
 export async function fleetLaneYield(read: TaskCheckReader = readTaskCheckJobs, hours = 2, now = Date.now()): Promise<LaneYieldReport> {
   if (!Number.isFinite(hours) || hours <= 0) throw new RangeError('Hours must be positive.');
-  const report: LaneYieldReport = { schema: 'fleet.lane-yield.v1', window_hours: hours, known: false, red: false, lanes: [] };
+  const report: LaneYieldReport = { schema: 'fleet.lane-yield.v1', readOnly: true, window_hours: hours, known: false, red: false, lanes: [] };
   let raw: string | null;
   try { raw = await read(); } catch { raw = null; }
   if (raw === null) return report;

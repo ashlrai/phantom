@@ -108,7 +108,7 @@ describe('laneEmptyStreaks over the Nov 1 dispatch-events.log', () => {
   });
 
   it('answers an empty lane list on an empty log', () => {
-    expect(laneEmptyStreaks('', NOW)).toMatchObject({ source: 'ok', lanes: [], malformedLines: 0 });
+    expect(laneEmptyStreaks('', NOW)).toMatchObject({ v: 1, readOnly: true, source: 'ok', lanes: [], malformedLines: 0 });
   });
 
   it('clamps the window to 15..1440 minutes', () => {

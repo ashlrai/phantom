@@ -41,7 +41,7 @@ describe('cmdFleetLaneMerges', () => {
     const output = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdFleetLaneMerges(['--json'], deps(jobs))).toBe(0);
     const report = JSON.parse(String(output.mock.calls[0]![0]));
-    expect(report).toMatchObject({ schema: 'fleet.lane-merges.v1', hours: 24, source: 'healthy', limits: 'missing', malformed: 0, ledgerTruncated: false });
+    expect(report).toMatchObject({ schema: 'fleet.lane-merges.v1', readOnly: true, hours: 24, source: 'healthy', limits: 'missing', malformed: 0, ledgerTruncated: false });
     expect(report.lanes).toEqual([
       { lane: 'codex-personal', launches: 2, prs: 1, prUrls: ['ashlrai/phantom#7'], merges: 1, limit: null },
       { lane: 'devin', launches: 1, prs: 1, prUrls: ['ashlrai/phantom#9'], merges: 1, limit: null },
