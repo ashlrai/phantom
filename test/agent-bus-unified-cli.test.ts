@@ -1510,6 +1510,44 @@ describe('phm agents bus (unified)', () => {
     expect(await run(['wakes', '--all', '--key='])).toMatchObject({ code: 2, json: { error: 'invalid-argument' } });
   });
 
+  it('filters wakes by --repo', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+    const post = (id: string, body: unknown) =>
+      expect(appendBusInbox({ id, from: 'atlas', to: 'agent:nova', priority: 'P3', ttl: 60_000, body }, { root }).status).toBe('posted');
+    // The same bodies the inbox --repo read judges: a work.post body's own
+    // repo slug (matched case-insensitively), a repo-scoped claimKey on a
+    // work.result, and bodies naming no repo that never match.
+    post('wr-post', { kind: 'work.post', jobId: 'RQ-R-1', title: 't', repo: 'O/N',
+      claimKeys: ['repo:o/n'] });
+    post('wr-other', { kind: 'work.post', jobId: 'RQ-R-2', title: 't', repo: 'other/repo',
+      claimKeys: ['queue:RQ-R-2'] });
+    post('wr-result', { kind: 'work.result', jobId: 'RQ-R-1', claimKey: 'repo:o/n',
+      queueId: 'q', receiptId: 'r', outcome: 'complete' });
+    post('wr-note', { kind: 'note', text: 'plain' });
+    for (const id of ['wr-post', 'wr-other', 'wr-result', 'wr-note']) {
+      enqueueBusWake({ kind: 'bus.send', id, from: 'agent:atlas', to: 'agent:nova' }, { root: join(base, 'runs') });
+    }
+    const ids = (json: { wakes: { id: string }[] }) => json.wakes.map(w => w.id);
+    expect((await run(['wakes', 'nova', '--repo', 'o/n'])).json).toMatchObject({ matched: 2 });
+    expect(ids((await run(['wakes', 'nova', '--repo', 'o/n'])).json)).toEqual(['wr-post', 'wr-result']);
+    // The slug normalizes case on both sides of the comparison.
+    expect(ids((await run(['wakes', 'nova', '--repo', 'O/N'])).json)).toEqual(['wr-post', 'wr-result']);
+    expect(ids((await run(['wakes', 'nova', '--repo', 'other/repo'])).json)).toEqual(['wr-other']);
+    expect((await run(['wakes', 'nova', '--repo', 'absent/repo'])).json).toMatchObject({ matched: 0, wakes: [] });
+    // The repo filter composes with the other wakes filters.
+    expect((await run(['wakes', 'nova', '--repo', 'o/n', '--from', 'ghost'])).json)
+      .toMatchObject({ matched: 0, wakes: [] });
+    // The fleet-wide read resolves the same referent repo scopes.
+    expect((await run(['wakes', '--all', '--repo', 'o/n'])).json).toMatchObject({ matched: 2 });
+    expect(ids((await run(['wakes', '--all', '--repo', 'o/n'])).json)).toEqual(['wr-post', 'wr-result']);
+    // --repo takes the owner/name slug grammar; anything else is a usage error.
+    for (const bad of ['o', 'o/n extra', 'has space', '', 'o//n', '/o', 'o/']) {
+      expect(await run(['wakes', 'nova', '--repo', bad])).toMatchObject({ code: 2 });
+    }
+    expect(await run(['wakes', '--all', '--repo='])).toMatchObject({ code: 2 });
+  });
+
   it('filters inbox and channel reads by --priority', async () => {
     expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
     expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });

@@ -83,13 +83,13 @@ describe('fleet_agent_wakes argument parsing', () => {
       agent: 'agent:planner', since: '1800000000000', before: '1700000000000', job: 'RQ-9',
       from: 'agent:sender', excludeFrom: 'agent:bot', to: 'agent:recipient', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P0',
       contains: '  Parser   Fix ', id: 'm-9', thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status',
-      result: 'failed', key: 'repo:o/n', referent: 'resolved',
+      result: 'failed', key: 'repo:o/n', repo: 'AshlrAI/Phantom', referent: 'resolved',
     });
     expect(parsed).toEqual({
       agent: 'agent:planner', since: 1800000000000, before: 1700000000000, job: 'RQ-9',
       from: 'agent:sender', excludeFrom: 'agent:bot', to: 'agent:recipient', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P0',
       contains: 'parser fix', id: 'm-9', thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status',
-      result: 'failed', key: 'repo:o/n', referent: 'resolved',
+      result: 'failed', key: 'repo:o/n', repo: 'ashlrai/phantom', referent: 'resolved',
     });
   });
 
@@ -143,6 +143,9 @@ describe('fleet_agent_wakes argument parsing', () => {
       { agent: 'a', key: 'repo:o/n extra' }, { agent: 'a', key: 'path:o/n:../up' }, { agent: 'a', key: 'queue:' },
       { agent: 'a', key: 'pr:o/n#0' }, { agent: 'a', key: '' }, { agent: 'a', key: 'has space' },
       { agent: 'a', key: 5 }, { agent: 'a', key: null },
+      { agent: 'a', repo: 'o' }, { agent: 'a', repo: 'o/n extra' }, { agent: 'a', repo: 'has space' },
+      { agent: 'a', repo: '' }, { agent: 'a', repo: 'o//n' }, { agent: 'a', repo: '/o' }, { agent: 'a', repo: 'o/' },
+      { agent: 'a', repo: 5 }, { agent: 'a', repo: null },
       { agent: 'a', referent: 'unknown' }, { agent: 'a', referent: 'bogus' }, { agent: 'a', referent: '' },
       { agent: 'a', referent: 'RESOLVED' }, { agent: 'a', referent: 5 }, { agent: 'a', referent: null },
     ]) expect(parseFleetAgentWakesArgs(bad)).toBeNull();
@@ -157,9 +160,9 @@ describe('fleet_agent_wakes reader', () => {
       return okPage({ matched: 3 });
     };
     const result = await readFleetAgentWakes(
-      parseFleetAgentWakesArgs({ agent: 'planner', since: '1800000000000', before: '1700000000000', job: 'RQ-9', from: 'agent:sender', to: 'agent:recipient', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P1', thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status', result: 'complete', key: 'repo:o/n', referent: 'unresolved' })!,
+      parseFleetAgentWakesArgs({ agent: 'planner', since: '1800000000000', before: '1700000000000', job: 'RQ-9', from: 'agent:sender', to: 'agent:recipient', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P1', thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status', result: 'complete', key: 'repo:o/n', repo: 'AshlrAI/Phantom', referent: 'unresolved' })!,
       { read });
-    expect(seen).toEqual([['planner', 1800000000000, {}, { job: 'RQ-9', from: 'agent:sender', to: 'agent:recipient', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P1', before: 1700000000000, thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status', result: 'complete', key: 'repo:o/n', referent: 'unresolved' }]]);
+    expect(seen).toEqual([['planner', 1800000000000, {}, { job: 'RQ-9', from: 'agent:sender', to: 'agent:recipient', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P1', before: 1700000000000, thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status', result: 'complete', key: 'repo:o/n', repo: 'ashlrai/phantom', referent: 'unresolved' }]]);
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       status: 'ok', agent: 'planner', scope: 'identity', matched: 3, truncated: false,
@@ -269,6 +272,8 @@ describe('fleet_agent_wakes MCP tool', () => {
       .toMatchObject({ type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] });
     expect(tool?.inputSchema.properties?.['key'])
       .toMatchObject({ type: 'string' });
+    expect(tool?.inputSchema.properties?.['repo'])
+      .toMatchObject({ type: 'string' });
     expect(tool?.inputSchema.properties?.['referent'])
       .toMatchObject({ type: 'string', enum: ['resolved', 'unresolved'] });
   });
@@ -286,6 +291,8 @@ describe('fleet_agent_wakes MCP tool', () => {
     [{ agent: 'a', referent: 'unknown' }], [{ agent: 'a', referent: 'bogus' }], [{ agent: 'a', referent: 5 }],
     [{ agent: 'a', key: 'bogus' }], [{ agent: 'a', key: 'repo:' }], [{ agent: 'a', key: 'repo:o/n extra' }],
     [{ agent: 'a', key: 'path:o/n:../up' }], [{ agent: 'a', key: '' }], [{ agent: 'a', key: 5 }], [{ agent: 'a', key: null }],
+    [{ agent: 'a', repo: 'o' }], [{ agent: 'a', repo: 'o/n extra' }], [{ agent: 'a', repo: '' }],
+    [{ agent: 'a', repo: 'o//n' }], [{ agent: 'a', repo: 5 }], [{ agent: 'a', repo: null }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const agentWakes = vi.fn();
     const client = await connect({ status: async () => ({}), loop: async () => ({}), agentWakes });
