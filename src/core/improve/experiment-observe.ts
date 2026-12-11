@@ -25,20 +25,23 @@
  * tally reports). Jobs still in flight — or whose verdict rows aged out
  * of the retained tail — stay `unfinished`, never guessed complete.
  *
- * What this report deliberately does NOT compute: `observedDelta`. The
- * record's `metric.name` is a free-text declaration with no registry
- * mapping it to a measured column, so inventing a delta would fabricate
- * evidence. The report echoes the declared metric verbatim and — since
- * the expand event's observedDelta is candidate-minus-control over a
- * measured column — reports every measured column's own candidate-minus-
- * control difference under `arms.deltas`, each with the column's
- * evidence denominator per arm and null unless BOTH arms recorded the
- * column. Which column the declared metric names (or whether the delta
- * comes from a measurement the jobs ledger does not carry at all) stays
- * the caller's judgment, exactly as before; the report removes only the
- * hand arithmetic, never the semantic choice. windowComplete and
- * guardrailBreaches stay caller-supplied for the same reason — no fold
- * can decide them.
+ * What this report deliberately does NOT compute: `observedDelta` as a
+ * verdict. The record's `metric.name` is a free-text declaration, so
+ * inventing a delta would fabricate evidence — but the name is not
+ * always unresolvable. experimentMetricColumn maps the spellings that
+ * unambiguously name one of the four measured columns onto that column
+ * (merge-rate → merge_rate, ci-first-pass → ci_first_pass_rate, and so
+ * on); the report then surfaces the resolution as
+ * `experiment.metric_column` and the column's own delta row as
+ * `arms.metric_delta` — the observedDelta candidate with its per-arm
+ * denominators, never the event's value. A name outside the registry
+ * resolves null and the semantic choice stays the caller's, exactly as
+ * before; windowComplete and guardrailBreaches stay caller-supplied
+ * for the same reason — no fold can decide them. The registry is
+ * intentionally narrow: only spellings that literally name the
+ * column's statistic resolve, so 'cost-per-merge' or 'time-to-merge'
+ * (different statistics than the columns they resemble) stay null
+ * rather than borrowing an unrelated delta.
  *
  * Queue-side coverage: `labeled_outcomes` counts only ledger rows that
  * already carry the ab= label, so a zero there is ambiguous — either the
@@ -187,6 +190,15 @@ export interface ExperimentObserveReport {
     digest: string;
     /** The record's declared metric, echoed verbatim — no measured delta is invented. */
     metric: ExperimentRecord['metric'];
+    /**
+     * The measured arm-tally column the declared metric.name resolves to
+     * through experimentMetricColumn — the column whose arms.deltas row
+     * (and arms.metric_delta) is the expand event's observedDelta
+     * candidate. Null when the name is not one the registry recognizes:
+     * the metric may measure evidence the jobs ledger does not carry,
+     * and the column choice then stays the caller's.
+     */
+    metric_column: ExperimentArmDelta['column'] | null;
     allocation: {
       minCompletedPerArm: number;
       canaryPermille: number;
@@ -241,15 +253,19 @@ export interface ExperimentObserveReport {
    * 'candidate' nor 'control' (including a missing arm label) —
    * unexpected exposure surfaced honestly, never folded into an arm.
    * `deltas` is the candidate-minus-control difference per measured
-   * column over those same two arms — see ExperimentArmDelta; it is
-   * evidence for the expand event's observedDelta, never the event's
-   * value itself (the metric-name→column choice stays with the caller).
+   * column over those same two arms — see ExperimentArmDelta;
+   * `metric_delta` is the deltas row for experiment.metric_column (the
+   * observedDelta candidate with its denominators), null when the
+   * declared metric name resolved to no column. Neither is the expand
+   * event's observedDelta value itself — windowComplete and
+   * guardrailBreaches stay caller-supplied.
    */
   arms: {
     candidate: ExperimentArmEvidence;
     control: ExperimentArmEvidence;
     other: ExperimentArmTally[];
     deltas: ExperimentArmDelta[];
+    metric_delta: ExperimentArmDelta | null;
   } | null;
 }
 
@@ -420,6 +436,51 @@ function armEvidence(
 const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;
 
 /**
+ * The measured arm-tally columns an expand event's observedDelta can be
+ * computed over — the same four rows arms.deltas reports. The alias
+ * table maps normalized metric-name spellings onto them; normalization
+ * lowercases and strips every non-alphanumeric character, so 'merge-rate',
+ * 'merge_rate' and 'Merge Rate' all land on 'mergerate'.
+ *
+ * The table is deliberately narrow — a name resolves only when it
+ * literally spells the column's statistic. 'cost-per-merge',
+ * 'tokens-per-merge' and 'time-to-merge' name different statistics than
+ * the cost/wall/merge columns they resemble (per-merge conditioning the
+ * columns do not apply) and stay unresolved; 'durable-completions-
+ * per-assignment' names evidence the jobs ledger does not carry at all.
+ * An unrecognized name resolves null — the metric may measure something
+ * external, and borrowing a column's delta for it would fabricate the
+ * expand event's evidence.
+ */
+const METRIC_COLUMN_ALIASES: ReadonlyMap<string, ExperimentArmDelta['column']> = new Map([
+  // merge_rate — held merges over resolved merge verdicts.
+  ['mergerate', 'merge_rate'],
+  ['heldmergerate', 'merge_rate'],
+  // ci_first_pass_rate — recorded CI first-pass verdicts over known.
+  ['cifirstpassrate', 'ci_first_pass_rate'],
+  ['cifirstpass', 'ci_first_pass_rate'],
+  ['cipassrate', 'ci_first_pass_rate'],
+  // cost_usd_mean — mean recorded cost_usd over outcomes that recorded one.
+  ['costusdmean', 'cost_usd_mean'],
+  ['meancostusd', 'cost_usd_mean'],
+  // wall_s_mean — mean recorded wall_s over outcomes that recorded one.
+  ['wallsmean', 'wall_s_mean'],
+  ['walltimemean', 'wall_s_mean'],
+  ['meanwalltime', 'wall_s_mean'],
+]);
+
+/**
+ * Resolve a declared metric.name to the measured arm-tally column whose
+ * candidate-minus-control delta is the expand event's observedDelta
+ * candidate. Null when the name is not one the registry recognizes —
+ * unknown stays unknown, and the semantic choice stays the caller's.
+ */
+export function experimentMetricColumn(name: string): ExperimentArmDelta['column'] | null {
+  const normalized = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
+  return METRIC_COLUMN_ALIASES.get(normalized) ?? null;
+}
+
+/**
  * Candidate-minus-control over each measured arm-tally column. The
  * column's own denominator rides along per arm (resolved for
  * merge_rate — its rate divides held by resolved — and the column's
@@ -487,17 +548,20 @@ export async function observeExperiment(opts: {
   const labeled = read.state === 'read' ? read.outcomes.filter((o) => o.ab === opts.id) : [];
   const queueStamps = await queueStampCoverage({ experimentId: opts.id, runsDir: opts.runsDir }).catch(() => EMPTY_QUEUE_STAMPS);
 
+  const metricColumn = experimentMetricColumn(record.metric.name);
   let arms: ExperimentObserveReport['arms'] = null;
   if (read.state === 'read') {
     const cells = foldExperimentArms(labeled);
     const cellFor = (arm: string) => cells.find((c) => c.arm === arm);
     const candidate = armEvidence('candidate', labeled, cellFor('candidate'), record.allocation.minCompletedPerArm);
     const control = armEvidence('control', labeled, cellFor('control'), record.allocation.minCompletedPerArm);
+    const deltas = armDeltas(candidate, control);
     arms = {
       candidate,
       control,
       other: cells.filter((c) => c.arm !== 'candidate' && c.arm !== 'control'),
-      deltas: armDeltas(candidate, control),
+      deltas,
+      metric_delta: metricColumn === null ? null : deltas.find((d) => d.column === metricColumn) ?? null,
     };
   }
 
@@ -513,6 +577,7 @@ export async function observeExperiment(opts: {
       candidatePermille: authorizedCandidatePermille(record),
       digest: experimentRecordDigest(record),
       metric: { ...record.metric },
+      metric_column: metricColumn,
       allocation: {
         minCompletedPerArm: record.allocation.minCompletedPerArm,
         canaryPermille: record.allocation.canaryPermille,
