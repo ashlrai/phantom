@@ -6,7 +6,7 @@
  * changes only; bump the version otherwise.
  */
 import type { NotifyChannel } from './owner-channel.js';
-import type { WorkState } from './work-state-contract.js';
+import type { WorkItemState } from './work-item-state.js';
 
 export type { NotifyChannel };
 
@@ -25,7 +25,7 @@ export const NOTIFY_RULE_TYPES = ['decision', 'incident', 'texts-digest', 'diges
 export type NotifyRuleType = typeof NOTIFY_RULE_TYPES[number];
 
 /** Status words pass through routing exactly as written. */
-export const NOTIFY_STATUS_WORDS = ['RECEIVED', 'ASSIGNED', 'RUNNING', 'BLOCKED', 'VERIFIED'] as const satisfies readonly WorkState[];
+export const NOTIFY_STATUS_WORDS = ['RECEIVED', 'ASSIGNED', 'RUNNING', 'BLOCKED', 'VERIFIED'] as const satisfies readonly WorkItemState[];
 
 export interface NotifyRuleRow {
   type: NotifyRuleType;
