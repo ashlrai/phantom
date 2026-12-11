@@ -2055,6 +2055,7 @@
     "src/core/knowledge/wiki/system-map.ts",
     "src/core/knowledge/wiki/types.ts",
     "src/core/leader/delivery-receipts.ts",
+    "src/core/learn/eval-gate.ts",
     "src/core/learn/experiments.ts",
     "src/core/learn/harness-digest-reader.ts",
     "src/core/learn/harness-outcomes.ts",
