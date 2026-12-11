@@ -144,6 +144,7 @@ describe('ashlr_agent_bus_work_claims registration', () => {
         from: { type: 'string' }, excludeFrom: { type: 'string' },
         to: { type: 'string' }, with: { type: 'string' },
         channel: { type: 'string' }, topic: { type: 'string' },
+        priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] },
       },
     });
   });
@@ -175,6 +176,9 @@ describe('ashlr_agent_bus_work_claims argument gates', () => {
       // `bodyKind` takes the same printable routing-label bound `id`/`job`
       // validate under — the kind discriminator is matched verbatim.
       { bodyKind: 'has space' }, { bodyKind: '' }, { bodyKind: 'x'.repeat(129) }, { bodyKind: 5 }, { bodyKind: null },
+      // `priority` takes the same P0..P3 band vocabulary every bus read's
+      // `--priority` validates — the closed enum, never a wider string.
+      { priority: 'P4' }, { priority: 'p1' }, { priority: '' }, { priority: 1 }, { priority: null },
     ];
     for (const args of bad) {
       const result = await callNativeTool(NAME, args);
@@ -331,6 +335,21 @@ describe('ashlr_agent_bus_work_claims read', () => {
     // match, and a case-differing needle never widens it.
     expect((await read({ bodyKind: 'work.post' })).claims).toEqual([]);
     expect((await read({ bodyKind: 'Note' })).claims).toEqual([]);
+  });
+
+  it('filters by priority on the leased envelope\'s own band', async () => {
+    const urgent = appendBusInbox({ id: 'env-p0', from: 'planner', to: 'worker', priority: 'P0',
+      ttl: 3_600_000, body: 'work' }, { root: fleetRoot, now: () => NOW - 5_000 });
+    expect(urgent.status).toBe('posted');
+    acquire('env-p0', 'worker');
+    // The seeded rows' P1 envelopes stay out of the P0 read — the same
+    // exact-band verdict every sibling bus read's --priority applies.
+    seedClaim('env-plain', 'worker', { receivedAt: NOW - 4_000 });
+    const byPriority = await read({ priority: 'P0' });
+    expect(byPriority.claims.map(row => row.id)).toEqual(['env-p0']);
+    expect(byPriority.claims[0]!.message).toMatchObject({ status: 'resolved', priority: 'P0' });
+    // A well-formed band nothing carries is an honest empty match.
+    expect((await read({ priority: 'P3' })).claims).toEqual([]);
   });
 
   it('keeps unavailable honest — a damaged journal never reads as an empty list', async () => {

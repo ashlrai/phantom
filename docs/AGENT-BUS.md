@@ -2102,7 +2102,7 @@ passes a degraded source through untouched.
 [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>]
 [--job <id>] [--key <claimKey>] [--body-kind <kind>] [--from <agent>] [--exclude-from <agent>]
 [--to <agent>]
-[--with <agent>] [--channel <name>] [--topic <topic>]
+[--with <agent>] [--channel <name>] [--topic <topic>] [--priority P0..P3]
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
 [--contains <text>] [--limit <1-1024>] [--frame <cli>]` reads the durable
 per-envelope
@@ -2165,7 +2165,11 @@ filters apply — a `group:` address resolving to no identity, so
 room-addressed mail answers `--channel`/`--topic`, never `--to`/`--with`.
 A row whose message cannot be resolved names no provable endpoint and
 never satisfies a routing filter — unknown stays out of every verdict,
-`excludeFrom` included. `--since`/`--before` bound `receivedAt` as the same
+`excludeFrom` included. `--priority` keeps only rows whose leased
+envelope carried this exact P0..P3 band under the same
+`envelope.priority` equality every bus read's `--priority` applies — a
+row whose message cannot be resolved names no provable band and never
+matches either. `--since`/`--before` bound `receivedAt` as the same
 `[since, before)` window every bus read applies, and
 `--owner`/`--exclude-owner` resolve through the identity registry under
 the same label rule `claim list` and `work statuses` apply — a ref
@@ -2185,8 +2189,8 @@ bound every other bus `--frame` read applies. `source` stays honest —
 unknown, never an invented empty journal. `fleet_work_claims` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_claims` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkClaims` projection
-off one shared parser — `state`/`owner`/`excludeOwner`/`id`/`job`/`key`/`from`/
-`excludeFrom`/`to`/`with`/`channel`/`topic`/`since`/
+off one shared parser — `state`/`owner`/`excludeOwner`/`id`/`job`/`key`/`bodyKind`/`from`/
+`excludeFrom`/`to`/`with`/`channel`/`topic`/`priority`/`since`/
 `before`/`contains`/`limit` the same filters under the same validation —
 so an MCP-connected agent audits its own claim history on either surface
 without shelling out to `phm`; it accepts no caller root or path and

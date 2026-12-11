@@ -464,6 +464,52 @@ describe('listBusWorkClaims', () => {
     expect(listBusWorkClaims({ root, now: NOW, bodyKind: '' })).toMatchObject({ status: 'invalid' });
   });
 
+  it('filters by --priority on the leased envelope\'s own band', () => {
+    const root = tempDir('bus-claims-');
+    /** Post one envelope at `priority` and claim it for worker-a. */
+    const claimed = (id: string, priority: 'P0' | 'P1' | 'P2'): void => {
+      const res = appendBusInbox({ id, from: 'planner', to: 'worker', priority, ttl: 3_600_000, body: 'work' },
+        { root, now: () => NOW - 5_000 });
+      expect(res.status).toBe('posted');
+      now = NOW;
+      acquire(root, id, 'worker-a');
+      now = NOW;
+    };
+    claimed('msg-p0', 'P0');
+    claimed('msg-p1', 'P1');
+    claimed('msg-p2', 'P2');
+    // The exact band keeps only the rows whose leased envelope carried it —
+    // the same envelope.priority equality every sibling --priority applies.
+    expect(listBusWorkClaims({ root, now: NOW, priority: 'P0' }))
+      .toMatchObject({ status: 'ok', claims: [{ id: 'msg-p0' }] });
+    const p2 = listBusWorkClaims({ root, now: NOW, priority: 'P2' });
+    if (p2.status !== 'ok') throw new Error('expected ok');
+    expect(p2.claims.map(row => row.id)).toEqual(['msg-p2']);
+    // A well-formed band nothing carries is an honest empty match.
+    expect(listBusWorkClaims({ root, now: NOW, priority: 'P3' }))
+      .toMatchObject({ status: 'ok', claims: [] });
+    // The resolved message carries the band the filter matched.
+    const row = claimsOf(listBusWorkClaims({ root, now: NOW, priority: 'P0' }))[0]!;
+    expect(row.message).toMatchObject({ status: 'resolved', priority: 'P0' });
+    // A row whose pinned generation is gone names no provable band and
+    // never satisfies the filter — unknown stays out.
+    const gone = appendBusInbox({ id: 'msg-gone', from: 'planner', to: 'worker', priority: 'P0',
+      ttl: 1_000, body: 'work' }, { root, now: () => NOW - 5_000 });
+    expect(gone.status).toBe('posted');
+    now = NOW - 4_500;
+    acquire(root, 'msg-gone', 'worker-a');
+    now = NOW;
+    const withGone = listBusWorkClaims({ root, now: NOW, priority: 'P0' });
+    if (withGone.status !== 'ok') throw new Error('expected ok');
+    expect(withGone.claims.map(row => row.id)).toEqual(['msg-p0']);
+    // Malformed values are invalid before any store read — the same
+    // P0..P3 vocabulary every bus read's --priority validates under.
+    expect(listBusWorkClaims({ root, now: NOW, priority: 'P4' as never }))
+      .toMatchObject({ status: 'invalid' });
+    expect(listBusWorkClaims({ root, now: NOW, priority: 'p0' as never }))
+      .toMatchObject({ status: 'invalid' });
+  });
+
   it('degrades message annotations to unavailable when the bus store cannot be read', () => {
     const root = tempDir('bus-claims-');
     seedClaim(root, 'msg-1', 'worker', { receivedAt: NOW - 5_000 });
@@ -616,6 +662,29 @@ describe('agents bus work claims', () => {
     // printable routing-label grammar --id/--job validate under.
     expect(await cli(['work', 'claims', '--body-kind', 'has space'])).toMatchObject({ code: 2 });
     expect(await cli(['work', 'claims', '--body-kind', 'x'.repeat(129)])).toMatchObject({ code: 2 });
+  });
+
+  it('filters by --priority on the leased envelope\'s own band', async () => {
+    const posted = appendBusInbox({ id: 'msg-prio-cli', from: 'planner', to: 'worker', priority: 'P0',
+      ttl: 3_600_000, body: 'work' }, { root, now: () => NOW - 5_000 });
+    expect(posted.status).toBe('posted');
+    now = NOW;
+    expect(mutateBusWorkClaim({ action: 'acquire', id: 'msg-prio-cli', owner: 'worker-cli',
+      leaseMs: 60_000, root }).status).toBe('acquired');
+    now = NOW;
+    // The plain claim's P1 envelope stays out of the P0 read — the same
+    // exact-band verdict every sibling bus read's --priority applies.
+    seedClaim(root, 'msg-plain-cli', 'worker-cli', { receivedAt: NOW - 3_000 });
+    const byPriority = await cli(['work', 'claims', '--priority', 'P0']);
+    expect(byPriority.code).toBe(0);
+    expect(byPriority.json.claims.map((row: { id: string }) => row.id)).toEqual(['msg-prio-cli']);
+    const absent = await cli(['work', 'claims', '--priority', 'P3']);
+    expect(absent.code).toBe(0);
+    expect(absent.json.claims).toEqual([]);
+    // A malformed --priority is a usage error — the same P0..P3 vocabulary
+    // every bus read's --priority validates under.
+    expect(await cli(['work', 'claims', '--priority', 'P4'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'claims', '--priority', 'p0'])).toMatchObject({ code: 2 });
   });
 
   it('frames the list as untrusted data and reports usage errors', async () => {
