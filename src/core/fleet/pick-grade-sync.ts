@@ -33,7 +33,15 @@
  *   - COVERAGE GUARD. The jobs tail is bounded (16 MiB); when its first dated
  *     row is newer than a pick's window start, early-window evidence may
  *     have been cut and the grade defers rather than scoring a partial
- *     window as a miss. A pick funded before the retained tail can never be
+ *     window as a miss. Because jobs.jsonl only grows, a fixed bound would
+ *     eventually push every open pick's funding time out of the retained
+ *     tail and freeze grading for good, so when the shared bound cannot
+ *     prove a still-ungraded pick's window the pass escalates through
+ *     PICK_GRADE_TAIL_STEPS — wider specialized reads of the same ledger —
+ *     before deferring. The escalation is self-limiting: it fires only
+ *     while a needs-grade pick is coverage-blocked, and grading that pick
+ *     clears the block, so the common pass keeps the cheap shared bound. A
+ *     pick funded before even the widest retained coverage can never be
  *     proven — it stays ungraded, which is the honest answer.
  *   - features = { mergeRate }: the recorded smoothed merge prior is the only
  *     calibrated [0,1] probability picks.jsonl stores. score/predictedValue
@@ -53,13 +61,13 @@ import {
   ledgerOutcomeState,
 } from './jobs-ledger-dialect.js';
 import {
-  formatPickAccuracyLine, GRADE_WINDOWS, runPickGrader,
+  formatPickAccuracyLine, GRADE_WINDOWS, pickGraderPaths, readGrades, runPickGrader,
   type GradeWindow, type PickRecord, type PickSignals,
 } from './pick-grader.js';
 import { frictionLedgerPath } from './friction-ledger.js';
 import { hasRevertEvidence } from './slot-yield.js';
 import {
-  readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE,
+  readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELATIVE,
   type LedgerReadState, type LedgerTailRead,
 } from '../router/outcomes.js';
 
@@ -69,6 +77,17 @@ const SKEW_MS = 300_000;
 const GITHUB_PULL_URL = /^https:\/\/github\.com\/([^/?#\s]+)\/([^/?#\s]+)\/pull\/([1-9]\d*)\/?$/i;
 /** Same identifier alphabet the reward writer and grader pick ids use. */
 const PICK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+/**
+ * Wider jobs-ledger bounds the grading fold escalates through, in order,
+ * when the shared ROUTER_OUTCOME_LEDGER_LIMIT tail is truncated AND a
+ * still-ungraded pick's window start falls before the retained coverage —
+ * the specialized read that keeps the 7d grading horizon provable as the
+ * fleet ledger grows. Each step is still a bounded tail read and reports
+ * its own truncation honestly; the widest step defers rather than scoring
+ * a partial window. The steps are absolute so a small injected
+ * `jobsTailBytes` in tests exercises the same ladder.
+ */
+export const PICK_GRADE_TAIL_STEPS = [64 * 1024 * 1024, 256 * 1024 * 1024] as const;
 
 export interface PickJobEvidence {
   /** Stamps of MERGED-resolved rows (mergedAt-preferring via ledgerEventTs). */
@@ -228,11 +247,29 @@ export interface PickGradeSyncOptions {
   picksPath?: string;
   /** Injected jobs-ledger tail text; skips the jobs.jsonl read when set. */
   jobsText?: string;
+  /**
+   * Byte bound for the jobs-ledger tail read; defaults to the shared
+   * ROUTER_OUTCOME_LEDGER_LIMIT. The grading path escalates through
+   * PICK_GRADE_TAIL_STEPS past it only while a needs-grade pick is
+   * coverage-blocked. Tests inject a small bound to exercise truncation.
+   */
+  jobsTailBytes?: number;
   /** Grader home for ~/.ashlr/picks; defaults to the OS home (tests relocate HOME). */
   home?: string;
   /** Friction ledger the 7d close writes; defaults to frictionLedgerPath(home). */
   frictionPath?: string;
   now?: () => Date;
+}
+
+/**
+ * True when `pick` still has an elapsed grading window with no recorded
+ * grade — the only picks whose jobs-ledger coverage the escalation should
+ * chase. `done` is the grader's `${pickId}:${window}` done-set read back
+ * from grades.jsonl, so an already-graded pick never forces a wider read.
+ */
+function needsGrade(pick: PickRecord, done: ReadonlySet<string>, nowMs: number): boolean {
+  return (Object.keys(GRADE_WINDOWS) as GradeWindow[])
+    .some((w) => nowMs - pick.pickedAt >= GRADE_WINDOWS[w] && !done.has(`${pick.id}:${w}`));
 }
 
 export interface PickGradeSyncResult {
@@ -241,6 +278,13 @@ export interface PickGradeSyncResult {
   jobsPath: string;
   /** True when the jobs tail dropped older bytes — deferred picks may never grade. */
   jobsTruncated: boolean;
+  /**
+   * Byte bound of the jobs-ledger tail read this pass folded — the shared
+   * ROUTER_OUTCOME_LEDGER_LIMIT, or a PICK_GRADE_TAIL_STEPS step when
+   * coverage-blocked picks forced an escalation. Null when the ledger
+   * text was injected or the pass errored before reading.
+   */
+  jobsTailBytes: number | null;
   /** Grader pick records parsed from picks.jsonl. */
   picks: number;
   /** picks.jsonl rows skipped as malformed or ungradable. */
@@ -259,7 +303,7 @@ function emptyResult(
   state: PickGradeSyncResult['state'], jobsPath: string,
 ): PickGradeSyncResult {
   return {
-    state, jobsPath, jobsTruncated: false, picks: 0, picksSkipped: 0, picksTruncated: false,
+    state, jobsPath, jobsTruncated: false, jobsTailBytes: null, picks: 0, picksSkipped: 0, picksTruncated: false,
     newGrades: 0, frictionClosed: [], line: formatPickAccuracyLine([]),
   };
 }
@@ -277,16 +321,42 @@ export async function syncPickGrades(opts: PickGradeSyncOptions = {}): Promise<P
   const home = opts.home ?? homedir();
   const nowMs = (opts.now ?? (() => new Date()))().getTime();
   try {
-    const jobs: LedgerTailRead = opts.jobsText !== undefined
+    const baseBound = opts.jobsTailBytes ?? ROUTER_OUTCOME_LEDGER_LIMIT;
+    let jobsTailBytes: number | null = opts.jobsText !== undefined ? null : baseBound;
+    let jobs: LedgerTailRead = opts.jobsText !== undefined
       ? { state: 'read', text: opts.jobsText, truncated: false }
-      : await readLedgerTail(jobsPath);
+      : await readLedgerTail(jobsPath, baseBound);
     // A missing or unreadable picks journal just means nothing was funded;
     // runPickGrader still returns the standing accuracy line from prior grades.
     const picksRead = await readLedgerTail(picksPath);
     const { picks, skipped } = picksRead.state === 'read'
       ? selectorPickRecords(picksRead.text)
       : { picks: [] as PickRecord[], skipped: 0 };
-    const fold = jobs.state === 'read' ? foldPickGradeEvidence(jobs.text, nowMs) : null;
+    let fold = jobs.state === 'read' ? foldPickGradeEvidence(jobs.text, nowMs) : null;
+
+    // Coverage escalation: while the retained tail is truncated and a
+    // still-ungraded pick's window start precedes its first dated row,
+    // re-read at the next wider bound so the 7d grading horizon stays
+    // provable as the append-only ledger grows. Grading the blocked pick
+    // clears the condition, so the common pass keeps the shared bound; a
+    // pick funded before even the widest retained coverage still defers.
+    if (opts.jobsText === undefined && jobs.state === 'read' && jobs.truncated && fold !== null) {
+      const done = new Set(readGrades(pickGraderPaths(home).grades).map((g) => `${g.pickId}:${g.window}`));
+      for (const bound of PICK_GRADE_TAIL_STEPS) {
+        if (bound <= (jobsTailBytes ?? 0)) continue;
+        const start = fold.coverageStartMs;
+        const blocked = picks.some((p) => needsGrade(p, done, nowMs)
+          && (start === null || p.pickedAt < start));
+        if (!blocked) break;
+        const wider = await readLedgerTail(jobsPath, bound);
+        if (wider.state !== 'read') break;
+        jobs = wider;
+        fold = foldPickGradeEvidence(wider.text, nowMs);
+        jobsTailBytes = bound;
+        if (!wider.truncated) break;
+      }
+    }
+
     const run = runPickGrader({
       home,
       picks,
@@ -300,6 +370,7 @@ export async function syncPickGrades(opts: PickGradeSyncOptions = {}): Promise<P
     return {
       state: jobs.state, jobsPath,
       jobsTruncated: jobs.state === 'read' ? jobs.truncated : false,
+      jobsTailBytes,
       picks: picks.length, picksSkipped: skipped,
       picksTruncated: picksRead.state === 'read' ? picksRead.truncated : false,
       newGrades: run.newGrades.length, frictionClosed: run.frictionClosed, line: run.line,

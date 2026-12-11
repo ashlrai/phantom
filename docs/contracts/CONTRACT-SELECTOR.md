@@ -65,10 +65,14 @@ step to `~/.ashlr/picks/weights.json` (advisory; nothing routes on it yet),
 and a 7d grade with realized >= 0.5 closes the pick's `friction_id` ledger
 item with reason `grader-7d` — the only automatic close. A pick whose
 window starts before the retained jobs tail's first dated row defers rather
-than scoring a partial window as a miss, so picks older than the tail's
-coverage stay ungraded. `--json` reports `grading` (`state`, `picks`,
-`newGrades`, `frictionClosed`, `line`); text mode prints the accuracy line
-on stderr. `--dry-run` grades nothing.
+than scoring a partial window as a miss. Because the ledger only grows, the
+grading read escalates through wider specialized bounds
+(`src/core/fleet/pick-grade-sync.ts` `PICK_GRADE_TAIL_STEPS`) while a
+still-ungraded pick is coverage-blocked, so the 7d horizon stays provable;
+a pick funded before even the widest retained coverage stays ungraded.
+`--json` reports `grading` (`state`, `picks`, `newGrades`,
+`frictionClosed`, `line`, `jobsTailBytes` — the bound the fold read);
+text mode prints the accuracy line on stderr. `--dry-run` grades nothing.
 
 ## Funding
 
