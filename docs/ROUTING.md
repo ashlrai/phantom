@@ -4699,7 +4699,20 @@ stay `null`. Disagreements, insufficient support, per-`(repo, task_class,
 work_class)` summaries and off-policy IPS/SNIPS/ESS estimates (with
 unsupported rows counted separately) are reported alongside a
 `promotion_gate` requiring prospective
-matched evidence before any live routing change. An unfiltered report
+matched evidence before any live routing change. The `outcomes` block
+also carries the disagreement counterfactual the gate's matched-evidence
+question actually asks: `disagreed_shadow_cohort_known` counts supported
+disagreements whose shadow pick's lane resolved at least one outcome in
+the same `(repo, work_class)` cohort, `disagreed_shadow_cohort_resolved`
+the resolved outcomes behind those rates, and
+`disagreed_shadow_cohort_good_rate` their mean realized good-rate —
+the freshest retained-window read of how the shadow pick's lane
+demonstrably performs on the work it would have been routed, to weigh
+against `disagreed_live_good_rate` (what the live lane actually
+resolved on the disagreed jobs themselves). All three stay honest when
+coverage is absent: `known` is a count, `resolved` an outcome depth,
+and the rate `null` — never zero — when no disagreed record had a
+measurable same-cohort rate. An unfiltered report
 (no `--policy`) blends every registered policy's records into one tally
 set — descriptive only, since the off-policy estimate mixes heterogeneous
 behavior policies — so it also carries `shadow_policies`, the same

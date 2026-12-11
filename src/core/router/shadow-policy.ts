@@ -197,6 +197,35 @@ export interface ShadowPolicyReport {
   outcomes: {
     resolved: number; unknown: number; live_good_rate: number | null;
     agreed_good_rate: number | null; disagreed_live_good_rate: number | null;
+    /**
+     * Supported disagreed records whose shadow pick's lane carried at
+     * least one resolved outcome in the same (repo, work_class)
+     * cohort — the counterfactual coverage count: how many
+     * disagreements have a realized same-cohort rate to compare
+     * disagreed_live_good_rate against. A record whose shadow lane
+     * never ran resolved work in that cohort contributes nothing —
+     * unknown stays uncounted, never zero.
+     */
+    disagreed_shadow_cohort_known: number;
+    /**
+     * Resolved cohort outcomes the shadow-pick rates were computed
+     * over, summed across the known records' cohort cells — the
+     * evidence depth behind disagreed_shadow_cohort_good_rate.
+     */
+    disagreed_shadow_cohort_resolved: number;
+    /**
+     * Mean per-record realized good-rate of the shadow pick's lane
+     * over the retained outcome window — the same (repo, work_class,
+     * lane) grouping evaluateShadowPolicy ranks on, folded at report
+     * time so the rate reflects the freshest resolved evidence rather
+     * than the decision-time lane_stats snapshot. Read against
+     * disagreed_live_good_rate (what the live lane actually resolved
+     * on the disagreed jobs themselves), it is the report's realized
+     * counterfactual: how the shadow pick's lane demonstrably performs
+     * on the work the policy would have routed to it. Null when no
+     * disagreed record had measurable cohort coverage.
+     */
+    disagreed_shadow_cohort_good_rate: number | null;
   };
   off_policy: ShadowOffPolicySummary;
   by_task_class: ShadowTaskClassGroup[];
@@ -818,7 +847,7 @@ export async function buildShadowPolicyReport(opts: { runsDir?: string; policy?:
       schema: SHADOW_POLICY_REPORT_SCHEMA, advisory: true, dispatched: false, policy: opts.policy ?? null,
       state: tail.state, truncated: false, path, invalid_rows: 0, total_decisions: 0, agreed: 0, disagreed: 0,
       insufficient_support: 0, no_candidates: 0,
-      outcomes: { resolved: 0, unknown: 0, live_good_rate: null, agreed_good_rate: null, disagreed_live_good_rate: null },
+      outcomes: { resolved: 0, unknown: 0, live_good_rate: null, agreed_good_rate: null, disagreed_live_good_rate: null, disagreed_shadow_cohort_known: 0, disagreed_shadow_cohort_resolved: 0, disagreed_shadow_cohort_good_rate: null },
       off_policy: { observations: 0, supported_rows: 0, unsupported_rows: 0, ips: null, snips: null, effective_sample_size: null, max_weight: null },
       by_task_class: [], promotion_gate: gate,
     };
@@ -833,8 +862,26 @@ export async function buildShadowPolicyReport(opts: { runsDir?: string; policy?:
   }
   const outcomesRead = await readRouterOutcomes({ runsDir });
   const outcomeByJob = new Map(outcomesRead.outcomes.map(o => [o.job_id, o]));
+  // Realized cohort tallies for the shadow-pick counterfactual: the same
+  // (repo, work_class, lane) grouping evaluateShadowPolicy ranks on,
+  // folded once over the retained outcomes so each disagreed record's
+  // shadow-lane rate is an O(1) lookup. An outcome with no recorded
+  // repo or lane never joins a policy cohort and indexes nothing; an
+  // unresolved outcome contributes to neither count.
+  const cohortIndex = new Map<string, { good: number; resolved: number }>();
+  for (const o of outcomesRead.outcomes) {
+    if (o.repo === null || o.lane === null) continue;
+    const { outcome } = classifyOutcome(o);
+    if (outcome === null) continue;
+    const key = JSON.stringify([o.repo, o.work_class, o.lane]);
+    const cell = cohortIndex.get(key) ?? { good: 0, resolved: 0 };
+    cell.resolved += 1;
+    if (outcome === 'good') cell.good += 1;
+    cohortIndex.set(key, cell);
+  }
   let agreed = 0, disagreed = 0, insufficientSupport = 0, noCandidates = 0;
   let resolved = 0, unknown = 0, goodTotal = 0, agreedRes = 0, agreedGood = 0, disagreedRes = 0, disagreedGood = 0;
+  let shadowCohortKnown = 0, shadowCohortResolved = 0, shadowCohortRateSum = 0;
   const offRows: { eligible: string[]; action: string; targetLane: string; reward: number; behavior: Record<string, number> | null }[] = [];
   const groups = new Map<string, { repo: string; task_class: string; work_class: ShadowWorkClass | null; decisions: number; agreed: number; disagreed: number; insufficient_support: number; resolved: number; unknown: number; good: number }>();
 
@@ -850,6 +897,22 @@ export async function buildShadowPolicyReport(opts: { runsDir?: string; policy?:
     const joined = rec.job !== null ? outcomeByJob.get(rec.job) : undefined;
     const matched = joined && (joined.repo === null || joined.repo === rec.repo) ? joined : undefined;
     const { reward } = matched ? classifyOutcome(matched) : { reward: null };
+    // The shadow pick's realized same-cohort rate — the counterfactual
+    // half of the disagreement tally. The cohort class re-derives
+    // through shadowRequestWorkClass so records written before the
+    // work_class field existed resolve the class their evaluation
+    // actually grouped on. Only a supported disagreement with a real
+    // shadow pick asks the question; insufficient_support records
+    // shadowed the live lane itself and no_candidates carried none.
+    if (rec.support_status === 'supported' && rec.disagreed && rec.shadow_lane !== null) {
+      const cohortClass = shadowRequestWorkClass({ tier_hint: rec.tier_hint, work_class: rec.work_class ?? undefined });
+      const cell = cohortIndex.get(JSON.stringify([rec.repo, cohortClass, rec.shadow_lane]));
+      if (cell !== undefined && cell.resolved > 0) {
+        shadowCohortKnown += 1;
+        shadowCohortResolved += cell.resolved;
+        shadowCohortRateSum += cell.good / cell.resolved;
+      }
+    }
     if (reward === null) { unknown += 1; g.unknown += 1; } else {
       resolved += 1; goodTotal += reward; g.resolved += 1; g.good += reward;
       if (rec.disagreed) { disagreedRes += 1; disagreedGood += reward; } else { agreedRes += 1; agreedGood += reward; }
@@ -875,6 +938,9 @@ export async function buildShadowPolicyReport(opts: { runsDir?: string; policy?:
       live_good_rate: resolved > 0 ? round4(goodTotal / resolved) : null,
       agreed_good_rate: agreedRes > 0 ? round4(agreedGood / agreedRes) : null,
       disagreed_live_good_rate: disagreedRes > 0 ? round4(disagreedGood / disagreedRes) : null,
+      disagreed_shadow_cohort_known: shadowCohortKnown,
+      disagreed_shadow_cohort_resolved: shadowCohortResolved,
+      disagreed_shadow_cohort_good_rate: shadowCohortKnown > 0 ? round4(shadowCohortRateSum / shadowCohortKnown) : null,
     },
     off_policy: summarizeOffPolicy(offRows),
     by_task_class: byTaskClass,
