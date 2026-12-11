@@ -186,6 +186,28 @@ describe('phm map edges', () => {
     expect(read(root, undefined, undefined, { key: 'repo:other/x' })).toMatchObject({ messages: 0, edges: [] });
   });
 
+  it('the --repo filter keeps only bodies provably scoped to that repo', () => {
+    const root = store();
+    const post = (id: string, at: number, body: Record<string, unknown>) =>
+      expect(appendBusInbox({ id, from: 'claude', to: 'leader', priority: 'P2', ttl: 86_400_000, body },
+        { root, now: () => at }).status).toBe('posted');
+    post('r1', T0, { kind: 'work.post', jobId: 'RQ-REP1', title: 'ship it', repo: 'a/b',
+      claimKeys: ['repo:a/b', 'queue:q-1'] });
+    post('r2', T0 + 1_000, { kind: 'work.claim', claimKey: 'path:a/b:src/**', token: 'tok-1' });
+    post('r3', T0 + 2_000, { kind: 'work.release', claimKey: 'queue:q-1', token: 'tok-2', outcome: 'released' });
+    post('r4', T0 + 3_000, { kind: 'work.post', jobId: 'RQ-REP2', title: 'other', repo: 'c/d', claimKeys: ['repo:c/d'] });
+    post('r5', T0 + 4_000, { text: 'chat about a/b' });
+    // a/b keeps the post's own repo slug and the path:-scoped claim key —
+    // two rows on the one claude->leader edge; the queue:-only release,
+    // another repo's post and repo-less mail never match.
+    const kept = read(root, undefined, undefined, { repo: 'a/b' });
+    expect(kept.messages).toBe(2);
+    expect(kept.edges!.map(edge => [edge.id, edge.count])).toEqual([['claude->leader', 2]]);
+    expect(read(root, undefined, undefined, { repo: 'A/B' }).messages).toBe(2);
+    expect(read(root, undefined, undefined, { repo: 'c/d' }).messages).toBe(1);
+    expect(read(root, undefined, undefined, { repo: 'never/posted' })).toMatchObject({ messages: 0, edges: [] });
+  });
+
   it('an unreadable bus is unknown, never zero', () => {
     const unknown = buildMapEdges({ source: 'unavailable', rows: [] }, T0, NOW);
     expect(unknown).toMatchObject({ source: 'unavailable', edges: null, agents: null, messages: null });
@@ -205,8 +227,9 @@ describe('phm map edges', () => {
     expect(JSON.parse(log.mock.calls[2]![0] as string)).toMatchObject({ schema: 'fleet.map-edges.v1', version: 1, source: 'missing' });
     for (const bad of [['edges', '--since'], ['edges', '--since', 'soon'], ['edges', '--minutes', '0'], ['edges', '--json', '--json'], ['edges', '--before'], ['edges', '--before', 'soon'],
       ['edges', '--kind', 'bogus'], ['edges', '--with', 'claude'], ['edges', '--agent'], ['edges', '--kind', 'ask', '--kind', 'reply'],
-      ['edges', '--key'], ['edges', '--key', 'not-a-key'], ['edges', '--key', 'repo:a/b', '--key', 'repo:c/d']]) expect(await cmdMap(bad)).toBe(2);
-    expect(err).toHaveBeenCalledTimes(13);
+      ['edges', '--key'], ['edges', '--key', 'not-a-key'], ['edges', '--key', 'repo:a/b', '--key', 'repo:c/d'],
+      ['edges', '--repo'], ['edges', '--repo', 'not-a-repo'], ['edges', '--repo', 'a/b', '--repo', 'c/d']]) expect(await cmdMap(bad)).toBe(2);
+    expect(err).toHaveBeenCalledTimes(16);
     expect(await cmdMap(['--help'])).toBe(0);
     expect(log.mock.calls[3]![0]).toContain('phm map edges [--json] [--since <10m|2h|1d|ISO> | --minutes <n>] [--before <10m|2h|1d|ISO|epoch>]');
     // The phm messages filter flags parse through the shared parser and reach the read.
@@ -308,13 +331,15 @@ describe('GET /api/verse/fleet/control/map-edges', () => {
     expect((await send(api, `${MAP_EDGES_PATH}?bodyKind=note`)).body).toMatchObject({ messages: 1 });
     expect((await send(api, `${MAP_EDGES_PATH}?result=failed`)).body).toMatchObject({ messages: 0, edges: [] });
     expect((await send(api, `${MAP_EDGES_PATH}?key=repo%3Aa%2Fb`)).body).toMatchObject({ messages: 0, edges: [] });
+    expect((await send(api, `${MAP_EDGES_PATH}?repo=a%2Fb`)).body).toMatchObject({ messages: 0, edges: [] });
     // Filters compose with the window params.
     expect((await send(api, `${MAP_EDGES_PATH}?kind=status&before=${T0 + 2_500}`)).body).toMatchObject({ messages: 2 });
     // The same once-each rule and the same parser refusals the other reads apply.
     for (const url of [`${MAP_EDGES_PATH}?kind=ask&kind=reply`, `${MAP_EDGES_PATH}?agent=claude&agent=codex`,
       `${MAP_EDGES_PATH}?kind=bogus`, `${MAP_EDGES_PATH}?with=claude`, `${MAP_EDGES_PATH}?result=released`,
       `${MAP_EDGES_PATH}?bodyKind=has%20space`, `${MAP_EDGES_PATH}?inReplyTo=m1&inReplyTo=m2`, `${MAP_EDGES_PATH}?topic=BAD!`, `${MAP_EDGES_PATH}?limit=5`,
-      `${MAP_EDGES_PATH}?key=not-a-key`, `${MAP_EDGES_PATH}?key=repo%3Aa%2Fb&key=repo%3Ac%2Fd`])
+      `${MAP_EDGES_PATH}?key=not-a-key`, `${MAP_EDGES_PATH}?key=repo%3Aa%2Fb&key=repo%3Ac%2Fd`,
+      `${MAP_EDGES_PATH}?repo=not-a-repo`, `${MAP_EDGES_PATH}?repo=a%2Fb&repo=c%2Fd`])
       expect((await send(api, url)).status).toBe(400);
   });
 

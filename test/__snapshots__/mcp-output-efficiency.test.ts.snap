@@ -3568,6 +3568,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "contains": {
+          "description": "<description>",
+          "type": "string",
+        },
         "limit": {
           "maximum": 200,
           "minimum": 1,
@@ -4897,6 +4901,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
+        "inReplyTo": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
         "job": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,128}$",
@@ -4917,8 +4926,28 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[\\x21-\\x7e]{1,256}$",
           "type": "string",
         },
+        "priority": {
+          "description": "<description>",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+          ],
+          "type": "string",
+        },
         "repo": {
           "description": "<description>",
+          "type": "string",
+        },
+        "result": {
+          "description": "<description>",
+          "enum": [
+            "reserved",
+            "admitted",
+            "complete",
+            "failed",
+          ],
           "type": "string",
         },
         "since": {
@@ -4932,6 +4961,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "completed",
             "expired",
           ],
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
         "to": {
@@ -7076,6 +7110,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
         "result": {
           "description": "<description>",
           "enum": [
@@ -7589,6 +7627,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
         "contains": {
           "description": "<description>",
           "maxLength": 512,
@@ -7619,6 +7661,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "seat": {
           "description": "<description>",
           "pattern": "^[a-z][a-z0-9-]{1,23}$",
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
           "type": "string",
         },
         "state": {
@@ -8228,6 +8274,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "P2",
             "P3",
           ],
+          "type": "string",
+        },
+        "repo": {
+          "description": "<description>",
           "type": "string",
         },
         "result": {
