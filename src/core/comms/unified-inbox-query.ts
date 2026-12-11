@@ -13,6 +13,7 @@ import {
   type UnifiedInboxFilter,
 } from './unified-inbox.js';
 import { parseClaimKey } from '../agents/bus-v2-schema.js';
+import { busWorkFeedRepoKey } from '../agents/bus-work-feed-read.js';
 import { parseSince } from '../fleet/agent-messages.js';
 import { agentChannelNameSchema } from '../agents/bus-identity.js';
 
@@ -22,7 +23,7 @@ export const UNIFIED_INBOX_QUERY_LIMIT_DEFAULT = 50;
 
 /** The query keys the read accepts — the CLI/MCP filter dimensions plus `limit`. */
 export const UNIFIED_INBOX_QUERY_PARAMS = [
-  'limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'key', 'since', 'before', 'contains', 'channel', 'topic',
+  'limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'key', 'repo', 'since', 'before', 'contains', 'channel', 'topic',
 ] as const;
 
 export interface UnifiedInboxQuery {
@@ -130,6 +131,17 @@ export function parseUnifiedInboxQuery(
       return invalid('key takes a v2 claim key (repo:<owner/name>, path:<owner/name>:<glob>, queue:<id> or pr:<owner/name>#<n>).');
     }
     filter.key = key;
+  }
+  const repo = params.get('repo');
+  if (repo !== null) {
+    // The same owner/name repo-slug grammar every bus read's --repo
+    // validates under — a malformed value is a 400, never a silent empty
+    // view, and the filter stores the normalized lowercase key.
+    const normalized = busWorkFeedRepoKey(repo);
+    if (normalized === undefined) {
+      return invalid('repo takes an owner/name repo slug.');
+    }
+    filter.repo = normalized;
   }
   const since = params.get('since');
   if (since !== null) {

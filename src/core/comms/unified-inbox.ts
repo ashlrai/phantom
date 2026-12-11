@@ -2078,7 +2078,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { busWorkFeedHoldIndex, busWorkFeedJobIdsBlockedByKey, busWorkJobDivergedResult, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
+import { busWorkFeedHoldIndex, busWorkFeedJobIdsBlockedByKey, busWorkFeedJobIdsInRepo, busWorkFeedRepoKey, busWorkJobDivergedResult, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
 import { busBodyFallbackSummary, busBodyForumMention, busBodyInReplyTo, busBodyJobIds, busBodySummary, readAllWakes,
   type AgentWakeRow, type AllWakesPage } from '../agents/bus-unified.js';
 import { coordinationRowBlocks, listCoordination, COORDINATION_MAX_ROWS, COORDINATION_STATUS_MAX_ROWS, type WorkStatusView } from '../agents/claim-store.js';
@@ -2478,6 +2478,17 @@ export interface UnifiedInboxFilter {
    * scope never counts as a match. Callers validate the key through
    * `parseClaimKey` before it reaches the read. */
   key?: string;
+  /** Keep only items that provably cite a job scoped to this one
+   * `owner/name` repo — the normalized lowercase key `busWorkFeedRepoKey`
+   * returns, matched on the feed job's own `repo` field through the same
+   * `busWorkFeedJobIdsInRepo` join the work feed's `--repo` filter and the
+   * work-mine digest apply, decided on the `jobIds` citation set every
+   * source already records: an item naming a feed job announced for the
+   * repo stays, an item naming no job, a job the feed no longer projects,
+   * or a feed that could not be read stays out — unknown repo scope never
+   * counts as a match. Callers normalize the value through
+   * `busWorkFeedRepoKey` before it reaches the read. */
+  repo?: string;
 }
 
 export interface UnifiedInbox {
@@ -4532,7 +4543,7 @@ const STATUS_DETAIL_MAX = 160;
  */
 function busFeedJobItems(options: UnifiedInboxOptions, now: number,
   posts: ReadonlyMap<string, BusFeedPost>,
-  statuses: ReadonlyMap<string, BusFeedStatus>): { state: 'ok' | 'degraded' | 'unavailable'; items: Omit<UnifiedInboxItem, 'priority'>[]; jobIds: ReadonlySet<string>; keyJobs?: ReadonlySet<string> } {
+  statuses: ReadonlyMap<string, BusFeedStatus>): { state: 'ok' | 'degraded' | 'unavailable'; items: Omit<UnifiedInboxItem, 'priority'>[]; jobIds: ReadonlySet<string>; keyJobs?: ReadonlySet<string>; repoJobs?: ReadonlySet<string> } {
   const jobIds = new Set<string>();
   let feed: BusWorkFeedReadResult;
   try { feed = (options.readFeed ?? readBusWorkFeed)({ root: options.busRoot, claims: true, now: () => now }); }
@@ -4565,10 +4576,22 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
   for (const job of feed.jobs) jobIds.add(job.id);
   // A --key read needs the feed's declared claim scope once: the job ids
   // whose claimKeys overlap the query, so every source's jobIds citation
-  // resolves to the same verdict `claim list --key` joins on. Absent on an
-  // unfiltered read — no key was asked, so no overlap set is computed.
+  // resolves to the same verdict `claim list --key` joins on. A --repo read
+  // needs the feed's announced repo scope once the same way: the job ids
+  // whose own `repo` field names the normalized owner/name key, the same
+  // `busWorkFeedJobIdsInRepo` join the work feed's `--repo` filter applies.
+  // Both stay absent on an unfiltered read — no key or repo was asked, so
+  // no scope set is computed.
   const key = options.filter?.key;
   const keyJobs = key === undefined ? undefined : new Set(busWorkFeedJobIdsBlockedByKey(feed.jobs, key));
+  const repo = options.filter?.repo;
+  // `busWorkFeedRepoKey` owns the normalization every bus `--repo` read
+  // shares — re-applying it here keeps a direct `readUnifiedInbox` caller's
+  // mixed-case or unslugged value honest (an unnormalizable repo scopes to
+  // no job, never a widened match) rather than trusting the boundary already
+  // lowercased it.
+  const repoKey = repo === undefined ? undefined : busWorkFeedRepoKey(repo);
+  const repoJobs = repoKey === undefined ? undefined : busWorkFeedJobIdsInRepo(feed.jobs, repoKey);
 
   const { coverage, heldByJob: heldKeys } = busWorkFeedHoldIndex(feed.claims);
   const holdsKnown = coverage === 'complete';
@@ -4753,7 +4776,8 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
     });
   }
   return { state: holdsKnown ? 'ok' : 'degraded', items, jobIds,
-    ...(keyJobs === undefined ? {} : { keyJobs }) };
+    ...(keyJobs === undefined ? {} : { keyJobs }),
+    ...(repoJobs === undefined ? {} : { repoJobs }) };
 }
 
 /** Pending bus items a waiting conversation thread must not repeat: the envelope ids behind `bus:`/`bus-handoff:` items and the job ids behind `bus-feed:`/`bus-status:` items. */
@@ -4830,7 +4854,7 @@ function deadLetterFacts(body: unknown): DeadLetterFacts | null {
   };
 }
 
-function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[]; covered: BusItemCoverage; keyJobs?: ReadonlySet<string> } {
+function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[]; covered: BusItemCoverage; keyJobs?: ReadonlySet<string>; repoJobs?: ReadonlySet<string> } {
   const covered: { envelopes: Set<string>; feedJobs: Set<string>; posts: Set<string>; mentionWakes: Map<string, Set<string>> } = { envelopes: new Set(), feedJobs: new Set(), posts: new Set(), mentionWakes: new Map() };
   const now = (options.now ?? Date.now)();
   // One tolerant snapshot scan is the whole retained-store read: every live
@@ -5135,7 +5159,8 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
   // unavailable sibling store keeps its own verdict instead.
   if (scan.source === 'missing' && items.length === 0 && state === 'healthy') state = 'missing';
   return { report: { state, pending: pendingCount(state, items.length) }, items, covered,
-    ...(feed.keyJobs === undefined ? {} : { keyJobs: feed.keyJobs }) };
+    ...(feed.keyJobs === undefined ? {} : { keyJobs: feed.keyJobs }),
+    ...(feed.repoJobs === undefined ? {} : { repoJobs: feed.repoJobs }) };
 }
 
 /**
@@ -12070,7 +12095,8 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
       requested.job !== undefined ||
       requested.since !== undefined || requested.before !== undefined ||
       requested.contains !== undefined || requested.channel !== undefined ||
-      requested.topic !== undefined || requested.key !== undefined)
+      requested.topic !== undefined || requested.key !== undefined ||
+      requested.repo !== undefined)
     ? requested : undefined;
   // --contains is a case-insensitive substring over the item's scrubbed
   // title/detail — the text the row actually shows, so a match is always
@@ -12101,6 +12127,12 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     // from the same feed read; an item with no job citation, a job the feed
     // does not project, or a feed that could not be read never matches.
     (filter.key === undefined || item.jobIds?.some(jobId => bus.keyJobs?.has(jobId)) === true) &&
+    // A repo filter keeps only items citing a feed job announced for that
+    // owner/name repo — the repoJobs set the bus source computed once from
+    // the same feed read under the shared busWorkFeedJobIdsInRepo join; an
+    // item with no job citation, a job the feed does not project, or a feed
+    // that could not be read never matches, the same rule key applies.
+    (filter.repo === undefined || item.jobIds?.some(jobId => bus.repoJobs?.has(jobId)) === true) &&
     (filter.channel === undefined || item.channels?.includes(filter.channel) === true) &&
     // A topic filter keeps only items whose recorded `group:<room>:<topic>`
     // recipient cites that topic — the same groupAddressTopicOf verdict every
@@ -12142,7 +12174,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
 
 /** The job-id rule every bus read surface shares: a printable label, 1-128 chars. */
 const INBOX_TOOL_JOB_ID = /^[\x21-\x7e]{1,128}$/;
-const INBOX_TOOL_KEYS = new Set(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'since', 'before', 'contains', 'channel', 'topic', 'key']);
+const INBOX_TOOL_KEYS = new Set(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'since', 'before', 'contains', 'channel', 'topic', 'key', 'repo']);
 
 export interface UnifiedInboxToolArgs {
   limit: number;
@@ -12221,6 +12253,16 @@ export function parseUnifiedInboxToolArgs(args: Record<string, unknown>): Unifie
     // a malformed key refuses the whole call rather than matching nothing.
     if (typeof args.key !== 'string' || parseClaimKey(args.key) === undefined) return null;
     filter.key = args.key;
+  }
+  if (args.repo !== undefined) {
+    // The same owner/name repo-slug grammar every bus read's --repo
+    // validates under through `busWorkFeedRepoKey` — a malformed value
+    // refuses the whole call, and the filter stores the normalized
+    // lowercase key the feed's `busWorkFeedJobIdsInRepo` join compares.
+    if (typeof args.repo !== 'string') return null;
+    const repo = busWorkFeedRepoKey(args.repo);
+    if (repo === undefined) return null;
+    filter.repo = repo;
   }
   return { limit, ...(Object.keys(filter).length === 0 ? {} : { filter }) };
 }

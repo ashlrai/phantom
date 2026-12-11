@@ -45,6 +45,11 @@ describe('fleet comms inbox', () => {
       .toEqual({ limit: 50, filter: { key: 'repo:ashlrai/phantom' } });
     expect(parseFleetCommsInboxArgs({ key: 'path:ashlrai/phantom:src/**' }))
       .toEqual({ limit: 50, filter: { key: 'path:ashlrai/phantom:src/**' } });
+    expect(parseFleetCommsInboxArgs({ repo: 'ashlrai/phantom' }))
+      .toEqual({ limit: 50, filter: { repo: 'ashlrai/phantom' } });
+    // Mixed case normalizes to the lowercase key the feed join compares.
+    expect(parseFleetCommsInboxArgs({ repo: 'AshlrAI/Phantom' }))
+      .toEqual({ limit: 50, filter: { repo: 'ashlrai/phantom' } });
     expect(parseFleetCommsInboxArgs({ since: '1735689600000' }))
       .toEqual({ limit: 50, filter: { since: 1735689600000 } });
     expect(parseFleetCommsInboxArgs({ before: '1735689600000' }))
@@ -53,8 +58,8 @@ describe('fleet comms inbox', () => {
       .toEqual({ limit: 50, filter: { contains: 'fake' } });
     expect(parseFleetCommsInboxArgs({ topic: 'general' }))
       .toEqual({ limit: 50, filter: { topic: 'general' } });
-    expect(parseFleetCommsInboxArgs({ source: 'bus', kind: 'bus-work', severity: 'warn', priority: 'now', blocking: true, id: 'bus:env-1', job: 'J1', key: 'queue:J1', since: '2h', before: '1h', contains: 'x', channel: 'eng', topic: 'general', limit: 10 }))
-      .toEqual({ limit: 10, filter: { source: 'bus', kind: 'bus-work', severity: 'warn', priority: 'now', blocking: true, id: 'bus:env-1', job: 'J1', key: 'queue:J1', since: expect.any(Number), before: expect.any(Number), contains: 'x', channel: 'eng', topic: 'general' } });
+    expect(parseFleetCommsInboxArgs({ source: 'bus', kind: 'bus-work', severity: 'warn', priority: 'now', blocking: true, id: 'bus:env-1', job: 'J1', key: 'queue:J1', repo: 'ashlrai/phantom', since: '2h', before: '1h', contains: 'x', channel: 'eng', topic: 'general', limit: 10 }))
+      .toEqual({ limit: 10, filter: { source: 'bus', kind: 'bus-work', severity: 'warn', priority: 'now', blocking: true, id: 'bus:env-1', job: 'J1', key: 'queue:J1', repo: 'ashlrai/phantom', since: expect.any(Number), before: expect.any(Number), contains: 'x', channel: 'eng', topic: 'general' } });
   });
 
   it('rejects malformed filter values', () => {
@@ -71,6 +76,9 @@ describe('fleet comms inbox', () => {
       // a missing kind prefix, wrong kind shape or non-string all refuse.
       { key: '' }, { key: 'bogus' }, { key: 'repo:' }, { key: 'queue:' }, { key: 'path:ashlrai/phantom' },
       { key: 'has space' }, { key: 5 }, { key: true },
+      // The owner/name repo-slug grammar every bus read's --repo validates
+      // under — a missing slash, extra segment, space or non-string refuses.
+      { repo: '' }, { repo: 'bogus' }, { repo: 'a/b/c' }, { repo: 'has space' }, { repo: 5 }, { repo: true },
       { since: 'not-a-time' }, { since: '' }, { since: 1735689600000 },
       { before: 'not-a-time' }, { before: '' }, { before: 1735689600000 }, { before: true },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },
@@ -116,7 +124,7 @@ it('lists and routes the tool through the fleet server', async () => {
   const tool = (await client.listTools()).tools.find(tool => tool.name === 'fleet_comms_inbox');
   expect(tool).toBeDefined();
   expect(Object.keys((tool!.inputSchema as { properties: Record<string, unknown> }).properties))
-    .toEqual(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'key', 'since', 'before', 'contains', 'channel', 'topic']);
+    .toEqual(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'key', 'repo', 'since', 'before', 'contains', 'channel', 'topic']);
   const result = await client.callTool({ name: 'fleet_comms_inbox', arguments: { limit: 1 } });
   expect(JSON.parse((result.content as Array<{ text: string }>)[0].text)).toMatchObject({ items: [item], omitted: 2 });
   const filtered = await client.callTool({ name: 'fleet_comms_inbox',

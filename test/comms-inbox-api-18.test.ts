@@ -103,11 +103,11 @@ describe('GET /api/verse/comms/inbox', () => {
         // The real readUnifiedInbox echoes the normalized filter on its report.
         return { ...inbox(2), ...(options.filter === undefined ? {} : { filter: options.filter }) };
       },
-    }, 'GET', '?source=bus&kind=bus-work&severity=warn&priority=this-week&blocking=true&id=drafts:d-0123&job=RQ-1&key=repo:ashlrai/phantom&since=1h&before=30m&contains=parser&channel=eng&topic=general');
+    }, 'GET', '?source=bus&kind=bus-work&severity=warn&priority=this-week&blocking=true&id=drafts:d-0123&job=RQ-1&key=repo:ashlrai/phantom&repo=AshlrAI/Phantom&since=1h&before=30m&contains=parser&channel=eng&topic=general');
     expect(r.status).toBe(200);
     expect(seen?.filter).toEqual({
       source: 'bus', kind: 'bus-work', severity: 'warn', priority: 'this-week', blocking: true,
-      id: 'drafts:d-0123', job: 'RQ-1', key: 'repo:ashlrai/phantom', since: NOW - 3_600_000, before: NOW - 1_800_000, contains: 'parser', channel: 'eng',
+      id: 'drafts:d-0123', job: 'RQ-1', key: 'repo:ashlrai/phantom', repo: 'ashlrai/phantom', since: NOW - 3_600_000, before: NOW - 1_800_000, contains: 'parser', channel: 'eng',
       topic: 'general',
     });
     expect(r.body.filter).toEqual(seen?.filter);
@@ -160,7 +160,7 @@ describe('GET /api/verse/comms/inbox', () => {
     '?source=bogus', '?kind=bogus', '?severity=critical', '?priority=P0', '?priority=bogus', '?priority=',
     '?blocking=yes', '?blocking=',
     '?id=a%20b', '?id=', `?id=${'x'.repeat(257)}`,
-    '?job=a%20b', '?key=bogus', '?key=repo:', '?key=', '?since=not-a-time', '?before=not-a-time', '?before=',
+    '?job=a%20b', '?key=bogus', '?key=repo:', '?key=', '?repo=bogus', '?repo=', '?repo=a%20b', '?repo=a/b/c', '?since=not-a-time', '?before=not-a-time', '?before=',
     '?contains=', '?contains=%20%20',
     `?contains=${'x'.repeat(513)}`, '?channel=Eng', '?channel=bad%20name', '?channel=',
     '?channel=eng&channel=ops', '?topic=Eng', '?topic=bad%20name', '?topic=',
