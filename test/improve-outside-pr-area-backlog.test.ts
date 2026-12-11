@@ -167,6 +167,26 @@ describe('foldOutsidePrAreaCells', () => {
     expect(cells).toEqual([]);
   });
 
+  it('tallies a non-default-base merge\'s journaled \'no\' as unknown, never kept', () => {
+    const cells = foldOutsidePrAreaCells([
+      outcomeRow('acme/widgets', 1, 'yes', daysAgo(2)),
+      outcomeRow('acme/widgets', 2, 'yes', daysAgo(3)),
+      outcomeRow('acme/widgets', 3, 'yes', daysAgo(4)),
+      // #4 merged into a feature branch: recorded baseIsDefault false,
+      // so the default-branch revert ledger cannot verify its 'no' —
+      // the standing tallies unknown, never kept.
+      outcomeRow('acme/widgets', 4, 'no', daysAgo(5), { baseRefName: 'feature/parent', baseIsDefault: false }),
+      // #5's default-branch read failed (baseIsDefault null): absent
+      // evidence never reclassifies the journaled verdict — 'no' stays kept.
+      outcomeRow('acme/widgets', 5, 'no', daysAgo(6), { baseRefName: 'master', baseIsDefault: null }),
+      // #6 is the same non-default merge carrying a standing revert —
+      // the positive default-branch match still counts reverted.
+      outcomeRow('acme/widgets', 6, 'yes', daysAgo(7), { baseRefName: 'feature/parent', baseIsDefault: false }),
+    ], [], opts);
+    expect(cells).toHaveLength(1);
+    expect(cells[0]).toMatchObject({ submissions: 6, reverted: 4, kept: 1, unknown: 1, failures: 4 });
+  });
+
   it('drops closures superseded by a same-key in-window merge', () => {
     const cells = foldOutsidePrAreaCells([
       outcomeRow('acme/widgets', 1, 'no', daysAgo(2)), // merged 2d ago

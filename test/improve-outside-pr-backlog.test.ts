@@ -123,6 +123,26 @@ describe('foldOutsidePrCells', () => {
     expect(cells).toEqual([]);
   });
 
+  it('tallies a non-default-base merge\'s journaled \'no\' as unknown, never kept', () => {
+    const cells = foldOutsidePrCells([
+      row('acme/widgets', 1, 'yes', daysAgo(2)),
+      row('acme/widgets', 2, 'yes', daysAgo(3)),
+      row('acme/widgets', 3, 'yes', daysAgo(4)),
+      // #4 merged into a feature branch: recorded baseIsDefault false,
+      // so the default-branch revert ledger cannot verify its 'no' —
+      // the standing tallies unknown, never kept.
+      row('acme/widgets', 4, 'no', daysAgo(5), { baseRefName: 'feature/parent', baseIsDefault: false }),
+      // #5's default-branch read failed (baseIsDefault null): absent
+      // evidence never reclassifies the journaled verdict — 'no' stays kept.
+      row('acme/widgets', 5, 'no', daysAgo(6), { baseRefName: 'master', baseIsDefault: null }),
+      // #6 is the same non-default merge carrying a standing revert —
+      // the positive default-branch match still counts reverted.
+      row('acme/widgets', 6, 'yes', daysAgo(7), { baseRefName: 'feature/parent', baseIsDefault: false }),
+    ], opts);
+    expect(cells).toHaveLength(1);
+    expect(cells[0]).toMatchObject({ merged: 6, reverted: 4, unknown: 1, kept: 1 });
+  });
+
   it('skips rows whose mergedAt does not parse', () => {
     const cells = foldOutsidePrCells([
       row('acme/widgets', 1, 'yes', 'not a date'),
@@ -325,6 +345,25 @@ describe('outsidePrBacklogItems', () => {
     expect(prompt).toContain('Diff-size evidence');
     expect(prompt).toContain('2 of the reverted merges carry journaled diff size (mean 85 lines changed across 4 files)');
     expect(prompt).toContain('rows written before the field existed count in no denominator');
+  });
+
+  it('names unverifiable standing — journaled unknown or a non-default base — in the prompt tally', async () => {
+    const dir = await runsDir('runs-standing', [
+      outcomeLine('acme/widgets', 11, 'yes', 2),
+      outcomeLine('acme/widgets', 12, 'yes', 4),
+      outcomeLine('acme/widgets', 13, 'yes', 6),
+      // #14 merged into a feature branch: its journaled 'no' cannot be
+      // verified against default-branch history, so it tallies unknown.
+      outcomeLine('acme/widgets', 14, 'no', 8, { baseRefName: 'feature/parent', baseIsDefault: false }),
+      outcomeLine('acme/widgets', 15, 'unknown', 10),
+      scanLine(),
+    ]);
+    const items = await outsidePrBacklogItems({ runsDir: dir, now: new Date(NOW) });
+    expect(items).toHaveLength(1);
+    expect(items[0]!.prompt).toContain('3 of the recorded 5 outside merges');
+    expect(items[0]!.prompt).toContain("2 without a verifiable standing verdict");
+    expect(items[0]!.prompt).toContain('non-default branch');
+    expect(items[0]!.prompt).not.toContain('standing without a revert');
   });
 
   it('emits nothing below the bar, for a missing journal, or an unreadable one', async () => {

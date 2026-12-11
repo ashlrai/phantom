@@ -30,9 +30,10 @@ Per repo: merged PRs outside work touched, each marked reverted yes/no/
 unknown against the standing revert ledger (unreadable ledger → unknown,
 never "not reverted") plus its recorded open→merge minutes, review
 evidence, diff size and check-rollup CI verdict when gh returned them.
-Per author and per agent: merged counts split by revert verdict —
-reverted/kept/unknown ('unknown' is missing ledger evidence, never a
-kept merge). The agent rollup is attributed by recorded evidence —
+Per author and per agent: merged counts split by standing verdict —
+reverted/kept/unknown ('unknown' is unverifiable standing — missing
+ledger evidence or a merge recorded into a non-default branch the
+default-branch revert ledger cannot check — never a kept merge). The agent rollup is attributed by recorded evidence —
 branch/login convention first, else the body's declared "Agent used:"
 line (nothing recorded matched → unattributed, never guessed); model is
 the declared model label that line recorded in parentheses when it

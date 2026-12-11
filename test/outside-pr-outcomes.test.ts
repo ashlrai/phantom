@@ -303,6 +303,34 @@ describe('listOutsidePrOutcomes', () => {
     expect(byNumber.get(72)).toMatchObject({ baseRefName: null, baseIsDefault: null });
   });
 
+  it('tallies a non-default-base merge\'s journaled \'no\' as unknown in the author/agent rollups', async () => {
+    const rows = [
+      // #80 merged into a feature branch: the standing revert ledger
+      // scans only default-branch history, so its 'no' is unverifiable —
+      // the rollup tallies unknown, never kept.
+      { number: 80, title: 'stacked', author: { login: 'ext-dev' }, headRefName: 'fix/a', mergedAt: '2026-11-15T00:00:00Z', baseRefName: 'feature/parent' },
+      // #81 merged to the recorded default branch: 'no' is a verifiable kept.
+      { number: 81, title: 'on default', author: { login: 'ext-dev' }, headRefName: 'fix/b', mergedAt: '2026-11-14T00:00:00Z', baseRefName: 'master' },
+      // #82 records no base ref → baseIsDefault null: absent evidence
+      // never reclassifies the journaled 'no' — it stays kept.
+      { number: 82, title: 'no base field', author: { login: 'ext-dev' }, headRefName: 'fix/c', mergedAt: '2026-11-13T00:00:00Z' },
+    ];
+    const gh: NonNullable<ListOutsidePrOutcomesOptions['gh']> = async (_cwd, args) => {
+      const key = args.join(' ');
+      if (key === '--version') return 'gh version 2.99.0';
+      if (key.startsWith('pr list')) return JSON.stringify(rows);
+      if (key.startsWith('api ')) return JSON.stringify({ default_branch: 'master' });
+      return null;
+    };
+    const result = await listOutsidePrOutcomes(await fixtureOpts({ gh }));
+    expect(result.authors).toEqual([
+      { author: 'ext-dev', agent: null, model: null, prs: 3, reverted: 0, kept: 2, unknown: 1 },
+    ]);
+    expect(result.agents).toEqual([
+      { agent: null, model: null, prs: 3, reverted: 0, kept: 2, unknown: 1 },
+    ]);
+  });
+
   it('keeps the base verdict unknown when the default-branch read fails or nothing survives', async () => {
     const rows = [
       { number: 70, title: 'on default', author: { login: 'ext-dev' }, headRefName: 'fix/a', mergedAt: '2026-11-15T00:00:00Z', baseRefName: 'master' },
