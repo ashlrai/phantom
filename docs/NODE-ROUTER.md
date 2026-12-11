@@ -206,7 +206,9 @@ phm node enqueue --job review-1 --owner acme --requires codex,pack:codex-file \
 4000 characters and 16 KiB joined — and `--task-sha256` is `sha256:` plus the
 lowercase hex sha256 of the exact joined text; `phm node task-digest` prints
 it for the same `--task-part` values on every platform (any sha256 tool —
-`sha256sum`, `shasum -a 256`, `Get-FileHash` — produces the same hex). An
+`sha256sum`, `shasum -a 256`, `Get-FileHash` — produces the same hex), and
+`--task-file <path>` (or `-` for stdin) digests a whole task file or piped
+text under the same rules when the `--task-sha256` form is wanted anyway. An
 embedded task requires
 `--pack codex-file`, `--pack codex-file` requires the embedded task (the pack's
 only input is the task text), and the two flags together or neither — enqueue
