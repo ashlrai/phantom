@@ -415,6 +415,26 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
+/**
+ * Bump one journal-supplied reason code's count in a `Record<string,
+ * number>` tally. Codes are validated only by the market reason-code
+ * shape (`MARKET_REASON_CODE`), which admits `constructor` — the one
+ * Object.prototype member that spelling reaches — so a plain `{}` tally
+ * resolves the inherited constructor through `in`, `!== undefined` and
+ * `?? 0` reads, and `+ by` then concatenates a string into a field the
+ * report schema types as numbers. Own-property checks keep every tally
+ * numeric; a code already counted still updates past the cap while a new
+ * one respects it. `cap` bounds distinct codes where the fold sets one
+ * (MAX_CODES); pass null where the tally is bounded by its input rows
+ * instead — the per-tick derived maps in currentUnfed carry no code cap.
+ */
+const bumpReason = (tally: Record<string, number>, code: string, by = 1, cap: number | null = MAX_CODES): void => {
+  const own = Object.hasOwn(tally, code);
+  if (!own && cap !== null && Object.keys(tally).length >= cap) return;
+  const prior = own ? (tally[code] ?? 0) : 0;
+  tally[code] = prior + by;
+};
+
 function utilization(running: number, target: number): number | null {
   return target > 0 ? Math.round(Math.min(1, running / target) * 1000) / 1000 : null;
 }
@@ -706,13 +726,13 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
             // feedable does not count a row that cannot launch.
             const effective = guarded && DISK_DEFER_CODES.has(code) ? 'disk_guarded' : code;
             if (effective !== code) masked = true;
-            map[effective] = (map[effective] ?? 0) + 1;
+            bumpReason(map, effective, 1, null);
           }
           // The mark is observed evidence independent of the market replay:
           // a guarded row this lane would reject anyway still records it —
           // unless a masked verdict already counted the mark once.
           if (guarded && !masked) {
-            map['disk_guarded'] = (map['disk_guarded'] ?? 0) + 1;
+            bumpReason(map, 'disk_guarded', 1, null);
           }
         }
       }
@@ -805,7 +825,7 @@ export function foldUnfedHistory(jsonl: string | null, nowMs: number, windowHour
       entry.slotTicks += slots;
       entry.last = Math.max(entry.last, ts);
       for (const [code, n] of Object.entries(blocked)) {
-        if (code in entry.blocked || Object.keys(entry.blocked).length < MAX_CODES) entry.blocked[code] = (entry.blocked[code] ?? 0) + n;
+        bumpReason(entry.blocked, code, n);
       }
       lanes.set(lane, entry);
     }
@@ -942,9 +962,7 @@ export function foldMarketOverrides(jsonl: string | null, nowMs: number, windowH
     const override = decision.override;
     if (override === null) continue;
     tally.overridden++;
-    if (tally.byReason[override.reason] !== undefined || Object.keys(tally.byReason).length < MAX_CODES) {
-      tally.byReason[override.reason] = (tally.byReason[override.reason] ?? 0) + 1;
-    }
+    bumpReason(tally.byReason, override.reason);
     const key = `${override.from ?? ''}\t${override.to}\t${override.reason}`;
     const entry = pairs.get(key) ?? { from: override.from, to: override.to, reason: override.reason, jobs: 0 };
     entry.jobs++;
@@ -1010,9 +1028,7 @@ export function foldClaimOverrides(
     if (hint !== null && (typeof hint !== 'string' || !LANE.test(hint))) return;
     if (hint === lane) return;
     tally.overridden++;
-    if (tally.byReason[reason] !== undefined || Object.keys(tally.byReason).length < MAX_CODES) {
-      tally.byReason[reason] = (tally.byReason[reason] ?? 0) + 1;
-    }
+    bumpReason(tally.byReason, reason);
     const from = typeof hint === 'string' ? hint : null;
     const key = `${from ?? ''}\t${lane}\t${reason}`;
     const entry = pairs.get(key) ?? { from, to: lane, reason, claims: 0 };
@@ -1172,10 +1188,8 @@ export function foldDecisionOutcomes(
             ? report.open
             : report.unexplained;
     tallyOutcome(group, outcome);
-    if (group === report.overridden && decision.override !== null
-        && (report.byReason[decision.override.reason] !== undefined
-          || Object.keys(report.byReason).length < MAX_CODES)) {
-      report.byReason[decision.override.reason] = (report.byReason[decision.override.reason] ?? 0) + 1;
+    if (group === report.overridden && decision.override !== null) {
+      bumpReason(report.byReason, decision.override.reason);
     }
     bumpClass(decision.workClass, outcome);
   }
@@ -1212,17 +1226,13 @@ export function foldRouteRejections(
       const entry = perLane.get(rej.lane) ?? { jobs: 0, reasons: {} };
       entry.jobs++;
       for (const code of rej.codes) {
-        if (entry.reasons[code] !== undefined || Object.keys(entry.reasons).length < MAX_CODES) {
-          entry.reasons[code] = (entry.reasons[code] ?? 0) + 1;
-        }
+        bumpReason(entry.reasons, code);
         jobReasons.add(code);
       }
       perLane.set(rej.lane, entry);
     }
     for (const code of jobReasons) {
-      if (report.byReason[code] !== undefined || Object.keys(report.byReason).length < MAX_CODES) {
-        report.byReason[code] = (report.byReason[code] ?? 0) + 1;
-      }
+      bumpReason(report.byReason, code);
     }
   }
   report.lanes = [...perLane.entries()]
@@ -1302,9 +1312,7 @@ export function foldReroutes(jsonl: string | null, nowMs: number, windowHours: n
     tally.receipts++;
     jobs.add(job);
     for (const reason of expiring) {
-      if (tally.byReason[reason] !== undefined || Object.keys(tally.byReason).length < MAX_CODES) {
-        tally.byReason[reason] = (tally.byReason[reason] ?? 0) + 1;
-      }
+      bumpReason(tally.byReason, reason);
       const key = `${from ?? ''}\t${to}\t${reason}`;
       const entry = pairs.get(key) ?? { from, to, reason, receipts: 0, jobSet: new Set<string>() };
       entry.receipts++;
