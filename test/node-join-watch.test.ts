@@ -255,6 +255,29 @@ describe('phm node join --watch', () => {
     expect(lines[0]).not.toContain('Keep it live:');
   });
 
+  it('the --json join answer names the running watch so next is not a second step', async () => {
+    const ac = new AbortController();
+    const { run } = recorder(1, ac);
+    const lines = capture();
+    await cmdNodeFleet('join', [...joinArgs('build', ['--watch', '--every', '2', '--json'])],
+      { store: new MemoryStore(), now: () => 1_000, phmVersion: () => null, watch: watchDeps(ac, { run }) });
+    const joined = JSON.parse(lines[0]!);
+    // `next` stays the standalone/restart form; the watch field — not a
+    // removed next — is what tells a scripted run the keep-alive already
+    // runs, in the same watch.everySeconds vocabulary beat's stop line uses.
+    expect(joined['watch']).toEqual({ everySeconds: 2 });
+    expect(String(joined['next'])).toContain('phm node beat --node laptop --session ');
+  });
+
+  it('a bare --json join carries no watch field', async () => {
+    const lines = capture();
+    expect(await cmdNodeFleet('join', [...joinArgs('build', ['--json'])],
+      { store: new MemoryStore(), now: () => 1_000, phmVersion: () => null })).toBe(0);
+    const joined = JSON.parse(lines[0]!);
+    expect(joined).toMatchObject({ command: 'join' });
+    expect('watch' in joined).toBe(false);
+  });
+
   it('a bare join keeps the "Keep it live" next-step wording', async () => {
     const lines = capture();
     expect(await cmdNodeFleet('join', joinArgs('build'),
