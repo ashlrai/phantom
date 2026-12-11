@@ -152,6 +152,7 @@ export interface FleetLaneView {
 
 export interface FleetLaneSnapshot {
   schema: 'fleet.lanes.v1';
+  readOnly: true;
   generatedAt: string;
   mergeWindowMinutes: number;
   /** Unique observed merges in the window, including receipts without a lane. */
@@ -1268,6 +1269,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
 
   return {
     schema: 'fleet.lanes.v1',
+    readOnly: true,
     generatedAt: now.toISOString(),
     mergeWindowMinutes: Math.round(mergeWindowMs / 60_000),
     mergesInWindow: sources.ledger.mergeWindow === 'complete' ? mergesInWindow : null,

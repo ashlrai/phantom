@@ -11,7 +11,12 @@ it('preserves observed slot counts, including zero', async () => {
   ] } });
   const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   expect(await cmdFleetLaneSlots(['--json'])).toBe(0);
-  expect(JSON.parse(output.mock.calls[0]![0])).toMatchObject({ schema: 'fleet.lane-slots.v1',
+  const report = JSON.parse(output.mock.calls[0]![0]) as { readOnly: true };
+  // The report only reads the Fleet screen's slot projection — it writes no
+  // queue line, job or state — so the --json envelope carries the same
+  // readOnly marker the sibling fleet read reports do.
+  expect(report.readOnly).toBe(true);
+  expect(report).toMatchObject({ schema: 'fleet.lane-slots.v1',
     lanes: [{ slots: 4, busy: 1 }, { slots: 0, busy: 2 }] });
   expect(await cmdFleetLaneSlots(['--bogus'])).toBe(2);
 });

@@ -24,7 +24,7 @@ export async function cmdFleetLaneSlots(args: string[]): Promise<number> {
   const lanes = snapshot.lanes.map(lane => ({ ...lane,
     slots: laneSlotsObserved === false || lane.capReason === STALE_STANDING_TICK_REASON ? null : lane.slots,
   }));
-  const result = sanitizePublicJson({ schema: 'fleet.lane-slots.v1', source: snapshot.source, lanes });
+  const result = sanitizePublicJson({ schema: 'fleet.lane-slots.v1', readOnly: true, source: snapshot.source, lanes });
   const color = terminalColor();
   console.log(args.includes('--json') ? JSON.stringify(result)
     : [
