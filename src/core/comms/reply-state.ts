@@ -9,6 +9,8 @@
  * Read-only: takes no lock, writes nothing, never throws. */
 import { inspectBusWorkClaims, type BusWorkClaimView } from '../fleet/bus-work-claims.js';
 import type { BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { handoffAnswerScope, type HandoffAnswerScope } from '../fleet/handoff-body.js';
+import { readAgentRegistry } from '../agents/bus-identity.js';
 import { deriveBusWorkItemEvidence, readBusClaimAuthority, readBusInboxEvidence } from './work-item-bus-evidence.js';
 import { classifyWorkItem, type WorkItemState } from './work-item-state.js';
 import { isRequest } from './work-board.js';
@@ -101,19 +103,25 @@ function slackThreadIdentity(ref: string): string | undefined {
 }
 
 /** First request of the thread holding `id`, by arrival order; `id` itself when it has no thread. */
-function firstInThread(id: string, receipts: readonly BusInboxReceipt[]): string {
+function firstInThread(id: string, receipts: readonly BusInboxReceipt[], scope?: HandoffAnswerScope): string {
   const own = receipts.find(row => row.envelope.id === id);
   const ref = own?.envelope.channel_ref;
   if (!own || ref === undefined || ref.trim() === '' || !isRequest(own)) return id;
   const channel = own.envelope.channel ?? 'bus';
   const slackIdentity = channel === 'slack' ? slackThreadIdentity(ref) : undefined;
+  // The participant pair resolves through the same identity scope the reply
+  // evidence check applies: a repeat posted under another label of either
+  // identity is still the same work item's request, while an unreadable
+  // registry keeps literal-label matching.
+  const sameLabel = (a: string, b: string) => scope?.sameAgent(a, b) ?? a === b;
   let first = own;
   for (const row of receipts) {
     const otherRef = row.envelope.channel_ref;
     const sameRef = otherRef === ref || (slackIdentity !== undefined && otherRef !== undefined &&
       slackThreadIdentity(otherRef) === slackIdentity);
     if ((row.envelope.channel ?? 'bus') !== channel || !sameRef ||
-        row.envelope.to !== own.envelope.to || row.envelope.from !== own.envelope.from || !isRequest(row)) continue;
+        !sameLabel(row.envelope.to, own.envelope.to) || !sameLabel(row.envelope.from, own.envelope.from) ||
+        !isRequest(row)) continue;
     if (row.cursor < first.cursor) first = row;
   }
   return first.envelope.id;
@@ -138,8 +146,13 @@ export function readReplyState(requestId: string, opts: { root: string; now: num
     claims = inspection.claims;
   } catch { /* unavailable */ }
   const authority = readBusClaimAuthority(opts.root, now);
-  const id = firstInThread(requestId, receipts);
-  const { evidence, inbox } = deriveBusWorkItemEvidence(id, receipts, claims, now, authority);
+  // Reply correlation and thread dedup resolve participant labels through
+  // the same registry read every other bus read binds; an unreadable or
+  // absent registry keeps literal-label matching.
+  const registryRead = readAgentRegistry({ root: opts.root });
+  const answerScope = handoffAnswerScope(registryRead.status === 'ok' ? registryRead.registry : undefined);
+  const id = firstInThread(requestId, receipts, answerScope);
+  const { evidence, inbox } = deriveBusWorkItemEvidence(id, receipts, claims, now, authority, answerScope);
   const c = classifyWorkItem(evidence, new Date(now).toISOString());
   const v = c.state === 'VERIFIED' ? evidence.verified : undefined;
   const b = c.state === 'BLOCKED' ? evidence.blocker : undefined;

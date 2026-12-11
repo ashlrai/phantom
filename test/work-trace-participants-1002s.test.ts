@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createAgentChannel, registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
 import { mutateBusWorkClaim } from '../src/core/fleet/bus-work-claims.js';
 import { collectBusWorkItemEvidence } from '../src/core/comms/work-item-bus-evidence.js';
@@ -14,8 +15,8 @@ function post(name: string, from: string, to: string, body: Record<string, unkno
   expect(appendBusInbox({ id: name, from, to, priority: 'P1', ttl: 10_000_000, body },
     { root, now: () => now++ }).status).toBe('posted');
 }
-function observe() {
-  const result = collectBusWorkItemEvidence(id, { root, now });
+function observe(requestId = id) {
+  const result = collectBusWorkItemEvidence(requestId, { root, now });
   return { ...result, classification: classifyWorkItem(result.evidence, new Date(now).toISOString()) };
 }
 beforeEach(() => {
@@ -57,4 +58,52 @@ it('honors both request identity aliases and rejects conflicting aliases', () =>
   const { evidence, classification } = observe();
   expect(evidence.verified).toMatchObject({ artifact: 'report', source: 'bus-reply:snake' });
   expect(classification).toMatchObject({ state: 'VERIFIED', source: 'bus-reply:snake' });
+});
+
+it('correlates a reply routed under sibling labels of the same identities', () => {
+  expect(registerAgentIdentity({ handle: 'worker', aliases: ['w-hand'] }, { root }).status).toBe('created');
+  expect(registerAgentIdentity({ handle: 'requester', aliases: ['r-hand'] }, { root }).status).toBe('created');
+  post('req-a', 'agent:requester', 'agent:worker', { kind: 'work' });
+  post('req-b', 'r-hand', 'w-hand', { kind: 'work' });
+  // Each reply travels under different labels of the same two identities
+  // the request named — the alias, the bare handle, the stable id and the
+  // `agent:` address — the same recipient -> sender resolution the
+  // handoff/awaiting surfaces already apply.
+  post('ans-a', 'w-hand', 'requester', { inReplyTo: 'req-a', verified: { tests: 'passed' } });
+  post('ans-b', stableAgentId('worker'), 'agent:requester', { inReplyTo: 'req-b', verified: { artifact: 'report' } });
+  expect(observe('req-a').classification).toMatchObject({ state: 'VERIFIED', source: 'bus-reply:ans-a' });
+  expect(observe('req-b').classification).toMatchObject({ state: 'VERIFIED', source: 'bus-reply:ans-b' });
+});
+
+it('rejects a reply from a different registered identity', () => {
+  expect(registerAgentIdentity({ handle: 'worker' }, { root }).status).toBe('created');
+  expect(registerAgentIdentity({ handle: 'rival' }, { root }).status).toBe('created');
+  post('req', 'requester', 'agent:worker', { kind: 'work' });
+  post('ans', 'rival', 'requester', { inReplyTo: 'req', verified: { tests: 'passed' } });
+  const { evidence, classification } = observe('req');
+  expect(evidence.verified).toBeUndefined();
+  expect(classification.state).toBe('RECEIVED');
+});
+
+it('keeps literal-label matching when no registry resolves the labels', () => {
+  post('req', 'agent:requester', 'agent:worker', { kind: 'work' });
+  post('ans', 'worker', 'requester', { inReplyTo: 'req', verified: { tests: 'passed' } });
+  const { evidence, classification } = observe('req');
+  expect(evidence.verified).toBeUndefined();
+  expect(classification.state).toBe('RECEIVED');
+});
+
+it('counts a channel member reply for a group-addressed request', () => {
+  expect(registerAgentIdentity({ handle: 'requester' }, { root }).status).toBe('created');
+  expect(registerAgentIdentity({ handle: 'worker' }, { root }).status).toBe('created');
+  expect(registerAgentIdentity({ handle: 'mate' }, { root }).status).toBe('created');
+  expect(createAgentChannel({ name: 'dev', createdBy: 'requester', members: ['worker', 'mate'] }, { root }).status).toBe('created');
+  post('req', 'requester', 'group:dev:topic', { kind: 'work' });
+  // 'mate' is a member of the addressed room but was never the literal `to`
+  // label — the room is the assignee set, the same rule the answered-handoff
+  // check applies.
+  post('ans', 'mate', 'requester', { inReplyTo: 'req', verified: { tests: 'passed' } });
+  post('outsider', 'stranger', 'requester', { inReplyTo: 'req', verified: { artifact: 'x' } });
+  const { classification } = observe('req');
+  expect(classification).toMatchObject({ state: 'VERIFIED', source: 'bus-reply:ans' });
 });

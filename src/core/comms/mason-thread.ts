@@ -17,6 +17,8 @@ import { MASON_THREAD_SCHEMA, type MasonThread, type MasonThreadItem, type Mason
 import { classifyWorkItem, type WorkItemState } from './work-item-state.js';
 import { inspectBusWorkClaims, type BusWorkClaimView } from '../fleet/bus-work-claims.js';
 import type { BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { handoffAnswerScope } from '../fleet/handoff-body.js';
+import { readAgentRegistry } from '../agents/bus-identity.js';
 import { CROSS_CHANNEL_WINDOW_MS, normalizeForDedupe } from '../fleet/cross-channel-dedupe.js';
 import { readInboxEntries, readRecentChannelEntries } from '../fleet/mason-inbox.js';
 import { readOrderTrace, type OrderTraceJob, type OrderTraceV1 } from '../fleet/order-trace.js';
@@ -155,6 +157,11 @@ export async function readMasonThread(opts: MasonThreadOptions): Promise<MasonTh
   let authority: BusClaimAuthority | undefined;
   try { authority = readBusClaimAuthority(opts.busRoot, opts.now); } catch { /* journal claims unverified */ }
   claims = authoritativeBusClaims(claims, authority, opts.now);
+  // Reply evidence resolves participant labels through the same registry
+  // read every other bus read binds; an unreadable or absent registry keeps
+  // literal-label matching.
+  const registryRead = readAgentRegistry({ root: opts.busRoot });
+  const answerScope = handoffAnswerScope(registryRead.status === 'ok' ? registryRead.registry : undefined);
   if (!busOk) gaps.push('Reply states are unknown where no job is linked: the bus inbox could not be read.');
   else if (busSkipped !== undefined && busSkipped > 0) {
     gaps.push(`The bus inbox scan skipped ${busSkipped} damaged row${busSkipped === 1 ? '' : 's'}: reply states may be incomplete.`);
@@ -177,7 +184,7 @@ export async function readMasonThread(opts: MasonThreadOptions): Promise<MasonTh
     if (d.dir === 'in') {
       const found: WorkItemState[] = [...d.jobs.values()].map(j => JOB_STATE[j.state]);
       for (const id of busIds.get(d) ?? []) {
-        const derived = deriveBusWorkItemEvidence(id, receipts, claims, opts.now);
+        const derived = deriveBusWorkItemEvidence(id, receipts, claims, opts.now, authority, answerScope);
         if (derived.inbox === 'found') found.push(classifyWorkItem(derived.evidence, nowIso).state);
       }
       state = found.length > 0 ? found.reduce((a, b) => (RANK.indexOf(b) > RANK.indexOf(a) ? b : a))
