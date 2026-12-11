@@ -41,7 +41,17 @@ describe('classifyJobShare', () => {
       'RQ-PS99A101231Q8', 'RQ-DRAIN-CTX', 'RQ-LAND-9', 'RQ-LAND', 'RQ-PHX-JOBCLASSSHARE01', 'manual',
       'RQ-STACK12A20261031Q8', 'RQ-PS1A251031Q8-retry'];
     expect(ids.map(classifyJobShare)).toEqual(['author', 'author', 'author', 'author', 'author', 'author',
-      'drain', 'drain', 'drain', 'real', 'real', 'real', 'real']);
+      'drain', 'drain', 'drain', 'real', 'real', 'author', 'real']);
+  });
+
+  it('classifies author ids whose A<digits>Q8 stamp is not six digits', () => {
+    // The stamp is any digit run — A11180 (five), A2 (one), A20261031 (eight)
+    // are the same auto-authored filler the canonical FILLER_ID and
+    // `phm fleet filler` count; a fixed-width stamp read them as 'real' and
+    // inflated the real-work share the report exists to measure.
+    const ids = ['RQ-MD0A11180Q8', 'RQ-MD1A2Q8', 'RQ-STACK12A20261031Q8', 'RQ-LOCUS1A111623Q8',
+      'RQ-MDXA2Q8', 'RQ-NEEDSYOUN19NQ8', 'RQ-PS1A251031Q8-retry'];
+    expect(ids.map(classifyJobShare)).toEqual(['author', 'author', 'author', 'author', 'real', 'real', 'real']);
   });
 });
 
