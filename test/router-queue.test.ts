@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import * as preferences from '../src/core/verse/preferences.js';
 import { completeRouterJob, enqueueRouterFollowup, readRouterQueue, routerQueueConfigured, routerQueueRoot } from '../src/core/fleet/router-queue.js';
 import { cmdRouterQueue } from '../src/cli/router-queue.js';
+import { PRIVATE_STORAGE_TEST_CONTROL, _setPrivateStorageTestControlForTest } from '../src/core/util/private-storage.js';
+import { createSemanticPrivateStorageHarness, trustedWindowsSystemRootForTest } from './helpers/semantic-private-storage.js';
 
 const repos = ['phantom', 'phantom-secrets', 'locus', 'lexicon', 'ashlr-stack', 'ashlr-cortex', 'ashlr-md'].map((name) => `ashlrai/${name}`);
 const event = { v: 1, state: 'MERGED', prUrl: 'https://github.com/ashlrai/phantom/pull/42',
@@ -21,11 +23,19 @@ const audits = () => load('read-diffs.jsonl').trim().split('\n').map((line) => J
 beforeEach(() => {
   home = mkdtempSync(join(realpathSync(tmpdir()), 'router-queue-'));
   process.env['HOME'] = home;
+  // Preserve every queue operation/assertion without repeatedly spawning
+  // PowerShell for ACL checks. The native case below uses the real adapter.
+  if (process.platform === 'win32') {
+    _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, {
+      runner: createSemanticPrivateStorageHarness({ systemRoot: trustedWindowsSystemRootForTest() }).runner,
+    });
+  }
   root = routerQueueRoot();
   mkdirSync(root, { recursive: true, mode: 0o700 });
   save('config.json', JSON.stringify({ v: 1, repositories: repos }));
 });
 afterEach(() => {
+  if (process.platform === 'win32') _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, undefined);
   vi.restoreAllMocks();
   if (originalHome === undefined) delete process.env['HOME']; else process.env['HOME'] = originalHome;
   rmSync(home, { recursive: true, force: true });
@@ -38,6 +48,14 @@ function editTask(task: string): void {
 }
 
 describe('merged PR router queue', () => {
+  it.runIf(process.platform === 'win32')('native: persists an enqueue through the real ACL adapter and lock', () => {
+    _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, undefined);
+    expect(enqueueRouterFollowup(event).status).toBe('enqueued');
+    // A direct persisted-state read avoids a second ACL-heavy transaction.
+    // Dedupe, completion and queue readback remain in the behavior cases.
+    expect(state().receipts).toEqual([expect.objectContaining({ ...event, status: 'queued' })]);
+  });
+
   it('emits one prompt per PR, deduplicates replay and retains completion across reads', () => {
     const first = enqueueRouterFollowup(event);
     expect(first.status).toBe('enqueued');
