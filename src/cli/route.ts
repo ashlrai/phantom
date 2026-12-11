@@ -179,7 +179,21 @@ async function routeShadow(args: string[]): Promise<number> {
     if (rawPolicy !== undefined && !isShadowPolicyName(rawPolicy)) { console.error(JSON.stringify({ error: 'Unknown shadow policy' })); return 2; }
     const policy = rawPolicy && isShadowPolicyName(rawPolicy) ? rawPolicy : undefined;
     if (mode === 'report') {
-      console.log(JSON.stringify(await buildShadowPolicyReport({ runsDir: root, ...(policy ? { policy } : {}) })));
+      const report = await buildShadowPolicyReport({ runsDir: root, ...(policy ? { policy } : {}) });
+      // An unfiltered report blends every policy's records into one tally
+      // set — the off-policy estimate mixes heterogeneous behavior
+      // policies, so the blend is descriptive only. Pair it with the same
+      // per-policy overview `phm route explain` surfaces as
+      // shadow_policies, under the same field name and null convention;
+      // a --policy report already IS the per-policy view and stays
+      // unchanged.
+      if (policy !== undefined) {
+        console.log(JSON.stringify(report));
+        return 0;
+      }
+      const { buildShadowPolicyOverview } = await import('../core/router/shadow-policy-overview.js');
+      const overview = await buildShadowPolicyOverview({ runsDir: root });
+      console.log(JSON.stringify({ ...report, shadow_policies: overview.state === 'read' ? overview : null }));
       return 0;
     }
     const { routeRequestSchema } = await import('../core/routing/decision-schema.js');

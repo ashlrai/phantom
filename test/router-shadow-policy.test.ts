@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, evaluateShadowPolicy, MERGE_LATENCY_SHADOW_POLICY, recordShadowPolicyDecision,
+  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, evaluateShadowPolicy, MERGE_LATENCY_SHADOW_POLICY, recordShadowPolicyDecision,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
@@ -1032,6 +1032,29 @@ describe('buildShadowPolicyReport and CLI', () => {
     expect(await cmdRoute(['shadow', 'report', '--root', runs, '--json'])).toBe(0);
     const repOut = JSON.parse(logged.at(-1)!);
     expect(repOut).toMatchObject({ schema: SHADOW_POLICY_REPORT_SCHEMA, total_decisions: 1, outcomes: { resolved: 0, unknown: 1, live_good_rate: null } });
+    // The unfiltered report pairs the blend with the same per-policy
+    // overview `phm route explain` surfaces as shadow_policies, so the
+    // blend never stands alone.
+    expect(repOut.shadow_policies).toMatchObject({
+      schema: 'route.shadow-overview.v1', state: 'read',
+      policies: [expect.objectContaining({ policy: DEFAULT_SHADOW_POLICY, total_decisions: 1, agreed: 1, disagreed: 0 })],
+    });
+
+    // A second policy's record lands its own overview row beside the blend.
+    expect(await cmdRoute(['shadow', 'eval', '--input', reqPath, '--policy', 'tune-weights', '--root', runs, '--record', '--json'])).toBe(0);
+    expect(await cmdRoute(['shadow', 'report', '--root', runs, '--json'])).toBe(0);
+    const blended = JSON.parse(logged.at(-1)!);
+    expect(blended.total_decisions).toBe(2);
+    expect(blended.shadow_policies.policies).toEqual([
+      expect.objectContaining({ policy: DEFAULT_SHADOW_POLICY, total_decisions: 1 }),
+      expect.objectContaining({ policy: TUNE_WEIGHTS_SHADOW_POLICY, total_decisions: 1 }),
+    ]);
+
+    // A --policy report stays the single-policy view: no shadow_policies key.
+    expect(await cmdRoute(['shadow', 'report', '--policy', 'class-failure-avoidance', '--root', runs, '--json'])).toBe(0);
+    const filtered = JSON.parse(logged.at(-1)!);
+    expect(filtered).toMatchObject({ schema: SHADOW_POLICY_REPORT_SCHEMA, total_decisions: 1 });
+    expect(filtered).not.toHaveProperty('shadow_policies');
 
     expect(await cmdRoute(['shadow', 'unknown'])).toBe(2);
     expect(await cmdRoute(['shadow', 'report', '--policy', 'bogus', '--root', runs, '--json'])).toBe(2);
