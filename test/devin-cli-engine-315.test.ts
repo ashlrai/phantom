@@ -19,7 +19,7 @@
  * Hermetic: no Devin call, no network. HOME is isolated by test/setup/home.ts;
  * every path here is a temp dir.
  */
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -525,19 +525,38 @@ describe('autonomous confinement — a per-run copy of the Devin login', () => {
     return { home, run, creds };
   }
 
+  const WINDOWS = process.platform === 'win32';
+  /** Windows refuses the run dir before any later check, so that refusal is the one a rejected input meets there. */
+  const refusal = (posix: RegExp): RegExp => (WINDOWS ? /must be mode 0700/ : posix);
+
+  /**
+   * The overlay for an input the contract accepts (same split as
+   * autonomous-env-310b.test.ts). Native Windows cannot express mode 0700, so
+   * no run dir is private there and production fails closed. On Windows this
+   * asserts that exact refusal, and that the run dir is still empty (the
+   * synthetic login was not copied anywhere), and returns null.
+   */
+  function build(input: Parameters<typeof buildAutonomousEnvOverlay>[0]): ReturnType<typeof buildAutonomousEnvOverlay> | null {
+    if (!WINDOWS) return buildAutonomousEnvOverlay(input);
+    expect(lstatSync(input.runTmpDir).mode & 0o077).not.toBe(0);
+    expect(() => buildAutonomousEnvOverlay(input)).toThrow(`autonomous env: runTmpDir ${input.runTmpDir} must be mode 0700`);
+    expect(readdirSync(input.runTmpDir)).toEqual([]);
+    return null;
+  }
+
   it('is its own class with network egress (inference is on Devin\'s servers)', () => {
     expect(autonomousEngineClass('devin-cli')).toBe('devin-cli');
     expect(autonomousConfinementProfile('devin-cli')).toMatchObject({ mode: 'os', networkEgress: true, autonomous: true, loopbackPorts: [] });
   });
 
-  it('copies credentials.toml (0600) into the run\'s own XDG_DATA_HOME and denies the real directory', () => {
+  it('copies credentials.toml (0600) into the run\'s own XDG_DATA_HOME and denies the real directory, or fails closed on Windows', () => {
     const { home, run, creds } = scratch();
-    const o = buildAutonomousEnvOverlay({ engine: 'devin-cli', runTmpDir: run, home, seatId: null, path: '/usr/bin:/bin', devinCredentialsPath: creds });
+    const o = build({ engine: 'devin-cli', runTmpDir: run, home, seatId: null, path: '/usr/bin:/bin', devinCredentialsPath: creds });
+    if (!o) return;
     const copy = join(o.set['XDG_DATA_HOME']!, 'devin', 'credentials.toml');
+    expect(readFileSync(copy).equals(readFileSync(creds))).toBe(true);
     expect(readFileSync(copy, 'utf8')).toBe(readFileSync(creds, 'utf8'));
-    if (process.platform !== 'win32') {
-      expect(lstatSync(copy).mode & 0o777).toBe(0o600);
-    }
+    expect(lstatSync(copy).mode & 0o777).toBe(0o600);
     expect(o.deniedReadPaths).toContain(join(home, '.local', 'share', 'devin'));
     expect(o.engineClass).toBe('devin-cli');
     // Nothing is written back: the login is a static key.
@@ -549,8 +568,8 @@ describe('autonomous confinement — a per-run copy of the Devin login', () => {
     const prev = process.env['XDG_DATA_HOME'];
     delete process.env['XDG_DATA_HOME'];
     try {
-      const o = buildAutonomousEnvOverlay({ engine: 'devin-cli', runTmpDir: run, home, seatId: null, path: '/usr/bin:/bin' });
-      expect(readFileSync(join(o.set['XDG_DATA_HOME']!, 'devin', 'credentials.toml'), 'utf8')).toMatch(/fake-test-key/);
+      const o = build({ engine: 'devin-cli', runTmpDir: run, home, seatId: null, path: '/usr/bin:/bin' });
+      if (o) expect(readFileSync(join(o.set['XDG_DATA_HOME']!, 'devin', 'credentials.toml'), 'utf8')).toMatch(/fake-test-key/);
     } finally {
       if (prev !== undefined) process.env['XDG_DATA_HOME'] = prev;
     }
@@ -559,11 +578,11 @@ describe('autonomous confinement — a per-run copy of the Devin login', () => {
   it('refuses a logged-out CLI or a symlinked credentials file (never runs against the real directory)', () => {
     const { home, run } = scratch();
     expect(() => buildAutonomousEnvOverlay({ engine: 'devin-cli', runTmpDir: run, home, seatId: null, devinCredentialsPath: join(home, 'nope.toml') }))
-      .toThrow(/logged out/);
+      .toThrow(refusal(/logged out/));
     const other = scratch();
     const link = join(other.home, 'linked.toml');
     symlinkSync(other.creds, link);
     expect(() => buildAutonomousEnvOverlay({ engine: 'devin-cli', runTmpDir: other.run, home: other.home, seatId: null, devinCredentialsPath: link }))
-      .toThrow(/not a regular file/);
+      .toThrow(refusal(/not a regular file/));
   });
 });
