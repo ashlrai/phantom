@@ -471,6 +471,24 @@ describe('shadowRouteBacklogItems', () => {
     expect(item.prompt).toContain('no-change');
   });
 
+  it('emits merge-latency divergence as its own item naming the policy and its mechanism', async () => {
+    const shadow = [
+      ...disagreeSeries(3, 2, { job: 'RQ-ML1', policy: 'merge-latency' }),
+      ...disagreeSeries(3, 2, { job: 'RQ-ML2', policy: 'merge-latency' }),
+    ];
+    const dir = await runsDir('runs-ml', shadow, outcomeRows({ 'RQ-ML1': 'fail', 'RQ-ML2': 'fail' }));
+    const items = await shadowRouteBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'route-shadow' });
+    expect(item.title).toContain('merge-latency');
+    expect(item.prompt).toContain('merge-latency shadow policy');
+    expect(item.prompt).toContain('ttm_s');
+    expect(item.prompt).toContain('counterfactual');
+    expect(item.prompt).toContain('no-change');
+  });
+
   it('emits same-shape divergence of both policies as separate items with distinct stable ids', async () => {
     const shadow = [
       ...disagreeSeries(3, 2, { job: 'RQ-M1' }),

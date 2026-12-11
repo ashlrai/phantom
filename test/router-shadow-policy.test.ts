@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, evaluateShadowPolicy, recordShadowPolicyDecision,
+  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, evaluateShadowPolicy, MERGE_LATENCY_SHADOW_POLICY, recordShadowPolicyDecision,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
@@ -811,6 +811,147 @@ describe('evaluateShadowPolicy review-acceptance', () => {
       mkOutcome('a1', 'alpha', true, { cross_review: review('approve') }),
       mkOutcome('a2', 'alpha', true, { cross_review: review('approve') }),
       mkOutcome('a3', 'alpha', true, { cross_review: review('approve') }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy merge-latency', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the merge-latency ranking over the same outcome fold.
+  const POLICY = { policy: MERGE_LATENCY_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose held merges recorded the lowest mean ttm_s and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three held merges at 7200s opened-to-merged each.
+      mkOutcome('a1', 'alpha', true, { ttm_s: 7200 }),
+      mkOutcome('a2', 'alpha', true, { ttm_s: 7200 }),
+      mkOutcome('a3', 'alpha', true, { ttm_s: 7200 }),
+      // beta: three held merges at 1800s each — strictly faster landing.
+      mkOutcome('b1', 'beta', true, { ttm_s: 1800 }),
+      mkOutcome('b2', 'beta', true, { ttm_s: 1800 }),
+      mkOutcome('b3', 'beta', true, { ttm_s: 1800 }),
+      // Failed and reverted work never enters the per-merge mean: alpha's
+      // slow failure and beta's ttm-bearing reverted merge stay out — a
+      // merge that did not hold is not a delivered merge.
+      mkOutcome('a4', 'alpha', false, { ttm_s: 999_999 }),
+      mkOutcome('b4', 'beta', true, { ttm_s: 1, reverted: true }),
+      // A held merge that recorded no ttm_s contributes coverage
+      // honesty, not a zero: alpha's mean stays over its three recorded.
+      mkOutcome('a5', 'alpha', true),
+      // Latency figures in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort.
+      mkOutcome('x1', 'beta', true, { ttm_s: 1, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { ttm_s: 1, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { ttm_s: 1, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { ttm_s: 1, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { ttm_s: 1, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { ttm_s: 1, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'merge-latency', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['merge_latency_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', good: 4, ttm_known: 3, ttm_s_mean: 7200 }),
+      expect.objectContaining({ lane: 'beta', good: 3, ttm_known: 3, ttm_s_mean: 1800 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded merge latency, ties included', () => {
+    const req = mkRequest();
+    const fast = [
+      mkOutcome('a1', 'alpha', true, { ttm_s: 1800 }),
+      mkOutcome('a2', 'alpha', true, { ttm_s: 1800 }),
+      mkOutcome('a3', 'alpha', true, { ttm_s: 1800 }),
+      mkOutcome('b1', 'beta', true, { ttm_s: 5400 }),
+      mkOutcome('b2', 'beta', true, { ttm_s: 5400 }),
+      mkOutcome('b3', 'beta', true, { ttm_s: 5400 }),
+    ];
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, fast, POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_ttm_best'],
+    });
+    // Equal recorded means tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { ttm_s: 3600 }),
+      mkOutcome('a2', 'alpha', true, { ttm_s: 3600 }),
+      mkOutcome('a3', 'alpha', true, { ttm_s: 3600 }),
+      mkOutcome('b1', 'beta', true, { ttm_s: 3600 }),
+      mkOutcome('b2', 'beta', true, { ttm_s: 3600 }),
+      mkOutcome('b3', 'beta', true, { ttm_s: 3600 }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_ttm_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the ttm-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Held merges exist but no merge verdict recorded ttm_s — the
+    // latency figure is unknown, never a guessed zero-latency pick.
+    const noTtm = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noTtm).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_ttm_evidence'],
+    });
+    expect(noTtm.lane_stats[0]).toMatchObject({ ttm_known: 0, ttm_s_mean: null });
+    // Thin coverage stays unranked: beta's two ttm-known merges are
+    // under the support bar even though they are the fastest recorded.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { ttm_s: 5000 }),
+      mkOutcome('a2', 'alpha', true, { ttm_s: 5000 }),
+      mkOutcome('a3', 'alpha', true, { ttm_s: 5000 }),
+      mkOutcome('b1', 'beta', true, { ttm_s: 600 }),
+      mkOutcome('b2', 'beta', true, { ttm_s: 600 }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_ttm_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ ttm_known: 2, ttm_s_mean: 600 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { ttm_s: 4000 }),
+      mkOutcome('a2', 'alpha', true, { ttm_s: 4000 }),
+      mkOutcome('a3', 'alpha', true, { ttm_s: 4000 }),
+      // Instant beta merges in another repo and another work class must
+      // not leak into this request's 'standard'/'phantom' cohort.
+      mkOutcome('x1', 'beta', true, { ttm_s: 1, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { ttm_s: 1, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { ttm_s: 1, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { ttm_s: 1, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { ttm_s: 1, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { ttm_s: 1, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_ttm_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', ttm_known: 0, ttm_s_mean: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking merge latencies', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { ttm_s: 100 }),
+      mkOutcome('a2', 'alpha', true, { ttm_s: 100 }),
+      mkOutcome('a3', 'alpha', true, { ttm_s: 100 }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });

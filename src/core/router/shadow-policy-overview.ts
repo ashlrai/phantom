@@ -10,7 +10,8 @@
  * off-policy IPS/SNIPS estimate the promotion gate reads. `phm route
  * explain` surfaces only the class-failure-avoidance report as
  * `shadow_comparison`; the other registered policies — tune-weights,
- * tokens-per-merge, ci-first-pass and wall-time-per-merge — accrue the
+ * tokens-per-merge, ci-first-pass, wall-time-per-merge,
+ * review-acceptance and merge-latency — accrue the
  * same prospective matched evidence on the same journal, but an
  * operator had to already know each policy's name and run its report
  * separately before any of it was visible. A report with no --policy
