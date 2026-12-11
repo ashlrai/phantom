@@ -6220,7 +6220,12 @@ is a `ClaimDriftRow` plus `kind` (`'bus-only'`|`'coordination-only'`|
 `WORK_MINE_CLAIM_DRIFT_MAX` display cap and `truncated` is definitive.
 `--id` keeps only rows whose envelope id matches — the same exact-id
 rule every bus `--id` read applies, `state`/`total` re-derived over the
-filtered slice; every other filter leaves the section whole — `--job`
+filtered slice; `--key` and `--repo` forward to the shared drift read's
+own joins — a drift row lists only when its envelope id resolves to a
+live retained receipt whose body declares an overlapping claim key or
+provably scopes to the repo, an unproven join reporting the section
+unavailable rather than an unfiltered slice — and every other filter
+leaves the section whole — `--job`
 included, since a drift row is a claim-store coordinate carrying no job
 citation the projection exposes (the unified inbox's `claim-drift`
 source applies the same rule, where `--job` never matches) and its
@@ -7830,8 +7835,10 @@ conversation sections pass the normalized repo into the one shared
 verdict decomposed over each member message's verbatim `repo` slug and
 declared claim keys, so a thread survives only when a member message's
 body provably scopes to the repo, the same whole-thread member match
-`agents conversations --repo` applies — while `channels`, `sendGate`,
-`busMirror` and `claimDrift` stay whole — the shared registry and drift
+`agents conversations --repo` applies — `claimDrift` forwards the value to the shared drift read's `repo` join —
+a drift row lists only when its envelope id resolves to a live retained
+receipt whose body provably scopes to the repo — while `channels`,
+`sendGate` and `busMirror` stay whole — the shared registry and gate
 reads expose no repo-scoped filter a row's repo scope could be proven
 through — the same "unknown stays unfiltered" rule every
 section-scoped filter follows. Every count stays the filtered total, and a repo nothing on
@@ -9014,17 +9021,25 @@ stays on the exit code no frame can forge and an unreadable store frames
 its own `state:`/`missing=` line rather than an invented verified pair;
 `--json` carries the block as `framed` beside the full
 `fleet.claim-drift.v1` result the same way. `readClaimStoreDrift`'s
-`ClaimDriftDeps` gains an optional `key` claim-key filter and a
-`scanInbox` seam (default `scanBusInbox`): a drift row names an envelope
+`ClaimDriftDeps` gains an optional `key` claim-key filter, an optional
+`repo` owner/name filter and a `scanInbox` seam (default
+`scanBusInbox`): a drift row names an envelope
 id and no body, so `--key` joins each candidate id through the tolerant
 retained-store scan and keeps a row only when its id resolves to a live
 receipt whose body declares a claim key overlapping the query under the
 same `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict every bus read's
-`--key` applies; the filter narrows only `busOnly`/`coordOnly`/
+`--key` applies, while `--repo` keeps a row only when its id resolves to
+a live receipt whose body provably scopes to the normalized
+`owner/name` key under the same `busBodyRepoMatch`/`busWorkFeedRepoKey`
+verdict every bus read's `--repo` applies; the two predicates compose
+conjunctively — a row must satisfy every supplied filter — and each
+filter narrows only `busOnly`/`coordOnly`/
 `ownerMismatch` — `matched`, `state`, `bus`, `coordination`, `missing`
 and `asOf` stay the unfiltered two-store verdict — and the report echoes
-`key` with `keySource` (`available`/`missing`/`unavailable`/`invalid`)
-and `keySkippedRows` coverage qualifiers, emptying the row lists rather
+`key`/`repo` with `keySource`/`repoSource`
+(`available`/`missing`/`unavailable`/`invalid`)
+and `keySkippedRows`/`repoSkippedRows` coverage qualifiers, emptying the
+row lists rather
 than passing an unproven join off as the scoped answer.
 `src/core/fleet/claim-store-reconcile.ts` exports
 `resolveClaimStoreDrift(deps?)` (`ClaimDriftResolveDeps` extends

@@ -7521,6 +7521,43 @@ describe('claimDrift section', () => {
       total: 0, items: [] });
   });
 
+  it('narrows the slice under --repo through the drift read\'s retained-receipt join', () => {
+    const options = setup(Date.now());
+    register(options, 'atlas');
+    // A bus-only drift row whose leased envelope's body declares repo:a/b
+    // claim scope — the join proves the repo through the retained receipt.
+    postClaimable(options, 'drift-repo', { body: { kind: 'work.result', jobId: 'RQ-D-R',
+      claimKey: 'repo:a/b', outcome: 'complete' } });
+    takeWork(options, 'drift-repo', 'atlas');
+    expect(releaseLiveClaimByOwner({ root: options.root, origin: 'message',
+      key: 'queue:drift-repo', owner: 'atlas', now: options.clock.now }).status).toBe('released');
+    // A second bus-only row whose body names no repo — it can never match.
+    postClaimable(options, 'drift-free');
+    takeWork(options, 'drift-free', 'atlas');
+    expect(releaseLiveClaimByOwner({ root: options.root, origin: 'message',
+      key: 'queue:drift-free', owner: 'atlas', now: options.clock.now }).status).toBe('released');
+
+    const all = readBusWorkMine('atlas', options);
+    expect(all.status).toBe('ok');
+    if (all.status !== 'ok') throw new Error('unreachable');
+    expect(all.claimDrift).toMatchObject({ status: 'ok', state: 'DRIFT', total: 2 });
+
+    const filtered = readBusWorkMine('atlas', { ...options, repo: 'a/b' });
+    expect(filtered.status).toBe('ok');
+    if (filtered.status !== 'ok') throw new Error('unreachable');
+    const drift = filtered.claimDrift;
+    expect(drift).toMatchObject({ status: 'ok', state: 'DRIFT', total: 1, truncated: false });
+    if (drift.status !== 'ok') throw new Error('unreachable');
+    expect(drift.items).toEqual([expect.objectContaining({ kind: 'bus-only', id: 'drift-repo' })]);
+
+    // A repo no drift row's receipt proves leaves an honestly empty slice.
+    const none = readBusWorkMine('atlas', { ...options, repo: 'c/d' });
+    expect(none.status).toBe('ok');
+    if (none.status !== 'ok') throw new Error('unreachable');
+    expect(none.claimDrift).toMatchObject({ status: 'ok', state: 'VERIFIED',
+      total: 0, items: [] });
+  });
+
   it('reports UNKNOWN with a null total when the coordination table cannot be read', () => {
     const options = setup();
     register(options, 'atlas');
