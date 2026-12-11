@@ -15,7 +15,7 @@
  * `notices`, the journaled notice-debt ledger the plan read joins —
  * every handoff whose bus or owner notice never confirmed, the set the
  * next eligible apply retries — narrowed by the same `seat`/`job`/`key`/
- * `contains` filters while `state`/`pending`/`eligible` leave it whole,
+ * `repo`/`contains` filters while `state`/`pending`/`eligible` leave it whole,
  * with `missing`/`unavailable` reporting the ledger's own honest status.
  *
  * Served twice off this one implementation: `fleet_seat_handoffs` on
@@ -34,10 +34,11 @@
  * move" — so it had to shell out to `phm bots handoffs` or reach for
  * the isolated fleet server's `fleet_seat_handoffs`.
  *
- * `seat`, `state`, `pending`, `eligible`, `job`, `key` and `contains` are
+ * `seat`, `state`, `pending`, `eligible`, `job`, `key`, `repo` and
+ * `contains` are
  * the only arguments, all optional and conjunctive — the
  * `SeatHandoffsPlanFilter` fields `phm bots handoffs
- * --seat|--state|--pending|--eligible|--ineligible|--job|--key|--contains`
+ * --seat|--state|--pending|--eligible|--ineligible|--job|--key|--repo|--contains`
  * share (`eligible` is the JSON boolean the CLI's `--eligible`/
  * `--ineligible` pair maps onto). `job` is the filter an MCP client could
  * never reproduce client-side: a `bus-claim` record matches only when the
@@ -45,7 +46,11 @@
  * runs lazily inside the shared plan read; `key` narrows records by the
  * same overlap verdict `phm bots seats --key` applies — a `bus-claim` ref
  * on `claimKeysOverlap` directly, a `node-job` ref through the feed jobs
- * the key provably blocks. Every seat, fleet, runs and node
+ * the key provably blocks; `repo` narrows records to the held work whose
+ * claim-key scope names that `owner/name` repo under the shared
+ * `claimKeyRepoMatch` verdict every bus `--repo` read applies — a
+ * `bus-claim` ref decides on its own key text and a `node-job` ref, a job
+ * id proving no repo, never matches. Every seat, fleet, runs and node
  * root stays server-owned, so unknown keys, caller roots, paths and
  * working directories are refused before the plan runs. Read-only: the
  * plan takes no writer lock and writes nothing — unlike `phm bots
@@ -60,6 +65,7 @@
  */
 import { BOT_ID_PATTERN } from './bot-templates.js';
 import { busReadContains } from './bus-unified.js';
+import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { parseClaimKey } from './bus-v2-schema.js';
 import {
   readSeatHandoffsPlan,
@@ -86,11 +92,13 @@ export interface AgentBusSeatHandoffsArgs {
   job?: string;
   /** Keep only records whose held work provably overlaps this v2 claim key — a `bus-claim` ref on the shared `claimKeysOverlap` verdict, a `node-job` ref through the feed jobs the key blocks, the `--key` rule. */
   key?: string;
+  /** Keep only records whose held work provably scopes to this repo — the normalized `owner/name` key `busWorkFeedRepoKey` returns, a `bus-claim` ref matching on `claimKeyRepoMatch` and a `node-job` ref never matching, the `--repo` rule. */
+  repo?: string;
   /** Keep only records whose scrubbed ref/branch/pr text carries this needle — the `--contains` rule, normalized by `busReadContains`. */
   contains?: string;
 }
 
-const SEAT_HANDOFFS_KEYS = new Set(['seat', 'state', 'pending', 'eligible', 'job', 'key', 'contains']);
+const SEAT_HANDOFFS_KEYS = new Set(['seat', 'state', 'pending', 'eligible', 'job', 'key', 'repo', 'contains']);
 
 /**
  * Runtime argument validation: low-level SDK servers never check the
@@ -104,7 +112,9 @@ const SEAT_HANDOFFS_KEYS = new Set(['seat', 'state', 'pending', 'eligible', 'job
  * verdict), `job` the printable routing-label bound every bus `--job`
  * read validates, `key` a v2 claim key `parseClaimKey` accepts — the
  * same grammar `phm bots handoffs --key` and `phm bots seats --key`
- * enforce — and `contains` the bounded free-text needle
+ * enforce — `repo` the `owner/name` slug `busWorkFeedRepoKey` accepts,
+ * normalized to the lowercase key every bus `--repo` read shares, and
+ * `contains` the bounded free-text needle
  * `busReadContains` normalizes.
  */
 export function parseAgentBusSeatHandoffsArgs(args: Record<string, unknown>): AgentBusSeatHandoffsArgs | null {
@@ -139,6 +149,13 @@ export function parseAgentBusSeatHandoffsArgs(args: Record<string, unknown>): Ag
   if (key !== undefined) {
     if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
     parsed.key = key;
+  }
+  const repo = args.repo;
+  if (repo !== undefined) {
+    if (typeof repo !== 'string') return null;
+    const normalized = busWorkFeedRepoKey(repo);
+    if (normalized === undefined) return null;
+    parsed.repo = normalized;
   }
   const contains = busReadContains(args.contains);
   if (contains === null) return null;

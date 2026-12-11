@@ -5930,6 +5930,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
         "result": {
           "description": "<description>",
           "enum": [
@@ -7594,6 +7598,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "pending": {
           "description": "<description>",
           "type": "boolean",
+        },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
         },
         "seat": {
           "description": "<description>",

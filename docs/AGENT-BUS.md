@@ -2769,7 +2769,7 @@ eligible and still carries pending (not yet journaled) handoff records,
 the first 20 shown with `matched` the true total and `truncated`
 definitive. `phm bots handoffs` itself narrows the whole-roster plan
 with `--seat`, `--state`, `--eligible`/`--ineligible`, `--pending`,
-`--job`, `--key` and `--contains` — the eligibility, pending-record and
+`--job`, `--key`, `--repo` and `--contains` — the eligibility, pending-record and
 held-work predicates through the same core projection, the section
 sharing the `job`/`contains` record verdict —
 echoing the applied filter and never combining with `--apply` (see

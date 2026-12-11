@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { BOT_ID_PATTERN } from '../agents/bot-templates.js';
-import { claimKeysOverlap, parseClaimKey, participantSchema, providerSchema, type Participant } from '../agents/bus-v2-schema.js';
+import { claimKeyRepoMatch, claimKeysOverlap, parseClaimKey, participantSchema, providerSchema, type Participant } from '../agents/bus-v2-schema.js';
 import { readAgentRegistry, resolveAgent, type AgentIdentityKeyFor } from '../agents/bus-identity.js';
 import { coordinationRoot, coordinationRowBlocks, listCoordination, releaseCoordinationBySource, type CoordinationView } from '../agents/claim-store.js';
 import { busWorkFeedJobIdsBlockedByKey, readBusWorkFeed, type BusWorkFeedJob } from '../agents/bus-work-feed-read.js';
@@ -726,6 +726,20 @@ export interface SeatHandoffsPlanFilter {
    * stays out. A key no record's work touches returns an empty plan.
    */
   key?: string;
+  /**
+   * Keep only records whose held work provably scopes to this repo — the
+   * normalized lowercase `owner/name` key `busWorkFeedRepoKey` returns, the
+   * same repo filter every bus read's `--repo` applies. A `bus-claim` ref
+   * is itself a claim key and matches when `claimKeyRepoMatch` places its
+   * scope inside the repo — `repo:`/`path:`/`pr:` keys naming it, while a
+   * `queue:` key, a `team:`/`board:`-shaped ref that parses to no bus claim
+   * key and a malformed value name no provable repo and never match. A
+   * `node-job` ref is a job id: it carries no repo scope the record itself
+   * can prove, the same "unknown stays out" rule `work mine --repo`'s seats
+   * section applies, so it never matches. A repo no record's work touches
+   * returns an empty plan.
+   */
+  repo?: string;
   /** Keep only records whose held-work text carries this substring (raw text; normalized here). */
   contains?: string;
 }
@@ -736,7 +750,7 @@ export type SeatHandoffsFilter = SeatHandoffsPlanFilter;
 /**
  * One seat-handoff record's verdict under the record-level filters — a
  * pending plan record or a journaled notice-debt record, both carrying the
- * `work` a `--job`/`--contains`/`--key` filter decides on. `job`
+ * `work` a `--job`/`--contains`/`--key`/`--repo` filter decides on. `job`
  * matches a `node-job` ref by equality or a `bus-claim` ref through the
  * caller's claim-key citation — absent `blockedJobIds` a bus-claim cites
  * nothing and never matches, the same "unproven stays out" rule every
@@ -746,16 +760,19 @@ export type SeatHandoffsFilter = SeatHandoffsPlanFilter;
  * the feed jobs the key provably blocks, absent which a node-job cites
  * nothing and never matches; the thunk runs lazily, only when a
  * `node-job` record is evaluated, so a bus-claim-only plan pays no feed
- * read. `needle` is the pre-normalized contains
+ * read. `repo` matches a `bus-claim` ref on the shared `claimKeyRepoMatch`
+ * verdict — the ref is itself a claim key whose declared scope names the
+ * repo — and never matches a `node-job` ref, a job id carrying no repo
+ * scope the record can prove. `needle` is the pre-normalized contains
  * needle; undefined or empty matches every record. Exported so
  * `work mine`'s seats section narrows its own plan slice through the same
  * verdict `filterSeatHandoffsPlan` applies — the two surfaces can never
- * disagree on which pending record a `--job`/`--contains`/`--key` filter
- * keeps.
+ * disagree on which pending record a `--job`/`--contains`/`--key`/`--repo`
+ * filter keeps.
  */
 export function seatHandoffRecordMatch(handoff: SeatHandoffMatchable, job: string | undefined,
   needle: string | undefined, blockedJobIds?: (claimKey: string) => readonly string[],
-  key?: string, keyBlockedJobIds?: () => readonly string[]): boolean {
+  key?: string, keyBlockedJobIds?: () => readonly string[], repo?: string): boolean {
   if (job !== undefined && !(handoff.work.kind === 'node-job' && handoff.work.ref === job) &&
       !(handoff.work.kind === 'bus-claim' && blockedJobIds?.(handoff.work.ref).includes(job) === true)) {
     return false;
@@ -766,6 +783,10 @@ export function seatHandoffRecordMatch(handoff: SeatHandoffMatchable, job: strin
       : keyBlockedJobIds?.().includes(handoff.work.ref) === true;
     if (!overlaps) return false;
   }
+  if (repo !== undefined &&
+      !(handoff.work.kind === 'bus-claim' && claimKeyRepoMatch(handoff.work.ref, repo))) {
+    return false;
+  }
   return needle === undefined || needle === '' || seatHandoffContainsMatch(handoff, needle);
 }
 
@@ -773,7 +794,8 @@ export function seatHandoffRecordMatch(handoff: SeatHandoffMatchable, job: strin
  * Narrow a `planSeatHandoffs` result without re-reading the stores: `seat`,
  * `state` and `pending` select whole roster entries — a selected entry keeps
  * its honest `eligible`/`handoffs` fields, so `--state active` still shows
- * the active seats apply would refuse. `job`, `key` and `contains` narrow each
+ * the active seats apply would refuse. `job`, `key`, `repo` and `contains`
+ * narrow each
  * entry's pending records and drop entries left with none, the same totals
  * rule `work mine`'s seats section applies — filters narrow shown rows,
  * never fabricate them, and the plan's `apply:false`/`schema` pass through
@@ -781,20 +803,24 @@ export function seatHandoffRecordMatch(handoff: SeatHandoffMatchable, job: strin
  * citation, consulted lazily per bus-claim ref exactly like the digest's;
  * `keyBlockedJobIds` is the same lazy join inverted for the `key` filter —
  * the feed job ids the filter's claim key provably blocks, consulted only
- * when a `node-job` record is evaluated.
+ * when a `node-job` record is evaluated. `repo` needs no citation: a
+ * `bus-claim` ref decides on its own claim-key text and a `node-job` ref
+ * never matches.
  */
 export function filterSeatHandoffsPlan(plan: SeatHandoffsPlan, filter: SeatHandoffsPlanFilter = {},
   blockedJobIds?: (claimKey: string) => readonly string[],
   keyBlockedJobIds?: () => readonly string[]): SeatHandoffsPlan {
   const needle = filter.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
-  const recordFilter = filter.job !== undefined || filter.key !== undefined || (needle !== undefined && needle !== '');
+  const recordFilter = filter.job !== undefined || filter.key !== undefined || filter.repo !== undefined ||
+    (needle !== undefined && needle !== '');
   const seats = plan.seats.flatMap(entry => {
     if (filter.seat !== undefined && entry.seatId !== filter.seat && entry.participantId !== filter.seat) return [];
     if (filter.state !== undefined && entry.state !== filter.state) return [];
     if (filter.eligible !== undefined && entry.eligible !== filter.eligible) return [];
     if (filter.pending !== undefined && (entry.handoffs.length > 0) !== filter.pending) return [];
     if (!recordFilter) return [entry];
-    const handoffs = entry.handoffs.filter(h => seatHandoffRecordMatch(h, filter.job, needle, blockedJobIds, filter.key, keyBlockedJobIds));
+    const handoffs = entry.handoffs.filter(h =>
+      seatHandoffRecordMatch(h, filter.job, needle, blockedJobIds, filter.key, keyBlockedJobIds, filter.repo));
     return handoffs.length === 0 ? [] : [{ ...entry, handoffs }];
   });
   // Echo only the predicates actually applied: a needle that normalizes to
@@ -806,6 +832,7 @@ export function filterSeatHandoffsPlan(plan: SeatHandoffsPlan, filter: SeatHando
   if (filter.pending !== undefined) applied.pending = filter.pending;
   if (filter.job !== undefined) applied.job = filter.job;
   if (filter.key !== undefined) applied.key = filter.key;
+  if (filter.repo !== undefined) applied.repo = filter.repo;
   if (needle !== undefined && needle !== '') applied.contains = needle;
   return { ...plan, seats, ...(Object.keys(applied).length === 0 ? {} : { filter: applied }) };
 }
@@ -885,9 +912,11 @@ export function seatHandoffFeedCitation(options: {
  * slice stays coherent: `seat` matches the owed record's seat id or its
  * roster participant label — resolved through the unfiltered roster, so a
  * seat the pending filters dropped still matches its own debt — while `job`,
- * `key` and `contains` run the shared `seatHandoffRecordMatch` verdict with
- * the same lazy feed citations the pending records use (a notice record
- * satisfies `SeatHandoffMatchable`; its haystack is the work ref alone).
+ * `key`, `repo` and `contains` run the shared `seatHandoffRecordMatch`
+ * verdict with the same lazy feed citations the pending records use (a
+ * notice record satisfies `SeatHandoffMatchable`; its haystack is the work
+ * ref alone). `repo` narrows on the same claim-key scope verdict — a
+ * `node-job` notice ref never matches, a job id proving no repo.
  * `state`, `pending` and `eligible` are pending-work posture predicates and
  * never narrow the debt ledger — a seat owes its notices whether or not it
  * still has work to hand off. An absent or damaged ledger reports its own
@@ -902,7 +931,8 @@ async function seatHandoffPlanNoticesRead(o: SeatOptions, nowMs: number, roster:
   const read = await readSeatHandoffNotices({ ...o, now: () => nowMs });
   if (read.status !== 'ok') return read;
   const needle = filter.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
-  const recordFilter = filter.job !== undefined || filter.key !== undefined || (needle !== undefined && needle !== '');
+  const recordFilter = filter.job !== undefined || filter.key !== undefined || filter.repo !== undefined ||
+    (needle !== undefined && needle !== '');
   if (filter.seat === undefined && !recordFilter) return read;
   const participantOf = new Map(roster.seats.map(entry => [entry.seatId, entry.participantId]));
   const owed = read.owed.filter(notice => {
@@ -910,7 +940,7 @@ async function seatHandoffPlanNoticesRead(o: SeatOptions, nowMs: number, roster:
       const participantId = participantOf.get(notice.seatId);
       if (notice.seatId !== filter.seat && participantId !== filter.seat) return false;
     }
-    return !recordFilter || seatHandoffRecordMatch(notice, filter.job, needle, blockedJobIds, filter.key, keyBlockedJobIds);
+    return !recordFilter || seatHandoffRecordMatch(notice, filter.job, needle, blockedJobIds, filter.key, keyBlockedJobIds, filter.repo);
   });
   return { status: 'ok', owed, skipped: read.skipped };
 }

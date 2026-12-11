@@ -731,8 +731,9 @@ Exports:
   work ref alone; `needle` arrives already lowercased and
   whitespace-collapsed.
 - `seatHandoffRecordMatch(handoff, job, needle, blockedJobIds?, key?,
-  keyBlockedJobIds?)` is the
-  shared per-record `--job`/`--contains`/`--key` verdict `filterSeatHandoffsPlan`,
+  keyBlockedJobIds?, repo?)` is the
+  shared per-record `--job`/`--contains`/`--key`/`--repo` verdict
+  `filterSeatHandoffsPlan`,
   `work mine`'s seats section and its notice-debt slice all apply — a
   `node-job` ref matches the
   job id by equality, a `bus-claim` ref matches through the caller's
@@ -743,7 +744,12 @@ Exports:
   matches — and a `node-job` ref through the caller's `keyBlockedJobIds`
   thunk of the feed job ids the key provably blocks (absent it a
   node-job cites nothing and never matches; the thunk runs lazily, only
-  when a `node-job` record is evaluated), and `needle` is the same
+  when a `node-job` record is evaluated), `repo` — the normalized
+  lowercase `owner/name` key `busWorkFeedRepoKey` returns — matches a
+  `bus-claim` ref on the shared `claimKeyRepoMatch` verdict, the ref
+  being itself a claim key whose declared scope names the repo, and never
+  matches a `node-job` ref, a job id proving no repo scope, and `needle`
+  is the same
   pre-normalized contains text.
 - `seatHandoffFeedCitation({root?, now?, readFeed?})` is the shared lazy
   work-feed join every seat-handoff job citation runs — `phm bots
@@ -760,8 +766,8 @@ Exports:
   `SeatHandoffsPlan` without re-reading stores: `seat`, `state`, `pending`
   and `eligible` select whole entries (a selected entry keeps its honest
   `eligible`/`handoffs` fields — `eligible` keeps only seats carrying that
-  apply verdict, the `--eligible`/`--ineligible` pair), while `job`, `key`
-  and `contains` narrow
+  apply verdict, the `--eligible`/`--ineligible` pair), while `job`, `key`,
+  `repo` and `contains` narrow
   each
   entry's pending records through `seatHandoffRecordMatch` and drop entries
   left with none. `job` matches a
@@ -770,7 +776,10 @@ Exports:
   never matches; `key` matches a `bus-claim` ref on `claimKeysOverlap`
   directly and a `node-job` ref through `keyBlockedJobIds`, the caller's
   lazy thunk of the feed job ids the filter's claim key provably blocks —
-  absent it a node-job cites nothing and never matches. The plan's
+  absent it a node-job cites nothing and never matches; `repo` matches a
+  `bus-claim` ref on `claimKeyRepoMatch` — the same repo verdict every bus
+  read's `--repo` applies — and never matches a `node-job` ref, needing no
+  feed citation since a claim key's own text decides it. The plan's
   `schema`/`apply:false` pass through untouched, and a `notices` ledger
   already on the plan passes through unfiltered — debt narrowing lives in
   `readSeatHandoffsPlan`, which owns the ledger join.
@@ -780,7 +789,8 @@ Exports:
   instant — then `filterSeatHandoffsPlan`, then the
   `readSeatHandoffNotices` join. Its result always carries `notices`, the
   `SeatHandoffNoticesRead` ledger narrowed by the same `seat` selector
-  (seat id or roster participant label) and `job`/`key`/`contains` record
+  (seat id or roster participant label) and `job`/`key`/`repo`/`contains`
+  record
   filters the pending records obey — a notice record satisfies
   `SeatHandoffMatchable`, its haystack the work ref alone — while
   `state`/`pending`/`eligible` select pending-work candidacy and never

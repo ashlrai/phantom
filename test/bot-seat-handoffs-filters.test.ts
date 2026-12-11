@@ -147,6 +147,43 @@ it('matches node-job handoff refs through the feed jobs the key blocks', async (
   expect(calls).toBeGreaterThan(0);
 });
 
+it('narrows pending handoff records by the repo their claim keys scope to', async () => {
+  const { o } = await fixture();
+  const plan = await planSeatHandoffs(o);
+  // helper's pending bus-claim refs are pr: keys scoping to o/r — --repo
+  // keeps records whose claim-key scope names the repo, the same
+  // claimKeyRepoMatch verdict every bus --repo read applies, and decides on
+  // the claim key's own text: no feed citation ever runs for it.
+  let calls = 0;
+  const byRepo = filterSeatHandoffsPlan(plan, { repo: 'o/r' },
+    () => { calls++; return []; }, () => { calls++; return []; });
+  expect(calls).toBe(0);
+  expect(byRepo.seats).toHaveLength(1);
+  expect(byRepo.seats[0]!.handoffs.map(h => h.work.ref)).toEqual(['pr:o/r#20', 'pr:o/r#21']);
+  expect(byRepo.filter).toEqual({ repo: 'o/r' });
+  // A repo no record's work scopes to returns the honest empty plan.
+  expect(filterSeatHandoffsPlan(plan, { repo: 'other/repo' }).seats).toEqual([]);
+  // --repo composes with the seat/state predicates and the other record filters.
+  expect(seatIds(filterSeatHandoffsPlan(plan, { repo: 'o/r', seat: 'helper' }))).toEqual(['helper']);
+  expect(seatIds(filterSeatHandoffsPlan(plan, { repo: 'o/r', state: 'idle' }))).toEqual([]);
+  expect(seatIds(filterSeatHandoffsPlan(plan, { repo: 'o/r', key: 'pr:o/r#20' }))).toEqual(['helper']);
+  expect(seatIds(filterSeatHandoffsPlan(plan, { repo: 'o/r', contains: 'o/r#21' }))).toEqual(['helper']);
+  // A node-job ref is a job id proving no repo — it never matches, so a
+  // seat holding only node-job work drops out under --repo entirely.
+  const nodePlan: SeatHandoffsPlan = {
+    schema: plan.schema, apply: false,
+    seats: [{
+      seatId: 'helper', participantId: 'helper', state: 'draining', eligible: true,
+      handoffs: [{
+        schema: 'phantom-bot-handoff.v1', handoffId: 'nh-1', seatId: 'helper',
+        work: { kind: 'node-job', ref: 'job-1' }, done: 'unknown', left: 'unknown',
+        branch: null, pr: null, createdAt: iso(),
+      }],
+    }],
+  };
+  expect(filterSeatHandoffsPlan(nodePlan, { repo: 'o/r' }).seats).toEqual([]);
+});
+
 it('echoes the applied filter and treats an empty filter as the whole roster', async () => {
   const { o } = await fixture();
   const plan = await planSeatHandoffs(o);
@@ -194,20 +231,33 @@ it('CLI handoffs honors the read filters and refuses them under --apply', async 
   expect(result.code).toBe(0);
   expect(result.body.seats).toEqual([]);
   expect(result.body.filter).toEqual({ key: 'pr:o/r#99' });
+  // --repo narrows records to the repo their claim keys scope to: both of
+  // helper's pr:o/r#2x records survive under o/r — the value normalizes to
+  // the lowercase key every bus --repo read shares — none under another
+  // repo, and the applied filter echoes back.
+  result = await run(['--repo', 'O/R']);
+  expect(result.code).toBe(0);
+  expect(result.body.seats).toHaveLength(1);
+  expect(result.body.seats[0].handoffs.map((h: { work: { ref: string } }) => h.work.ref)).toEqual(['pr:o/r#20', 'pr:o/r#21']);
+  expect(result.body.filter).toEqual({ repo: 'o/r' });
+  result = await run(['--repo', 'other/repo']);
+  expect(result.code).toBe(0);
+  expect(result.body.seats).toEqual([]);
+  expect(result.body.filter).toEqual({ repo: 'other/repo' });
   // No match is an honestly empty filtered view, not an error.
   result = await run(['--seat', 'missing']);
   expect(result.code).toBe(0);
   expect(result.body.seats).toEqual([]);
   expect(result.body.filter).toEqual({ seat: 'missing' });
   // Filters are read-only: they never combine with the fleet apply.
-  for (const args of [['--apply', '--seat', 'helper'], ['--apply', '--state', 'idle'], ['--apply', '--pending'], ['--apply', '--contains', 'x'], ['--apply', '--key', 'pr:o/r#20']]) {
+  for (const args of [['--apply', '--seat', 'helper'], ['--apply', '--state', 'idle'], ['--apply', '--pending'], ['--apply', '--contains', 'x'], ['--apply', '--key', 'pr:o/r#20'], ['--apply', '--repo', 'o/r']]) {
     result = await run(args);
     expect(result.code).toBe(1);
     expect(result.body.ok).toBe(false);
     expect(result.body.error).toContain('--apply');
   }
   // Invalid values and the contradictory pair fail before any store read.
-  for (const args of [['--state', 'bogus'], ['--eligible', '--ineligible'], ['--contains', ''], ['--contains', 'x'.repeat(513)], ['--key', 'not-a-key'], ['--key', 'bogus:thing']]) {
+  for (const args of [['--state', 'bogus'], ['--eligible', '--ineligible'], ['--contains', ''], ['--contains', 'x'.repeat(513)], ['--key', 'not-a-key'], ['--key', 'bogus:thing'], ['--repo', 'not-a-repo'], ['--repo', 'a/b/c'], ['--repo', '']]) {
     result = await run(args);
     expect(result.code).toBe(1);
     expect(result.body.ok).toBe(false);
@@ -303,6 +353,11 @@ it('narrows the joined notice ledger by seat and held-work filters only', async 
   expect(owedIds(await readSeatHandoffsPlan({ contains: 'job-77' }, o))).toEqual(['rev-handoff']);
   expect(owedIds(await readSeatHandoffsPlan({ job: 'job-77' }, o))).toEqual(['rev-handoff']);
   expect(owedIds(await readSeatHandoffsPlan({ job: 'pr:o/r#9' }, o))).toEqual([]);
+  // --repo narrows on the same claim-key scope verdict: the bus-claim ref
+  // pr:o/r#9 names o/r and survives, the node-job ref job-77 is a job id
+  // proving no repo and drops — under any other repo the debt is empty.
+  expect(owedIds(await readSeatHandoffsPlan({ repo: 'o/r' }, o))).toEqual(['old-handoff']);
+  expect(owedIds(await readSeatHandoffsPlan({ repo: 'other/repo' }, o))).toEqual([]);
   // Seat-posture predicates select pending-work seats and never narrow debt:
   // idler and reviewer owe their notices whether or not the state filter
   // keeps their seats in the plan slice.
@@ -351,4 +406,9 @@ it('keeps the read filters off the other bots verbs', async () => {
   expect(JSON.parse(out.pop()!).error).toBe('Invalid option: --pending');
   expect(await runBotsCli(['handoff', '--seat', 'helper', '--contains', 'x'], emit, home)).toBe(1);
   expect(JSON.parse(out.pop()!).error).toBe('Invalid option: --contains');
+  // --repo belongs to the fleet plan read alone: seats and handoff refuse it.
+  expect(await runBotsCli(['seats', '--repo', 'o/r', '--json'], emit, home)).toBe(1);
+  expect(JSON.parse(out.pop()!).error).toBe('Invalid option: --repo');
+  expect(await runBotsCli(['handoff', '--seat', 'helper', '--repo', 'o/r'], emit, home)).toBe(1);
+  expect(JSON.parse(out.pop()!).error).toBe('Invalid option: --repo');
 });

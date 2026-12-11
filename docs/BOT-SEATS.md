@@ -137,10 +137,17 @@ overlaps that v2 claim key — a `bus-claim` ref on the shared
 `claimKeysOverlap` verdict `phm bots seats --key` applies (a
 `team:`/`board:`-shaped ref parses to no bus claim key and never
 matches), a `node-job` ref through the feed jobs the key blocks, the same
-lazily-joined work-feed citation `--job` runs — and `--contains <text>`
+lazily-joined work-feed citation `--job` runs — `--repo <owner/name>`
+keeps only records whose held work provably scopes to that repo — a
+`bus-claim` ref on the shared `claimKeyRepoMatch` verdict every bus
+`--repo` read applies (a `repo:`/`path:`/`pr:` key naming it; a
+`queue:` key, a `team:`/`board:`-shaped ref that parses to no bus claim
+key and a malformed value name no provable repo and never match), a
+`node-job` ref, a job id proving no repo, never matching — and
+`--contains <text>`
 keeps only records whose scrubbed
-ref/branch/pr text carries the substring, case-insensitive. `job`, `key`
-and `contains` narrow each entry's records and drop seats left with none;
+ref/branch/pr text carries the substring, case-insensitive. `job`, `key`,
+`repo` and `contains` narrow each entry's records and drop seats left with none;
 filters never fabricate rows and `apply:false` stays; a filtered read echoes the applied predicates as `filter` (absent on an unfiltered read, and a needle that normalizes to nothing is no predicate). The read also carries `notices`, the journaled
 notice-debt ledger — every `handoffs.jsonl` record whose bus or owner
 notice never reached a confirmed receipt status, exactly the set the next
@@ -150,7 +157,7 @@ second lookup in `work mine` or the unified inbox. `notices` is the
 `readSeatHandoffNotices` result (`ok` with `owed`/`skipped`, `missing` when
 no journal exists, `unavailable` when the store cannot be read — never an
 empty owed list passed off as fact), narrowed by the same `--seat`
-selector and `--job`/`--key`/`--contains` record filters the pending
+selector and `--job`/`--key`/`--repo`/`--contains` record filters the pending
 records obey — a notice record's haystack is its work ref alone — while
 `--state`/`--pending`/`--eligible` select pending-work candidacy and never
 narrow the debt ledger, since a seat owes its notices whether or not it
@@ -174,7 +181,7 @@ first failure, so one command drains the whole roster and a re-run resumes
 where a partial apply stopped. The isolated fleet
 MCP server serves the same plan as `fleet_seat_handoffs` — the
 `phm bots handoffs` dry-run filters (`seat`, `state`, `pending`,
-`eligible`, `job`, `key`, `contains`) as its only optional arguments,
+`eligible`, `job`, `key`, `repo`, `contains`) as its only optional arguments,
 server-owned roots, `apply` always false — and the native `phm mcp`
 gateway serves the
 identical read as `ashlr_agent_bus_seat_handoffs`, both running the one
