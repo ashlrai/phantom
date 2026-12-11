@@ -2529,7 +2529,12 @@ every label of that identity, an unresolvable ref or unreadable registry
 keeps exact-label matching — and an owner-mismatch row counts when
 EITHER recorded owner denotes the agent. Each item is a
 `ClaimDriftRow` plus `kind` (`bus-only`/`coordination-only`/
-`owner-mismatch`), `total` counts every naming row before the 20-row
+`owner-mismatch`) and `act:'claim-drift-resolve'` — the `phm fleet
+claim-drift --resolve` heal every reported drift row takes (a batch
+verb like the drain surfaces: the resolve never takes per-row
+arguments and heals the whole reported slice, this agent's rows
+included; the field names the verb, never a grant) — `total` counts
+every naming row before the 20-row
 display cap and `truncated` is definitive; `--id` keeps only rows whose
 envelope id matches — the same exact-id rule every bus `--id` read
 applies, `state`/`total` re-derived over the filtered slice — while
@@ -2617,7 +2622,12 @@ same claim order capped at 20 with `matched` the true total and
 `priority`, `to`/`from` with resolved `fromAgent`, `preparedAt` as `ts`
 and `preparedAt + ttl` as `expiresAt` (the reply was never received, so
 the spool stamp is its only honest timestamp), the worker's
-`workerExitCode`, and the same scrubbed one-line `summary`. Every option
+`workerExitCode`, the same scrubbed one-line `summary`, and
+`act:'context-drain'` — the `phm fleet context-drain --json --apply`
+republish sweep every spooled reply takes (the dry-run `--json`
+previews the same sweep; a batch verb over the spool like
+`org-sync-apply`, the field naming the surface, never a grant). Every
+option
 filter applies on the reply envelope's own fields exactly as it does for
 `next`/`handoffs` — job citation, contains text, priority band, room and
 topic prefixes, sender matchers, wire id and the
@@ -2667,7 +2677,15 @@ read, never a guess, and mail whose body names a job — `work.post`,
 `work.status`, `work.result` or `wake` declaring a `jobId`, or a
 `worker-handoff` assigning its fleet job id through `taskId` — keeps the same `job`
 live-feed citation `agents bus inbox` resolves — so pending work shows its
-claim state and each announced job's standing without a second read. The inbox
+claim state and each announced job's standing without a second read. Mail
+also carries `act` under the same rules the `next`/`handoffs` sections
+apply — `'claim-message'` (`claim message acquire --id`) on claimable
+work whose `held` is provably `false`, `'handoff-receive'` on every
+worker-handoff body (receiving never consults the hold evidence; the
+answered-pending verdict stays with the `handoffs` section, which alone
+runs the reply-citation check) — absent on every other body kind and on
+held or unknown-coverage claimable mail, the field naming the verb,
+never a grant. The inbox
 section reads one row past the cap so `truncated` is definitive — a full
 window proves mail remains beyond `nextCursor`, a short one proves the scan
 reached the store's end — and `nextCursor` resumes strictly before any
@@ -2680,8 +2698,11 @@ unexpired) message addressed to any of the agent's labels, merged in the
 mailbox's own priority/acceptance/id drain order, the first 20 shown with
 `matched` the true total and `truncated` definitive. Each item carries the
 envelope `id` `phm bus ack` takes, the `to` label to pass verbatim as
-`--to`, raw `from`, `priority`, `ts`, `expiresAt` and the same scrubbed
-one-line `summary`; an absent store is a verified-empty `ok` and an
+`--to`, raw `from`, `priority`, `ts`, `expiresAt`, the same scrubbed
+one-line `summary`, and `act:'mailbox-ack'` — the `phm bus ack <id>
+--to <to>` clear every listed message takes (the item's own `id`/`to`
+fields carry the arguments; the field names the verb, never a grant); an
+absent store is a verified-empty `ok` and an
 unreadable one reports `unavailable`, never an empty list passed off as
 fact. The `board` section is the digest's window into the shared task
 board — the store `phm bus board pending` reads — under every label the
@@ -2693,11 +2714,18 @@ separate `--peer` read per label: `peers` names the queried labels the
 board actually knows (each a member of at least one thread), `threads`
 keeps the board's joined-thread rollups, and `deliveries`/`tasks` carry
 the board's pending items — each delivery's `id`+`threadId` feeding
-`phm bus thread ack` directly, each task annotated with the fleet queue's
+`phm bus thread ack` directly and carrying `act:'board-delivery-ack'`
+(the same pair verbatim; the field names the verb, never a grant), each
+task annotated with the fleet queue's
 observed hold state (`open`/`held`/`ambiguous`/`unknown`, `unknown` for
 every task when the queue cannot be read, never `open` by default) and,
 when held, the owner peer label and lease expiry — never capability
-material. Board paths derive exactly like the board CLI, an absent board
+material — plus `act:'board-task-claim'` (`phm bus task claim <id>`,
+the item's own `id` carrying the argument) only while `hold` is
+provably `open`: `held`, `ambiguous` and `unknown` tasks carry no
+`act`, since the claim path's fences decide those and the digest
+cannot prove the claim lands. Board paths derive exactly like the
+board CLI, an absent board
 is a verified-empty `ok` (the read never creates its store), and an
 unreadable board reports `unavailable`, never an empty list passed off as
 fact; board content stays untrusted shared data and grants no authority.
@@ -3029,8 +3057,12 @@ results report, the proposing `peer` and consuming `consumer`
 callsigns — routing labels, never authenticated identity — the
 peer-announced `jobId`, the local `queueId`, the latest recorded
 `outcome`, the outcome last confirmed published (`sent`, absent when
-the result never posted), the journal `reason` and the receipt
-creation `at` — the first 20 newest receipt `at` first with `matched`
+the result never posted), the journal `reason`, the receipt
+creation `at` and `act:'peer-dispatch-apply'` — the `phm agentnet
+peers dispatch --apply` publish pass every listed receipt takes under
+the `consumer` callsign the item names (only a session authenticated
+as that callsign can run it; the field names the verb, never a
+grant) — the first 20 newest receipt `at` first with `matched`
 the true total and receipt ids deduped defensively. The section takes
 only the filters a journal receipt can prove — `job` on `jobId`, `id`
 on the receipt id, `result` on the `WORK_RESULT_OUTCOMES` outcome,

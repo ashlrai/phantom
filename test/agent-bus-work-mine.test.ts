@@ -1165,17 +1165,22 @@ describe('readBusWorkMine', () => {
     if (result.status !== 'ok' || result.inbox.status !== 'ok') throw new Error('unreachable');
     const byId = new Map(result.inbox.messages.map(message => [message.id, message]));
     expect(byId.get('w-held')).toMatchObject({ held: true, holder: 'nova' });
-    expect(byId.get('w-free')).toMatchObject({ held: false, holder: null });
-    expect(byId.get('ho-m-2')).toMatchObject({ held: false, holder: null });
+    // Held claimable mail names no claim verb; provably-free work names
+    // 'claim-message' and every worker-handoff names 'handoff-receive' —
+    // the same rules the next/handoffs sections apply.
+    expect(byId.get('w-held')).not.toHaveProperty('act');
+    expect(byId.get('w-free')).toMatchObject({ held: false, holder: null, act: 'claim-message' });
+    expect(byId.get('ho-m-2')).toMatchObject({ held: false, holder: null, act: 'handoff-receive' });
     expect(byId.get('dm-plain-1')?.held).toBeUndefined();
     expect(byId.get('dm-plain-1')?.holder).toBeUndefined();
+    expect(byId.get('dm-plain-1')).not.toHaveProperty('act');
 
     // The human line shows the same evidence inside the bracket the inbox
     // frame uses, and plain mail stays unchanged.
     const lines = formatBusWorkMine(result);
     expect(lines.find(text => text.includes('id=w-held'))).toContain('held=yes holder=nova');
-    expect(lines.find(text => text.includes('id=w-free'))).toContain('held=no');
-    expect(lines.find(text => text.includes('id=ho-m-2'))).toContain('held=no');
+    expect(lines.find(text => text.includes('id=w-free'))).toContain('held=no act=claim-message');
+    expect(lines.find(text => text.includes('id=ho-m-2'))).toContain('act=handoff-receive');
     const plain = lines.find(text => text.includes('id=dm-plain-1'))!;
     expect(plain).not.toContain('held=');
   });
@@ -1193,8 +1198,10 @@ describe('readBusWorkMine', () => {
     const result = readBusWorkMine('atlas', options);
     expect(result.status).toBe('ok');
     if (result.status !== 'ok' || result.inbox.status !== 'ok') throw new Error('unreachable');
-    expect(result.inbox.messages.find(message => message.id === 'w-unk'))
-      .toMatchObject({ held: null, holder: null });
+    const unknown = result.inbox.messages.find(message => message.id === 'w-unk');
+    expect(unknown).toMatchObject({ held: null, holder: null });
+    // Unknown hold coverage names no claim verb — never a hint passed off as free.
+    expect(unknown).not.toHaveProperty('act');
     expect(formatBusWorkMine(result).find(text => text.includes('id=w-unk'))).toContain('held=unknown');
   });
 
@@ -2214,7 +2221,8 @@ describe('readBusWorkMine', () => {
     // Claim order: the P0 reply first, then preparedAt order.
     expect(result.contextReplies.items.map(item => item.id)).toEqual(['cr-p0', 'cr-alias']);
     expect(result.contextReplies.items[0]).toMatchObject({
-      to: 'agent:atlas', from: 'agent:nova', fromAgent: 'nova', priority: 'P0', workerExitCode: 0 });
+      to: 'agent:atlas', from: 'agent:nova', fromAgent: 'nova', priority: 'P0', workerExitCode: 0,
+      act: 'context-drain' });
     expect(result.contextReplies.items[0]!.summary).toContain('cr-p0');
     for (const item of result.contextReplies.items) {
       expect(Date.parse(item.expiresAt)).toBeGreaterThan(Date.parse(item.ts));
@@ -2222,7 +2230,7 @@ describe('readBusWorkMine', () => {
     const rendered = formatBusWorkMine(result);
     expect(rendered.some(line => line.startsWith('context-replies=2 shown=2'))).toBe(true);
     expect(rendered.some(line => line.includes('[P0 reply id=cr-p0 from agent:nova to agent:atlas]')
-      && line.includes('cr-p0') && line.includes('exit=0'))).toBe(true);
+      && line.includes('cr-p0') && line.includes('exit=0') && line.includes('act=context-drain'))).toBe(true);
     // ghost's own digest sees only its own spooled reply, never atlas's.
     const other = readBusWorkMine('ghost', options);
     expect(other.status).toBe('ok');
@@ -6047,7 +6055,8 @@ describe('mailbox section', () => {
       expect(result.mailbox.messages.map(message => message.id))
         .toEqual(['m-alias', 'm-address', 'm-bare', 'm-id']);
       const first = result.mailbox.messages[0]!;
-      expect(first).toMatchObject({ to: 'atlas-alias', from: 'agent:nova', priority: 'P1' });
+      expect(first).toMatchObject({ to: 'atlas-alias', from: 'agent:nova', priority: 'P1',
+        act: 'mailbox-ack' });
       expect(first.ts).toBe(new Date(options.clock.now - 10_000).toISOString());
       expect(first.expiresAt).toBe(new Date(options.clock.now - 10_000 + 120_000).toISOString());
       expect(first.summary.length).toBeGreaterThan(0);
@@ -6176,12 +6185,14 @@ describe('board section', () => {
     expect(boardSection.deliveries.items.map(row => row.recipient).sort())
       .toEqual(['agent:atlas', 'agent:atlas', 'atlas', 'atlas']);
     const first = boardSection.deliveries.items.find(row => row.recipient === 'atlas')!;
-    expect(first).toMatchObject({ id: expect.any(String), threadId, sender: 'nova', recipient: 'atlas' });
+    expect(first).toMatchObject({ id: expect.any(String), threadId, sender: 'nova', recipient: 'atlas',
+      act: 'board-delivery-ack' });
     expect(first.summary).toBe('ping atlas');
     expect(first.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(boardSection.tasks).toMatchObject({ matched: 1, truncated: false });
     expect(boardSection.tasks.items[0]).toMatchObject({ id: expect.any(String), threadId,
-      itemId: 'item-review', title: 'Review the patch', claimed: false, hold: 'open', owner: null });
+      itemId: 'item-review', title: 'Review the patch', claimed: false, hold: 'open', owner: null,
+      act: 'board-task-claim' });
   });
 
   it('lists board work addressed to the host default peer label', async () => {
@@ -6221,8 +6232,11 @@ describe('board section', () => {
     expect(boardSection.status).toBe('ok');
     if (boardSection.status !== 'ok') throw new Error('unreachable');
     const byItem = new Map(boardSection.tasks.items.map(row => [row.itemId, row]));
-    expect(byItem.get('item-open')).toMatchObject({ hold: 'open', claimed: false, owner: null });
+    expect(byItem.get('item-open')).toMatchObject({ hold: 'open', claimed: false, owner: null,
+      act: 'board-task-claim' });
     expect(byItem.get('item-held')).toMatchObject({ hold: 'held', claimed: true });
+    // A held task's claim path is fenced — the digest names no act for it.
+    expect(byItem.get('item-held')).not.toHaveProperty('act');
     expect(byItem.get('item-held')!.owner).toMatchObject({ peerId: 'nova' });
     expect(boardSection.threads[0]!.tasks).toEqual({ open: 1, held: 1, ambiguous: 0, unknown: 0 });
     expect(open.id).not.toBe(held.id);
@@ -7448,7 +7462,7 @@ describe('claimDrift section', () => {
       truncated: false, bus: 'available', coordination: 'available' });
     if (novaDrift.status !== 'ok') throw new Error('unreachable');
     expect(novaDrift.items).toEqual([expect.objectContaining({ kind: 'bus-only',
-      id: 'drift-nova-bus', owner: 'nova' })]);
+      id: 'drift-nova-bus', owner: 'nova', act: 'claim-drift-resolve' })]);
   });
 
   it('itemizes bus-only, coordination-only and owner-mismatch rows under any of the agent\'s labels', () => {
@@ -8810,7 +8824,7 @@ describe('bus work mine peerDispatch section', () => {
       [receiptId('b'), receiptId('e'), receiptId('4')]);
     expect(dispatch.items[0]).toMatchObject({ peer: 'agent0', consumer: 'agent1',
       jobId: 'RQ-PEER-1', queueId: queueId('a'), outcome: 'admitted',
-      sent: 'reserved', at: PEER_AT });
+      sent: 'reserved', at: PEER_AT, act: 'peer-dispatch-apply' });
     expect(dispatch.items[0]!.reason).toBeUndefined();
     expect(dispatch.items[1]).toMatchObject({ outcome: 'complete', reason: 'repo-denied',
       at: PEER_AT - 1_000 });

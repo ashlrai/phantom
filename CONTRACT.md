@@ -6261,7 +6261,11 @@ every label of that identity, an unresolvable ref or unreadable registry
 keeps exact-label matching — and an owner-mismatch row counts when
 EITHER recorded owner denotes the agent. Each `BusWorkMineClaimDriftItem`
 is a `ClaimDriftRow` plus `kind` (`'bus-only'`|`'coordination-only'`|
-`'owner-mismatch'`); `total` counts every naming row before the
+`'owner-mismatch'`) and `act` — `'claim-drift-resolve'`, the
+`phm fleet claim-drift --resolve` heal every reported drift row takes
+(a batch verb like the drain surfaces: the resolve never takes per-row
+arguments and heals the whole reported slice, this agent's rows
+included); `total` counts every naming row before the
 `WORK_MINE_CLAIM_DRIFT_MAX` display cap and `truncated` is definitive.
 `--id` keeps only rows whose envelope id matches — the same exact-id
 rule every bus `--id` read applies, `state`/`total` re-derived over the
@@ -6528,8 +6532,13 @@ true also when the bounded spool scan stopped early. Each
 `priority`, `to`/`from` routing labels with resolved `fromAgent`, the
 record's `preparedAt` as `ts` and `preparedAt + ttl` as `expiresAt` (the
 reply was never received, so the spool stamp is its only honest
-timestamp), the worker's recorded `workerExitCode`, and the same
-scrubbed single-line `summary` every section composes. Every option
+timestamp), the worker's recorded `workerExitCode`, the same
+scrubbed single-line `summary` every section composes, and `act` —
+`'context-drain'`, the `phm fleet context-drain --json --apply` republish
+sweep every spooled reply takes (the dry-run `--json` previews the same
+sweep; a batch verb over the spool, like `org-sync-apply`, since the drain
+lands every deliverable record — the field names the surface, never a
+grant). Every option
 filter applies on the reply envelope's own fields exactly as it applies
 to a `next`/`handoffs` item — `busBodyJobMatch`, `busReadContainsMatch`,
 the priority band, the `group:<channel>:`/`topic` prefixes, the
@@ -6621,7 +6630,14 @@ mail whose body declares a `jobId` (`work.post`, `work.status`,
 `work.result` or `wake`) — the same optional `job`
 (`BusEnvelopeLookupJob`) live-feed citation `agents bus inbox` resolves, so
 the digest's mail rows answer where each announced job stands without a
-`show` per message. The read asks
+`show` per message. `act` names the verb surface the mail takes under the
+same rules the `next`/`handoffs` sections apply — `'claim-message'`
+(`agents bus claim message acquire --id`) on claimable work whose `held`
+is provably `false`, `'handoff-receive'` on every worker-handoff body
+(receiving never consults the hold evidence; the answered-pending verdict
+stays with the `handoffs` section, which alone runs the reply-citation
+check) — absent on every other body kind and on held or unknown-coverage
+claimable mail, the field naming the verb, never a grant. The read asks
 for one row past the 20-message cap so `truncated` is definitive — a full
 window proves mail remains beyond `nextCursor`, a short one proves the scan
 reached the store's end — and on overflow the newest scanned row is the one
@@ -6661,8 +6677,11 @@ resolved identity's `agentLabels` set, or the literal ref alone when no
 identity resolves — an unreadable registry or unregistered ref never widens
 the match. Each `BusWorkMineMailboxMessage` carries the envelope `id` (the
 handle `phm bus ack` takes), the `to` label to pass verbatim as `--to`, raw
-`from`, `priority`, `ts`, `expiresAt` and the same scrubbed single-line
-`summary` the inbox section composes. The store home is `mailboxHome`, else
+`from`, `priority`, `ts`, `expiresAt`, the same scrubbed single-line
+`summary` the inbox section composes, and `act` — `'mailbox-ack'`, the
+`phm bus ack <id> --to <to>` clear every listed message takes (the item's
+own `id`/`to` fields carry the arguments; the field names the verb, never
+a grant). The store home is `mailboxHome`, else
 `dirname(root)` when `root` is set — the fleet root's parent — else
 `ashlrHome()`; an absent store is a verified-empty `ok` (`matched: 0` is
 proven, not fabricated) and an unreadable one reports
@@ -6706,14 +6725,21 @@ joined-thread rollups (member list, pending-delivery count, per-hold task
 counts) and `deliveries`/`tasks` keep the board's 50-item caps with `matched`
 the true totals and `truncated` definitive. Each
 `BusWorkMineBoardDelivery` carries the delivery `id`+`threadId` pair
-`phm bus thread ack` takes, raw `sender`/`recipient` labels, `createdAt`
-and the post text scrubbed, single-lined and clipped; each
+`phm bus thread ack` takes, raw `sender`/`recipient` labels, `createdAt`,
+the post text scrubbed, single-lined and clipped, and `act` —
+`'board-delivery-ack'`, the `phm bus thread ack <threadId> <id>` clear
+every listed delivery takes (the item's own `threadId`/`id` fields carry
+the arguments; the field names the verb, never a grant); each
 `BusWorkMineBoardTask` carries `id`, `threadId`, the fleet `itemId`, the
 scrubbed single-line `title`, the board's `claimed` flag, the observed
 queue `hold` (`open`/`held`/`ambiguous`/`unknown` — `unknown` for every
 task, with section `claims:'unreadable'`, when the queue cannot be read,
-never `open` by default) and the live `owner` peer label plus lease expiry
-when `held` — never capability material. Labels are the resolved identity's
+never `open` by default), the live `owner` peer label plus lease expiry
+when `held` — never capability material — and `act`, present only while
+`hold` is provably `open`: `'board-task-claim'`, the `phm bus task claim
+<id>` surface the item's own `id` carries — `held`, `ambiguous` and
+`unknown` tasks carry no `act`, since the claim path's fences decide
+those and the digest cannot prove the claim lands. Labels are the resolved identity's
 `agentLabels` set, or the literal ref alone when no identity resolves —
 the same narrowing the mailbox section applies. Board paths derive exactly
 like the board CLI — `<dirname(root)>/bus` and `<root>/bus-queue`, or the
@@ -7271,7 +7297,11 @@ the journal kept one, and the receipt creation `at` — when dispatch
 journaled the work, NOT the pending-since: the outcome's last move is
 unjournaled, so pending age stays unknown and the section reports `at`
 as evidence only, the same "pending age is unknown" rule the unified
-inbox's peer-dispatch source keeps `since: null` under. The section
+inbox's peer-dispatch source keeps `since: null` under — and `act`,
+`'peer-dispatch-apply'`, the `phm agentnet peers dispatch --apply`
+publish pass every listed receipt takes under the `consumer` callsign
+the item names (only a session authenticated as that callsign can run
+it; the field names the verb, never a grant). The section
 keeps the first 20 newest receipt `at` first (`matched` the true
 total, `truncated` definitive, receipt ids deduped defensively — one
 pending thing stays one item) and filters on `job` (`jobId` equality),
