@@ -276,6 +276,49 @@ describe('foldExperimentStampLabels', () => {
     expect(fold.labeledRows).toBe(0);
     expect(fold.rowsWithoutJobId).toBe(0);
     expect(fold.jobsByExperiment.size).toBe(0);
+    expect(fold.armAnomalies.size).toBe(0);
+  });
+
+  it('tallies arm-label anomalies per live experiment and ignores clean or foreign rows', () => {
+    const liveIds = new Set(['exp-a', 'exp-b']);
+    const text = [
+      // Clean stamped vocabulary — no anomaly.
+      JSON.stringify({ job: 'job-1', event: 'claim', ab: 'exp-a', arm: 'candidate' }),
+      JSON.stringify({ job: 'job-2', event: 'claim', ab: 'exp-b', arm: 'control' }),
+      // exp-a: one row with no arm attribute at all, one empty, one non-string.
+      JSON.stringify({ job: 'job-3', event: 'claim', ab: 'exp-a' }),
+      JSON.stringify({ job: 'job-4', event: 'claim', ab: 'exp-a', arm: '  ' }),
+      JSON.stringify({ job: 'job-5', event: 'claim', ab: 'exp-a', arm: 7 }),
+      // exp-b: two rows carrying the same foreign arm value, one a different one.
+      JSON.stringify({ job: 'job-6', event: 'claim', ab: 'exp-b', arm: 'variant-b' }),
+      JSON.stringify({ job: 'job-7', event: 'finish', ab: 'exp-b', arm: 'variant-b' }),
+      JSON.stringify({ job: 'job-8', event: 'claim', ab: 'exp-b', arm: 'none' }),
+      // Foreign experiment id — its drifted arm is not this feed's evidence.
+      JSON.stringify({ job: 'job-9', event: 'claim', ab: 'exp-other', arm: 'bogus' }),
+      // Live id past the JOB_TAG bound never reaches the fold at all.
+      JSON.stringify({ job: 'job-10', event: 'claim', ab: `exp-${'x'.repeat(80)}`, arm: 'bogus' }),
+      '',
+    ].join('\n');
+    const fold = foldExperimentStampLabels(text, liveIds);
+    expect(fold.labeledRows).toBe(8);
+    const a = fold.armAnomalies.get('exp-a');
+    expect(a).toBeDefined();
+    expect(a!.missing).toBe(3);
+    expect(a!.unexpected).toBe(0);
+    expect(a!.values).toEqual([]);
+    const b = fold.armAnomalies.get('exp-b');
+    expect(b).toBeDefined();
+    expect(b!.missing).toBe(0);
+    expect(b!.unexpected).toBe(3);
+    expect(b!.values).toEqual([
+      { value: 'variant-b', rows: 2 },
+      { value: 'none', rows: 1 },
+    ]);
+    expect(fold.armAnomalies.has('exp-other')).toBe(false);
+    // The allocation fold is unchanged: anomalies are label evidence,
+    // not a reason to drop the stamped-job count.
+    expect(fold.jobsByExperiment.get('exp-a')?.size).toBe(4);
+    expect(fold.jobsByExperiment.get('exp-b')?.size).toBe(4);
   });
 });
 
@@ -593,6 +636,62 @@ describe('experimentBacklogItems', () => {
     expect(live[0]!.prompt).toContain('starving channel');
     expect(live[0]!.prompt).not.toContain('exp-shadow');
     expect(live[0]!.prompt).not.toContain('active-policy pointer names');
+  });
+
+  it('emits the arm-labels item when a live experiment\'s labeled rows carry a foreign or missing arm', async () => {
+    const j = journal();
+    drive(j, 'exp-canary-live', 'routing', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ]);
+    drive(j, 'exp-canary-clean', 'prompt', daysAgo(1), [
+      bindEval(daysAgo(1)), recordEval(daysAgo(1, 1)), openCanary(daysAgo(1, 2)),
+    ]);
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, [
+      // exp-canary-live: stamped work reached the ledger, but two rows
+      // lost their arm= attribute and one carries a foreign value.
+      JSON.stringify({ job: 'job-a1', event: 'claim', ab: 'exp-canary-live', arm: 'candidate' }),
+      JSON.stringify({ job: 'job-a2', event: 'claim', ab: 'exp-canary-live' }),
+      JSON.stringify({ job: 'job-a3', event: 'finish', ab: 'exp-canary-live', arm: 'treatment' }),
+      // exp-canary-clean: only the stamped vocabulary.
+      JSON.stringify({ job: 'job-b1', event: 'claim', ab: 'exp-canary-clean', arm: 'control' }),
+      // A non-live experiment's drifted arm is not this feed's evidence.
+      JSON.stringify({ job: 'job-c1', event: 'claim', ab: 'exp-gone', arm: 'bogus' }),
+      '',
+    ].join('\n'));
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    const anomalies = items.filter((i) => i.id.startsWith('improve-exp-arm-labels-'));
+    expect(anomalies).toHaveLength(1);
+    expect(anomalies[0]!.priority).toBe(3);
+    expect(anomalies[0]!.prompt).toContain('exp-canary-live');
+    expect(anomalies[0]!.prompt).toContain('1 with no arm=');
+    expect(anomalies[0]!.prompt).toContain("'treatment'×1");
+    expect(anomalies[0]!.prompt).toContain('completedPerArm');
+    expect(anomalies[0]!.prompt).not.toContain('exp-canary-clean');
+    expect(anomalies[0]!.prompt).not.toContain('exp-gone');
+    // The live-exposure verdict still emits beside it — the anomaly is
+    // a sibling integrity cell, not a replacement.
+    const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
+    expect(live).toHaveLength(1);
+    expect(live[0]!.prompt).toContain('3 stamped job(s)');
+    expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+  });
+
+  it('emits no arm-labels item when every labeled row carries the stamped vocabulary', async () => {
+    const j = journal();
+    drive(j, 'exp-canary-live', 'routing', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ]);
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, [
+      JSON.stringify({ job: 'job-a1', event: 'claim', ab: 'exp-canary-live', arm: 'candidate' }),
+      JSON.stringify({ job: 'job-a2', event: 'claim', ab: 'exp-canary-live', arm: 'control' }),
+      // Rows for a different live experiment id that is not live.
+      JSON.stringify({ job: 'job-b1', event: 'claim', ab: 'exp-retired', arm: 'bogus' }),
+      '',
+    ].join('\n'));
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    expect(items.filter((i) => i.id.startsWith('improve-exp-arm-labels-'))).toHaveLength(0);
   });
 
   it('emits the unverifiable live-exposure item when the jobs ledger cannot be read', async () => {
