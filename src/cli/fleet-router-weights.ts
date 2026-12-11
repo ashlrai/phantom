@@ -272,12 +272,20 @@ function replayLine(row: WeightReplayRow): string {
   const num = (v: number | null): string => v === null ? 'unknown' : String(v);
   const w = row.policies.weights;
   const l = row.policies.logged;
+  const t = row.policies.tune_weights;
   const coverage = `changed=${w.coverage.changed} unobserved=${w.coverage.unobserved} observed=${w.coverage.observed} held=${w.coverage.held} pending=${w.coverage.pending}`;
+  // The recorded tune-weights journal slice: metrics when the journal
+  // read, the journal state when it did not — never a fabricated verdict.
+  const tuneJournal = row.tune_weights?.journal.state ?? 'unknown';
+  const tuneTable = row.tune_weights?.weight_table.length ?? 0;
+  const tuneSeg = t === null || t === undefined
+    ? `tune_weights none (journal=${tuneJournal} table=${tuneTable})`
+    : `tune_weights mergeRate=${num(t.mergeRate.value)}(n=${t.mergeRate.n}) cost/merge=${num(t.costPerMergedPrUsd.value)} (journal=${tuneJournal} table=${tuneTable})`;
   return `replay ${row.at}: dataset jobs=${row.dataset.jobs} outcomes=${JSON.stringify(row.dataset.outcomes)} ` +
     `weight_table=${row.proposals.weight_table.length} — ` +
     `weights mergeRate=${num(w.mergeRate.value)}(n=${w.mergeRate.n}) cost/merge=${num(w.costPerMergedPrUsd.value)} ` +
     `vs logged mergeRate=${num(l.mergeRate.value)}(n=${l.mergeRate.n}) cost/merge=${num(l.costPerMergedPrUsd.value)}; ` +
-    `${coverage}; in-sample evidence_sha=${row.evidence_sha.slice(0, 12)} (weights fit the same window they were computed from — an upper bound, not held-out proof)`;
+    `${tuneSeg}; ${coverage}; in-sample evidence_sha=${row.evidence_sha.slice(0, 12)} (weights fit the same window they were computed from — an upper bound, not held-out proof)`;
 }
 
 /** Text coverage lines for the replay journal's read state; silent on a clean read with a row. */

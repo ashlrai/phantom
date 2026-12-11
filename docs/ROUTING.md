@@ -4600,12 +4600,17 @@ daemon's self-improvement cadence a `weight-replay-sync` off-tick job
 (`src/core/router/weight-replay-sync.ts`, documented in
 [daemon-tick-phases](daemon-tick-phases.md)) folds the same bounded outcome
 projection `phm eval dataset` uses into a router-eval.v1 dataset, replays
-both the learned weight table these proposals imply and the `logged`
-baseline policy through the eval harness, and appends one
-`router.weight-replay.v1` row to `<runs>/metrics/router-weight-replay.jsonl`.
+the learned weight table these proposals imply, the recorded
+`router.weights.v1` tune-weights journal table (the newest multipliers
+`readTuneWeightTable` folds for the tune-weights shadow policy, rescaled
+`0.5 * weight` into the eval table's `[0, 1]` space so multiplier `1.0`
+sits at the neutral `0.5`) and the `logged` baseline policy through the
+eval harness, and appends one `router.weight-replay.v1` row to
+`<runs>/metrics/router-weight-replay.jsonl`.
 Each row records the dataset fold (job count, outcome mix, content sha),
-the proposal summary and weight table actually replayed, per-source ledger
-read states, both policies' merge-rate/cost/wall-time metric reports with
+the proposal summary and weight table actually replayed, the tune-weights
+journal read state and recorded table, per-source ledger read states,
+each replayed policy's merge-rate/cost/wall-time metric reports with
 intervals, and an `evidence_sha` content hash — deduplicated so an
 unchanged evidence window appends nothing. The verdict is in-sample
 evidence: the weights were computed from the same window they are scored

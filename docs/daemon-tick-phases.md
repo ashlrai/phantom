@@ -692,8 +692,11 @@ dir; `phm improve experiment stamp [--apply] [--json]` runs the same
 pass by hand.
 A `weight-replay-sync` off-tick job on the same `selfImprove` cadence
 folds the same bounded outcome projection `phm eval dataset` uses into a
-router-eval.v1 dataset, replays both the learned weight table
-`phm fleet router-weights` proposes and the `logged` baseline policy
+router-eval.v1 dataset, replays the learned weight table
+`phm fleet router-weights` proposes, the recorded `router.weights.v1`
+tune-weights journal table (`phm router tune --apply` /
+`tune-weights-sync` writes, rescaled `0.5 * weight` into eval-weight
+space) and the `logged` baseline policy
 through the eval harness, and appends one `router.weight-replay.v1` row
 to `<runs>/metrics/router-weight-replay.jsonl`
 (`src/core/router/weight-replay-sync.ts`) — the counterfactual verdict
@@ -702,7 +705,10 @@ The comparison is in-sample evidence (the weights were computed from the
 same window — an upper bound on fit, never held-out proof), changed
 decisions replay `unobserved` since live folds carry no counterfactual
 arms, dedup is by content hash rather than clock so an unchanged evidence
-window appends nothing, and `phm fleet router-weights` surfaces the
+window — outcome fold or tune journal — appends nothing, a tune-journal
+read failure degrades to a null `policies.tune_weights` slice with its
+journal state recorded rather than failing the pass, and
+`phm fleet router-weights` surfaces the
 newest row as `latest_replay`. It is best-effort, never throws, and
 writes only under the runs dir. Every completed pass also journals one
 bounded row to `metrics/improve-weight-replay-sync.jsonl`

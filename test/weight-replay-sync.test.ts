@@ -25,6 +25,7 @@ import {
   type WeightReplayRow,
 } from '../src/core/router/weight-replay-sync.js';
 import type { RouterOutcome, RouterOutcomeRead } from '../src/core/router/outcomes.js';
+import type { TuneWeightTableRead } from '../src/core/router/tune-weight-ledger.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -116,6 +117,19 @@ function read(over: Partial<RouterOutcomeRead> = {}): RouterOutcomeRead {
 
 const journalPath = (runsDir: string): string => join(runsDir, WEIGHT_REPLAY_JOURNAL_RELATIVE);
 
+/** A recorded router.weights.v1 journal fold — the same shape readTuneWeightTable returns. */
+function tuneWeights(over: Partial<TuneWeightTableRead> = {}): TuneWeightTableRead {
+  return {
+    state: 'read', path: '/runs/metrics/router-weights.jsonl',
+    weights: new Map([
+      [JSON.stringify(['code', 'alpha']), 1.1],
+      [JSON.stringify(['docs', 'beta']), 0.9],
+    ]),
+    proposals: 2, malformed: 0, truncated: false,
+    ...over,
+  };
+}
+
 describe('buildWeightReplayRow', () => {
   it('folds outcomes into a deterministic router.weight-replay.v1 row', () => {
     const r = read();
@@ -174,6 +188,56 @@ describe('buildWeightReplayRow', () => {
     expect(row.sources['dupcheck']).toBe('unreadable');
     expect(row.truncated_sources).toEqual(['dupcheck', 'job_cost']);
   });
+
+  it('replays the recorded tune-weights journal table as a third policy slice', () => {
+    const r = read();
+    const row = buildWeightReplayRow(r, NOW, tuneWeights());
+    // The journal block reports the read verbatim.
+    expect(row.tune_weights.journal).toEqual({ state: 'read', truncated: false });
+    expect(row.tune_weights.proposals).toBe(2);
+    expect(row.tune_weights.malformed).toBe(0);
+    expect(row.sources['router_weights']).toBe('read');
+    // Raw multipliers stay verbatim; eval_weight is the 0.5-scaled,
+    // [0,1]-clamped weight the policy actually scores (1.0 -> neutral 0.5).
+    expect(row.tune_weights.weight_table).toEqual([
+      { work_class: 'code', lane: 'alpha', weight: 1.1, eval_weight: 0.55 },
+      { work_class: 'docs', lane: 'beta', weight: 0.9, eval_weight: 0.45 },
+    ]);
+    const tune = row.policies.tune_weights;
+    expect(tune).not.toBeNull();
+    expect(tune!.name).toBe('tune-weights');
+    expect(tune!.coverage.jobs).toBe(row.dataset.jobs);
+    expect(tune!.mergeRate.n).toBeGreaterThan(0);
+    // Deterministic: same evidence + same clock -> identical row.
+    expect(buildWeightReplayRow(r, NOW, tuneWeights())).toEqual(row);
+  });
+
+  it('moves the evidence hash when only the tune-weights journal moves', () => {
+    const r = read();
+    const a = buildWeightReplayRow(r, NOW, tuneWeights());
+    const b = buildWeightReplayRow(r, NOW, tuneWeights({
+      weights: new Map([[JSON.stringify(['code', 'alpha']), 0.9]]),
+      proposals: 1,
+    }));
+    expect(b.evidence_sha).not.toBe(a.evidence_sha);
+    // And the weight-proposals/logged slices are untouched by the journal.
+    expect(b.policies.weights).toEqual(a.policies.weights);
+    expect(b.policies.logged).toEqual(a.policies.logged);
+  });
+
+  it('reports an honest null slice and journal state when the tune journal was not read', () => {
+    const row = buildWeightReplayRow(read(), NOW, tuneWeights({
+      state: 'missing', weights: new Map(), proposals: 0,
+    }));
+    expect(row.policies.tune_weights).toBeNull();
+    expect(row.tune_weights.journal.state).toBe('missing');
+    expect(row.tune_weights.weight_table).toEqual([]);
+    expect(row.sources['router_weights']).toBe('missing');
+    // No journal input at all: 'not-read', still honest.
+    const bare = buildWeightReplayRow(read(), NOW);
+    expect(bare.policies.tune_weights).toBeNull();
+    expect(bare.tune_weights.journal.state).toBe('not-read');
+  });
 });
 
 describe('parseWeightReplayRow / scanWeightReplayTail', () => {
@@ -189,6 +253,29 @@ describe('parseWeightReplayRow / scanWeightReplayTail', () => {
       ...row,
       policies: { ...row.policies, weights: { ...row.policies.weights, mergeRate: { value: 'x', n: 1 } } },
     })).toBeNull();
+  });
+
+  it('accepts pre-tune-weights rows and rejects drifted tune fields', () => {
+    const row = buildWeightReplayRow(read(), NOW, tuneWeights());
+    const wire = JSON.parse(JSON.stringify(row)) as Record<string, unknown>;
+    // A row written before the tune slice existed: no policies.tune_weights,
+    // no top-level tune_weights block — still valid evidence for dedup.
+    const legacyPolicies = { ...(wire['policies'] as Record<string, unknown>) };
+    delete legacyPolicies['tune_weights'];
+    const legacy: Record<string, unknown> = { ...wire, policies: legacyPolicies };
+    delete legacy['tune_weights'];
+    expect(parseWeightReplayRow(legacy)).not.toBeNull();
+    // Explicit null slice (journal unreadable at write time) stays valid.
+    const nullSlice = JSON.parse(JSON.stringify(row)) as Record<string, unknown>;
+    (nullSlice['policies'] as Record<string, unknown>)['tune_weights'] = null;
+    expect(parseWeightReplayRow(nullSlice)).not.toBeNull();
+    // Drifted shapes are rejected, never partially trusted.
+    const badSlice = JSON.parse(JSON.stringify(row)) as Record<string, unknown>;
+    (badSlice['policies'] as Record<string, unknown>)['tune_weights'] = { name: 'tune-weights' };
+    expect(parseWeightReplayRow(badSlice)).toBeNull();
+    const badBlock = JSON.parse(JSON.stringify(row)) as Record<string, unknown>;
+    badBlock['tune_weights'] = 'corrupt';
+    expect(parseWeightReplayRow(badBlock)).toBeNull();
   });
 
   it('returns the newest valid row and counts newer garbage', () => {
@@ -262,14 +349,74 @@ describe('syncWeightReplay', () => {
     expect(readFileSync(journalPath(runs), 'utf8').trim().split('\n')).toHaveLength(2);
   });
 
+  it('replays the recorded tune-weights table and dedups on its movement alone', async () => {
+    const runs = makeTmp('weight-replay-tune-');
+    const fixture = read();
+    const first = await syncWeightReplay({
+      runsDir: runs, now: () => NOW,
+      readOutcomes: async () => fixture,
+      readTuneWeights: async () => tuneWeights(),
+    });
+    expect(first.state).toBe('ok');
+    expect(first.appended).toBe(1);
+    const stored = JSON.parse(readFileSync(journalPath(runs), 'utf8').trim().split('\n')[0]!);
+    expect(stored.policies.tune_weights.name).toBe('tune-weights');
+    expect(stored.tune_weights.journal.state).toBe('read');
+    expect(stored.sources.router_weights).toBe('read');
+
+    // Identical outcome fold AND identical journal: dedup hits.
+    const second = await syncWeightReplay({
+      runsDir: runs, now: () => NOW + 3_600_000,
+      readOutcomes: async () => fixture,
+      readTuneWeights: async () => tuneWeights(),
+    });
+    expect(second.state).toBe('ok');
+    expect(second.duplicate).toBe(true);
+    expect(second.appended).toBe(0);
+
+    // Only the tune journal moved: the outcome fold is unchanged, yet the
+    // new recorded proposals are new evidence — a fresh row appends.
+    const third = await syncWeightReplay({
+      runsDir: runs, now: () => NOW + 7_200_000,
+      readOutcomes: async () => fixture,
+      readTuneWeights: async () => tuneWeights({
+        weights: new Map([[JSON.stringify(['code', 'alpha']), 0.9]]),
+        proposals: 1,
+      }),
+    });
+    expect(third.state).toBe('ok');
+    expect(third.appended).toBe(1);
+    expect(readFileSync(journalPath(runs), 'utf8').trim().split('\n')).toHaveLength(2);
+  });
+
+  it('degrades a failed tune-journal read to an honest null slice, never a failed pass', async () => {
+    const runs = makeTmp('weight-replay-tune-');
+    const result = await syncWeightReplay({
+      runsDir: runs, now: () => NOW,
+      readOutcomes: async () => read(),
+      readTuneWeights: async () => { throw new Error('weights journal exploded'); },
+    });
+    expect(result.state).toBe('ok');
+    expect(result.appended).toBe(1);
+    const stored = JSON.parse(readFileSync(journalPath(runs), 'utf8').trim());
+    expect(stored.policies.tune_weights).toBeNull();
+    expect(stored.tune_weights.journal.state).toBe('unreadable');
+    expect(stored.sources.router_weights).toBe('unreadable');
+  });
+
   it('honors an injected journal tail for dedup without touching the filesystem', async () => {
     const runs = makeTmp('weight-replay-');
     const fixture = read();
-    const row = buildWeightReplayRow(fixture, NOW);
+    // The row must carry the same tune-journal state the pass computes —
+    // the temp runs dir has no router-weights.jsonl, so 'missing'.
+    const row = buildWeightReplayRow(fixture, NOW, tuneWeights({
+      state: 'missing', weights: new Map(), proposals: 0,
+    }));
     const existing = `${JSON.stringify(row)}\n`;
     const result = await syncWeightReplay({
       runsDir: runs, now: () => NOW + 60_000,
       readOutcomes: async () => fixture,
+      readTuneWeights: async () => tuneWeights({ state: 'missing', weights: new Map(), proposals: 0 }),
       journalText: existing,
     });
     expect(result.state).toBe('ok');
@@ -359,6 +506,7 @@ describe('phm fleet router-weights replay surface', () => {
       const text = logged.join('\n');
       expect(text).toContain('replay 2026-11-20T12:00:00.000Z:');
       expect(text).toContain('weights mergeRate=');
+      expect(text).toContain('tune_weights none (journal=not-read table=0)');
       expect(text).toContain('in-sample evidence_sha=');
 
       logged.length = 0;
@@ -368,6 +516,39 @@ describe('phm fleet router-weights replay surface', () => {
       expect(report.replay_state).toBe('read');
       expect(report.latest_replay.evidence_sha).toBe(row.evidence_sha);
       expect(report.latest_replay.policies.weights.name).toBe('weights');
+    } finally {
+      console.log = original;
+    }
+  });
+
+  it('prints the tune-weights slice metrics when the journal was read', async () => {
+    const runs = makeTmp('weight-replay-cli-tune-');
+    mkdirSync(join(runs, 'metrics'), { recursive: true });
+    writeFileSync(join(runs, 'metrics', 'jobs.jsonl'), [
+      JSON.stringify({ event: 'launch', job: 'RQ-1', repo: 'phantom', lane: 'alpha', tier: 'work', model: 'm1', ts: '2026-11-01T00:00:00Z' }),
+      JSON.stringify({ event: 'finish', job: 'RQ-1', lane: 'alpha', wall_s: 60, exit_code: 0, empty: false, ts: '2026-11-01T00:01:00Z' }),
+      JSON.stringify({ event: 'outcome', state: 'MERGED', job: 'RQ-1', url: 'https://github.com/o/r/pull/1', mergedAt: '2026-11-01T01:00:00Z', ts: '2026-11-01T01:00:00Z' }),
+      '',
+    ].join('\n'));
+    const row: WeightReplayRow = buildWeightReplayRow(read(), NOW, tuneWeights());
+    writeFileSync(journalPath(runs), `${JSON.stringify(row)}\n`);
+
+    const logged: string[] = [];
+    const original = console.log;
+    console.log = (...args: unknown[]) => { logged.push(args.join(' ')); };
+    try {
+      const code = await cmdFleetRouterWeights(['--runs-dir', runs]);
+      expect(code).toBe(0);
+      const text = logged.join('\n');
+      expect(text).toContain('tune_weights mergeRate=');
+      expect(text).toContain('(journal=read table=2)');
+
+      logged.length = 0;
+      const jsonCode = await cmdFleetRouterWeights(['--runs-dir', runs, '--json']);
+      expect(jsonCode).toBe(0);
+      const report = JSON.parse(logged.join('\n'));
+      expect(report.latest_replay.policies.tune_weights.name).toBe('tune-weights');
+      expect(report.latest_replay.tune_weights.weight_table).toHaveLength(2);
     } finally {
       console.log = original;
     }
