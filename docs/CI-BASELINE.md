@@ -46,8 +46,13 @@ and per-class `shadow-<class>` signal keys, and the `--queue`/`--apply` counts
 memory — `phm improve discover` folds signals that recur across days into
 backlog items, so a master failure group or repair-shadow prediction that
 keeps appearing becomes work instead of being re-derived from scratch. The
-append is best-effort: a journal write failure never changes the command's
-result.
+fold also derives one signal the writer never records: `master-unproven`
+fires on completed rows whose `masterKnown` tally is 0 — analyses that
+finished without being able to prove the master tip's checks — so a chronic
+evidence gap (unreadable or incomplete job logs, runs that never complete at
+the tip, or a failure shape the parsers do not recognize) becomes work
+instead of silently degrading every master verdict. The append is
+best-effort: a journal write failure never changes the command's result.
 
 Latest workflow runs are checked against the current head and full checkout SHA in job logs.
 Master evidence queries GitHub Actions by both branch and current commit SHA,
