@@ -37,7 +37,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statfsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { binaryCandidates, COMMUNITY_CLI_CANDIDATES, executableFile } from '../drive/nodes/provider-binary.js';
+import { binaryCandidates, COMMUNITY_CLI_CANDIDATES, executableFile, providerSessionEnv } from '../drive/nodes/provider-binary.js';
 import { capSpellSuggestions } from '../drive/nodes/cap-suggest.js';
 import { isLocalModelCap } from '../local-runtime/omlx/models.js';
 import { omlxEndpointFix, probeOmlxEndpoint, type OmlxEndpointDeps } from '../drive/nodes/local-model-caps.js';
@@ -162,8 +162,18 @@ export function localProbe(run: typeof spawnSync = spawnSync, home: string = hom
   executable: (path: string) => boolean = executableFile): NodeProbeReply {
   // 'ok' the CLI answered 0; 'failed' it ran to a nonzero exit — a real verdict;
   // 'unknown' it could not be spawned, was killed or timed out — never a verdict.
+  // The --version and sign-in checks run under the same scrubbed session env
+  // the join's provider probes pay (providerSessionEnv): a bare {PATH, HOME}
+  // stripped USER/LOGNAME and the CLI-home vars a login lives under
+  // (CLAUDE_CONFIG_DIR, CODEX_HOME, the XDG dirs), so this probe could read a
+  // signed-in machine as signed-out while `phm node contributor status`, the
+  // join reply and `phm node status`/`list` — all on probeProviderStates —
+  // reported ok: two surfaces disagreeing on the same machine's sign-in. HOME
+  // pins to the probed home so a test's scratch home stays isolated; every
+  // other var is the allowlisted session set, secrets dropped.
+  const sessionEnv = { ...providerSessionEnv(), HOME: home };
   const probe = (binary: string, args: string[]): 'ok' | 'failed' | 'unknown' => {
-    const r = run(binary, args, { timeout: 5000, stdio: 'ignore', shell: false, env: { PATH: process.env['PATH'], HOME: home } });
+    const r = run(binary, args, { timeout: 5000, stdio: 'ignore', shell: false, env: sessionEnv });
     return r.error || r.status === null ? 'unknown' : r.status === 0 ? 'ok' : 'failed';
   };
   const lanes: NodeProbeReply['lanes'] = {};

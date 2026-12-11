@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdNodes } from '../src/cli/nodes.js';
 import { NODES_DOCTOR_SCHEMA, doctorText, localProbe, readNodesDoctor, type NodeProbe, type NodeProbeReply } from '../src/core/fleet/nodes-doctor.js';
-import { executableFile } from '../src/core/drive/nodes/provider-binary.js';
+import { executableFile, providerSessionEnv } from '../src/core/drive/nodes/provider-binary.js';
 import type { NodesRegistry, NodesViewDeps } from '../src/core/fleet/nodes-view.js';
 
 const NOW = Date.parse('2026-11-17T12:00:00Z');
@@ -779,6 +779,25 @@ describe('localProbe lane verdicts', () => {
     expect(reply.lanes['aider']).toMatchObject({ installed: true, signedIn: 'unknown' });
     expect(reply.lanes['goose']).toMatchObject({ installed: false, signedIn: false });
     expect(reply.lanes['droid']).toMatchObject({ installed: false, signedIn: false });
+  });
+
+  it('provider --version and sign-in probes run under the session env, not a bare PATH/HOME', () => {
+    // probeProviderStates — the join reply's and `phm node status`/`list`'s
+    // providerSignIn read — spawns the same `claude auth status`/`codex login
+    // status` commands under providerSessionEnv, the scrubbed env that keeps
+    // USER/LOGNAME and the CLI-home vars a login lives under. A bare
+    // {PATH, HOME} env here could read a signed-in machine as signed-out
+    // while those surfaces reported ok. Every probe call must carry that
+    // session env with HOME pinned to the probed home.
+    const envs: NodeJS.ProcessEnv[] = [];
+    const run = vi.fn((_binary: string, _args: string[], opts?: { env?: NodeJS.ProcessEnv }) => {
+      envs.push(opts?.env ?? {});
+      return { status: 0 };
+    }) as unknown as typeof spawnSync;
+    localProbe(run, home);
+    expect(envs.length).toBeGreaterThan(0);
+    const expected = { ...providerSessionEnv(), HOME: home };
+    for (const env of envs) expect(env).toEqual(expected);
   });
 });
 
