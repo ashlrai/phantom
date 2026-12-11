@@ -33,7 +33,7 @@ import type { FleetMainHealthRepo } from '../src/core/fleet/main-health.js';
 import type { JobControlLedgerRow } from '../src/core/fleet/job-control-types.js';
 import type { OrderTraceJob, OrderTraceV1 } from '../src/core/fleet/order-trace.js';
 import type { HoldItem, ProposalApprovalItem, Section, StagedPinItem, TeamApprovalItem } from '../src/core/approvals/surface.js';
-import type { SeatHandoff, SeatHandoffNoticeOwed, SeatHandoffNoticesRead, SeatHandoffPlanEntry, SeatHandoffsPlan } from '../src/core/bots/seats.js';
+import { SEAT_FILE_MAX_BYTES, type SeatHandoff, type SeatHandoffNoticeOwed, type SeatHandoffNoticesRead, type SeatHandoffPlanEntry, type SeatHandoffsPlan, type SeatStoreFileSize, type SeatStoreSizes } from '../src/core/bots/seats.js';
 import type { CommsRequest, CommsRequestsRead } from '../src/core/comms/requests.js';
 import { DEFAULT_TEAM } from '../src/core/teams/tools.js';
 import { markTeammateTextsAnswered, recordTeammateText } from '../src/core/comms/imessage-teammate-inbox.js';
@@ -109,6 +109,10 @@ beforeEach(() => {
   vi.spyOn(Date, 'now').mockImplementation(() => now);
 });
 afterEach(() => { vi.restoreAllMocks(); roots.splice(0).forEach(r => rmSync(r, { recursive: true, force: true })); });
+
+const seatSizesAbsent: SeatStoreSizes = { source: 'missing',
+  seats: { source: 'missing' }, states: { source: 'missing' },
+  handoffs: { source: 'missing' }, notices: { source: 'missing' } };
 
 // A well-formed empty claim-notice view; overrides deep-merge the sections
 // the source reads. `now` resolves inside each call so generatedAt tracks
@@ -235,6 +239,11 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
     owed: [], owedPatches: [], inboxState: 'missing', receiptsState: 'missing',
     receiptsFull: false, windowed: false, coverageGap: false,
   }),
+  // The bot-seat store resolves under the real home (`~/.phantom/bots`),
+  // outside this file's temp dirs; pin a verified-absent size read so the
+  // suite stays hermetic. The store-capacity describe block exercises the
+  // leg through injected reads.
+  readSeatStoreSizes: () => seatSizesAbsent,
   ...extra,
 });
 
@@ -12283,6 +12292,19 @@ describe('readUnifiedInbox store capacity', () => {
     Array.from({ length: count }, (_, i) => ({ hash: `h-${i}`, receipt: { at: now, key: `k-${i}` } }));
   const forumInsp = (posts: number | null, threads: number | null): ForumStoreInspection =>
     ({ source: 'available', posts, threads, channels: 0, wakes: 0 });
+  /** One seat-store size read: `files` maps each file slot to a byte count,
+   * 'missing' or 'unavailable'; absent slots default 'missing'. The directory
+   * verdict defaults 'available' — pass `source` for the store-level reads. */
+  const seatSizes = (
+    files: Partial<Record<'seats' | 'states' | 'handoffs' | 'notices', number | 'missing' | 'unavailable'>> = {},
+    source: SeatStoreSizes['source'] = 'available'): SeatStoreSizes => {
+    const verdict = (slot: 'seats' | 'states' | 'handoffs' | 'notices'): SeatStoreFileSize => {
+      const value = files[slot] ?? 'missing';
+      return typeof value === 'number' ? { source: 'available', bytes: value } : { source: value };
+    };
+    return { source, seats: verdict('seats'), states: verdict('states'),
+      handoffs: verdict('handoffs'), notices: verdict('notices') };
+  };
 
   it('warns as the bus inbox live set crosses 80% of the ordinary post bound and goes high at it', async () => {
     // ~810KB of live receipts: past the 80% warn floor, under the ordinary bound.
@@ -12783,6 +12805,66 @@ describe('readUnifiedInbox store capacity', () => {
     expect(capacityItems(down)).toHaveLength(0);
   });
 
+  it('warns on a bot-seat file nearing the shared 4 MiB bound and goes high past it', async () => {
+    const warnFloor = Math.floor(SEAT_FILE_MAX_BYTES * 0.8);
+    // handoffs.jsonl at the warn floor — every other file verified absent.
+    const warn = await read({ readSeatStoreSizes: () => seatSizes({ handoffs: warnFloor }) });
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:seat-handoffs');
+    expect(warnItem).toMatchObject({
+      source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false,
+      since: null, expiresAt: null,
+    });
+    expect(warnItem!.title).toContain('handoffs.jsonl');
+    expect(warnItem!.detail).toContain('Unsafe seat file');
+    expect(warnItem!.act).toEqual(['phm bots seats', 'phm bots handoffs', 'phm agents bus status --json']);
+    expect(warn.sources['store-capacity']).toEqual({ state: 'healthy', pending: 1 });
+
+    // Under the floor the file is honestly silent.
+    const silent = await read({ readSeatStoreSizes: () => seatSizes({ handoffs: warnFloor - 1 }) });
+    expect(silent.items.filter(i => i.id.startsWith('store-capacity:seat-'))).toHaveLength(0);
+
+    // Past the bound safe() throws 'Unsafe seat file.' — the proven wall.
+    const high = await read({ readSeatStoreSizes: () => seatSizes({ notices: SEAT_FILE_MAX_BYTES + 1 }) });
+    const highItem = high.items.find(i => i.id === 'store-capacity:seat-notices');
+    expect(highItem).toMatchObject({ severity: 'high' });
+    expect(highItem!.title).toContain('handoff-notices.json');
+    expect(highItem!.detail).toContain('truncated by hand');
+
+    // Exactly at the bound is still safe — warn, never high.
+    const atBound = await read({ readSeatStoreSizes: () => seatSizes({ seats: SEAT_FILE_MAX_BYTES }) });
+    expect(atBound.items.find(i => i.id === 'store-capacity:seat-roster')).toMatchObject({ severity: 'warn' });
+  });
+
+  it('itemizes each bot-seat file independently and skips unmeasurable ones', async () => {
+    const warnFloor = Math.floor(SEAT_FILE_MAX_BYTES * 0.8);
+    const inbox = await read({ readSeatStoreSizes: () => seatSizes({
+      seats: SEAT_FILE_MAX_BYTES + 10, states: warnFloor, handoffs: 'unavailable', notices: 100 }) });
+    const ids = inbox.items.filter(i => i.source === 'store-capacity').map(i => i.id).sort();
+    expect(ids).toEqual(['store-capacity:seat-roster', 'store-capacity:seat-state']);
+    expect(inbox.items.find(i => i.id === 'store-capacity:seat-roster')).toMatchObject({ severity: 'high' });
+    expect(inbox.items.find(i => i.id === 'store-capacity:seat-state')).toMatchObject({ severity: 'warn' });
+    expect(inbox.sources['store-capacity']).toEqual({ state: 'healthy', pending: 2 });
+  });
+
+  it('counts a verified-absent seat store absent and degrades on an unreadable or unmeasurable one', async () => {
+    // The pinned default: every leg verified-absent, so the source reports
+    // missing like the empty-store test expects.
+    const missing = await read();
+    expect(missing.items.filter(i => i.id.startsWith('store-capacity:seat-'))).toHaveLength(0);
+    expect(missing.sources['store-capacity']).toEqual({ state: 'missing', pending: 0 });
+
+    // A directory-level failure degrades the source like every sibling leg.
+    const down = await read({ readSeatStoreSizes: () => seatSizes({}, 'unavailable') });
+    expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+
+    // Files exist but none is measurable — the leg proves nothing about
+    // capacity and degrades like a failed read.
+    const unmeasurable = await read({ readSeatStoreSizes: () => seatSizes({
+      seats: 'unavailable', states: 'unavailable', handoffs: 'unavailable', notices: 'unavailable' }) });
+    expect(unmeasurable.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+    expect(unmeasurable.items.filter(i => i.id.startsWith('store-capacity:seat-'))).toHaveLength(0);
+  });
+
   it('reports unavailable when every store read fails — never an empty capacity report', async () => {
     const inbox = await read({
       scanBus: () => ({ source: 'unavailable', rows: [], skipped: 0, highWater: null }),
@@ -12799,6 +12881,7 @@ describe('readUnifiedInbox store capacity', () => {
       readLeaderRepliesLedgerSize: () => ({ source: 'unavailable' }),
       readTeammateResponder: () => ({ state: 'unavailable', replies: [], jobs: [] }),
       readTeammateTasks: () => ({ state: 'unavailable', tasks: [] }),
+      readSeatStoreSizes: () => seatSizes({}, 'unavailable'),
     });
     expect(inbox.sources['store-capacity']).toEqual({ state: 'unavailable', pending: null });
     expect(capacityItems(inbox)).toHaveLength(0);

@@ -2130,8 +2130,8 @@ import { readSlackRequestTrace, type SlackRequestTraceRead, type SlackTraceRow }
 import { isSlackChannelId, isSlackTs } from '../agents/slack-network.js';
 import { JOB_THREAD_PREFIX, parseSince } from '../fleet/agent-messages.js';
 import { classifyNeedsYou } from '../needs-you/classify.js';
-import { planSeatHandoffs, readSeatHandoffNotices, seatHandoffFeedCitation,
-  type SeatHandoffNoticeOwed, type SeatHandoffNoticesRead, type SeatHandoffsPlan } from '../bots/seats.js';
+import { inspectSeatStoreSizes, planSeatHandoffs, readSeatHandoffNotices, seatHandoffFeedCitation, SEAT_FILE_MAX_BYTES,
+  type SeatHandoffNoticeOwed, type SeatHandoffNoticesRead, type SeatHandoffsPlan, type SeatStoreFileSize, type SeatStoreSizes } from '../bots/seats.js';
 import type { WorkDispatchJournal } from '../agentnet/work-dispatch-journal.js';
 import { busBodyKind, parseClaimKey, workResultBodySchema } from '../agents/bus-v2-schema.js';
 import { buildPeerInboxAdmission, peerInboxAdmittedCallsigns, peerInboxLiveCallsigns } from '../agents/peer-inbox-admission.js';
@@ -3068,6 +3068,12 @@ export interface UnifiedInboxOptions {
    * `handoffs.jsonl`/`handoff-notices.json` pair `applySeatHandoff` retries
    * unconfirmed receipts from — folded into the `seats` source beside the plan. */
   readSeatNotices?: typeof readSeatHandoffNotices;
+  /** Seat-store size seam; default stats the four `~/.phantom/bots` files
+   * through `inspectSeatStoreSizes` — the same `SEAT_FILE_MAX_BYTES` bound
+   * `safe()`/`inspectSeatFile` enforce on every seat read and write, so the
+   * store-capacity leg and the seat surfaces can never disagree about the
+   * store. */
+  readSeatStoreSizes?: () => SeatStoreSizes;
   /** Peer-dispatch journal seam; default reads `agentnet/work-dispatch.json` under the bus root like `phm agentnet peers dispatch`. */
   readPeerDispatch?: (options: { busRoot?: string }) => WorkDispatchJournal;
   /** Peer-inbox seam; default applies `readPeerInbox`'s admission proofs fleet-wide — the same bindings, coordination-ledger, dispatch-journal and bus-store reads `phm agentnet peers read` and the `peerInbox` section of `phm agents bus status` resolve. */
@@ -10688,7 +10694,7 @@ function readLeaderRepliesLedgerSizeSource(options: { runsDir?: string }): Leade
 
 /**
  * Bounded comms-store capacity — the write walls every bus and channel verb
- * hits and no other surface itemizes. Fourteen durable stores refuse, throw or
+ * hits and no other surface itemizes. Fifteen durable stores refuse, throw or
  * evict once they fill, and until now an agent polling this inbox saw a
  * healthy feed right up until `agents bus send`/`post` answered 'full',
  * every claim acquire failed, channel receives could not commit a dedupe
@@ -10700,8 +10706,9 @@ function readLeaderRepliesLedgerSizeSource(options: { runsDir?: string }): Leade
  * full', identity or channel registration answered 'full', leader
  * replies to Mason stopped sending outright, teammate work requests
  * threw 'Teammate work receipts full', new teammate texts starved
- * silently behind a saturated reply ledger, and the teammate task
- * ledger stopped accepting tasks:
+ * silently behind a saturated reply ledger, the teammate task
+ * ledger stopped accepting tasks, and a bot-seat file past its bound
+ * made every seat read and write throw 'Unsafe seat file.':
  *
  * - the bus inbox snapshot (`bus-inbox/messages.json`): `appendBusInbox`
  *   prunes TTL-expired rows, serializes the live set and answers 'full'
@@ -10817,6 +10824,20 @@ function readLeaderRepliesLedgerSizeSource(options: { runsDir?: string }): Leade
  *   serialized bound can refuse earlier and is named, not measured —
  *   the read surfaces the projected view rows, whose count is the
  *   stored count;
+ * - the bot-seat store (`<home>/.phantom/bots/`): all four seat files —
+ *   `seats.json`, `seat-state.json`, `handoffs.jsonl` and
+ *   `handoff-notices.json` — share the `SEAT_FILE_MAX_BYTES` (4 MiB)
+ *   bound `safe()`/`inspectSeatFile` enforce on every seat read and
+ *   write, so a file past it makes the operation throw 'Unsafe seat
+ *   file.' and `inspectSeatStore` report the file's count null —
+ *   `planSeatHandoffs`, `listSeats`, `readSeatHandoffNotices` and
+ *   `applySeatHandoff` all fail until the file is truncated by hand,
+ *   and nothing prunes any of them. `bytes` is the same on-disk
+ *   `stat.size` the bound check measures, kept even past the bound so
+ *   the leg proves the wall rather than only tripping it — a file
+ *   `safe()` would refuse for another reason (non-regular, a symlink)
+ *   reports 'unavailable' and is the seat surfaces' verdict, not a
+ *   capacity one;
  *
  * Each leg reads through the same seams its sibling source uses, so this
  * source and `agents bus status`, `work mine`, the forum/read surfaces and
@@ -11287,7 +11308,61 @@ function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInbo
     }
   }
 
-  const state: UnifiedInboxSourceState = failed === 14 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 14 ? 'missing' : 'healthy';
+  // Bot-seat store (<home>/.phantom/bots): all four files share the
+  // SEAT_FILE_MAX_BYTES bound safe()/inspectSeatFile enforce — a file past
+  // it makes every seat read and write touching it throw 'Unsafe seat
+  // file.' and inspectSeatStore report the file's count null, so the plan,
+  // roster, notice-debt and apply surfaces all fail until the file is
+  // truncated by hand. `bytes` is the same on-disk stat.size the bound
+  // check measures — kept even past the bound, which is what lets this leg
+  // prove the wall rather than only trip it. A file safe() would refuse
+  // for another reason (non-regular, a symlink, an unstat-able path)
+  // reports 'unavailable' for that file alone: its unsafe state is the
+  // seat surfaces' verdict, not a capacity one, so it is skipped here —
+  // unless NOTHING in the store is measurable, which leaves the leg's
+  // capacity state unproven and degrades the source like a failed read.
+  let seatStore: SeatStoreSizes;
+  try { seatStore = (options.readSeatStoreSizes ?? inspectSeatStoreSizes)(); }
+  catch {
+    seatStore = { source: 'unavailable',
+      seats: { source: 'unavailable' }, states: { source: 'unavailable' },
+      handoffs: { source: 'unavailable' }, notices: { source: 'unavailable' } };
+  }
+  if (seatStore.source === 'unavailable') failed += 1;
+  else if (seatStore.source === 'missing') absent += 1;
+  else {
+    const seatFiles: readonly { leg: string; name: string; view: SeatStoreFileSize;
+      consequence: string }[] = [
+      { leg: 'seat-roster', name: 'seats.json', view: seatStore.seats,
+        consequence: 'the roster read fails, so listSeats, planSeatHandoffs and every seat surface report the store unavailable' },
+      { leg: 'seat-state', name: 'seat-state.json', view: seatStore.states,
+        consequence: 'the state read fails, so seat lifecycle state and every seat surface reading it report unavailable' },
+      { leg: 'seat-handoffs', name: 'handoffs.jsonl', view: seatStore.handoffs,
+        consequence: 'the handoff journal read fails, so planSeatHandoffs, readSeatHandoffNotices and applySeatHandoff cannot plan, retry or journal seat handoffs' },
+      { leg: 'seat-notices', name: 'handoff-notices.json', view: seatStore.notices,
+        consequence: 'the notice-receipts read fails, so applySeatHandoff cannot index or rewrite its dedupe receipts' },
+    ];
+    let measured = 0, unmeasurable = 0;
+    for (const file of seatFiles) {
+      if (file.view.source === 'available') {
+        measured += 1;
+        const bytes = file.view.bytes;
+        const act = ['phm bots seats', 'phm bots handoffs', 'phm agents bus status --json'];
+        if (bytes > SEAT_FILE_MAX_BYTES) {
+          push(file.leg, 'high', `Bot seat ${file.name} full — seat operations refuse`,
+            `${bytes} bytes pass the ${SEAT_FILE_MAX_BYTES}-byte bound safe() enforces on every seat file — ${file.consequence}; inspectSeatStore reports the file unsafe and the store unavailable until it is truncated by hand, and nothing prunes it`,
+            act);
+        } else if (bytes >= warnFloor(SEAT_FILE_MAX_BYTES)) {
+          push(file.leg, 'warn', `Bot seat ${file.name} nearing capacity`,
+            `${bytes} of ${SEAT_FILE_MAX_BYTES} bytes — safe() throws 'Unsafe seat file.' once the file passes the bound and ${file.consequence}; nothing prunes the file`,
+            act);
+        }
+      } else if (file.view.source === 'unavailable') unmeasurable += 1;
+    }
+    if (measured === 0 && unmeasurable > 0) failed += 1;
+  }
+
+  const state: UnifiedInboxSourceState = failed === 15 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 15 ? 'missing' : 'healthy';
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 

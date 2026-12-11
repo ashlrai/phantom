@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { applySeatHandoff, applySeatHandoffs, filterSeatHandoffsPlan, listSeats, nextSeatState, planSeatHandoff, planSeatHandoffs, readBotSeats, readSeatHandoffNotices, readSeatHandoffsPlan, seatMayClaim, seatParticipants, sendSeatMessage, transitionSeatState, type QuotaEvidence, type SeatOptions, type SeatState } from '../src/core/bots/seats.js';
+import { applySeatHandoff, applySeatHandoffs, filterSeatHandoffsPlan, inspectSeatStoreSizes, listSeats, nextSeatState, planSeatHandoff, planSeatHandoffs, readBotSeats, readSeatHandoffNotices, readSeatHandoffsPlan, SEAT_FILE_MAX_BYTES, seatMayClaim, seatParticipants, sendSeatMessage, transitionSeatState, type QuotaEvidence, type SeatOptions, type SeatState } from '../src/core/bots/seats.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from '../src/core/fleet/local-store-lock.js';
 import { createDevinBotAdapter } from '../src/core/bots/devin-bot-adapter.js';
 import { participantSchema } from '../src/core/agents/bus-v2-schema.js';
@@ -1025,4 +1025,43 @@ it('refuses the apply on a damaged handoff notices file rather than drop or rese
   expect(applied.handoffs[0]!.notifications).toEqual({ bus: 'posted', owner: 'accepted' });
   expect(ownerNotice).toHaveBeenCalledTimes(1);
   expect(busPost).toHaveBeenCalledTimes(1);
+});
+it('probes seat-store file sizes — absent, measured, over-bound kept and unsafe refused', async () => {
+  // An absent home is a verified-missing store: real zeros, never a throw.
+  const empty = await mkdtemp(join(tmpdir(), 'bot-seat-sizes-')); homes.push(empty);
+  expect(inspectSeatStoreSizes(empty)).toEqual({ source: 'missing',
+    seats: { source: 'missing' }, states: { source: 'missing' },
+    handoffs: { source: 'missing' }, notices: { source: 'missing' } });
+
+  // A probed store reports each file's on-disk byte size; files never
+  // written stay verified-missing.
+  const o = await fixture();
+  const seatsBytes = (await stat(join(o.root, 'seats.json'))).size;
+  const sizes = inspectSeatStoreSizes(o.home);
+  expect(sizes.source).toBe('available');
+  expect(sizes.seats).toEqual({ source: 'available', bytes: seatsBytes });
+  expect(sizes.states).toEqual({ source: 'missing' });
+  expect(sizes.handoffs).toEqual({ source: 'missing' });
+  expect(sizes.notices).toEqual({ source: 'missing' });
+
+  // A file past SEAT_FILE_MAX_BYTES still reports 'available' with its true
+  // size — the capacity read measures the wall safe() trips, where the
+  // count probe only reports the file unsafe.
+  await writeFile(join(o.root, 'handoffs.jsonl'), 'x'.repeat(SEAT_FILE_MAX_BYTES + 1));
+  const over = inspectSeatStoreSizes(o.home);
+  expect(over.handoffs).toEqual({ source: 'available', bytes: SEAT_FILE_MAX_BYTES + 1 });
+
+  // A path safe() would refuse for another reason — here a directory where
+  // a file belongs — reports 'unavailable' for that file alone.
+  await mkdir(join(o.root, 'seat-state.json'));
+  const unsafe = inspectSeatStoreSizes(o.home);
+  expect(unsafe.source).toBe('available');
+  expect(unsafe.states).toEqual({ source: 'unavailable' });
+  expect(unsafe.seats.source).toBe('available');
+
+  // A file where the bots directory belongs makes the whole probe
+  // unavailable — the same directory rule safe() enforces.
+  const blocked = await mkdtemp(join(tmpdir(), 'bot-seat-sizes-')); homes.push(blocked);
+  await writeFile(join(blocked, '.phantom'), 'not a directory');
+  expect(inspectSeatStoreSizes(blocked).source).toBe('unavailable');
 });

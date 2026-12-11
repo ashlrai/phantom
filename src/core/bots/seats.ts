@@ -89,7 +89,7 @@ function ownerOptions(o: SeatOptions): OwnerThreadOptions {
   const runsDir = o.runs ?? (o.home ? runs(o) : fixedOwnerRunsDir());
   return { runsDir, settings, transports: liveOwnerTransports(settings, runsDir), busRoot: fleet(o) };
 }
-const SEAT_FILE_MAX_BYTES = 4 * 1024 * 1024;
+export const SEAT_FILE_MAX_BYTES = 4 * 1024 * 1024;
 async function safe(o: SeatOptions, file: string) {
   for (const path of [join(o.home ?? homedir(), '.phantom'), root(o)]) {
     try { if (!(await lstat(path)).isDirectory()) throw new Error('Unsafe bot directory.'); }
@@ -455,6 +455,93 @@ export function inspectSeatStore(home?: string): SeatStoreInspection {
   }
 
   return { source: degraded ? 'unavailable' : 'available', seats, states, handoffs, notices };
+}
+
+/** One seat-store file's byte verdict for the capacity read —
+ * `inspectSeatFile`'s sibling that keeps `stat.size` even past
+ * `SEAT_FILE_MAX_BYTES`: 'missing' a verified-absent path, 'available' the
+ * on-disk byte size of a regular non-link file (over-bound included — the
+ * point is measuring the wall `safe()` trips, not tripping it),
+ * 'unavailable' a path `safe()` would refuse that is not simply absent (a
+ * non-regular file, a symlink, an unreadable stat). */
+export type SeatStoreFileSize =
+  | { source: 'missing' }
+  | { source: 'available'; bytes: number }
+  | { source: 'unavailable' };
+
+/** The seat store's per-file byte probe — `inspectSeatStore`'s sibling for
+ * the unified inbox's store-capacity leg: the same directory and file rules,
+ * byte sizes instead of row counts, and never a write. `source` is the
+ * directory verdict ('missing' an absent bots directory, 'unavailable' a
+ * directory level `safe()` would refuse, 'available' a probed one); each
+ * file field carries that file's `SeatStoreFileSize`. It reads no seat
+ * contents — a corrupt-but-small file is the count probe's verdict, not a
+ * capacity one. */
+export interface SeatStoreSizes {
+  source: 'missing' | 'available' | 'unavailable';
+  seats: SeatStoreFileSize;
+  states: SeatStoreFileSize;
+  handoffs: SeatStoreFileSize;
+  notices: SeatStoreFileSize;
+}
+
+function seatFileSize(dir: string, name: string): SeatStoreFileSize {
+  try {
+    const stat = lstatSync(join(dir, name));
+    // lstat never follows a link, so a symlink's isFile() is already false —
+    // the same refusal `safe()` and `inspectSeatFile` apply. The size is
+    // kept even past SEAT_FILE_MAX_BYTES: this probe exists to measure the
+    // wall, where the readers only trip it.
+    if (!stat.isFile()) return { source: 'unavailable' };
+    return { source: 'available', bytes: stat.size };
+  } catch (error) {
+    return { source: (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'missing' : 'unavailable' };
+  }
+}
+
+/**
+ * Read-only byte probe of the seat store's four files — the same
+ * `<home>/.phantom/bots` directory rule and per-file `lstat` checks
+ * `inspectSeatStore` runs, reporting `stat.size` per file instead of parsed
+ * row counts. Never throws and never writes: an absent bots directory is a
+ * verified-missing store; a directory level failing the `safe()` checks
+ * reports every file 'unavailable'. A file `safe()` would refuse —
+ * non-regular, a symlink, an unstat-able path — reports 'unavailable' for
+ * that file alone while the others still report what they really hold. A
+ * regular file over `SEAT_FILE_MAX_BYTES` still reports 'available' with
+ * its true size: that oversize IS the capacity verdict the unified inbox's
+ * store-capacity leg itemizes.
+ */
+export function inspectSeatStoreSizes(home?: string): SeatStoreSizes {
+  const unavailable = (): SeatStoreFileSize => ({ source: 'unavailable' });
+  const missing = (): SeatStoreFileSize => ({ source: 'missing' });
+  const unavailableAll = (): SeatStoreSizes => ({ source: 'unavailable',
+    seats: unavailable(), states: unavailable(), handoffs: unavailable(), notices: unavailable() });
+  const phantomDir = join(home ?? homedir(), '.phantom');
+  const dir = join(phantomDir, 'bots');
+  // The same directory rule safe() enforces on every read: each existing
+  // level must be a real directory — a file or symlink where a directory
+  // belongs makes every file under it unsafe.
+  let dirPresent = false;
+  for (const path of [phantomDir, dir]) {
+    let stat;
+    try { stat = lstatSync(path); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      return unavailableAll();
+    }
+    if (!stat.isDirectory()) return unavailableAll();
+    if (path === dir) dirPresent = true;
+  }
+  if (!dirPresent) {
+    return { source: 'missing', seats: missing(), states: missing(),
+      handoffs: missing(), notices: missing() };
+  }
+  return { source: 'available',
+    seats: seatFileSize(dir, 'seats.json'),
+    states: seatFileSize(dir, 'seat-state.json'),
+    handoffs: seatFileSize(dir, 'handoffs.jsonl'),
+    notices: seatFileSize(dir, 'handoff-notices.json') };
 }
 /** The journal's own row-label rule: printable ASCII, at most 128 chars. A
  * claim whose id or owner cannot name a journal row — a hand-built
