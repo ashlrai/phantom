@@ -528,8 +528,11 @@ export async function readTodos(root: string): Promise<SupplyCandidate[]> {
       text.split(/\r?\n/).forEach((line, i) => {
         // The fleet's work-marker convention is the owner-attributed
         // TODO(owner)/FIXME(owner) line — bets-propose's todo source reads
-        // the same pair, so supply must not miss the FIXME half.
-        const match = line.match(/^\s*\/\/\s*(?:TODO|FIXME)\([^)]+\)\s*:?\s*(.+?)\s*$/);
+        // the same pair, so supply must not miss the FIXME half. The `)`
+        // must be followed by ':' or whitespace before the title: prose
+        // that names both markers back to back — like this comment — is
+        // not a work item.
+        const match = line.match(/^\s*\/\/\s*(?:TODO|FIXME)\([^)]+\)(?=[\s:])\s*:?\s*(.+?)\s*$/);
         if (match) results.push({ title: match[1]!, source: `${relative(root, path)}:${i + 1}` });
       });
     }
