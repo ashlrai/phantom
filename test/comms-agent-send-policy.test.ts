@@ -960,14 +960,17 @@ describe('comms store damaged-row coverage', () => {
     writeFileSync(storeFile(runsDir, 'runs.jsonl'), `${JSON.stringify(runRecord)}\n{ torn\n`, { mode: 0o600 });
     writeFileSync(storeFile(runsDir, 'owner-thread.jsonl'),
       `${JSON.stringify({ at: '2026-01-02T00:00:00.000Z', kind: 'draft', draftId: 'c-1', transport: 'email', recipient: 'ada@example.com' })}\n{ torn\n`, { mode: 0o600 });
+    writeFileSync(storeFile(runsDir, 'archive.jsonl'),
+      `${JSON.stringify({ id: 'a-1', transport: 'email', from: 'news@example.com', subject: 'Old', body: 'Resolved' })}\n{ torn\n`, { mode: 0o600 });
 
     const status = await commsStatus(runsDir);
     // The totals count verified rows only; skipped qualifies the coverage.
     expect(status.drafts).toBe(1);
     expect(status.sendsLogged).toBe(0);
     expect(status.ownerNotices).toBe(1);
+    expect(status.archived).toBe(1);
     expect(status.lastRun.source).toBe('available');
-    expect(status.skipped).toEqual({ drafts: 1, sendLog: 1, runJournal: 1, ownerNotices: 1 });
+    expect(status.skipped).toEqual({ drafts: 1, sendLog: 1, runJournal: 1, ownerNotices: 1, archive: 1 });
 
     const page = await commsDrafts(runsDir);
     expect(page.matched).toBe(1);
@@ -985,5 +988,8 @@ describe('comms store damaged-row coverage', () => {
     expect(partial.skipped.runJournal).toBe(0);
     expect(partial.ownerNotices).toBeNull();
     expect(partial.skipped.ownerNotices).toBeNull();
+    // An absent archive is a verified-empty store — real zeros, not unknown.
+    expect(partial.archived).toBe(0);
+    expect(partial.skipped.archive).toBe(0);
   });
 });

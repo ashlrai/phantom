@@ -470,6 +470,10 @@ export async function commsStatus(runsDir: string, deps: {
   /** Owner-thread draft notices journaled — one per unique drafted reply;
    * null when the notice journal cannot be read. */
   ownerNotices: number | null;
+  /** Verified resolved-mail records the archive journal retains — the same
+   * `archived` depth `phm comms-agent archive` reports unfiltered; null
+   * when the archive cannot be read. */
+  archived: number | null;
   /** Registered channel adapters; null when the registry cannot be read. */
   adapters: string[] | null;
   /** Standing-approvals file trust verdict — the same read `run` applies
@@ -493,14 +497,18 @@ export async function commsStatus(runsDir: string, deps: {
   };
   /** Damaged records each tolerant append-only store skipped while the
    * counts above were read — `drafts` (drafts.jsonl), `sendLog`
-   * (send-log.jsonl), `runJournal` (runs.jsonl) and `ownerNotices`
-   * (owner-thread.jsonl). A nonzero count means
-   * the matching count covers verified rows only — a floor, never the
-   * complete store; null when that store could not be read at all (its
-   * count is already null — unknown stays unknown). */
-  skipped: { drafts: number | null; sendLog: number | null; runJournal: number | null; ownerNotices: number | null };
+   * (send-log.jsonl), `runJournal` (runs.jsonl), `ownerNotices`
+   * (owner-thread.jsonl) and `archive` (archive.jsonl). A nonzero count
+   * means the matching count covers verified rows only — a floor, never
+   * the complete store; null when that store could not be read at all
+   * (its count is already null — unknown stays unknown). The archive's
+   * damaged rows matter twice over: they thin the `archived` depth and,
+   * because intake dedupes against the same journal's ids, a skipped row
+   * can hide an archived id and let resolved mail re-enter the pending
+   * inbox — so its coverage belongs on this read beside the others. */
+  skipped: { drafts: number | null; sendLog: number | null; runJournal: number | null; ownerNotices: number | null; archive: number | null };
 }> {
-  const [inbox, draftsRead, sendLogRead, ownerNoticesRead, approvals, journal] = await Promise.all([
+  const [inbox, draftsRead, sendLogRead, ownerNoticesRead, archiveRead, approvals, journal] = await Promise.all([
     readInbox(runsDir).then(read => read.messages.length).catch(() => null),
     listDrafts(runsDir).then(read => ({
       count: read.drafts.filter(draft => draft.status === 'pending').length,
@@ -508,6 +516,7 @@ export async function commsStatus(runsDir: string, deps: {
     })).catch(() => null),
     readSendLog(runsDir).then(read => ({ count: read.entries.length, skipped: read.skipped })).catch(() => null),
     readOwnerNotices(runsDir).then(read => ({ count: read.notices.length, skipped: read.skipped })).catch(() => null),
+    readArchive(runsDir).then(read => ({ count: read.messages.length, skipped: read.skipped })).catch(() => null),
     (deps.readApprovals ?? readOwnerApprovals)().then(standingApprovalsVerdict).catch(() => null),
     readRunJournal(runsDir).then(read => {
       const skipped = read.skipped;
@@ -529,6 +538,7 @@ export async function commsStatus(runsDir: string, deps: {
     drafts: draftsRead?.count ?? null,
     sendsLogged: sendLogRead?.count ?? null,
     ownerNotices: ownerNoticesRead?.count ?? null,
+    archived: archiveRead?.count ?? null,
     adapters,
     standingApprovals: approvals,
     lastRun: { source: journal.source, run: journal.run },
@@ -537,6 +547,7 @@ export async function commsStatus(runsDir: string, deps: {
       sendLog: sendLogRead?.skipped ?? null,
       runJournal: journal.skipped,
       ownerNotices: ownerNoticesRead?.skipped ?? null,
+      archive: archiveRead?.skipped ?? null,
     },
   };
 }
