@@ -139,7 +139,12 @@ A proposal earns credit only from a metric it declares up front:
   `cloud/backlog.ts`'s `ordered()` combines into its proven /
   unmeasured / last tiers, now computed by the shared `areaPickTier` so
   the report and the picker can never disagree. A kind with no evidence
-  on either side has no row.
+  on either side has no row. Each row also carries its kind's
+  delivery-cost cell (`joinKindCosts` in `proposal-cost.ts`): the same
+  per-kind `ProposalKindCost` the cost section prints, or null when the
+  kind has no scored outcome — so the decision table shows leverage,
+  merge/revert and cost evidence together instead of making the reader
+  correlate two lists. Cost stays evidence, never a ranking input.
 * `phm improve promote <id> --repo <dir> [--queue-merge]` evaluates the promotion
   gate: the PR is on an improvement-owned branch (`improve/*`, `ashlr-cloud/*`),
   targets the default branch, is not from a fork, has every reported check
