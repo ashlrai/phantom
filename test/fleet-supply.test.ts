@@ -157,4 +157,30 @@ describe('cmdFleetSupply', () => {
     }
     for (const call of err.mock.calls) expect(call[0]).toContain('phm fleet supply --contributor');
   });
+
+  it('answers --json argument failures with the typed usage envelope', async () => {
+    // A --json consumer must never parse prose on stderr for the usage
+    // verdict: the same {schemaVersion, command, readOnly, error:{code,
+    // message,fix}} envelope the work mode and the node/org/fleet-usage
+    // verbs print, on stdout, with stderr left silent. The report only
+    // reads, so the envelope carries the same readOnly marker.
+    const log = logs();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const bad of [['--json', '--bogus'], ['--bogus', '--json'], ['--json', '--json'], ['x', '--json'], ['--json', 'x']]) {
+        log.mockClear(); err.mockClear();
+        expect(await cmdFleetSupply(bad, reader([]), now)).toBe(2);
+        const out = JSON.parse(log.mock.calls[0]![0]);
+        expect(out).toMatchObject({ schemaVersion: 1, command: 'supply', readOnly: true,
+          error: { code: 'usage', message: expect.stringContaining('fleet supply'), fix: 'Run: phm fleet supply --help' } });
+        expect(err).not.toHaveBeenCalled();
+      }
+      // Text mode is unchanged: the refusal still prints prose on stderr and
+      // nothing on stdout.
+      log.mockClear(); err.mockClear();
+      expect(await cmdFleetSupply(['--bogus'], reader([]), now)).toBe(2);
+      expect(log).not.toHaveBeenCalled();
+      expect(err.mock.calls[0]![0]).toContain('invalid fleet supply arguments');
+    } finally { err.mockRestore(); }
+  });
 });

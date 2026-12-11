@@ -119,7 +119,15 @@ export async function cmdFleetSupply(args: string[], read: SupplyReader = readTa
     return 0;
   }
   if (args.some(arg => arg !== '--json') || args.length > 1) {
-    console.error(`error: invalid fleet supply arguments\n${usage}`);
+    // --json answers the same standard command envelope the work mode and
+    // the node/org/fleet-usage verbs print — {schemaVersion, command,
+    // readOnly, error:{code,message,fix}} — so a --json consumer never
+    // parses prose on stderr for the usage verdict. This report only reads,
+    // so the envelope carries the same readOnly marker the success report
+    // does; text mode and the exit code are unchanged.
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'supply', readOnly: true,
+      error: { code: 'usage', message: usage, fix: 'Run: phm fleet supply --help' } }));
+    else console.error(`error: invalid fleet supply arguments\n${usage}`);
     return 2;
   }
   const report = await fleetSupply(read, now);
