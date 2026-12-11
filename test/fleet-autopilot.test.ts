@@ -39,6 +39,7 @@ const admission = (
   const at = atCap ?? running >= cap;
   return {
     schema: 'fleet.admission.v1', readOnly: true, status: 'ok',
+    statusAsOf: '2026-11-07T00:00:00.000Z', statusFresh: true,
     global: {
       cap, running, load1: 1,
       admit_reason: admitReason !== undefined ? admitReason : (atCap === undefined ? null : (atCap ? 'at_cap: global running reached the cap' : 'ok')),

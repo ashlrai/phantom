@@ -50,6 +50,10 @@ export interface FleetAdmissionReport {
   schema: typeof FLEET_ADMISSION_SCHEMA;
   readOnly: true;
   status: FleetAdmissionStatus;
+  /** status.json's `last_tick` as ISO-8601, or null when absent or unparseable. */
+  statusAsOf: string | null;
+  /** Whether the snapshot is fresh enough to describe now; see statusSnapshotFreshness. */
+  statusFresh: boolean;
   global: FleetAdmissionGlobal;
   lanes: FleetAdmissionLane[];
   launchGuard: LoadAdmission;
@@ -67,6 +71,7 @@ Load-only settle advice uses the last 24 hours of metrics/fleet-controller.jsonl
 A lane is admission closed when it has queued work, is under its launch target (the configured target tightened by the controller's effective_target shed), and the dispatcher is not admitting (load gate or pause).
 A lane is blocked by the global cap when it has queued work, is under its launch target, and global running is at the cap while admission is otherwise open.
 --details exits 1 when any such lane has ${FLEET_ADMISSION_RED_QUEUED} or more queued.
+--details reads queue/status.json, so its verdict needs a fresh snapshot: last_tick must parse, not be in the future, and be within two minutes of now — the same freshness rule fleet lane-idle applies. Missing, unreadable, invalid or stale status exits 2, and --json carries statusAsOf and statusFresh.
 Other waits: ashlr fleet lane-idle.`;
 
 const COMMAND = 'phm fleet admission';
@@ -133,6 +138,25 @@ function blockingReason(reason: FleetAdmissionReason): boolean {
   return reason === 'admission closed' || reason === 'blocked by the global cap';
 }
 
+/** Same freshness window `phm fleet unfed` and the sibling lane reports apply to status.json's last_tick. */
+const STATUS_FRESH_MS = 120_000;
+
+/**
+ * status.json's `last_tick` freshness for the admission verdict: fresh only
+ * when the document is a dispatchd.status.v1 status whose tick parses, is not
+ * in the future, and is within STATUS_FRESH_MS of the evaluation clock — the
+ * identical rule the sibling lane reports apply, so a dead dispatcher's last
+ * snapshot never reads as a live verdict.
+ */
+function statusSnapshotFreshness(status: Record<string, unknown>, nowMs: number): { statusAsOf: string | null; statusFresh: boolean } {
+  const tickMs = typeof status.last_tick === 'string' ? Date.parse(status.last_tick) : NaN;
+  return {
+    statusAsOf: Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null,
+    statusFresh: status.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs)
+      && nowMs >= tickMs && nowMs - tickMs <= STATUS_FRESH_MS,
+  };
+}
+
 /** Project the admission block and each lane. Never copies the rest of the status file. */
 export function explainFleetAdmission(value: unknown, guard: string | null = null, history: string | null = null, now = Date.now()): FleetAdmissionReport {
   const status = record(value);
@@ -167,6 +191,7 @@ export function explainFleetAdmission(value: unknown, guard: string | null = nul
     schema: FLEET_ADMISSION_SCHEMA,
     readOnly: true,
     status: lanes.some(lane => lane.status === 'red') ? 'red' : 'ok',
+    ...statusSnapshotFreshness(status, now),
     global: {
       cap, running, load1: load(admission.load1), admit_reason: admitReason(admission.reason), at_cap: atCap,
       closed, non_cap_closed: nonCapClosed,
@@ -196,6 +221,11 @@ function formatFleetAdmission(report: FleetAdmissionReport): string {
   if (report.lanes.length === 0) lines.push('No lanes.');
   for (const lane of report.lanes) {
     lines.push(`${lane.status} ${lane.lane}: ${lane.reason}. Running ${lane.running} of ${lane.target}. Queued ${lane.queued}. Held ${lane.held ? 'yes' : 'no'}.`);
+  }
+  if (report.statusFresh === false) {
+    lines.push(report.statusAsOf === null
+      ? 'Status snapshot age unknown: status.json has no readable last_tick; the admission verdict above is the last published state.'
+      : `Status snapshot is stale: last dispatcher tick ${report.statusAsOf}; the admission verdict above is the last published state, not live.`);
   }
   return lines.join('\n');
 }
@@ -249,6 +279,11 @@ export async function cmdFleetAdmission(
     }
     const report = sanitizePublicJson(details) as FleetAdmissionReport;
     console.log(args.includes('--json') ? JSON.stringify(report) : formatFleetAdmission(report));
+    // A stale or untimestamped snapshot cannot support a live verdict: the
+    // admission state above is the dispatcher's last published state, so exit
+    // 2 the same way the sibling lane reports (lane-idle, lane-share, ...)
+    // do — before the red check, since a stale red is not evidence either.
+    if (report.statusFresh !== true) return 2;
     return report.status === 'red' ? 1 : 0;
   } catch {
     return fail('invalid');
