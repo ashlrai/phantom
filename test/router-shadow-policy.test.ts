@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, evaluateShadowPolicy, MERGE_LATENCY_SHADOW_POLICY, recordShadowPolicyDecision,
+  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, evaluateShadowPolicy, MERGE_LATENCY_SHADOW_POLICY, recordShadowPolicyDecision,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
@@ -952,6 +952,146 @@ describe('evaluateShadowPolicy merge-latency', () => {
       mkOutcome('a1', 'alpha', true, { ttm_s: 100 }),
       mkOutcome('a2', 'alpha', true, { ttm_s: 100 }),
       mkOutcome('a3', 'alpha', true, { ttm_s: 100 }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy empty-finish-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the empty-finish-rate ranking over the same outcome fold.
+  const POLICY = { policy: EMPTY_FINISH_RATE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane with the lowest recorded empty-finish rate and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four recorded finish verdicts, one empty — the
+      // tally counts every member outcome, so the resolved failure's
+      // verdict and the in-flight claim's count the same as a held
+      // merge's: an empty finish never reaches a merge verdict.
+      mkOutcome('a1', 'alpha', true, { empty: false }),
+      mkOutcome('a2', 'alpha', true, { empty: false }),
+      mkOutcome('a3', 'alpha', false, { empty: true }),
+      mkOutcome('a4', 'alpha', null, { empty: false }),
+      // beta: three recorded non-empty finishes — strictly lower rate.
+      mkOutcome('b1', 'beta', true, { empty: false }),
+      mkOutcome('b2', 'beta', false, { empty: false }),
+      mkOutcome('b3', 'beta', true, { empty: false }),
+      // An outcome whose finish recorded no verdict contributes
+      // nothing — unknown productivity is never scored.
+      mkOutcome('a5', 'alpha', true),
+      // Finish verdicts in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort — beta's
+      // empty finishes there stay out.
+      mkOutcome('x1', 'beta', true, { empty: true, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { empty: true, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { empty: true, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { empty: true, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { empty: true, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { empty: true, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'empty-finish-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['empty_finish_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', empty_known: 4, empty_rate: 0.25 }),
+      expect.objectContaining({ lane: 'beta', empty_known: 3, empty_rate: 0 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded empty-finish rate, ties included', () => {
+    const req = mkRequest();
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { empty: false }),
+      mkOutcome('a2', 'alpha', true, { empty: false }),
+      mkOutcome('a3', 'alpha', true, { empty: false }),
+      mkOutcome('b1', 'beta', true, { empty: true }),
+      mkOutcome('b2', 'beta', true, { empty: true }),
+      mkOutcome('b3', 'beta', true, { empty: true }),
+    ], POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_empty_best'],
+    });
+    // Equal recorded rates tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { empty: false }),
+      mkOutcome('a2', 'alpha', true, { empty: true }),
+      mkOutcome('a3', 'alpha', true, { empty: false }),
+      mkOutcome('b1', 'beta', true, { empty: false }),
+      mkOutcome('b2', 'beta', true, { empty: true }),
+      mkOutcome('b3', 'beta', true, { empty: false }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_empty_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the finish-verdict bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but no finish row recorded the empty verdict —
+    // productivity is unknown, never a guessed clean pick.
+    const noVerdicts = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noVerdicts).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_empty_evidence'],
+    });
+    expect(noVerdicts.lane_stats[0]).toMatchObject({ empty_known: 0, empty_rate: null });
+    // Thin coverage stays unranked: beta's two verdicts are under the
+    // support bar even though both recorded non-empty.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { empty: true }),
+      mkOutcome('a2', 'alpha', true, { empty: true }),
+      mkOutcome('a3', 'alpha', true, { empty: true }),
+      mkOutcome('b1', 'beta', true, { empty: false }),
+      mkOutcome('b2', 'beta', true, { empty: false }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_empty_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ empty_known: 2, empty_rate: 0 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { empty: true }),
+      mkOutcome('a2', 'alpha', true, { empty: true }),
+      mkOutcome('a3', 'alpha', true, { empty: true }),
+      // Perfect beta verdicts in another repo and another work class
+      // must not leak into this request's 'standard'/'phantom' cohort.
+      mkOutcome('x1', 'beta', true, { empty: false, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { empty: false, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { empty: false, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { empty: false, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { empty: false, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { empty: false, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_empty_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', empty_known: 0, empty_rate: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking empty-finish rates', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { empty: false }),
+      mkOutcome('a2', 'alpha', true, { empty: false }),
+      mkOutcome('a3', 'alpha', true, { empty: false }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });

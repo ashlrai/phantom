@@ -18,17 +18,18 @@ export const CI_FIRST_PASS_SHADOW_POLICY = 'ci-first-pass' as const;
 export const WALL_TIME_PER_MERGE_SHADOW_POLICY = 'wall-time-per-merge' as const;
 export const REVIEW_ACCEPTANCE_SHADOW_POLICY = 'review-acceptance' as const;
 export const MERGE_LATENCY_SHADOW_POLICY = 'merge-latency' as const;
+export const EMPTY_FINISH_RATE_SHADOW_POLICY = 'empty-finish-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -119,6 +120,26 @@ export interface ShadowLaneStats {
    * Absent on records written before the field existed.
    */
   ttm_s_mean?: number | null;
+  /**
+   * Cohort outcomes carrying a recorded finish verdict (`empty`
+   * non-null on the standing finish row) — the empty-finish-rate
+   * policy's evidence count, tallied over every member outcome like
+   * the tune cohort's own empty_known and lane-outcomes' per-lane
+   * empty_rate: held merges, resolved failures and in-flight claims
+   * alike, because a finish that produced no diff never reaches a
+   * merge verdict and held-merge conditioning would hide exactly the
+   * waste this measures. Absent on records written before the field
+   * existed.
+   */
+  empty_known?: number;
+  /**
+   * empty===true over empty_known — the recorded empty-finish rate
+   * the lanes block of `phm router outcomes` and lane-outcomes.ts
+   * already publish per lane, re-scoped here to the request's
+   * (repo, work_class) cohort. Null when empty_known is 0 — unknown,
+   * never zero. Absent on records written before the field existed.
+   */
+  empty_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -242,7 +263,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -297,6 +318,16 @@ export function evaluateShadowPolicy(
       cell.reviewKnown += 1;
       if (o.cross_review.outcome === 'approve') cell.reviewApprove += 1;
     }
+    // The empty-finish evidence accumulates under the same coverage
+    // rule the tune cohort's empty tallies and lane-outcomes' per-lane
+    // empty_rate apply: every member outcome carrying a recorded
+    // finish verdict counts, held merges, resolved failures and
+    // in-flight claims alike — a finish that produced no diff never
+    // reaches a merge verdict, so held-merge conditioning would hide
+    // exactly the waste this measures. An outcome whose finish
+    // recorded no verdict contributes nothing, never a guessed
+    // productive or empty finish — unknown stays unknown.
+    if (o.empty != null) { cell.emptyKnown += 1; if (o.empty) cell.emptyTrue += 1; }
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -310,6 +341,7 @@ export function evaluateShadowPolicy(
       wall_known: c.wallKnown, wall_s_mean: c.wallKnown > 0 ? round4(c.wallSum / c.wallKnown) : null,
       review_known: c.reviewKnown, review_accept_rate: c.reviewKnown > 0 ? round4(c.reviewApprove / c.reviewKnown) : null,
       ttm_known: c.ttmKnown, ttm_s_mean: c.ttmKnown > 0 ? round4(c.ttmSum / c.ttmKnown) : null,
+      empty_known: c.emptyKnown, empty_rate: c.emptyKnown > 0 ? round4(c.emptyTrue / c.emptyKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -541,6 +573,53 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['merge_latency_preference', 'no_escalation']
         : winners.length > 1 ? ['top_ttm_tie'] : ['live_ttm_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === EMPTY_FINISH_RATE_SHADOW_POLICY) {
+    // empty-finish-rate ranks the same eligible candidates by the
+    // recorded empty-finish rate over each lane's cohort outcomes in
+    // this (repo, work_class) — empty===true over the outcomes whose
+    // standing finish row recorded the verdict, the same figure the
+    // lanes block of `phm router outcomes` and lane-outcomes.ts
+    // publish per lane. This is the per-launch productivity signal
+    // merge rate structurally cannot see: a finish that produced no
+    // diff never opens a pull request, so its outcome resolves
+    // 'unknown' and never counts as a failure — a lane could merge
+    // every resolved job it ever finished and still burn a third of
+    // its launches on empty diffs, and every other policy's held-merge
+    // or resolved conditioning would report it clean. The dispatcher's
+    // own 24h empty_error_rate rollup and the lane-yield verdict's
+    // low-yield bar already treat recurring empty finishes as a lane
+    // health negative; this policy gives that recorded verdict the
+    // prospective matched-evidence channel beside merge rate, token
+    // cost, CI cleanliness, delivery speed, review acceptance and
+    // merge latency. A lane is evidenced only when at least
+    // minSupport of its cohort outcomes recorded a finish verdict;
+    // lanes below that bar stay unranked — unknown productivity is
+    // never scored as high or low. The lowest recorded rate wins,
+    // live keeps ties, and a disagreement means an evidenced lane
+    // strictly undercut the live lane's recorded empty finishes.
+    // 'supported' requires at least one eligible lane reaching the
+    // verdict bar — anything less is the same honest absence the
+    // sibling policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.empty_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_empty_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.empty_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['empty_finish_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_empty_tie'] : ['live_empty_best'],
       lane_stats: laneStats,
     };
   }

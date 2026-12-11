@@ -68,6 +68,14 @@
  * the same opened-to-merged figure the fleet's merge-pace readers
  * headline) finally accruing prospective matched evidence beside
  * merge rate, token cost, CI cleanliness, run wall and the weight
+ * proposals. empty-finish-rate's divergence says an eligible lane's
+ * recorded empty-finish rate in the cohort is strictly lower than the
+ * live lane's — the per-launch productivity signal the outcome fold
+ * already carries (the standing finish row's `empty` verdict, the
+ * same figure the lanes block of `phm router outcomes` and
+ * lane-outcomes.ts publish per lane) finally accruing prospective
+ * matched evidence beside merge rate, token cost, CI cleanliness,
+ * run wall, review acceptance, merge latency and the weight
  * proposals. A policy whose records stop
  * accruing
  * simply forms no cells; absence is never counted as agreement.
@@ -140,7 +148,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { routeIdSchema, routeWorkClassSchema } from '../routing/decision-schema.js';
 import { readLedgerTail, readRouterOutcomes } from '../router/outcomes.js';
 import {
-  CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY,
+  CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY,
   isShadowPolicyName,
   type ShadowPolicyName,
   type ShadowWorkClass,
@@ -456,6 +464,7 @@ const POLICY_PHRASE: Record<ShadowPolicyName, string> = {
   [WALL_TIME_PER_MERGE_SHADOW_POLICY]: 'the wall-time-per-merge shadow policy (the lane whose held merges recorded the lowest mean wall_s per merge, replayed on live requests)',
   [REVIEW_ACCEPTANCE_SHADOW_POLICY]: 'the review-acceptance shadow policy (the lane whose recorded cross-model review accept rate in the cohort is highest, replayed on live requests)',
   [MERGE_LATENCY_SHADOW_POLICY]: 'the merge-latency shadow policy (the lane whose held merges recorded the lowest mean ttm_s per merge, replayed on live requests)',
+  [EMPTY_FINISH_RATE_SHADOW_POLICY]: 'the empty-finish-rate shadow policy (the lane whose cohort outcomes recorded the lowest empty-finish rate, replayed on live requests)',
 };
 
 const evidenceText = (policy: ShadowPolicyName): string =>
@@ -474,6 +483,8 @@ const NO_CHANGE_WALL_TIME_PER_MERGE = 'If the window has rolled forward, the wal
 const NO_CHANGE_REVIEW_ACCEPTANCE = 'If the window has rolled forward, the cross-review verdict coverage on the winning lane\'s outcomes thinned below the support bar (the cross-review.jsonl join stopped resolving standing claims, or the reviewer lane\'s verdicts stopped recording approve/reject outcomes), the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage), a newer fold changed which outcomes carry a cross_review verdict or which verdicts count as accept/reject, or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
 
 const NO_CHANGE_MERGE_LATENCY = 'If the window has rolled forward, the ttm_s coverage on the faster-landing lane\'s merges thinned below the support bar (the jobs ledger stopped recording ttm_s/ttmS on merge verdicts, or the reward feed\'s timeToMergeMs fallback stopped resolving), the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage), a newer fold changed which outcomes count as held merges or recorded ttm_s, or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
+
+const NO_CHANGE_EMPTY_FINISH_RATE = 'If the window has rolled forward, the finish-verdict coverage on the productive lane\'s outcomes thinned below the support bar (a dispatcher dialect stopped stamping the `empty` verdict on finish rows, or the repo\'s jobs stopped reaching finish receipts), the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage), a newer fold changed which outcomes carry an `empty` verdict or what counts as empty, or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
 
 const pct = (part: number, whole: number): string =>
   whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : 'unknown';
@@ -501,6 +512,9 @@ function investigationText(cell: ShadowRouteCell): string {
   if (cell.policy === MERGE_LATENCY_SHADOW_POLICY) {
     return `Investigate whether live routing should prefer the faster-landing lane: the merge-latency policy ranks each eligible lane by the mean recorded ttm_s over its held merges in the request's (repo, work_class) cohort — the opened-to-merged seconds the jobs ledger's ttm_s/ttmS dialect and the reward feed's timeToMergeMs fallback record, the same held-merge conditioning tokens-per-merge and wall-time-per-merge apply — and disagrees when an evidenced lane strictly undercut the live lane's recorded merge latency. Unlike wall_s this figure also carries the queue, review and CI waits outside the lane's own run — that is the point, it measures how fast a lane's work actually lands — so check whether the latency differences are lane-attributable at all (a lane whose diffs pass CI first and draw clean reviews genuinely lands sooner; merge-queue congestion and reviewer availability are shared waits the (repo, work_class) cohort only partly controls), whether the ttm evidence is real (ttm_s coverage on the winning lane's merge verdicts — a work_class cohort large enough for the mean to mean anything, a merge-events or jobs-ledger read that stopped stamping ttm_s), whether live routing has any end-to-end delivery-speed signal at all today (weight-proposals and the tune report carry per-cohort figures as advisory context only — nothing routes on them), or whether the faster lane's merges succeed for reasons outside speed (easier jobs self-selected into its cohort). If the matched evidence favors the shadow pick under the promotion gate the shadow report applies, propose the smallest routing change that consumes the recorded per-merge latency; if the evidence does not justify promotion, document why where the next audit reads it. ${NO_CHANGE_MERGE_LATENCY}`;
   }
+  if (cell.policy === EMPTY_FINISH_RATE_SHADOW_POLICY) {
+    return `Investigate whether live routing should prefer the lower-empty-finish lane: the empty-finish-rate policy ranks each eligible lane by the recorded empty-finish rate over its cohort outcomes in the request's (repo, work_class) — empty===true over the outcomes whose standing finish row recorded the verdict, the same coverage rule and figure the lanes block of \`phm router outcomes\` and lane-outcomes.ts report — and disagrees when an evidenced lane strictly undercut the live lane's recorded empty finishes. This is the per-launch productivity signal merge rate structurally cannot see: a finish that produced no diff never opens a pull request, so its outcome resolves 'unknown' and never counts as a failure — a lane could merge every resolved job it ever finished and still burn a third of its launches on empty diffs. Check whether the empty evidence is real (finish-row \`empty\` verdict coverage on the winning lane's outcomes — a work_class cohort large enough for the rate to mean anything, a dispatcher dialect that stopped stamping the verdict, jobs that legitimately finish empty on this class), whether live routing has any per-launch productivity signal at all today (weight-proposals and the tune report carry the same per-cohort empty tallies as advisory context only — nothing routes on them; the dispatcher's own empty_error_rate rollup and the lane-yield verdict's low-yield bar are fleet-level gates, not route-decision evidence), or whether the productive lane's clean record comes from easier jobs self-selected into its cohort. If the matched evidence favors the shadow pick under the promotion gate the shadow report applies, propose the smallest routing change that consumes the recorded empty-finish rate; if the evidence does not justify promotion, document why where the next audit reads it. ${NO_CHANGE_EMPTY_FINISH_RATE}`;
+  }
   return `Investigate why live routing does not already avoid these lanes for this class: the decision path lives in src/core/routing/ (decision*.ts, catalog and admission) and src/core/router/ (outcomes.ts joins, weight-proposals.ts advisory weights, shadow-policy.ts itself). Check whether the failing lanes' outcomes reach the live scorer for this task_class — work_class joins come from jobs.jsonl rows and work-market route_decision rows, lane eligibility and hysteresis may exclude the evidence, and weight-proposals stays advisory with no apply path. If the outcome evidence itself is wrong (misjoined jobs, a repo-match guard dropping rows, a work_class that never populates), fix the join; if the live scorer genuinely ignores available failure evidence, propose the smallest routing change the evidence supports. ${NO_CHANGE}`;
 }
 
@@ -522,7 +536,9 @@ function shadowPrompt(cell: ShadowRouteCell): string {
             ? ` what it does show is that on these requests an eligible lane's recorded cross-model review accept rate strictly beat the live lane's in the same cohort while live kept failing — the prospective verdict the review-acceptance replay exists to measure.`
             : cell.policy === MERGE_LATENCY_SHADOW_POLICY
               ? ` what it does show is that on these requests an eligible lane's held merges recorded a strictly lower mean ttm_s than the live lane's in the same cohort while live kept failing — the prospective verdict the merge-latency replay exists to measure.`
-              : ` what it does show is that the live router keeps choosing lanes the per-(repo, work_class, lane) outcome evidence says fail, which is exactly the signal the shadow policy exists to surface.`;
+              : cell.policy === EMPTY_FINISH_RATE_SHADOW_POLICY
+                ? ` what it does show is that on these requests an eligible lane's cohort outcomes recorded a strictly lower empty-finish rate than the live lane's while live kept failing — the prospective verdict the empty-finish-rate replay exists to measure.`
+                : ` what it does show is that the live router keeps choosing lanes the per-(repo, work_class, lane) outcome evidence says fail, which is exactly the signal the shadow policy exists to surface.`;
   return [
     `Phantom's route shadow journal records recurring divergence between the live router and ${POLICY_PHRASE[cell.policy]} for ${repo}/${taskClass} (work_class ${cell.work_class ?? 'unknown'}) — ${cell.disagreements} supported disagreements inside the 7-day window ${cellDays(cell)}, where the shadow policy picked a different lane than the lane the live router actually chose and the job ran.`,
     '',

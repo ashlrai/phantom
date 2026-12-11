@@ -4902,3 +4902,34 @@ runs the same comparison by hand. Each record's `lane_stats` entries
 also carry `ttm_known`/`ttm_s_mean` for every policy, so the per-lane
 merge-latency evidence rides the journal whatever pick the record
 names.
+
+An eighth registered policy, `empty-finish-rate`, ranks the same
+eligible candidates by recorded per-launch productivity: for each lane
+it computes `empty===true` over the cohort outcomes whose standing
+finish row recorded the `empty` verdict in the request's
+`(repo, work_class)` — the same coverage rule and figure the lanes
+block of `phm router outcomes` and `lane-outcomes.ts` publish per
+lane, tallied over every member outcome (held merges, resolved
+failures and in-flight claims alike) because a finish that produced no
+diff never reaches a merge verdict and held-merge conditioning would
+hide exactly the waste this measures. This is the signal merge rate
+structurally cannot see: an empty finish never opens a pull request,
+so its outcome resolves `unknown` and never counts as a failure — a
+lane could merge every resolved job it ever finished and still burn a
+third of its launches on empty diffs, and every other policy's
+held-merge or resolved conditioning would report it clean. A lane is
+evidenced only when at least `minSupport` (3) of its cohort outcomes
+recorded a finish verdict; lanes below that bar stay unranked —
+unknown productivity is never scored as high or low — and the policy
+reports `insufficient_support` (`no_empty_evidence`) when no eligible
+lane reaches the bar, never a guessed pick. The lowest recorded rate
+wins, live keeps ties, and a disagreement means an evidenced lane
+strictly undercut the live lane's recorded empty finishes. Its
+evidence is the outcome fold the sync already reads, so
+`route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no separate journal —
+and `phm route shadow eval --policy empty-finish-rate` runs the same
+comparison by hand. Each record's `lane_stats` entries also carry
+`empty_known`/`empty_rate` for every policy, so the per-lane
+empty-finish evidence rides the journal whatever pick the record
+names.

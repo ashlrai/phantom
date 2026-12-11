@@ -489,6 +489,24 @@ describe('shadowRouteBacklogItems', () => {
     expect(item.prompt).toContain('no-change');
   });
 
+  it('emits empty-finish-rate divergence as its own item naming the policy and its mechanism', async () => {
+    const shadow = [
+      ...disagreeSeries(3, 2, { job: 'RQ-EF1', policy: 'empty-finish-rate' }),
+      ...disagreeSeries(3, 2, { job: 'RQ-EF2', policy: 'empty-finish-rate' }),
+    ];
+    const dir = await runsDir('runs-ef', shadow, outcomeRows({ 'RQ-EF1': 'fail', 'RQ-EF2': 'fail' }));
+    const items = await shadowRouteBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'route-shadow' });
+    expect(item.title).toContain('empty-finish-rate');
+    expect(item.prompt).toContain('empty-finish-rate shadow policy');
+    expect(item.prompt).toContain('empty-finish rate');
+    expect(item.prompt).toContain('counterfactual');
+    expect(item.prompt).toContain('no-change');
+  });
+
   it('emits same-shape divergence of both policies as separate items with distinct stable ids', async () => {
     const shadow = [
       ...disagreeSeries(3, 2, { job: 'RQ-M1' }),
