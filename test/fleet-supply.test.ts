@@ -101,13 +101,13 @@ describe('cmdFleetSupply', () => {
   it('prints json and exits 0', async () => {
     const log = logs();
     expect(await cmdFleetSupply(['--json'], reader([row('RQ-X-A01', 'launch')]), now)).toBe(0);
-    expect(JSON.parse(log.mock.calls[0]![0])).toMatchObject({ schema: 'fleet.supply.v1', known: true, window_hours: 24 });
+    expect(JSON.parse(log.mock.calls[0]![0])).toMatchObject({ schema: 'fleet.supply.v1', readOnly: true, known: true, window_hours: 24 });
   });
 
   it('prints unknown for an unread file in json and text', async () => {
     const log = logs();
     await cmdFleetSupply(['--json'], async () => null, now);
-    expect(JSON.parse(log.mock.calls[0]![0])).toMatchObject({ known: false, batches: 'unknown', workDiscovery: CONTRIBUTOR_WORK_COMMAND });
+    expect(JSON.parse(log.mock.calls[0]![0])).toMatchObject({ readOnly: true, known: false, batches: 'unknown', workDiscovery: CONTRIBUTOR_WORK_COMMAND });
     await cmdFleetSupply([], async () => null, now);
     expect(log.mock.calls[1]![0]).toBe('unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`');
   });
