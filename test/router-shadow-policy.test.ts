@@ -1329,6 +1329,64 @@ describe('buildShadowPolicyReport and CLI', () => {
     ]);
   });
 
+  it('reports the shadow pick\'s realized same-cohort rate as the disagreement counterfactual', async () => {
+    const base = evaluateShadowPolicy(mkRequest({ job: 'RQ-CF' }), mkSources(), { lane: 'alpha' }, []);
+    // Two supported disagreements shadowing beta, one shadowing a lane
+    // with no cohort record at all, plus an agreement and an
+    // insufficient-support record that must not count.
+    await recordShadowPolicyDecision(runs, { ...base, job: 'RQ-D1', live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported' });
+    await recordShadowPolicyDecision(runs, { ...base, job: 'RQ-D2', live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported' });
+    await recordShadowPolicyDecision(runs, { ...base, job: 'RQ-D3', live_lane: 'alpha', shadow_lane: 'gamma', disagreed: true, support_status: 'supported' });
+    await recordShadowPolicyDecision(runs, { ...base, job: 'RQ-A1', live_lane: 'beta', shadow_lane: 'beta', disagreed: false, support_status: 'supported' });
+    await recordShadowPolicyDecision(runs, { ...base, job: 'RQ-I1', live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support' });
+    // A pre-work_class record derives its cohort class from tier_hint
+    // ('work' -> 'standard') exactly as its evaluation grouped.
+    const legacy: Record<string, unknown> = {
+      ...evaluateShadowPolicy(mkRequest({ job: 'RQ-D4' }), mkSources(), { lane: 'alpha' }, []),
+      job: 'RQ-D4', live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+    };
+    delete legacy['work_class'];
+    appendFileSync(join(runs, SHADOW_POLICY_LEDGER_RELATIVE), JSON.stringify(legacy) + '\n');
+
+    const rows: Record<string, unknown>[] = [];
+    const outcome = (job: string, lane: string, phase: string, over: Record<string, unknown> = {}) => {
+      rows.push({ event: 'claim', ts: 1, job, lane, repo: 'phantom' });
+      rows.push({ event: 'outcome', ts: 2, job, lane, repo: 'phantom', phase, work_class: 'standard', ...over });
+    };
+    // beta's (phantom, standard) cohort: 3 resolved, 2 good -> 0.6667.
+    outcome('CQ-1', 'beta', 'MERGED'); outcome('CQ-2', 'beta', 'MERGED'); outcome('CQ-3', 'beta', 'CLOSED');
+    // Same lane, wrong cohort keys — never counted.
+    outcome('CX-1', 'beta', 'MERGED', { repo: 'other-repo' });
+    outcome('CX-2', 'beta', 'MERGED', { work_class: 'judgment' });
+    // Unresolved stays out of both counts.
+    outcome('CX-3', 'beta', 'RUNNING');
+    writeFileSync(join(runs, 'metrics/jobs.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+
+    const report = await buildShadowPolicyReport({ runsDir: runs });
+    expect(report.total_decisions).toBe(6);
+    expect(report.outcomes).toMatchObject({
+      disagreed_shadow_cohort_known: 3,
+      disagreed_shadow_cohort_resolved: 9,
+      disagreed_shadow_cohort_good_rate: 0.6667,
+    });
+  });
+
+  it('keeps the shadow cohort counterfactual null when no disagreement has measurable coverage', async () => {
+    const base = evaluateShadowPolicy(mkRequest({ job: 'RQ-NC' }), mkSources(), { lane: 'alpha' }, []);
+    await recordShadowPolicyDecision(runs, { ...base, job: 'RQ-N1', live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported' });
+    // beta resolved work exists, but only in another repo's cohort.
+    writeFileSync(join(runs, 'metrics/jobs.jsonl'), [
+      { event: 'claim', ts: 1, job: 'CQ-X', lane: 'beta', repo: 'other-repo' },
+      { event: 'outcome', ts: 2, job: 'CQ-X', lane: 'beta', repo: 'other-repo', phase: 'MERGED', work_class: 'standard' },
+    ].map(r => JSON.stringify(r)).join('\n') + '\n');
+    const report = await buildShadowPolicyReport({ runsDir: runs });
+    expect(report.outcomes).toMatchObject({
+      disagreed_shadow_cohort_known: 0,
+      disagreed_shadow_cohort_resolved: 0,
+      disagreed_shadow_cohort_good_rate: null,
+    });
+  });
+
   it('runs phm route shadow eval --record and report via CLI and degrades cleanly on symlinks', async () => {
     writeFileSync(join(runs, 'models.json'), JSON.stringify({ alpha: 'gpt-6.1-sol', beta: 'gpt-6.1-sol' }));
     writeFileSync(join(runs, 'queue/slots.json'), JSON.stringify({ alpha: { target: 2, hard_cap: 2 }, beta: { target: 2, hard_cap: 2 } }));
