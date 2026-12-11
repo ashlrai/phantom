@@ -27,7 +27,7 @@ describe('fleet supply readTodos git prefilter', () => {
   it('emits the same candidates in walk order, including untracked and ignored files', async () => {
     const root = gitRepo({
       '.gitignore': 'src/ignored.ts\n',
-      'src/a.ts': '// TODO(owner): Fix a thing\nconst s = "// TODO(owner): fake";\n// TODO: no owner parens never matches\n',
+      'src/a.ts': '// TODO(owner): Fix a thing\nconst s = "// TODO(owner): fake";\n// TODO: no owner parens never matches\n// FIXME(owner): Repair the broken edge\n',
       'src/b.ts': 'export const x = 1;\n',
       'src/deep/c.ts': '// TODO(other): Nested marker\n',
       'src/ignored.ts': '// TODO(owner): Ignored file marker\n',
@@ -36,9 +36,11 @@ describe('fleet supply readTodos git prefilter', () => {
     try {
       // Nothing is committed: --untracked still names every file, and the
       // .gitignore'd file stays a candidate through --no-exclude-standard,
-      // exactly the set the directory walk reads.
+      // exactly the set the directory walk reads. The FIXME(owner) line
+      // matches the same owner-attributed convention TODO(owner) does.
       expect(await readTodos(root)).toEqual([
         { title: 'Fix a thing', source: 'src/a.ts:1' },
+        { title: 'Repair the broken edge', source: 'src/a.ts:4' },
         { title: 'Nested marker', source: 'src/deep/c.ts:1' },
         { title: 'Ignored file marker', source: 'src/ignored.ts:1' },
       ]);

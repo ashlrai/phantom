@@ -479,12 +479,13 @@ const TODO_GREP_TIMEOUT_MS = 10_000;
 const TODO_GREP_MAX_BUFFER = 8 * 1024 * 1024;
 
 /** readTodos' file prefilter: one bounded `git grep -l` names every file
- *  under src/ that even contains the literal `TODO(` — a necessary
- *  substring of the TODO(owner) line pattern, so a file it does not list
- *  can never match — collapsing the ~80 MB tree read to the handful of
- *  files worth opening. `--untracked --no-exclude-standard` keeps the
- *  candidate set equal to the directory walk's file set (committed, new
- *  and ignored files alike), and `-z` keeps unusual filenames unquoted.
+ *  under src/ that even contains the literal `TODO(` or `FIXME(` — a
+ *  necessary substring of the owner-attributed marker line pattern, so a
+ *  file it does not list can never match — collapsing the ~80 MB tree read
+ *  to the handful of files worth opening. `--untracked
+ *  --no-exclude-standard` keeps the candidate set equal to the directory
+ *  walk's file set (committed, new and ignored files alike), and `-z` keeps
+ *  unusual filenames unquoted.
  *  Returns the candidates as root-relative '/'-separated paths — the
  *  spelling relative() produces once separators normalize — or null when
  *  git cannot answer (no binary, a checkout outside any worktree, a grep
@@ -495,7 +496,7 @@ const TODO_GREP_MAX_BUFFER = 8 * 1024 * 1024;
  *  errno string) which all degrade to the full walk. */
 async function todoMarkerFiles(root: string): Promise<Set<string> | null> {
   try {
-    const { stdout } = await execFileAsync('git', ['-C', root, 'grep', '-l', '-z', '--untracked', '--no-exclude-standard', '-F', 'TODO(', '--', 'src/'],
+    const { stdout } = await execFileAsync('git', ['-C', root, 'grep', '-l', '-z', '--untracked', '--no-exclude-standard', '-F', '-e', 'TODO(', '-e', 'FIXME(', '--', 'src/'],
       { timeout: TODO_GREP_TIMEOUT_MS, maxBuffer: TODO_GREP_MAX_BUFFER });
     const files = new Set<string>();
     for (const path of stdout.split('\0')) if (path !== '') files.add(path);
@@ -519,12 +520,16 @@ export async function readTodos(root: string): Promise<SupplyCandidate[]> {
       if (entry.isDirectory()) { await visit(path); continue; }
       if (!entry.isFile() || !/\.[cm]?[jt]sx?$/.test(entry.name)) continue;
       // A file the marker set does not name cannot contain the TODO(
-      // substring the line pattern requires, so its read is skipped. The
-      // traversal itself is unchanged — same order, same candidates.
+      // or FIXME( substring the line pattern requires, so its read is
+      // skipped. The traversal itself is unchanged — same order, same
+      // candidates.
       if (markers !== null && !markers.has(relative(root, path).split(sep).join('/'))) continue;
       const text = await readFile(path, 'utf8');
       text.split(/\r?\n/).forEach((line, i) => {
-        const match = line.match(/^\s*\/\/\s*TODO\([^)]+\)\s*:?\s*(.+?)\s*$/);
+        // The fleet's work-marker convention is the owner-attributed
+        // TODO(owner)/FIXME(owner) line — bets-propose's todo source reads
+        // the same pair, so supply must not miss the FIXME half.
+        const match = line.match(/^\s*\/\/\s*(?:TODO|FIXME)\([^)]+\)\s*:?\s*(.+?)\s*$/);
         if (match) results.push({ title: match[1]!, source: `${relative(root, path)}:${i + 1}` });
       });
     }
