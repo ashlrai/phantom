@@ -1,6 +1,6 @@
 /** `phm jobs lost`: thin handler. The logic lives in core/fleet/lost-launches.ts. */
 import { parseArgs } from 'node:util';
-import { lostLaunchesLines, readLostLaunches, requeueHint, type LostLaunchesReport } from '../core/fleet/lost-launches.js';
+import { lostLaunchesLines, LOST_LAUNCHES_SCHEMA, readLostLaunches, requeueHint, type LostLaunchesReport } from '../core/fleet/lost-launches.js';
 
 const usage = 'Usage: phm jobs lost [--since 24h] [--requeue-hint] [--json]';
 const help = `${usage}
@@ -10,14 +10,23 @@ Exit 0 report, 1 job metrics unreadable, 2 bad usage. Reads only.`;
 
 export async function cmdJobsLost(args: string[], read: (hours: number) => Promise<LostLaunchesReport> = hours => readLostLaunches(hours)): Promise<number> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { console.log(help); return 0; }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the fleet read reports follow. The envelope
+  // is the verb's own report schema with readOnly and an error reason, so a
+  // --json consumer never parses the stderr usage text for the verdict.
+  const usageFail = (stderrText = usage): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: LOST_LAUNCHES_SCHEMA, readOnly: true, error: usage }));
+    console.error(stderrText);
+    return 2;
+  };
   let values;
   try { ({ values } = parseArgs({ args, options: { since: { type: 'string' }, 'requeue-hint': { type: 'boolean' }, json: { type: 'boolean' } }, allowPositionals: false })); }
-  catch { console.error(usage); return 2; }
+  catch { return usageFail(); }
   let hours = 24;
   if (values.since !== undefined) {
     const m = /^(\d+(?:\.\d+)?)([hd])$/.exec(values.since);
     hours = m ? Number(m[1]) * (m[2] === 'd' ? 24 : 1) : NaN;
-    if (!(hours > 0 && hours <= 8760)) { console.error(`${usage}\n--since takes a number and h or d, like 24h.`); return 2; }
+    if (!(hours > 0 && hours <= 8760)) return usageFail(`${usage}\n--since takes a number and h or d, like 24h.`);
   }
   const report = await read(hours);
   const hint = values['requeue-hint'] === true;

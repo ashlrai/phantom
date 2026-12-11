@@ -129,3 +129,22 @@ it('jobs stuck prints one plain line per job, --json is jobs.stuck.v1, exit 1 wh
   expect(await cmdJobsStuck(['--bogus'], read)).toBe(2);
   expect(await readFile(join(dir, 'queue', 'run', 'stale.line'), 'utf8')).toContain('stale');
 });
+
+it('a --json usage refusal answers jobs.stuck.v1 on stdout and keeps the usage on stderr', async () => {
+  const read = () => readStuckJobs({ runsDir: dir, now: () => NOW, alive: () => true });
+  const out: string[] = [], err: string[] = [];
+  vi.spyOn(console, 'log').mockImplementation((m: string) => { out.push(m); });
+  vi.spyOn(console, 'error').mockImplementation((m: string) => { err.push(m); });
+  // --json after the refused flag and before it both answer the envelope.
+  expect(await cmdJobsStuck(['--bogus', '--json'], read)).toBe(2);
+  expect(JSON.parse(out[0]!)).toEqual({ schema: 'jobs.stuck.v1', readOnly: true, error: 'Usage: phm jobs stuck [--lane L] [--json]' });
+  expect(err[0]).toBe('Usage: phm jobs stuck [--lane L] [--json]');
+  out.length = 0; err.length = 0;
+  expect(await cmdJobsStuck(['--json', '--lane', 'bad lane!'], read)).toBe(2);
+  expect(JSON.parse(out[0]!)).toMatchObject({ schema: 'jobs.stuck.v1', readOnly: true });
+  // Text mode stays silent on stdout.
+  out.length = 0; err.length = 0;
+  expect(await cmdJobsStuck(['--bogus'], read)).toBe(2);
+  expect(out).toEqual([]);
+  expect(err[0]).toBe('Usage: phm jobs stuck [--lane L] [--json]');
+});

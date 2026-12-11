@@ -91,6 +91,22 @@ describe('readers and commands', () => {
     expect(await cmdJobsLost([], async h => ({ ...(await read(h)), known: false }))).toBe(1);
   });
 
+  it('a --json usage refusal answers jobs.lost.v1 on stdout and keeps the usage on stderr', async () => {
+    const out: string[] = [], err: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((m: string) => { out.push(m); });
+    vi.spyOn(console, 'error').mockImplementation((m: string) => { err.push(m); });
+    const read = (h: number) => readLostLaunches(h, { runsDir: root, now: () => NOW });
+    expect(await cmdJobsLost(['--since', 'soon', '--json'], read)).toBe(2);
+    expect(JSON.parse(out[0]!)).toEqual({ schema: 'jobs.lost.v1', readOnly: true, error: 'Usage: phm jobs lost [--since 24h] [--requeue-hint] [--json]' });
+    expect(err.join('\n')).toContain('--since takes a number and h or d, like 24h.');
+    out.length = 0; err.length = 0;
+    expect(await cmdJobsLost(['--json', 'extra'], read)).toBe(2);
+    expect(JSON.parse(out[0]!)).toMatchObject({ schema: 'jobs.lost.v1', readOnly: true });
+    out.length = 0; err.length = 0;
+    expect(await cmdJobsLost(['--since', 'soon'], read)).toBe(2);
+    expect(out).toEqual([]);
+  });
+
   it('phm doctor supply reports lost_launches and mentions them in the verdict', async () => {
     await seed();
     const noop = { now: () => NOW, runsDir: root, readOff: async () => false, readCandidates: async () => null };

@@ -72,4 +72,20 @@ describe('phm jobs dupcheck', () => {
       expect(await cmdJobsDupcheck([join(repo, 'nope.txt'), '--json'])).toBe(1);
     } finally { console.log = log; console.error = err; }
   });
+  it('a --json usage refusal answers jobs.dupcheck.v1 on stdout and keeps the usage on stderr', async () => {
+    const lines: string[] = [], errs: string[] = [];
+    const log = console.log, err = console.error;
+    console.log = (m: string) => { lines.push(m); }; console.error = (m: string) => { errs.push(String(m)); };
+    try {
+      expect(await cmdJobsDupcheck(['--bogus', '--json'])).toBe(2);
+      expect(JSON.parse(lines[0]!)).toEqual({ schema: 'jobs.dupcheck.v1', readOnly: true, error: 'Usage: phm jobs dupcheck <prompt-file> [--repo <path>] [--json]' });
+      expect(errs[0]).toContain('Usage: phm jobs dupcheck');
+      lines.length = 0; errs.length = 0;
+      expect(await cmdJobsDupcheck(['--json'])).toBe(2);
+      expect(JSON.parse(lines[0]!)).toMatchObject({ schema: 'jobs.dupcheck.v1', readOnly: true });
+      lines.length = 0; errs.length = 0;
+      expect(await cmdJobsDupcheck(['--bogus'])).toBe(2);
+      expect(lines).toEqual([]);
+    } finally { console.log = log; console.error = err; }
+  });
 });

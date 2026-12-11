@@ -19,24 +19,33 @@ leaves producers unknown; an unreadable metrics file exits 1.
 JSON is jobs.producers.v1 with version 1; hourly[0] is the most recent hour.`);
     return 0;
   }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the fleet read reports follow. The envelope
+  // is the verb's own report schema with readOnly and an error reason, so a
+  // --json consumer never parses the stderr usage text for the verdict.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'jobs.producers.v1', readOnly: true, error: usage }));
+    console.error(usage);
+    return 2;
+  };
   let hours = PRODUCER_WINDOW_HOURS, json = false, seenSince = false, metrics: string | null = null, queue: string | null = null;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--json' && !json) json = true;
     else if (arg === '--metrics' && metrics === null) {
       metrics = args[++i] ?? '';
-      if (!metrics || metrics.startsWith('-')) { console.error(usage); return 2; }
+      if (!metrics || metrics.startsWith('-')) return usageFail();
     } else if (arg === '--queue' && queue === null) {
       queue = args[++i] ?? '';
-      if (!queue || queue.startsWith('-')) { console.error(usage); return 2; }
+      if (!queue || queue.startsWith('-')) return usageFail();
     } else if (arg === '--since' && !seenSince) {
       seenSince = true;
       const match = /^(\d+(?:\.\d+)?)([hd])$/.exec(args[++i] ?? '');
-      if (!match) { console.error(usage); return 2; }
+      if (!match) return usageFail();
       hours = Number(match[1]) * (match[2] === 'd' ? 24 : 1);
-    } else { console.error(usage); return 2; }
+    } else return usageFail();
   }
-  if (!Number.isFinite(hours) || hours <= 0 || hours > 8760) { console.error(usage); return 2; }
+  if (!Number.isFinite(hours) || hours <= 0 || hours > 8760) return usageFail();
 
   const root = runsRoot();
   const ledger: string[] = [];
