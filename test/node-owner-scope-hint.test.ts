@@ -255,6 +255,33 @@ describe('an --owner the store does not know names the scopes it does', () => {
     expect(multi).toContain('phm node join --owner acme,personal');
   });
 
+  it('a mixed --owner list names each requested scope the store does not know', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'personal'], nodes);
+    // ops (node-owned) and personal (job-owned) are scopes the store knows;
+    // acme and typo are not — the populated view must name them rather than
+    // let the known members' rows read as the whole answer.
+    const out = await statusText(store, ['--owner', 'ops,personal,acme,typo']);
+    expect(out).toContain('node box');
+    expect(out).toContain("This store does not know requested scopes 'acme', 'typo'");
+    expect(out).toContain('it knows: ops, personal');
+    // A request naming only real scopes — node-owned and job-owned alike —
+    // prints no such note.
+    const clean = await statusText(store, ['--owner', 'ops,personal']);
+    expect(clean).toContain('job j1');
+    expect(clean).not.toContain('does not know requested scope');
+    // list annotates identically.
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeFleet('list', ['--owner', 'ops,acme'], { store })).toBe(0);
+      expect(lines.at(-1)).toContain("This store does not know requested scope 'acme'");
+      expect(lines.at(-1)).toContain('it knows: ops, personal');
+    } finally { vi.restoreAllMocks(); }
+  });
+
   it('the --json view stays the pure scope-filtered projection', async () => {
     const store = new MemoryStore();
     const nodes = new DriveNodes(store);
