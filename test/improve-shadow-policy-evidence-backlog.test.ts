@@ -221,20 +221,21 @@ describe('shadowPolicyEvidenceBacklogItems', () => {
   }
 
   it('emits one item per policy whose resolved pairs clear both bars', async () => {
-    // tune-weights, class-failure-avoidance, ci-first-pass and
-    // wall-time-per-merge: MIN_PAIRS resolved pairs each, enough
-    // disagreed to clear MIN_DISAGREED — over both bars.
+    // tune-weights, class-failure-avoidance, ci-first-pass,
+    // wall-time-per-merge and review-acceptance: MIN_PAIRS resolved
+    // pairs each, enough disagreed to clear MIN_DISAGREED — over both bars.
     const pairs = SHADOW_POLICY_EVIDENCE_MIN_PAIRS;
     const shadow = [
       ...evidenceRun('tune-weights', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 4, 'RQ-T'),
       ...evidenceRun('class-failure-avoidance', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 1, 'RQ-C'),
       ...evidenceRun('ci-first-pass', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 2, 'RQ-I'),
       ...evidenceRun('wall-time-per-merge', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 3, 'RQ-W'),
+      ...evidenceRun('review-acceptance', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 4, 'RQ-R'),
     ];
-    const jobs = { ...allGood(pairs, 'RQ-T'), ...allGood(pairs, 'RQ-C'), ...allGood(pairs, 'RQ-I'), ...allGood(pairs, 'RQ-W') };
+    const jobs = { ...allGood(pairs, 'RQ-T'), ...allGood(pairs, 'RQ-C'), ...allGood(pairs, 'RQ-I'), ...allGood(pairs, 'RQ-W'), ...allGood(pairs, 'RQ-R') };
     const dir = await runsDir('runs-both', { shadow, jobs: outcomeRows(jobs) });
     const items = await shadowPolicyEvidenceBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
-    expect(items).toHaveLength(4);
+    expect(items).toHaveLength(5);
     for (const item of items) {
       expect(validBacklogItem(item)).not.toBeNull();
       expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'route-shadow' });
@@ -248,11 +249,13 @@ describe('shadowPolicyEvidenceBacklogItems', () => {
     const cfa = items.find((i) => i.title.includes("'class-failure-avoidance'"))!;
     const ci = items.find((i) => i.title.includes("'ci-first-pass'"))!;
     const wt = items.find((i) => i.title.includes("'wall-time-per-merge'"))!;
+    const ra = items.find((i) => i.title.includes("'review-acceptance'"))!;
     expect(tw.prompt).toContain('8 resolved record');
     expect(tw.prompt).toContain('6 disagreed');
     expect(cfa.prompt).toContain('3 disagreed');
     expect(ci.prompt).toContain('CI first-pass rate');
     expect(wt.prompt).toContain('wall time');
+    expect(ra.prompt).toContain('review accept rate');
     // Stable ids: a refresh re-derives the same item, never a twin.
     const again = await shadowPolicyEvidenceBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
     expect(again.map((i) => i.id).sort()).toEqual(items.map((i) => i.id).sort());

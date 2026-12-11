@@ -16,17 +16,18 @@ export const TUNE_WEIGHTS_SHADOW_POLICY = 'tune-weights' as const;
 export const TOKENS_PER_MERGE_SHADOW_POLICY = 'tokens-per-merge' as const;
 export const CI_FIRST_PASS_SHADOW_POLICY = 'ci-first-pass' as const;
 export const WALL_TIME_PER_MERGE_SHADOW_POLICY = 'wall-time-per-merge' as const;
+export const REVIEW_ACCEPTANCE_SHADOW_POLICY = 'review-acceptance' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -79,6 +80,25 @@ export interface ShadowLaneStats {
    * written before the field existed.
    */
   wall_s_mean?: number | null;
+  /**
+   * Cohort outcomes whose standing pull request carries a recorded
+   * approve/reject cross-model review verdict — the review-acceptance
+   * policy's evidence count, tallied over every member outcome like
+   * the tune cohort's own cross_review_known (held merges, resolved
+   * failures and in-flight claims alike). The producer's failed and
+   * skipped rows are recorded non-verdicts — the reviewer could not
+   * run or the change escalated before a model was asked — and
+   * contribute nothing: an unjudged PR is never scored as accepted or
+   * rejected. Absent on records written before the field existed.
+   */
+  review_known?: number;
+  /**
+   * approve verdicts over review_known — the accept rate the tune
+   * cohort's cross_review tally reports per cohort as advisory
+   * context. Null when review_known is 0 — unknown, never zero.
+   * Absent on records written before the field existed.
+   */
+  review_accept_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -202,7 +222,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -233,6 +253,22 @@ export function evaluateShadowPolicy(
     // merging reads its recorded rate, while an outcome with no
     // verdict contributes nothing, never a guessed pass or fail.
     if (o.ci_first_pass != null) { cell.ciKnown += 1; if (o.ci_first_pass) cell.ciPass += 1; }
+    // The review-acceptance evidence accumulates under the same
+    // coverage rule the tune cohort's cross_review tally applies:
+    // every member outcome whose standing pull request carries a
+    // recorded approve/reject verdict counts, held merges, resolved
+    // failures and in-flight claims alike — the review verdict judges
+    // the PR's quality independent of its merge resolution. The
+    // producer's failed/skipped rows are recorded non-verdicts (the
+    // reviewer could not run, or the change escalated before a model
+    // was asked) and contribute nothing: review infrastructure gaps
+    // are never scored as rejected work, and an outcome with no
+    // joined review keeps contributing nothing either — unknown
+    // review behavior is never scored as accepted or rejected.
+    if (o.cross_review != null && (o.cross_review.outcome === 'approve' || o.cross_review.outcome === 'reject')) {
+      cell.reviewKnown += 1;
+      if (o.cross_review.outcome === 'approve') cell.reviewApprove += 1;
+    }
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -244,6 +280,7 @@ export function evaluateShadowPolicy(
       token_known: c.tokenKnown, tokens_per_merged: c.tokenKnown > 0 ? round4(c.tokenSum / c.tokenKnown) : null,
       ci_known: c.ciKnown, ci_first_pass_rate: c.ciKnown > 0 ? round4(c.ciPass / c.ciKnown) : null,
       wall_known: c.wallKnown, wall_s_mean: c.wallKnown > 0 ? round4(c.wallSum / c.wallKnown) : null,
+      review_known: c.reviewKnown, review_accept_rate: c.reviewKnown > 0 ? round4(c.reviewApprove / c.reviewKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -393,6 +430,46 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['wall_time_preference', 'no_escalation']
         : winners.length > 1 ? ['top_wall_tie'] : ['live_wall_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === REVIEW_ACCEPTANCE_SHADOW_POLICY) {
+    // review-acceptance ranks the same eligible candidates by the
+    // recorded cross-model review accept rate — approve over the
+    // approve/reject verdicts the cohort's standing pull requests
+    // carry — the same verdict mix the tune cohort's cross_review
+    // tally and weight-proposals' group evidence already publish as
+    // advisory context. The producer's failed/skipped rows are
+    // recorded non-verdicts — the reviewer could not run, or the
+    // change escalated before a model was asked — and never enter
+    // the rate: review infrastructure gaps are not rejections, and a
+    // lane is never penalized for a reviewer that could not run. A
+    // lane is evidenced only when at least minSupport cohort outcomes
+    // carry a recorded approve/reject verdict; lanes below that bar
+    // stay unranked — unknown review behavior is never scored as
+    // accepted or rejected. The highest recorded rate wins, live
+    // keeps ties, and a disagreement means an evidenced lane strictly
+    // out-accepted the live lane's recorded review verdicts.
+    // 'supported' requires at least one eligible lane reaching the
+    // verdict bar — anything less is the same honest absence the
+    // sibling policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.review_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_review_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.NEGATIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.review_accept_rate!;
+      if (v > bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['review_acceptance_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_review_tie'] : ['live_review_best'],
       lane_stats: laneStats,
     };
   }
