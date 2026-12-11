@@ -29,6 +29,7 @@ it('sorts marker ages and counts boundary bands, duplicates and unknown evidence
   await Promise.all([marker('new', 1), marker('old', 25), marker('six', 6), marker('day', 24), marker('future', -1)]);
   await mkdir(join(wt, 'old'));
   const report = await readFleetKeptAge({ runsDir: runs, wtDir: wt, now });
+  expect(report.readOnly).toBe(true);
   expect(report.worktrees).toEqual([
     { id: 'old', ageHours: 25, exists: true }, { id: 'day', ageHours: 24, exists: false },
     { id: 'six', ageHours: 6, exists: false }, { id: 'new', ageHours: 1, exists: false },
@@ -42,7 +43,7 @@ it('honors root overrides and renders JSON and plain output', async () => {
   vi.stubEnv('ASHLR_RUNS_DIR', runs); vi.stubEnv('ASHLR_WT_DIR', wt);
   const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   expect(await cmdFleetKeptAge(['--json'], { now })).toBe(0);
-  expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.kept-age.v1', worktrees: [{ id: 'one', ageHours: 2, exists: false }] });
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.kept-age.v1', readOnly: true, worktrees: [{ id: 'one', ageHours: 2, exists: false }] });
   expect(await cmdFleetKeptAge([], { now })).toBe(0);
   expect(log.mock.calls[1]![0]).toContain('one: 2.0 hours; worktree missing');
   expect(await FLEET_SUBCOMMAND_LOADERS['kept-age']!()).toHaveProperty('cmdFleetKeptAge');
