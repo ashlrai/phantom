@@ -98,8 +98,11 @@
  *
  * Honesty rules: the row records only what the pass reported —
  * signals derive from the result's own fields, detail is the pass's
- * own tallies plus the per-source read states formatted compactly
- * (scrubbed, bounded), and nothing is inferred. A state:'error'
+ * own tallies plus the lane-health evidence mode (lane=health when a
+ * fleet snapshot scored the clusters, lane=share-fallback when each
+ * engine's in-window failure share did) plus the per-source read
+ * states formatted compactly (scrubbed, bounded), and nothing is
+ * inferred. A state:'error'
  * result journals 'pass-error' with the bounded error text only —
  * its zeroed tallies are untrusted and never printed as measured.
  * The append is synchronous, bounded and throws on fs failure; the
@@ -205,6 +208,11 @@ function tallyDetail(result: HarnessProposeSyncResult): string {
     ['proposed', result.proposed],
     ['recorded', result.recorded],
     ['refused', result.refused],
+    // Which error-rate evidence scored the clusters: a real lane-health
+    // snapshot ('health') or each engine's in-window failure share
+    // ('share-fallback') — the two populations are not interchangeable,
+    // so the pass records which one ran.
+    ['lane', result.laneHealthKnown ? 'health' : 'share-fallback'],
   ];
   return parts
     .filter(([, value]) => value !== undefined && value !== null && value !== '')

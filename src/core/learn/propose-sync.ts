@@ -40,6 +40,10 @@
  *     outcomes inside the same proposal window (engineFailureShare) —
  *     real ledger evidence, and laneHealthKnown stays false because no
  *     snapshot was read. Ordering degrades honestly, never invented.
+ *     The result now carries that flag through so the pass journal can
+ *     record WHICH evidence mode scored each fold — a cadence that
+ *     later gains a snapshot read shows lane=health instead of silently
+ *     looking identical to the share-scored passes before it.
  */
 import type { LaneHealthV1 } from '../fleet/lane-health.js';
 import { recordHypotheses } from './harness-registry.js';
@@ -73,6 +77,13 @@ export interface HarnessProposeSyncResult {
   /** recordHypotheses refusals this pass ('already recorded' dupes included). */
   refused: number;
   /**
+   * Whether the fold scored clusters against a real lane-health snapshot
+   * (the CLI's `phm lanes health` read). False means every cluster fell
+   * back to its engine's in-window failure share — real ledger evidence,
+   * but a different population than fleet run health.
+   */
+  laneHealthKnown: boolean;
+  /**
    * Per-ledger read states the fold reported (ProposeReport.sources) —
    * which evidence actually reached the fold this pass. Absent keys mean
    * the pass never reached the fold (aborted or errored before propose
@@ -93,6 +104,7 @@ function resultOf(report: ProposeReport, recorded: number, refused: number): Har
     proposed: report.hypotheses.length,
     recorded,
     refused,
+    laneHealthKnown: report.laneHealthKnown === true,
     sources: report.sources,
   };
 }
@@ -109,6 +121,7 @@ export async function syncHarnessProposals(opts: HarnessProposeSyncOptions = {})
   const zeroed = (error?: string): HarnessProposeSyncResult => ({
     state: error === undefined ? 'ok' : 'error',
     jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0,
+    laneHealthKnown: false,
     ...(error === undefined ? {} : { error }),
   });
   try {
