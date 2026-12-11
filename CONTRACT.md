@@ -6029,7 +6029,7 @@ no execution authority; the token returns only to its acquirer.
 `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--key <claimKey>] [--diverged] [--no-seats]`. `readBusWorkMine(agent, options?)`
 (`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `forum?`, `trail?`, `subagents?`, `agentSessions?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `key?: string`, `diverged?: boolean`, `now?: () => number` frozen once
 across all reads) returns `BusWorkMineResult`: `{status:'ok', agent,
-asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, key?, diverged?, claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, subagents, coordination, channels, sendGate, orgOutbox, busMirror, seats?, forum?, peers?, peerDispatch?, trail?, agentSessions?}` or `{status:'invalid',
+asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, key?, diverged?, claims, claimDrift, workClaims, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, subagents, coordination, channels, sendGate, orgOutbox, busMirror, seats?, forum?, peers?, peerDispatch?, trail?, agentSessions?}` or `{status:'invalid',
 reason}` for a
 ref outside the printable-label rule, a `job` outside the same rule
 (`invalid-job`), a `contains` outside the shared bounded free-text
@@ -6124,7 +6124,48 @@ citation the projection exposes (the unified inbox's `claim-drift`
 source applies the same rule, where `--job` never matches) and its
 `state` verdict describes the agent's whole claim surface, so a job
 filter cannot narrow the items without reporting a job-scoped VERIFIED
-the stores never proved. `jobs` reports the open feed jobs
+the stores never proved. `workClaims` is the agent's slice of the
+durable per-envelope work-claim journal `mutateBusWorkClaim` keeps at
+`<root>/bus-work-claims/claims.json` — the same
+`listBusWorkClaims({state:'expired', owner})` read `agents bus work
+claims --state expired --owner <agent>` and the unified inbox's
+`work-claims` source serve, run at the digest's frozen instant — as
+`{status:'ok', source, claims, matched, truncated, owner,
+messageSkipped?}` or `{status:'unavailable'}`. `claims` lists only LIVE
+coordination leases, so this is the one place a `work claim` whose lease
+lapsed without `complete`/`release` — the `completedAt === null &&
+leaseUntil <= now` journal row the coordination mirror already dropped —
+surfaces as the pending reconcile work "did I finish what I claimed"
+asks about; a `completed` tombstone is settled history and live journal
+rows are already mirrored into `claims` as `origin:'message'` leases
+(`claimDrift` covers a live journal row whose coordination mirror never
+landed), so the section lists `expired` rows only. Each row is a
+`BusWorkClaimRow` — the journal's own `id`/`cursor`/`receivedAt`/
+`owner`/`leaseUntil`/`completedAt` record plus its computed `state`
+(always `expired` here) and the `message` annotation resolving the live
+envelope the claim leased over the read's one tolerant bus scan
+(`resolved`/`not-found`/`unavailable`, never a guessed match) — sorted
+newest `receivedAt` first and capped at `WORK_MINE_WORK_CLAIMS_MAX`
+with `matched` the filtered total and `truncated` definitive. `source`
+keeps the journal's store state honest (`missing` a verified-empty
+table), `owner` reports how the owner filter resolved (identity labels
+vs exact-label fallback — the `listBusClaims({owner})` rule), and
+`messageSkipped` carries the bus scan's damaged-row count when the
+leased-message resolution ran over a readable scan. Every filter the
+journal read proves natively applies — `job`, `key`, `bodyKind`,
+`from`/`excludeFrom`, `channel`, `topic`, `contains`, `id`,
+`since`/`before` (bounding the claimed envelope's `receivedAt`, the only
+claim-side timestamp the journal keeps) — `with` forwards as the read's
+own `to`+`with` pairwise exchange rule on the leased envelope's endpoints
+(the same agent↔peer verdict `claims` applies), and `priority`
+post-filters on the resolved leased envelope's band (a row whose message
+cannot be resolved names no provable band and never lists). `result`,
+`thread`, `inReplyTo` and `diverged` leave the section whole — the
+journal read resolves the leased body's kind, job citations, claim
+keys, routing labels, band and summary but not those fields, so
+narrowing on them would report a filtered slice the store never proved
+(the same "unknown stays unfiltered" rule `claimDrift` follows).
+`jobs` reports the open feed jobs
 (`BUS_FEED_OPEN_STATUSES`, at least one claim key, newest 50 of `open`) as
 `BusWorkMineJob` (`BusWorkFeedJob` — so it carries the feed's `postId`/`statusId`
 envelope citations and any `work.result` report — plus `addressed`, `announced`, `freeKeys`,

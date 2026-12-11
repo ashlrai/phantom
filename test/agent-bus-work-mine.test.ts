@@ -7265,6 +7265,162 @@ describe('claimDrift section', () => {
   });
 });
 
+describe('workClaims section', () => {
+  /**
+   * Two expired-unsettled journal rows owned by atlas — `wc-expired` a plain
+   * P1 work body from nova, `wc-job` a job-citing work.post body from an
+   * unregistered sender — beside the rows the section must never list: a
+   * still-live lease, a completed tombstone and another owner's expired row.
+   * Real clock: mutateBusWorkClaim stamps leaseUntil from Date.now(), so the
+   * fixture posts while the test clock still equals wall time and then
+   * advances past the one-millisecond leases.
+   */
+  function expiredClaims(options: BusWorkMineOptions & { clock: { now: number } }): void {
+    register(options, 'atlas', 'nova');
+    postClaimable(options, 'wc-expired', { priority: 'P1' });
+    postClaimable(options, 'wc-job', { from: 'agent:ghost',
+      body: { kind: 'work.post', jobId: 'RQ-WC-1', title: 'ghost job', repo: 'a/b' } });
+    postClaimable(options, 'wc-live');
+    postClaimable(options, 'wc-done');
+    postClaimable(options, 'wc-other', { to: 'agent:nova' });
+    takeWork(options, 'wc-expired', 'atlas', 1);
+    takeWork(options, 'wc-job', 'atlas', 1);
+    takeWork(options, 'wc-live', 'atlas');
+    const done = takeWork(options, 'wc-done', 'atlas');
+    expect(mutateBusWorkClaim({ action: 'complete', id: 'wc-done', token: done.token!,
+      root: options.root }).status).toBe('completed');
+    takeWork(options, 'wc-other', 'nova', 1);
+    // The one-millisecond leases lapse; every envelope itself stays live.
+    options.clock.now += 10_000;
+  }
+
+  it('lists only the agent\'s expired-unsettled journal rows with their resolved leased messages', () => {
+    const options = setup(Date.now());
+    expiredClaims(options);
+
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    const section = result.workClaims;
+    expect(section).toMatchObject({ status: 'ok', source: 'available', matched: 2,
+      truncated: false });
+    if (section.status !== 'ok') throw new Error('unreachable');
+    // Newest receivedAt first; the two posts share a receipt time so id breaks the tie.
+    expect(section.claims.map(row => row.id)).toEqual(['wc-expired', 'wc-job']);
+    const plain = section.claims[0]!;
+    expect(plain).toMatchObject({ state: 'expired', owner: 'atlas', completedAt: null });
+    expect(plain.leaseUntil).toBeLessThanOrEqual(options.clock.now);
+    expect(plain.message).toMatchObject({ status: 'resolved', id: 'wc-expired',
+      priority: 'P1', from: 'agent:nova', to: 'agent:atlas', fromAgent: 'nova' });
+    const jobbed = section.claims[1]!;
+    expect(jobbed.message).toMatchObject({ status: 'resolved', id: 'wc-job',
+      from: 'agent:ghost', fromAgent: null, jobIds: ['RQ-WC-1'] });
+    expect(section.owner).toMatchObject({ ref: 'atlas' });
+
+    // nova's slice holds only its own expired row — atlas's rows and the
+    // live/completed leases stay out of every owner's expired view.
+    const novaView = readBusWorkMine('nova', options);
+    expect(novaView.status).toBe('ok');
+    if (novaView.status !== 'ok') throw new Error('unreachable');
+    expect(novaView.workClaims).toMatchObject({ status: 'ok', matched: 1 });
+    if (novaView.workClaims.status !== 'ok') throw new Error('unreachable');
+    expect(novaView.workClaims.claims.map(row => row.id)).toEqual(['wc-other']);
+  });
+
+  it('forwards the journal read\'s native filters and post-filters priority on the resolved band', () => {
+    const options = setup(Date.now());
+    expiredClaims(options);
+    const mine = (changes: Partial<BusWorkMineOptions>) => {
+      const result = readBusWorkMine('atlas', { ...options, ...changes });
+      expect(result.status).toBe('ok');
+      if (result.status !== 'ok') throw new Error('unreachable');
+      const section = result.workClaims;
+      expect(section.status).toBe('ok');
+      if (section.status !== 'ok') throw new Error('unreachable');
+      return section;
+    };
+
+    expect(mine({ id: 'wc-expired' }).claims.map(row => row.id)).toEqual(['wc-expired']);
+    expect(mine({ id: 'wc-none' })).toMatchObject({ matched: 0, claims: [] });
+    expect(mine({ job: 'RQ-WC-1' }).claims.map(row => row.id)).toEqual(['wc-job']);
+    expect(mine({ job: 'RQ-NOPE' })).toMatchObject({ matched: 0 });
+    expect(mine({ bodyKind: 'work.post' }).claims.map(row => row.id)).toEqual(['wc-job']);
+    expect(mine({ from: 'agent:ghost' }).claims.map(row => row.id)).toEqual(['wc-job']);
+    expect(mine({ excludeFrom: 'nova' }).claims.map(row => row.id)).toEqual(['wc-job']);
+    // The pairwise exchange rule: only the nova↔atlas leg survives --with.
+    expect(mine({ with: 'nova' }).claims.map(row => row.id)).toEqual(['wc-expired']);
+    expect(mine({ contains: 'ghost job' }).claims.map(row => row.id)).toEqual(['wc-job']);
+    // --priority has no journal option: it post-filters on the resolved
+    // leased envelope's band, so an unresolvable message could never match.
+    expect(mine({ priority: 'P1' }).claims.map(row => row.id)).toEqual(['wc-expired']);
+    expect(mine({ priority: 'P0' })).toMatchObject({ matched: 0 });
+    // --since/--before bound the claimed envelope's receivedAt — both rows
+    // share the fixture's post time, inside and outside the window.
+    const postedAt = options.clock.now - 10_000;
+    expect(mine({ since: postedAt + 5_000 }).matched).toBe(0);
+    expect(mine({ before: postedAt + 5_000 }).matched).toBe(2);
+    // A row whose leased envelope cannot be resolved names no provable band.
+    mkdirSync(join(options.root, 'bus-work-claims'), { mode: 0o700, recursive: true });
+    const file = join(options.root, 'bus-work-claims', 'claims.json');
+    const rows = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>[];
+    rows.push({ id: 'wc-ghost-pin', cursor: 999_999, receivedAt: postedAt, ttl: 120_000,
+      token: 'b'.repeat(64), owner: 'atlas', leaseMs: 60_000,
+      leaseUntil: options.clock.now - 1, completedAt: null });
+    writeFileSync(file, JSON.stringify(rows), { mode: 0o600 });
+    expect(mine({}).claims.map(row => row.id)).toContain('wc-ghost-pin');
+    expect(mine({}).claims.find(row => row.id === 'wc-ghost-pin')!.message.status).toBe('not-found');
+    expect(mine({ priority: 'P1' }).claims.map(row => row.id)).toEqual(['wc-expired']);
+  });
+
+  it('reports a missing journal as an honest empty source and an unreadable one as unavailable', () => {
+    const options = setup(Date.now());
+    const clean = readBusWorkMine('atlas', options);
+    expect(clean.status).toBe('ok');
+    if (clean.status !== 'ok') throw new Error('unreachable');
+    expect(clean.workClaims).toMatchObject({ status: 'ok', source: 'missing',
+      matched: 0, claims: [], truncated: false });
+
+    expiredClaims(options);
+    writeFileSync(join(options.root, 'bus-work-claims', 'claims.json'), '{invalid', { mode: 0o600 });
+    const broken = readBusWorkMine('atlas', options);
+    expect(broken.status).toBe('ok');
+    if (broken.status !== 'ok') throw new Error('unreachable');
+    expect(broken.workClaims).toEqual({ status: 'unavailable' });
+  });
+
+  it('caps the shown rows at twenty while matched keeps the true total', () => {
+    const options = setup(Date.now());
+    register(options, 'atlas');
+    for (let i = 1; i <= 21; i++) {
+      postClaimable(options, `wc-cap-${i}`);
+      takeWork(options, `wc-cap-${i}`, 'atlas', 1);
+    }
+    options.clock.now += 10_000;
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.workClaims).toMatchObject({ status: 'ok', matched: 21, truncated: true });
+    if (result.workClaims.status !== 'ok') throw new Error('unreachable');
+    expect(result.workClaims.claims).toHaveLength(20);
+    // Equal receivedAt ties break on id ascending — wc-cap-9 sorts last and drops.
+    expect(result.workClaims.claims[0]!.id).toBe('wc-cap-1');
+    expect(result.workClaims.claims.map(row => row.id)).not.toContain('wc-cap-9');
+  });
+
+  it('renders the work-claims verdict and rows in the human digest', () => {
+    const options = setup(Date.now());
+    const clean = formatBusWorkMine(readBusWorkMine('atlas', options));
+    expect(clean.some(line => line.includes('work-claims=0 shown=0 source=missing'))).toBe(true);
+
+    expiredClaims(options);
+    const lines = formatBusWorkMine(readBusWorkMine('atlas', options));
+    expect(lines.some(line => line.includes('work-claims=2 shown=2 source=available'))).toBe(true);
+    expect(lines.some(line => line.includes('wc-expired') && line.includes('state=expired') &&
+      line.includes('owner=atlas') && line.includes('P1'))).toBe(true);
+    expect(lines.some(line => line.includes('wc-job') && line.includes('work.post'))).toBe(true);
+  });
+});
+
 describe('formatBusWorkMine', () => {
   it('renders every section with unknown states spelled out', async () => {
     const options = setup();

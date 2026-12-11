@@ -640,7 +640,13 @@ journal's receipt pin decides resolved vs not-found and reports
 pinned=false/unknown on drift), the agent's slice of the claim-store
 drift verdict — bus-only, coordination-only and owner-mismatch leases
 naming it, the same readClaimStoreDrift comparison agents bus status's
-claimDrift probe and phm fleet claim-drift serve — the open feed jobs
+claimDrift probe and phm fleet claim-drift serve — the agent's
+expired-unsettled rows of the durable per-envelope work-claim journal —
+claims whose lease lapsed without complete/release, each carrying the
+leased envelope's resolved annotation, the same
+listBusWorkClaims({state:'expired', owner}) read agents bus work claims
+--state expired --owner and the unified inbox's work-claims source
+serve — the open feed jobs
 still claimable
 for it, the feed jobs it announced that have not finished (done and
 terminated drop off; failed stays listed because only the announcer may
@@ -781,7 +787,8 @@ section by a pending post's jobId/reassignedJobId citation equalling the
 job id (proposals, review-requests and mentions carry no job citation and never
 match), and the peers section by the admitted envelope's body job
 citation, the peer-dispatch section by the journaled jobId equalling
-the job id; claimDrift stays
+the job id, and workClaims by the leased envelope's job citation;
+claimDrift stays
 whole — a drift row is a claim-store coordinate carrying no job citation
 the projection exposes (the unified inbox's claim-drift source applies the
 same rule, where --job never matches), and its state verdict describes
@@ -814,7 +821,9 @@ event's scrubbed role, tier, status, actor and envelope-id text, peers
 match the
 admitted mail's scrubbed summary and peer-dispatch receipts match the
 journaled id fields — peer, consumer, job, queue and receipt ids,
-outcome, last-confirmed-sent outcome and reason — while ids, claim keys as
+outcome, last-confirmed-sent outcome and reason — expired work-claim
+journal rows match the row's id, owner, state and resolved
+leased-message summary — while ids, claim keys as
 keys, statuses and routing
 labels keep their own filters and channels and sendGate, registry and
 gate context rather
@@ -833,8 +842,9 @@ while board tasks — which keep no timestamp — never match, sessions
 match the journal's latest revision at, coordination bounds each
 ledger record's own at, work-board requests match the envelope's
 recorded receivedAt, forum posts match their createdAt, orgOutbox bounds
-the ledger entry's recorded at, and peer mail
-matches the envelope receipt; seats' pending handoffs and
+the ledger entry's recorded at, peer mail
+matches the envelope receipt, and expired work-claim journal rows match
+the claimed envelope's receivedAt; seats' pending handoffs and
 peer-dispatch receipts stay
 unfiltered — a pending handoff record's createdAt stamps the plan
 read instant, not the held work's age, and a dispatch receipt's at
@@ -861,8 +871,10 @@ the journal's latest revision at on the same [since, before) window,
 and coordination bounds each ledger record's own at the same way,
 work-board requests bounding receivedAt on the same window, forum posts
 bounding their createdAt the same way, orgOutbox bounding the ledger
-entry's recorded at the same way, and peer mail bounding the
-envelope receipt the same way; peer-dispatch receipts stay unfiltered
+entry's recorded at the same way, peer mail bounding the
+envelope receipt the same way, and expired work-claim journal rows
+bounding the claimed envelope's receivedAt the same way;
+peer-dispatch receipts stay unfiltered
 on the same unjournaled-outcome-move rule --since keeps, and seats'
 pending handoffs likewise keep no per-record recency while notice-debt
 records bound their journaled createdAt strictly below the cutoff on
@@ -881,7 +893,9 @@ whose resolved referent reports it (unresolved or unknown referents
 never match), deadLetters keep reports on letter envelopes of that band
 (a letter carrying no provable band never lists), and claims keep only
 message claims whose resolved leased
-envelope reports that band — a claim naming no provable band never lists;
+envelope reports that band — a claim naming no provable band never lists,
+and workClaims keep expired journal rows whose resolved leased envelope
+reports that band under the same rule —
 work-board requests keep those whose envelope reports that band — the
 same envelope.priority equality the board read's own --priority applies
 inside its bounded scan — feed jobs and announced jobs keep only jobs
@@ -898,7 +912,9 @@ this room" is one filtered digest: feed jobs and announced jobs keep
 announcements whose to carries the prefix, next, handoffs and mailbox
 keep envelopes whose to carries it, claims keep only message claims whose
 resolved leased envelope sits in the room (a claim naming no resolved
-message never lists), deadLetters keep reports whose ORIGINAL recipient
+message never lists), workClaims keep expired journal rows whose resolved
+leased envelope sits in the room under the same rule, deadLetters keep
+reports whose ORIGINAL recipient
 carries the room prefix — the room the lost mail was bound for, not the
 letter's own bus.dead-letter address — the thread sections keep threads
 whose latest
@@ -917,7 +933,9 @@ me on this topic" is one filtered digest: feed jobs and announced jobs
 keep announcements whose to parses to that exact topic, next, handoffs
 and mailbox keep envelopes whose to parses to it, claims keep only
 message claims whose resolved leased envelope sits on the topic (a claim
-naming no resolved message never lists), deadLetters keep reports whose
+naming no resolved message never lists), workClaims keep expired journal
+rows whose resolved leased envelope sits on the topic under the same
+rule, deadLetters keep reports whose
 ORIGINAL recipient parses to it, the thread sections keep threads whose
 latest message is addressed to the topic, and work-board requests keep
 those whose to parses to it — a board item naming no provable to never
@@ -939,7 +957,9 @@ announced jobs keep announcements whose owner resolves to the ref, next,
 handoffs and mailbox keep envelopes whose from the identity-label
 matcher accepts, claims keep only message claims whose resolved leased
 envelope's from matches (a claim naming no resolved message never
-lists), deadLetters keep reports whose ORIGINAL sender the identity-label
+lists), workClaims keep expired journal rows whose resolved leased
+envelope's from matches under the same rule, deadLetters keep reports
+whose ORIGINAL sender the identity-label
 matcher accepts — the sender the lost mail carried, a report naming no
 provable original sender never lists — the thread sections pass the ref
 into the shared conversations
@@ -968,7 +988,11 @@ only ledger records whose recorded sender label equals the excluded
 value — proposals and peer-dispatch receipts carrying no sender stay
 listed; deadLetters drop only
 reports whose ORIGINAL sender resolves to the excluded ref, a report
-naming no provable original sender staying listed; the two compose so a
+naming no provable original sender staying listed; workClaims drop
+expired journal rows whose resolved leased envelope's from resolves to
+the excluded ref — a row whose message cannot be resolved drops out
+too, since it cannot prove it is NOT from the excluded ref; the two
+compose so a
 sender both included and excluded matches nothing. --id on work mine keeps
 only pending items that ARE the retained envelope the value names — the
 same exact-envelope match every bus read's --id applies, so "is envelope X
@@ -980,7 +1004,8 @@ mailbox keep envelopes whose own id equals it, deadLetters keep reports
 whose letter wire id or ORIGINAL envelope id equals it — the two ids the
 item carries — claims keep only message
 claims whose resolved leased envelope's id equals it (a claim naming no
-resolved message never lists), claimDrift keeps only drift rows whose id
+resolved message never lists), workClaims keep the journal row whose id —
+the leased envelope's wire id — equals it, claimDrift keeps only drift rows whose id
 — the envelope id both claim stores record — equals it (state and total
 re-derive over the filtered slice), inbox, wakes and the thread sections
 pass
@@ -1017,7 +1042,7 @@ citing none never matching — feed jobs, announced
 jobs, board rows, work-board items — every listed envelope is a request,
 which by the board's own request rule cites no in-reply-to — channels,
 sendGate, orgOutbox, sessions,
-coordination, seats, forum and peer-dispatch receipts
+coordination, seats, forum, workClaims and peer-dispatch receipts
 carry
 no retained body citation in their projections and stay unfiltered, and
 every count stays the filtered total. --body-kind on work mine keeps only
@@ -1028,7 +1053,9 @@ digest: next, handoffs and mailbox keep envelopes whose body reports that
 kind (claimable work under work or task, worker-handoff assignments under
 worker-handoff, kindless legacy mail never), claims keep only message
 claims whose resolved leased envelope reports it (a claim naming no
-resolved message never lists), inbox, wakes and the thread sections pass
+resolved message never lists), workClaims keep expired journal rows
+whose resolved leased envelope reports it under the same rule, inbox,
+wakes and the thread sections pass
 the value to their own reads' body-kind filters, deadLetters keep reports
 whose ORIGINAL transport kind equals the value — the kind the arrived
 mail's protocol-v1 body would report — jobs and announced keep
@@ -1072,7 +1099,7 @@ never a wire outcome citation) — peers keep admitted envelopes whose
 body is a work.result reporting it, peer-dispatch receipts keep those
 whose journaled outcome reports it — while board, channels, sendGate,
 orgOutbox, sessions,
-coordination, seats and
+coordination, seats, workClaims and
 forum carry no
 per-item result evidence the digest can prove and stay unfiltered; an
 outcome nothing on
@@ -1096,7 +1123,7 @@ no thread never matching —
 while jobs, announced, board, channels, work-board items — the board
 projection exposes no thread label — sendGate, orgOutbox, sessions,
 coordination,
-seats, forum and peers — whose peer.message bodies carry no v2 thread
+seats, forum, workClaims and peers — whose peer.message bodies carry no v2 thread
 label the digest could prove — and peer-dispatch receipts, which carry
 no thread label at all, carry no per-item thread label the digest
 can prove and stay
@@ -1111,7 +1138,9 @@ envelopes whose to/from pair an agent-identity label with the peer's —
 a group: room address is never the agent or the peer, so channel-
 addressed work drops — claims keep only message claims whose resolved
 leased envelope pairs the two either direction (a claim naming no
-resolved message never lists), jobs and announced keep feed
+resolved message never lists), workClaims keep expired journal rows
+whose resolved leased envelope pairs the two either direction under the
+same rule, jobs and announced keep feed
 announcements whose owner/to labels pair the two, work-board requests
 pair their from/to labels the same way, board deliveries reduce to the
 sender matching the peer (every listed delivery's recipient is already

@@ -11,7 +11,10 @@
  * inline — plus the durable work-status registry rows those announcements
  * left behind once their retained receipts rolled off, so a feed-forgotten
  * job's last recorded status and live claim coverage still answer "where
- * does my announced work stand" — claimable work
+ * does my announced work stand" — the agent's expired-unsettled rows of
+ * the durable per-envelope work-claim journal, claims whose lease lapsed
+ * without complete/release that the live-claims view cannot show —
+ * claimable work
  * envelopes and worker-handoff assignments in bus-next order, the
  * conversation threads waiting on its answer, its own unanswered asks,
  * blocked threads it is party to, wake hints, the next inbox page,
