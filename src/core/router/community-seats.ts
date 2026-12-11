@@ -163,13 +163,24 @@ export interface CommunitySeatOutcome {
    */
   agent: string | null;
   /**
-   * The seat's declared model label when every in-window row attributed
-   * to it recorded the same one — the "Agent used:" declaration's
-   * parenthesized aside, author-declared evidence never a gh-verified
-   * claim; null when the rows declared different models or none, an
-   * honest unknown rather than a guess.
+   * The seat's declared model label when every in-window submission
+   * attributed to it — merges and counted closures alike — recorded
+   * the same one. A submission whose journaled `model` is null
+   * recorded no usable declaration, so a seat whose rows disagree or
+   * only partly declare a label reports null — an honest unknown
+   * rather than a partial read presented as unanimous. The label is
+   * the "Agent used:" declaration's parenthesized aside,
+   * author-declared evidence never a gh-verified claim.
    */
   model: string | null;
+  /**
+   * In-window merges carrying a journaled `model` label — the merge
+   * side's model-coverage denominator, the same `_known` rule
+   * `reviews_known`/`ci_known`/`diff_known` follow. A null `model`
+   * (pre-fields rows, gh gaps, undeclared or inconsistent "Agent
+   * used:" asides) never counts.
+   */
+  model_known: number;
   /** Distinct repositories the seat's in-window merges and closures touched. */
   repos: number;
   /** In-window merged outside PRs across all verdicts. */
@@ -251,6 +262,13 @@ export interface CommunitySeatOutcome {
   closed_diff_lines_mean: number | null;
   /** Mean changedFiles over closed_diff_known, one decimal; null when closed_diff_known is 0. */
   closed_diff_files_mean: number | null;
+  /**
+   * Counted closures carrying a journaled `model` label — the closure
+   * side's model-coverage denominator, matching `closed_reviews_known`/
+   * `closed_ci_known`/`closed_diff_known`. A superseded closure and a
+   * null `model` never count.
+   */
+  closed_model_known: number;
   /**
    * Merges whose journaled createdAt parses at or before mergedAt — the
    * open→merge latency denominator. Rows lacking a usable createdAt
@@ -413,7 +431,11 @@ const createdMs = (row: { createdAt: string | null }): number => (row.createdAt 
  * rows carrying a journaled reviews object. A closure superseded by a
  * same-key in-window merge (mergedAt at or after closedAt) is stale
  * evidence and never counts — the same rule the improve backlog's
- * closure fold applies.
+ * closure fold applies. The seat `model` resolves only when every
+ * counted submission — merges and non-superseded closures alike —
+ * recorded the same journaled label; `model_known`/`closed_model_known`
+ * carry the per-side coverage so a partly-declared seat reads as the
+ * unknown it is, never as a unanimous label.
  */
 export function foldCommunitySeats(
   rows: readonly OutsidePrOutcomeJournalRow[],
@@ -429,12 +451,14 @@ export function foldCommunitySeats(
     closedApproved: number; closedChangesRequested: number; closedReviewRequired: number;
     closedCiKnown: number; closedCiPassed: number; closedCiFailed: number; closedCiPending: number; closedCiNone: number;
     closedDiffKnown: number; closedDiffLines: number; closedDiffFiles: number;
+    closedModelKnown: number;
     ttmKnown: number; ttmMinutes: number;
     reviewsKnown: number; reviewed: number; unreviewed: number;
     approved: number; changesRequested: number; reviewRequired: number;
     ciKnown: number; ciPassed: number; ciFailed: number; ciPending: number; ciNone: number;
     diffKnown: number; diffLines: number; diffFiles: number;
-    models: Set<string>;
+    modelKnown: number;
+    models: Set<string | null>;
   }>();
   const cellFor = (agent: string | null) => {
     const cell = byAgent.get(agent) ?? {
@@ -444,12 +468,14 @@ export function foldCommunitySeats(
       closedApproved: 0, closedChangesRequested: 0, closedReviewRequired: 0,
       closedCiKnown: 0, closedCiPassed: 0, closedCiFailed: 0, closedCiPending: 0, closedCiNone: 0,
       closedDiffKnown: 0, closedDiffLines: 0, closedDiffFiles: 0,
+      closedModelKnown: 0,
       ttmKnown: 0, ttmMinutes: 0,
       reviewsKnown: 0, reviewed: 0, unreviewed: 0,
       approved: 0, changesRequested: 0, reviewRequired: 0,
       ciKnown: 0, ciPassed: 0, ciFailed: 0, ciPending: 0, ciNone: 0,
       diffKnown: 0, diffLines: 0, diffFiles: 0,
-      models: new Set<string>(),
+      modelKnown: 0,
+      models: new Set<string | null>(),
     };
     byAgent.set(agent, cell);
     return cell;
@@ -466,7 +492,10 @@ export function foldCommunitySeats(
     const cell = cellFor(row.agent);
     cell.prs += 1;
     cell.repos.add(row.repo);
-    if (row.model !== null) cell.models.add(row.model);
+    // The models set keeps nulls: a row that recorded no declaration is
+    // evidence the seat's label is not unanimous, not an absent vote.
+    cell.models.add(row.model);
+    if (row.model !== null) cell.modelKnown += 1;
     cell[outsidePrStandingVerdict(row)] += 1;
     const openedMs = createdMs(row);
     if (Number.isFinite(openedMs) && openedMs <= mergedAtMs) {
@@ -506,7 +535,8 @@ export function foldCommunitySeats(
     const cell = cellFor(row.agent);
     cell.closed += 1;
     cell.repos.add(row.repo);
-    if (row.model !== null) cell.models.add(row.model);
+    cell.models.add(row.model);
+    if (row.model !== null) cell.closedModelKnown += 1;
     const openedMs = createdMs(row);
     if (Number.isFinite(openedMs) && openedMs <= closedAtMs) {
       cell.closedTtcKnown += 1;
@@ -538,7 +568,11 @@ export function foldCommunitySeats(
       const resolved = c.kept + c.reverted;
       return {
         agent,
-        model: c.models.size === 1 ? [...c.models][0]! : null,
+        // The models set holds one entry per recorded label plus null for
+        // every submission that recorded none — size 1 with a null member
+        // means nothing declared, and `?? null` keeps that honest.
+        model: c.models.size === 1 ? ([...c.models][0] ?? null) : null,
+        model_known: c.modelKnown,
         repos: c.repos.size,
         prs: c.prs,
         reverted: c.reverted,
@@ -566,6 +600,7 @@ export function foldCommunitySeats(
         closed_diff_known: c.closedDiffKnown,
         closed_diff_lines_mean: c.closedDiffKnown === 0 ? null : Math.round((c.closedDiffLines / c.closedDiffKnown) * 10) / 10,
         closed_diff_files_mean: c.closedDiffKnown === 0 ? null : Math.round((c.closedDiffFiles / c.closedDiffKnown) * 10) / 10,
+        closed_model_known: c.closedModelKnown,
         ttm_known: c.ttmKnown,
         ttm_minutes_mean: c.ttmKnown === 0 ? null : Math.round((c.ttmMinutes / c.ttmKnown) * 10) / 10,
         reviews_known: c.reviewsKnown,

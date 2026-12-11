@@ -2684,9 +2684,16 @@ on `mergedAt` (unparseable stamps and stamps past `now` plus the
 future-skew bound are skipped, never counted), tallies them per recorded
 `agent` attribution (`null` = the unattributed bucket; `model` is the
 seat's single declared "Agent used:" parenthesized model label when
-every in-window row attributed to it recorded the same one —
-author-declared evidence, never a gh-verified claim — else `null`),
-and — from the same-key `fleet.outside-pr-closed.v1` closure
+every counted submission attributed to it — in-window merges and
+non-superseded closures alike — recorded that same label, so a seat
+whose rows declared different labels or only partly declared one
+reports `null`, an honest unknown rather than a partial read presented
+as unanimous; the label is author-declared evidence, never a
+gh-verified claim), and reports the model evidence's coverage as
+`model_known` (in-window merges carrying a journaled `model`) and
+`closed_model_known` (counted closures carrying one) — the same
+`_known` denominator rule the review/CI/diff tallies follow — and —
+from the same-key `fleet.outside-pr-closed.v1` closure
 rows windowed on `closedAt` under the same bounds — tallies each seat's
 `closed` count of outside PRs closed without merging, excluding any
 closure superseded by a same-key in-window merge whose `mergedAt` parses
