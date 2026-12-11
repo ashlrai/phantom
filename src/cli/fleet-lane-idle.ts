@@ -9,7 +9,7 @@ import { sanitizePublicJson } from '../core/util/public-json.js';
 const usage = `Usage: ashlr fleet lane-idle [--json]
 Explain why lanes are below their launch target (the configured target tightened by the controller's effective_target shed) from queue/status.json. Read-only.
 A lane is blocked by the global cap when it has queued work, is under its launch target, and global running is at the cap while admission is otherwise open.
-Missing, unreadable or invalid status exits 2.`;
+The verdict needs a fresh status.json: last_tick must parse, not be in the future, and be within two minutes of now — the same freshness rule fleet unfed applies. Missing, unreadable, invalid or stale status exits 2, and --json carries statusAsOf and statusFresh.`;
 
 export type LaneIdleReader = (path: string) => Promise<string>;
 export type LaneIdleReason = 'held' | 'nothing queued' | 'admission closed' | 'blocked by the global cap' | 'queued work not launching';
@@ -76,10 +76,31 @@ export function explainIdleLanes(value: unknown): IdleLane[] {
   });
 }
 
+/** Same freshness window `phm fleet unfed`, `starved`, `lane-share` and `idle-lanes` apply to status.json's last_tick. */
+const STATUS_FRESH_MS = 120_000;
+
+/**
+ * status.json's `last_tick` freshness for the lane verdict: fresh only when the
+ * document is a dispatchd.status.v1 status whose tick parses, is not in the
+ * future, and is within STATUS_FRESH_MS of the evaluation clock — the identical
+ * rule the sibling lane reports apply, so a dead dispatcher's last snapshot
+ * never reads as a live verdict.
+ */
+function statusSnapshotFreshness(status: unknown, nowMs: number): { statusAsOf: string | null; statusFresh: boolean } {
+  const data = (typeof status === 'object' && status !== null && !Array.isArray(status) ? status : {}) as Record<string, unknown>;
+  const tickMs = typeof data.last_tick === 'string' ? Date.parse(data.last_tick) : NaN;
+  return {
+    statusAsOf: Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null,
+    statusFresh: data.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs)
+      && nowMs >= tickMs && nowMs - tickMs <= STATUS_FRESH_MS,
+  };
+}
+
 /** Read-only: the injected reader is the command's only filesystem operation. */
 export async function cmdFleetLaneIdle(
   args: string[],
   reader: LaneIdleReader = path => readFile(path, 'utf8'),
+  now: number = Date.now(),
 ): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
     console.log(usage);
@@ -93,7 +114,10 @@ export async function cmdFleetLaneIdle(
   // sibling lane reports (starved, lane-starve, launchable, ...): missing
   // names the probed path and the no-fleet fix, unreadable and invalid say
   // which — never one content-free sentence for all three.
-  const result = await readQueueStatusReport(statusPath, reader, status => explainIdleLanes(status));
+  const result = await readQueueStatusReport(statusPath, reader, status => ({
+    lanes: explainIdleLanes(status),
+    ...statusSnapshotFreshness(status, now),
+  }));
   if (!result.ok) {
     const error = queueStatusFailureMessage('phm fleet lane-idle', statusPath, result.failure);
     console.log(args.includes('--json')
@@ -101,9 +125,21 @@ export async function cmdFleetLaneIdle(
       : error);
     return 2;
   }
-  const lanes = result.report;
-  console.log(args.includes('--json')
-    ? JSON.stringify(sanitizePublicJson({ schema: 'fleet.lane-idle.v1', readOnly: true, lanes }))
-    : sanitizePublicJson(lanes.map(lane => lane.line).join('\n') || 'No lanes below target.'));
+  const { lanes, statusAsOf, statusFresh } = result.report;
+  if (args.includes('--json')) {
+    console.log(JSON.stringify(sanitizePublicJson({ schema: 'fleet.lane-idle.v1', readOnly: true, lanes, statusAsOf, statusFresh })));
+  } else {
+    const lines = lanes.length ? lanes.map(lane => lane.line) : ['No lanes below target.'];
+    if (statusFresh === false) {
+      lines.push(statusAsOf === null
+        ? 'Status snapshot age unknown: status.json has no readable last_tick; counts above are the last published state.'
+        : `Status snapshot is stale: last dispatcher tick ${statusAsOf}; counts above are the last published state, not live.`);
+    }
+    console.log(sanitizePublicJson(lines.join('\n')));
+  }
+  // A stale or untimestamped snapshot cannot support a live verdict: the
+  // reasons above are the dispatcher's last published state, so exit 2 the
+  // same way fleet starved, unfed, launchable, lane-share and idle-lanes do.
+  if (statusFresh !== true) return 2;
   return 0;
 }

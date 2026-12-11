@@ -1996,7 +1996,7 @@ cap, or ok. `global.closed` is the fleet verdict (cap, gate or pause) and
 `global.non_cap_closed` marks a block the cap cannot explain. It does not probe
 the host or launch work. It exits 1 when any lane is admission closed or blocked
 by the global cap with 5 or more jobs queued. Other waits are
-`ashlr fleet lane-idle`, which explains each under-target lane from the same verdict as held, nothing queued, admission closed, blocked by the global cap, or queued work not launching.
+`ashlr fleet lane-idle`, which explains each under-target lane from the same verdict as held, nothing queued, admission closed, blocked by the global cap, or queued work not launching. Its verdict needs a fresh `status.json`: `last_tick` must parse, not be in the future, and be within two minutes of now — the same freshness rule `fleet unfed` applies. `--json` carries `statusAsOf` and `statusFresh`; a stale or untimestamped snapshot is still listed as the last published state, flagged never live, and the command exits 2.
 
 These lane reports count availability against the **launch target**: the lane's
 configured `target` tightened by the `effective_target` the fleet controller
