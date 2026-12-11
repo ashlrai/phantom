@@ -2175,6 +2175,11 @@ async function main(): Promise<void> {
         process.exitCode = await cmdRoute(rest);
         break;
       }
+      case 'role': {
+        const { cmdRole } = await import('./role.js');
+        process.exitCode = await cmdRole(rest);
+        break;
+      }
       case 'pools': {
         const { cmdPools } = await import('./pools.js');
         process.exitCode = await cmdPools(rest);
