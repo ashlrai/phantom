@@ -208,11 +208,13 @@ export function recordTeammateText(
   }
 }
 
-/** Unanswered teammate texts, newest last. Never throws; missing file is `missing`, bad lines are `degraded`. `skipped` counts the damaged rows the bounded read dropped and `windowed` marks a tail read that left older records unobserved — both absent on a clean, complete read, so `texts` is then the store's whole pending set. */
+/** Unanswered teammate texts, newest last. Never throws; missing file is `missing`, bad lines are `degraded`. `skipped` counts the damaged rows the bounded read dropped and `windowed` marks a tail read that left older records unobserved — both absent on a clean, complete read, so `texts` is then the store's whole pending set. `contains` is the normalized needle every bus read's `--contains` produces (lowercase, whitespace collapsed, trimmed): a text keeps only when its own whitespace-collapsed lowercase form carries it, the same `busReadContainsMatch` rule applied to the raw stored text. `from` keeps only texts whose own `senderId` strictly equals it — the opaque `imessage:<hash>` token the read reports, never a resolvable agent label, so an unmatched value is an honest empty page, not a widened read. */
 export function readTeammateTexts(opts: {
   runsDir?: string;
   sinceMs?: number;
   includeAnswered?: boolean;
+  contains?: string;
+  from?: string;
   now?: () => number;
 } = {}): { sourceState: TeammateSourceState; texts: TeammateText[]; skipped?: number; windowed?: true } {
   try {
@@ -226,6 +228,8 @@ export function readTeammateTexts(opts: {
       if (!opts.includeAnswered && answered.has(r.rowid)) continue;
       const ageMs = now() - Date.parse(r.at);
       if (opts.sinceMs !== undefined && ageMs > opts.sinceMs) continue;
+      if (opts.contains !== undefined && !r.text.toLowerCase().replace(/\s+/g, ' ').includes(opts.contains)) continue;
+      if (opts.from !== undefined && r.senderId !== opts.from) continue;
       texts.push({
         at: r.at, rowid: r.rowid, senderId: r.senderId, text: r.text,
         ageMinutes: Math.max(0, Math.floor(ageMs / 60_000)),
