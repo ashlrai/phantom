@@ -4,11 +4,12 @@
  * never pushes to the default branch, never uses --admin and never tags/deploys.
  */
 import { credentialExecFileSync as execFileSync } from '../integrations/secrets.js';
-import { mkdirSync, mkdtempSync, writeFileSync, lstatSync, realpathSync, rmdirSync,
-  openSync, closeSync, fstatSync, readFileSync, constants, type Stats } from 'node:fs';
-import { join } from 'node:path';
+import { appendFileSync, fchmodSync, mkdirSync, mkdtempSync, readSync, statSync, writeFileSync,
+  lstatSync, realpathSync, rmdirSync, openSync, closeSync, fstatSync, readFileSync, constants, type Stats } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
+import { ashlrHome } from '../cloud/store.js';
 import { observeGitSync } from '../fleet/git-observations.js';
 import { listContext, teamState } from '../teams/index.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -262,4 +263,240 @@ export function openProposalPr(p: Proposal, repoDir: string, exec: Exec = realEx
       } // Uncertain worktree-add state is retained, even when it looks empty.
     } catch { /* Retain uncertain or changed state for explicit inspection. */ }
   }
+}
+
+export type ProposalPrState = 'open' | 'merged' | 'closed' | 'unknown';
+
+/**
+ * GitHub's current state for a recorded proposal PR, asked once per
+ * journaled row before `propose --open-pr` decides to open another. The
+ * journal records what this loop opened; only GitHub knows whether that
+ * PR still awaits review, already merged, or closed unmerged — so the
+ * skip decision reads live state, never the journal alone. 'unknown' on
+ * any failure: an unverifiable PR is treated as openable, exactly the
+ * pre-journal behavior, and the open attempt's own error reporting
+ * applies.
+ */
+export function proposalPrState(url: string, repoDir: string, exec: Exec = realExec): ProposalPrState {
+  try {
+    const state = exec('gh', ['pr', 'view', url, '--json', 'state', '--jq', '.state'], repoDir).trim().toUpperCase();
+    if (state === 'OPEN') return 'open';
+    if (state === 'MERGED') return 'merged';
+    if (state === 'CLOSED') return 'closed';
+    return 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/**
+ * proposal-prs.jsonl — the durable record of draft PRs this loop opened.
+ *
+ * WHY THIS JOURNAL. openProposalPr returns the new PR's URL on stdout and
+ * nothing else keeps it: the outcome ledger cannot carry these proposals
+ * (their `metric` is prose, not a runnable MetricSpec, so `phm improve
+ * measure` can never score them), and no other pass reads
+ * workplans/proposals/*.md back. Without a record the loop cannot answer
+ * "which proposals already have a draft PR open?" — a second --open-pr
+ * run rediscovers them only by crashing on the existing improve/* branch,
+ * and an operator reading `phm improve propose` cannot tell a proposed
+ * idea from one already awaiting review. Each row below is one opened-PR
+ * fact; the latest row per proposalId is the proposal's current recorded
+ * PR.
+ *
+ * Row contract (v:1):
+ *
+ *   {v:1, at, proposalId, repo, number, url, title, kind}
+ *
+ *   - proposalId is the 10-hex pid() gatherProposals assigns; repo and
+ *     number are parsed from the PR URL and stay null when the URL does
+ *     not carry them (unknown stays null, never guessed).
+ *   - title and kind are bounded public labels or null; the row never
+ *     carries rationale, evidence or local detail.
+ *
+ * Honesty rules, same as every sibling journal:
+ *  - Append-only evidence capture. The writer never throws into the
+ *    propose pass: every failure path returns false and the CLI continues.
+ *  - Soft bound: past PROPOSAL_PR_JOURNAL_MAX_BYTES appends are skipped
+ *    rather than growing an unbound file. The verb is human-invoked and
+ *    rare, so the bound is generous — the retained file always fits any
+ *    bounded read a consumer performs.
+ *  - Reads are bounded and total: an unreadable or missing journal is an
+ *    empty record set, never a throw, so `propose` degrades to exactly
+ *    its pre-journal behavior.
+ *  - No lock: rows are small single appendFileSync writes and the writer
+ *    never reads-then-writes.
+ */
+
+/** The journal's on-disk name under ashlrHome()/improve/, beside outcomes.jsonl. */
+export function proposalPrJournalPath(): string {
+  return join(ashlrHome(), 'improve', 'proposal-prs.jsonl');
+}
+
+/** Generous bound: --open-pr is a rare human verb; ~2 MiB holds thousands of rows. */
+export const PROPOSAL_PR_JOURNAL_MAX_BYTES = 2 * 1024 * 1024;
+
+const PROPOSAL_PR_FIELD_MAX = 200;
+const PROPOSAL_PR_URL_MAX = 500;
+
+/** One journaled opened-PR row — the wire shape the reader validates against. */
+export interface ProposalPrRecord {
+  v: 1;
+  at: string;
+  proposalId: string;
+  repo: string | null;
+  number: number | null;
+  url: string;
+  title: string | null;
+  kind: string | null;
+}
+
+export interface AppendProposalPrInput {
+  proposalId: string;
+  /** The PR URL openProposalPr returned (gh pr create output). */
+  url: string;
+  title?: string | null;
+  kind?: string | null;
+}
+
+export interface ProposalPrJournalOptions {
+  /** Journal override (default: proposalPrJournalPath()). */
+  journalPath?: string;
+  /** Timestamp source (default: now). */
+  now?: Date;
+}
+
+/** Bounded clean text or null — journal fields never carry control characters. */
+function boundedJournalField(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (trimmed === '' || trimmed.length > max) return null;
+  for (const char of trimmed) {
+    const code = char.charCodeAt(0);
+    if (code < 32 || code === 127) return null;
+  }
+  return trimmed;
+}
+
+/**
+ * owner/repo and number out of a PR URL, or nulls when it does not carry
+ * them. Matches the last two path segments before /pull/<n> on any host,
+ * so GitHub Enterprise remotes parse the same as github.com.
+ */
+export function parsePullRequestUrl(url: string): { repo: string | null; number: number | null } {
+  const match = /\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)\b/.exec(url);
+  if (!match) return { repo: null, number: null };
+  const number = Number(match[3]);
+  return { repo: `${match[1]}/${match[2]}`, number: Number.isSafeInteger(number) && number > 0 ? number : null };
+}
+
+function journalFileSize(path: string): number {
+  try {
+    return statSync(path).size;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Append one opened-PR row. Returns true when a row landed; false on any
+ * skip (off-contract identity, oversize bound) or failure — evidence
+ * capture must never break the propose pass.
+ */
+export function appendProposalPr(input: AppendProposalPrInput, opts: ProposalPrJournalOptions = {}): boolean {
+  try {
+    if (typeof input.proposalId !== 'string' || !/^[a-f0-9]{10}$/.test(input.proposalId)) return false;
+    const url = boundedJournalField(input.url, PROPOSAL_PR_URL_MAX);
+    if (url === null) return false;
+    const { repo, number } = parsePullRequestUrl(url);
+    const row: ProposalPrRecord = {
+      v: 1,
+      at: (opts.now ?? new Date()).toISOString(),
+      proposalId: input.proposalId,
+      repo,
+      number,
+      url,
+      title: boundedJournalField(input.title, PROPOSAL_PR_FIELD_MAX),
+      kind: boundedJournalField(input.kind, 80),
+    };
+    const path = opts.journalPath ?? proposalPrJournalPath();
+    if (journalFileSize(path) > PROPOSAL_PR_JOURNAL_MAX_BYTES) return false;
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    const fd = openSync(path, constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
+    try {
+      fchmodSync(fd, 0o600);
+      appendFileSync(fd, JSON.stringify(row) + '\n');
+    } finally {
+      closeSync(fd);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function validProposalPrRecord(value: unknown): value is ProposalPrRecord {
+  if (!value || typeof value !== 'object') return false;
+  const r = value as Record<string, unknown>;
+  return r.v === 1
+    && typeof r.at === 'string'
+    && typeof r.proposalId === 'string' && /^[a-f0-9]{10}$/.test(r.proposalId)
+    && (r.repo === null || typeof r.repo === 'string')
+    && (r.number === null || (typeof r.number === 'number' && Number.isSafeInteger(r.number)))
+    && typeof r.url === 'string' && r.url.length > 0 && r.url.length <= PROPOSAL_PR_URL_MAX
+    && (r.title === null || typeof r.title === 'string')
+    && (r.kind === null || typeof r.kind === 'string');
+}
+
+/**
+ * Every well-formed row in the journal, oldest first. Bounded: past the
+ * byte cap only the retained tail is read and the first partial line is
+ * dropped, so a truncated read still yields the NEWEST complete rows —
+ * exactly what last-wins consumers need. Missing, unreadable or foreign
+ * content yields rows it can validate and nothing else; it never throws.
+ */
+export function readProposalPrs(opts: ProposalPrJournalOptions = {}): ProposalPrRecord[] {
+  try {
+    const path = opts.journalPath ?? proposalPrJournalPath();
+    const size = journalFileSize(path);
+    if (size === 0) return [];
+    const start = size > PROPOSAL_PR_JOURNAL_MAX_BYTES ? size - PROPOSAL_PR_JOURNAL_MAX_BYTES : 0;
+    const length = size - start;
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const buf = Buffer.alloc(length);
+      let offset = 0;
+      while (offset < length) {
+        const bytesRead = readSync(fd, buf, offset, length - offset, start + offset);
+        if (!bytesRead) return [];
+        offset += bytesRead;
+      }
+      const text = buf.toString('utf8');
+      const firstNewline = start > 0 ? text.indexOf('\n') : -1;
+      const body = firstNewline >= 0 ? text.slice(firstNewline + 1) : start > 0 ? '' : text;
+      const rows: ProposalPrRecord[] = [];
+      for (const line of body.split('\n')) {
+        if (line.trim() === '') continue;
+        try {
+          const parsed: unknown = JSON.parse(line);
+          if (validProposalPrRecord(parsed)) rows.push(parsed);
+        } catch { /* a malformed line is skipped, never fatal */ }
+      }
+      return rows;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * proposalId → its most recently journaled PR row (last row wins). Pure:
+ * the caller supplies the rows, normally readProposalPrs().
+ */
+export function latestProposalPrs(records: readonly ProposalPrRecord[]): Map<string, ProposalPrRecord> {
+  const latest = new Map<string, ProposalPrRecord>();
+  for (const row of records) latest.set(row.proposalId, row);
+  return latest;
 }

@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { gatherProposals, openProposalPr, renderProposal } from '../core/improve/loop.js';
+import { appendProposalPr, gatherProposals, latestProposalPrs, openProposalPr, proposalPrState, readProposalPrs, renderProposal } from '../core/improve/loop.js';
 import { defaultStewardPolicy, runSteward } from '../core/steward/disk.js';
 import { rejectUnknownOptions } from './args.js';
 import type { NightlyReport } from '../core/learn/retro/store.js';
@@ -65,33 +65,55 @@ async function propose(args: string[], val: (n: string) => string | undefined): 
   const gathered = gatherProposals(val('--team') ?? 'default', runSteward(defaultStewardPolicy()));
   const { readLedger, scoreOutcomes, rankByLeverage } = await import('../core/improve/outcomes.js');
   const proposals = rankByLeverage(gathered, scoreOutcomes(readLedger().records));
+  // The opened-PR journal is the only durable record of which proposals
+  // already carry a draft PR: it annotates the listing and lets --open-pr
+  // skip proposals whose recorded PR GitHub still reports open or merged.
+  const recordedPrs = latestProposalPrs(readProposalPrs());
   if (!args.includes('--open-pr')) {
-    if (args.includes('--json')) console.log(JSON.stringify(proposals, null, 2));
-    else console.log(proposals.length ? proposals.map((p) => renderProposal(p, { includeLocal: true })).join('\n---\n') : 'No proposals: no qualifying evidence yet.');
+    if (args.includes('--json')) console.log(JSON.stringify(proposals.map((p) => {
+      const pr = recordedPrs.get(p.id);
+      return pr ? { ...p, openedPr: pr.url } : p;
+    }), null, 2));
+    else console.log(proposals.length ? proposals.map((p) => {
+      const rendered = renderProposal(p, { includeLocal: true });
+      const pr = recordedPrs.get(p.id);
+      return pr ? `${rendered}\n\nDraft PR already opened: ${pr.url}` : rendered;
+    }).join('\n---\n') : 'No proposals: no qualifying evidence yet.');
     return 0;
   }
   // --json with --open-pr: stdout carries one JSON object, never bare PR lines or human errors.
   const json = args.includes('--json');
   const repo = val('--repo');
   if (!repo) {
-    if (json) console.log(JSON.stringify({ opened: [], error: '--open-pr needs --repo <checkout>' }, null, 2));
+    if (json) console.log(JSON.stringify({ opened: [], skipped: [], error: '--open-pr needs --repo <checkout>' }, null, 2));
     else console.error('--open-pr needs --repo <checkout>');
     return 2;
   }
   const opened: Array<{ id: string; pr: string }> = [];
+  const skipped: Array<{ id: string; pr: string; state: string }> = [];
   for (const p of proposals) {
+    const prior = recordedPrs.get(p.id);
+    if (prior) {
+      const state = proposalPrState(prior.url, repo);
+      if (state === 'open' || state === 'merged') {
+        skipped.push({ id: p.id, pr: prior.url, state });
+        if (!json) console.log(`skip ${p.id}: recorded PR ${prior.url} is ${state}`);
+        continue;
+      }
+    }
     try {
       const pr = openProposalPr(p, repo);
+      appendProposalPr({ proposalId: p.id, url: pr, title: p.title, kind: p.kind ?? null });
       if (json) opened.push({ id: p.id, pr });
       else console.log(pr);
     } catch (err) {
       const error = `${p.id}: ${err instanceof Error ? err.message : String(err)}`;
-      if (json) console.log(JSON.stringify({ opened, error }, null, 2));
+      if (json) console.log(JSON.stringify({ opened, skipped, error }, null, 2));
       else console.error(error);
       return 1;
     }
   }
-  if (json) console.log(JSON.stringify({ opened }, null, 2));
+  if (json) console.log(JSON.stringify({ opened, skipped }, null, 2));
   return 0;
 }
 
