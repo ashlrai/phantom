@@ -110,6 +110,23 @@ describe('phm jobs cost', () => {
       expect(await cmdJobsCost(['--by', 'tier'])).toBe(2);
     } finally { spy.mockRestore(); err.mockRestore(); }
   });
+  it('a --json usage refusal answers jobs.cost.v1 on stdout and keeps the usage on stderr', async () => {
+    const { cmdJobsCost } = await import('../src/cli/jobs-cost.js');
+    const out: string[] = [], err: string[] = [];
+    const spy = (await import('vitest')).vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+    const errs = (await import('vitest')).vi.spyOn(console, 'error').mockImplementation((s: string) => { err.push(s); });
+    try {
+      expect(await cmdJobsCost(['--by', 'tier', '--json'])).toBe(2);
+      expect(JSON.parse(out[0]!)).toEqual({ schema: 'jobs.cost.v1', readOnly: true, error: 'Usage: phm jobs cost [--since 24h] [--by lane|model] [--metrics <jobs.jsonl>] [--json]' });
+      expect(err[0]).toContain('Usage: phm jobs cost');
+      out.length = 0; err.length = 0;
+      expect(await cmdJobsCost(['--json', '--bogus'])).toBe(2);
+      expect(JSON.parse(out[0]!)).toMatchObject({ schema: 'jobs.cost.v1', readOnly: true });
+      out.length = 0; err.length = 0;
+      expect(await cmdJobsCost(['--by', 'tier'])).toBe(2);
+      expect(out).toEqual([]);
+    } finally { spy.mockRestore(); errs.mockRestore(); }
+  });
 });
 
 describe('phm jobs tokens', () => {
@@ -130,6 +147,25 @@ describe('phm jobs tokens', () => {
       expect(JSON.parse(out[0]!)).toMatchObject({ schema: 'jobs.tokens.v1', lane: 'claude', jobs: 1, measured: 1, coverage: 1, tokens_total: 1350, tokens_per_merged_pr: 1350 });
       expect(await cmdJobsTokens(['--json'])).toBe(2);
     } finally { spy.mockRestore(); err.mockRestore(); }
+  });
+  it('a --json usage refusal answers the named mode schema on stdout and keeps the usage on stderr', async () => {
+    const { cmdJobsTokens } = await import('../src/cli/jobs-tokens.js');
+    const out: string[] = [], err: string[] = [];
+    const spy = (await import('vitest')).vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+    const errs = (await import('vitest')).vi.spyOn(console, 'error').mockImplementation((s: string) => { err.push(s); });
+    try {
+      // Bare --json names no mode, so the per-lane schema answers.
+      expect(await cmdJobsTokens(['--json'])).toBe(2);
+      expect(JSON.parse(out[0]!)).toEqual({ schema: 'jobs.tokens.v1', readOnly: true, error: 'Usage: phm jobs tokens (--lane <lane> | --coverage) [--since 24h] [--metrics <jobs.jsonl>] [--json]' });
+      expect(err[0]).toContain('Usage: phm jobs tokens');
+      out.length = 0; err.length = 0;
+      // --coverage names the coverage report even when the refusal fires first.
+      expect(await cmdJobsTokens(['--coverage', '--lane', 'claude', '--json'])).toBe(2);
+      expect(JSON.parse(out[0]!)).toMatchObject({ schema: 'jobs.coverage.v1', readOnly: true });
+      out.length = 0; err.length = 0;
+      expect(await cmdJobsTokens(['--coverage', '--lane', 'claude'])).toBe(2);
+      expect(out).toEqual([]);
+    } finally { spy.mockRestore(); errs.mockRestore(); }
   });
 });
 

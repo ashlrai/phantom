@@ -17,25 +17,34 @@ A job with no usage is unmeasured and shows as unknown, never zero. coverage is 
 JSON is ${JOB_COST_SCHEMA} with version 1: schema, window_hours, by, known, total, rows[{key,jobs,measured,coverage,merged,merged_measured,tokens_total,input_tokens,output_tokens,cache_tokens,cost_usd,tokens_per_merged_pr}].`);
     return 0;
   }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the fleet read reports follow. The envelope
+  // is the verb's own report schema with readOnly and an error reason, so a
+  // --json consumer never parses the stderr usage text for the verdict.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: JOB_COST_SCHEMA, readOnly: true, error: usage }));
+    console.error(usage);
+    return 2;
+  };
   let hours = 24, json = false, metrics: string | null = null, seenSince = false, by: 'lane' | 'model' | null = null;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--json' && !json) json = true;
     else if (arg === '--by' && by === null) {
       const value = args[++i];
-      if (value !== 'lane' && value !== 'model') { console.error(usage); return 2; }
+      if (value !== 'lane' && value !== 'model') return usageFail();
       by = value;
     } else if (arg === '--metrics' && metrics === null) {
       metrics = args[++i] ?? '';
-      if (!metrics || metrics.startsWith('-')) { console.error(usage); return 2; }
+      if (!metrics || metrics.startsWith('-')) return usageFail();
     } else if (arg === '--since' && !seenSince) {
       seenSince = true;
       const match = /^(\d+(?:\.\d+)?)([hd])$/.exec(args[++i] ?? '');
-      if (!match) { console.error(usage); return 2; }
+      if (!match) return usageFail();
       hours = Number(match[1]) * (match[2] === 'd' ? 24 : 1);
-    } else { console.error(usage); return 2; }
+    } else return usageFail();
   }
-  if (!(hours > 0 && hours <= 8760)) { console.error(usage); return 2; }
+  if (!(hours > 0 && hours <= 8760)) return usageFail();
   const path = metrics ?? join(runsRoot(), 'metrics', 'jobs.jsonl');
   const lines: string[] = [];
   let ok = false;

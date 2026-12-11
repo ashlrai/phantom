@@ -18,6 +18,15 @@ A job with no usage is unmeasured, never zero. coverage is measured / jobs.
 With --lane, JSON is ${JOB_TOKENS_SCHEMA} with version 1: schema, lane, jobs, measured, coverage, tokens_total, tokens_per_merged_pr, plus cost_usd, merged, merged_measured.`);
     return 0;
   }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the fleet read reports follow. The envelope
+  // carries the schema of the mode the caller named: --coverage asks for the
+  // coverage report, anything else for the per-lane one.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: args.includes('--coverage') ? JOB_COVERAGE_SCHEMA : JOB_TOKENS_SCHEMA, readOnly: true, error: usage }));
+    console.error(usage);
+    return 2;
+  };
   let lane: string | null = null, coverage = false, hours = 24, json = false, metrics: string | null = null, seenSince = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -25,18 +34,18 @@ With --lane, JSON is ${JOB_TOKENS_SCHEMA} with version 1: schema, lane, jobs, me
     else if (arg === '--coverage' && !coverage) coverage = true;
     else if (arg === '--lane' && lane === null) {
       lane = args[++i] ?? '';
-      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(lane)) { console.error(usage); return 2; }
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(lane)) return usageFail();
     } else if (arg === '--metrics' && metrics === null) {
       metrics = args[++i] ?? '';
-      if (!metrics || metrics.startsWith('-')) { console.error(usage); return 2; }
+      if (!metrics || metrics.startsWith('-')) return usageFail();
     } else if (arg === '--since' && !seenSince) {
       seenSince = true;
       const match = /^(\d+(?:\.\d+)?)([hd])$/.exec(args[++i] ?? '');
-      if (!match) { console.error(usage); return 2; }
+      if (!match) return usageFail();
       hours = Number(match[1]) * (match[2] === 'd' ? 24 : 1);
-    } else { console.error(usage); return 2; }
+    } else return usageFail();
   }
-  if ((lane === null) === !coverage || !(hours > 0 && hours <= 8760)) { console.error(usage); return 2; }
+  if ((lane === null) === !coverage || !(hours > 0 && hours <= 8760)) return usageFail();
   const path = metrics ?? join(runsRoot(), 'metrics', 'jobs.jsonl');
   const lines: string[] = [];
   let ok = false;
