@@ -137,6 +137,36 @@ describe('fleet dep-gate (RQ-DEPGATEQ8)', () => {
     }
   });
 
+  it('checks lane-open rows (empty lane cell) in both layouts', async () => {
+    const { dir, cleanup } = await makeRunsDir({
+      ready: [
+        'RQ-OPEN-DISP\tphantom\t\twork\tprompts/gated.md',
+        'READY\tRQ-OPEN-FIRST\t\twork\tphantom\tprompts/gated.md',
+        'RQ-LANED\tphantom\tdevin\twork\tprompts/gated.md',
+      ],
+      prompts: { 'gated.md': 'DEPENDENCY GATE: RQ-UP-A\n' },
+      jobs: [mergedRow('RQ-OTHER')],
+    });
+    try {
+      const report = await readDepGate({ runsDir: dir });
+      // Every non-parked row is checked; the two lane-open rows carry no lane
+      // preference (lane: null) while the hinted row keeps its lane.
+      expect(report.rows).toBe(3);
+      expect(report.gated).toBe(3);
+      expect(report.unmet).toEqual([
+        { job: 'RQ-OPEN-DISP', lane: null, unmet: ['RQ-UP-A'] },
+        { job: 'RQ-OPEN-FIRST', lane: null, unmet: ['RQ-UP-A'] },
+        { job: 'RQ-LANED', lane: 'devin', unmet: ['RQ-UP-A'] },
+      ]);
+      const { code, lines } = await runCli(['--runs-dir', dir]);
+      expect(code).toBe(1);
+      expect(lines.join('\n')).toContain('UNMET-DEP RQ-OPEN-DISP (lane-open): RQ-UP-A');
+      expect(lines.join('\n')).toContain('UNMET-DEP RQ-LANED (devin): RQ-UP-A');
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('fails when a gated row has no jobs.jsonl at all', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'fleet-dep-gate-'));
     try {

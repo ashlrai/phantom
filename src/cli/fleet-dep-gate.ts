@@ -31,7 +31,7 @@ export async function cmdFleetDepGate(
     const sources = Object.entries(report.sources).map(([name, state]) => `${name}=${state}`).join(' ');
     const lines = [`dep-gate: ${sources}; ${report.rows} rows, ${report.gated} gated`];
     for (const row of report.unmet) {
-      lines.push(`UNMET-DEP ${safeText(row.job)} (${safeText(row.lane ?? 'unknown')}): ${row.unmet.join(', ')}`);
+      lines.push(`UNMET-DEP ${safeText(row.job)} (${safeText(row.lane ?? 'lane-open')}): ${row.unmet.join(', ')}`);
     }
     if (report.unmet.length === 0) lines.push('dep-gate: clear');
     console.log(lines.join('\n'));

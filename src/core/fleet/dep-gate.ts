@@ -47,25 +47,28 @@ function promptPath(root: string, cell: string): string | null {
   return abs === rootAbs || abs.startsWith(rootAbs + sep) ? abs : null;
 }
 
-interface ReadyRow { job: string; lane: string; promptCell: string }
+interface ReadyRow { job: string; lane: string | null; promptCell: string }
 
 /**
  * Both ready.tsv layouts keep the lane in column 3: the dispatcher layout is
  * `job, repo, lane, tier, prompt` (prompt column 5) and the status-first
  * layout is `status, job, lane, tier, repo, prompt` (prompt column 6). Rows
  * whose status or lane cell starts with PARKED are skipped — parked rows are
- * reported by `fleet parked` unmetDeps instead.
+ * reported by `fleet parked` unmetDeps instead. An empty lane cell is
+ * lane-open supply: the market still launches the row on any capable lane,
+ * so the dependency gate still applies and the row reports `lane: null`
+ * (no preferred lane) rather than being dropped.
  */
 function readyRow(line: string): ReadyRow | null {
   const cells = line.split('\t');
   const first = cells[0] ?? '';
-  const lane = cells[2] ?? '';
-  if (PARKED.test(first) || PARKED.test(lane)) return null;
+  const laneCell = cells[2] ?? '';
+  if (PARKED.test(first) || PARKED.test(laneCell)) return null;
   const statusFirst = KNOWN_STATUSES.has(first.toUpperCase());
   const job = statusFirst ? cells[1] : first;
   const promptCell = cells[statusFirst ? 5 : 4];
-  if (!job || !lane || !promptCell) return null;
-  return { job, lane, promptCell };
+  if (!job || !promptCell) return null;
+  return { job, lane: laneCell === '' ? null : laneCell, promptCell };
 }
 
 export async function readDepGate(opts: { runsDir?: string; now?: () => number } = {}): Promise<DepGateReport> {
