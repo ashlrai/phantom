@@ -536,7 +536,12 @@ a dry run only: no experiment is started, nothing is adopted, and cluster
 scoring runs without lane health — each engine's score then weights by its
 share of failed outcomes inside the same proposal window
 (`engineFailureShare`), real ledger evidence rather than raw counts
-(`laneHealthKnown: false` stays honest: no fleet snapshot was read).
+(`laneHealthKnown: false` stays honest: no fleet snapshot was read). The
+sync result carries that flag through and every pass journal's detail
+records which evidence mode scored the fold (`lane=health` vs
+`lane=share-fallback`), so the day a snapshot read is wired in the
+journal shows it instead of looking identical to the share-scored
+passes before it.
 Hypothesis ids are
 content-stable (`loop-<digest>` over the cluster key and patch), so a
 cadence re-deriving the same evidence is refused 'already recorded'

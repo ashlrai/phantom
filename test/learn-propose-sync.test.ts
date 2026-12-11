@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { proposeHarnessChanges, type ProposeOptions } from '../src/core/learn/propose.js';
 import { syncHarnessProposals } from '../src/core/learn/propose-sync.js';
+import type { LaneHealthV1 } from '../src/core/fleet/lane-health.js';
 
 // Same boundary as learn-propose.test.ts: the harness store is read as a
 // file, never through the Tier-1 registry module, so this suite stays out
@@ -57,6 +58,8 @@ describe('learn propose sync: daemon cadence feed', () => {
     // The fold's per-source read states ride the result for the pass journal.
     expect(first.sources?.jobs).toEqual({ state: 'read', truncated: false });
     expect(first.sources?.dispatchEvents).toEqual({ state: 'missing', truncated: false });
+    // No lane-health snapshot was supplied: clusters scored on engine shares.
+    expect(first.laneHealthKnown).toBe(false);
     // The sync is a dry run: it must never hand a hypothesis to --apply.
     expect(seenApply).toEqual([false]);
 
@@ -128,5 +131,30 @@ describe('learn propose sync: daemon cadence feed', () => {
     });
     expect(res.state).toBe('ok');
     expect(called).toBe(0);
+  });
+
+  it('reports laneHealthKnown when a lane-health snapshot reaches the fold', async () => {
+    const laneHealth: LaneHealthV1 = {
+      schema: 'lanes.health.v1',
+      generatedAt: NOW.toISOString(),
+      window: { hours: 12, since: at(1), until: NOW.toISOString() },
+      commit: null,
+      lanes: [{
+        lane: 'claude-cli', calls: 8, errorRate: 0.25,
+        latencyP50Ms: null, latencyP95Ms: null, commit: null, stuck: [],
+      }],
+    };
+    let seen: LaneHealthV1 | null | undefined;
+    const res = await syncHarnessProposals({
+      now: () => NOW,
+      laneHealth,
+      propose: async (o) => {
+        seen = o.laneHealth;
+        return proposeFrom(LEDGER, NOW)(o);
+      },
+    });
+    expect(res.state).toBe('ok');
+    expect(seen).toBe(laneHealth);
+    expect(res.laneHealthKnown).toBe(true);
   });
 });

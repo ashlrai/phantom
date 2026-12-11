@@ -44,6 +44,7 @@ function pass(over: Partial<HarnessProposeSyncResult> = {}): HarnessProposeSyncR
     proposed: 1,
     recorded: 1,
     refused: 0,
+    laneHealthKnown: false,
     sources: allRead(),
     ...over,
   };
@@ -67,6 +68,16 @@ describe('appendLearnProposePass', () => {
     expect(row!['detail']).toContain('recorded=1');
     expect(row!['detail']).toContain('jobs:read');
     expect(row!['detail']).toContain('emptyTags:read');
+    // No lane-health snapshot reached the fold: clusters scored on shares.
+    expect(row!['detail']).toContain('lane=share-fallback');
+  });
+
+  it('records lane=health when a lane-health snapshot scored the clusters', async () => {
+    appendLearnProposePass(pass({ laneHealthKnown: true }), { journalPath });
+    const [row] = await rows();
+    expect(row).toMatchObject({ state: 'ok', signals: [] });
+    expect(row!['detail']).toContain('lane=health');
+    expect(row!['detail']).not.toContain('lane=share-fallback');
   });
 
   it('marks a truncated tail read in the detail without signalling it', async () => {
