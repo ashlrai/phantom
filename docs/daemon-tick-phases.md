@@ -696,9 +696,11 @@ router-eval.v1 dataset, replays the learned weight table
 `phm fleet router-weights` proposes, the recorded `router.weights.v1`
 tune-weights journal table (`phm router tune --apply` /
 `tune-weights-sync` writes, rescaled `0.5 * weight` into eval-weight
-space), the `strict-pool` builtin policy (the counterfactual
-pool-faithful routing verdict) and the `logged` baseline policy
-through the eval harness, and appends one `router.weight-replay.v1` row
+space), and the complete builtin policy suite — `logged` (the
+recorded-choice baseline), `strict-pool` (the counterfactual
+pool-faithful routing verdict), `cheapest` (the counterfactual
+cost-greedy verdict) and `hold-all` (the harness's negative control)
+— through the eval harness, and appends one `router.weight-replay.v1` row
 to `<runs>/metrics/router-weight-replay.jsonl`
 (`src/core/router/weight-replay-sync.ts`) — the counterfactual verdict
 those commands could only produce by hand, now recorded on real traffic.
