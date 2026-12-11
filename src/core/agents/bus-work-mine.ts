@@ -1000,21 +1000,40 @@ export interface BusWorkMineJobHold {
 }
 
 /**
- * The claim/receive verb surface that acts on one pending-work item, named
- * so a digest reader never has to guess which of the bus's claim verbs a
- * listed item takes: `'claim-message'` is the message-id lease
- * (`agents bus claim message acquire --id <id>`, the verb `agents bus work
- * next` wraps atomically) a claimable `work`/`task` envelope takes;
- * `'claim-work'` is the feed-job claim (`agents bus work claim --job <id>`
- * or the atomic `agents bus work claim-next`) an open claimable feed job
- * takes; `'handoff-receive'` is the worker-handoff receipt
- * (`ashlr fleet handoff-receive --id <id> --to <to>`) every live handoff
- * envelope takes. The field is evidence, never authority: it names the
- * surface, the item's own id fields carry the argument, and the claim or
- * receive still runs its own gates — a listed item is a candidate, not a
- * grant.
+ * The verb surface that acts on one pending-work item, named so a digest
+ * reader never has to guess which command clears it. The bus claim verbs:
+ * `'claim-message'` is the message-id lease (`agents bus claim message
+ * acquire --id <id>`, the verb `agents bus work next` wraps atomically) a
+ * claimable `work`/`task` envelope takes; `'claim-work'` is the feed-job
+ * claim (`agents bus work claim --job <id>` or the atomic `agents bus
+ * work claim-next`) an open claimable feed job takes; `'handoff-receive'`
+ * is the worker-handoff receipt (`ashlr fleet handoff-receive --id <id>
+ * --to <to>`) every live handoff envelope takes. The store-backed acting
+ * surfaces the other pending sections carry: `'trail-claim'` is the
+ * stigmergy pickup (`phm trail claim <claimKey> --owner <agent>`) an
+ * expired trail marker takes; `'session-resume'` is `phm sessions resume
+ * <id>` a rescheduling agent session takes; `'session-handoff-plan'` and
+ * `'session-handoff-failover'` are `phm checkpoint handoff plan|failover
+ * <request.json>` an open session-handoff checkpoint takes (failover
+ * when its signal asks for it); `'seat-handoff-apply'` is `phm bots
+ * handoffs --apply` — or `phm bots handoff --seat <seatId> --apply` — the
+ * seat-handoff drain a pending record or an owed notice takes;
+ * `'org-sync-apply'` is `phm fleet org-sync --apply` the org-outbox drain
+ * an undelivered membership event takes; and `'forum-commitment-done'` /
+ * `'forum-reply'` are `phm forum commitments --done` and `phm forum
+ * reply`, the outcomes a pending forum commitment, review-request or
+ * mention takes — an open proposal carries no `act`, since it awaits the
+ * board's decision and no agent-run verb settles it. The field is
+ * evidence, never authority: it names the surface, the item's own id
+ * fields carry the argument, and the verb still runs its own gates — a
+ * listed item is a candidate, not a grant.
  */
-export type BusWorkMineClaimVerb = 'claim-message' | 'claim-work' | 'handoff-receive';
+export type BusWorkMineActVerb =
+  | 'claim-message' | 'claim-work' | 'handoff-receive'
+  | 'trail-claim' | 'session-resume'
+  | 'session-handoff-plan' | 'session-handoff-failover'
+  | 'seat-handoff-apply' | 'org-sync-apply'
+  | 'forum-commitment-done' | 'forum-reply';
 
 /** An open feed job plus its per-key hold state; a null field means unknown, never none. */
 export interface BusWorkMineJob extends BusWorkFeedJob {
@@ -1028,12 +1047,12 @@ export interface BusWorkMineJob extends BusWorkFeedJob {
   heldKeys: string[] | null;
   /** true: a declared key is provably free; false: every declared key is provably held; null: coverage incomplete. */
   claimable: boolean | null;
-  /** The claim surface that acts on this job — `'claim-work'` (`agents bus
+  /** The verb surface that acts on this job — `'claim-work'` (`agents bus
    * work claim --job`/`claim-next`) — present only when `claimable` is
    * provably true, so the field names the verb only where the item's own
    * hold evidence proves the action applies; absent on held, unknown or
    * non-open jobs, never a hint passed off as claimable. */
-  claim?: BusWorkMineClaimVerb;
+  act?: BusWorkMineActVerb;
   /** The shown live holds on this job's declared keys — who holds each blocked
    * key and until when, so "is this a live worker or a stale lease" answers
    * inside the digest instead of a `claim list --jobs` read. Null when hold
@@ -1476,13 +1495,13 @@ export interface BusWorkMineNextItem {
   held: boolean | null;
   /** Owner label of the blocking claim when held and known; null otherwise. */
   holder: string | null;
-  /** The claim surface that acts on this envelope — `'claim-message'`
+  /** The verb surface that acts on this envelope — `'claim-message'`
    * (`agents bus claim message acquire --id <id>`, the verb `agents bus
    * work next` wraps atomically) — present only when `held` is provably
    * false, so the field names the verb only where the item's own hold
    * evidence proves the lease can land; absent on held or unknown-coverage
    * envelopes, never a hint passed off as free. */
-  claim?: BusWorkMineClaimVerb;
+  act?: BusWorkMineActVerb;
 }
 
 export type BusWorkMineNext =
@@ -1529,7 +1548,7 @@ export interface BusWorkMineHandoff {
    * (`ashlr fleet handoff-receive --id <id> --to <to>`) — present on every
    * live handoff the section lists, since receiving never consults the hold
    * evidence `held` reports; the field names the verb, never a grant. */
-  claim?: BusWorkMineClaimVerb;
+  act?: BusWorkMineActVerb;
 }
 
 export type BusWorkMineHandoffs =
@@ -1725,6 +1744,11 @@ export interface BusWorkMineSeatHandoff {
   branch: string | null;
   /** Pull request a `pr:` claim key names; null otherwise. */
   pr: string | null;
+  /** The drain surface that acts on this record — `'seat-handoff-apply'`
+   * (`phm bots handoffs --apply`, or `phm bots handoff --seat <seatId>
+   * --apply` per seat) — present on every pending record the section
+   * lists; the field names the verb, never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 /** One bot seat the agent denotes that still has pending (unjournaled) handoff work. */
@@ -1777,6 +1801,11 @@ export interface BusWorkMineSeatNotice {
   owner?: string;
   /** The journaled record's creation stamp; null when it carried none. */
   createdAt: string | null;
+  /** The drain surface that retries this owed notice — `'seat-handoff-apply'`
+   * (`phm bots handoffs --apply`, or `phm bots handoff --seat <seatId>
+   * --apply` per seat) — present on every notice the section lists; the
+   * field names the verb, never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 /** The notice-debt sub-read inside `seats` — the same
@@ -1820,6 +1849,17 @@ export interface BusWorkMineForumItem {
   jobIds: string[];
   /** Post creation instant as stored, ISO — the `--since`/`--before` match field. */
   createdAt: string;
+  /** The forum outcome that acts on this post — `'forum-commitment-done'`
+   * (`phm forum commitments --done --id <postId> --author <authorId>`) on a
+   * commitment, `'forum-reply'` (`phm forum reply`, the same-thread post
+   * that answers a review request or replies to a mention) on a
+   * review-request or mention — present on every item the section lists
+   * EXCEPT a proposal: an open proposal is the agent's own post awaiting
+   * the board's decision, its `decision` field immutable once written and
+   * no agent-run verb flipping it, so it carries no `act` rather than
+   * name a reply that cannot settle it. The field names the surface,
+   * never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 export type BusWorkMineForum =
@@ -1875,6 +1915,10 @@ export interface BusWorkMineOrgOutboxEvent {
   actor: string;
   /** ISO time the ledger entry was applied — the timestamp `since`/`before` bound. */
   at: string;
+  /** The drain surface that posts this pending delivery — `'org-sync-apply'`
+   * (`phm fleet org-sync --apply`) — present on every event the section
+   * lists; the field names the verb, never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 /**
@@ -1939,7 +1983,7 @@ export type BusWorkMineBusMirror = BusMirrorLagProbe;
 
 /** One open session-handoff checkpoint — a job whose latest checkpoint still awaits resume or failover. */
 export interface BusWorkMineSession {
-  /** Job id the journal belongs to — the `phm checkpoint handoff show|resume --job` argument. */
+  /** Job id the journal belongs to — the `phm checkpoint handoff show|plan|failover` argument the request names. */
   job: string;
   /** Attempt label the journal's revisions share. */
   attempt: string;
@@ -1965,6 +2009,13 @@ export interface BusWorkMineSession {
   head: string;
   /** ISO bound: `planSessionResume` refuses checkpoints older than 24h, so resume work expires here. */
   resumeBy: string;
+  /** The planning surface that acts on this checkpoint —
+   * `'session-handoff-failover'` (`phm checkpoint handoff failover
+   * <request.json>`) when `pressure` is true, `'session-handoff-plan'`
+   * (`phm checkpoint handoff plan <request.json>`) otherwise — present on
+   * every open checkpoint the section lists; the field names the verb,
+   * never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 /**
@@ -2072,6 +2123,10 @@ export interface BusWorkMineAgentSession {
   at: string;
   /** True when the session's queue could not be read — its `status`, `jobId` and `queueStatus` are last observed, never fresh. */
   queueError: boolean;
+  /** The resume surface that clears this session — `'session-resume'`
+   * (`phm sessions resume <id>`) — present on every rescheduling session
+   * the section lists; the field names the verb, never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 /**
@@ -2451,7 +2506,7 @@ export function busWorkMineJobAnnotation(
 ): BusWorkMineJob {
   const hold = busWorkFeedJobHold(job, held, coverage);
   return { ...job, addressed, announced, ...hold,
-    ...(hold.claimable === true ? { claim: 'claim-work' as const } : {}),
+    ...(hold.claimable === true ? { act: 'claim-work' as const } : {}),
     holders: busWorkMineHolders(holds, coverage),
     ...(busWorkJobDivergedResult(job) === undefined ? {} : { diverged: true as const }) };
 }
@@ -3397,7 +3452,7 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
         expiresAt: new Date(candidate.expiresAt).toISOString(),
         kind: candidate.kind, from: candidate.from, fromAgent: candidate.fromAgent,
         summary: candidate.summary, held, holder,
-        ...(held === false ? { claim: 'claim-message' as const } : {}),
+        ...(held === false ? { act: 'claim-message' as const } : {}),
       };
     }),
     truncated: nextCandidates.length > WORK_MINE_NEXT_MAX,
@@ -3416,7 +3471,7 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
         expiresAt: new Date(candidate.expiresAt).toISOString(),
         from: candidate.from, fromAgent: candidate.fromAgent,
         summary: candidate.summary, held, holder,
-        claim: 'handoff-receive' as const,
+        act: 'handoff-receive' as const,
       };
     }),
     truncated: openHandoffs.length > WORK_MINE_HANDOFFS_MAX,
@@ -4792,7 +4847,8 @@ function orgOutboxSection(options: BusWorkMineOptions, contains: string | undefi
       if (seen.has(id)) continue;
       seen.add(id);
       events.push({ id, revision: entry.revision, roleId: role.id, tier: role.tier,
-        status: edit.after?.status ?? 'retired', actor: entry.proposal.actor, at: entry.at });
+        status: edit.after?.status ?? 'retired', actor: entry.proposal.actor, at: entry.at,
+        act: 'org-sync-apply' as const });
     }
   }
   const filtered = events.filter(event => {
@@ -4880,13 +4936,17 @@ function sessionsSection(options: BusWorkMineOptions, contains: string | undefin
   return { status: 'ok', source, matched,
     unreadable: list.unreadable?.length ?? 0,
     truncated: list.truncated || matched > WORK_MINE_SESSIONS_MAX,
-    sessions: open.slice(0, WORK_MINE_SESSIONS_MAX).map(entry => ({
-      job: entry.job, attempt: entry.attempt, revision: entry.revision, at: entry.at,
-      lane: entry.lane, model: entry.model, minTier: entry.minTier, repo: entry.repo,
-      signal: entry.signal.kind, pressure: handoffPressure(entry.signal), needs: [...entry.needs],
-      head: entry.head,
-      resumeBy: new Date(Date.parse(entry.at) + SESSION_RESUME_WINDOW_MS).toISOString(),
-    })) };
+    sessions: open.slice(0, WORK_MINE_SESSIONS_MAX).map(entry => {
+      const pressure = handoffPressure(entry.signal);
+      return {
+        job: entry.job, attempt: entry.attempt, revision: entry.revision, at: entry.at,
+        lane: entry.lane, model: entry.model, minTier: entry.minTier, repo: entry.repo,
+        signal: entry.signal.kind, pressure, needs: [...entry.needs],
+        head: entry.head,
+        resumeBy: new Date(Date.parse(entry.at) + SESSION_RESUME_WINDOW_MS).toISOString(),
+        act: pressure ? 'session-handoff-failover' : 'session-handoff-plan',
+      };
+    }) };
 }
 
 /** The `subagents` section's `--contains` haystack: the record's scrubbed
@@ -5480,7 +5540,7 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       const claimable = job.claimable === null ? 'unknown' : job.claimable ? 'yes' : 'no';
       lines.push(`  ${job.id} ${job.status}${title === '' ? '' : ` "${title}"`}` +
         `${detail === '' ? '' : ` detail="${detail}"`} ` +
-        `claimable=${claimable}${job.claim === undefined ? '' : ` claim=${job.claim}`} addressed=${job.addressed} announced=${job.announced} owner=${job.owner} repo=${job.repo}` +
+        `claimable=${claimable}${job.act === undefined ? '' : ` act=${job.act}`} addressed=${job.addressed} announced=${job.announced} owner=${job.owner} repo=${job.repo}` +
         `${job.priority === undefined ? '' : ` priority=${job.priority}`}${busWorkJobDispatch(job.dispatch)} ` +
         `free=${keys(job.freeKeys)} held=${keys(job.heldKeys)} holders=${mineHolders(job.holders)} post=${job.postId}` +
         `${job.statusId === null ? '' : ` status=${job.statusId}`}${busWorkJobResultSuffix(job)}` +
@@ -5547,7 +5607,7 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       const held = item.held === null ? 'unknown' : item.held ? 'yes' : 'no';
       const holder = item.holder === null ? '' : ` holder=${item.holder}`;
       lines.push(`  [${item.priority} ${item.kind} id=${item.id} from ${from} to ${item.to}] ${item.summary} ` +
-        `held=${held}${holder}${item.claim === undefined ? '' : ` claim=${item.claim}`} expires=${item.expiresAt}`);
+        `held=${held}${holder}${item.act === undefined ? '' : ` act=${item.act}`} expires=${item.expiresAt}`);
     }
   }
 
@@ -5562,7 +5622,7 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       const held = item.held === null ? 'unknown' : item.held ? 'yes' : 'no';
       const holder = item.holder === null ? '' : ` holder=${item.holder}`;
       lines.push(`  [${item.priority} handoff id=${item.id} task=${item.taskId} from ${from} to ${item.to}] ${item.summary} ` +
-        `held=${held}${holder}${item.claim === undefined ? '' : ` claim=${item.claim}`} expires=${item.expiresAt}`);
+        `held=${held}${holder}${item.act === undefined ? '' : ` act=${item.act}`} expires=${item.expiresAt}`);
     }
   }
 
@@ -5731,7 +5791,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       lines.push(`  ${session.job} rev=${session.revision} attempt=${session.attempt} at=${session.at} ` +
         `lane=${session.lane} model=${session.model} tier=${session.minTier} repo=${session.repo} ` +
         `signal=${session.signal}${session.pressure ? ' pressure' : ''} needs=${needs} ` +
-        `head=${session.head} resumeBy=${session.resumeBy}`);
+        `head=${session.head} resumeBy=${session.resumeBy}` +
+        `${session.act === undefined ? '' : ` act=${session.act}`}`);
     }
   }
 
@@ -5798,7 +5859,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       `${orgOutbox.truncated ? '+truncated' : ''} source=${orgOutbox.source}`);
     for (const event of orgOutbox.events) {
       lines.push(`  [org-membership id=${event.id} rev=${event.revision} role=${event.roleId} ` +
-        `${event.tier} ${event.status} actor=${event.actor}] at=${event.at}`);
+        `${event.tier} ${event.status} actor=${event.actor}] at=${event.at}` +
+        `${event.act === undefined ? '' : ` act=${event.act}`}`);
     }
   }
 
@@ -5817,8 +5879,10 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       lines.push(`seats=${seats.matched} shown=${seats.seats.length}${seats.truncated ? '+truncated' : ''}`);
       for (const seat of seats.seats) {
         const refs = seat.handoffs.map(h => `${h.work.kind}:${h.work.ref}`).join(' ');
+        const act = seat.handoffs.length === 0 || seat.handoffs[0]!.act === undefined
+          ? '' : ` act=${seat.handoffs[0]!.act}`;
         lines.push(`  seat=${seat.seatId} participant=${seat.participantId} state=${seat.state} ` +
-          `handoffs=${seat.handoffs.length}${refs === '' ? '' : ` ${mineField(refs, 400)}`}`);
+          `handoffs=${seat.handoffs.length}${refs === '' ? '' : ` ${mineField(refs, 400)}`}${act}`);
       }
     }
     const notices = seats.notices;
@@ -5833,7 +5897,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
             `participant=${notice.participantId ?? 'unknown'} state=${notice.state ?? 'unknown'} ` +
             `work=${notice.work.kind}:${mineField(notice.work.ref, 200)} owed=${notice.owed.join(',')} ` +
             `bus=${notice.bus ?? 'untried'} owner=${notice.owner ?? 'untried'} ` +
-            `created=${notice.createdAt ?? 'unknown'}]`);
+            `created=${notice.createdAt ?? 'unknown'}]` +
+            `${notice.act === undefined ? '' : ` act=${notice.act}`}`);
         }
       }
     }
@@ -5855,7 +5920,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
             : 'awaiting=reply';
         const jobs = item.jobIds.length === 0 ? '' : ` jobs=${mineField(item.jobIds.join(','), 200)}`;
         lines.push(`  [${item.kind} id=${item.postId} thread=${item.threadId} channel=${item.channelId}] ` +
-          `"${item.text}" ${facts} author=${item.authorId}${jobs} created=${item.createdAt}`);
+          `"${item.text}" ${facts} author=${item.authorId}${jobs} created=${item.createdAt}` +
+          `${item.act === undefined ? '' : ` act=${item.act}`}`);
       }
     }
   }
@@ -5914,7 +5980,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         if (item.checkpoint === true) facts.push('checkpoint');
         if (item.worktree !== undefined) facts.push(`worktree=${mineField(item.worktree, 120)}`);
         if (item.note !== undefined) facts.push(`"${mineField(item.note, 120)}"`);
-        lines.push(`  [trail ${item.claimKey}] ${facts.join(' ')}${job}`);
+        lines.push(`  [trail ${item.claimKey}] ${facts.join(' ')}${job}` +
+          `${item.act === undefined ? '' : ` act=${item.act}`}`);
       }
     }
   }
@@ -5933,7 +6000,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         const queue = session.queueStatus === null ? '' : ` queue=${session.queueStatus}`;
         lines.push(`  ${session.id} agent=${session.agentId} v${session.agentVersion} ` +
           `env=${session.environmentId} turn=${session.turn}${job}${queue} at=${session.at}` +
-          `${session.queueError ? ' queue-unreadable' : ''}`);
+          `${session.queueError ? ' queue-unreadable' : ''}` +
+          `${session.act === undefined ? '' : ` act=${session.act}`}`);
       }
     }
   }

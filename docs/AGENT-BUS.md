@@ -2529,7 +2529,7 @@ key; newest 50 shown, `open` keeps the true total) annotated per declared key �
 `freeKeys`/`heldKeys` plus a tri-state
 `claimable` that is `null` whenever hold coverage is `truncated` or `unknown`,
 never a guess — a job whose `claimable` is provably `true` also carries
-`claim:'claim-work'`, naming the `work claim --job`/`work claim-next`
+`act:'claim-work'`, naming the `work claim --job`/`work claim-next`
 surface that acts on it (absent on held or unknown-coverage jobs, evidence
 only, never a grant) — and `holders`, the shown live holds on the job's declared keys
 each naming its `claimKey`, owner label, lease expiry and claim class, so the
@@ -2544,7 +2544,7 @@ scan dropped — 0 on a clean or verified-missing store, never fatal the way
 the strict paged walk it replaced failed the whole section on one bad
 row), each carrying its hold state against the message-claim journal and
 the coordination table — `held` is tri-state, `null` whenever either store is
-unreadable, never a guess — and a `claim:'claim-message'` field naming
+unreadable, never a guess — and a `act:'claim-message'` field naming
 `claim message acquire --id` (the verb `work next` wraps atomically) only
 when `held` is provably `false`, so the field names the verb only where the
 item's own hold evidence proves the lease can land — the worker-handoff envelopes addressed to it that
@@ -2564,7 +2564,7 @@ each carrying the envelope `id` those verbs take as `--id`, the raw `to`
 routing label they take as `--to` (a channel-addressed handoff matches only
 its literal `group:<channel>:<topic>` label), the body's
 `taskId`, sender and the same tri-state hold evidence — plus
-`claim:'handoff-receive'` on every listed item, naming the
+`act:'handoff-receive'` on every listed item, naming the
 `fleet handoff-receive --id --to` surface (receiving never consults the
 hold evidence, so the field names the verb, never a grant) — the transport
 dead-letter reports whose ORIGINAL mail named the agent on either side:
@@ -2750,8 +2750,10 @@ empty backlog passed off as fact. `events` lists one row per distinct
 filtered total and `truncated` definitive; each row carries the stable
 envelope `id` (`org-<storeId>-<revision>-<roleId>`, the id the apply
 pass dedupes on), `revision`, `roleId`, `tier`, `status`
-(`edit.after?.status ?? 'retired'`), the proposing `actor` and the
-ledger `at`. The events are planning metadata that grant no execution
+(`edit.after?.status ?? 'retired'`), the proposing `actor`, the
+ledger `at` and `act:'org-sync-apply'` — the `phm fleet org-sync
+--apply` surface that posts the owed delivery, evidence only, never a
+grant. The events are planning metadata that grant no execution
 authority, so the section takes only the filters that provably apply:
 `job`/`key`/`repo` empty it (an org event carries no job citation,
 claim scope or repo), `id` keeps the
@@ -2808,8 +2810,10 @@ config `seatId` (the `--seat` handle
 `phm bots handoff` takes), `participantId`, projected lifecycle `state`
 and its `handoffs` — every live claim key or fenced node job the seat
 still holds as a `bus-claim`/`node-job` record carrying the
-deterministic `handoffId` the apply journal dedupes on plus the claim's
-`branch`/`pr` citations. Beside the pending plan the section carries the
+deterministic `handoffId` the apply journal dedupes on, the claim's
+`branch`/`pr` citations and `act:'seat-handoff-apply'` — the `phm bots
+handoffs --apply` surface that journals the transfer, evidence only,
+never a grant. Beside the pending plan the section carries the
 journaled notice debt — `readSeatHandoffNotices`'s owed set, the same
 ledger the unified inbox's `seats` source lists fleet-wide as
 `seat-notice` items — narrowed to seats the agent denotes through the
@@ -2824,7 +2828,9 @@ the filtered total and
 posted), `seatId`, the roster's `participantId`/`state` — null when the
 seat left the roster and only a literal `seatId` ref can still denote it —
 the held `work`, the `owed` channels, each channel's last recorded
-receipt status and the journaled `createdAt`. The debt read is
+receipt status, the journaled `createdAt` and
+`act:'seat-handoff-apply'` — the same `phm bots handoffs --apply`
+surface the pending records name, evidence only, never a grant. The debt read is
 independent of the plan: a plan failure still attaches the proven rows
 (or the ledger's own `unavailable`), the same degraded-floor rule the
 unified inbox applies, so a corrupt roster never hides owed notices.
@@ -2902,12 +2908,17 @@ object — is `pendingForumPosts`'s skip and never lists, the same emit
 gates the unified inbox's cuts apply. Each item reports `postId`, `threadId`, `channelId`, `kind`
 (`commitment`, `proposal`, `review-request` or `mention`), a scrubbed one-line
 `text` (the commitment summary, proposal title, review-request
-subject or mention body excerpt), `authorId`, and the kind's own fields — a commitment's
+subject or mention body excerpt), `authorId`, the kind's own fields — a commitment's
 `owner`, `deadline` and `status` (`open`/`overdue`), a proposal's
 `decision` (`open`), the `jobIds` job citations a commitment payload
 carries (`jobId`, `reassignedJobId`; empty on proposals,
-review-requests and mentions, which carry no job citation) and the post's
-`createdAt`. The section filters on `job` (a commitment's job
+review-requests and mentions, which carry no job citation), the post's
+`createdAt` and `act` — `'forum-commitment-done'` on a commitment
+(`phm forum commitments --done --id`), `'forum-reply'` on a
+review-request or mention (a same-thread post answers them) — an open
+proposal carries no `act`, being the agent's own post awaiting the
+board's decision with no agent-run verb that settles it, each naming
+the surface that clears the item, evidence only, never a grant. The section filters on `job` (a commitment's job
 citation equals it; proposals, review-requests and mentions never match),
 `contains` (the summary/title/subject/body excerpt plus the commitment deadline
 text — owner, author, reviewer and channel ids keep their own
@@ -3051,8 +3062,12 @@ label rule (its own stalled claims), the agent-supplied `jobId`
 citation, `leaseUntil` — the instant the claim stopped being held, the
 item's pending-since the unified inbox's `since` also reports —
 `heartbeatAt`/`heartbeatAgeMs`, the claimant's scrubbed `note` and
-`worktree`, a `checkpoint` flag when a resumable slot exists, and the
-marker `createdAt`/`updatedAt` stamps, freshest heartbeat first. The
+`worktree`, a `checkpoint` flag when a resumable slot exists, the
+marker `createdAt`/`updatedAt` stamps, freshest heartbeat first and
+`act:'trail-claim'` — the `phm trail claim <claimKey> --owner <agent>`
+pickup surface (`phm trail resume <claimKey>` reads a saved checkpoint
+first), present on every listed marker, evidence only, never a grant.
+The
 section takes the filters a marker can honestly answer — `job` on the
 `jobId` citation (a marker naming none never matches), `contains` on
 the scrubbed note/worktree text (never the claimKey, owner or jobId,
@@ -3097,8 +3112,11 @@ fleet-wide like `sessions`/`subagents`, a session naming an agent
 profile and environment, never a bus identity label. Each item carries
 the `sesn_…` `id` — the `phm sessions resume|show` act handle —
 `agentId`/`agentVersion`/`environmentId`, the last turn's `turn`/
-`jobId`/`queueStatus`, `at` (`updatedAt`), and `queueError` marking
-last-observed state when the queue could not be read. The section takes
+`jobId`/`queueStatus`, `at` (`updatedAt`), `queueError` marking
+last-observed state when the queue could not be read and
+`act:'session-resume'` — the `phm sessions resume <id>` surface that
+clears the rescheduling session, present on every listed session,
+evidence only, never a grant. The section takes
 the filters a session can honestly answer — `job` on the last turn's
 `jobId` (a session with no recorded turn cites no job and never
 matches), `id` on the `sesn_…` id — the item's own id evidence, this
@@ -3208,9 +3226,13 @@ the scan's own journal bound. Each row carries the journal `job` id
 `revision`, the latest revision's `at`, `lane`, `model`, `minTier`,
 `repo`, the latest `signal` kind, `pressure` (the same
 `handoffPressure` verdict `planSessionFailover` applies), the declared
-`needs`, the recorded `head` commit and `resumeBy` — the ISO bound
+`needs`, the recorded `head` commit, `resumeBy` — the ISO bound
 `planSessionResume`'s 24h window enforces, so resume work expires
-there. `source` follows the store read: `missing` is a
+there — and `act`: `'session-handoff-failover'` (`phm checkpoint
+handoff failover <request.json>`) when `pressure` is true,
+`'session-handoff-plan'` (`phm checkpoint handoff plan
+<request.json>`) otherwise, naming the surface that acts on the open
+checkpoint, evidence only, never a grant. `source` follows the store read: `missing` is a
 verified-absent handoffs directory, `available` lists real journals,
 and an uninspectable, unsafe or throwing read reports `unavailable`,
 never an empty list passed off as fact; `unreadable` counts journals

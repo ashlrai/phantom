@@ -6272,8 +6272,8 @@ through the identity-label contract `busWorkFeedOwnerMatcher` applies;
 claims join, and `claimable` is `true` only on a provably free key, `false`
 only when every declared key is provably held, `null` when coverage is
 `truncated` or `unknown` — `busWorkMineJobAnnotation(job, held, coverage,
-addressed, announced?, holds?)` is the exported pure rule. `claim` is the
-`BusWorkMineClaimVerb` naming the surface that acts on a provably claimable
+addressed, announced?, holds?)` is the exported pure rule. `act` is the
+`BusWorkMineActVerb` naming the surface that acts on a provably claimable
 job — `'claim-work'` (`agents bus work claim --job`/`work claim-next`) —
 present only when `claimable` is provably `true`, absent on held or
 unknown-coverage jobs: evidence only, never a grant. `holders` lists
@@ -6400,7 +6400,7 @@ single-lined and clipped like the inbox section, and tri-state `held`:
 rule the unified inbox applies) or a live coordination row blocking
 `queue:<envelope id>` provably covers it, `false` when provably free,
 `null` when hold coverage is unknown — the `holder` label rides along only
-when `held` is `true`, and `claim` carries `'claim-message'` — the
+when `held` is `true`, and `act` carries `'claim-message'` — the
 `agents bus claim message acquire --id` verb `work next` wraps atomically —
 only when `held` is provably `false`, so the field names the verb only where
 the item's own hold evidence proves the lease can land. The ok section reports
@@ -6441,7 +6441,7 @@ agent's own labels), the
 body's `taskId`, `priority`, `ts`, `expiresAt`, raw `from`, resolved
 `fromAgent`, the same scrubbed single-line `summary`, and the same tri-state
 `held`/`holder`: a taken claim or coordination hold is reported as evidence,
-never a gate, because receiving a handoff checks no claims — so `claim`
+never a gate, because receiving a handoff checks no claims — so `act`
 carries `'handoff-receive'` on every listed item, naming the
 `fleet handoff-receive --id --to` surface (the field names the verb, never
 a grant). Section-level
@@ -6800,12 +6800,18 @@ whose latest signal is not `completed`, newest revision first, capped at
 the first 20 shown with `matched` the filtered total and `truncated`
 definitive on both the row cap and the scan's own journal bound. Each
 `BusWorkMineSession` carries the journal `job` id (the
-`phm checkpoint handoff show|resume --job` argument), `attempt`,
+`phm checkpoint handoff show|plan|failover` argument the request names),
+`attempt`,
 `revision`, the latest revision's ISO `at`, `lane`, `model`, `minTier`,
 `repo`, the latest `signal` kind, `pressure` (the same
 `handoffPressure` verdict `planSessionFailover` applies), the declared
-`needs`, the recorded `head` commit and `resumeBy` — the ISO bound
-`planSessionResume`'s 24h window enforces, so resume work expires there.
+`needs`, the recorded `head` commit, `resumeBy` — the ISO bound
+`planSessionResume`'s 24h window enforces, so resume work expires there —
+and `act`, the `BusWorkMineActVerb` naming the planning surface:
+`'session-handoff-failover'` (`phm checkpoint handoff failover
+<request.json>`) when `pressure` is true, `'session-handoff-plan'`
+(`phm checkpoint handoff plan <request.json>`) otherwise, present on
+every listed checkpoint — evidence only, never a grant.
 `source` follows the store read: `missing` is a verified-absent
 handoffs directory (verified-empty `ok`, never fabricated),
 `available` lists real journals, and an uninspectable, unsafe or
@@ -6946,8 +6952,11 @@ them — capped at `WORK_MINE_ORG_OUTBOX_MAX` with `matched` the true
 filtered total and `truncated` definitive; each row carries the stable
 envelope `id` (`org-<storeId>-<revision>-<roleId>`, the id the apply
 pass dedupes on), `revision`, `roleId`, `tier`, `status`
-(`edit.after?.status ?? 'retired'`), the proposing `actor` and the
-ledger `at`. The events are planning metadata that grant no execution
+(`edit.after?.status ?? 'retired'`), the proposing `actor`, the
+ledger `at` and `act` — `'org-sync-apply'`
+(`phm fleet org-sync --apply`), the drain surface that posts the
+pending delivery, present on every listed event — evidence only,
+never a grant. The events are planning metadata that grant no execution
 authority, so the section takes only the filters that provably apply:
 `job`/`key`/`repo` empty it (an org event carries no job citation,
 claim scope or repo), `id` keeps the
@@ -7003,7 +7012,11 @@ total and `truncated` definitive. A `BusWorkMineSeat` carries `seatId` (the
 `--seat` handle `phm bots handoff` takes), `participantId`, the projected
 lifecycle `state` and `handoffs` — each a `BusWorkMineSeatHandoff` with the
 deterministic `handoffId` the apply journal dedupes on, the held `work`
-(`node-job` queue id or `bus-claim` claim key), `branch` and `pr`. Seat
+(`node-job` queue id or `bus-claim` claim key), `branch`, `pr` and `act` —
+`'seat-handoff-apply'` (`phm bots handoffs --apply`, or `phm bots handoff
+--seat <seatId> --apply` per seat), the drain surface that clears the
+record, present on every listed handoff — evidence only, never a grant.
+Seat
 handoffs are agent work, never owner-blocking, and the read never releases
 or applies. `options.seats` (`SeatOptions`) overrides the plan read's home,
 runs, clock, fleet root, quota reader and node store; `fleetRoot`, `runs`
@@ -7037,7 +7050,9 @@ source:'ok'|'missing', matched, notices, truncated, skipped}` lists each
 owed `BusWorkMineSeatNotice` — `handoffId` (the journal dedupe id and
 the bus notice's envelope id when posted), `seatId`, roster
 `participantId`/`state`, the held `work`, the `owed` channels, each
-channel's last recorded receipt status and the journaled `createdAt` —
+channel's last recorded receipt status, the journaled `createdAt` and
+`act` — `'seat-handoff-apply'`, the same drain surface the pending
+records name, since the next eligible apply retries the owed notice —
 newest stamp first with unstamped records last in journal order, the
 first 20 shown with `matched` the filtered total, `truncated` definitive
 and `skipped` the read's verified damaged-record count; an absent
@@ -7111,9 +7126,16 @@ mention body excerpt),
 `authorId`, the commitment's `owner`/`deadline`/`status`
 (`open`/`overdue`), a proposal's `decision` (`open`), the `jobIds` job
 citations a commitment payload carries (`jobId`, `reassignedJobId`; empty
-on proposals, review-requests and mentions, which carry no job citation)
-and the
-post's `createdAt`. The section filters on `job` (a commitment's job
+on proposals, review-requests and mentions, which carry no job citation),
+the
+post's `createdAt` and `act` — the `BusWorkMineActVerb` naming the forum
+outcome: `'forum-commitment-done'` (`phm forum commitments --done --id
+<postId> --author <authorId>`) on a commitment, `'forum-reply'` (`phm
+forum reply`, the same-thread post that answers a review request or
+replies to a mention) on a review-request or mention — an open proposal
+carries no `act`, since it is the agent's own post awaiting the board's
+decision and no agent-run verb settles it — evidence only, never a
+grant. The section filters on `job` (a commitment's job
 citation equals it; proposals, review-requests and mentions never match),
 `contains` (the summary/title/subject/body excerpt plus commitment
 deadline text —
@@ -7280,8 +7302,12 @@ agent under the digest's label rule (its own stalled claims), the
 agent-supplied `jobId` citation, `leaseUntil` — the instant the claim
 stopped being held, the item's pending-since the unified inbox's `since`
 also reports — `heartbeatAt`/`heartbeatAgeMs`, the claimant's scrubbed
-`note`/`worktree`, a `checkpoint` flag when a resumable slot exists, and
-the marker `createdAt`/`updatedAt` stamps, freshest heartbeat first (the
+`note`/`worktree`, a `checkpoint` flag when a resumable slot exists, the
+marker `createdAt`/`updatedAt` stamps and `act` — `'trail-claim'`
+(`phm trail claim <claimKey> --owner <agent>`; `phm trail resume
+<claimKey>` reads a saved checkpoint first), the pickup surface every
+expired marker names, present on every listed marker — evidence only,
+never a grant — freshest heartbeat first (the
 `readTrailClaims` order). The section keeps the first 20 with `matched`
 the true total, `truncated` definitive across both the display cap and
 the scan's own `TRAIL_MAX_CLAIMS` bound, `source` `missing` on a
@@ -7335,8 +7361,11 @@ environment, never a bus identity label. A `BusWorkMineAgentSession`
 carries the `sesn_…` `id` — the `phm sessions resume|show` act handle —
 `agentId`/`agentVersion`/`environmentId`, the last turn's `turn`/
 `jobId`/`queueStatus` (the `--job` citation and the `--key` feed join's
-seat), `at` (`updatedAt`, the `since`/`before` bound) and `queueError`
-marking last-observed state when the queue could not be read. The
+seat), `at` (`updatedAt`, the `since`/`before` bound), `queueError`
+marking last-observed state when the queue could not be read and `act` —
+`'session-resume'` (`phm sessions resume <id>`), the surface that clears
+the rescheduling session, present on every listed session — evidence
+only, never a grant. The
 section keeps the newest 20 by `updatedAt` (id breaks ties) with
 `matched` the filtered total and `truncated` the row cap; `source` is
 `missing` on a verified-absent sessions dir and `degraded` counts
