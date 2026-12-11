@@ -7810,12 +7810,17 @@ conjunctive when both are set — and `wakes` keep hints whose resolved
 referent provably scopes to the repo (claim-holder hints through the
 statuses `repo`, `bus.send` hints through `busBodyRepoMatch`), while
 `forum`/`subagents`/`orgOutbox`/`board` come back honestly empty the
-same way they do under `key`. `channels`, `sendGate`, `busMirror`, the
-`threads`/`awaiting`/`blocked` conversation sections and `claimDrift`
-stay whole — the shared conversations, registry and drift reads expose
-no repo-scoped filter a row's repo scope could be proven through — the
-same "unknown stays unfiltered" rule every section-scoped filter
-follows. Every count stays the filtered total, and a repo nothing on
+same way they do under `key`. The `threads`/`awaiting`/`blocked`
+conversation sections pass the normalized repo into the one shared
+`readAgentConversations` query's `repo` — the same `busBodyRepoMatch`
+verdict decomposed over each member message's verbatim `repo` slug and
+declared claim keys, so a thread survives only when a member message's
+body provably scopes to the repo, the same whole-thread member match
+`agents conversations --repo` applies — while `channels`, `sendGate`,
+`busMirror` and `claimDrift` stay whole — the shared registry and drift
+reads expose no repo-scoped filter a row's repo scope could be proven
+through — the same "unknown stays unfiltered" rule every
+section-scoped filter follows. Every count stays the filtered total, and a repo nothing on
 the bus carries is an honest empty match, never an error and never a
 widened one. `busWorkMineRepoKey(options)` is the exported normalizer
 every repo-scoped section shares — `options.repo` through

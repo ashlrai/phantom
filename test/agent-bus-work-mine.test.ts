@@ -5903,12 +5903,18 @@ describe('readBusWorkMine', () => {
     expect(result.wakes).toMatchObject({ status: 'ok', matched: 1 });
     if (result.wakes.status !== 'ok') throw new Error('unreachable');
     expect(result.wakes.wakes.map(row => row.id)).toEqual(['res-keyed']);
-    // The note-free/res-keyed thread survives on its repo-proving member
-    // while repo-less exchanges stay whole — the conversations read
-    // exposes no repo-scoped filter.
-    expect(result.threads).toEqual(all.threads);
-    expect(result.awaiting).toEqual(all.awaiting);
-    expect(result.blocked).toEqual(all.blocked);
+    // The three thread sections share the conversations read's repo
+    // filter: a thread survives only when a member body provably scopes
+    // to a/b — the ghost a/b post's ask to atlas and atlas's own a/b
+    // announcement ask — while the c/d threads and every repo-less
+    // exchange (the handoff, the claimable work) drop.
+    expect(result.threads).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.threads.status !== 'ok') throw new Error('unreachable');
+    expect(result.threads.items.map(item => item.id)).toEqual(['job:RQ-R-MINE']);
+    expect(result.awaiting).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.awaiting.status !== 'ok') throw new Error('unreachable');
+    expect(result.awaiting.items.map(item => item.id)).toEqual(['job:RQ-R-ANN-IN']);
+    expect(result.blocked).toMatchObject({ status: 'ok', matched: 0 });
     // The fleet-wide context sections stay whole; the no-repo-evidence
     // pending sections report honestly empty — 'ok' or the verified-empty
     // 'missing' each section's own read state uses.

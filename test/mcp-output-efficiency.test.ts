@@ -442,10 +442,10 @@ describe('native MCP tool inventory', () => {
     expect(agentBusDeadLettersBytes).toBeLessThanOrEqual(13702);
     const agentBusConversations = addedTools.find(tool => tool.name === 'ashlr_agent_bus_conversations')!;
     const agentBusConversationsBytes = Buffer.byteLength(JSON.stringify(agentBusConversations)) + 1;
-    // ashlr_agent_bus_conversations measured 11,168 bytes with its comma
-    // after its description and schema gained the claim-key `key` filter;
-    // no headroom.
-    expect(agentBusConversationsBytes).toBeLessThanOrEqual(11168);
+    // ashlr_agent_bus_conversations measured 11,921 bytes with its comma
+    // after its description and schema gained the repo scope filter; no
+    // headroom.
+    expect(agentBusConversationsBytes).toBeLessThanOrEqual(11921);
     const agentBusMessages = addedTools.find(tool => tool.name === 'ashlr_agent_bus_messages')!;
     const agentBusMessagesBytes = Buffer.byteLength(JSON.stringify(agentBusMessages)) + 1;
     // ashlr_agent_bus_messages measured 10,326 bytes with its comma after its
@@ -512,9 +512,10 @@ describe('native MCP tool inventory', () => {
     expect(agentBusBotBytes).toBeLessThanOrEqual(2739);
     const agentBusThread = addedTools.find(tool => tool.name === 'ashlr_agent_bus_thread')!;
     const agentBusThreadBytes = Buffer.byteLength(JSON.stringify(agentBusThread)) + 1;
-    // ashlr_agent_bus_thread measured 11,188 bytes with its comma after its
-    // key claim-overlap filter joined the argument set (#12826); no headroom.
-    expect(agentBusThreadBytes).toBeLessThanOrEqual(11188);
+    // ashlr_agent_bus_thread measured 12,137 bytes with its comma after
+    // its description and schema gained the repo scope filter; no
+    // headroom.
+    expect(agentBusThreadBytes).toBeLessThanOrEqual(12137);
     const agentBusSessionHandoff = addedTools.find(tool => tool.name === 'ashlr_agent_bus_session_handoff')!;
     const agentBusSessionHandoffBytes = Buffer.byteLength(JSON.stringify(agentBusSessionHandoff)) + 1;
     // ashlr_agent_bus_session_handoff measured 2,274 bytes with its comma; no headroom.

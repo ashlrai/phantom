@@ -124,7 +124,8 @@ describe('ashlr_agent_bus_conversations registration', () => {
         channel: { type: 'string' }, topic: { type: 'string' }, priority: { type: 'string' },
         from: { type: 'string' }, excludeFrom: { type: 'string' }, to: { type: 'string' },
         with: { type: 'string' }, thread: { type: 'string' }, bodyKind: { type: 'string' },
-        result: { type: 'string' }, kind: { type: 'string' }, limit: { type: 'integer' },
+        result: { type: 'string' }, kind: { type: 'string' }, key: { type: 'string' },
+        repo: { type: 'string' }, limit: { type: 'integer' },
       },
     });
   });
@@ -148,6 +149,8 @@ describe('ashlr_agent_bus_conversations argument gates', () => {
       { from: 'has space' }, { excludeFrom: '' }, { to: 5 },
       { with: 'has space' }, { with: 'agent:peer' }, // `with` without `agent` — nothing to narrow
       { thread: 'has space' }, { thread: '' }, { bodyKind: 'has space' }, { bodyKind: 5 },
+      { key: 'has space' }, { key: '' }, { key: 5 }, { key: 'queue:' },
+      { repo: 'has space' }, { repo: '' }, { repo: 'a/b/c' }, { repo: 5 }, { repo: null },
     ];
     for (const args of bad) {
       const result = await callNativeTool(NAME, args);
@@ -285,6 +288,15 @@ describe('ashlr_agent_bus_conversations read', () => {
     // waitingOn keeps the waiting threads one agent owes a reply on.
     expect(await ids({ waitingOn: 'nova' })).toEqual(['cv-7']);
     expect(await ids({ waitingOn: 'claude' })).toEqual([]);
+    // repo keeps the threads a member body provably scopes to — cv-1's
+    // work.post declares repo:ashlrai/phantom in claimKeys; the queue:-
+    // keyed, malformed-keyed and repo-less threads never match, and the
+    // slug normalizes case like every sibling --repo read.
+    expect(await ids({ repo: 'ashlrai/phantom' })).toEqual(['job:RQ-CONV1']);
+    expect(await ids({ repo: 'AshlrAI/Phantom' })).toEqual(['job:RQ-CONV1']);
+    expect(await ids({ repo: 'other/project' })).toEqual([]);
+    expect(await ids({ repo: 'ashlrai/phantom', job: 'RQ-CONV1' })).toEqual(['job:RQ-CONV1']);
+    expect(await ids({ repo: 'ashlrai/phantom', job: 'RQ-CONV2' })).toEqual([]);
     // The page bound: matched still reports the true filtered total.
     const page = payload(await callNativeTool(NAME, { limit: 2 }));
     expect((page['conversations'] as ThreadRow[]).map(thread => thread.id)).toEqual(['cv-7', 't-freeze']);
