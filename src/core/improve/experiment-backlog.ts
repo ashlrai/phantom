@@ -95,7 +95,19 @@
  *    completedPerArm precondition is recorded) and a live cohort
  *    where exactly one arm shows zero completed verdicts (in-flight
  *    work, a window-edge artifact or a starving partition — verified,
- *    never guessed).
+ *    never guessed). The same stamped cohort is also joined
+ *    queue-side through queueStampCoverageFor
+ *    (src/core/improve/experiment-observe.ts — the evidence
+ *    'phm improve experiment observe <id>' reports as
+ *    queue_stamps): a stamped router-queue.md line whose dispatched
+ *    job shows execution rows but no ab=<id> row in the jobs tail is
+ *    unlabeled_dispatched — the label pair never reached the ledger,
+ *    so the outcome is invisible to every arm fold while the
+ *    live-exposure cell still counts the labeled share as 'flowing'.
+ *    The queue-stamps cell reports that partial loss as its own
+ *    item — the queue-side integrity check the arm-labels cell is
+ *    for rows that kept ab= but drifted arm= off the stamped
+ *    vocabulary.
  *
  *  - Store health. A journal readExperimentJournal cannot verify —
  *    corrupt chain, unreadable, not a file, over the 8 MiB cap — means
@@ -179,6 +191,10 @@ import {
   readPolicyDocumentStore,
   type PolicyDocumentStoreRead,
 } from './policy-documents.js';
+import {
+  queueStampCoverageFor,
+  type ExperimentQueueStampCoverage,
+} from './experiment-observe.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; event cells are bounded by kind × outcome, stalled cells by live experiments. */
@@ -1058,6 +1074,72 @@ function armLabelAnomalyAssessment(
   };
 }
 
+interface QueueStampAssessment {
+  priority: 3;
+  title: string;
+  prompt: string;
+}
+
+/**
+ * The queue-stamp coverage cell, assessed from the same stamped cohort
+ * joined queue-side — the evidence experiment-observe.ts computes as
+ * evidence.queue_stamps for one experiment, folded here for every
+ * measurable live experiment in one pass. A stamped router-queue.md
+ * line names a job the stamp writer labeled ab=<id>; when that job's
+ * retained jobs-ledger rows show dispatch committed (claim, launch,
+ * finish, outcome — the same executed-event vocabulary the stamp
+ * writer and observe read apply) yet NO row carries ab=<id>, the
+ * label pair never reached the ledger: dispatchd's metric() attr copy
+ * predates the attribute, the attrs envelope was stripped between
+ * queue parse and metric write, or the queue line was hand-edited.
+ * Those outcomes are invisible to foldExperimentArms and
+ * observeExperiment's completedPerArm — the measured cohort
+ * undercounts, and if the loss correlates with arm or outcome the
+ * observedDelta expand reads is biased. The live-exposure cell cannot
+ * see this: it counts labeled jobs only, so partial loss still reads
+ * 'flowing'. Returns null when the queue or jobs tail did not read
+ * (unknown stays unknown — never a guessed zero) or every dispatched
+ * stamped job kept its label.
+ */
+async function queueStampCoverageAssessment(
+  measurable: readonly ExperimentLiveExposure[],
+  runsDir: string,
+): Promise<QueueStampAssessment | null> {
+  const coverage = await queueStampCoverageFor({
+    experimentIds: new Set(measurable.map((e) => e.id)),
+    runsDir,
+  }).catch(() => null);
+  if (coverage === null) return null;
+  const lossy: { exposure: ExperimentLiveExposure; c: ExperimentQueueStampCoverage }[] = [];
+  for (const e of measurable) {
+    const c = coverage.get(e.id);
+    if (c === undefined || c.queue_state !== 'read') continue;
+    if (c.unlabeled_dispatched !== null && c.unlabeled_dispatched > 0) {
+      lossy.push({ exposure: e, c });
+    }
+  }
+  if (lossy.length === 0) return null;
+  const totalLost = lossy.reduce((n, l) => n + l.c.unlabeled_dispatched!, 0);
+  const listed = lossy.slice(0, 8).map(({ exposure: e, c }) => {
+    const id = EXPERIMENT_ID_RE.test(e.id) ? fieldText(e.id, 64) : '<unprintable id>';
+    return `${id} (${kindText(e.kind)}, ${e.state}; ${c.unlabeled_dispatched} of ${c.dispatched_jobs} dispatched stamped job(s) carry no ab= row — ${c.stamped_jobs} stamped, ${c.labeled_jobs} labeled)`;
+  });
+  const rest = lossy.length - Math.min(8, lossy.length);
+  return {
+    priority: 3,
+    title: `Runtime-policy stamped work lost its ab= labels before the jobs ledger (${lossy.length} experiment(s), ${totalLost} job(s))`,
+    prompt: [
+      `Phantom's improve.experiment.v1 runtime-policy track shows stamped queue work whose arm labels never reached the jobs ledger: ${totalLost} dispatched job(s) across ${lossy.length} live experiment(s) carry no ab=<id> row — ${listed.join('; ')}${rest > 0 ? `; and ${rest} more` : ''}.`,
+      '',
+      `The label pair is written in exactly one place: the daemon's off-tick 'experiment-stamp' job (src/core/improve/experiment-stamp.ts syncExperimentStamps → src/core/improve/activation.ts experimentArmForTask) stamps ab=<experimentId> arm=<candidate|control> onto READY/CLAIMED router-queue.md lines, and dispatchd's metric() copies the pair verbatim onto every metrics/jobs.jsonl row it writes for the job (contrib/mac/dispatchd.py). queueStampCoverageFor (src/core/improve/experiment-observe.ts — the same join 'phm improve experiment observe <id>' reports as evidence.queue_stamps) reads router-queue.md for lines still carrying ab=<id> and joins each stamped job id against the retained jobs tail: a stamped job with an execution-or-terminal row but no row carrying ab=<id> is unlabeled_dispatched — dispatch committed the job yet the label never landed.`,
+      '',
+      `Why it matters: those outcomes are invisible to src/core/router/experiment-arms.ts's per-(ab, arm) tallies and observeExperiment's completedPerArm — the measured cohort undercounts, and if the loss correlates with arm or outcome the observedDelta the expand transition reads is biased rather than merely smaller. The live-exposure cell cannot see this: it counts labeled jobs only, so partial loss still reports 'flowing' — this cell is the queue-side integrity check that verdict lacks, the same class the arm-labels cell covers for rows that DID keep ab= but drifted arm= off the stamped vocabulary.`,
+      '',
+      `Coverage is a snapshot lower bound: router-queue.md holds only lines still present, so stamped work whose queue line was consumed after dispatch ages out of this join — unlabeled_dispatched undercounts rather than invents, and a truncated jobs tail makes every count a lower bound too. Verify before changing anything: 'phm improve experiment observe <id>' prints the same queue_stamps block per experiment; check whether the affected jobs' queue lines still carry ab=/arm= (a hand edit or a partial stamp write), whether dispatchd's metric() attr copy ran for those jobs (a dispatcher predating the attribute copy writes unlabeled rows by design), and whether the losses cluster on one arm — an arm-correlated loss biases the delta, a uniform loss only shrinks n. jobs.jsonl is append-only evidence and is never repaired, so the fix belongs on the queue-line or dispatch side. ${NO_CHANGE}`,
+    ].join('\n'),
+  };
+}
+
 interface NoJobSurfaceAssessment {
   priority: 3;
   title: string;
@@ -1435,6 +1517,23 @@ export async function experimentBacklogItems(opts: ExperimentBacklogItemsOptions
             prompt: anomaly.prompt,
             area: 'improve-experiment',
             priority: anomaly.priority,
+            ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+          });
+        }
+        // Queue-stamp coverage: the same stamped cohort joined
+        // queue-side. A stamped line whose dispatched job never got an
+        // ab= row is cohort evidence invisible to every ledger fold —
+        // partial label loss the live-exposure cell's labeled-job count
+        // cannot see. Current-state evidence like its siblings: it
+        // emits on the recorded join itself, no recurrence bar.
+        const stampLoss = await queueStampCoverageAssessment(measurable, runsDir);
+        if (stampLoss !== null) {
+          liveItems.push({
+            id: fixedItemId('queue-stamps', repo),
+            title: stampLoss.title.slice(0, MAX_TITLE_CHARS),
+            prompt: stampLoss.prompt,
+            area: 'improve-experiment',
+            priority: stampLoss.priority,
             ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
           });
         }
