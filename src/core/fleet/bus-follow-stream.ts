@@ -7,8 +7,9 @@ import { BUS_PRIORITIES, BUS_PROTOCOL_KINDS, isTopicPattern, protocolOf, topicMa
   type BusEnvelope, type BusPriority, type BusProtocolKind } from './bus-envelope.js';
 import { agentChannelNameSchema, agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry } from '../agents/bus-identity.js';
 import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
-import { busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, busBodyThread, parseClaimKey,
+import { busBodyClaimKeyMatch, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, busBodyThread, parseClaimKey,
   WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { busWorkFeedRepoKey } from '../agents/bus-work-feed-read.js';
 
 export const BUS_FOLLOW_MAX_DURATION_MS = 3_600_000;
 export const BUS_FOLLOW_MIN_INTERVAL_MS = 100;
@@ -76,6 +77,24 @@ export interface BusFollowRequest {
    * an invalid request, never a silently widened match; checkpoints still
    * advance past filtered rows exactly like every other filter. */
   key?: string;
+  /** Optional repo filter: only envelopes whose body provably scopes to
+   * this one `owner/name` repo emit — the same `busBodyRepoMatch` verdict
+   * and `busWorkFeedRepoKey` normalization `agents bus inbox --repo`,
+   * `agents bus follow --repo`, `comms bus read|watch --repo`,
+   * `fleet_bus_inbox`'s `repo`, `work feed --repo`, `work statuses
+   * --repo`, `claim list --repo`, `claim-next --repo`, `work mine
+   * --repo`, `dead-letters --repo`, `channel read --repo` and the work
+   * feed's `--repo` apply: a `work.post` body's own `repo` slug equal
+   * case-insensitively, or any claim key the body declares repo-scoped
+   * to it (a `repo:`/`path:`/`pr:` key; a `queue:` key names no repo and
+   * never matches). Bodies naming no repo — notes, contexts, statuses,
+   * wakes, handoffs, claimable work — never match, so "stream only this
+   * repo's traffic" is one filtered follow; the value takes the
+   * owner/name slug grammar `busWorkFeedRepoKey` owns, so a value
+   * outside it is an invalid request, never a silently widened match;
+   * checkpoints still advance past filtered rows exactly like every
+   * other filter. */
+  repo?: string;
   /** Optional sender filter: the same `agentRefAddressMatcher` rule
    * `agents bus inbox --from` and `comms bus read --from` apply — a handle,
    * `agent:` address, stable id or alias resolves through the registry to
@@ -221,6 +240,12 @@ export function validBusFollowRequest(request: BusFollowRequest): boolean {
     // and a malformed key is an invalid request, never a widened match.
     (request.key === undefined ||
       (typeof request.key === 'string' && parseClaimKey(request.key) !== undefined)) &&
+    // `repo` takes the same owner/name slug grammar every bus read's
+    // `--repo` validates — `busWorkFeedRepoKey` normalizes the lowercase
+    // key `busBodyRepoMatch` compares — and a value outside it is an
+    // invalid request, never a widened match.
+    (request.repo === undefined ||
+      (typeof request.repo === 'string' && busWorkFeedRepoKey(request.repo) !== undefined)) &&
     (request.from === undefined || label(request.from)) &&
     (request.excludeFrom === undefined || label(request.excludeFrom)) &&
     (request.with === undefined || label(request.with)) &&
@@ -351,6 +376,9 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
     : { to: agentRefAddressMatcher(request.to!, registry), from: agentRefAddressMatcher(request.with, registry) };
   // The request passed validBusFollowRequest, so the needle is normalized text or absent.
   const containsNeedle = busReadContains(request.contains) ?? undefined;
+  // Same for the repo slug: validation already proved it parses, so the
+  // normalized lowercase key `busBodyRepoMatch` compares is defined here.
+  const repoKey = request.repo === undefined ? undefined : busWorkFeedRepoKey(request.repo);
   const emit = async (record: BusFollowRecord): Promise<boolean> => {
     try { await deps.emit(record); return true; } catch { return false; }
   };
@@ -385,6 +413,7 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
         if (request.inReplyTo !== undefined && !busBodyInReplyToMatch(row.envelope.body, request.inReplyTo)) continue;
         if (request.job !== undefined && !busBodyJobMatch(row.envelope.body, request.job)) continue;
         if (request.key !== undefined && !busBodyClaimKeyMatch(row.envelope.body, request.key)) continue;
+        if (repoKey !== undefined && !busBodyRepoMatch(row.envelope.body, repoKey)) continue;
         if (request.priority !== undefined && row.envelope.priority !== request.priority) continue;
         if (request.kind !== undefined && protocolOf(row.envelope.body)?.kind !== request.kind) continue;
         if (request.topic !== undefined && !topicMatches(request.topic, protocolOf(row.envelope.body)?.topic ?? '')) continue;
