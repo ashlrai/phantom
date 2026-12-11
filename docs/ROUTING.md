@@ -4981,3 +4981,40 @@ runs the same comparison by hand. Each record's `lane_stats` entries
 also carry `merge_queue_known`/`merge_queue_friction_rate` for every
 policy, so the per-lane queue-friction evidence rides the journal
 whatever pick the record names.
+
+A tenth registered policy, `review-load`, ranks the same eligible
+candidates by recorded review attention: for each lane it computes the
+mean recorded Devin review-gate findings count over its
+findings-known cohort outcomes in the request's `(repo, work_class)` —
+the `devin-ai-integration[bot]` item count each standing pull
+request's newest triggered observation pinned to its observed head,
+joined through `review_load` on the outcome fold
+(`foldReviewSignals` over `devin/review-signals.jsonl`). This is the
+review-BURDEN signal `review-acceptance` cannot see: that policy
+scores the cross-model approve/reject verdict while this measures how
+much automated review attention the lane's pull requests attracted —
+findings-heavy heads drew more bot comment and review items, the
+recorded proxy for first-pass cleanliness the merge queue then has to
+work through. The tally runs over every member outcome like the
+sibling evidence fields — review attention is recorded on the PR
+regardless of the job's merge resolution — under the same coverage
+rule `foldReviewLoadOutcomes` applies: a `refused` observation never
+read findings (the gate declined — quota, cap, auth) and a triggered
+row whose findings fetch failed carries `findings` null, so both are
+recorded non-measurements that contribute nothing, and an outcome
+with no joined observation stays unknown — never scored as clean or
+findings-bearing. A lane is evidenced only when at least `minSupport`
+(3) of its cohort outcomes carry a findings-known triggered
+observation; lanes below that bar stay unranked, and the policy
+reports `insufficient_support` (`no_review_load_evidence`) when no
+eligible lane reaches the bar, never a guessed pick. The lowest
+recorded mean wins, live keeps ties, and a disagreement means an
+evidenced lane strictly undercut the live lane's recorded review
+findings. Its evidence is the outcome fold the sync already reads, so
+`route-shadow-eval-sync` evaluates it beside `class-failure-avoidance`
+on every request — no separate journal — and `phm route shadow eval
+--policy review-load` runs the same comparison by hand. Each record's
+`lane_stats` entries also carry
+`review_load_known`/`review_findings_mean` for every policy, so the
+per-lane review-load evidence rides the journal whatever pick the
+record names.
