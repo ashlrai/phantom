@@ -4707,7 +4707,9 @@ and `JobView.claimedBy` names the node whose live session can still act on a run
 `DriveNodes.jobOutcome(jobId, owner)` is the read-only counterpart `phm node
 result` serves: a `JobOutcome` (`pending | running | completed | absent`) with
 `result`, `completedBy` and `completedAt` for an accepted completion,
-`claimedBy` for a live running claim and `producerWithdrawn` for a producer
+`claimedBy` and `expiresAt` (that claim's lease expiry — the same pair
+`withdraw`'s `held`, pull's `heldClaims` and `leave`'s fenced list report)
+for a live running claim and `producerWithdrawn` for a producer
 fence. The owner match is `withdraw`'s, so another scope's job answers
 `absent`; the read never mutates state or exposes fencing tokens.
 `QueueJobV1.enqueuedAt` stamps each job's enqueue time in witness-clock

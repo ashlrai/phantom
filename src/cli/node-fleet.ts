@@ -1671,7 +1671,18 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       return `job ${jobId}: absent (no such job in this owner scope)${note}`;
     }
     if (state === 'pending') return `job ${jobId}: pending${waited}${fix}`;
-    if (state === 'running') return `job ${jobId}: ${jobStateWords({ state, claimedBy: out['claimedBy'] as string | undefined })}${fix}`;
+    if (state === 'running') {
+      // A live claim names its lease expiry beside the claimant — the same
+      // "retry after T" withdraw's held, pull's heldClaims and leave's fenced
+      // report — so a stuck job reads as renewing or about to free, never a
+      // bare claimant. Only an actionable claim carries it; a lapsed one
+      // reads "no live claim" exactly as before.
+      const claimedBy = out['claimedBy'] as string | undefined;
+      const expiresAt = typeof out['expiresAt'] === 'number' ? out['expiresAt'] : null;
+      const who = claimedBy === undefined ? 'running (no live claim)'
+        : `running (claimed by ${claimedBy}${expiresAt === null ? '' : `, lease until ${new Date(expiresAt).toISOString()}`})`;
+      return `job ${jobId}: ${who}${fix}`;
+    }
     const head = out['producerWithdrawn'] === true ? 'withdrawn by the producer'
       : `completed by ${String(out['completedBy'] ?? 'unknown')}`;
     const when = typeof out['completedAt'] === 'number' ? ` at ${new Date(out['completedAt']).toISOString()}` : '';

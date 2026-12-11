@@ -2103,7 +2103,7 @@ describe('result: read-only owner-scoped outcome', () => {
     const claim = f.a.pull(worker)!.claim;
     expect(claim.jobId).toBe('waiting');
     expect(executeNodeFleet('result', resultArgs('waiting', 'o'), f.a))
-      .toEqual({ jobId: 'waiting', state: 'running', claimedBy: 'worker', asOf: 1000, enqueuedAt: 1000 });
+      .toEqual({ jobId: 'waiting', state: 'running', claimedBy: 'worker', expiresAt: claim.expiresAt, asOf: 1000, enqueuedAt: 1000 });
     // A lapsed claim is fenced: still running, but no live claimant is named.
     // The claim's expiry also makes the job routable again — and with every
     // node expired too, the read names the rejoin that restores the dead
@@ -2131,7 +2131,7 @@ describe('result: read-only owner-scoped outcome', () => {
     const claim = f.a.pull(worker)!.claim;
     expect(claim.jobId).toBe('ready');
     expect(executeNodeFleet('result', resultArgs('ready', 'o'), f.a))
-      .toEqual({ jobId: 'ready', state: 'running', claimedBy: 'worker', asOf: 1000, enqueuedAt: 1000 });
+      .toEqual({ jobId: 'ready', state: 'running', claimedBy: 'worker', expiresAt: claim.expiresAt, asOf: 1000, enqueuedAt: 1000 });
     // And a finished job never carries one.
     f.a.complete(claim, 'done');
     const done = executeNodeFleet('result', resultArgs('ready', 'o'), f.a);
@@ -2399,10 +2399,12 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toContain('job j3 completed (withdrawn by the producer)');
       // A lapsed claim drops the claimant from the status line.
       executeNodeFleet('enqueue', ['--job', 'j4', '--owner', 'acme'], nodes());
-      executeNodeFleet('pull', ['--node', 'box', '--session', session], nodes());
-      // result names the live claimant the same way status does.
+      const j4Claim = executeNodeFleet('pull', ['--node', 'box', '--session', session], nodes())['claim'] as { expiresAt: number };
+      // result names the live claimant and that claim's lease expiry — the
+      // same "retry after T" withdraw's held reports — while status keeps its
+      // one-word claimant.
       expect(await cmdNodeFleet('result', ['--job', 'j4', '--owner', 'acme'], deps)).toBe(0);
-      expect(last(lines)).toBe('job j4: running (claimed by box)');
+      expect(last(lines)).toBe(`job j4: running (claimed by box, lease until ${new Date(j4Claim.expiresAt).toISOString()})`);
       advance(31_000);
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toContain('job j4 running (no live claim)');
