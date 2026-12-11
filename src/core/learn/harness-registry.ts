@@ -673,6 +673,17 @@ export function loadHarnessState(): HarnessStateV1 {
   return structuredClone(readSharedState());
 }
 
+/**
+ * Open (untested) hypothesis count — the length of the registry's OPEN
+ * pool. A missing store is the empty registry, so 0 is the honest reading;
+ * a store that exists but cannot be read or validated returns null —
+ * unknown stays unknown, never a guessed 0. Read-only; never throws.
+ */
+export function openHypothesisCount(): number | null {
+  const read = readSharedStateDetailed();
+  return read.ok ? read.state.hypotheses.length : null;
+}
+
 function pruneState(state: HarnessStateV1): void {
   if (state.outcomes.length > MAX_OUTCOMES) state.outcomes.splice(0, state.outcomes.length - MAX_OUTCOMES);
   if (state.hypotheses.length > MAX_HYPOTHESES) state.hypotheses.splice(0, state.hypotheses.length - MAX_HYPOTHESES);
