@@ -40,7 +40,15 @@ export async function cmdFleetOrgBoard(args: string[], deps: FleetOrgBoardDeps =
   const err = deps.err ?? ((line: string) => console.error(line));
   const parsed = parseOrgPlaneCliArgs(args);
   if (parsed.kind === 'help') { out(ORG_BOARD_USAGE); return 0; }
-  if (parsed.kind === 'usage') { err(ORG_BOARD_USAGE); return 2; }
+  if (parsed.kind === 'usage') {
+    // --json can sit after the flag that fails, so the usage refusal reads it
+    // off raw argv — the same rule the fleet report family follows. The board
+    // read is read-only, so the envelope carries the report's own schema and
+    // readOnly marker; text mode keeps the stderr usage and exit 2.
+    if (args.includes('--json')) out(JSON.stringify({ schema: 'org.board.v1', readOnly: true, error: ORG_BOARD_USAGE.split('\n')[0] }));
+    err(ORG_BOARD_USAGE);
+    return 2;
+  }
 
   let plane;
   try {

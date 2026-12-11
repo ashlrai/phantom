@@ -191,11 +191,20 @@ describe('org board CLI (fleet org-board)', () => {
       expect(help).toEqual({ code: 0, out: ORG_BOARD_USAGE, err: '' });
     }
     expect(ORG_BOARD_USAGE).toContain('Usage: phm fleet org-board [--runs-dir DIR] [--json]');
-    for (const args of [['--bogus'], ['--runs-dir'], ['--runs-dir', '--json'], ['--json', '--json'], ['--runs-dir', root, 'extra']]) {
+    for (const args of [['--bogus'], ['--runs-dir'], ['--runs-dir', root, 'extra']]) {
       const result = await run(args);
       expect(result.code).toBe(2);
       expect(result.err).toBe(ORG_BOARD_USAGE);
       expect(result.out).toBe('');
+    }
+    // A --json usage refusal answers the report's typed envelope on stdout —
+    // read off raw argv, so a --json token consumed as another flag's value or
+    // repeated still counts — while stderr keeps the usage text and exit 2.
+    for (const args of [['--runs-dir', '--json'], ['--json', '--json'], ['--bogus', '--json']]) {
+      const result = await run(args);
+      expect(result.code).toBe(2);
+      expect(result.err).toBe(ORG_BOARD_USAGE);
+      expect(JSON.parse(result.out)).toEqual({ schema: 'org.board.v1', readOnly: true, error: ORG_BOARD_USAGE.split('\n')[0] });
     }
     expect(fingerprint(root)).toEqual(before);
   });

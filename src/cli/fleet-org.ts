@@ -24,7 +24,15 @@ export function formatOrgGroupsText(tree: FleetOrgGroups): string {
 
 export async function cmdFleetOrg(args: string[], read: () => Promise<FleetOrgGroups> = () => readFleetOrgGroups()): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
-  if (args.some(arg => arg !== '--json') || args.length > 1) { console.error(usage); return 2; }
+  if (args.some(arg => arg !== '--json') || args.length > 1) {
+    // --json can sit after the flag that fails, so the usage refusal reads it
+    // off raw argv — the same rule the fleet report family follows. The org
+    // tree read is read-only, so the envelope carries the report's own schema
+    // and readOnly marker; text mode keeps the stderr usage and exit 2.
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.org-groups.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage);
+    return 2;
+  }
   const tree = sanitizePublicJson(await read()) as FleetOrgGroups;
   console.log(args.length ? JSON.stringify(tree, null, 2) : formatOrgGroupsText(tree));
   return 0;
