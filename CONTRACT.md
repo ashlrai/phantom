@@ -679,7 +679,9 @@ Exports:
   anything persists, journals, releases or notifies: notice dedup cannot be
   proven from damaged evidence, and a non-object file would otherwise drop
   string-keyed receipts on the next save or throw mid-apply. The dry-run
-  plans never read the receipts map. `applySeatHandoff(id, opts?)` uses a stale-safe lock, fsyncs one
+  plan snapshots never read the receipts map; `readSeatHandoffsPlan` — the
+  filtered read surface below — is the one that joins the notice-debt
+  ledger read-only. `applySeatHandoff(id, opts?)` uses a stale-safe lock, fsyncs one
   `phantom-bot-handoff.v1` record per work/lease identity before releasing work,
   retries held releases on replay, declines node sessions and releases bus
   claims by source — `origin:'message'` claims first settle through the bus
@@ -761,11 +763,23 @@ Exports:
   directly and a `node-job` ref through `keyBlockedJobIds`, the caller's
   lazy thunk of the feed job ids the filter's claim key provably blocks —
   absent it a node-job cites nothing and never matches. The plan's
-  `schema`/`apply:false` pass through untouched.
+  `schema`/`apply:false` pass through untouched, and a `notices` ledger
+  already on the plan passes through unfiltered — debt narrowing lives in
+  `readSeatHandoffsPlan`, which owns the ledger join.
 - `readSeatHandoffsPlan(filter?, opts?)` is the `phm bots handoffs`
   dry-run read: `planSeatHandoffs` under one frozen clock — the plan
-  snapshot and the lazy work-feed join share the instant — then
-  `filterSeatHandoffsPlan`. Under `job` or `key` one shared feed citation
+  snapshot, the lazy work-feed join and the notice-debt ledger share the
+  instant — then `filterSeatHandoffsPlan`, then the
+  `readSeatHandoffNotices` join. Its result always carries `notices`, the
+  `SeatHandoffNoticesRead` ledger narrowed by the same `seat` selector
+  (seat id or roster participant label) and `job`/`key`/`contains` record
+  filters the pending records obey — a notice record satisfies
+  `SeatHandoffMatchable`, its haystack the work ref alone — while
+  `state`/`pending`/`eligible` select pending-work candidacy and never
+  narrow the debt ledger, since a seat owes its notices whether or not it
+  still has work to hand off; `missing`/`unavailable` report the ledger's
+  own honest status and `skipped` keeps the verified damaged-row count.
+  Under `job` or `key` one shared feed citation
   (`seatHandoffFeedCitation` against the seat
   fleet root) runs once, on the first record the filter cannot decide on
   key text alone — a bus-claim ref for `job`, a node-job ref for `key`;

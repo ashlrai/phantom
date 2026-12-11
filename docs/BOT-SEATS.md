@@ -141,7 +141,22 @@ lazily-joined work-feed citation `--job` runs — and `--contains <text>`
 keeps only records whose scrubbed
 ref/branch/pr text carries the substring, case-insensitive. `job`, `key`
 and `contains` narrow each entry's records and drop seats left with none;
-filters never fabricate rows and `apply:false` stays; a filtered read echoes the applied predicates as `filter` (absent on an unfiltered read, and a needle that normalizes to nothing is no predicate). The filters belong to
+filters never fabricate rows and `apply:false` stays; a filtered read echoes the applied predicates as `filter` (absent on an unfiltered read, and a needle that normalizes to nothing is no predicate). The read also carries `notices`, the journaled
+notice-debt ledger — every `handoffs.jsonl` record whose bus or owner
+notice never reached a confirmed receipt status, exactly the set the next
+eligible apply retries — so "which handoffs still owe their notice"
+answers on the same surface the plan dry-run reports instead of needing a
+second lookup in `work mine` or the unified inbox. `notices` is the
+`readSeatHandoffNotices` result (`ok` with `owed`/`skipped`, `missing` when
+no journal exists, `unavailable` when the store cannot be read — never an
+empty owed list passed off as fact), narrowed by the same `--seat`
+selector and `--job`/`--key`/`--contains` record filters the pending
+records obey — a notice record's haystack is its work ref alone — while
+`--state`/`--pending`/`--eligible` select pending-work candidacy and never
+narrow the debt ledger, since a seat owes its notices whether or not it
+still has work to hand off. `--frame` marks the same owed records under
+the BOT SEATS markers with the ledger's `notices=` verdict in the tail.
+The filters belong to
 the dry-run read only: `phm bots handoffs --apply` refuses them, since a
 filtered apply would silently skip seats the filter hid — drain the whole
 roster or use `phm bots handoff --seat <id> --apply` for one seat. `phm comms inbox` lists each eligible seat
@@ -313,7 +328,9 @@ receipt is retried by the next eligible apply, since both sends dedupe on
 the same keys and a retry can never double-post. The unified inbox `seats`
 source lists the still-owed set as `seat-notice` items until a confirmed
 status lands, `readSeatHandoffNotices` projects the same ledger for
-read-only consumers, and `phm agents bus work mine`'s `seats` section
+read-only consumers, `phm bots handoffs`' `notices` field joins it into
+the fleet plan read — narrowed by the plan's own filters — and
+`phm agents bus work mine`'s `seats` section
 carries the owed records the agent's own seats denote under its
 `notices` sub-read — the same ledger narrowed per agent, so "which of my
 seats' handoff notices never landed" is one digest read. Owner notices use the configured owner
@@ -331,7 +348,10 @@ makes `applySeatHandoff` throw `Seat handoff notices unreadable.` and
 `applySeatHandoffs` report that seat `failed` with the same reason — before
 any state persist, journal append, release or notice, since a non-object
 file would otherwise drop string-keyed receipts on the next save or throw
-mid-apply. The dry-run plans never read the receipts map and are unaffected.
+mid-apply. The dry-run plan snapshots (`planSeatHandoff`,
+`planSeatHandoffs`) never read the receipts map; `readSeatHandoffsPlan`
+joins it read-only through `readSeatHandoffNotices` and reports
+`unavailable` rather than empty debt when the file is damaged.
 
 The seat roster reads tolerate a damaged `handoffs.jsonl` the way every
 other bus journal read does: a line that is not parseable JSON (or parses

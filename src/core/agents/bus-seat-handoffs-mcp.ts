@@ -11,7 +11,12 @@
  * is the whole-roster read — every configured seat's projected
  * lifecycle state, handoff eligibility and pending (not yet journaled)
  * handoff records, including seats with nothing to move — under the
- * same optional filters the CLI flags apply.
+ * same optional filters the CLI flags apply. The result also carries
+ * `notices`, the journaled notice-debt ledger the plan read joins —
+ * every handoff whose bus or owner notice never confirmed, the set the
+ * next eligible apply retries — narrowed by the same `seat`/`job`/`key`/
+ * `contains` filters while `state`/`pending`/`eligible` leave it whole,
+ * with `missing`/`unavailable` reporting the ledger's own honest status.
  *
  * Served twice off this one implementation: `fleet_seat_handoffs` on
  * the isolated phantom-fleet server (through the
