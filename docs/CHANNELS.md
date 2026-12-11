@@ -1813,7 +1813,7 @@ work item id `--job` already matches; a verified-absent office file is
 `missing` (no assignment can exist) and an unreadable or invalid one
 `unavailable` — an open assignment it may hide stays unknown, never an
 empty office passed off as fact; deep links `phm leader status`, `phm
-leader assign`) — and the bounded comms stores' capacity walls (fourteen
+leader assign`) — and the bounded comms stores' capacity walls (fifteen
 durable stores refuse, throw or evict once they fill, and until now an
 agent polling this inbox saw a healthy feed right up until `agents bus
 send`/`post` answered 'full', every claim acquire failed, channel
@@ -1827,7 +1827,8 @@ answered 'full', leader replies to Mason stopped sending
 outright, teammate work requests threw 'Teammate work receipts
 full', new teammate texts starved silently behind a saturated
 reply ledger and the teammate task ledger stopped accepting
-tasks; each leg
+tasks, and a bot-seat file past its bound made every seat
+operation throw 'Unsafe seat file.'; each leg
 reads through the same seam its
 sibling source uses — the bus inbox snapshot's post-prune live set
 reconstructs the next append's serialized size byte-exactly (expired
@@ -1905,7 +1906,20 @@ task ledger's `<imessageStateDir>/teammate-tasks.json` —
 makes the next enqueue's `save()` fail the store schema while
 settled and cancelled rows still occupy it (the ledger never
 prunes); the 4 MiB serialized bound can refuse earlier and is
-named, not measured — each warn
+named, not measured — and the bot-seat store's four
+`<home>/.phantom/bots` files (`seats.json`, `seat-state.json`,
+`handoffs.jsonl`, `handoff-notices.json`), which share the
+`SEAT_FILE_MAX_BYTES` (4 MiB) bound `safe()`/`inspectSeatFile`
+enforce on every seat read and write — a file past it makes the
+operation throw 'Unsafe seat file.' and `inspectSeatStore`
+report the file's count null, so `planSeatHandoffs`, `listSeats`,
+`readSeatHandoffNotices` and `applySeatHandoff` all fail until
+the file is truncated by hand and nothing prunes any of them
+(the leg measures the same on-disk `stat.size` the bound check
+reads, kept even past the bound so the wall is proven rather
+than only tripped; a file `safe()` would refuse for another
+reason — non-regular, a symlink — is the seat surfaces' verdict,
+not a capacity one) — each warn
 at 80% of their bound and go
 high at the wall — a proven write refusal for the refusing stores,
 a proven silent eviction for the statuses registry — `since`/`expiresAt` null since a
@@ -1932,7 +1946,7 @@ list`, `phm comms thread`,
 `phm drafts approve`, `phm comms-agent drafts`,
 `phm fleet bus-claim acquire`, `phm agents bus claim acquire`,
 `phm fleet handoff-receive`, `phm agents conversations`,
-`phm bots handoff`, `phm agentnet peers dispatch`, `phm agentnet peers read`, `phm checkpoint handoff show|list`, `phm fleet org-sync --apply`, `phm fleet org-board`, `phm agents bus post`, `phm comms email-cycle`,
+`phm bots handoff`, `phm bots handoffs`, `phm bots seats`, `phm agentnet peers dispatch`, `phm agentnet peers read`, `phm checkpoint handoff show|list`, `phm fleet org-sync --apply`, `phm fleet org-board`, `phm agents bus post`, `phm comms email-cycle`,
 `phm fleet email-outbox`,
 `phm bus inbox`, `phm bus ack`, `phm bus thread pending`, `phm bus thread
 ack`, `phm bus task claim`, `phm bus task list`, `phm bus board pending`,

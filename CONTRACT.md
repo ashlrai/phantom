@@ -616,7 +616,8 @@ increase above 20%. Refusal leaves the active harness unchanged.
 `src/core/bots/seats.ts` exports `BotSeat`, `QuotaEvidence`, `SeatAdapter`,
 `SeatState`, `SeatHandoff`, `SeatHandoffPlanEntry`, `SeatHandoffsPlan`,
 `SeatHandoffsPlanFilter`, `SeatHandoffNoticeOwed`, `SeatHandoffNoticesRead`,
-`SeatStoreInspection` and `SeatOptions`. The strict on-disk roster schema is
+`SeatStoreFileSize`, `SeatStoreInspection`, `SeatStoreSizes`,
+`SEAT_FILE_MAX_BYTES` and `SeatOptions`. The strict on-disk roster schema is
 `phantom-bot-seats.v1` at `~/.phantom/bots/seats.json`; missing means empty.
 Kinds are devin-bot, grok-bot, openai-bot, local and other; other requires a bus
 provider, all others derive it. Secret handles are names only; secret-shaped
@@ -827,6 +828,20 @@ Exports:
   that cannot
   be read or validated. It reads no seat contents, claims or quota evidence
   and writes nothing.
+- `inspectSeatStoreSizes(home?: string): SeatStoreSizes` is the byte-size
+  sibling of `inspectSeatStore` — the same `<home>/.phantom/bots`
+  directory rule and per-file `lstat` checks, never throwing and never
+  writing, but reporting each file's on-disk `stat.size` instead of parsed
+  row counts and keeping that size even past `SEAT_FILE_MAX_BYTES` (the
+  4 MiB bound `safe()` and `inspectSeatFile` enforce on every seat read
+  and write) so the unified inbox's `store-capacity` leg can measure the
+  wall instead of only tripping it. `source` is the directory verdict
+  (`missing` an absent bots directory, `unavailable` a directory level
+  `safe()` would refuse, `available` a probed one) and `seats`/`states`/
+  `handoffs`/`notices` carry each file's `SeatStoreFileSize` — `missing`
+  a verified-absent file, `available` its byte size (over-bound
+  included), `unavailable` a path `safe()` would refuse that is not
+  simply absent. It reads no seat contents and writes nothing.
 
 `SeatOptions` injects home, runs, clock, fleet root, quota reader, node store,
 node-release
