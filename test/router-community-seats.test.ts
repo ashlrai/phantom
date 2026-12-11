@@ -666,7 +666,7 @@ describe('readOutsidePrCommunitySeats', () => {
       empty: 1,
     });
     expect(read.coverage).toEqual({
-      source_state: 'degraded', revert_ledger: 'unreadable', degraded_repos: ['acme/widgets'],
+      scan_at: AT, source_state: 'degraded', revert_ledger: 'unreadable', degraded_repos: ['acme/widgets'],
     });
   });
 
@@ -727,11 +727,13 @@ describe('readOutsidePrCommunitySeats', () => {
     const before = await readOutsidePrCommunitySeats({ runsDir: runs, now: new Date(NOW) });
     expect(before.seats).toMatchObject([{ prs: 1, kept: 1, reverted: 0 }]);
     expect(before.coverage?.source_state).toBe('healthy');
+    expect(before.coverage?.scan_at).toBe(AT);
     expect(before.ignored_rows).toBe(2);
 
     const after = await readOutsidePrCommunitySeats({ runsDir: runs, now: later });
     expect(after.seats).toMatchObject([{ prs: 1, kept: 0, reverted: 1 }]);
     expect(after.coverage?.source_state).toBe('degraded');
+    expect(after.coverage?.scan_at).toBe(later.toISOString());
   });
 
   it('marks a cut tail truncated while still folding the retained rows', async () => {
@@ -878,6 +880,7 @@ describe('phm fleet router-weights', () => {
     const out = logged.join('\n');
     expect(out).toContain('community_seats=read');
     expect(out).toContain('community seats (outside-pr-outcomes.jsonl');
+    expect(out).toContain(`community-seat coverage: newest outside-PR scan ${AT}`);
     expect(out).toContain('devin: prs=2 reverted=1 kept=1 unknown=0 durability=50.0% over 2 resolved closed=1 cttc=45m mean over 1 closures creviews=1 reviewed/0 unreviewed/0 approved/1 changes-requested/0 review-required over 1 closures cci=0 green/1 red/0 pending/0 no-checks over 1 closures cdiff=40 lines/3 files mean over 1 closures repos=1 ttm=90m mean over 1 merges reviews=1 reviewed/0 unreviewed/1 approved/0 changes-requested/0 review-required over 1 merges ci=1 green/0 red/0 pending/0 no-checks over 1 merges diff=50 lines/4 files mean over 1 merges');
     expect(out).toContain('unattributed: prs=1 reverted=0 kept=0 unknown=1 durability=unknown closed=0 repos=1 ttm=unknown reviews=unknown ci=unknown diff=unknown');
     expect(out).toContain('model/<label> is the seat\'s single declared model aside');

@@ -55,7 +55,7 @@ const seatsRead = (over: Partial<OutsidePrCommunitySeatsRead> = {}): OutsidePrCo
     cells: [{ area: 'src/core', agents: 1, prs: 2, kept: 1, reverted: 1, unknown: 0, closed: 1 }],
     unknown: 1, empty: 0,
   },
-  coverage: { source_state: 'healthy', revert_ledger: 'read', degraded_repos: [] },
+  coverage: { scan_at: '2026-11-06T01:00:00.000Z', source_state: 'healthy', revert_ledger: 'read', degraded_repos: [] },
   ...over,
 });
 
@@ -564,7 +564,7 @@ describe('formatFleetEvalReport', () => {
     const text = formatFleetEvalReport(await build({
       communitySeats: seatsRead({
         truncated: true, ignored_rows: 3,
-        coverage: { source_state: 'degraded', revert_ledger: 'unreadable', degraded_repos: ['ashlrai/other'] },
+        coverage: { scan_at: '2026-11-06T01:00:00.000Z', source_state: 'degraded', revert_ledger: 'unreadable', degraded_repos: ['ashlrai/other'] },
       }),
     }));
     expect(text).toContain('Community seats (outside-PR outcome journal, 7d');
@@ -725,7 +725,7 @@ describe('cmdFleetEvalReport', () => {
     const report = JSON.parse(String(out.mock.calls[1]![0])) as FleetEvalReport;
     expect(report.sources.communitySeats).toMatchObject({ state: 'read', ignored: 1 });
     expect(report.communitySeats?.windowDays).toBe(30);
-    expect(report.communitySeats?.coverage).toEqual({ source_state: 'healthy', revert_ledger: 'read', degraded_repos: [] });
+    expect(report.communitySeats?.coverage).toEqual({ scan_at: '2026-11-06T01:00:00Z', source_state: 'healthy', revert_ledger: 'read', degraded_repos: [] });
     const byAgent = new Map((report.communitySeats?.seats ?? []).map((s) => [s.agent, s]));
     expect(byAgent.get('cursor')).toMatchObject({ prs: 1, kept: 1, reverted: 0, unknown: 0, ci_passed: 1 });
     expect(byAgent.get('devin')).toMatchObject({ prs: 1, kept: 0, reverted: 1 });
