@@ -181,6 +181,7 @@ function agentSessionRow(session: AgentSession, turn: number, jobId: string | nu
     queueStatus,
     at: session.updatedAt,
     queueError: session.queueError !== undefined,
+    act: 'session-resume',
   };
 }
 

@@ -171,7 +171,7 @@ function pendingForumSectionItems(
         kind: 'commitment', text: text === '' ? `commitment ${fields.postId}` : text,
         authorId: fields.authorId, owner, status: payload.status,
         ...(typeof payload.deadline === 'string' && payload.deadline !== '' ? { deadline: payload.deadline } : {}),
-        jobIds, createdAt: post.createdAt,
+        jobIds, createdAt: post.createdAt, act: 'forum-commitment-done' as const,
       };
     } else if (payload.kind === 'proposal' && payload.decision === 'open') {
       if (!denotes(fields.authorId)) continue;
@@ -236,6 +236,7 @@ function reviewRequestForumItems(
       kind: 'review-request',
       text: subject === '' ? `review request ${fields.postId}` : subject,
       authorId: fields.authorId, jobIds: [], createdAt: post.createdAt,
+      act: 'forum-reply' as const,
     };
     if (!forumItemListed(item, fields.createdMs, needle, filters)) continue;
     matched.push(item);
@@ -368,6 +369,7 @@ function mentionForumItems(
       kind: 'mention',
       text: excerpt === '' ? `mention ${fields.postId}` : excerpt,
       authorId: fields.authorId, jobIds: [], createdAt: post.createdAt,
+      act: 'forum-reply' as const,
     };
     if (!forumItemListed(item, fields.createdMs, needle, filters)) continue;
     matched.push(item);

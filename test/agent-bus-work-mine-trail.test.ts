@@ -105,6 +105,9 @@ describe('readBusWorkMineTrail', () => {
     expect(own.mine).toBe(true);
     expect(own.leaseUntil).toBe(T0 - 1_000);
     expect(own.heartbeatAgeMs).toBe(5_000);
+    // Every listed marker names the pickup verb — evidence, never a grant.
+    expect(other.act).toBe('trail-claim');
+    expect(own.act).toBe('trail-claim');
   });
 
   it('reports checkpoint, jobId, note and worktree facts and applies the job/contains/id/since/before/from filters', () => {
