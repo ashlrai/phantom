@@ -21,6 +21,7 @@ function printCommsDiagnose(result: CommsDiagnoseResult): void {
   for (const check of result.checks) console.log(`${check.id}: ${check.state} (${check.reason}); next: ${check.nextStep}`);
   if (result.requests.windowed === true) console.log('requests-store: read covered the newest tail only — older records unobserved');
   if (result.requests.skipped !== undefined && result.requests.skipped > 0) console.log(`requests-store: ${result.requests.skipped} damaged request record${result.requests.skipped === 1 ? '' : 's'} skipped — counts are a floor`);
+  if (result.requests.sendFailing !== null && result.requests.sendFailing > 0) console.log(`requests-store: ${result.requests.sendFailing} pending request${result.requests.sendFailing === 1 ? '' : 's'} recording failed sends — each rejection counts toward the undelivered-expiry budget`);
   if (result.email.counts) console.log(`email-outbox-counts: queued=${result.email.counts.queued} drafted=${result.email.counts.drafted} sent=${result.email.counts.sent} stuck=${result.email.counts.stuck} (local evidence only)`);
   console.log('email: config and counts are local evidence only; not Gmail triage coverage or proof of delivery');
 }

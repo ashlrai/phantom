@@ -69,7 +69,7 @@ const DIAGNOSIS: CommsDiagnoseResult = {
   enabled: true,
   configured: true,
   credential: null,
-  requests: { pending: 0, outstanding: 0, availability: 'not-established' },
+  requests: { pending: 0, outstanding: 0, sendFailing: 0, availability: 'not-established' },
   ownerThread: { availability: 'ok', awaitingReply: 0, archivesCoverage: null, undeliveredReplies: 0, receiptsCoverage: null, pendingMirrors: 0, pendingPlanReplies: 0, replyGapLate: 0, halted: false },
   email: {
     config: 'ok', polling: 'enabled', sendReplies: 'enabled', outbox: 'ok',
