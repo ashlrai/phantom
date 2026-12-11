@@ -117,6 +117,24 @@ handoffs, quota evidence or lifecycle state, and composes with `--seat`;
 a key no seat's claims touch returns the view with an empty `seats` list
 and the same `handoffsSkipped`.
 
+`phm bots seats --state <active|draining|idle>` keeps only roster rows in
+one projected lifecycle state — the same `SeatState` vocabulary
+`phm bots handoffs --state` applies, so a roster narrowed to draining
+seats names the same rows the handoff plan selects. A kept row still
+reports its honest `acceptsNewWork`, quota evidence, claims, in-flight
+jobs and handoffs — the filter selects seats, never narrows a seat's own
+fields — and composes with `--seat`/`--key`; a state no seat reports
+returns the view with an empty `seats` list and the same `handoffsSkipped`.
+
+`phm bots seats --accepts-new-work` keeps only seats whose
+`acceptsNewWork` verdict is true — the same admission `seatMayClaim`
+applies (active lifecycle state plus measured quota evidence) — and
+`--not-accepting-new-work` keeps only the seats it refuses, so "which
+seats can take work right now" and "which cannot" are each one roster
+read instead of a client-side pass over the whole view; the pair is
+contradictory together, and a verdict no seat reports returns the view
+with an empty `seats` list and the same `handoffsSkipped`.
+
 `phm bots handoffs` is the fleet-wide dry-run: one read reports every roster
 seat's projected state, whether `planSeatHandoff`/`applySeatHandoff` would
 accept it (`eligible`), and the pending handoff records it would journal —
@@ -218,10 +236,13 @@ gateway — both run the one shared adapter in
 the same seat views `phm bots seats --json` computes minus the
 persist-on-read lifecycle write (`persisted: false`), with
 secret-handle names and adapter internals kept out of the result. Both
-tools take the `seat`/`key` read filters `phm bots seats --seat|--key`
+tools take the `seat`/`key`/`state`/`acceptsNewWork` read filters
+`phm bots seats --seat|--key|--state|--accepts-new-work|--not-accepting-new-work`
 shares as their only optional arguments — `seat` the config seat id or
 bus participant label exact match, `key` the `claimKeysOverlap` verdict
-on each seat's live claims — conjunctive, narrowing never fabricating,
+on each seat's live claims, `state` the projected lifecycle state and
+`acceptsNewWork` the JSON boolean the CLI's accepts pair maps onto —
+conjunctive, narrowing never fabricating,
 every other argument refused, so a native-MCP agent reads the same
 roster, narrowed the same way, sees the same `unavailable` verdict and
 never reaches for the isolated fleet server or shells out to `phm`.

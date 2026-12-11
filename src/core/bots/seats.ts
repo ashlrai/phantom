@@ -291,6 +291,37 @@ export function filterBotSeatsRosterByClaimKey(view: BotSeatsRoster, key: string
   return { ...view, seats: view.seats.filter(row => row.claims.some(claim => claimKeysOverlap(key, claim.key))) };
 }
 /**
+ * The `--state` read filter `phm bots seats` applies to the roster view:
+ * keep only rows whose projected lifecycle state exactly equals the value —
+ * the same `SeatState['state']` vocabulary `phm bots handoffs --state` and
+ * `readSeatHandoffsPlan`'s `state` filter apply, so a roster narrowed to
+ * draining seats names the same rows the handoff plan selects. A kept row
+ * still reports its honest `acceptsNewWork`, quota evidence, claims,
+ * in-flight jobs and handoffs — the filter selects seats, never narrows a
+ * seat's own fields. Like `--seat`/`--key` it narrows, never fabricates: a
+ * state no seat reports returns the view with an empty `seats` list and
+ * the same `handoffsSkipped` the unfiltered read reports.
+ */
+export function filterBotSeatsRosterByState(view: BotSeatsRoster, state: SeatState['state']): BotSeatsRoster {
+  return { ...view, seats: view.seats.filter(row => row.state === state) };
+}
+/**
+ * The `--accepts-new-work`/`--not-accepting-new-work` read filters `phm bots
+ * seats` applies to the roster view: keep only rows whose `acceptsNewWork`
+ * verdict equals `accepts` — the same admission `seatMayClaim` applies
+ * (active lifecycle state plus measured quota evidence), so "which seats can
+ * take work right now" and "which cannot" are each one roster read instead
+ * of a client-side pass over the whole view. `false` keeps the seats that
+ * cannot admit work — draining, idle or unmeasured-quota rows alike, each
+ * still reporting its honest state and quota evidence so the reason stays
+ * visible rather than collapsing into a bare boolean. Like the other
+ * filters it narrows, never fabricates: a verdict no seat reports returns
+ * the view with an empty `seats` list and the same `handoffsSkipped`.
+ */
+export function filterBotSeatsRosterByAcceptsNewWork(view: BotSeatsRoster, accepts: boolean): BotSeatsRoster {
+  return { ...view, seats: view.seats.filter(row => row.acceptsNewWork === accepts) };
+}
+/**
  * The same seat views `listSeats` computes — quota evidence, projected
  * lifecycle state, `acceptsNewWork`, live claims, in-flight jobs and recent
  * handoffs — minus the persist-on-read lifecycle write `phm bots seats`

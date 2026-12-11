@@ -662,6 +662,18 @@ Exports:
   selects seats, never narrows a seat's own claims, in-flight jobs, handoffs,
   quota evidence or lifecycle state; a key no seat's claims touch returns the
   view with an empty `seats` list and the same `handoffsSkipped`.
+- `filterBotSeatsRosterByState(view: BotSeatsRoster, state: SeatState['state']): BotSeatsRoster`
+  is the `phm bots seats --state` read filter: keeps only rows whose projected
+  lifecycle state exactly equals the value — the same `SeatState['state']`
+  vocabulary `phm bots handoffs --state` applies. It selects seats, never
+  narrows a seat's own fields; a state no seat reports returns the view with
+  an empty `seats` list and the same `handoffsSkipped`.
+- `filterBotSeatsRosterByAcceptsNewWork(view: BotSeatsRoster, accepts: boolean): BotSeatsRoster`
+  is the `phm bots seats --accepts-new-work`/`--not-accepting-new-work` read
+  filter: keeps only rows whose `acceptsNewWork` verdict equals `accepts` —
+  the same admission `seatMayClaim` applies. It selects seats, never narrows
+  a seat's own fields; a verdict no seat reports returns the view with an
+  empty `seats` list and the same `handoffsSkipped`.
 - `seatMayClaim(id: string, opts?): Promise<boolean>` accepts only active seats
   with measured quota. The module acquires no claims.
 - `seatParticipants(opts?): Promise<Participant[]>` projects poll participants;

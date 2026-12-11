@@ -364,6 +364,57 @@ it('CLI seats --key keeps only seats whose live claims overlap the v2 claim key'
   expect(JSON.parse(out.pop()!).seats).toEqual([]);
   expect(await runBotsCli(['seats', '--key', 'bogus', '--json'], emit, o.home)).toBe(1);
 });
+it('CLI seats --state and the acceptsNewWork pair narrow the roster by posture, never fabricating rows', async () => {
+  const o = await fixture([
+    { ...seat(), quota: { source: 'lane-budget', lane: 'devin' } },
+    { ...seat(), id: 'reviewer', participantId: 'devin-review', displayName: 'Reviewer' },
+    { ...seat(), id: 'idler', participantId: 'idler', displayName: 'Idler' },
+  ]);
+  // Fresh measured lane budget gives helper measured quota evidence — the
+  // only seat that can report acceptsNewWork; the other two stay unknown.
+  const runsQueue = join(o.home, '.ashlr-runs', 'queue');
+  await mkdir(runsQueue, { recursive: true });
+  await writeFile(join(runsQueue, 'budget-overrides.json'),
+    JSON.stringify({ devin: { weekly_used_pct: 30, as_of: new Date().toISOString() } }));
+  // idler holds a live claim so its draining state survives projection;
+  // reviewer stays idle on unknown quota, helper stays active on measured.
+  const t = Date.now();
+  expect(acquireCoordination({ root: join(o.home, '.ashlr', 'fleet'), origin: 'resource',
+    key: 'pr:o/r#9', owner: 'idler', sourceId: 'idler-claim',
+    leaseMs: 3_600_000, leaseUntil: t + 3_600_000, now: t }).status).toBe('acquired');
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({
+    helper: { state: 'active', since: iso(), exhaustedReset: null },
+    reviewer: { state: 'idle', since: iso(), exhaustedReset: null },
+    idler: { state: 'draining', since: iso(), exhaustedReset: null },
+  }));
+  const out: string[] = [], emit = (text: string) => out.push(text);
+  const ids = () => JSON.parse(out.pop()!).seats.map((s: { id: string }) => s.id);
+  expect(await runBotsCli(['seats', '--json'], emit, o.home)).toBe(0);
+  expect(ids()).toEqual(['helper', 'reviewer', 'idler']);
+  // --state keeps one projected lifecycle state — the same vocabulary
+  // `handoffs --state` applies; a kept row still reports its own fields.
+  expect(await runBotsCli(['seats', '--state', 'draining', '--json'], emit, o.home)).toBe(0);
+  expect(ids()).toEqual(['idler']);
+  expect(await runBotsCli(['seats', '--state', 'idle', '--json'], emit, o.home)).toBe(0);
+  expect(ids()).toEqual(['reviewer']);
+  expect(await runBotsCli(['seats', '--state', 'active', '--json'], emit, o.home)).toBe(0);
+  expect(ids()).toEqual(['helper']);
+  // --accepts-new-work keeps only seats seatMayClaim would admit — active
+  // state plus measured quota; --not-accepting-new-work keeps the rest.
+  expect(await runBotsCli(['seats', '--accepts-new-work', '--json'], emit, o.home)).toBe(0);
+  expect(ids()).toEqual(['helper']);
+  expect(await runBotsCli(['seats', '--not-accepting-new-work', '--json'], emit, o.home)).toBe(0);
+  expect(ids()).toEqual(['reviewer', 'idler']);
+  // The filters compose conjunctively; the pair is contradictory, a state
+  // outside the vocabulary refuses, and unmatched verdicts are honest
+  // empty pages — never a widened read.
+  expect(await runBotsCli(['seats', '--state', 'active', '--accepts-new-work', '--json'], emit, o.home)).toBe(0);
+  expect(ids()).toEqual(['helper']);
+  expect(await runBotsCli(['seats', '--state', 'idle', '--accepts-new-work', '--json'], emit, o.home)).toBe(0);
+  expect(ids()).toEqual([]);
+  expect(await runBotsCli(['seats', '--accepts-new-work', '--not-accepting-new-work', '--json'], emit, o.home)).toBe(1);
+  expect(await runBotsCli(['seats', '--state', 'bogus', '--json'], emit, o.home)).toBe(1);
+});
 it('recovers a crash after the durable journal append without duplicate release or notices', async () => {
   const o = await fixture({ ...seat(), nodeId: 'helper-node' });
   const state = emptyState();
