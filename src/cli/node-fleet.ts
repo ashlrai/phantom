@@ -246,11 +246,14 @@ function expiredRejoinHints(getState: () => NodesState | null, out: Record<strin
  * private, so naming it exposes nothing a local caller could not already
  * read. Undefined when nothing is stale or the store cannot be read — the
  * node line still marks heartbeat-stale either way; only the command is
- * omitted. */
+ * omitted. A gh-advertising node's recovery carries `--probe-auth`, the same
+ * flag join's `next` keep-alive adds: a bare `beat --watch` restores the
+ * heartbeat but never re-checks the login verdict, so gh jobs would stay
+ * fenced on a stale `auth` even after routing returns. */
 function staleBeatHints(getState: () => NodesState | null, out: Record<string, unknown>): Map<string, string> | undefined {
   const view = out['nodes'];
   if (!Array.isArray(view)) return undefined;
-  const stale = (view as { nodeId?: unknown; live?: unknown; routingLive?: unknown }[])
+  const stale = (view as { nodeId?: unknown; live?: unknown; routingLive?: unknown; caps?: unknown }[])
     .filter(n => n.live === true && n.routingLive === false && typeof n.nodeId === 'string');
   if (stale.length === 0) return undefined;
   const state = getState();
@@ -259,7 +262,9 @@ function staleBeatHints(getState: () => NodesState | null, out: Record<string, u
   for (const n of stale) {
     const nodeId = n.nodeId as string;
     const rec = state.nodes.find(r => r.nodeId === nodeId && r.expiresAt > state.observedAt);
-    if (rec !== undefined) hints.set(nodeId, `phm node beat --node ${nodeId} --session ${rec.session} --watch`);
+    if (rec === undefined) continue;
+    const probe = Array.isArray(n.caps) && n.caps.includes('gh') ? ' --probe-auth' : '';
+    hints.set(nodeId, `phm node beat --node ${nodeId} --session ${rec.session}${probe} --watch`);
   }
   return hints.size ? hints : undefined;
 }

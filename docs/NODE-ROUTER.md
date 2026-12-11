@@ -356,8 +356,10 @@ because join re-derives them), mark a
 session-live node whose heartbeat aged past the router's freshness window as
 `live (heartbeat stale)` — claim renewals keep the session live without
 beating, so the router offers it no new work — and name the
-`phm node beat --node <id> --session <n> --watch` that restores routing (the
-same `heartbeatStale` verdict an empty `pull` prints), show each live node's
+`phm node beat --node <id> --session <n> --watch` that restores routing (on a
+`gh`-advertising node the command also carries `--probe-auth`, the same flag
+join's keep-alive adds so the login verdict re-checks with the heartbeat —
+the same `heartbeatStale` verdict an empty `pull` prints), show each live node's
 session as `session=<n>` — the number `beat`, `pull`, `renew`, `release`,
 `complete` and `leave` accept, present only while the session lives so an
 expired record never hands out a dead one, and carried per node in `--json` —
