@@ -221,17 +221,19 @@ describe('shadowPolicyEvidenceBacklogItems', () => {
   }
 
   it('emits one item per policy whose resolved pairs clear both bars', async () => {
-    // tune-weights and class-failure-avoidance: MIN_PAIRS resolved pairs each,
-    // enough disagreed to clear MIN_DISAGREED — over both bars.
+    // tune-weights, class-failure-avoidance and ci-first-pass: MIN_PAIRS
+    // resolved pairs each, enough disagreed to clear MIN_DISAGREED —
+    // over both bars.
     const pairs = SHADOW_POLICY_EVIDENCE_MIN_PAIRS;
     const shadow = [
       ...evidenceRun('tune-weights', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 4, 'RQ-T'),
       ...evidenceRun('class-failure-avoidance', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 1, 'RQ-C'),
+      ...evidenceRun('ci-first-pass', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 2, 'RQ-I'),
     ];
-    const jobs = { ...allGood(pairs, 'RQ-T'), ...allGood(pairs, 'RQ-C') };
+    const jobs = { ...allGood(pairs, 'RQ-T'), ...allGood(pairs, 'RQ-C'), ...allGood(pairs, 'RQ-I') };
     const dir = await runsDir('runs-both', { shadow, jobs: outcomeRows(jobs) });
     const items = await shadowPolicyEvidenceBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
-    expect(items).toHaveLength(2);
+    expect(items).toHaveLength(3);
     for (const item of items) {
       expect(validBacklogItem(item)).not.toBeNull();
       expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'route-shadow' });
@@ -240,12 +242,14 @@ describe('shadowPolicyEvidenceBacklogItems', () => {
       expect(item.prompt).toContain('prospective matched evidence');
       expect(item.prompt).toContain('no-change');
     }
-    // The title quotes the policy name; the prompt body names both policies in its guidance.
+    // The title quotes the policy name; the prompt body names every policy in its guidance.
     const tw = items.find((i) => i.title.includes("'tune-weights'"))!;
     const cfa = items.find((i) => i.title.includes("'class-failure-avoidance'"))!;
+    const ci = items.find((i) => i.title.includes("'ci-first-pass'"))!;
     expect(tw.prompt).toContain('8 resolved record');
     expect(tw.prompt).toContain('6 disagreed');
     expect(cfa.prompt).toContain('3 disagreed');
+    expect(ci.prompt).toContain('CI first-pass rate');
     // Stable ids: a refresh re-derives the same item, never a twin.
     const again = await shadowPolicyEvidenceBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
     expect(again.map((i) => i.id).sort()).toEqual(items.map((i) => i.id).sort());

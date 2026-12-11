@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  buildShadowPolicyReport, evaluateShadowPolicy, recordShadowPolicyDecision, shadowRequestWorkClass,
+  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, evaluateShadowPolicy, recordShadowPolicyDecision, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
 } from '../src/core/router/shadow-policy.js';
@@ -373,6 +373,145 @@ describe('evaluateShadowPolicy tokens-per-merge', () => {
       mkOutcome('a1', 'alpha', true, { tokens_total: 100 }),
       mkOutcome('a2', 'alpha', true, { tokens_total: 100 }),
       mkOutcome('a3', 'alpha', true, { tokens_total: 100 }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy ci-first-pass', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the ci-first-pass ranking over the same outcome fold.
+  const POLICY = { policy: CI_FIRST_PASS_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane with the highest recorded CI first-pass rate and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three verdict-carrying cohort outcomes, one pass — 1/3.
+      // a2 is a resolved failure yet still counts: the tune cohort's
+      // ci_known rule tallies every member outcome carrying a verdict.
+      mkOutcome('a1', 'alpha', true, { ci_first_pass: false }),
+      mkOutcome('a2', 'alpha', false, { ci_first_pass: true }),
+      mkOutcome('a3', 'alpha', true, { ci_first_pass: false }),
+      // beta: three verdict-carrying outcomes all first-pass — 3/3.
+      mkOutcome('b1', 'beta', true, { ci_first_pass: true }),
+      mkOutcome('b2', 'beta', true, { ci_first_pass: true }),
+      mkOutcome('b3', 'beta', true, { ci_first_pass: true }),
+      // Outcomes with no recorded verdict contribute nothing: alpha's
+      // unresolved row and beta's verdict-free merge never pad the rate.
+      mkOutcome('a4', 'alpha', null),
+      mkOutcome('b4', 'beta', true),
+      // Verdicts in another repo and another work class must not leak
+      // into this request's 'standard'/'phantom' cohort.
+      mkOutcome('x1', 'beta', true, { ci_first_pass: false, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { ci_first_pass: false, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { ci_first_pass: false, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { ci_first_pass: false, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { ci_first_pass: false, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { ci_first_pass: false, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'ci-first-pass', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['ci_first_pass_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', ci_known: 3, ci_first_pass_rate: 0.3333 }),
+      expect.objectContaining({ lane: 'beta', ci_known: 3, ci_first_pass_rate: 1 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the highest recorded first-pass rate, ties included', () => {
+    const req = mkRequest();
+    const clean = [
+      mkOutcome('a1', 'alpha', true, { ci_first_pass: true }),
+      mkOutcome('a2', 'alpha', true, { ci_first_pass: true }),
+      mkOutcome('a3', 'alpha', true, { ci_first_pass: true }),
+      mkOutcome('b1', 'beta', true, { ci_first_pass: false }),
+      mkOutcome('b2', 'beta', true, { ci_first_pass: false }),
+      mkOutcome('b3', 'beta', true, { ci_first_pass: false }),
+    ];
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, clean, POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_ci_best'],
+    });
+    // Equal recorded rates tie at the top: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { ci_first_pass: true }),
+      mkOutcome('a2', 'alpha', true, { ci_first_pass: true }),
+      mkOutcome('a3', 'alpha', true, { ci_first_pass: true }),
+      mkOutcome('b1', 'beta', true, { ci_first_pass: true }),
+      mkOutcome('b2', 'beta', true, { ci_first_pass: true }),
+      mkOutcome('b3', 'beta', true, { ci_first_pass: true }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_ci_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the CI-verdict bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Merges exist but no outcome recorded a ci_first_pass verdict — the
+    // rate is unknown, never a guessed clean pick.
+    const noVerdicts = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noVerdicts).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_ci_evidence'],
+    });
+    expect(noVerdicts.lane_stats[0]).toMatchObject({ ci_known: 0, ci_first_pass_rate: null });
+    // Thin coverage stays unranked: beta's two verdict-carrying outcomes
+    // are under the support bar even though both passed.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { ci_first_pass: false }),
+      mkOutcome('a2', 'alpha', true, { ci_first_pass: false }),
+      mkOutcome('a3', 'alpha', true, { ci_first_pass: false }),
+      mkOutcome('b1', 'beta', true, { ci_first_pass: true }),
+      mkOutcome('b2', 'beta', true, { ci_first_pass: true }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_ci_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ ci_known: 2, ci_first_pass_rate: 1 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { ci_first_pass: false }),
+      mkOutcome('a2', 'alpha', true, { ci_first_pass: false }),
+      mkOutcome('a3', 'alpha', true, { ci_first_pass: false }),
+      // Perfect-CI beta outcomes in another repo and another work class
+      // must not leak into this request's 'standard'/'phantom' cohort.
+      mkOutcome('x1', 'beta', true, { ci_first_pass: true, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { ci_first_pass: true, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { ci_first_pass: true, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { ci_first_pass: true, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { ci_first_pass: true, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { ci_first_pass: true, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_ci_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', ci_known: 0, ci_first_pass_rate: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking CI rates', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { ci_first_pass: true }),
+      mkOutcome('a2', 'alpha', true, { ci_first_pass: true }),
+      mkOutcome('a3', 'alpha', true, { ci_first_pass: true }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });
