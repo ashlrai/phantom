@@ -533,8 +533,11 @@ bounded mixed-case identifier shape with the newest recognized value
 winning like `lane`/`model`/`tier`, and `arm` joins as the
 experiment-arm label only on rows that also record an explicit
 `lane` or `pool` since it doubles as a lane alias in this dialect —
-on rows where it was the lane fallback `lane` already carries the
-value; all three stay `null` when nothing recorded them), the
+or on rows carrying the `ab=` experiment tag, where the stamped
+`ab=`/`arm=` pair makes it the arm label by definition and keeps it
+out of the lane fallback; on rows where it was the lane fallback
+`lane` already carries the value; all three stay `null` when nothing
+recorded them), the
 publish station's recorded verdict (`publish_class`/
 `publish_inferred` — the `class`/`inferred` fields of the
 jobs.jsonl publish receipts: reap-one.sh's RESULT-line fold records
