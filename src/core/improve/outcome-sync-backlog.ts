@@ -25,7 +25,10 @@
  * read (reason:'source-unavailable'), or a failed append mid-pass
  * (reason:'append-failed'). The observation pass adds
  * revertLedger:'unreadable' — the standing revert journal cannot be
- * trusted whole, so revert verdicts fall back to task outcome fields.
+ * trusted whole, so revert verdicts fall back to task outcome fields —
+ * and redMasterLedger:'unreadable' — the merge-bisect breakage journal
+ * cannot be trusted whole, so recorded post-merge breakage contributes
+ * no 'broke-master' evidence rather than a guess.
  * The scheduler logged only happy-path counts (`registered > 0`,
  * `appended > 0`): a sync that appended nothing because its ledger
  * read broke, its stores went unreadable or its appends kept failing
@@ -421,6 +424,7 @@ function signalKindText(sync: OutcomeSyncKind, signal: string): string {
   if (signal === 'source-unavailable') return `${subject} — the pass's source read threw before it could plan (reason:'source-unavailable')`;
   if (signal === 'append-failed') return `${subject} — the pass computed ledger events and the append threw mid-pass (reason:'append-failed'), so evidence was produced and lost`;
   if (signal === 'revert-ledger-unreadable') return `${subject} — the standing revert journal could not be trusted whole (revertLedger:'unreadable'), so revert verdicts degrade to task outcome fields`;
+  if (signal === 'red-master-ledger-unreadable') return `${subject} — the red-master breakage journal could not be trusted whole (redMasterLedger:'unreadable'), so recorded post-merge breakage contributes no evidence rather than a guess`;
   if (signal === 'pass-error') return `${subject} — the pass threw before reporting a result, so its tallies stayed null`;
   if (signal.startsWith('reason:')) return `${subject} — the pass stopped early with reason '${signal.slice('reason:'.length)}'`;
   return `${subject} — the '${signal}' signal`;
@@ -432,6 +436,7 @@ function signalTitle(sync: OutcomeSyncKind, signal: string): string {
   if (signal === 'source-unavailable') return `Outcome-ledger ${short} sync keeps losing its source read`;
   if (signal === 'append-failed') return `Outcome-ledger ${short} sync keeps failing ledger appends`;
   if (signal === 'revert-ledger-unreadable') return 'Outcome observation keeps reading an untrusted revert ledger';
+  if (signal === 'red-master-ledger-unreadable') return 'Outcome observation keeps reading an untrusted red-master journal';
   if (signal === 'pass-error') return `Outcome-ledger ${short} sync keeps throwing before reporting`;
   if (signal.startsWith('reason:')) return `Outcome-ledger ${short} sync keeps stopping early (${signal.slice('reason:'.length)})`;
   return `Outcome-ledger ${short} sync keeps recording '${signal}'`;
@@ -453,7 +458,7 @@ function signalPrompt(accum: SignalAccum, fold: OutcomeSyncFold, repo: string): 
     EVIDENCE,
     '',
     coverage === '' ? '' : `Coverage: ${coverage}.`,
-    `Find why ${signalKindText(accum.sync, accum.signal)} keeps failing: for 'ledger-unreadable' run the ledger read the syncs share (readLedger in src/core/improve/outcomes.ts) and check the digest chain under the Ashlr home — a broken chain makes appendLedger refuse until repaired; for 'source-unavailable' find which store or backlog read threw (the cloud task stores, the backlog view, the ledger fold); for 'append-failed' reproduce the pass's appends locally and check ledger writability; for 'revert-ledger-unreadable' check readRevertOutcomeRecords' journal path and file state; for 'pass-error' find which phase threw inside the scheduler job. If the failures were a transient window that no longer reproduces — the newest retained row carries no '${accum.signal}' — this feed would not have emitted; report no-change only if the journal itself shows recovery. ${NO_CHANGE}`,
+    `Find why ${signalKindText(accum.sync, accum.signal)} keeps failing: for 'ledger-unreadable' run the ledger read the syncs share (readLedger in src/core/improve/outcomes.ts) and check the digest chain under the Ashlr home — a broken chain makes appendLedger refuse until repaired; for 'source-unavailable' find which store or backlog read threw (the cloud task stores, the backlog view, the ledger fold); for 'append-failed' reproduce the pass's appends locally and check ledger writability; for 'revert-ledger-unreadable' check readRevertOutcomeRecords' journal path and file state; for 'red-master-ledger-unreadable' check readRedMasterBreakageIndex's journal path (<runs dir>/metrics/red-master.jsonl) and file state; for 'pass-error' find which phase threw inside the scheduler job. If the failures were a transient window that no longer reproduces — the newest retained row carries no '${accum.signal}' — this feed would not have emitted; report no-change only if the journal itself shows recovery. ${NO_CHANGE}`,
   ].filter((line) => line !== '').join('\n');
 }
 

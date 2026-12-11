@@ -51,7 +51,7 @@ function withPr(proposalId: string, number: number): LedgerEvent {
 function measured(proposalId: string, phase: 'base' | 'head', sha: string, value: number | null, reason: string | null): LedgerEvent {
   return { type: 'measured', proposalId, phase, sha, value, reason };
 }
-function observed(proposalId: string, observation: 'merged' | 'reverted'): LedgerEvent {
+function observed(proposalId: string, observation: 'merged' | 'reverted' | 'broke-master'): LedgerEvent {
   return { type: 'observed', proposalId, observation, sha: SHA_C };
 }
 
@@ -264,6 +264,57 @@ describe('proposalOutcomeBacklogItems', () => {
     expect(reverted[0]!.prompt).toContain('reverted one');
     expect(reverted[0]!.prompt).toContain('post-merge-observations.jsonl');
     expect(reverted[0]!.prompt).toContain('no-change');
+  });
+
+  it('emits one broke-master item at the recurring bar and never double-counts it as a metric regression', async () => {
+    seed(ledgerPath, [
+      // Three proposals whose carrier PRs are recorded red-master culprits —
+      // each also measured an improvement, so scoreOutcomes marks them
+      // regressed via 'broke-master-after-merge'. The breakage must surface
+      // under its own signal, not pile into the metric-regression cell.
+      [registered(pid(1), 'broke one'), 6],
+      [measured(pid(1), 'base', SHA_A, 10, null), 2],
+      [measured(pid(1), 'head', SHA_B, 14, null), 2],
+      [observed(pid(1), 'merged'), 2],
+      [observed(pid(1), 'broke-master'), 1],
+      [registered(pid(2), 'broke two'), 6],
+      [measured(pid(2), 'base', SHA_A, 10, null), 3],
+      [measured(pid(2), 'head', SHA_B, 15, null), 3],
+      [observed(pid(2), 'broke-master'), 2],
+      [registered(pid(3), 'broke three'), 6],
+      [measured(pid(3), 'base', SHA_A, 10, null), 3],
+      [measured(pid(3), 'head', SHA_B, 12, null), 3],
+      [observed(pid(3), 'merged'), 4],
+      [observed(pid(3), 'broke-master'), 3],
+      // A fourth incident outside the window — stale evidence, never emits.
+      [registered(pid(4), 'stale break'), 20],
+      [observed(pid(4), 'broke-master'), 10],
+      // A revert is its own signal's evidence, not a breakage.
+      [registered(pid(5), 'reverted not broke'), 8],
+      [observed(pid(5), 'reverted'), 1],
+    ]);
+    const items = await proposalOutcomeBacklogItems({ repo: REPO, now: NOW });
+    const broke = items.filter((i) => i.area === 'outcome-broke-master');
+    expect(broke).toHaveLength(1);
+    expect(broke[0]!.title).toBe('Registered improvement proposals keep breaking the default branch after merge');
+    expect(broke[0]!.prompt).toContain('3 registered proposal(s)');
+    expect(broke[0]!.prompt).toContain('broke one');
+    expect(broke[0]!.prompt).toContain('broke-master-after-merge');
+    expect(broke[0]!.prompt).toContain('red-master');
+    expect(broke[0]!.prompt).toContain('no-change');
+    expect(validBacklogItem(broke[0]!)).not.toBeNull();
+    // The same three proposals score 'regressed' — but the recurring
+    // metric-regression cell excludes recorded breakage, so no
+    // outcome-regressed item joins them.
+    expect(items.filter((i) => i.area === 'outcome-regressed')).toHaveLength(0);
+    // Below the recurring bar the signal stays quiet.
+    seed(ledgerPath, [
+      [registered(pid(6), 'broke four'), 6], [observed(pid(6), 'broke-master'), 1],
+      [registered(pid(7), 'broke five'), 6], [observed(pid(7), 'broke-master'), 1],
+    ]);
+    const grown = await proposalOutcomeBacklogItems({ repo: REPO, now: NOW });
+    expect(grown.filter((i) => i.area === 'outcome-broke-master')).toHaveLength(1);
+    expect(grown.find((i) => i.area === 'outcome-broke-master')!.prompt).toContain('5 registered proposal(s)');
   });
 
   it('emits one nondeterministic item at the recurring bar of conflicting repeat measurements', async () => {

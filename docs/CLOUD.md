@@ -674,10 +674,14 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   current-state stall tally; in-window `measured` events that keep
   returning no value become an item at three recorded events across
   two distinct proposals, quoting the recorded reasons; measured
-  regressions (declared metric worse at head than merge base) and
-  merged-then-reverted observations become items at three distinct
+  regressions (declared metric worse at head than merge base),
+  merged-then-reverted observations and recorded red-master
+  breakages (`broke-master` observations — the carrier PR named a
+  merge-bisect culprit) become items at three distinct
   proposals whose establishing event lands inside the 7-day window,
-  the re-land rule clearing a revert a later merge supersedes. A
+  the re-land rule clearing a revert a later merge supersedes and a
+  recorded breakage never double-counting under the regression cell.
+  A
   missing ledger reads as empty while a broken chain emits nothing,
   proposals whose last observation is a revert never count as
   measurement stalls, and rows emit only for the fleet's own

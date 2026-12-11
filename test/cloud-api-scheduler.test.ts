@@ -34,7 +34,9 @@ const outcomes = vi.hoisted(() => ({
 vi.mock('../src/core/improve/backlog-sync.js', () => ({ syncCloudBacklogOutcomes: outcomes.syncCloudBacklogOutcomes }));
 const observations = vi.hoisted(() => ({
   syncCloudOutcomeObservations: vi.fn(() => ({
-    intact: true, reasons: [] as string[], proposals: 0, matched: 0, appended: 0, merged: 0, reverted: 0, revertLedger: 'missing' as const,
+    intact: true, reasons: [] as string[], proposals: 0, matched: 0, appended: 0,
+    merged: 0, reverted: 0, brokeMaster: 0, revertLedger: 'missing' as const,
+    redMasterLedger: 'missing' as const, rekeyed: 0,
   })),
 }));
 vi.mock('../src/core/improve/observe-sync.js', () => ({ syncCloudOutcomeObservations: observations.syncCloudOutcomeObservations }));
@@ -118,7 +120,9 @@ beforeEach(() => {
   outcomes.syncCloudBacklogOutcomes.mockReturnValue({ intact: true, reasons: [], registered: 0, appended: 0 });
   observations.syncCloudOutcomeObservations.mockReset();
   observations.syncCloudOutcomeObservations.mockReturnValue({
-    intact: true, reasons: [], proposals: 0, matched: 0, appended: 0, merged: 0, reverted: 0, revertLedger: 'missing',
+    intact: true, reasons: [], proposals: 0, matched: 0, appended: 0,
+    merged: 0, reverted: 0, brokeMaster: 0, revertLedger: 'missing',
+    redMasterLedger: 'missing', rekeyed: 0,
   });
   measurements.syncImproveMeasurements.mockClear();
   betScoring.syncBetScoring.mockClear();

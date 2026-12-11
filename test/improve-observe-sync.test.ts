@@ -17,6 +17,7 @@ import type { FleetMergeStateRead, FleetMergeStateV1 } from '../src/core/fleet/f
 
 const M1 = 'a'.repeat(40), M2 = 'b'.repeat(40), M3 = 'c'.repeat(40);
 const R1 = 'd'.repeat(40), R2 = 'e'.repeat(40), L1 = 'f'.repeat(40);
+const C1 = '2'.repeat(40), C2 = '3'.repeat(40);
 const LAND = '1'.repeat(40);
 const metric: MetricSpec = { name: 'gate-ms', direction: 'decrease', runner: { kind: 'npm', script: 'bench:gate' } };
 const REPO = 'ashlrai/phantom';
@@ -274,11 +275,76 @@ describe('syncCloudOutcomeObservations', () => {
     const res = sync({ tasks: () => [task()], devinTasks: () => { throw new Error('store down'); } });
     expect(res).toMatchObject({ matched: 1, appended: 1, merged: 1 });
   });
+
+  it('records a red-master culprit as a broke-master observation beside the merge', () => {
+    write(...reg('1111111111'));
+    const res = sync({
+      tasks: () => [task()],
+      redMaster: () => ({ state: 'read', byPr: new Map([[prKey(REPO, 5), C1]]) }),
+    });
+    expect(res).toMatchObject({ matched: 1, appended: 2, merged: 1, reverted: 0, brokeMaster: 1, redMasterLedger: 'read' });
+    const obs = records().filter((r): r is LedgerRecord & { type: 'observed' } => r.type === 'observed');
+    expect(obs.map((o) => [o.observation, o.sha])).toEqual([['merged', M1], ['broke-master', C1]]);
+    expect(scoreOutcomes(records()).find((o) => o.proposalId === '1111111111')).toMatchObject({
+      status: 'regressed', brokeMaster: { sha: C1 }, reasons: expect.arrayContaining(['broke-master-after-merge']),
+    });
+    // Idempotent: the same culprit never appends twice.
+    expect(sync({
+      tasks: () => [task()],
+      redMaster: () => ({ state: 'read', byPr: new Map([[prKey(REPO, 5), C1]]) }),
+    })).toMatchObject({ appended: 0, brokeMaster: 0 });
+  });
+
+  it('records breakage for a proposal whose only evidence is the red-master journal', () => {
+    write(...reg('1111111111'));
+    // No task, no revert record: the journal's culprit verdict alone asserts
+    // the merge landed and broke master.
+    const res = sync({ redMaster: () => ({ state: 'read', byPr: new Map([[prKey(REPO, 5), C1]]) }) });
+    expect(res).toMatchObject({ matched: 1, appended: 1, merged: 0, brokeMaster: 1 });
+    expect(records().at(-1)).toMatchObject({ type: 'observed', observation: 'broke-master', sha: C1 });
+    expect(scoreOutcomes(records()).find((o) => o.proposalId === '1111111111')).toMatchObject({
+      status: 'regressed', merged: null, brokeMaster: { sha: C1 },
+    });
+  });
+
+  it('joins breakage by exact prKey and never across repositories', () => {
+    write(
+      ...reg('1111111111'),
+      { type: 'registered', proposalId: '2222222222', title: 'other repo', proposalKind: 'perf', source: { kind: 'deterministic', rule: 'test' }, metric, predictedDelta: null },
+      { type: 'pr', proposalId: '2222222222', repository: 'ashlrai/phantom-secrets', number: 5 },
+    );
+    const res = sync({
+      redMaster: () => ({
+        state: 'read',
+        // The real index spells each culprit under both hub labels; here the
+        // renamed label is the one proposal 1111111111's pr event names.
+        byPr: new Map<string, string>([
+          [prKey(REPO, 5), C1],
+          [prKey('ashlrai/ashlr-hub', 5), C1],
+          [prKey('ashlrai/phantom', 9), C2],
+        ]),
+      }),
+    });
+    // phantom#5 joins; phantom-secrets#5 (same number, other repo) and the
+    // unmatched phantom#9 contribute nothing.
+    expect(res).toMatchObject({ proposals: 2, matched: 1, appended: 1, brokeMaster: 1 });
+    expect(records().filter((r) => r.type === 'observed').map((r) => (r as { proposalId: string }).proposalId)).toEqual(['1111111111']);
+  });
+
+  it('reports an unreadable red-master journal and still applies the other evidence', () => {
+    write(...reg('1111111111'));
+    const res = sync({
+      tasks: () => [task()],
+      redMaster: () => ({ state: 'unreadable', byPr: new Map() }),
+    });
+    expect(res).toMatchObject({ redMasterLedger: 'unreadable', matched: 1, appended: 1, merged: 1, brokeMaster: 0 });
+    expect(records().at(-1)).toMatchObject({ observation: 'merged', sha: M1 });
+  });
 });
 
 describe('observationEvents', () => {
-  const ev = (mergeSha: string | null, revertSha: string | null, relandSha: string | null) =>
-    ({ mergeSha, revertSha, relandSha, taskRevertSha: null, ledgerVerdict: false });
+  const ev = (mergeSha: string | null, revertSha: string | null, relandSha: string | null, breakSha: string | null = null) =>
+    ({ mergeSha, revertSha, relandSha, taskRevertSha: null, ledgerVerdict: false, breakSha });
 
   it('orders merged before reverted for a fresh proposal', () => {
     expect(observationEvents('1111111111', [], ev(M1, R1, null))).toEqual([
@@ -291,6 +357,40 @@ describe('observationEvents', () => {
     expect(observationEvents('1111111111', [], ev(null, null, null))).toEqual([]);
     const seen = [{ type: 'observed', proposalId: '1111111111', observation: 'merged', sha: M1 }] as unknown as LedgerRecord[];
     expect(observationEvents('1111111111', seen, ev(M1, null, null))).toEqual([]);
+  });
+
+  it('records merge then breakage for a fresh proposal and dedupes the same culprit', () => {
+    const fresh = observationEvents('1111111111', [], ev(M1, null, null, C1));
+    expect(fresh).toEqual([
+      { type: 'observed', proposalId: '1111111111', observation: 'merged', sha: M1 },
+      { type: 'observed', proposalId: '1111111111', observation: 'broke-master', sha: C1 },
+    ]);
+    const seen = fresh.map((e) => ({ ...e, v: 1, at: '2026-11-25T00:00:00Z', prev: '0'.repeat(64), digest: '0'.repeat(64) })) as unknown as LedgerRecord[];
+    expect(observationEvents('1111111111', seen, ev(M1, null, null, C1))).toEqual([]);
+    // A different culprit commit is new evidence and appends.
+    expect(observationEvents('1111111111', seen, ev(M1, null, null, C2))).toEqual([
+      { type: 'observed', proposalId: '1111111111', observation: 'broke-master', sha: C2 },
+    ]);
+  });
+
+  it('lets breakage stand alone when no merge evidence exists, and never masks a standing revert', () => {
+    // Culprit evidence alone: the journal asserts the merge landed, so the
+    // incident records without a merge sha — scoreOutcomes reads it beside
+    // the merge state.
+    expect(observationEvents('1111111111', [], ev(null, null, null, C1))).toEqual([
+      { type: 'observed', proposalId: '1111111111', observation: 'broke-master', sha: C1 },
+    ]);
+    // A broke-master row after a revert can neither clear the revert nor
+    // be mistaken for merge state.
+    const revertedThenBroke = [
+      { type: 'observed', proposalId: '1111111111', observation: 'merged', sha: M1 },
+      { type: 'observed', proposalId: '1111111111', observation: 'reverted', sha: R1 },
+      { type: 'observed', proposalId: '1111111111', observation: 'broke-master', sha: C1 },
+    ] as unknown as LedgerRecord[];
+    // Merge evidence alone still cannot clear the standing revert.
+    expect(observationEvents('1111111111', revertedThenBroke, ev(M2, null, null, null))).toEqual([]);
+    // The same revert evidence dedupes through the breakage row.
+    expect(observationEvents('1111111111', revertedThenBroke, ev(M1, R1, null, C1))).toEqual([]);
   });
 });
 
@@ -315,5 +415,21 @@ describe('outcomeObservationEvidence', () => {
     // Task outcome still wins when both sources have a SHA.
     const both = outcomeObservationEvidence([superseded()], [], () => fleetOk(fleetRecord()));
     expect(both.get(prKey(REPO, 77))?.mergeSha).toBe(M1);
+  });
+
+  it('lands breakage on its own PR evidence without touching merge or revert fields', () => {
+    const byPr = outcomeObservationEvidence(
+      [task()],
+      [revertRecord()],
+      () => fleetOk(fleetRecord()),
+      new Map([[prKey(REPO, 5), C1], [prKey('ashlrai/ashlr-hub', 5), C1]]),
+    );
+    const e = byPr.get(prKey(REPO, 5))!;
+    expect(e).toMatchObject({ mergeSha: M1, revertSha: R1, breakSha: C1 });
+    // The legacy-label key is its own evidence entry; nothing aliases it.
+    expect(byPr.get(prKey('ashlrai/ashlr-hub', 5))).toMatchObject({ breakSha: C1, mergeSha: null });
+    // A breakage-only PR has evidence with no merge state at all.
+    const alone = outcomeObservationEvidence([], [], () => fleetOk(fleetRecord()), new Map([[prKey(REPO, 9), C2]]));
+    expect(alone.get(prKey(REPO, 9))).toMatchObject({ breakSha: C2, mergeSha: null, revertSha: null });
   });
 });

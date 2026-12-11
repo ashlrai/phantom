@@ -18,8 +18,9 @@
  *     whose item declares a metric and whose carrier PR (cloud or the fleet
  *     App PR that superseded it) is still live — checkout-free post-merge
  *     observation is too (syncCloudOutcomeObservations appends
- *     merged/reverted events from task outcomes, fleet landing records and
- *     the revert journal, re-pointing proposals at the fleet carrier), and
+ *     merged/reverted/broke-master events from task outcomes, fleet
+ *     landing records, the revert journal and the red-master breakage
+ *     index, re-pointing proposals at the fleet carrier), and
  *     measurement is automated as well (syncImproveMeasurements on its own
  *     scheduler job drives measureAt against the fleet mirror and appends
  *     measured events) — but promote remains the manual gated verb, and a
@@ -43,6 +44,13 @@
  *     revert inside the window — self-improvement work that merged and then
  *     did not hold (the same reverts post-merge-observations.jsonl folds at
  *     fleet level, here tied to registered proposals and their metrics);
+ *   - broke-master observations: proposals whose carrier PR the
+ *     merge-bisect pipeline recorded as a red-master culprit inside the
+ *     window — self-improvement work whose merge observably broke the
+ *     default branch. Unlike a revert the change may still stand (the
+ *     fleet answers with fix-forward or a follow-up), but scoreOutcomes
+ *     marks the outcome regressed for the same reason: realized harm on
+ *     master discounts measured gain;
  *   - nondeterministic measurements: proposals whose status stays 'unknown'
  *     because scoreOutcomes' phaseValue found the same commit's repeat
  *     samples disagreeing ('base-nondeterministic' / 'head-nondeterministic'
@@ -168,10 +176,12 @@ interface ProposalFold {
   hasPr: boolean;
   measured: MeasuredEvent[];
   lastObservedAtMs: number | null;
-  lastObservedKind: 'merged' | 'reverted' | null;
+  lastObservedKind: 'merged' | 'reverted' | 'broke-master' | null;
+  /** Stamp of the newest `broke-master` observation; null when none recorded. */
+  brokeMasterAtMs: number | null;
 }
 
-const emptyFold = (): ProposalFold => ({ registeredAtMs: null, hasPr: false, measured: [], lastObservedAtMs: null, lastObservedKind: null });
+const emptyFold = (): ProposalFold => ({ registeredAtMs: null, hasPr: false, measured: [], lastObservedAtMs: null, lastObservedKind: null, brokeMasterAtMs: null });
 
 /** Per-proposal event fold: registration time, PR presence, measurements and the last observation. Records stamped past notAfterMs are corrupt or replayed evidence and never fold. */
 function foldProposalEvents(records: readonly LedgerRecord[], notAfterMs: number): Map<string, ProposalFold> {
@@ -185,7 +195,10 @@ function foldProposalEvents(records: readonly LedgerRecord[], notAfterMs: number
       case 'registered': f.registeredAtMs = atMs; break;
       case 'pr': f.hasPr = true; break;
       case 'measured': f.measured.push({ atMs, value: r.value, reason: r.reason }); break;
-      case 'observed': f.lastObservedAtMs = atMs; f.lastObservedKind = r.observation; break;
+      case 'observed':
+        f.lastObservedAtMs = atMs; f.lastObservedKind = r.observation;
+        if (r.observation === 'broke-master') f.brokeMasterAtMs = atMs;
+        break;
       default: break;
     }
   }
@@ -247,7 +260,7 @@ function unmeasuredPrompt(t: StallTally, nowMs: number): string {
   return [
     `Phantom's self-improvement outcome ledger shows ${t.stalled} registered proposal(s) with a recorded PR but no 'measured' event — the oldest has waited ${age} since registration.`,
     '',
-    `The ledger is improve/outcomes.jsonl under the Ashlr home (~/.ashlr or $ASHLR_HOME); \`phm improve outcomes --json\` prints the same scorecard. Registration is automated — the cloud scheduler's syncCloudBacklogOutcomes registers every backlog task whose item declares a metric and whose carrier PR (the cloud PR, or the fleet App PR that superseded it) is still live — checkout-free post-merge observation IS automated too (syncCloudOutcomeObservations on the scheduler tick and \`phm improve sync-backlog\` appends merged/reverted events from merged task outcomes, fleet landing records and the revert-outcomes journal, re-pointing proposals at the fleet carrier PR), and measurement is automated as well: syncImproveMeasurements runs on its own cloud-scheduler job and drives measureAt against the fleet mirror, appending measured events for the stalest measurable proposals (\`phm improve measure\` remains the manual verb and \`promote\` the gated one; \`observe\` stays the deep pass that needs a local checkout). A stall past the grace therefore means the pass cannot reach these proposals — no fleet mirror for the repository, a PR that closed before measuring, or a metric that keeps returning unknown — not that nobody scheduled measurement. The ledger still accumulates hypotheses it can never score: every stalled proposal's area-leverage ranking stays unknown and the backlog's measured-leverage ordering starves for evidence. Of ${t.withPr} registered proposal(s) with a PR, ${t.stalled} have waited past the ${Math.round(PROPOSAL_OUTCOME_UNMEASURED_GRACE_MS / 3_600_000)}h grace with no measurement.`,
+    `The ledger is improve/outcomes.jsonl under the Ashlr home (~/.ashlr or $ASHLR_HOME); \`phm improve outcomes --json\` prints the same scorecard. Registration is automated — the cloud scheduler's syncCloudBacklogOutcomes registers every backlog task whose item declares a metric and whose carrier PR (the cloud PR, or the fleet App PR that superseded it) is still live — checkout-free post-merge observation IS automated too (syncCloudOutcomeObservations on the scheduler tick and \`phm improve sync-backlog\` appends merged/reverted/broke-master events from merged task outcomes, fleet landing records, the revert-outcomes journal and the red-master breakage index, re-pointing proposals at the fleet carrier PR), and measurement is automated as well: syncImproveMeasurements runs on its own cloud-scheduler job and drives measureAt against the fleet mirror, appending measured events for the stalest measurable proposals (\`phm improve measure\` remains the manual verb and \`promote\` the gated one; \`observe\` stays the deep pass that needs a local checkout). A stall past the grace therefore means the pass cannot reach these proposals — no fleet mirror for the repository, a PR that closed before measuring, or a metric that keeps returning unknown — not that nobody scheduled measurement. The ledger still accumulates hypotheses it can never score: every stalled proposal's area-leverage ranking stays unknown and the backlog's measured-leverage ordering starves for evidence. Of ${t.withPr} registered proposal(s) with a PR, ${t.stalled} have waited past the ${Math.round(PROPOSAL_OUTCOME_UNMEASURED_GRACE_MS / 3_600_000)}h grace with no measurement.`,
     '',
     'What is in scope is why the scheduled pass cannot reach them: the mirror lookup and PR-state gates in src/core/improve/measure-sync.ts, the metric declarations backlog items carry (validateMetricSpec in src/core/improve/outcomes.ts, the metric field in src/core/cloud/backlog.ts and discover.ts item prompts), the runner confinement and npm-script/node-path resolution in measure.ts, or proposals whose PRs closed before their first measurement and should be recorded as terminal instead of stalling. Check src/core/improve/outcomes.ts, measure.ts, measure-sync.ts, backlog-sync.ts and the scheduler jobs in src/core/cloud/cloud-api.ts, fix the cause in this repository, and run the affected suite. If an operator pass has measured these proposals since this evidence — report no-change and name the evidence.',
   ].join('\n');
@@ -292,6 +305,16 @@ function revertedPrompt(count: number, outcomes: readonly { title: string }[]): 
   ].filter((line) => line !== '').join('\n');
 }
 
+function brokeMasterPrompt(count: number, outcomes: readonly { title: string }[]): string {
+  return [
+    `Phantom's improve outcome ledger shows ${count} registered proposal(s) whose carrier PRs were recorded as red-master culprits inside the ${Math.round(PROPOSAL_OUTCOME_WINDOW_MS / 86_400_000)}-day window — self-improvement work whose merges observably broke the default branch.`,
+    '',
+    titlesPrompt(outcomes),
+    '',
+    `The ledger is improve/outcomes.jsonl under the Ashlr home; syncCloudOutcomeObservations appends the broke-master observations from metrics/red-master.jsonl — the merge-bisect pipeline's incident journal — and \`phm improve outcomes --json\` prints them with the 'broke-master-after-merge' reason. Unlike a revert the change may still stand (the fleet answers an incident with fix-forward or a follow-up PR), but the merge still broke main, which is why scoreOutcomes marks these outcomes regressed: realized harm on the default branch discounts measured gain. Recurring breakages mean the changes being championed do not survive contact with master — check whether the evidence bar for queueing these proposal kinds is too weak, whether the merge-bisect culprit attribution (culprit_pr in metrics/red-master.jsonl) misfires, or whether specific proposal kinds keep producing unstable work. The fleet-level recurrence view is the merge-bisect backlog's red-master items; this ledger ties incidents to registered proposals and their declared metrics. If the incidents were already handled by follow-up fixes — report no-change and name the evidence.`,
+  ].filter((line) => line !== '').join('\n');
+}
+
 function nondeterministicPrompt(count: number, outcomes: readonly { title: string }[]): string {
   return [
     `Phantom's improve outcome ledger shows ${count} registered proposal(s) whose declared metric produced conflicting repeat measurements inside the ${Math.round(PROPOSAL_OUTCOME_WINDOW_MS / 86_400_000)}-day window — the scorecard cannot verdict them.`,
@@ -302,13 +325,14 @@ function nondeterministicPrompt(count: number, outcomes: readonly { title: strin
   ].filter((line) => line !== '').join('\n');
 }
 
-type Signal = 'unmeasured' | 'unknown' | 'regressed' | 'reverted' | 'nondeterministic';
+type Signal = 'unmeasured' | 'unknown' | 'regressed' | 'reverted' | 'broke-master' | 'nondeterministic';
 
 const AREAS: Record<Signal, string> = {
   unmeasured: 'outcome-stall',
   unknown: 'outcome-unknown',
   regressed: 'outcome-regressed',
   reverted: 'outcome-reverted',
+  'broke-master': 'outcome-broke-master',
   nondeterministic: 'outcome-nondeterministic',
 };
 
@@ -318,6 +342,7 @@ const TITLES: Record<Signal, string> = {
   regressed: 'Registered improvement proposals keep regressing on their metric',
   nondeterministic: 'Improve metric runners keep producing conflicting measurements',
   reverted: 'Registered improvement proposals keep merging then reverting',
+  'broke-master': 'Registered improvement proposals keep breaking the default branch after merge',
 };
 
 function outcomeItem(signal: Signal, prompt: string, repo: string): CloudBacklogItem {
@@ -375,9 +400,10 @@ export async function proposalOutcomeBacklogItems(opts: ProposalOutcomeItemsOpti
       return f === undefined ? Number.NEGATIVE_INFINITY : Math.max(...f.measured.map((m) => m.atMs), Number.NEGATIVE_INFINITY);
     };
     const observedAt = (proposalId: string): number => folds.get(proposalId)?.lastObservedAtMs ?? Number.NEGATIVE_INFINITY;
+    const brokeMasterAt = (proposalId: string): number => folds.get(proposalId)?.brokeMasterAtMs ?? Number.NEGATIVE_INFINITY;
     const newestFirst = (a: { proposalId: string }, b: { proposalId: string }, at: (id: string) => number) => at(b.proposalId) - at(a.proposalId) || a.proposalId.localeCompare(b.proposalId);
     const regressed = outcomes
-      .filter((o) => o.status === 'regressed' && o.reverted === null && measuredAt(o.proposalId) >= windowStartMs)
+      .filter((o) => o.status === 'regressed' && o.reverted === null && o.brokeMaster === null && measuredAt(o.proposalId) >= windowStartMs)
       .sort((a, b) => newestFirst(a, b, measuredAt));
     if (regressed.length >= PROPOSAL_OUTCOME_RECURRING) {
       candidates.push({ signal: 'regressed', prompt: regressedPrompt(regressed.length, regressed) });
@@ -387,6 +413,15 @@ export async function proposalOutcomeBacklogItems(opts: ProposalOutcomeItemsOpti
       .sort((a, b) => newestFirst(a, b, observedAt));
     if (reverted.length >= PROPOSAL_OUTCOME_RECURRING) {
       candidates.push({ signal: 'reverted', prompt: revertedPrompt(reverted.length, reverted) });
+    }
+    // Broke-master observations: the carrier PR is a recorded red-master
+    // culprit — post-merge harm beside the revert family, windowed on the
+    // observation's own stamp so a re-land cannot re-date the incident.
+    const brokeMaster = outcomes
+      .filter((o) => o.brokeMaster !== null && brokeMasterAt(o.proposalId) >= windowStartMs)
+      .sort((a, b) => newestFirst(a, b, brokeMasterAt));
+    if (brokeMaster.length >= PROPOSAL_OUTCOME_RECURRING) {
+      candidates.push({ signal: 'broke-master', prompt: brokeMasterPrompt(brokeMaster.length, brokeMaster) });
     }
 
     // Nondeterministic measurements: status 'unknown' carrying a
