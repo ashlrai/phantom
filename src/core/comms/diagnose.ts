@@ -257,11 +257,23 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
   const sendFailing = requestRead.status === 'unavailable' ? null
     : requestRead.requests.filter(row => row?.status === 'pending' &&
         typeof row?.sendFailures === 'number' && Number.isSafeInteger(row.sendFailures) && row.sendFailures > 0).length;
+  // A windowed tail read or dropped damaged rows leave every count above a
+  // proven floor, never the whole queue — the same partial-coverage rule
+  // commsRequestsPendingOutbound applies on the channels overview and the
+  // windowed/skipped flags the result already carries. Observed debt still
+  // blocks; only the all-clear degrades, because rows the read could not
+  // see may still hold live pending requests.
+  const requestPartial = requestRead.status === 'available' &&
+    (requestRead.windowed === true || (requestRead.skipped ?? 0) > 0);
   add('requests', requestRead.status === 'unavailable' ? 'unavailable'
-    : (pending ?? 0) > 0 || (outstanding ?? 0) > 0 ? 'blocked' : 'ok',
+    : (pending ?? 0) > 0 || (outstanding ?? 0) > 0 ? 'blocked'
+    : requestPartial ? 'unavailable' : 'ok',
     requestRead.status === 'unavailable' ? 'requests-store-unavailable'
     : (pending ?? 0) > 0 ? ((sendFailing ?? 0) > 0 ? 'pending-requests-send-failing' : 'pending-requests-observed')
-    : (outstanding ?? 0) > 0 ? 'awaiting-reply-observed' : 'no-requests-observed-reader-may-degrade');
+    : (outstanding ?? 0) > 0 ? 'awaiting-reply-observed'
+    : requestPartial ? 'requests-store-partial-coverage' : 'no-requests-observed-reader-may-degrade',
+    requestPartial && (pending ?? 0) === 0 && (outstanding ?? 0) === 0
+      ? 'phm comms requests --json' : undefined);
   const bus = inspectBusInbox();
   add('local-bus', bus.source === 'available' ? 'ok' : 'unavailable', `bus-source-${bus.source}`, 'phm comms bus status');
   const inbox = await readInboxEntries();

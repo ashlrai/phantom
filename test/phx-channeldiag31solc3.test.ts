@@ -109,6 +109,41 @@ it('counts damaged request rows the store parse skipped so counts read as a floo
   expect(result.requests).toMatchObject({ pending: 1, outstanding: 0, skipped: 2 });
   expect(result.requests.windowed).toBeUndefined();
 });
+it('degrades the requests all-clear to unavailable when the store read skipped damaged rows', async () => {
+  // A dropped row could be a live pending request the counts never saw — the
+  // same floor the windowed/skipped flags mark, so 'ok' would be unproven.
+  writeFileSync(join(home, '.ashlr/comms/requests.jsonl'), [
+    JSON.stringify({ status: 'answered', type: 'question', text: 'done' }),
+    '{not json',
+  ].join('\n') + '\n');
+  const result = await diagnose();
+  expect(result.requests).toMatchObject({ pending: 0, outstanding: 0, skipped: 1 });
+  expect(result.checks).toContainEqual(expect.objectContaining({
+    id: 'requests', state: 'unavailable', reason: 'requests-store-partial-coverage',
+    nextStep: 'phm comms requests --json' }));
+});
+it('degrades the requests all-clear to unavailable when the store read was windowed', async () => {
+  // Older history past the 8 MiB tail cap, then only settled rows — the
+  // pending count is a floor over the newest window, never the whole queue.
+  writeFileSync(join(home, '.ashlr/comms/requests.jsonl'),
+    `${' '.repeat(8 * 1024 * 1024)}\n${JSON.stringify({ status: 'answered', type: 'question', text: 'done' })}\n`);
+  const result = await diagnose();
+  expect(result.requests).toMatchObject({ pending: 0, outstanding: 0, windowed: true });
+  expect(result.checks).toContainEqual(expect.objectContaining({
+    id: 'requests', state: 'unavailable', reason: 'requests-store-partial-coverage' }));
+});
+it('still blocks on observed pending debt when the store read is partial', async () => {
+  // Partial coverage never hides proven debt: a visible pending row blocks
+  // exactly as it does on a complete read.
+  writeFileSync(join(home, '.ashlr/comms/requests.jsonl'), [
+    JSON.stringify({ status: 'pending', type: 'question', text: 'live' }),
+    '{not json',
+  ].join('\n') + '\n');
+  const result = await diagnose();
+  expect(result.requests).toMatchObject({ pending: 1, outstanding: 0, skipped: 1 });
+  expect(result.checks).toContainEqual(expect.objectContaining({
+    id: 'requests', state: 'blocked', reason: 'pending-requests-observed' }));
+});
 it('reports unknown, not zero, when the request store is unreadable', async () => {
   rmSync(join(home, '.ashlr/comms/requests.jsonl'), { force: true });
   mkdirSync(join(home, '.ashlr/comms/requests.jsonl'));
