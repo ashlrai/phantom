@@ -587,8 +587,9 @@ describe('native MCP tool inventory', () => {
     expect(subagentBytes).toBeLessThanOrEqual(3390);
     const commsMasonThread = addedTools.find(tool => tool.name === 'ashlr_comms_mason_thread')!;
     const commsMasonThreadBytes = Buffer.byteLength(JSON.stringify(commsMasonThread)) + 1;
-    // ashlr_comms_mason_thread measured 3,797 bytes with its comma; no headroom.
-    expect(commsMasonThreadBytes).toBeLessThanOrEqual(3797);
+    // ashlr_comms_mason_thread measured 4,153 bytes with its comma after its
+    // schema and description gained the job order-trace filter; no headroom.
+    expect(commsMasonThreadBytes).toBeLessThanOrEqual(4153);
     const commsLeaderThread = addedTools.find(tool => tool.name === 'ashlr_comms_leader_thread')!;
     const commsLeaderThreadBytes = Buffer.byteLength(JSON.stringify(commsLeaderThread)) + 1;
     // ashlr_comms_leader_thread measured 3,892 bytes with its comma; no headroom.

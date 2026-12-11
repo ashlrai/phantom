@@ -58,13 +58,14 @@ const view = (over: Partial<MasonThread> = {}): MasonThread => ({
 });
 
 describe('fleet_mason_thread argument parsing', () => {
-  it('defaults since to 1d and accepts the five view dimensions', () => {
+  it('defaults since to 1d and accepts the six view dimensions', () => {
     const parsed = parseFleetMasonThreadArgs({});
     expect(parsed).toEqual({ sinceMs: expect.any(Number) });
     expect(parseFleetMasonThreadArgs({ channel: 'telegram' })).toMatchObject({ channel: 'telegram' });
     expect(parseFleetMasonThreadArgs({ direction: 'inbound' })).toMatchObject({ direction: 'inbound' });
     expect(parseFleetMasonThreadArgs({ direction: 'outbound' })).toMatchObject({ direction: 'outbound' });
     expect(parseFleetMasonThreadArgs({ contains: 'deploy fix' })).toMatchObject({ contains: 'deploy fix' });
+    expect(parseFleetMasonThreadArgs({ job: 'RQ-ONE' })).toMatchObject({ job: 'RQ-ONE' });
     const bounded = parseFleetMasonThreadArgs({ before: '1h' })!;
     expect(bounded.beforeMs).toBeGreaterThan(bounded.sinceMs);
   });
@@ -76,6 +77,7 @@ describe('fleet_mason_thread argument parsing', () => {
       { channel: 'Bad Channel' }, { channel: 'has space' }, { channel: 'x'.repeat(33) }, { channel: 5 }, { channel: null },
       { direction: 'sideways' }, { direction: 1 }, { direction: null },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 }, { contains: null },
+      { job: '' }, { job: 'has space' }, { job: 'x'.repeat(129) }, { job: 5 }, { job: null },
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { runsDir: '/tmp/x' }, { busRoot: '/tmp/x' },
       { owner: {} }, { trace: () => {} }, { extra: 1 }, { json: true },
     ]) expect(parseFleetMasonThreadArgs(bad)).toBeNull();
@@ -90,13 +92,13 @@ describe('fleet_mason_thread reader', () => {
       return view();
     };
     const result = await readFleetMasonThread(
-      { sinceMs: 111, beforeMs: 222, channel: 'telegram', direction: 'inbound', contains: 'deploy' },
+      { sinceMs: 111, beforeMs: 222, channel: 'telegram', direction: 'inbound', contains: 'deploy', job: 'RQ-ONE' },
       { runsDir: '/server-owned', busRoot: '/server-bus', now: 333, read },
     );
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({
       runsDir: '/server-owned', busRoot: '/server-bus', now: 333,
-      sinceMs: 111, beforeMs: 222, channel: 'telegram', direction: 'inbound', contains: 'deploy',
+      sinceMs: 111, beforeMs: 222, channel: 'telegram', direction: 'inbound', contains: 'deploy', job: 'RQ-ONE',
     });
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
@@ -138,6 +140,7 @@ describe('fleet_mason_thread MCP tool', () => {
         channel: { type: 'string', pattern: '^[a-z0-9._-]{1,32}$' },
         direction: { type: 'string', enum: ['inbound', 'outbound'] },
         contains: { type: 'string', minLength: 1, maxLength: 512 },
+        job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' },
       },
     });
   });
@@ -149,6 +152,7 @@ describe('fleet_mason_thread MCP tool', () => {
     [{ channel: 'Bad Channel' }], [{ channel: 'x'.repeat(33) }], [{ channel: 5 }],
     [{ direction: 'sideways' }], [{ direction: 1 }],
     [{ contains: '' }], [{ contains: '   ' }], [{ contains: 'x'.repeat(513) }], [{ contains: 5 }],
+    [{ job: '' }], [{ job: 'has space' }], [{ job: 'x'.repeat(129) }], [{ job: 5 }],
     [{ extra: 1 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const masonThread = vi.fn();
@@ -169,9 +173,9 @@ describe('fleet_mason_thread MCP tool', () => {
     };
     const masonThread = vi.fn(async () => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), masonThread });
-    const { parsed } = await call(client, { channel: 'imessage', direction: 'inbound', contains: 'hi' });
+    const { parsed } = await call(client, { channel: 'imessage', direction: 'inbound', contains: 'hi', job: 'RQ-ONE' });
     expect(masonThread).toHaveBeenCalledWith({
-      sinceMs: expect.any(Number), channel: 'imessage', direction: 'inbound', contains: 'hi',
+      sinceMs: expect.any(Number), channel: 'imessage', direction: 'inbound', contains: 'hi', job: 'RQ-ONE',
     });
     expect(parsed).toEqual(payload);
   });

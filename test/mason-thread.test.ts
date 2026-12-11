@@ -180,6 +180,58 @@ it('slices the merged thread by direction and matches a reply under every channe
   expect(replyOnDesktop.items.map(i => i.text)).toEqual(['Answering now.']);
 });
 
+it('slices the merged thread by job, matching only each item\'s printed job_ids', async () => {
+  const f = fixture();
+  const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  const isoA = new Date(NOW - 300_000).toISOString();
+  const isoB = new Date(NOW - 200_000).toISOString();
+  writeFileSync(join(dir, 'MASON-INBOX.md'),
+    `${isoA} [src:telegram id:jobaaa] [also:slack] order for job A\n` +
+    `${isoB} [src:telegram id:jobbbb] order for job B\n`);
+  // parseInbox answers newest-first, so each line parses on its own here.
+  const [entryA] = (await import('../src/core/fleet/mason-inbox.js')).parseInbox(`${isoA} [src:telegram id:jobaaa] [also:slack] order for job A\n`);
+  const [entryB] = (await import('../src/core/fleet/mason-inbox.js')).parseInbox(`${isoB} [src:telegram id:jobbbb] order for job B\n`);
+  const trace = async (): Promise<OrderTraceV1> => ({ ...(await noTrace()), orders: [
+    { at: entryA!.at, source: entryA!.source, key: 'k', jobs: [{ id: 'RQ-AAA', lane: null, state: 'launched', url: null }] },
+    { at: entryB!.at, source: entryB!.source, key: 'k', jobs: [{ id: 'RQ-BBB', lane: null, state: 'queued', url: null }] },
+  ] });
+  await f.inbound('imessage', 'key-job-owner', 'owner note with no job link', NOW - 100_000);
+  const base = { runsDir: f.runsDir, busRoot: join(f.runsDir, 'bus'), owner: f.owner, sinceMs: NOW - 86_400_000, now: NOW, trace };
+  const byJob = async (job: string, extra: { channel?: string; direction?: 'inbound' | 'outbound' } = {}) =>
+    (await readMasonThread({ ...base, job, ...extra })).items.map(i => [i.text, i.job_ids]);
+  expect(await byJob('RQ-AAA')).toEqual([['order for job A', ['RQ-AAA']]]);
+  expect(await byJob('RQ-BBB')).toEqual([['order for job B', ['RQ-BBB']]]);
+  // A well-formed id nothing links reads honest empty; the owner item never matches.
+  expect(await byJob('RQ-MISSING')).toEqual([]);
+  // The filter decides on the merged item's own job_ids and composes with the other slices.
+  expect(await byJob('RQ-AAA', { channel: 'slack' })).toEqual([['order for job A', ['RQ-AAA']]]);
+  expect(await byJob('RQ-AAA', { channel: 'imessage' })).toEqual([]);
+  expect(await byJob('RQ-AAA', { direction: 'outbound' })).toEqual([]);
+});
+
+it('parses --job on the thread command and refuses bad values', async () => {
+  const f = fixture();
+  const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  const iso = new Date(NOW - 300_000).toISOString();
+  writeFileSync(join(dir, 'MASON-INBOX.md'), `${iso} [src:telegram id:clijob] cli order for job\n`);
+  const [entry] = (await import('../src/core/fleet/mason-inbox.js')).parseInbox(`${iso} [src:telegram id:clijob] cli order for job\n`);
+  const trace = async (): Promise<OrderTraceV1> => ({ ...(await noTrace()), orders: [{ at: entry!.at, source: entry!.source, key: 'k', jobs: [{ id: 'RQ-CLI', lane: null, state: 'merged', url: null }] }] });
+  const deps = { runsDir: f.runsDir, busRoot: join(f.runsDir, 'bus'), owner: f.owner, now: NOW, trace };
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const read = async (args: string[]) => {
+    log.mockClear();
+    expect(await cmdMason(['thread', '--json', '--since', '2026-11-18T00:00:00.000Z', ...args], deps)).toBe(0);
+    return JSON.parse(String(log.mock.calls.at(-1)?.[0]));
+  };
+  const hit = await read(['--job', 'RQ-CLI']);
+  expect(hit.items.map((i: { text: string; job_ids: string[] }) => [i.text, i.job_ids])).toEqual([['cli order for job', ['RQ-CLI']]]);
+  expect((await read(['--job', 'RQ-OTHER'])).items).toEqual([]);
+  expect(await cmdMason(['thread', '--job', 'has space'], deps)).toBe(2);
+  expect(await cmdMason(['thread', '--job', '--json'], deps)).toBe(2);
+  expect(await cmdMason(['thread', '--job'], deps)).toBe(2);
+});
+
 it('slices the merged thread by contains over the printed text', async () => {
   const f = fixture();
   await f.inbound('imessage', 'key-find-1', 'Ship the docs fix', NOW - 300_000);
