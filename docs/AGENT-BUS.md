@@ -3301,11 +3301,23 @@ projection is authoritative — a non-ok feed cannot prove coverage so every
 owned non-terminal row lists rather than none, and an unreadable
 coordination table reports the section `unavailable`, never an empty
 list. `--job`, `--contains` (the same fields `work statuses --contains`
-searches), `--since`/`--before` and `--from`/`--exclude-from` narrow it;
-every other filter leaves the section whole, the same "unknown stays
+searches), `--since`/`--before` and `--from`/`--exclude-from` narrow it,
+and `--result`/`--diverged` join the same retained `work.result`
+citations `agents bus work statuses --result`/`--diverged` answers from
+— one `busWorkResultCitationIndex` over the digest's own tolerant bus
+scan, run lazily only when either filter is given, so "which
+feed-forgotten jobs reported an outcome, or reported a terminal one the
+announcer never reconciled" is one filtered digest instead of a
+`work statuses` pass beside it. An unreadable scan reports the section
+`unavailable` (the filtered question is unproven, never silently
+ignored), a verified-missing store leaves an honest empty match, the
+section reports `results:{source,skipped}` coverage like the standalone
+read, and shown rows annotate `result`/`diverged` exactly like the
+registry read's rows; every other filter leaves the section whole, the
+same "unknown stays
 unfiltered" rule `claimDrift` and `channels` follow, since the row
-carries no title, priority, recipient, wire-body citation, body kind,
-result or thread label the digest could prove.
+carries no title, priority, recipient, wire-body citation, body kind or
+thread label the digest could prove.
 For the
 `next`/`handoffs` sections "addressed to it" means any label of the resolved
 identity or a `group:<channel>:<topic>` address of a registry channel it
@@ -3810,7 +3822,10 @@ bounded scan (the item's own `result` field stays the classifier's
 verified-proof or blocked-dependency evidence, never a wire outcome
 citation) — peers keep admitted envelopes whose body is a
 `work.result` reporting it, peerDispatch keeps receipts whose
-journaled `outcome` reports it — while `board`, `channels`, `sendGate`, `sessions`, `coordination`,
+journaled `outcome` reports it, and `statuses` keeps the registry rows
+whose newest retained `work.result` citation reports it — the same
+citation join `agents bus work statuses --result` applies, run lazily
+over the digest's own tolerant bus scan — while `board`, `channels`, `sendGate`, `sessions`, `coordination`,
 `claimDrift`, `seats`, `forum` and `agentSessions` carry no per-item
 result evidence
 the digest can
@@ -3894,9 +3909,12 @@ status" — under the identical `busWorkJobDivergedResult` rule `work
 feed --diverged`, `claim list --diverged`, `claim-next --diverged` and
 the unified inbox's reconciliation items apply, needing no claims join
 since the verdict reads each job's own citations: `jobs` and
-`announced` keep only the flagged feed jobs, while every other section
-stays unfiltered — a `statuses` row is a registry record carrying no
-result citation, the pending-work and mail sections are envelope-level
+`announced` keep only the flagged feed jobs and `statuses` keeps the
+registry rows whose newest retained `work.result` citation diverges
+under the same `busWorkDivergedResult` verdict `agents bus work
+statuses --diverged` applies — the citation join the `result` filter
+runs, over the digest's own bus scan — while every other section
+stays unfiltered — the pending-work and mail sections are envelope-level
 reads, and the board, thread, registry and context sections have no
 feed-job projection at all — the same "unknown stays unfiltered" rule
 every section-scoped filter follows; a feed with nothing diverged is an

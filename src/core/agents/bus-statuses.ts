@@ -32,12 +32,12 @@ import { COORDINATION_STATUS_MAX_ROWS, listCoordination, type WorkStatusView } f
 import { readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { busReadContains, busReadContainsMatch } from './bus-unified.js';
 import { busWorkFeedClaimOverlapIndex, busWorkFeedHoldIndex, busWorkFeedJobHold, busWorkFeedRepoKey,
-  busWorkDivergedResult, BUS_FEED_OPEN_STATUSES, BUS_WORK_HOLDS_MAX,
+  busWorkDivergedResult, busWorkResultCitationIndex, BUS_FEED_OPEN_STATUSES, BUS_WORK_HOLDS_MAX,
   type BusWorkFeedClaims, type BusWorkFeedHold, type BusWorkFeedHoldCoverage } from './bus-work-feed-read.js';
 import type { WorkFeedResultCitation } from './bus-work-feed.js';
-import { scanBusInbox, type BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { scanBusInbox } from '../fleet/bus-inbox.js';
 import { claimKeysOverlap, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES,
-  workResultBodySchema, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
+  type WorkJob } from './bus-v2-schema.js';
 
 export interface BusWorkStatusesOptions {
   /** Coordination store root; defaults to the shared fleet root. */
@@ -285,37 +285,6 @@ function busWorkStatusRowContains(row: WorkStatusView, needle: string): boolean 
     busReadContainsMatch(row.repo, needle) ||
     busReadContainsMatch(row.status, needle) ||
     row.claimKeys.some(key => busReadContainsMatch(key, needle));
-}
-
-/**
- * The newest retained `work.result` citation per job id, indexed from a
- * cursor-ordered `scanBusInbox` read — the same citation
- * `projectBusWorkFeed` records on a feed job's `result` field, rebuilt
- * here so the durable registry can ask the divergence and outcome
- * questions of jobs the feed no longer projects. Only schema-valid
- * `work.result` bodies index; anything else — a malformed body, another
- * kind — is ignored exactly like the feed's projection ignores it. Rows
- * arrive cursor-ordered and the newest cursor wins, matching the feed's
- * own cursor-not-clock rule; the guard keeps the largest cursor seen so
- * an out-of-order row can never displace a newer citation.
- */
-function busWorkResultCitationIndex(rows: readonly BusInboxReceipt[]): Map<string, WorkFeedResultCitation> {
-  const citations = new Map<string, { cursor: number; citation: WorkFeedResultCitation }>();
-  for (const row of rows) {
-    const body: unknown = row.envelope.body;
-    if (body === null || typeof body !== 'object' || Array.isArray(body) ||
-        (body as { kind?: unknown }).kind !== 'work.result') continue;
-    const parsed = workResultBodySchema.safeParse(body);
-    if (!parsed.success) continue;
-    const outcome: WorkResultOutcome = parsed.data.outcome;
-    const previous = citations.get(parsed.data.jobId);
-    if (previous !== undefined && previous.cursor >= row.cursor) continue;
-    citations.set(parsed.data.jobId, { cursor: row.cursor, citation: {
-      id: row.envelope.id, from: row.envelope.from, outcome,
-      ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
-      receivedAt: row.receivedAt } });
-  }
-  return new Map([...citations].map(([jobId, entry]) => [jobId, entry.citation]));
 }
 
 export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWorkStatusesResult {

@@ -78,9 +78,10 @@ import { busBodyClaimKeyMatch, busBodyClaimKeys, busBodyKind, busBodyResultOutco
 import type { AgentMessageKind } from '../fleet/agent-messages.js';
 import { conversationScope, readAgentConversations, waitingRequest, type AgentConversations, type Conversation, type ConversationScope } from '../fleet/agent-conversations.js';
 import { plainAge } from '../fleet/agent-conversation-model.js';
-import { BUS_FEED_OPEN_STATUSES, busWorkFeedClaimOverlapIndex, busWorkFeedHoldIndex, busWorkFeedJobCitesEnvelope, busWorkFeedJobHold, busWorkFeedJobSearchText, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher,
-  busWorkJobDivergedResult, busWorkJobDispatch, busWorkJobResultSuffix, readBusWorkFeed, type BusWorkFeedHold, type BusWorkFeedHoldCoverage, type BusWorkFeedJob,
+import { BUS_FEED_OPEN_STATUSES, busWorkDivergedResult, busWorkFeedClaimOverlapIndex, busWorkFeedHoldIndex, busWorkFeedJobCitesEnvelope, busWorkFeedJobHold, busWorkFeedJobSearchText, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher,
+  busWorkJobDivergedResult, busWorkJobDispatch, busWorkJobResultSuffix, busWorkResultCitationIndex, readBusWorkFeed, type BusWorkFeedHold, type BusWorkFeedHoldCoverage, type BusWorkFeedJob,
   type BusWorkFeedReadResult } from './bus-work-feed-read.js';
+import type { WorkFeedResultCitation } from './bus-work-feed.js';
 import { agentWakeClaimHolderSuffix, agentWakeMessageSuffix, busBodyFallbackSummary, busBodyInReplyToMatch, busBodyJobIds, busBodyJobId, busBodyJobMatch,
   busBodySummary, busInboxJobMarker, busReadContains, busReadContainsMatch, jobAnnotationFromFeed, readAgentInbox, readAgentWakes,
   type AgentWakeRow, type BusEnvelopeLookupJob, type InboxKind, type InboxMessage } from './bus-unified.js';
@@ -670,7 +671,10 @@ export interface BusWorkMineOptions {
    * blocked-dependency evidence, never a wire outcome citation) —
    * `peers` keeps admitted envelopes whose body is a `work.result`
    * reporting it, `peerDispatch` keeps receipts whose journaled
-   * `outcome` reports it — while
+   * `outcome` reports it, and `statuses` keeps registry rows whose
+   * newest retained `work.result` citation reports it — the same
+   * citation join `agents bus work statuses --result` applies, run
+   * lazily over the digest's own bus scan — while
    * `board`, `channels`, `sendGate`, `busMirror`, `sessions`, `seats`,
    * `forum`, `trail`,
    * `agentSessions` and `coordination`
@@ -874,19 +878,25 @@ export interface BusWorkMineOptions {
    * than the job's `updatedAt` while the job still reads open, so
    * the dispatch already answered and only the announcer can post
    * the `work.status` that reconciles it. `jobs`/`announced` keep
-   * only the flagged feed jobs; every other section carries no
-   * result-vs-status divergence evidence the digest can prove — a
-   * `statuses` row is a registry record with no result citation,
-   * the pending-work and mail sections are envelope-level reads,
-   * and the board/thread/registry/context sections have no feed-job
-   * projection at all — so those sections stay unfiltered, the same
+   * only the flagged feed jobs and `statuses` keeps the registry rows
+   * whose newest retained `work.result` citation diverges under the
+   * same factored `busWorkDivergedResult` verdict `agents bus work
+   * statuses --diverged` applies — the citation join the `result`
+   * filter runs, over the digest's own bus scan; every other section
+   * carries no result-vs-status divergence evidence the digest can
+   * prove — the pending-work and mail sections are envelope-level
+   * reads, and the board/thread/registry/context sections have no
+   * feed-job projection at all — so those sections stay unfiltered,
+   * the same
    * "unknown stays unfiltered" rule every section-scoped filter
    * follows. Needs no claims join: the verdict reads each job's own
    * citations. The marker rides every read, filter or not: a
    * `jobs`/`announced` item whose verdict fires carries
    * `diverged: true` and its human line a trailing ` diverged`, so
    * an unfiltered digest still shows which feed jobs await
-   * reconciliation, and an applied filter echoes `diverged` for JSON
+   * reconciliation — `statuses` items carry the marker only under
+   * the citation join, which stays lazy — and an applied filter
+   * echoes `diverged` for JSON
    * consumers and the human header. */
   diverged?: boolean;
   /** Injectable clock, frozen once so every section reads the same instant. */
@@ -1146,6 +1156,10 @@ export interface BusWorkMineStatus {
   holders: BusWorkMineJobHold[];
   /** True only when live holds beyond the shown per-row cap exist. */
   holdersTruncated: boolean;
+  /** Present only when the read joined retained `work.result` citations (`--result`/`--diverged`) and the job has one: the newest result report in cursor order — the same citation `agents bus work statuses --result` annotates, evidence only that never moved the row's status. */
+  result?: WorkFeedResultCitation;
+  /** Present only when the citation join ran and the `busWorkDivergedResult` verdict holds: the newest terminal result is newer than the row's last status move while the row still reads non-terminal — the `work statuses --diverged` marker applied to the digest. */
+  diverged?: true;
 }
 
 /**
@@ -1170,15 +1184,31 @@ export interface BusWorkMineStatus {
  * job id, `--contains` searches the same fields `work statuses
  * --contains` does (job id, owner, provider, repo, status, claim keys),
  * `--since`/`--before` bound `updatedAt` and `--from`/`--exclude-from`
- * apply the announced section's announcer-as-sender owner rule; every
- * other filter leaves the section whole — the row carries no priority,
- * recipient, wire-body citation, body kind, result or thread label the
- * digest could prove (the same "unknown stays unfiltered" rule
- * `claimDrift` and `channels` follow).
+ * apply the announced section's announcer-as-sender owner rule.
+ * `--result`/`--diverged` join the same retained `work.result`
+ * citations `agents bus work statuses --result`/`--diverged` answers
+ * from — one `busWorkResultCitationIndex` over the digest's own
+ * tolerant bus scan, the newest schema-valid result per job id — so
+ * "which feed-forgotten jobs reported an outcome, or reported a
+ * terminal one the announcer never reconciled" is one filtered digest
+ * instead of a `work statuses` pass beside it. The join is lazy like
+ * the standalone read's: it runs only when either filter is given,
+ * an unreadable scan reports the section `unavailable` (the filtered
+ * question is unproven, never silently ignored), a verified-missing
+ * store leaves an honest empty match, and `results` carries the
+ * scan's `skipped` coverage so a partial read's verdicts stay a
+ * proven floor. Shown rows then annotate `result`/`diverged` exactly
+ * like the registry read's rows. Every other filter leaves the
+ * section whole — the row carries no priority, recipient, wire-body
+ * citation, body kind or thread label the digest could prove (the
+ * same "unknown stays unfiltered" rule `claimDrift` and `channels`
+ * follow).
  */
 export type BusWorkMineStatuses =
   | { status: 'ok'; source: 'missing' | 'available'; matched: number;
-      items: BusWorkMineStatus[]; truncated: boolean }
+      items: BusWorkMineStatus[]; truncated: boolean;
+      /** Present only when `result`/`diverged` was given: the retained-envelope citation join's coverage — `source` is the bus scan's own store state and `skipped` the damaged retained rows it dropped, so a partial scan's outcome verdicts are a proven floor the count qualifies, the same qualifier `agents bus work statuses` reports. */
+      results?: { source: 'missing' | 'available'; skipped: number } }
   | { status: 'unavailable' };
 
 export type BusWorkMineWakes =
@@ -2554,9 +2584,26 @@ function busWorkMineStatusContains(row: WorkStatusView, needle: string): boolean
  * definitive. See the `BusWorkMineStatuses` contract for the filter rules.
  */
 function statusesSection(agent: string, options: BusWorkMineOptions,
-  feed: BusWorkFeedReadResult, nowMs: number, contains: string | undefined): BusWorkMineStatuses {
+  feed: BusWorkFeedReadResult, nowMs: number, contains: string | undefined,
+  busScan: BusInboxScan): BusWorkMineStatuses {
   const listed = listCoordination(options.root, nowMs);
   if (listed.source === 'unavailable') return { status: 'unavailable' };
+  // `result`/`diverged` join the retained `work.result` citations the
+  // standalone `work statuses` read answers from — the same
+  // `busWorkResultCitationIndex` over the digest's one tolerant bus
+  // scan — lazily, only when either filter is given. An unreadable scan
+  // leaves the filtered question unproven, so the section reports
+  // `unavailable` rather than silently ignoring the filter; a
+  // verified-missing store indexes nothing and the filters match
+  // honestly empty.
+  let citations: Map<string, WorkFeedResultCitation> | undefined;
+  let resultsScan: { source: 'missing' | 'available'; skipped: number } | undefined;
+  if (options.result !== undefined || options.diverged === true) {
+    if (busScan.source === 'unavailable') return { status: 'unavailable' };
+    citations = busWorkResultCitationIndex(busScan.rows);
+    resultsScan = { source: busScan.source, skipped: busScan.skipped };
+  }
+  const citationFor = (jobId: string): WorkFeedResultCitation | undefined => citations?.get(jobId);
   // The store upserts one row per job id; a damaged duplicate keeps the
   // newest stamp so the same job can never list twice — the unified inbox's
   // registry source applies the same dedup.
@@ -2586,9 +2633,12 @@ function statusesSection(agent: string, options: BusWorkMineOptions,
       (options.before === undefined || row.updatedAt < options.before) &&
       (fromOwner === undefined || fromOwner(row.owner)) &&
       (excludeOwner === undefined || !excludeOwner(row.owner)) &&
-      (options.key === undefined || row.claimKeys.some(declared => claimKeysOverlap(options.key!, declared))))
+      (options.key === undefined || row.claimKeys.some(declared => claimKeysOverlap(options.key!, declared))) &&
+      (options.result === undefined || citationFor(row.jobId)?.outcome === options.result) &&
+      (options.diverged !== true || busWorkDivergedResult(citationFor(row.jobId), row.status, row.updatedAt)))
     .sort((a, b) => b.updatedAt - a.updatedAt || (a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0));
   return { status: 'ok', source: listed.source, matched: rows.length,
+    ...(resultsScan === undefined ? {} : { results: resultsScan }),
     items: rows.slice(0, WORK_MINE_STATUSES_MAX).map(row => {
       const heldKeys: string[] = [];
       const freeKeys: string[] = [];
@@ -2607,10 +2657,14 @@ function statusesSection(agent: string, options: BusWorkMineOptions,
         }
         if (holdersTruncated) break;
       }
+      const citation = citationFor(row.jobId);
       return { jobId: row.jobId, status: row.status, updatedAt: row.updatedAt,
         owner: row.owner, provider: row.provider, repo: row.repo,
         claimKeys: [...row.claimKeys], held: heldKeys.length > 0,
-        heldKeys, freeKeys, holders, holdersTruncated };
+        heldKeys, freeKeys, holders, holdersTruncated,
+        ...(citation === undefined ? {} : { result: citation }),
+        ...(citation !== undefined && busWorkDivergedResult(citation, row.status, row.updatedAt)
+          ? { diverged: true as const } : {}) };
     }),
     truncated: rows.length > WORK_MINE_STATUSES_MAX };
 }
@@ -3987,15 +4041,16 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   const announced = announcedSection(feed, agent, options.root, options.job, contains, sinceMs, beforeMs, channelPrefix,
     options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with,
     options.priority, options.key, options.diverged);
+  // The digest's one tolerant bus scan backs the statuses section's
+  // result/divergence citation join, the pending-work sections and claim-
+  // message resolution: damaged retained rows are skipped and counted as
+  // `skipped` coverage, never fatal; an unreadable store fails the
+  // pending sections and degrades claim annotations to `unavailable`.
+  const busScan = scanBusInbox({ root: options.root, now: () => nowMs });
   // The durable status registry covers the announced side the feed can no
   // longer project — the same coordination read `agents bus status` counts
   // and `agents bus work statuses` lists, at the digest's frozen instant.
-  const statuses = statusesSection(agent, options, feed, nowMs, contains);
-  // The digest's one tolerant bus scan backs both the pending-work sections
-  // and claim-message resolution: damaged retained rows are skipped and
-  // counted as `skipped` coverage, never fatal; an unreadable store fails
-  // the pending sections and degrades claim annotations to `unavailable`.
-  const busScan = scanBusInbox({ root: options.root, now: () => nowMs });
+  const statuses = statusesSection(agent, options, feed, nowMs, contains, busScan);
   const { next, handoffs, deadLetters } = pendingWorkSections(agent, options, nowMs, registry, contains, busScan);
   // The context-reply spool is a separate private store the shared bus
   // scan never covers — a reply whose publication failed is parked there
@@ -5212,8 +5267,11 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
   if (statuses.status !== 'ok') {
     lines.push('statuses=unknown');
   } else {
+    const resultsNote = statuses.results === undefined ? '' :
+      ` results=${statuses.results.source}` +
+      (statuses.results.skipped > 0 ? `:skipped=${statuses.results.skipped}` : '');
     lines.push(`statuses=${statuses.matched} shown=${statuses.items.length}` +
-      `${statuses.truncated ? '+truncated' : ''} source=${statuses.source}`);
+      `${statuses.truncated ? '+truncated' : ''} source=${statuses.source}${resultsNote}`);
     for (const row of statuses.items) {
       const keys = row.claimKeys.length === 0 ? 'none' : mineField(row.claimKeys.join(','), 400);
       const keyList = (list: string[]): string => list.length === 0 ? 'none' : mineField(list.join(','), 400);
@@ -5221,7 +5279,9 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         `repo=${row.repo} keys=${keys} held=${row.held ? 'yes' : 'no'} ` +
         `free=${keyList(row.freeKeys)} heldkeys=${keyList(row.heldKeys)} ` +
         `holders=${mineHolders(row.holders)}${row.holdersTruncated ? '+truncated' : ''} ` +
-        `updated=${new Date(row.updatedAt).toISOString()}`);
+        `updated=${new Date(row.updatedAt).toISOString()}` +
+        `${row.result === undefined ? '' : busWorkJobResultSuffix({ result: row.result })}` +
+        `${row.diverged === true ? ' diverged' : ''}`);
     }
   }
 
