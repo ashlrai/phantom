@@ -147,7 +147,7 @@ function readJson<T>(path: string, fallback: T): T {
   try { return JSON.parse(readFileSync(path, 'utf8')) as T; } catch { return fallback; }
 }
 
-function readGrades(path: string): PickGrade[] {
+export function readGrades(path: string): PickGrade[] {
   let text = '';
   try { text = readFileSync(path, 'utf8'); } catch { return []; }
   const rows: PickGrade[] = [];
