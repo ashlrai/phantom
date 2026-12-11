@@ -16,7 +16,7 @@ import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type Co
 import { acquireCoordination, COORDINATION_MAX_ROWS, COORDINATION_STATUS_MAX_ROWS, setWorkStatus, type CoordinationView, type WorkStatusView } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { readUnifiedInbox, UNIFIED_INBOX_KINDS, UNIFIED_INBOX_MAX_ITEMS, UNIFIED_INBOX_SOURCES, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type OrchestrationJournalRead, type OrchestrationSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions, type CosDeliveryPending, type CosDeliveryPendingRead, type AutofixIncidentPending, type AutofixIncidentsSourceRead} from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInbox, UNIFIED_INBOX_KINDS, UNIFIED_INBOX_MAX_ITEMS, UNIFIED_INBOX_SOURCES, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type OrchestrationJournalRead, type OrchestrationSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions, type CosDeliveryPending, type CosDeliveryPendingRead, type AutofixIncidentPending, type AutofixIncidentsSourceRead, type TeammateTaskLedgerRead} from '../src/core/comms/unified-inbox.js';
 import '../src/core/comms/unified-inbox-apps-recovery.js';
 import { readUnifiedInboxView } from '../src/web-ui/routes/verse/fleet-inbox/unified-inbox-model.js';
 import type { NeedsYouItem } from '../src/core/verse/workbench-types.js';
@@ -37,6 +37,8 @@ import type { SeatHandoff, SeatHandoffNoticeOwed, SeatHandoffNoticesRead, SeatHa
 import type { CommsRequest, CommsRequestsRead } from '../src/core/comms/requests.js';
 import { DEFAULT_TEAM } from '../src/core/teams/tools.js';
 import { markTeammateTextsAnswered, recordTeammateText } from '../src/core/comms/imessage-teammate-inbox.js';
+import { TEAMMATE_JOB_QUEUED_TTL_MS, TEAMMATE_RESPONDER_MAX_JOBS, TEAMMATE_RESPONDER_MAX_REPLIES, type TeammateReplyReceipt, type TeammateReplyState, type TeammateResponderRead, type TeammateWorkReceipt, type TeammateWorkState } from '../src/core/comms/imessage-teammate-receipts.js';
+import { TEAMMATE_TASK_LEDGER_MAX_TASKS } from '../src/core/comms/imessage-teammate-tasks.js';
 import { teammateReplyGapFromInbox, type TeammateReplyGap } from '../src/core/comms/teammate-reply-gap.js';
 import { PATCH_RECEIPT_SCAN_MAX, type PatchReceipt } from '../src/core/comms/imessage-patch-transfer.js';
 import { readFindingsBridgePending, type FindingsBridgePendingRead } from '../src/core/comms/imessage-findings-bridge.js';
@@ -12631,6 +12633,156 @@ describe('readUnifiedInbox store capacity', () => {
     expect(capacityItems(down)).toHaveLength(0);
   });
 
+  it('warns on the teammate work receipts bound — stale queued rows never count toward it', async () => {
+    const jobRow = (i: number, state: TeammateWorkState, at: number): TeammateWorkReceipt => ({
+      hash: i.toString(16).padStart(64, '0'), id: `RQ-DOT-cap-${i}`, repo: 'phantom',
+      lane: 'codex-personal', at, state,
+    });
+    const responderOk = (jobs: TeammateWorkReceipt[], replies: TeammateReplyReceipt[] = []): TeammateResponderRead =>
+      ({ state: 'ok', replies, jobs });
+    // 409 eligible receipts: inside the warn band under the 512 bound.
+    const warn = await read({ readTeammateResponder: () => responderOk(
+      Array.from({ length: Math.floor(TEAMMATE_RESPONDER_MAX_JOBS * 0.8) }, (_, i) => jobRow(i, 'prepared', now))) });
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:teammate-jobs');
+    expect(warnItem).toMatchObject({
+      source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false,
+      since: null, expiresAt: null,
+    });
+    expect(warnItem!.detail).toContain(`${TEAMMATE_RESPONDER_MAX_JOBS}`);
+    expect(warnItem!.act).toContain('phm queue list');
+
+    // 'queued' receipts older than the TTL are filtered before the bound
+    // check — 600 stored rows of which 200 are stale-queued leave 400
+    // eligible, under the warn floor: honestly silent.
+    const silent = await read({ readTeammateResponder: () => responderOk([
+      ...Array.from({ length: 400 }, (_, i) => jobRow(i, 'prepared', now)),
+      ...Array.from({ length: 200 }, (_, i) => jobRow(1_000 + i, 'queued', now - TEAMMATE_JOB_QUEUED_TTL_MS - 1)),
+    ]) });
+    expect(silent.items.filter(i => i.id === 'store-capacity:teammate-jobs')).toHaveLength(0);
+
+    // Fresh 'queued' rows DO count — 512 eligible proves the next new
+    // teammate work request throws 'Teammate work receipts full'.
+    const high = await read({ readTeammateResponder: () => responderOk(
+      Array.from({ length: TEAMMATE_RESPONDER_MAX_JOBS }, (_, i) => jobRow(i, 'queued', now - 60_000))) });
+    const highItem = high.items.find(i => i.id === 'store-capacity:teammate-jobs');
+    expect(highItem).toMatchObject({ severity: 'high' });
+    expect(highItem!.detail).toContain('Teammate work receipts full');
+
+    // An unreadable store degrades the source like every sibling store leg.
+    const down = await read({ readTeammateResponder: () => ({ state: 'unavailable', replies: [], jobs: [] }) });
+    expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+    expect(capacityItems(down)).toHaveLength(0);
+  });
+
+  it('proves the teammate reply starvation wall only when no settled receipt is evictable', async () => {
+    const replyRow = (i: number, state: TeammateReplyState): TeammateReplyReceipt => ({
+      rowid: i + 1, senderId: `imessage:${'a'.repeat(16)}`, state, at: now - i * 1_000, claimUntil: now + 60_000,
+    });
+    const responderOk = (replies: TeammateReplyReceipt[]): TeammateResponderRead =>
+      ({ state: 'ok', replies, jobs: [] });
+    const textsOf = (rowids: number[]) => ({
+      sourceState: 'healthy' as const,
+      texts: rowids.map(rowid => ({
+        at: new Date(now).toISOString(), rowid, senderId: `imessage:${'a'.repeat(16)}`, text: 'fake', ageMinutes: 1,
+      })),
+    });
+    // 204 retained receipts: warn band, the eviction question never arises.
+    const warn = await read({ readTeammateResponder: () => responderOk(
+      Array.from({ length: Math.floor(TEAMMATE_RESPONDER_MAX_REPLIES * 0.8) }, (_, i) => replyRow(i, 'drafted'))) });
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:teammate-replies');
+    expect(warnItem).toMatchObject({ severity: 'warn', blocking: false, since: null, expiresAt: null });
+    expect(warnItem!.detail).toContain(`${TEAMMATE_RESPONDER_MAX_REPLIES}`);
+    expect(warnItem!.act).toContain('phm fleet teammate-texts');
+
+    // 256 unsettled receipts with a clean texts read: nothing is evictable,
+    // so reclaimSettled() can never make room — every new teammate text
+    // waits pending forever. Proven wedge: high.
+    const wedged = await read({
+      readTeammateResponder: () => responderOk(
+        Array.from({ length: TEAMMATE_RESPONDER_MAX_REPLIES }, (_, i) => replyRow(i, 'drafted'))),
+      readTexts: () => textsOf([]),
+    });
+    const wedgedItem = wedged.items.find(i => i.id === 'store-capacity:teammate-replies');
+    expect(wedgedItem).toMatchObject({ severity: 'high' });
+    expect(wedgedItem!.detail).toContain('waits pending forever');
+
+    // Settled receipts whose messages already closed ARE evictable — the
+    // store stays saturated but reclaimSettled() keeps up: warn, never high.
+    const healing = await read({
+      readTeammateResponder: () => responderOk([
+        ...Array.from({ length: 200 }, (_, i) => replyRow(i, 'drafted')),
+        ...Array.from({ length: 56 }, (_, i) => replyRow(200 + i, 'sent')),
+      ]),
+      readTexts: () => textsOf([]),
+    });
+    expect(healing.items.find(i => i.id === 'store-capacity:teammate-replies')).toMatchObject({ severity: 'warn' });
+    expect(healing.items.find(i => i.id === 'store-capacity:teammate-replies')!.detail).toContain('evictable');
+
+    // A settled receipt whose message is STILL unanswered stays live —
+    // 56 open settled rows plus 200 drafts is the same proven wedge.
+    const openSettled = await read({
+      readTeammateResponder: () => responderOk([
+        ...Array.from({ length: 200 }, (_, i) => replyRow(i, 'drafted')),
+        ...Array.from({ length: 56 }, (_, i) => replyRow(200 + i, 'sent')),
+      ]),
+      readTexts: () => textsOf(Array.from({ length: 56 }, (_, i) => 201 + i)),
+    });
+    expect(openSettled.items.find(i => i.id === 'store-capacity:teammate-replies')).toMatchObject({ severity: 'high' });
+
+    // A degraded texts read cannot prove evictability — warn 'unproven',
+    // never a fabricated high (and the responder itself returns early on
+    // the same degraded read).
+    const unproven = await read({
+      readTeammateResponder: () => responderOk(
+        Array.from({ length: TEAMMATE_RESPONDER_MAX_REPLIES }, (_, i) => replyRow(i, 'drafted'))),
+      readTexts: () => ({ sourceState: 'degraded' as const, texts: [] }),
+    });
+    const unprovenItem = unproven.items.find(i => i.id === 'store-capacity:teammate-replies');
+    expect(unprovenItem).toMatchObject({ severity: 'warn' });
+    expect(unprovenItem!.detail).toContain('unproven');
+  });
+
+  it('warns on the teammate task ledger bound — settled rows still occupy it', async () => {
+    type TaskView = TeammateTaskLedgerRead['tasks'][number];
+    const taskView = (i: number): TaskView => ({
+      jobId: `RQ-TT-CAP-${i}`, peer: 'dot', kind: 'research', repo: 'ashlrai/phantom',
+      prRefs: [], deadline: new Date(now + 3_600_000).toISOString(),
+      token: i.toString(16).padStart(32, '0'), createdAt: now - 600_000,
+      state: 'pending', attemptedAt: now - 300_000,
+      receipt: { rowid: i + 1, sent: true, delivered: true, error: 0 },
+      metrics: ['launch'], settled: false, resource: 'imsg:dot',
+      claimKey: `queue:imsg.dot.RQ-TT-CAP-${i}`, result: null,
+    });
+    const ledgerOk = (count: number): TeammateTaskLedgerRead =>
+      ({ state: 'healthy', tasks: Array.from({ length: count }, (_, i) => taskView(i)) });
+    // 819 tasks: warn band under the 1,024 bound.
+    const warn = await read({ readTeammateTasks: () => ledgerOk(Math.floor(TEAMMATE_TASK_LEDGER_MAX_TASKS * 0.8)) });
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:teammate-tasks');
+    expect(warnItem).toMatchObject({
+      source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false,
+      since: null, expiresAt: null,
+    });
+    expect(warnItem!.detail).toContain(`${TEAMMATE_TASK_LEDGER_MAX_TASKS}`);
+    expect(warnItem!.act).toContain('phm fleet imessage-tasks list --json');
+
+    // At the bound the next enqueue's save() fails the store schema —
+    // proven refuse, and settled/cancelled rows count the same as live
+    // ones since the ledger never prunes.
+    const high = await read({ readTeammateTasks: () => ledgerOk(TEAMMATE_TASK_LEDGER_MAX_TASKS) });
+    const highItem = high.items.find(i => i.id === 'store-capacity:teammate-tasks');
+    expect(highItem).toMatchObject({ severity: 'high' });
+    expect(highItem!.detail).toContain('still occupy the bound');
+
+    // Under the warn floor the ledger is honestly silent.
+    const silent = await read({ readTeammateTasks: () => ledgerOk(Math.floor(TEAMMATE_TASK_LEDGER_MAX_TASKS * 0.8) - 1) });
+    expect(silent.items.filter(i => i.id === 'store-capacity:teammate-tasks')).toHaveLength(0);
+
+    // An unreadable ledger degrades the source like every sibling store leg.
+    const down = await read({ readTeammateTasks: () => ({ state: 'unavailable', tasks: [] }) });
+    expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+    expect(capacityItems(down)).toHaveLength(0);
+  });
+
   it('reports unavailable when every store read fails — never an empty capacity report', async () => {
     const inbox = await read({
       scanBus: () => ({ source: 'unavailable', rows: [], skipped: 0, highWater: null }),
@@ -12645,6 +12797,8 @@ describe('readUnifiedInbox store capacity', () => {
       readOwnerReply: () => ({ status: 'unavailable' }),
       readAgentRegistry: () => ({ status: 'unavailable', reason: 'registry boom' }),
       readLeaderRepliesLedgerSize: () => ({ source: 'unavailable' }),
+      readTeammateResponder: () => ({ state: 'unavailable', replies: [], jobs: [] }),
+      readTeammateTasks: () => ({ state: 'unavailable', tasks: [] }),
     });
     expect(inbox.sources['store-capacity']).toEqual({ state: 'unavailable', pending: null });
     expect(capacityItems(inbox)).toHaveLength(0);

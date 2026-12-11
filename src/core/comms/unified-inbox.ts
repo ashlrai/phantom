@@ -2141,13 +2141,13 @@ import { z } from 'zod';
 import { DEFAULT_TEAM } from '../teams/tools.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { classifyTeammateIntent, readTeammateTexts, type TeammateText } from './imessage-teammate-inbox.js';
-import { listTeammateTasks } from './imessage-teammate-tasks.js';
+import { listTeammateTasks, TEAMMATE_TASK_LEDGER_MAX_TASKS } from './imessage-teammate-tasks.js';
 import { PATCH_RECEIPT_SCAN_MAX, readPatchReceipts } from './imessage-patch-transfer.js';
 import { readFindingsBridgePending, type FindingsBridgePendingRead } from './imessage-findings-bridge.js';
 import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
 import { readChannelReceipts, CHANNEL_RECEIPT_LIMIT, type ChannelReceiptsRead } from '../fleet/channel-dedupe-store.js';
 import { CHANNEL_DEDUPE_WINDOW_MS } from '../fleet/channel-envelope.js';
-import { readTeammateResponderReceipts, TEAMMATE_RESPONDER_OPEN_REPLY_STATES, type TeammateResponderRead } from './imessage-teammate-receipts.js';
+import { readTeammateResponderReceipts, TEAMMATE_JOB_QUEUED_TTL_MS, TEAMMATE_RESPONDER_MAX_JOBS, TEAMMATE_RESPONDER_MAX_REPLIES, TEAMMATE_RESPONDER_OPEN_REPLY_STATES, type TeammateResponderRead } from './imessage-teammate-receipts.js';
 import { teammateReplyGapFromInbox, type TeammateReplyGap } from './teammate-reply-gap.js';
 import { imessageStateDir } from '../integrations/imessage.js';
 import { readLeaderThreadUndelivered, type LeaderThreadUndeliveredRead } from '../vision/leader-thread.js';
@@ -10688,7 +10688,7 @@ function readLeaderRepliesLedgerSizeSource(options: { runsDir?: string }): Leade
 
 /**
  * Bounded comms-store capacity — the write walls every bus and channel verb
- * hits and no other surface itemizes. Twelve durable stores refuse, throw or
+ * hits and no other surface itemizes. Fourteen durable stores refuse, throw or
  * evict once they fill, and until now an agent polling this inbox saw a
  * healthy feed right up until `agents bus send`/`post` answered 'full',
  * every claim acquire failed, channel receives could not commit a dedupe
@@ -10697,8 +10697,11 @@ function readLeaderRepliesLedgerSizeSource(options: { runsDir?: string }): Leade
  * stopped recording, the statuses registry began evicting the oldest job
  * statuses, the shared task board stopped taking threads, deliveries
  * and task claims, PLAN-LOG reply sends answered 'Reply state is
- * full', identity or channel registration answered 'full', and leader
- * replies to Mason stopped sending outright:
+ * full', identity or channel registration answered 'full', leader
+ * replies to Mason stopped sending outright, teammate work requests
+ * threw 'Teammate work receipts full', new teammate texts starved
+ * silently behind a saturated reply ledger, and the teammate task
+ * ledger stopped accepting tasks:
  *
  * - the bus inbox snapshot (`bus-inbox/messages.json`): `appendBusInbox`
  *   prunes TTL-expired rows, serializes the live set and answers 'full'
@@ -10789,6 +10792,31 @@ function readLeaderRepliesLedgerSizeSource(options: { runsDir?: string }): Leade
  *   attempted again, with no rotation and no other surface naming the
  *   wall. `bytes` is the same on-disk size the writer's bound check
  *   measures;
+ * - the teammate responder receipts (`<imessageStateDir>/teammate-replies.json`):
+ *   one store carries both bounds — `jobs[]` past
+ *   `TEAMMATE_RESPONDER_MAX_JOBS` (512) makes `queueTeammateWork` throw
+ *   'Teammate work receipts full' for every new teammate work request
+ *   (it filters 'queued' receipts older than
+ *   `TEAMMATE_JOB_QUEUED_TTL_MS` first, so the eligible count — never
+ *   the stored count — is the wall the writer checks), and `replies[]`
+ *   at `TEAMMATE_RESPONDER_MAX_REPLIES` (256) starves every new
+ *   teammate text silently once no settled receipt is evictable —
+ *   `reclaimSettled()` drops only 'sent'/'suppressed' rows whose
+ *   message closed in the unanswered-texts read, so the wedge proves
+ *   only when that read is clean and the live count (unsettled plus
+ *   settled-but-still-open rows) reaches the bound; a degraded texts
+ *   read leaves the wedge unproven and the leg warns. The 1 MiB
+ *   serialized bound can refuse earlier and is named, not measured —
+ *   the read surfaces parsed rows, not bytes;
+ * - the teammate task ledger (`<imessageStateDir>/teammate-tasks.json`):
+ *   `storeSchema`'s `TEAMMATE_TASK_LEDGER_MAX_TASKS` (1,024) bound —
+ *   `load()` parses the whole store on every operation, so the next
+ *   task past the bound makes `save()` throw and every ledger read and
+ *   enqueue fails until rows are removed by hand; settled and cancelled
+ *   rows still occupy the bound (the ledger never prunes). The 4 MiB
+ *   serialized bound can refuse earlier and is named, not measured —
+ *   the read surfaces the projected view rows, whose count is the
+ *   stored count;
  *
  * Each leg reads through the same seams its sibling source uses, so this
  * source and `agents bus status`, `work mine`, the forum/read surfaces and
@@ -11178,7 +11206,88 @@ function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInbo
       ['phm imessage replies --json', 'phm comms inbox --source store-capacity --json']);
   }
 
-  const state: UnifiedInboxSourceState = failed === 12 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 12 ? 'missing' : 'healthy';
+  // Teammate responder receipts (<imessageStateDir>/teammate-replies.json):
+  // one store, two itemized bounds. `jobs[]` counts the same eligible set
+  // queueTeammateWork checks — 'queued' receipts older than
+  // TEAMMATE_JOB_QUEUED_TTL_MS are filtered before the bound, so stale
+  // queued rows never reach the wall. `replies[]` is different: the wall
+  // is a silent starvation, not a throw — reclaimSettled() frees room only
+  // from 'sent'/'suppressed' rows whose message closed in the
+  // unanswered-texts read, so the store wedges only when every retained
+  // row is unsettled or still open. That proof needs the same texts read
+  // the responder runs; a degraded read leaves the wedge unproven and
+  // the leg warns, matching the work-claims leg's unproven-scan rule.
+  let responder: TeammateResponderRead;
+  try { responder = (options.readTeammateResponder ?? readTeammateResponderReceipts)({ runsDir }); }
+  catch { responder = { state: 'unavailable', replies: [], jobs: [] }; }
+  if (responder.state === 'unavailable') failed += 1;
+  else if (responder.state === 'missing') absent += 1;
+  else {
+    const eligibleJobs = responder.jobs.filter(job =>
+      job.state !== 'queued' || now - job.at < TEAMMATE_JOB_QUEUED_TTL_MS).length;
+    if (eligibleJobs >= TEAMMATE_RESPONDER_MAX_JOBS) {
+      push('teammate-jobs', 'high', 'Teammate work receipts full — new work requests refuse',
+        `${eligibleJobs} eligible work receipts reach the ${TEAMMATE_RESPONDER_MAX_JOBS}-job bound — queueTeammateWork throws 'Teammate work receipts full' for every new teammate work request ('queued' receipts older than ${Math.round(TEAMMATE_JOB_QUEUED_TTL_MS / 86_400_000)} day are filtered first, so this is the same eligible set the writer checks); a 1 MiB serialized bound can refuse earlier`,
+        ['phm queue list', 'phm comms inbox --source store-capacity --json']);
+    } else if (eligibleJobs >= warnFloor(TEAMMATE_RESPONDER_MAX_JOBS)) {
+      push('teammate-jobs', 'warn', 'Teammate work receipts nearing capacity',
+        `${eligibleJobs} eligible work receipts of ${TEAMMATE_RESPONDER_MAX_JOBS} — queueTeammateWork throws 'Teammate work receipts full' for new teammate work requests at the bound; 'queued' receipts older than a day are filtered before the check and a 1 MiB serialized bound applies too`,
+        ['phm queue list', 'phm comms inbox --source store-capacity --json']);
+    }
+    const replyRows = responder.replies.length;
+    if (replyRows >= TEAMMATE_RESPONDER_MAX_REPLIES) {
+      let texts: ReturnType<typeof readTeammateTexts>;
+      try { texts = (options.readTexts ?? readTeammateTexts)({ runsDir, now: at }); }
+      catch { texts = { sourceState: 'degraded', texts: [] }; }
+      const open = new Set(texts.texts.map(text => text.rowid));
+      const evictable = responder.replies.filter(row =>
+        (row.state === 'sent' || row.state === 'suppressed') && !open.has(row.rowid)).length;
+      const live = replyRows - evictable;
+      if (texts.sourceState !== 'degraded' && live >= TEAMMATE_RESPONDER_MAX_REPLIES) {
+        push('teammate-replies', 'high', 'Teammate reply receipts full — new replies starve',
+          `${live} live reply receipts reach the ${TEAMMATE_RESPONDER_MAX_REPLIES}-row bound with none evictable — reclaimSettled() drops only settled rows whose message closed, so every new teammate text waits pending forever: a silent outage that never throws, while settled receipts whose messages stay open still count`,
+          ['phm fleet teammate-texts', 'phm imessage doctor --json', 'phm comms inbox --source store-capacity --json']);
+      } else {
+        push('teammate-replies', 'warn', 'Teammate reply receipts at capacity — eviction status unproven or keeping up',
+          texts.sourceState === 'degraded'
+            ? `${replyRows} reply receipts reach the ${TEAMMATE_RESPONDER_MAX_REPLIES}-row bound but the unanswered-texts read is degraded, so whether any settled row is evictable — and the store truly wedges — is unproven; the responder itself returns early on the same degraded read`
+            : `${replyRows} reply receipts reach the ${TEAMMATE_RESPONDER_MAX_REPLIES}-row bound but ${evictable} settled rows stay evictable — reclaimSettled() frees room each pass, so replies continue while the store stays saturated`,
+          ['phm fleet teammate-texts', 'phm imessage doctor --json', 'phm comms inbox --source store-capacity --json']);
+      }
+    } else if (replyRows >= warnFloor(TEAMMATE_RESPONDER_MAX_REPLIES)) {
+      push('teammate-replies', 'warn', 'Teammate reply receipts nearing capacity',
+        `${replyRows} reply receipts of ${TEAMMATE_RESPONDER_MAX_REPLIES} — reclaimSettled() evicts settled rows whose message closed to make room, but once the live count reaches the bound every new teammate text waits pending; a 1 MiB serialized bound can refuse earlier`,
+        ['phm fleet teammate-texts', 'phm imessage doctor --json', 'phm comms inbox --source store-capacity --json']);
+    }
+  }
+
+  // Teammate task ledger (<imessageStateDir>/teammate-tasks.json):
+  // storeSchema's TEAMMATE_TASK_LEDGER_MAX_TASKS bound — load() parses the
+  // whole store on every operation, so the next task past the bound makes
+  // save() throw and every ledger read and enqueue fails until rows are
+  // removed by hand; settled and cancelled rows still occupy the bound
+  // (the ledger never prunes). `tasks.length` is the stored count — the
+  // read's view maps one row per stored task. The 4 MiB serialized bound
+  // can refuse earlier and is named, not measured.
+  let taskLedger: TeammateTaskLedgerRead;
+  try { taskLedger = (options.readTeammateTasks ?? readTeammateTaskLedger)({ runsDir }); }
+  catch { taskLedger = { state: 'unavailable', tasks: [] }; }
+  if (taskLedger.state === 'unavailable') failed += 1;
+  else if (taskLedger.state === 'missing') absent += 1;
+  else {
+    const tasks = taskLedger.tasks.length;
+    if (tasks >= TEAMMATE_TASK_LEDGER_MAX_TASKS) {
+      push('teammate-tasks', 'high', 'Teammate task ledger full — new tasks refuse',
+        `${tasks} tasks reach the ${TEAMMATE_TASK_LEDGER_MAX_TASKS}-row bound — the next enqueue's save() fails the store schema and every ledger operation stops until rows are removed by hand; settled and cancelled rows still occupy the bound and a 4 MiB serialized bound can refuse earlier`,
+        ['phm fleet imessage-tasks list --json', 'phm comms inbox --source store-capacity --json']);
+    } else if (tasks >= warnFloor(TEAMMATE_TASK_LEDGER_MAX_TASKS)) {
+      push('teammate-tasks', 'warn', 'Teammate task ledger nearing capacity',
+        `${tasks} tasks of ${TEAMMATE_TASK_LEDGER_MAX_TASKS} — save() fails the store schema for the next task at the bound and the ledger never prunes; a 4 MiB serialized bound applies too`,
+        ['phm fleet imessage-tasks list --json', 'phm comms inbox --source store-capacity --json']);
+    }
+  }
+
+  const state: UnifiedInboxSourceState = failed === 14 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 14 ? 'missing' : 'healthy';
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 

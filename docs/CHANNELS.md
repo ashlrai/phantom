@@ -1813,7 +1813,7 @@ work item id `--job` already matches; a verified-absent office file is
 `missing` (no assignment can exist) and an unreadable or invalid one
 `unavailable` — an open assignment it may hide stays unknown, never an
 empty office passed off as fact; deep links `phm leader status`, `phm
-leader assign`) — and the bounded comms stores' capacity walls (twelve
+leader assign`) — and the bounded comms stores' capacity walls (fourteen
 durable stores refuse, throw or evict once they fill, and until now an
 agent polling this inbox saw a healthy feed right up until `agents bus
 send`/`post` answered 'full', every claim acquire failed, channel
@@ -1823,8 +1823,11 @@ stopped accepting posts, the hop audit stopped recording, the
 statuses registry began evicting the oldest job statuses, the
 shared task board refused every write, PLAN-LOG reply sends
 answered 'Reply state is full', identity or channel registration
-answered 'full' and leader replies to Mason stopped sending
-outright; each leg
+answered 'full', leader replies to Mason stopped sending
+outright, teammate work requests threw 'Teammate work receipts
+full', new teammate texts starved silently behind a saturated
+reply ledger and the teammate task ledger stopped accepting
+tasks; each leg
 reads through the same seam its
 sibling source uses — the bus inbox snapshot's post-prune live set
 reconstructs the next append's serialized size byte-exactly (expired
@@ -1883,7 +1886,26 @@ append-only journal passes it, so every `phm imessage replies` pass
 returns state 'error' and no leader reply to Mason is ever
 attempted again — the journal never rotates, so only a manual
 truncate or rotate reopens it (the leg measures the same on-disk
-byte size the writer's bound check reads) — each warn
+byte size the writer's bound check reads), and the teammate
+responder receipts' `<imessageStateDir>/teammate-replies.json` —
+`jobs[]` past `TEAMMATE_RESPONDER_MAX_JOBS` (512) makes
+`queueTeammateWork` throw 'Teammate work receipts full' for every
+new teammate work request ('queued' receipts older than a day are
+filtered first, so the eligible count — never the stored count —
+is the wall), and `replies[]` at `TEAMMATE_RESPONDER_MAX_REPLIES`
+(256) starves every new teammate text silently once no settled
+receipt is evictable — `reclaimSettled()` drops only 'sent'/
+'suppressed' rows whose message closed in the unanswered-texts
+read, so the wedge proves only when that read is clean and the
+live count reaches the bound (a degraded texts read leaves it
+unproven and the leg warns); the store's 1 MiB serialized bound
+can refuse earlier and is named, not measured — and the teammate
+task ledger's `<imessageStateDir>/teammate-tasks.json` —
+`storeSchema`'s `TEAMMATE_TASK_LEDGER_MAX_TASKS` (1,024) bound
+makes the next enqueue's `save()` fail the store schema while
+settled and cancelled rows still occupy it (the ledger never
+prunes); the 4 MiB serialized bound can refuse earlier and is
+named, not measured — each warn
 at 80% of their bound and go
 high at the wall — a proven write refusal for the refusing stores,
 a proven silent eviction for the statuses registry — `since`/`expiresAt` null since a
@@ -1899,10 +1921,13 @@ warn even at the cap; deep links `phm agents bus status`, `phm agents
 bus work claims`, `phm agents bus work statuses`, `phm agents bus claim list`, `phm fleet
 context-drain`, `phm agentnet peers read`, `phm channels`, `phm forum
 read`, `phm owner reply --dry-run --json`, `phm agents bus id list`,
-`phm agents bus channel list`, `phm comms inbox --source store-capacity --json`) — and each
+`phm agents bus channel list`, `phm fleet teammate-texts`, `phm
+imessage doctor`, `phm fleet imessage-tasks list`, `phm queue list`,
+`phm comms inbox --source store-capacity --json`) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
-imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,
+imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm queue
+list`, `phm comms thread`,
 `phm comms send-owner`, `phm comms status`, `phm inbox show`,
 `phm drafts approve`, `phm comms-agent drafts`,
 `phm fleet bus-claim acquire`, `phm agents bus claim acquire`,

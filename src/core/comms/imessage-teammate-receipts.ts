@@ -43,6 +43,16 @@ import type { TeamMessageReceipt } from './imessage-teammate-transport.js';
 /** Same byte cap the responder applies to its own read and rewrite. */
 const RECEIPTS_MAX_BYTES = 1024 * 1024;
 
+/** Row bounds the responder's schema and `save()` enforce on
+ * `teammate-replies.json` — exported so the writer, the read-side
+ * validator and capacity observers share one definition of the wall. */
+export const TEAMMATE_RESPONDER_MAX_REPLIES = 256;
+export const TEAMMATE_RESPONDER_MAX_JOBS = 512;
+/** `queueTeammateWork` drops 'queued' work receipts older than this before
+ * the jobs bound check, so the capacity measure counts the same eligible
+ * set the writer does — stale queued receipts never reach the wall. */
+export const TEAMMATE_JOB_QUEUED_TTL_MS = 86400000;
+
 export const TEAMMATE_REPLY_STATES = ['claimed', 'drafted', 'sending', 'sent', 'suppressed'] as const;
 export type TeammateReplyState = (typeof TEAMMATE_REPLY_STATES)[number];
 
@@ -106,7 +116,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 export function isTeammateResponderStore(value: unknown): value is TeammateResponderStore {
   if (!isRecord(value) || value['v'] !== 1) return false;
   const replies = value['replies'];
-  if (!Array.isArray(replies) || replies.length > 256) return false;
+  if (!Array.isArray(replies) || replies.length > TEAMMATE_RESPONDER_MAX_REPLIES) return false;
   for (const row of replies) {
     if (!isRecord(row)) return false;
     if (!Number.isSafeInteger(row['rowid']) || (row['rowid'] as number) < 1) return false;
@@ -124,7 +134,7 @@ export function isTeammateResponderStore(value: unknown): value is TeammateRespo
   if (scanCeiling !== undefined && (!Number.isSafeInteger(scanCeiling) || (scanCeiling as number) < 1)) return false;
   const jobs = value['jobs'];
   if (jobs === undefined) return true;
-  if (!Array.isArray(jobs) || jobs.length > 512) return false;
+  if (!Array.isArray(jobs) || jobs.length > TEAMMATE_RESPONDER_MAX_JOBS) return false;
   for (const job of jobs) {
     if (!isRecord(job)) return false;
     if (!/^[a-f0-9]{64}$/.test(job['hash'] as string)) return false;
