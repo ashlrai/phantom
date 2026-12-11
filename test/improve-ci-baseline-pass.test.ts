@@ -93,9 +93,56 @@ describe('appendCiBaselinePass', () => {
     }), { journalPath });
     const [row] = await rows();
     expect(row).toMatchObject({ state: 'degraded', groups: 3, sharedBaseline: 2, masterFail: 1, prsUnknown: 1, masterKnown: 0 });
+    // master.known false emits the pass-level master-unproven cell first;
     // master 'pass' and probable-flake groups emit no bg- signal; shadow classes dedupe.
-    expect(row!['signals']).toEqual(['bg-test-a-test-ts-suite-case-one', 'shadow-refresh-generated-docs', 'shadow-refresh-generated-adapters']);
+    expect(row!['signals']).toEqual(['master-unproven', 'bg-test-a-test-ts-suite-case-one', 'shadow-refresh-generated-docs', 'shadow-refresh-generated-adapters']);
     expect(row!['detail']).toContain('top=test/a.test.ts');
+  });
+
+  it('signals degraded evidence reads, all-unknown freshness and records the tally', async () => {
+    appendCiBaselinePass(pass({
+      report: {
+        groups: [],
+        freshness: [{ state: 'unknown' }, { state: 'unknown' }],
+        master: { known: true },
+        degradedReads: { runsLists: 2, jobLogs: 5, masterRef: 0, failureLogs: 1 },
+      },
+    }), { journalPath });
+    const [row] = await rows();
+    expect(row).toMatchObject({ state: 'degraded', degradedReads: 8 });
+    expect(row!['signals']).toEqual(['evidence-degraded', 'prs-unverified']);
+    expect(row!['detail']).toContain('degReads=8');
+    expect(row!['detail']).toContain('degRuns=2');
+    expect(row!['detail']).toContain('degLogs=5');
+    expect(row!['detail']).toContain('degParse=1');
+    expect(row!['detail']).not.toContain('degRef=');
+  });
+
+  it('keeps partial freshness and absent degradedReads unreported — unknown, never zeroed', async () => {
+    appendCiBaselinePass(pass({
+      report: {
+        groups: [],
+        freshness: [{ state: 'unknown' }, { state: 'fresh' }],
+        master: { known: true },
+      },
+    }), { journalPath });
+    const [row] = await rows();
+    expect(row).toMatchObject({ state: 'ok', degradedReads: null });
+    expect(row!['signals']).toEqual([]);
+    expect(row!['detail']).toContain('degReads=?');
+    expect(row!['detail']).not.toContain('degRuns=');
+  });
+
+  it('journals measured-zero degraded reads distinctly from unreported', async () => {
+    appendCiBaselinePass(pass({
+      report: {
+        groups: [], freshness: [{ state: 'fresh' }], master: { known: true },
+        degradedReads: { runsLists: 0, jobLogs: 0, masterRef: 0, failureLogs: 0 },
+      },
+    }), { journalPath });
+    const [row] = await rows();
+    expect(row).toMatchObject({ state: 'ok', degradedReads: 0 });
+    expect(row!['detail']).toContain('degReads=0');
   });
 
   it('caps group and shadow signals while tallies keep the true counts', async () => {
@@ -175,6 +222,19 @@ describe('ciBaselinePassBacklogItems', () => {
     expect(items[0]!.title).toContain('test-a-test-ts-suite-case-one');
     expect(items[0]!.prompt).toContain('bg-test-a-test-ts-suite-case-one');
     expect(items[0]!.prompt).toContain('phm ci baseline');
+  });
+
+  it('emits a titled item for a recurring evidence-degraded signal', async () => {
+    await writeRows([
+      journalRow('2026-12-08T10:00:00.000Z', ['evidence-degraded'], { detail: 'groups=0 shared=0 masterFail=0 prsUnknown=2 masterKnown=1 degReads=3 degRuns=1 degLogs=2 queued=? applied=?' }),
+      journalRow('2026-12-09T10:00:00.000Z', ['evidence-degraded'], { detail: 'groups=0 shared=0 masterFail=0 prsUnknown=2 masterKnown=1 degReads=4 degRuns=1 degLogs=3 queued=? applied=?' }),
+      journalRow('2026-12-09T22:00:00.000Z', ['evidence-degraded'], { detail: 'groups=0 shared=0 masterFail=0 prsUnknown=2 masterKnown=1 degReads=5 degRuns=2 degLogs=3 queued=? applied=?' }),
+    ]);
+    const items = await ciBaselinePassBacklogItems(opts());
+    expect(items).toHaveLength(1);
+    expect(items[0]!.title).toContain('evidence reads');
+    expect(items[0]!.prompt).toContain('evidence-degraded');
+    expect(items[0]!.prompt).toContain('degReads=3');
   });
 
   it('suppresses a cell a later completed analysis cleared', async () => {

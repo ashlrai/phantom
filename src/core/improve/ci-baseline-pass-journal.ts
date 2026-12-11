@@ -24,7 +24,7 @@
  * appendCiBaselinePass closes it the way the sibling pass journals
  * do: EVERY completed analysis appends one bounded
  * {v:1, at, repo, state, signals[], detail, groups, sharedBaseline,
- * masterFail, prsUnknown, masterKnown, queued, applied} row to
+ * masterFail, prsUnknown, masterKnown, degradedReads, queued, applied} row to
  * <runsDir>/metrics/improve-ci-baseline.jsonl — the runs-dir journal
  * layout every sibling feed reads (default $ASHLR_RUNS_DIR else
  * ~/.ashlr-runs, the discoveryRunsDir resolution). Healthy passes
@@ -43,6 +43,24 @@
  *  - 'pass-error'     — the analysis threw before reporting (the
  *                       CLI's catch path); every tally stays null —
  *                       unknown, never zeroed.
+ *  - 'evidence-degraded' — the report's degradedReads tallies are
+ *                       nonzero: workflow-runs lists, job logs, the
+ *                       master ref or failure logs the analyzer could
+ *                       not read well enough to prove a verdict, so
+ *                       freshness and master rest on missing proof.
+ *                       Emitted before the group/shadow cells — a dark
+ *                       sensor invalidates every verdict they name.
+ *  - 'master-unproven'   — report.master.known is false: master
+ *                       evidence could not prove the tip's checks, so
+ *                       every shared-baseline verdict rests on an
+ *                       unproven master (in-flight or cancelled runs
+ *                       included — recurrence decides).
+ *  - 'prs-unverified'    — every recorded freshness entry reads
+ *                       'unknown' (and at least one exists): no open
+ *                       PR's check evidence reached the grouping —
+ *                       the structural dark-sensor signature a renamed
+ *                       or disabled workflow leaves even when every
+ *                       read succeeds.
  *  - 'bg-<slug>'      — one per shared-baseline failure group whose
  *                       master verdict is not 'pass', slugged from
  *                       the group's testId. Recurring means the SAME
@@ -85,7 +103,7 @@ import { scrubSecrets } from '../util/scrub.js';
 /** Journal path relative to the runs dir: metrics/improve-ci-baseline.jsonl. */
 export const CI_BASELINE_PASS_JOURNAL_RELATIVE = join('metrics', 'improve-ci-baseline.jsonl');
 /** Signal keys kept per row; the classifier's vocabulary is bounded by the caps below. */
-export const CI_BASELINE_PASS_MAX_SIGNALS = 8;
+export const CI_BASELINE_PASS_MAX_SIGNALS = 12;
 /** Per-signal character bound; signal keys are module constants plus bounded slugs. */
 const MAX_SIGNAL_CHARS = 80;
 /** Shared-baseline group signals kept per row (of up to MAX_SIGNALS total). */
@@ -129,6 +147,13 @@ export interface CiBaselinePassReport {
   }[];
   freshness: readonly { state?: string }[];
   master: { known: boolean };
+  /** Degraded evidence-read tallies; absent on reports predating the field or from foreign analyzers — unreported stays unknown, never zeroed. */
+  degradedReads?: {
+    runsLists?: number;
+    jobLogs?: number;
+    masterRef?: number;
+    failureLogs?: number;
+  } | null;
 }
 
 /**
@@ -172,6 +197,8 @@ export interface CiBaselinePassJournalRow {
   prsUnknown: number | null;
   /** 1 when master evidence proved the tip's checks, 0 when it could not, null on error rows. */
   masterKnown: number | null;
+  /** Degraded evidence reads the analyzer tallied; null when unreported or on error rows. */
+  degradedReads: number | null;
   /** Master-fix briefs enqueued this pass; null when --queue was not passed or on error rows. */
   queued: number | null;
   /** update-branch applications attempted this pass; null when --apply was not passed or on error rows. */
@@ -194,6 +221,30 @@ export function ciBaselineSignalSlug(testId: string): string {
   return slug === '' ? 'unknown' : slug;
 }
 
+const DEGRADED_READ_KEYS = ['runsLists', 'jobLogs', 'masterRef', 'failureLogs'] as const;
+type DegradedReadKey = (typeof DEGRADED_READ_KEYS)[number];
+
+/**
+ * The report's degraded-read counters restricted to finite non-negative
+ * numbers, or null when the report carried none — an absent or foreign
+ * degradedReads block is unreported, never a fabricated zero.
+ */
+function degradedReadsCounts(raw: CiBaselinePassReport['degradedReads']): Partial<Record<DegradedReadKey, number>> | null {
+  if (!isRecord(raw)) return null;
+  const out: Partial<Record<DegradedReadKey, number>> = {};
+  for (const key of DEGRADED_READ_KEYS) {
+    const value = raw[key];
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) out[key] = value;
+  }
+  return Object.keys(out).length === 0 ? null : out;
+}
+
+/** Total degraded evidence reads across the recorded counters; null when unreported. */
+function degradedReadsTotal(counts: Partial<Record<DegradedReadKey, number>> | null): number | null {
+  if (counts === null) return null;
+  return DEGRADED_READ_KEYS.reduce((total, key) => total + (counts[key] ?? 0), 0);
+}
+
 /**
  * Adverse signal keys for one completed pass, classified once from the
  * report's own group classifications and the shadow's repair classes.
@@ -210,6 +261,14 @@ export function ciBaselinePassSignals(input: CiBaselinePassInput): string[] {
     signals.push(key.slice(0, MAX_SIGNAL_CHARS));
     return true;
   };
+  // Pass-level evidence cells first: a degraded read set or an
+  // unproven verdict invalidates every group and shadow cell below, so
+  // they take precedence inside the signal cap.
+  const degradedTotal = degradedReadsTotal(degradedReadsCounts(input.report.degradedReads));
+  if (degradedTotal !== null && degradedTotal > 0) signal('evidence-degraded');
+  if (input.report.master?.known === false) signal('master-unproven');
+  const freshnessAll = Array.isArray(input.report.freshness) ? input.report.freshness : [];
+  if (freshnessAll.length > 0 && freshnessAll.every((f) => isRecord(f) && f['state'] === 'unknown')) signal('prs-unverified');
   let groupSignals = 0;
   const groups = Array.isArray(input.report.groups) ? input.report.groups : [];
   for (const group of groups) {
@@ -238,6 +297,8 @@ function tallyDetail(input: CiBaselinePassInput): string {
   const shared = groups.filter((g) => isRecord(g) && g['classification'] === 'shared-baseline');
   const masterFail = shared.filter((g) => g['master'] === 'fail').length;
   const prsUnknown = freshness.filter((f) => isRecord(f) && f['state'] === 'unknown').length;
+  const degraded = degradedReadsCounts(input.report.degradedReads);
+  const degradedTotal = degradedReadsTotal(degraded);
   const examples = shared
     .filter((g) => g['master'] !== 'pass' && typeof g['testId'] === 'string' && g['testId'] !== '')
     .slice(0, MAX_DETAIL_EXAMPLES)
@@ -248,9 +309,16 @@ function tallyDetail(input: CiBaselinePassInput): string {
     `masterFail=${masterFail}`,
     `prsUnknown=${prsUnknown}`,
     `masterKnown=${input.report.master?.known === true ? 1 : input.report.master?.known === false ? 0 : '?'}`,
+    `degReads=${degradedTotal ?? '?'}`,
     `queued=${countOf(input.queued) ?? '?'}`,
     `applied=${countOf(input.applied) ?? '?'}`,
   ];
+  if (degraded !== null) {
+    if ((degraded['runsLists'] ?? 0) > 0) parts.push(`degRuns=${degraded['runsLists']}`);
+    if ((degraded['jobLogs'] ?? 0) > 0) parts.push(`degLogs=${degraded['jobLogs']}`);
+    if ((degraded['failureLogs'] ?? 0) > 0) parts.push(`degParse=${degraded['failureLogs']}`);
+    if ((degraded['masterRef'] ?? 0) > 0) parts.push(`degRef=${degraded['masterRef']}`);
+  }
   if (examples.length > 0) parts.push(`top=${examples.join('|')}`);
   return parts.join(' ');
 }
@@ -300,6 +368,7 @@ export function appendCiBaselinePass(
     prsUnknown: freshness === null ? null
       : freshness.filter((f) => f['state'] === 'unknown').length,
     masterKnown: input.report.master?.known === true ? 1 : input.report.master?.known === false ? 0 : null,
+    degradedReads: degradedReadsTotal(degradedReadsCounts(input.report.degradedReads)),
     queued: countOf(input.queued),
     applied: countOf(input.applied),
   }, opts);
@@ -328,6 +397,7 @@ export function appendCiBaselinePassError(
     masterFail: null,
     prsUnknown: null,
     masterKnown: null,
+    degradedReads: null,
     queued: null,
     applied: null,
   }, opts);

@@ -5,7 +5,7 @@ import type { CloudGh } from '../cloud/pr-actions.js';
 import { ashlrHome } from '../cloud/store.js';
 import { displaySurfaceTarget, evaluateStandingAuthority } from '../authority/effective-config.js';
 import { readKillSwitch } from '../sandbox/policy.js';
-import { analyzeCiBaseline, enqueueBaselineFixes } from './ci-baseline.js';
+import { analyzeCiBaseline, enqueueBaselineFixes, type CiBaselineDegradedReads } from './ci-baseline.js';
 import { enqueueFlakeFixes, JOURNAL_TEST_MAX, recurringFlakes, RECURRING_FLAKE_WINDOW_MS } from './ci-flakes.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { defaultCiGh } from './ci-failure-groups.js';
@@ -19,7 +19,15 @@ function observedFailedAttempt(attempt: number | undefined): number | undefined 
     : undefined;
 }
 type VerdictCursor = Pick<Entry, 'at' | 'repo' | 'head' | 'runId'>;
-type RepoStatus = { groups: number; attempted: number; ok: number; failed: number; skippedDuplicate: number; skippedCap: number; queued: number; flakeFixesQueued: number; recurringFlakes: number; verdictsPending: number; verdictsResolved: number; verdictCursor?: VerdictCursor; queueBlocked: string | null; errors: string[]; passError?: string };
+type RepoStatus = { groups: number; attempted: number; ok: number; failed: number; skippedDuplicate: number; skippedCap: number; queued: number; flakeFixesQueued: number; recurringFlakes: number; verdictsPending: number; verdictsResolved: number; verdictCursor?: VerdictCursor; queueBlocked: string | null; errors: string[]; passError?: string;
+  /** Per-PR freshness verdicts the analyzer recorded this pass; absent when its report carried none. */
+  prsFreshness?: number;
+  /** Of those verdicts, the entries that read 'unknown'; absent with prsFreshness. */
+  prsUnknown?: number;
+  /** 1/0 master evidence verdict; absent when the report carried none. */
+  masterKnown?: number;
+  /** Analyzer degraded evidence-read tallies; absent when the report did not carry them. */
+  degradedReads?: CiBaselineDegradedReads };
 
 /** A fired rerun is only trusted for verdict reads after GitHub has registered the new attempt. */
 const VERDICT_MIN_AGE_MS = 5 * 60_000;
@@ -273,6 +281,15 @@ export async function runCiRerunMaintenance(opts: CiRerunOptions) {
         opts.signal.throwIfAborted();
         s.groups = report.groups.length;
         s.errors.push(...report.errors);
+        // The analyzer's verdict-level evidence rides the status so the
+        // pass journal can escalate a dark sensor: freshness/master
+        // verdicts that stay unproven and the degraded-read tallies
+        // behind them. Absent report slices stay absent — unreported,
+        // never a fabricated zero.
+        s.prsFreshness = report.freshness.length;
+        s.prsUnknown = report.freshness.filter(f => f.state === 'unknown').length;
+        s.masterKnown = report.master.known === true ? 1 : report.master.known === false ? 0 : undefined;
+        s.degradedReads = report.degradedReads;
         const eligibleGroups = report.groups.filter(group =>
           group.classification === 'probable-flake' && group.action === 'rerun-failed');
         const rerunGroups = new Set(eligibleGroups);

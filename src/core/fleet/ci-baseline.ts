@@ -4256,9 +4256,36 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
   return result;
 }
 
+/**
+ * Evidence reads one analysis could not complete, tallied so the report
+ * never lets a dark sensor read clean. Every counter names a place the
+ * freshness or master verdict rests on proof the analyzer failed to
+ * obtain — distinct from `errors[]`'s collection markers and from the
+ * designed 'unknown' verdicts a genuinely absent or in-flight check
+ * produces:
+ *  - runsLists: workflow-runs list reads that returned null — a gh
+ *    failure, a malformed page, duplicate ids or an unprovable list.
+ *  - jobLogs: job-log evidence reads that returned null — an unfetchable
+ *    jobs page or log, a completed job whose head does not match, an
+ *    unverifiable checkout carrying consumable output, or a failed run
+ *    with no failed job to explain it.
+ *  - masterRef: 1 when the branches/master read could not name the tip
+ *    sha (the master evidence chain then never ran), else 0.
+ *  - failureLogs: failure-conclusion job logs that parsed zero baseline
+ *    failures — the failure shape drifted past every parser, so the
+ *    red evidence could not be classified.
+ */
+export interface CiBaselineDegradedReads {
+  runsLists: number;
+  jobLogs: number;
+  masterRef: number;
+  failureLogs: number;
+}
+
 export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh) {
   if (!/^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(repo)) throw new Error('Invalid repository');
   const errors: string[] = [];
+  const degradedReads: CiBaselineDegradedReads = { runsLists: 0, jobLogs: 0, masterRef: 0, failureLogs: 0 };
   async function json<T>(endpoint: string): Promise<T | null> {
     try {
       const r = await gh(['api', endpoint]);
@@ -4288,7 +4315,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
   }
   async function masterRunsAt(ref: string): Promise<Run[] | null> {
     const runs = await listWorkflowRuns(`repos/${repo}/actions/runs?head_sha=${encodeURIComponent(ref)}&branch=master&per_page=100`);
-    if (runs === null) return null;
+    if (runs === null) { degradedReads.runsLists += 1; return null; }
     const seen = new Set<number>();
     return runs
       .filter(r => !NON_CHECK_MASTER_WORKFLOWS.has(workflowBaseName(r.path)))
@@ -4411,6 +4438,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     return { entries: result, incomplete };
   }
   const branch = await json<{ commit: { sha: string } }>(`repos/${repo}/branches/master`);
+  if (!branch?.commit?.sha) degradedReads.masterRef = 1;
   const masterRuns = branch?.commit?.sha ? await masterRunsAt(branch.commit.sha) : null;
   const masterLogs: JobLog[] = [];
   let masterKnown = !!branch?.commit?.sha && !!masterRuns?.length;
@@ -4421,7 +4449,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     // job evidence — a sibling failure is still real master evidence —
     // but the run cannot prove master green, so known drops to false.
     if (evidence) { masterLogs.push(...evidence.entries); if (evidence.incomplete) masterKnown = false; }
-    else masterKnown = false;
+    else { degradedReads.jobLogs += 1; masterKnown = false; }
   }
   const dependencyCache = new Map<string, Promise<Set<string> | null>>();
   const contentsCache = new Map<string, Promise<{ ok: boolean; absent: boolean; source: string | null }>>();
@@ -4449,7 +4477,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     .flatMap(log => {
       const failures = parseBaselineFailures(log.text, repo, auditExceptions);
       if (log.conclusion === 'failure') {
-        if (failures.length === 0) masterKnown = false;
+        if (failures.length === 0) { masterKnown = false; degradedReads.failureLogs += 1; }
         for (const failure of failures) confirmedMasterFailureIds.add(failure.testId);
       }
       return failures;
@@ -4898,6 +4926,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
   const observations: Observation[] = [];
   for (const pr of prs) {
     const runs = await listWorkflowRuns(`repos/${repo}/actions/runs?branch=${encodeURIComponent(pr.headRefName)}&per_page=100`);
+    if (runs === null) degradedReads.runsLists += 1;
     if (runs === null || runs.length === 0) {
       freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'missing-or-capped-runs' });
       continue;
@@ -4923,12 +4952,12 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       const evidence = await logs(run, pr.headRefOid);
       // An incomplete run cannot prove the head's checks, so the PR
       // reads unknown.
-      if (!evidence) { known = false; continue; }
+      if (!evidence) { degradedReads.jobLogs += 1; known = false; continue; }
       if (evidence.incomplete) { known = false; incomplete = true; continue; }
       const runAttempt = recordableRunAttempt(run.run_attempt);
       for (const log of evidence.entries.filter(l => l.conclusion === 'failure')) {
         const failures = parseBaselineFailures(log.text, repo, auditExceptions);
-        if (!failures.length) known = false;
+        if (!failures.length) { known = false; degradedReads.failureLogs += 1; }
         found.push(...failures.map(failure => ({ ...failure, runId: run.id, ...(runAttempt !== undefined ? { runAttempt } : {}) })));
       }
     }
@@ -5041,7 +5070,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
   }
   groups.sort((a, b) => (a.testId < b.testId ? -1 : a.testId > b.testId ? 1 : 0));
   const updates = groups.filter(g => g.classification === 'shared-baseline').flatMap(g => g.unaffectedPrs.map(pr => ({ pr, testId: g.testId, ready: g.master === 'pass', reason: g.master === 'pass' ? 'master-test-passes; merge provenance requires verification' : 'master-fix-not-verified', args: ['api', '-X', 'PUT', `repos/${repo}/pulls/${pr}/update-branch`, '-f', `expected_head_sha=${prs.find(p => p.number === pr)!.headRefOid}`] })));
-  return { v: 1, repo, groups, freshness, master: { head: branch?.commit?.sha ?? null, known: masterKnown }, updates, errors };
+  return { v: 1, repo, groups, freshness, master: { head: branch?.commit?.sha ?? null, known: masterKnown }, updates, errors, degradedReads };
 }
 
 export function enqueueBaselineFixes(report: Awaited<ReturnType<typeof analyzeCiBaseline>>, queuePath: string) {

@@ -130,6 +130,18 @@ const PASS_SIGNAL_LABELS: Record<string, { label: string; title: string }> = {
     label: 'one or more repos whose pass completed recorded analyzer errors[] entries — gh API read failures, invalid run/job metadata, incomplete pages, unreadable or capped PR lists — so the pass\'s groups, freshness and master verdicts are partial evidence while every pass still reports ok (a repo whose whole pass threw is the repo-pass-error cell instead: its errors[] also carries the passError message)',
     title: 'CI rerun analyzer keeps reading degraded evidence',
   },
+  'repo-degraded-reads': {
+    label: 'one or more completed repos recorded degradedReads tallies above zero — the analyzer\'s own count of evidence reads it could not complete (workflow-runs lists, job logs, the master ref, failure logs no parser could read) — the reads behind the freshness and master verdicts that errors[] never names, so the pass\'s verdicts rest on missing proof while every pass still reports ok',
+    title: 'CI rerun analyzer keeps losing evidence reads',
+  },
+  'repo-master-unproven': {
+    label: 'one or more completed repos recorded masterKnown 0 — master evidence could not prove the tip\'s checks, so every shared-baseline verdict rests on an unproven master while the pass still reports ok',
+    title: 'CI rerun keeps unable to prove master checks',
+  },
+  'repo-prs-unverified': {
+    label: 'one or more completed repos recorded every freshness verdict \'unknown\' (and at least one) — no open PR\'s check evidence reached the analyzer\'s grouping, the structural dark-sensor signature a renamed or disabled workflow leaves even when every read succeeds',
+    title: 'CI rerun keeps finding every PR unverifiable',
+  },
 };
 
 export interface CiRerunPassItemsOptions {

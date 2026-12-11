@@ -173,7 +173,46 @@ describe('CI baseline evidence', () => {
         expect(report.freshness[0]?.state).toBe('unknown');
         expect(report.groups).toEqual([]);
       }
+      // The unreadable runs list is a degraded evidence read, counted
+      // once for the wrapped endpoint — never silent.
+      expect(report.degradedReads.runsLists).toBe(1);
     }
+  });
+  it('tallies every degraded evidence read so a dark sensor cannot read clean', async () => {
+    const { gh } = github({ count: 1, pass: true });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      if (args[1]?.includes('/actions/runs?')) return { ok: false, stdout: '', stderr: 'HTTP 500: Internal Server Error' };
+      return gh(args);
+    });
+    // Master plus the one open PR each lost their runs list; no log read
+    // was ever attempted, the master ref read fine, and no failure log
+    // reached the parser.
+    expect(report.degradedReads).toEqual({ runsLists: 2, jobLogs: 0, masterRef: 0, failureLogs: 0 });
+    expect(report.master.known).toBe(false);
+    expect(report.freshness.every(p => p.state === 'unknown')).toBe(true);
+    expect(report.errors).toEqual([]);
+  });
+  it('counts an unreadable master ref and job-log reads that return null', async () => {
+    const { gh } = github({ count: 1, unreadable: true });
+    const noRef = await analyzeCiBaseline('owner/repo', async args =>
+      args[1]?.includes('/branches/') ? { ok: false, stdout: '', stderr: 'HTTP 500' } : gh(args));
+    expect(noRef.degradedReads.masterRef).toBe(1);
+    expect(noRef.master.known).toBe(false);
+    const noLogs = await analyzeCiBaseline('owner/repo', gh);
+    // Master and PR job-log evidence reads both returned null.
+    expect(noLogs.degradedReads.jobLogs).toBe(2);
+    expect(noLogs.degradedReads.runsLists).toBe(0);
+    expect(noLogs.freshness[0]?.state).toBe('unknown');
+  });
+  it('counts failure-conclusion logs that parse zero baseline failures', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ count: 1, unknown: true }).gh);
+    // The PR job concluded failure but its log carries no recognizable
+    // baseline failure — parser drift reads as a degraded read, and the
+    // PR's freshness stays unknown rather than clean.
+    expect(report.degradedReads.failureLogs).toBe(1);
+    expect(report.freshness[0]?.state).toBe('unknown');
+    const clean = await analyzeCiBaseline('owner/repo', github({ count: 1, pass: true }).gh);
+    expect(clean.degradedReads).toEqual({ runsLists: 0, jobLogs: 0, masterRef: 0, failureLogs: 0 });
   });
   it('parses desktop project labels and suite paths', () => {
     // vitest.config.web.ts's desktop project prints `|desktop|` labels and
