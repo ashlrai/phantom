@@ -4769,3 +4769,29 @@ same per-cohort usage figures as advisory context only. Each record's
 `lane_stats` entries also carry `token_known`/`tokens_per_merged` for
 every policy, so the per-lane merge-cost evidence rides the journal
 whatever pick the record names.
+
+A fourth registered policy, `ci-first-pass`, ranks the same eligible
+candidates by recorded CI cleanliness: for each lane it computes the
+`ci_first_pass` rate over its cohort outcomes in the request's
+`(repo, work_class)` — every member outcome carrying a recorded
+verdict, held merges and resolved failures alike, the same coverage
+rule and figure the tune cohort's `ci_first_pass_rate` and
+`phm fleet router-weights`' per-group rate already publish. A lane is
+evidenced only when at least `minSupport` (3) of its cohort outcomes
+recorded a `ci_first_pass` verdict; lanes below that bar stay unranked
+— unknown CI behavior is never scored as clean or dirty — and the
+policy reports `insufficient_support` (`no_ci_evidence`) when no
+eligible lane reaches the bar, never a guessed pick. The highest
+recorded rate wins, live keeps ties, and a disagreement means an
+evidenced lane strictly out-passed the live lane's recorded
+first-pass rate. Its evidence is the outcome fold the sync already
+reads, so `route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no separate journal —
+and `phm route shadow eval --policy ci-first-pass` runs the same
+comparison by hand. This is the prospective matched-evidence channel
+for the CI-quality objective the outcome signals already carry but
+nothing routes on: `weight-proposals` and the tune report expose the
+same per-cohort `ci_first_pass_rate` as advisory context only. Each
+record's `lane_stats` entries also carry `ci_known`/
+`ci_first_pass_rate` for every policy, so the per-lane CI-verdict
+evidence rides the journal whatever pick the record names.

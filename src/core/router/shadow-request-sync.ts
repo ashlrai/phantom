@@ -20,10 +20,11 @@
  * receipts — the comparison the policy exists to measure.
  *
  * Every registered policy the run's evidence supports evaluates each
- * request: class-failure-avoidance and tokens-per-merge always — both
- * rank on the outcome fold the run already reads — and tune-weights
- * whenever the router.weights.v1 journal (metrics/router-weights.jsonl,
- * read through readTuneWeightTable) retains at least one class-scoped
+ * request: class-failure-avoidance, tokens-per-merge and ci-first-pass
+ * always — all three rank on the outcome fold the run already reads —
+ * and tune-weights whenever the router.weights.v1 journal
+ * (metrics/router-weights.jsonl, read through readTuneWeightTable)
+ * retains at least one class-scoped
  * proposal — the first consumer that journal ever had. Each policy's
  * record is
  * independent evidence: a failed evaluation or append is counted and
@@ -62,7 +63,7 @@ import {
   readRouterOutcomes, resolveRouterRunsDir, type RouterOutcome,
 } from './outcomes.js';
 import {
-  DEFAULT_SHADOW_POLICY, evaluateShadowPolicy, parseShadowRouteRequestRow, recordShadowPolicyDecision,
+  CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, evaluateShadowPolicy, parseShadowRouteRequestRow, recordShadowPolicyDecision,
   SHADOW_REQUESTS_LEDGER_RELATIVE, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY,
   type ShadowPolicyName, type ShadowPolicyRecord, type ShadowRouteRequestRow,
 } from './shadow-policy.js';
@@ -280,13 +281,13 @@ export async function syncRouteShadowEvaluations(opts: {
           ? weightRead.weights : null;
         evidence = {
           sources, outcomes, quality, weightTable,
-          // tokens-per-merge ranks on the same outcome fold the
-          // class-failure-avoidance policy already requires, so it
-          // evaluates unconditionally beside it; tune-weights joins
+          // tokens-per-merge and ci-first-pass rank on the same outcome
+          // fold the class-failure-avoidance policy already requires, so
+          // they evaluate unconditionally beside it; tune-weights joins
           // only while the weights journal retains a usable proposal.
           policies: weightTable === null
-            ? [DEFAULT_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY]
-            : [DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY],
+            ? [DEFAULT_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY]
+            : [DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY],
         };
       } catch {
         evidenceFailed = true;

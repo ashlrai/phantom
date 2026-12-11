@@ -417,6 +417,24 @@ describe('shadowRouteBacklogItems', () => {
     expect(item.prompt).toContain('no-change');
   });
 
+  it('emits ci-first-pass divergence as its own item naming the policy and its mechanism', async () => {
+    const shadow = [
+      ...disagreeSeries(3, 2, { job: 'RQ-CI1', policy: 'ci-first-pass' }),
+      ...disagreeSeries(3, 2, { job: 'RQ-CI2', policy: 'ci-first-pass' }),
+    ];
+    const dir = await runsDir('runs-ci', shadow, outcomeRows({ 'RQ-CI1': 'fail', 'RQ-CI2': 'fail' }));
+    const items = await shadowRouteBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'route-shadow' });
+    expect(item.title).toContain('ci-first-pass');
+    expect(item.prompt).toContain('ci-first-pass shadow policy');
+    expect(item.prompt).toContain('CI first-pass rate');
+    expect(item.prompt).toContain('counterfactual');
+    expect(item.prompt).toContain('no-change');
+  });
+
   it('emits same-shape divergence of both policies as separate items with distinct stable ids', async () => {
     const shadow = [
       ...disagreeSeries(3, 2, { job: 'RQ-M1' }),
