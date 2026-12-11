@@ -7,7 +7,7 @@ import { UsageError, joinHintCommand, knownOwnerScopes } from '../core/drive/nod
 
 export const SELF_UPDATE_USAGE = 'Usage: phm node self-update [--owner <scope>] [--target <x.y.z>] [--json]\n' +
   'Plan only: reports which nodes run a different phm build than --target (default: this machine). Never updates anything.\n' +
-  'With --json every failure prints {"schemaVersion":1,"command":"self-update","error":{"code","message","fix"}} on stdout.';
+  'With --json every failure prints {"schemaVersion":1,"command":"self-update","readOnly":true,"error":{"code","message","fix"}} on stdout.';
 
 export interface SelfUpdateDeps {
   /** Nodes for an owner scope; defaults to the configured pool, else the local registry. */
@@ -71,8 +71,13 @@ async function defaultNodes(owner: string | null, deps: SelfUpdateDeps): Promise
 
 export async function cmdNodeSelfUpdate(args: string[], deps: SelfUpdateDeps = {}): Promise<number> {
   const json = args.includes('--json');
+  // self-update is plan-only — it never updates a node — so every reply,
+  // success or failure, is a read report. Its --json envelopes carry the same
+  // `readOnly` marker the sibling node-fleet read verbs (status, list, plan,
+  // result) stamp, so a consumer tells this report from an actionable reply
+  // without keeping a verb table; the name alone suggests mutation.
   const fail = (message: string): number => {
-    if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'self-update',
+    if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'self-update', readOnly: true,
       error: { code: 'usage', message, fix: 'Run: phm node self-update --help' } }));
     else console.error(`${message}\n${SELF_UPDATE_USAGE}`);
     return 2;
@@ -111,7 +116,7 @@ export async function cmdNodeSelfUpdate(args: string[], deps: SelfUpdateDeps = {
     const plan = planNodeSelfUpdate(resolved.nodes, target, resolved.topology,
       { rejoin: n => joinHintCommand(n.nodeId,
         { owners: n.owners, caps: n.caps, slots: n.slotsBound }, { watch: true }) });
-    if (json) console.log(JSON.stringify({ command: 'self-update', ...plan }));
+    if (json) console.log(JSON.stringify({ command: 'self-update', readOnly: true, ...plan }));
     else {
       console.log(`target: ${plan.target ?? 'unknown'} (plan only)`);
       // slots is the advertised admission bound, the same field `phm node
@@ -133,7 +138,7 @@ export async function cmdNodeSelfUpdate(args: string[], deps: SelfUpdateDeps = {
     const fix = error instanceof UsageError ? error.fix
       : usageError ? 'Add --owner <scope>, or configure a node pool first. Run: phm node self-update --help'
       : 'Check the pool config and SSH approvals.';
-    if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'self-update',
+    if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'self-update', readOnly: true,
       error: { code: usageError ? 'usage' : 'error', message, fix } }));
     else if (error instanceof UsageError) console.error(`${message} Fix: ${fix}`);
     else console.error(usageError ? `${message}\n${SELF_UPDATE_USAGE}` : message);
