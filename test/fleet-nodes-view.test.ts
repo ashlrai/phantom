@@ -45,7 +45,7 @@ describe('readNodesView', () => {
   it('local only: one row for this computer, measured here, told how to join', () => {
     const view = readNodesView(deps(tailnet([]), NO_POOL));
     expect(view).toEqual({
-      schema: 'phantom.nodes-view.v1', schemaVersion: 1, asOf: '2026-11-17T12:00:00.000Z', self: 'node-a', registry: 'none',
+      schema: 'phantom.nodes-view.v1', readOnly: true, schemaVersion: 1, asOf: '2026-11-17T12:00:00.000Z', self: 'node-a', registry: 'none',
       nodes: [{
         name: 'node-a', isSelf: true, reachable: true, lastSeen: '2026-11-17T12:00:00.000Z', phantom: 'not-running',
         heartbeatAgeSeconds: 'unknown', freeMemoryBytes: 12 * GIB, freeMemoryPercent: 38, diskFreeBytes: 'unknown', load: 2, cpuHeadroomPercent: 75, lanes: 'unknown', auth: 'unknown', jobsRunning: 'unknown', openJobs: 'unknown', fencedJobs: 'unknown', freeSlots: 'unknown',
@@ -433,7 +433,7 @@ describe('readNodesView', () => {
       ...extra,
     });
     const unbounded = { freeSlots: 'unknown' as const, slotsUnbounded: true as const, stateCode: 'unknown' as const, state: 'Phantom running; free slots unknown' };
-    const view = (nodes: NodeRow[]): NodesView => ({ schema: NODES_SCHEMA, schemaVersion: 1, asOf: 'now', self: 'self', registry: 'local', nodes, reasons: [] });
+    const view = (nodes: NodeRow[]): NodesView => ({ schema: NODES_SCHEMA, readOnly: true, schemaVersion: 1, asOf: 'now', self: 'self', registry: 'local', nodes, reasons: [] });
     // Input order puts the unbounded row first on purpose: the measured
     // candidate must still win the remote pick.
     const mixed = view([row('aaa', unbounded), row('zzz', {})]);
@@ -826,7 +826,7 @@ describe('phm nodes', () => {
     vi.restoreAllMocks();
     expect((await run(['--json'])).out).toBe(first.out);
     const view = JSON.parse(first.out);
-    expect(Object.keys(view)).toEqual(['schema', 'schemaVersion', 'asOf', 'self', 'registry', 'nodes', 'reasons']);
+    expect(Object.keys(view)).toEqual(['schema', 'readOnly', 'schemaVersion', 'asOf', 'self', 'registry', 'nodes', 'reasons']);
     expect(Object.keys(view.nodes[0])).toEqual(['name', 'isSelf', 'reachable', 'lastSeen', 'heartbeatAgeSeconds', 'phantom', 'freeMemoryBytes', 'freeMemoryPercent',
       'diskFreeBytes', 'load', 'cpuHeadroomPercent', 'lanes', 'auth', 'jobsRunning', 'openJobs', 'fencedJobs', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
   });

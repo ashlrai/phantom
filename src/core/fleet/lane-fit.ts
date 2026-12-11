@@ -11,6 +11,7 @@ export interface LaneFitKind {
 }
 export interface LaneFitReport {
   schema: 'lanes.fit.v1';
+  readOnly: true;
   lane: string;
   known: boolean;
   kinds: LaneFitKind[];
@@ -21,7 +22,7 @@ const field = (value: unknown): string | null => typeof value === 'string' && va
 
 /** Pure function suitable for router callers; null text denotes an unreadable ledger. */
 export function computeLaneFit(text: string | null, lane: string): LaneFitReport {
-  const report: LaneFitReport = { schema: 'lanes.fit.v1', lane, known: text !== null, kinds: [] };
+  const report: LaneFitReport = { schema: 'lanes.fit.v1', readOnly: true, lane, known: text !== null, kinds: [] };
   if (text === null) return report;
   const jobs = new Map<string, { launches: Row[]; rows: Row[] }>();
   for (const line of text.split('\n')) {

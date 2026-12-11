@@ -45,7 +45,7 @@ export function buildNodesPool(view: NodesView, extra: { disk?: ReadonlyMap<stri
   // instead of letting the remainder read as the whole pool's count.
   const jobsUnknown = online.filter(n => n.jobsRunning === UNKNOWN).length;
   const line = `${plural(nodes.length, 'Mac')}, ${plural(freeSlots, 'free slot')}${slotsUnknown ? ` (${slotsUnknown} not measured)` : ''}`;
-  return { schema: NODES_POOL_SCHEMA, schemaVersion: 1, asOf: view.asOf, nodes,
+  return { schema: NODES_POOL_SCHEMA, readOnly: true, schemaVersion: 1, asOf: view.asOf, nodes,
     total: { macs: nodes.length, online: online.length, freeSlots, slotsUnknown, jobsRunning, jobsUnknown, line }, reasons: view.reasons };
 }
 

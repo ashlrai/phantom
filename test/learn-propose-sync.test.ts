@@ -136,6 +136,7 @@ describe('learn propose sync: daemon cadence feed', () => {
   it('reports laneHealthKnown when a lane-health snapshot reaches the fold', async () => {
     const laneHealth: LaneHealthV1 = {
       schema: 'lanes.health.v1',
+      readOnly: true,
       generatedAt: NOW.toISOString(),
       window: { hours: 12, since: at(1), until: NOW.toISOString() },
       commit: null,

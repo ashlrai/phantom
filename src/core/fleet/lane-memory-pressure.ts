@@ -97,6 +97,7 @@ export function laneMemoryLine(d: LaneMemoryDecision, freePercent: number | null
 export interface LanePressureRow extends LaneMemoryDecision { reason: string }
 export interface LanePressureReport {
   schema: typeof LANE_PRESSURE_SCHEMA;
+  readOnly: true;
   asOf: string;
   level: PressureLevel;
   freePercent: number | null;
@@ -119,7 +120,7 @@ export function buildLanePressure(input: {
     .sort((a, b) => a.lane.localeCompare(b.lane))
     .map(d => ({ ...d, reason: laneMemoryLine(d, input.memory.freePercent) }));
   return {
-    schema: LANE_PRESSURE_SCHEMA, asOf: new Date(input.now).toISOString(), level,
+    schema: LANE_PRESSURE_SCHEMA, readOnly: true, asOf: new Date(input.now).toISOString(), level,
     freePercent: input.memory.freePercent, swapGrowthMbPerMin: input.memory.swapGrowthMbPerMin, lanes, gaps,
   };
 }

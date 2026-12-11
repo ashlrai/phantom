@@ -47,6 +47,7 @@ describe('readNodesDoctor', () => {
     const report = await readNodesDoctor({ view: { ...deps([['studio-mac', true]]), readRegistry: () => pool },
       probe: fake({ 'home-mac': healthy(), 'studio-mac': healthy() }) });
     expect(report.schema).toBe(NODES_DOCTOR_SCHEMA);
+    expect(report.readOnly).toBe(true);
     const studio = report.nodes.find(n => n.name === 'studio-mac')!;
     expect(studio).toMatchObject({ reachable: true, diskFreeGb: 120, repos: ['phantom', 'ashlr-md'], missingRepos: [], gaps: [], unknowns: [], ready: true });
     expect(studio.lanes.map(l => l.status)).toEqual(['ready', 'ready', 'ready', 'ready', 'ready']);

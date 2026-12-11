@@ -33,6 +33,7 @@ export interface LaneHeldRow {
 }
 export interface LanesHeldReport {
   schema: typeof LANES_HELD_SCHEMA;
+  readOnly: true;
   generatedAt: string;
   windowMinutes: number;
   /** unavailable: the event log could not be read; `lanes` is then empty, never "nothing held". */
@@ -65,7 +66,7 @@ function localMs(m: RegExpExecArray): number {
 }
 
 export function computeLanesHeld(text: string | null, nowMs: number, logTruncated = false): LanesHeldReport {
-  const base = { schema: LANES_HELD_SCHEMA, generatedAt: new Date(nowMs).toISOString(), windowMinutes: LANE_HELD_WINDOW_MINUTES, logTruncated } as const;
+  const base = { schema: LANES_HELD_SCHEMA, readOnly: true, generatedAt: new Date(nowMs).toISOString(), windowMinutes: LANE_HELD_WINDOW_MINUTES, logTruncated } as const;
   if (text === null) return { ...base, source: 'unavailable', malformedLines: 0, lanes: [], selfHeld: [] };
   const fromMs = nowMs - LANE_HELD_WINDOW_MINUTES * 60_000;
   const laneOf = new Map<string, string>();
