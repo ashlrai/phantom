@@ -38,8 +38,8 @@ export const END_KIND_TONE: Readonly<Record<RetroEndKind, 'success' | 'danger' |
   vetoed: 'warning',
 };
 
-export const SOURCE_LABEL: Readonly<Record<RetroSource, string>> = { fleet: 'Fleet', cloud: 'Cloud', leader: 'Leader' };
-export const SOURCES: readonly RetroSource[] = ['fleet', 'cloud', 'leader'];
+export const SOURCE_LABEL: Readonly<Record<RetroSource, string>> = { fleet: 'Fleet', cloud: 'Cloud', leader: 'Leader', 'outside-pr': 'Outside PR' };
+export const SOURCES: readonly RetroSource[] = ['fleet', 'cloud', 'leader', 'outside-pr'];
 
 /** The causes chart: one category per cause, one stacked segment per source. */
 export function causeChart(causes: readonly LessonsCauseRow[], max = 8): { categories: string[]; values: number[][] } {

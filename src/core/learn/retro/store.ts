@@ -772,6 +772,7 @@ export const RETRO_SWEEP_SOURCES = [
   'cloud',
   'devin',
   'leader',
+  'outside-pr',
   'execution-feedback',
   'execution-feedback-partial',
   'execution-proposal-join',

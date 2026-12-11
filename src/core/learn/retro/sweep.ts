@@ -21,6 +21,8 @@
  *   devin   the same, for Devin tasks (3.15; the cloud extractor with lane
  *           'devin', keyed `devin:<taskId>:<state>`)
  *   leader  actions vetoed / refused / failed
+ *   outside-pr  merged / reverted / closed-unmerged PRs in the outside-PR
+ *           outcome journal (community contributions on fleet repos)
  *
  * Bounded: a 30-day window, ≤ 40 new retros per sweep, the model pass (when
  * enabled) ≤ RETRO_MODEL_CALLS_PER_DAY. Never throws: a source that fails is
@@ -31,8 +33,14 @@ import type { CloudTaskV1 } from '../../cloud/types.js';
 import type { DevinTaskV1 } from '../../devin/types.js';
 import type { Proposal } from '../../types.js';
 import type { LeaderAction } from '../../vision/leader-types.js';
-import { diffPaths, retroFromCloud, retroFromFleet, retroFromLeader, retroFromExecutionFailure, type FleetEndInput } from './extract.js';
+import { diffPaths, retroFromCloud, retroFromFleet, retroFromLeader, retroFromExecutionFailure, retroFromOutsidePr, type FleetEndInput, type OutsidePrEndInput } from './extract.js';
 import type { ExecutionFeedbackSnapshot } from '../../fleet/execution-feedback.js';
+import {
+  outsidePrJournalKey,
+  outsidePrStandingVerdict,
+  type OutsidePrClosedJournalRow,
+  type OutsidePrOutcomeJournalRow,
+} from '../../fleet/outside-pr-outcome-ledger.js';
 import { enqueueCandidates } from './knowledge.js';
 import { RETRO_MODEL_CALLS_PER_DAY, loadRetroModel, refineRetro, type RetroModel } from './model.js';
 import { pruneRetros, readSweepState, recordRetroSweep, retroExists, saveRetro, writeSweepState } from './store.js';
@@ -58,6 +66,19 @@ export interface RetroSweepDeps {
    */
   devinTasks?(): DevinTaskV1[];
   leaderActions(): LeaderAction[];
+  /**
+   * 3.16: the outside-PR outcome journal's newest-per-PR rows
+   * (<runs>/metrics/outside-pr-outcomes.jsonl — community-scale merges
+   * and unmerged closes on fleet repos, recorded by the hourly improve
+   * sync; contract src/core/fleet/outside-pr-outcome-ledger.ts).
+   * Optional like devinTasks: absent = no outside-PR read (designed
+   * absence). A 'missing' journal is the same quiet window — no sync
+   * has recorded outcomes on this runs dir — while 'unreadable' or
+   * 'not-file' is reported `unavailable: ['outside-pr']`. `nowMs` is the
+   * sweep clock so the read can drop future-dated receipts the way the
+   * sibling folds do.
+   */
+  outsidePrJournal?(nowMs: number): Promise<OutsidePrJournalRead>;
   /** null = deterministic only. */
   model: RetroModel | null;
   /**
@@ -87,8 +108,19 @@ export interface RetroSweepResult {
   sweptAt: string;
 }
 
+/** What the outside-PR journal dep returns: the read state plus the newest-per-PR rows. */
+export interface OutsidePrJournalRead {
+  state: 'read' | 'missing' | 'unreadable' | 'not-file';
+  outcomes: OutsidePrOutcomeJournalRow[];
+  closures: OutsidePrClosedJournalRow[];
+}
+
 const RETRO_SWEEP_WINDOW_DAYS = 30;
 const RETRO_SWEEP_MAX_NEW = 40;
+/** Journal tail cap — the same 8 MiB bound community-seats and the improve folds apply. */
+const OUTSIDE_PR_JOURNAL_MAX_BYTES = 8 * 1024 * 1024;
+/** Future-skew ceiling on event stamps — the sibling outside-PR folds' one-minute tolerance. */
+const OUTSIDE_PR_FUTURE_SKEW_MS = 60_000;
 
 const LEDGER_KINDS = ['gate:result', 'pr:opened', 'pr:closed', 'merge:landed', 'post-merge:result', 'revert:landed', 'revert:failed'] as const;
 
@@ -243,6 +275,69 @@ function fleetEndsFromInbox(proposals: readonly SweepProposal[], sinceIso: strin
   return out;
 }
 
+/**
+ * Outside-PR journal rows → per-PR ends, windowed on the event stamp
+ * (mergedAt / closedAt — the same evidence clocks every sibling fold
+ * applies; a row whose stamp does not parse cannot be placed and is
+ * skipped). A merged row's end comes from the shared
+ * outsidePrStandingVerdict rule — 'yes' is 'reverted', 'no'/'unknown'
+ * stay 'merged' with the standing carried for the happened text. A
+ * closure superseded by a same-key merge (mergedAt parses at or after
+ * closedAt — the merge is the later truth, matching the community-seats
+ * and closed-backlog folds) never becomes an end; gh records no
+ * who-or-why on a close, so closures carry only their review/CI/area
+ * evidence. Event stamps past now + the sibling feeds' 60-second skew
+ * cannot prove they already ended and are skipped the same way.
+ */
+export function outsidePrEnds(
+  journal: { outcomes: readonly OutsidePrOutcomeJournalRow[]; closures: readonly OutsidePrClosedJournalRow[] },
+  sinceIso: string,
+  nowMs: number,
+): OutsidePrEndInput[] {
+  const out: OutsidePrEndInput[] = [];
+  const sinceMs = Date.parse(sinceIso);
+  const untilMs = nowMs + OUTSIDE_PR_FUTURE_SKEW_MS;
+  // In-window event stamp in ms, or null — unparseable, pre-window and
+  // past-skew stamps are all "cannot place this end" the same way.
+  const stampMs = (stamp: string): number | null => {
+    const ms = Date.parse(stamp);
+    return Number.isFinite(ms) && ms >= sinceMs && ms <= untilMs ? ms : null;
+  };
+  // In-window merge stamps per PR key: the supersede evidence a closure is
+  // checked against. Only in-window merges qualify — the same bound
+  // community-seats applies, so an out-of-window or corrupt merge stamp
+  // can never hide a real closure.
+  const mergeMsByKey = new Map<string, number>();
+  for (const row of journal.outcomes) {
+    const mergedMs = stampMs(row.mergedAt);
+    if (mergedMs !== null) mergeMsByKey.set(outsidePrJournalKey(row.repo, row.number), mergedMs);
+    if (mergedMs === null) continue;
+    const standing = outsidePrStandingVerdict(row);
+    out.push({
+      repo: row.repo, number: row.number, title: row.title,
+      agent: row.agent, model: row.model,
+      endKind: standing === 'reverted' ? 'reverted' : 'merged',
+      standing,
+      endedAt: row.mergedAt,
+      reviews: row.reviews, ci: row.ci, areas: row.areas,
+    });
+  }
+  for (const row of journal.closures) {
+    const closedMs = stampMs(row.closedAt);
+    if (closedMs === null) continue;
+    const mergedMs = mergeMsByKey.get(outsidePrJournalKey(row.repo, row.number));
+    if (mergedMs !== undefined && mergedMs >= closedMs) continue;
+    out.push({
+      repo: row.repo, number: row.number, title: row.title,
+      agent: row.agent, model: row.model,
+      endKind: 'closed', standing: null,
+      endedAt: row.closedAt,
+      reviews: row.reviews, ci: row.ci, areas: row.areas,
+    });
+  }
+  return out;
+}
+
 function leaderRepo(action: LeaderAction): string | null {
   const params = action.params as unknown as Record<string, unknown> | null;
   const repo = params && typeof params['repo'] === 'string' ? params['repo'] : null;
@@ -257,6 +352,8 @@ export function collectRetros(parts: {
   /** 3.15: Devin tasks (optional: absent = no Devin lane). */
   devin?: readonly DevinTaskV1[] | null;
   leader: readonly LeaderAction[] | null;
+  /** 3.16: outside-PR journal rows (optional: absent = no outside-PR read). */
+  outsidePr?: { outcomes: readonly OutsidePrOutcomeJournalRow[]; closures: readonly OutsidePrClosedJournalRow[] } | null;
   load: (id: string) => SweepProposal | null;
   sinceIso: string;
   nowIso: string;
@@ -299,6 +396,10 @@ export function collectRetros(parts: {
       actionId: a.id, kind: a.kind, status: a.status, summary: a.summary, why: a.why, endedAt,
       note: a.vetoNote, statusReason: a.statusReason, repo: leaderRepo(a),
     }, parts.nowIso));
+  }
+  const nowMsForOutsidePr = Date.parse(parts.nowIso);
+  if (parts.outsidePr) {
+    for (const end of outsidePrEnds(parts.outsidePr, parts.sinceIso, nowMsForOutsidePr)) add(retroFromOutsidePr(end, parts.nowIso));
   }
   return [...out.values()].sort((a, b) => b.endedAt.localeCompare(a.endedAt));
 }
@@ -351,6 +452,16 @@ async function runSweep(deps: RetroSweepDeps, opts: { windowDays?: number; maxNe
   const leader = guard('leader', () => deps.leaderActions());
   const feedback = deps.executionFeedback ? guard('execution-feedback', () => deps.executionFeedback!({ sinceMs: Date.parse(sinceIso), nowMs })) : null;
   if (feedback && !feedback.view.complete) unavailable.push('execution-feedback-partial');
+  // The outside-PR journal is async like the ledger read: 'missing' is a
+  // designed absence (no sync has recorded outcomes on this runs dir),
+  // 'unreadable'/'not-file'/a thrown read is degraded evidence.
+  const outsidePrRead = deps.outsidePrJournal ? await deps.outsidePrJournal(nowMs).catch(() => null) : null;
+  if (deps.outsidePrJournal && (outsidePrRead === null || outsidePrRead.state === 'unreadable' || outsidePrRead.state === 'not-file')) {
+    unavailable.push('outside-pr');
+  }
+  const outsidePr = outsidePrRead !== null && outsidePrRead.state === 'read'
+    ? { outcomes: outsidePrRead.outcomes, closures: outsidePrRead.closures }
+    : null;
   const executionRetros = (feedback?.view.cases ?? []).flatMap((item) => {
     // No negative join when the inbox inventory is unreadable/partial. A late
     // exact run+trajectory proposal supersedes this no-proposal learning path.
@@ -371,11 +482,12 @@ async function runSweep(deps: RetroSweepDeps, opts: { windowDays?: number; maxNe
       ...(ledger ? fleetEndsFromLedger(ledger, (id) => deps.loadProposal(id)) : []),
     ].map((e) => `${e.title ?? ''} ${e.summary ?? ''}`)
       .concat([...(cloud ?? []), ...((devin ?? []) as ReadonlyArray<{ title?: string; prompt?: string }>)]
-        .map((t) => `${t.title ?? ''} ${t.prompt ?? ''}`));
+        .map((t) => `${t.title ?? ''} ${t.prompt ?? ''}`))
+      .concat(outsidePr ? outsidePrEnds(outsidePr, sinceIso, nowMs).map((e) => e.title) : []);
     if (texts.length > 0) await deps.primeTaskKinds(texts).catch(() => undefined);
   }
 
-  const all = [...collectRetros({ ledger, inbox, cloud, devin, leader, load: (id) => deps.loadProposal(id), sinceIso, nowIso }), ...executionRetros]
+  const all = [...collectRetros({ ledger, inbox, cloud, devin, leader, outsidePr, load: (id) => deps.loadProposal(id), sinceIso, nowIso }), ...executionRetros]
     .sort((a, b) => b.endedAt.localeCompare(a.endedAt) || a.id.localeCompare(b.id));
   let uses: ReadonlyMap<string, { ref: PlaybookRef }> | null = null;
   const fleetPlaybook = async (proposalId: string): Promise<PlaybookRef | undefined> => {
@@ -471,6 +583,23 @@ export async function loadDefaultRetroSweepDeps(cfg: unknown): Promise<RetroSwee
     cloudTasks: () => cloudStore.listCloudTasks(500),
     devinTasks: () => devinStore.listDevinTasks(500),
     leaderActions: () => leaderApply.listLeaderActions(300),
+    // The outside-PR journal the hourly improve sync appends to
+    // <runs>/metrics/outside-pr-outcomes.jsonl; read through the same
+    // bounded no-follow tail read every sibling fold applies. A missing
+    // journal is a designed absence, never an unavailable source.
+    outsidePrJournal: async (nowMs) => {
+      const [journal, routerOutcomes] = await Promise.all([
+        import('../../fleet/outside-pr-outcome-ledger.js'),
+        import('../../router/outcomes.js'),
+      ]);
+      const read = await routerOutcomes.readLedgerTail(
+        journal.outsidePrOutcomeJournalPath(routerOutcomes.resolveRouterRunsDir()),
+        OUTSIDE_PR_JOURNAL_MAX_BYTES,
+      );
+      if (read.state !== 'read') return { state: read.state, outcomes: [], closures: [] };
+      const parsed = journal.parseOutsidePrOutcomeJournal(read.text, nowMs);
+      return { state: 'read' as const, outcomes: parsed.outcomes, closures: parsed.closures };
+    },
     model,
     playbookUses: () => playbookStore.readPlaybookUses(),
     // Jev (src/core/decide): both answer deterministically when unkeyed.

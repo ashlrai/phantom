@@ -245,7 +245,7 @@ export function recurringCauses(retros: readonly RetroV1[]): LessonsCauseRow[] {
     if (!r.rootCause || !RETRO_FAILURE_KINDS.has(r.endKind)) continue;
     // Leader codes carry the action kind; the chart groups on the status.
     const code = r.rootCause.code.startsWith('leader:') ? r.rootCause.code.split(':').slice(0, 2).join(':') : r.rootCause.code;
-    const row = rows.get(code) ?? { code, label: r.rootCause.label, count: 0, bySource: { fleet: 0, cloud: 0, leader: 0 } as Record<RetroSource, number> };
+    const row = rows.get(code) ?? { code, label: r.rootCause.label, count: 0, bySource: { fleet: 0, cloud: 0, leader: 0, 'outside-pr': 0 } as Record<RetroSource, number> };
     row.count += 1;
     row.bySource[r.source] += 1;
     rows.set(code, row);
