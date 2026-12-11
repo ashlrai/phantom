@@ -150,7 +150,10 @@ it only with `--apply`, revalidating receipts and respecting Stop/Pause;
 pointer for an expanded experiment. `phm improve experiment assign`
 resolves a task id's deterministic arm, `observe <id>` folds the
 jobs-ledger outcome window into per-arm completion and merge/CI/cost/wall
-tallies — the `completedPerArm` evidence `expand` requires — and `stamp`
+tallies — the `completedPerArm` evidence `expand` requires — and binds
+the declared `metric.name` to its measured column (`metric_delta`) for
+the `observedDelta` evidence, keeping it unknown for unregistered names
+or uncovered arms, and `stamp`
 labels queued lines (dry run unless `--apply`). `phm improve experiment
 policy put|list|get|resolve` manages the `improve.policy-document.v1`
 content-addressed store (`policy-documents.ts`,

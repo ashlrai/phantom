@@ -25,13 +25,16 @@
  * tally reports). Jobs still in flight — or whose verdict rows aged out
  * of the retained tail — stay `unfinished`, never guessed complete.
  *
- * What this report deliberately does NOT compute: `observedDelta`. The
- * record's `metric.name` is a free-text declaration with no registry
- * mapping it to a measured column, so inventing a delta would fabricate
- * evidence. The report echoes the declared metric verbatim; the caller
- * picks the measured column (merge_rate, ci_first_pass_rate,
- * cost_usd_mean, wall_s_mean — each with its own coverage count) and
- * writes the expand/contain event itself.
+ * `metric_delta` binds the declared metric to a measured column through
+ * the closed EXPERIMENT_METRIC_COLUMNS registry — 'merge-rate',
+ * 'ci-first-pass-rate', 'cost-usd-mean' and 'wall-s-mean', with names
+ * normalized case- and separator-insensitively. A registered name with
+ * coverage on both arms yields observed_delta = candidate - control —
+ * the signed figure expand's meetsBound judges in the metric's declared
+ * direction. An unregistered name or an arm missing the column's
+ * coverage reports its own resolution and keeps observed_delta null:
+ * the expand event still needs a hand-picked column in those cases,
+ * and unknown stays unknown, never a guessed delta.
  *
  * Honesty rules, same as every other outcome consumer:
  *  - Read-only. This module writes nothing, journals nothing, and
@@ -184,6 +187,15 @@ export interface ExperimentObserveReport {
     control: ExperimentArmEvidence;
     other: ExperimentArmTally[];
   } | null;
+  /**
+   * The declared metric's measured delta over the same cohort —
+   * candidate minus control on the column the closed registry maps
+   * metric.name to, each arm's coverage beside it. Null when `arms` is
+   * null (the jobs ledger did not read); 'unregistered-metric' and
+   * 'unmeasured' resolutions keep observed_delta null — unknown stays
+   * unknown, and the expand event still needs a hand-picked column.
+   */
+  metric_delta: ExperimentMetricDelta | null;
 }
 
 export type ExperimentObserveResult =
@@ -199,6 +211,106 @@ export type ExperimentObserveResult =
       journalPath: string;
       journalState: ExperimentJournalRead['state'];
     };
+
+/**
+ * The closed metric-name registry behind `metric_delta`: which measured
+ * arm column a declared `metric.name` reads for the expand event's
+ * observedDelta. The record's metric.name stays free text — only a name
+ * that normalizes onto one of these canonical spellings resolves; every
+ * other declaration reports 'unregistered-metric' and observed_delta
+ * stays null, never a guessed column.
+ */
+export type ExperimentMetricColumn = 'merge_rate' | 'ci_first_pass_rate' | 'cost_usd_mean' | 'wall_s_mean';
+
+const EXPERIMENT_METRIC_COLUMNS: Readonly<Record<string, ExperimentMetricColumn>> = {
+  'merge-rate': 'merge_rate',
+  'ci-first-pass-rate': 'ci_first_pass_rate',
+  'cost-usd-mean': 'cost_usd_mean',
+  'wall-s-mean': 'wall_s_mean',
+};
+
+/** Lowercase the declared name and collapse every non-alphanumeric run to one '-', so 'merge_rate', 'Merge Rate' and 'MERGE-RATE' resolve alike. */
+export function normalizeExperimentMetricName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+/** One column's measured value and its own coverage denominator on an arm. */
+const METRIC_COLUMN_READ: Record<ExperimentMetricColumn, {
+  value: (arm: ExperimentArmEvidence) => number | null;
+  coverage: (arm: ExperimentArmEvidence) => number;
+}> = {
+  merge_rate: { value: (a) => a.merge_rate, coverage: (a) => a.resolved },
+  ci_first_pass_rate: { value: (a) => a.ci_first_pass_rate, coverage: (a) => a.ci_first_pass_known },
+  cost_usd_mean: { value: (a) => a.cost_usd_mean, coverage: (a) => a.cost_known },
+  wall_s_mean: { value: (a) => a.wall_s_mean, coverage: (a) => a.wall_known },
+};
+
+export interface ExperimentMetricDelta {
+  /** The normalized declared name the registry resolved on. */
+  metric: string;
+  /**
+   * 'resolved' — the name maps to a measured column and both arms
+   * recorded its coverage, so observed_delta is computed;
+   * 'unregistered-metric' — the declared name maps to no measured
+   * column (the caller still picks one by hand);
+   * 'unmeasured' — the name resolved but at least one arm recorded no
+   * coverage for the column, so the delta stays unknown.
+   */
+  resolution: 'resolved' | 'unregistered-metric' | 'unmeasured';
+  /** The ExperimentArmEvidence column the delta reads; null when unregistered. */
+  column: ExperimentMetricColumn | null;
+  candidate_value: number | null;
+  control_value: number | null;
+  /** The column's own coverage denominator per arm (resolved, ci_first_pass_known, cost_known or wall_known); null when unregistered. */
+  candidate_coverage: number | null;
+  control_coverage: number | null;
+  /** candidate_value - control_value at 6dp — the signed delta expand's meetsBound judges in the metric's declared direction; null unless resolution==='resolved'. */
+  observed_delta: number | null;
+  /** Why observed_delta stayed null; null when computed. */
+  reason: string | null;
+}
+
+/**
+ * The declared metric's measured delta over one arm pair: candidate
+ * minus control on the column the closed registry maps metric.name to.
+ * Pure — the same (name, arms) always derives the same delta.
+ */
+export function experimentObservedDelta(
+  metricName: string,
+  candidate: ExperimentArmEvidence,
+  control: ExperimentArmEvidence,
+): ExperimentMetricDelta {
+  const metric = normalizeExperimentMetricName(metricName);
+  const column = EXPERIMENT_METRIC_COLUMNS[metric] ?? null;
+  if (column === null) {
+    return {
+      metric, resolution: 'unregistered-metric', column: null,
+      candidate_value: null, control_value: null,
+      candidate_coverage: null, control_coverage: null,
+      observed_delta: null, reason: 'metric-name-not-registered',
+    };
+  }
+  const read = METRIC_COLUMN_READ[column];
+  const candidateValue = read.value(candidate);
+  const controlValue = read.value(control);
+  const candidateCoverage = read.coverage(candidate);
+  const controlCoverage = read.coverage(control);
+  if (candidateValue === null || controlValue === null) {
+    return {
+      metric, resolution: 'unmeasured', column,
+      candidate_value: candidateValue, control_value: controlValue,
+      candidate_coverage: candidateCoverage, control_coverage: controlCoverage,
+      observed_delta: null, reason: 'arm-coverage-missing',
+    };
+  }
+  return {
+    metric, resolution: 'resolved', column,
+    candidate_value: candidateValue, control_value: controlValue,
+    candidate_coverage: candidateCoverage, control_coverage: controlCoverage,
+    observed_delta: Math.round((candidateValue - controlValue) * 1e6) / 1e6,
+    reason: null,
+  };
+}
 
 /** A recorded terminal productivity verdict — the expand floor's unit. */
 function hasTerminalVerdict(o: RouterOutcome): boolean {
@@ -330,6 +442,9 @@ export async function observeExperiment(opts: {
       labeled_outcomes: labeled.length,
     },
     arms,
+    metric_delta: arms === null
+      ? null
+      : experimentObservedDelta(record.metric.name, arms.candidate, arms.control),
   };
   return { state: 'read', ...base, report };
 }
