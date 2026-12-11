@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { appendBusInbox, scanBusInbox, type BusInboxOptions } from '../fleet/bus-inbox.js';
 import { scrubSecrets } from '../util/scrub.js';
-import { agentAddress, agentHandleSchema, readAgentRegistry, registerAgentIdentity, resolveAgent } from './bus-identity.js';
+import { agentAddress, agentHandleSchema, readAgentRegistry, registerAgentIdentity, resolveAgent,
+  type AgentRegistry } from './bus-identity.js';
 import { contextBodySchema, providerSchema } from './bus-v2-schema.js';
 import { localWriteGate } from './send-gate.js';
 
@@ -22,8 +23,36 @@ export interface MeshAgent extends Omit<MeshObservation, 'expiresAt' | 'source'>
   address: string; source: MeshObservation['source'] | 'registry'; observedAt: number | null;
 }
 
+export interface AgentMeshReadOptions extends BusInboxOptions {
+  /**
+   * `--agent <ref>`: narrow the roster to one identity — a bare handle,
+   * `agent:<handle>`, stable id or alias `resolveAgent` accepts, resolved
+   * exactly like every other bus read's agent ref (never case-folded). A ref
+   * naming no registered identity keeps exact handle/`agent:` address
+   * matching only, so unknown identity state never widens the read; absent,
+   * the whole roster reports.
+   */
+  agent?: string;
+}
+
+/**
+ * The `--agent` mesh filter as a row predicate over the folded roster: a ref
+ * `resolveAgent` proves keeps only that identity's row — `row.agent` is the
+ * handle every registry seed and bus observation already folded to, the same
+ * key the agents map holds. A ref naming no registered identity keeps exact
+ * handle or `agent:<handle>` address matching only — the same exact-label
+ * fallback every other bus read's agent ref filter applies, so unknown
+ * identity state never widens the read.
+ */
+function meshAgentPredicate(registry: AgentRegistry, ref: string): (row: MeshAgent) => boolean {
+  const identity = resolveAgent(registry, ref);
+  return identity !== undefined
+    ? row => row.agent === identity.handle
+    : row => row.agent === ref || row.address === ref;
+}
+
 /** No writes, probes, network calls, role checks or claim mutations. */
-export function readAgentMesh(options: BusInboxOptions = {}) {
+export function readAgentMesh(options: AgentMeshReadOptions = {}) {
   const now = (options.now ?? Date.now)(), fixed = { ...options, now: () => now };
   const registry = readAgentRegistry(fixed);
   if (registry.status !== 'ok') return { status: 'unavailable' as const, agents: [] as MeshAgent[] };
@@ -58,8 +87,9 @@ export function readAgentMesh(options: BusInboxOptions = {}) {
       lastSeen: row.lastSeen !== null && row.lastSeen <= now ? row.lastSeen : null,
       status: !fresh ? 'unknown' : expired ? 'offline' : row.status, observedAt: receipt.receivedAt });
   }
+  const rows = [...agents.values()].sort((a, b) => a.agent.localeCompare(b.agent));
   return { schema: 'agent-mesh.v1' as const, status: 'ok' as const, asOf: now, skipped: scan.skipped,
-    agents: [...agents.values()].sort((a, b) => a.agent.localeCompare(b.agent)) };
+    agents: options.agent === undefined ? rows : rows.filter(meshAgentPredicate(registry.registry, options.agent)) };
 }
 
 /** One id per observation/minute makes repeated samples idempotent. */

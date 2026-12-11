@@ -4924,10 +4924,14 @@ BEGIN/END UNTRUSTED AGENT BUS MESH markers — a row's current task is published
 observation text (claim keys, teammate job ids, desktop window titles), data
 only and never execution authority — with `--json` carrying it as `framed`
 beside the full read; an unreadable registry or store answers its own status
-rather than framing, since it holds no observation fields to mark. Like every
-other bus read, a damaged retained row is skipped and counted in `skipped`
-rather than failing the whole mesh; `skipped` is 0 on a clean scan and the
-field is absent when the store itself is unreadable.
+rather than framing, since it holds no observation fields to mark. `--agent
+<ref>` narrows the roster to one identity — a bare handle, `agent:<handle>`,
+stable id or alias `resolveAgent` accepts, resolved exactly like every other
+bus read's agent ref and never case-folded; a ref naming no registered
+identity answers an honest empty `agents` list, never a widened roster. Like
+every other bus read, a damaged retained row is skipped and counted in
+`skipped` rather than failing the whole mesh; `skipped` is 0 on a clean scan
+and the field is absent when the store itself is unreadable.
 
 The live console publishes local observations once a minute:
 desktop roster-hook windows, CLI job claims, and iMessage teammate loop/task

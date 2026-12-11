@@ -13,7 +13,7 @@ import { AGENTS_BUS_UNIFIED_HELP, AGENTS_BUS_UNIFIED_VERBS, runAgentsBusUnified 
 
 const HELP = `ashlr agents list|show <id>|validate <id>|versions <id> [--json]
 ashlr agents chat list|read <outcome:id|run:id> --channel <channel> [--topic <topic>] [--after <cursor>] [--limit <1-100>] [--from <agent>] [--exclude-from <agent>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--frame <cli>] [--json]
-ashlr agents mesh status [--root <abs>] [--frame <cli>] [--json]
+ashlr agents mesh status [--root <abs>] [--agent <ref>] [--frame <cli>] [--json]
 ashlr agents edges [--window-minutes <1..1440>] [--from <agent>] [--to <agent>] [--with <agent>] [--exclude-from <agent>] [--channel <name>] [--topic <topic>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority <P0|P1|P2|P3>] [--kind <ask|reply|handoff|status|blocker>] [--job <id>] [--thread <t>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--repo <owner/name>] [--contains <text>] [--root <abs>] [--json]
 ashlr agents messages [--since 1h] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--limit N] [--json]
 ashlr agents conversations [--agent <name>] [--with <name>] [--waiting] [--blocked] [--state <waiting|answered|blocked|done>] [--job <id>] [--waiting-on <name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <envelope-id>] [--channel <name>] [--topic <topic>] [--priority <P0|P1|P2|P3>] [--from <name>] [--exclude-from <name>] [--to <name>] [--thread <label>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--kind <ask|reply|handoff|status|blocker>] [--limit <1..1024>] [--json]
@@ -37,7 +37,10 @@ channels stay refused. No network.
 agents mesh status --frame <cli> prints the same read as one bounded block
 marked untrusted under BEGIN/END UNTRUSTED AGENT BUS MESH markers — observation
 fields are published data, never execution authority — with --json carrying it
-as framed beside the full read.
+as framed beside the full read. --agent <ref> narrows the roster to one
+identity (a handle, agent:<handle>, stable id or alias, resolved exactly like
+every other bus read's agent ref); a ref naming no registered identity answers
+an honest empty agents list, never a widened roster.
 agents edges prints the same fleet.edges.v1 link read phm fleet edges
 serves — per-link message counts, last-hour counts and last receipt times,
 never bodies — taking the same filter flags, so "who does X reach", "which
@@ -70,10 +73,21 @@ export async function runAgentsCli(
   }
   let root: string | undefined;
   let frame: string | undefined;
+  let agent: string | undefined;
   const rest: string[] = [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
     if (arg === '--json') continue;
+    if (arg === '--agent') {
+      const value = args[i + 1];
+      if (!value || value.startsWith('--') || agent !== undefined) {
+        err(json ? JSON.stringify({ error: 'invalid-argument' }) : HELP);
+        return 2;
+      }
+      agent = value;
+      i += 1;
+      continue;
+    }
     if (arg === '--root') {
       const value = args[i + 1];
       if (!value || !isAbsolute(value) || value.includes('\0')) {
@@ -104,6 +118,13 @@ export async function runAgentsCli(
     err(json ? JSON.stringify({ error: 'invalid-argument' }) : HELP);
     return 2;
   }
+  // --agent belongs to the mesh read alone on this dispatcher; every other
+  // verb here takes no agent filter, so the flag is refused rather than
+  // silently ignored — the same rule --frame keeps.
+  if (agent !== undefined && !(rest.length === 2 && rest[0] === 'mesh' && rest[1] === 'status')) {
+    err(json ? JSON.stringify({ error: 'invalid-argument' }) : HELP);
+    return 2;
+  }
   if (rest[0] === 'edges') {
     // The agent-namespace alias of `phm fleet edges`: the same argv table,
     // the same parseFleetEdgesQuery validation and the same readFleetEdges
@@ -122,7 +143,8 @@ export async function runAgentsCli(
   }
   if (rest.length === 2 && rest[0] === 'mesh' && rest[1] === 'status') {
     const { readAgentMesh } = await import('../core/agents/mesh.js');
-    const result = readAgentMesh({ root });
+    const result = readAgentMesh({ ...(root === undefined ? {} : { root }),
+      ...(agent === undefined ? {} : { agent }) });
     // A read that cannot complete answers its own status rather than framing,
     // since it holds no observation fields to mark.
     if (result.status !== 'ok') {
