@@ -3,14 +3,15 @@
  * off, and the newest leader reply goes out once an hour, once per text,
  * only to a channel that is on.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { emptyOwnerSettings, type OwnerChannelTransport, type OwnerDelivery, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { sendLeaderReplyToPhone, OWNER_LIVE_REPLY_INTERVAL_MS } from '../src/core/comms/owner-live-reply.js';
-import { readOwnerLiveStatus } from '../src/core/comms/owner-live-status.js';
+import { ownerLiveReplyStatus, readOwnerLiveStatus } from '../src/core/comms/owner-live-status.js';
 import type { OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
+import { cmdOwnerLiveStatus } from '../src/cli/fleet-owner-live.js';
 
 const roots: string[] = [];
 afterEach(() => { roots.splice(0).forEach(r => rmSync(r, { recursive: true, force: true })); });
@@ -65,6 +66,50 @@ describe('owner-live status', () => {
     expect(readOwnerLiveStatus({ ...onSettings, confirmed: false }, none).channels[2]?.state).toBe('off');
     expect(readOwnerLiveStatus({ ...onSettings, team: [] }, none).channels[2]?.nextStep).toContain('[team]');
     expect(readOwnerLiveStatus(onSettings, { halted: false, paused: true }).channels[2]?.state).toBe('off');
+  });
+
+  it('embeds the reply ledger leg only when the caller read it', () => {
+    const bare = readOwnerLiveStatus(onSettings, none);
+    expect(bare.reply).toBeUndefined();
+    const reply = { state: 'ok' as const, pending: 2 };
+    expect(readOwnerLiveStatus(onSettings, none, undefined, reply).reply).toEqual(reply);
+  });
+});
+
+describe('owner-live reply ledger status', () => {
+  it('keeps the ledger verdict honest: missing is a real 0, unavailable stays unknown', () => {
+    expect(ownerLiveReplyStatus({ status: 'missing' })).toEqual({ state: 'missing', pending: 0 });
+    expect(ownerLiveReplyStatus({ status: 'ok', pending: ['plan-aaaaaaaaaaaaaaaa', 'plan-bbbbbbbbbbbbbbbb'] }))
+      .toEqual({ state: 'ok', pending: 2 });
+    expect(ownerLiveReplyStatus({ status: 'unavailable' })).toEqual({ state: 'unavailable', pending: null });
+  });
+
+  it('cmdOwnerLiveStatus reports unconfirmed plan-reply sends on the same surface', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'owner-live-status-'));
+    roots.push(dir);
+    mkdirSync(join(dir, 'leader'), { recursive: true });
+    writeFileSync(join(dir, 'leader', 'owner-reply.json'), JSON.stringify({
+      'plan-aaaaaaaaaaaaaaaa': 'pending', 'plan-bbbbbbbbbbbbbbbb': 'sent',
+    }));
+    const options: OwnerThreadOptions = { runsDir: dir, settings: emptyOwnerSettings(), now: () => 1_700_000_000_000 };
+    const out: string[] = [];
+    const code = await cmdOwnerLiveStatus(['--json'], { options, output: t => out.push(t), error: () => {} });
+    expect(code).toBe(0);
+    const report = JSON.parse(out.join('\n')) as { reply?: { state: string; pending: number | null } };
+    expect(report.reply).toEqual({ state: 'ok', pending: 1 });
+  });
+
+  it('cmdOwnerLiveStatus names an unreadable reply ledger instead of an empty one', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'owner-live-status-'));
+    roots.push(dir);
+    mkdirSync(join(dir, 'leader'), { recursive: true });
+    writeFileSync(join(dir, 'leader', 'owner-reply.json'), 'not json');
+    const options: OwnerThreadOptions = { runsDir: dir, settings: emptyOwnerSettings(), now: () => 1_700_000_000_000 };
+    const out: string[] = [];
+    const code = await cmdOwnerLiveStatus(['--json'], { options, output: t => out.push(t), error: () => {} });
+    expect(code).toBe(0);
+    const report = JSON.parse(out.join('\n')) as { reply?: { state: string; pending: number | null } };
+    expect(report.reply).toEqual({ state: 'unavailable', pending: null });
   });
 });
 
