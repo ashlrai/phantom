@@ -3669,6 +3669,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
         "severity": {
           "description": "<description>",
           "type": "string",
