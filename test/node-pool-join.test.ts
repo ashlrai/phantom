@@ -84,6 +84,31 @@ describe('repeatable Mac enrollment', () => {
     expect(out.error.message).toContain('--node');
     expect(deps.call).not.toHaveBeenCalled();
   });
+  it('names a valued join flag spelled with no value before dialing the pool', async () => {
+    // `--caps` last on the line or followed by another flag reads through the
+    // pre-check's take() exactly like an absent flag, so it used to cross SSH
+    // and come back masked as a pool failure — the pool parser's
+    // missing-value refusal is a usage error this side names at exit 2.
+    const lastError = () => (JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as { error: { code: string; message: string } }).error;
+    for (const [flag, args] of [
+      ['--caps', ['--node', 'air', '--caps', '--json']],
+      ['--caps', ['--node', 'air', '--caps']],
+      // --owner only reaches this pre-check beside --caps/--slots: without
+      // them join takes the enrollment path, whose own flag parser already
+      // refuses a valueless --owner.
+      ['--owner', ['--node', 'air', '--caps', 'codex', '--owner', '--json']],
+      ['--slots', ['--node', 'air', '--slots', '--json']],
+    ] as const) {
+      expect(await cmdNodePool('join', [...args])).toBe(2);
+      expect(lastError().code).toBe('usage');
+      expect(lastError().message).toContain(flag);
+    }
+    expect(deps.call).not.toHaveBeenCalled();
+    // `--flag=` and an empty-string value still carry a value: an empty caps
+    // list is a legitimate lane-less join pool-side, not a missing value.
+    expect(await cmdNodePool('join', ['--node', 'air', '--caps=', '--json'])).toBe(0);
+    expect(await cmdNodePool('join', ['--node', 'air', '--caps', '', '--json'])).toBe(0);
+  });
   it('refuses join that mixes enrollment and explicit flags before dialing', async () => {
     // --primary/--backup enroll (probed lanes/capacity); --caps/--slots are the
     // explicit router-client form. Mixing them used to flip to the explicit
