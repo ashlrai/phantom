@@ -109,7 +109,7 @@ describe('ashlr_agent_bus_dead_letters registration', () => {
         to: { type: 'string' }, with: { type: 'string' }, channel: { type: 'string' },
         topic: { type: 'string' }, bodyKind: { type: 'string' }, job: { type: 'string' },
         key: { type: 'string' }, thread: { type: 'string' }, inReplyTo: { type: 'string' },
-        result: { type: 'string' },
+        result: { type: 'string' }, repo: { type: 'string' },
         priority: { type: 'string' },
         since: { type: 'string' }, before: { type: 'string' }, contains: { type: 'string' },
       },
@@ -128,6 +128,7 @@ describe('ashlr_agent_bus_dead_letters argument gates', () => {
       { thread: 'has space' }, { thread: '' }, { thread: 'x'.repeat(129) }, { thread: 5 }, { thread: null },
       { inReplyTo: 'has space' }, { inReplyTo: '' }, { inReplyTo: 5 }, { inReplyTo: null },
       { result: 'bogus' }, { result: 'FAILED' }, { result: '' }, { result: 5 }, { result: null },
+      { repo: 'bogus' }, { repo: 'repo:' }, { repo: 'has space' }, { repo: '' }, { repo: 'a/b/c' }, { repo: 5 }, { repo: null },
       { since: 123 }, { since: '-1h' }, { before: 'soon' }, { contains: '' }, { contains: 'x'.repeat(513) },
       { key: 'bogus' }, { key: 'repo:' }, { key: 'queue:has space' }, { key: '' }, { key: 5 }, { key: null },
       { with: 'agent:peer' }, // `with` without `to` — no exchange to bind
@@ -363,6 +364,40 @@ describe('ashlr_agent_bus_dead_letters read', () => {
     // The filters compose with the report filters.
     expect(await ids({ thread: 'ops-alerts', to: 'agent:atlas' })).toEqual(['dl-note', 'dl-context']);
     expect(await ids({ result: 'failed', reason: 'expired' })).toEqual([]);
+  });
+
+  it('filters by repo scope on the retained ORIGINAL envelope body', async () => {
+    register('nova');
+    register('atlas');
+    postLetter('dl-post', deadLetterBody({ id: 'orig-post',
+      envelopeBody: { kind: 'work.post', repo: 'Acme/App', text: 'lost announcement' } }));
+    postLetter('dl-claim', deadLetterBody({ id: 'orig-claim',
+      envelopeBody: { kind: 'work.claim', claimKey: 'path:acme/app:src/**' } }));
+    postLetter('dl-queue', deadLetterBody({ id: 'orig-queue',
+      envelopeBody: { kind: 'work.claim', claimKey: 'queue:job-9' } }));
+    postLetter('dl-other', deadLetterBody({ id: 'orig-other',
+      envelopeBody: { kind: 'work.post', repo: 'other/repo', text: 'lost other' } }));
+    // No repo evidence — a keyless body and a body the report cannot
+    // parse both stay out of the repo match.
+    postLetter('dl-keyless', deadLetterBody({ id: 'orig-keyless' }));
+    postLetter('dl-bare', { not: 'a dead letter' });
+
+    const ids = async (args: Record<string, unknown>) => {
+      const page = payload(await callNativeTool(NAME, args));
+      expect(page['status'], JSON.stringify(args)).toBe('ok');
+      return (page['letters'] as LetterRow[]).map(letter => letter.id);
+    };
+    // The work.post's own repo slug matches case-insensitively — the
+    // argument normalizes through busWorkFeedRepoKey — and the path:
+    // claim key scopes to the same repo.
+    expect(await ids({ repo: 'acme/app' })).toEqual(['dl-post', 'dl-claim']);
+    expect(await ids({ repo: 'ACME/APP' })).toEqual(['dl-post', 'dl-claim']);
+    expect(await ids({ repo: 'other/repo' })).toEqual(['dl-other']);
+    // A well-formed slug nothing scopes to is an honest empty match.
+    expect(await ids({ repo: 'missing/repo' })).toEqual([]);
+    // The repo filter composes with the report filters.
+    expect(await ids({ repo: 'acme/app', to: 'agent:atlas' })).toEqual(['dl-post', 'dl-claim']);
+    expect(await ids({ repo: 'acme/app', reason: 'expired' })).toEqual([]);
   });
 
   it('keeps unavailable honest — a damaged store never reads as an empty sink', async () => {

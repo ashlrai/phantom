@@ -5114,6 +5114,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
         "result": {
           "description": "<description>",
           "enum": [
@@ -5785,6 +5789,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
         "result": {
           "description": "<description>",
           "enum": [
@@ -6068,6 +6076,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "P2",
             "P3",
           ],
+          "type": "string",
+        },
+        "repo": {
+          "description": "<description>",
           "type": "string",
         },
         "result": {
@@ -6755,6 +6767,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "no-route",
             "other",
           ],
+          "type": "string",
+        },
+        "repo": {
+          "description": "<description>",
           "type": "string",
         },
         "result": {

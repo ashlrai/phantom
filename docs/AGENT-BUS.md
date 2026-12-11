@@ -1144,8 +1144,9 @@ inside the core read, and it counts in `matched` like every other
 filter. `--repo` keeps only mail whose body provably scopes to one
 `owner/name` repo — the same `busBodyRepoMatch` verdict and
 `busWorkFeedRepoKey` normalization the work feed's `--repo`, work
-statuses `--repo`, `claim list --repo`, `claim-next --repo` and `work
-mine --repo` apply: a `work.post` body's own `repo` slug equal
+statuses `--repo`, `claim list --repo`, `claim-next --repo`, `work
+mine --repo` and `dead-letters --repo` apply: a `work.post` body's own
+`repo` slug equal
 case-insensitively, or any claim key the body declares repo-scoped to
 it (a `repo:`, `path:` or `pr:` key; a `queue:` key names no repo and
 never matches) — so "which of my pending mail concerns this repo" is
@@ -4693,7 +4694,7 @@ same read with the same filters as arguments — `reason`, `id`, the
 `from`/`excludeFrom`/`to` original-party matchers, the `with`↔`to`
 exchange pairwise, `channel`/`topic` on the
 original recipient's room address, `bodyKind`, `job`, `key`, `thread`,
-`inReplyTo`, `result`, `priority`,
+`inReplyTo`, `result`, `repo`, `priority`,
 `since`/`before`, `contains` and `limit` — under server-owned roots, where `fleet_bus_status`
 reports only the pending count by reason and `fleet_comms_inbox` keeps
 letters inside its capped mixed page. `ashlr_agent_bus_dead_letters` (the
@@ -4731,12 +4732,15 @@ thread label), `--key` on the claim keys
 the retained ORIGINAL envelope body declares, read from
 `payload.envelope.body` the sink keeps only when the payload fit the wire
 bound under the same `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict
-every bus read's `--key` applies, and `--thread`, `--in-reply-to` and
-`--result` on the same retained ORIGINAL body under the shared
-`busBodyThread`, `busBodyInReplyToMatch` and `busBodyResultOutcome`
-own-field rules every bus read applies — a `note`/`context` body's
-thread label, any body's own `inReplyTo` citation and a `work.result`
-body's outcome — so a `payloadDropped` letter, a report
+every bus read's `--key` applies, `--thread`, `--in-reply-to`,
+`--result` and `--repo` on the same retained ORIGINAL body under the
+shared `busBodyThread`, `busBodyInReplyToMatch`,
+`busBodyResultOutcome` and `busBodyRepoMatch` own-field rules every bus
+read applies — a `note`/`context` body's
+thread label, any body's own `inReplyTo` citation, a `work.result`
+body's outcome and a `work.post` body's own `repo` slug or a
+repo-scoped claim key (`repo:`/`path:`/`pr:`; a `queue:` key names no
+repo) — so a `payloadDropped` letter, a report
 that kept no envelope or a body carrying no such field never matches —
 never on fields
 the letter dropped. `--limit` caps the page while the result reports `matched`, the

@@ -9565,6 +9565,16 @@ carrying no outcome never matching — all three reading the same
 `payload.envelope.body` the sink retains only when the payload fit the
 wire bound, so a `payloadDropped` letter, a report that kept no
 envelope or a body carrying no such field never matches and unknown
+stays out — `repo` keeps letters whose retained ORIGINAL envelope body
+provably scopes to one owner/name repo under the same
+`busBodyRepoMatch` verdict and `busWorkFeedRepoKey` normalization every
+bus read's `--repo` applies — a `work.post` body's own `repo` slug
+equal case-insensitively, or any claim key the body declares
+repo-scoped to it (a `repo:`, `path:` or `pr:` key; a `queue:` key
+names no repo and never matches) — reading the same
+`payload.envelope.body` the sink retains only when the payload fit the
+wire bound, so a `payloadDropped` letter, a report that kept no
+envelope or a body carrying no such field never matches and unknown
 stays out — `limit` (1..100, default the max)
 caps `letters` while `matched` reports the filtered total, `omitted` the
 filtered rows beyond the shown page and `truncated` marks the cut — the
