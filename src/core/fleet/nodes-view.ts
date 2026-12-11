@@ -228,21 +228,35 @@ function headroom(stats: HostStats | undefined): Pick<NodeRow, 'freeMemoryBytes'
 
 interface Machine { name: string; isSelf: boolean; reachable: boolean | Unknown; lastSeen: string | Unknown; records: NodeRecord[] }
 
-/** The standalone rejoin for this computer's own expired session, from its newest record.
- * With no record it is a first join, which needs no --node: join defaults the id to the hostname.
- * A record restores the last advertised profile — owners, caps and the durable
- * `--slots` bound (slotsBound, the join/rejoin profile state) — through the same
- * hint a session-expired fix prints, so the suggested rejoin never silently
- * downgrades the node. The record's effective `slots` stays out: measured
- * capacity beats write it (a hold reports 0), and restoring it would pin a
- * transient sample as if the operator had chosen the bound — the same rule
- * nodeProfile's projection and every other rejoin hint follows.
- * Every form ends in --watch: a bare join's session dies 30 s after its last beat, so the
- * command that restores "Phantom running" must also hold the session live. */
-function standaloneRejoin(records: NodeRecord[]): string {
-  const rec = [...records].sort((a, b) => b.heartbeatAt - a.heartbeatAt)[0];
-  return rec ? joinHintCommand(rec.nodeId, { owners: rec.owners, caps: rec.caps, slots: rec.slotsBound }, { watch: true })
-    : 'phm node join --owner <scope> --watch';
+/** How many per-record rejoin commands the self row names inline before it
+ * counts the rest and points at `phm node status` — past a few the state
+ * words stop being a state and become a script, and that verb already prints
+ * every node's rejoin on its own line. */
+const STANDALONE_REJOIN_COMMANDS_SHOWN = 3;
+
+/** The standalone rejoins for this computer's own expired sessions, one per
+ * node record, newest heartbeat first. Each restores the profile its record
+ * last advertised — owners, caps and the durable `--slots` bound
+ * (slotsBound, the join/rejoin profile state) — through the same hint a
+ * session-expired fix prints, so no suggested rejoin silently downgrades a
+ * node. A record's effective `slots` stays out: measured capacity beats
+ * write it (a hold reports 0), and restoring it would pin a transient
+ * sample as if the operator had chosen the bound — the same rule
+ * nodeProfile's projection and every other rejoin hint follows. Every form
+ * ends in --watch: a bare join's session dies 30 s after its last beat, so
+ * the command that restores "Phantom running" must also hold the session
+ * live. With no record it is a first join, which needs no --node: join
+ * defaults the id to the hostname. The standalone registry is single-host
+ * authority — every record in it is a session this computer once ran,
+ * whatever id it joined under — so a machine holding several records carries
+ * several advertised profiles, and naming only one rejoin would silently
+ * drop the rest's owners, caps and slot bounds while the row's lanes union
+ * still claims them. */
+function standaloneRejoins(records: NodeRecord[]): string[] {
+  const sorted = [...records].sort((a, b) => b.heartbeatAt - a.heartbeatAt
+    || (a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0));
+  if (sorted.length === 0) return ['phm node join --owner <scope> --watch'];
+  return sorted.map(rec => joinHintCommand(rec.nodeId, { owners: rec.owners, caps: rec.caps, slots: rec.slotsBound }, { watch: true }));
 }
 
 /** The lane view of a record's advertised caps. `phm-<version>` is the
@@ -319,13 +333,25 @@ function buildNodesView(
   /** The command that brings this computer's Phantom back, or nothing when none exists here.
    * A pool member re-enrolls with bare `phm node join`; a computer new to the pool needs the
    * full enrollment command. The standalone registry is single-host, so only this computer
-   * can rejoin it — and only with the node id and owner its expired session recorded. */
+   * can rejoin it — and only with the node ids and owners its expired sessions recorded. */
   const rejoinWords = (machine: Machine): string => {
     if (!registry) return '';
-    const cmd = registry.pool !== null
-      ? (machine.records.length ? 'phm node join' : enroll)
-      : machine.isSelf ? standaloneRejoin(machine.records) : null;
-    return cmd ? `: run \`${cmd}\` ${machine.isSelf ? 'here' : 'there'}` : '';
+    if (registry.pool !== null) {
+      const cmd = machine.records.length ? 'phm node join' : enroll;
+      return cmd ? `: run \`${cmd}\` ${machine.isSelf ? 'here' : 'there'}` : '';
+    }
+    if (!machine.isSelf) return '';
+    const rejoins = standaloneRejoins(machine.records);
+    // One record's rejoin is named verbatim. Several expired records are
+    // several advertised profiles the row's lanes union covers, so each
+    // record's rejoin is named — up to a few; past that the state words
+    // would become a script, and `phm node status` already prints every
+    // node's rejoin on its own line, so the overflow count points there.
+    const shown = rejoins.slice(0, STANDALONE_REJOIN_COMMANDS_SHOWN);
+    const more = rejoins.length - shown.length;
+    const commands = shown.map(cmd => `\`${cmd}\``).join(', ');
+    return `: run ${commands}${more > 0 ? ` +${more} more` : ''} here`
+      + (more > 0 ? ' — `phm node status` names each node\'s rejoin' : '');
   };
 
   const nodes = machines.map((machine): NodeRow => {
