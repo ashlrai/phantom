@@ -101,6 +101,16 @@ export interface CommsDiagnoseResult {
   requests: {
     pending: number | null;
     outstanding: number | null;
+    /** Pending requests whose consecutive send attempts keep failing —
+     * the same `sendFailures` count `phm comms requests` prints per row
+     * and the unified inbox's request items suffix, folded to one
+     * ledger-wide count here. Only a `pending` row carries a live
+     * failure count (`noteSendFailure` touches pending rows alone; an
+     * answered/expired row's count is resolved history and a sent row's
+     * send already landed), so the count reads pending rows only. Null
+     * when the store is unreadable — unknown stays unknown, never a
+     * fabricated zero. */
+    sendFailing: number | null;
     availability: 'not-established';
     /** `windowed` marks a tail-windowed store read and `skipped` counts
      * damaged rows the parse dropped: either way the counts above cover
@@ -238,10 +248,19 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
     : requestRead.requests.filter(row => row?.status === 'pending').length;
   const outstanding = requestRead.status === 'unavailable' ? null
     : requestRead.requests.filter(row => row?.status === 'sent' && row?.type !== 'report').length;
+  // A pending row carrying sendFailures is a request whose sends the
+  // transport keeps rejecting — each failure counts toward the
+  // undelivered-expiry budget, so it is different comms debt than a
+  // healthy pending row and the check names it apart. The count is a
+  // safe-integer read of the store's own field: a malformed value is
+  // not a failure count, and an unreadable store reports null.
+  const sendFailing = requestRead.status === 'unavailable' ? null
+    : requestRead.requests.filter(row => row?.status === 'pending' &&
+        typeof row?.sendFailures === 'number' && Number.isSafeInteger(row.sendFailures) && row.sendFailures > 0).length;
   add('requests', requestRead.status === 'unavailable' ? 'unavailable'
     : (pending ?? 0) > 0 || (outstanding ?? 0) > 0 ? 'blocked' : 'ok',
     requestRead.status === 'unavailable' ? 'requests-store-unavailable'
-    : (pending ?? 0) > 0 ? 'pending-requests-observed'
+    : (pending ?? 0) > 0 ? ((sendFailing ?? 0) > 0 ? 'pending-requests-send-failing' : 'pending-requests-observed')
     : (outstanding ?? 0) > 0 ? 'awaiting-reply-observed' : 'no-requests-observed-reader-may-degrade');
   const bus = inspectBusInbox();
   add('local-bus', bus.source === 'available' ? 'ok' : 'unavailable', `bus-source-${bus.source}`, 'phm comms bus status');
@@ -365,7 +384,7 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
   return {
     schemaVersion: 1, readOnly: true, transport, enabled, configured, credential,
     requests: {
-      pending, outstanding, availability: 'not-established',
+      pending, outstanding, sendFailing, availability: 'not-established',
       ...(requestRead.windowed === true ? { windowed: true as const } : {}),
       ...(requestRead.skipped !== undefined ? { skipped: requestRead.skipped } : {}),
     },

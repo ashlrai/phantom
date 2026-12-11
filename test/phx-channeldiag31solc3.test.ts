@@ -113,9 +113,38 @@ it('reports unknown, not zero, when the request store is unreadable', async () =
   rmSync(join(home, '.ashlr/comms/requests.jsonl'), { force: true });
   mkdirSync(join(home, '.ashlr/comms/requests.jsonl'));
   const result = await diagnose();
-  expect(result.requests).toMatchObject({ pending: null, outstanding: null });
+  expect(result.requests).toMatchObject({ pending: null, outstanding: null, sendFailing: null });
   expect(result.checks).toContainEqual(expect.objectContaining({
     id: 'requests', state: 'unavailable', reason: 'requests-store-unavailable' }));
+});
+it('counts pending requests whose sends keep failing and names the leg apart', async () => {
+  writeFileSync(join(home, '.ashlr/comms/requests.jsonl'), [
+    // Live failure evidence: a pending row noteSendFailure keeps counting.
+    { status: 'pending', type: 'question', text: 'failing', sendFailures: 2 },
+    { status: 'pending', type: 'question', text: 'healthy' },
+    // Resolved history: a sent row's earlier failures already landed, an
+    // answered row's count is closed — neither is live send debt.
+    { status: 'sent', type: 'question', text: 'awaiting', sendFailures: 1 },
+    { status: 'answered', type: 'question', text: 'resolved', sendFailures: 3 },
+    // A malformed count is not a failure count.
+    { status: 'pending', type: 'question', text: 'odd', sendFailures: 'two' },
+  ].map(row => JSON.stringify(row)).join('\n'));
+  const result = await diagnose();
+  expect(result.requests).toMatchObject({ pending: 3, outstanding: 1, sendFailing: 1 });
+  expect(result.checks).toContainEqual(expect.objectContaining({
+    id: 'requests', state: 'blocked', reason: 'pending-requests-send-failing' }));
+  await cmdComms(['diagnose']);
+  expect(log.mock.calls.flat().join(' ')).toContain('1 pending request recording failed sends');
+});
+it('keeps pending-requests-observed when no pending send is failing', async () => {
+  writeFileSync(join(home, '.ashlr/comms/requests.jsonl'), [
+    { status: 'pending', type: 'question', text: 'queued' },
+    { status: 'sent', type: 'question', text: 'awaiting', sendFailures: 4 },
+  ].map(row => JSON.stringify(row)).join('\n'));
+  const result = await diagnose();
+  expect(result.requests).toMatchObject({ pending: 1, outstanding: 1, sendFailing: 0 });
+  expect(result.checks).toContainEqual(expect.objectContaining({
+    id: 'requests', state: 'blocked', reason: 'pending-requests-observed' }));
 });
 it('reports unavailable bus separately from healthy poller', async () => {
   writeFileSync(join(home, '.ashlr/fleet/bus-inbox/messages.json'), token);
