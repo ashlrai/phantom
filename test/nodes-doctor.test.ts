@@ -781,6 +781,56 @@ describe('the report join path', () => {
     expect(report.join).toBeNull();
   });
 
+  it('a broken standalone node store marks this computer not ready — the verbs that read it refuse', async () => {
+    // nodes/nodes.json failing its integrity checks makes every `phm node`
+    // verb that reads it refuse, so lane, disk and repo readiness cannot
+    // leave the row "ready for jobs": the gap names the repair and `ready`
+    // goes false. The default poolRole read finds no pool config in the
+    // hermetic home — the standalone case.
+    const broken = { ...deps([]), readRegistry: () => { throw new Error('unreadable'); } };
+    const report = await readNodesDoctor({ view: broken, probe: fake({ 'home-mac': healthy() }) });
+    const self = report.nodes.find(n => n.name === 'home-mac')!;
+    expect(self.gaps).toEqual([
+      'home-mac: this computer\'s node registry could not be read — the store file failed its integrity checks, so the `phm node` verbs that read it refuse until it is repaired; inspect the file the `phm node` error names and, if it cannot be repaired, move it aside and rejoin — the store never resets its records on its own.',
+    ]);
+    expect(self.ready).toBe(false);
+    expect(doctorText(report)).toContain('fix: home-mac: this computer\'s node registry could not be read');
+  });
+
+  it('a broken backup witness store blocks the same way — its verbs read it locally', async () => {
+    const broken = { ...deps([]), readRegistry: () => { throw new Error('unreadable'); } };
+    const report = await readNodesDoctor({ view: broken, probe: fake({ 'home-mac': healthy() }), poolRole: () => 'backup' });
+    const self = report.nodes.find(n => n.name === 'home-mac')!;
+    expect(self.gaps.some(g => g.includes('node registry could not be read'))).toBe(true);
+    expect(self.ready).toBe(false);
+  });
+
+  it('a pool config that cannot be read counts as blocking — the verbs refuse on it too', async () => {
+    const broken = { ...deps([]), readRegistry: () => { throw new Error('unreadable'); } };
+    const report = await readNodesDoctor({ view: broken, probe: fake({ 'home-mac': healthy() }),
+      poolRole: () => { throw new Error('Invalid node pool config'); } });
+    expect(report.nodes.find(n => n.name === 'home-mac')!.ready).toBe(false);
+  });
+
+  it('a pool primary\'s unreadable display mirror does not mark it unready — the verbs reach the witness over SSH', async () => {
+    // primary-mirror.json is evidence only — "no path loads this as
+    // authority" — so its corruption degrades `phm nodes` while join, beat
+    // and pull still work over the SSH witness: the row keeps its honest
+    // lane verdict instead of a false not-ready.
+    const broken = { ...deps([]), readRegistry: () => { throw new Error('unreadable'); } };
+    const report = await readNodesDoctor({ view: broken, probe: fake({ 'home-mac': healthy() }), poolRole: () => 'primary' });
+    const self = report.nodes.find(n => n.name === 'home-mac')!;
+    expect(self.gaps).toEqual([]);
+    expect(self.ready).toBe(true);
+  });
+
+  it('the broken-store gap is this computer\'s own — peers keep their own verdicts', async () => {
+    const broken = { ...deps([['node-d', true]]), readRegistry: () => { throw new Error('unreadable'); } };
+    const report = await readNodesDoctor({ view: broken, probe: fake({ 'home-mac': healthy() }), poolRole: () => null });
+    const peer = report.nodes.find(n => n.name === 'node-d')!;
+    expect(peer.gaps.some(g => g.includes('node registry could not be read'))).toBe(false);
+  });
+
   it('the empty fleet text names the real join command for each registry kind', async () => {
     const base = await readNodesDoctor({ view: deps([]), probe: fake({ 'home-mac': healthy() }) });
     const standalone = doctorText({ ...base, nodes: [] });

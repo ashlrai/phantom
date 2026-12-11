@@ -334,6 +334,11 @@ On this computer the probe also lists any community agent CLI it finds
 installed even when the node never advertised the cap — real capacity a
 re-join naming it in `--caps` could claim; once joined it prints as a
 `caveat:` line, never a gap.
+A store this computer's `phm node` verbs must read — the standalone
+`nodes.json`, a backup's witness store, or an invalid pool config — makes
+them refuse, so the doctor prints the repair as this computer's fix line and
+keeps `ready` false; a pool primary whose display mirror alone is unreadable
+still reaches the witness over SSH and is judged on its lanes as usual.
 A computer that never joined the pool gets the enrollment command as its one
 fix line instead of per-check unknowns. This computer before its first join —
 or after `phm node leave` removed its record — is the same: it has advertised
