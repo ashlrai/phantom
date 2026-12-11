@@ -28,7 +28,7 @@
 import { KNOWN_STATUSES } from './lane-console.js';
 import { dispatcherAdmissionHeadroom, laneLaunchTarget } from './lane-launch-target.js';
 import {
-  admissionLocalGates, derivedRowCodes, marketContext, marketHintIsOpen, marketLaneView, readyMarketLine,
+  admissionLocalGates, bumpMarketCode, derivedRowCodes, marketContext, marketHintIsOpen, marketLaneView, readyMarketLine,
   type ReadyMarketRow, type UnfedMarketInputs,
 } from './unfed-market.js';
 
@@ -271,7 +271,7 @@ export function findStarvedLanes(
       scored = rows.length;
       blocked = {};
       for (const row of rows) {
-        for (const code of derivedRowCodes(row, lane, view)) blocked[code] = (blocked[code] ?? 0) + 1;
+        for (const code of derivedRowCodes(row, lane, view)) bumpMarketCode(blocked, code, 1, null);
       }
     }
     out.push({

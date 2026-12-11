@@ -326,6 +326,23 @@ describe('fleet launchable', () => {
     expect(await cmdFleetLaunchable(['--json'])).toBe(0);
     expect(report().lanes[0]).toMatchObject({ launchable: 2, blocked: {} });
   });
+  it('tallies a prototype-named journal reason code numerically', async () => {
+    // MARKET_REASON_CODE admits 'constructor' — the one Object.prototype
+    // member matching its shape. The blocked tally must count it as an own
+    // numeric key: a plain `{}` tally resolving the inherited constructor
+    // through `?? 0` writes "function Object() { [native code] }1" — a
+    // string — into a field the report types as numbers.
+    const plan = await planLaunchable({
+      statusJson: JSON.stringify({
+        schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(),
+        lanes: { claude: { running: 0, target: 2 } },
+      }),
+      readyTsv: row('RQ-A', 'claude', '/p/a.md'),
+      market: { slots: '{}', emptySkips: new Map([['RQ-A', 'constructor']]) },
+    }, { promptExists: () => true });
+    expect(plan.lanes[0]!.blocked).toEqual({ constructor: 1 });
+    expect(typeof plan.lanes[0]!.blocked!['constructor']).toBe('number');
+  });
   it('does not count disk-held rows as launchable or lane-open supply', async () => {
     const statusJson = () => JSON.stringify({
       schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(),

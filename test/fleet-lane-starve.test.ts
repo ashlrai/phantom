@@ -348,6 +348,22 @@ describe('findStarvedLanes', () => {
       diskGuardedRows: null,
     });
   });
+  it('tallies a prototype-named journal reason code numerically', () => {
+    // MARKET_REASON_CODE admits 'constructor' — the one Object.prototype
+    // member matching its shape. The blocked tally must count it as an own
+    // numeric key: a plain `{}` tally resolving the inherited constructor
+    // through `?? 0` writes "function Object() { [native code] }1" — a
+    // string — into a field the report types as numbers.
+    const status = JSON.stringify({
+      last_tick: new Date(NOW).toISOString(),
+      lanes: { claude: { running: 1, target: 3, queued: 1 } },
+    });
+    const ready = 'RQ-A\tphantom\tclaude\twork\t/prompt';
+    const market = { slots: '{}', nowMs: NOW, emptySkips: new Map([['RQ-A', 'constructor']]) };
+    const { lanes } = findStarvedLanes(status, ready, null, NOW, market);
+    expect(lanes[0]!.blocked).toEqual({ constructor: 1 });
+    expect(typeof lanes[0]!.blocked!['constructor']).toBe('number');
+  });
   it('scores only market-evaluated rows: tolerant dialects leave scored at zero', () => {
     const market = { slots: '{}', nowMs: NOW };
     const { lanes } = findStarvedLanes(STATUS, READY, null, NOW, market);
