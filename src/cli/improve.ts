@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { appendProposalPr, gatherProposals, latestProposalPrs, openProposalPr, proposalPrState, readProposalPrs, renderProposal } from '../core/improve/loop.js';
 import type { ProposalKindCost } from '../core/improve/proposal-cost.js';
+import type { ExperimentObserveReport } from '../core/improve/experiment-observe.js';
 import { defaultStewardPolicy, runSteward } from '../core/steward/disk.js';
 import { rejectUnknownOptions } from './args.js';
 import type { NightlyReport } from '../core/learn/retro/store.js';
@@ -721,6 +722,32 @@ async function experimentAssignCmd(args: string[]): Promise<number> {
 }
 
 /**
+ * Read states that mean an observe evidence read degraded rather than came
+ * back absent: the same verdict the jobs-ledger check always applied,
+ * extended to every read the report's columns join through — the queue
+ * file behind queue_stamps and the side ledgers behind the arm tallies'
+ * merge/revert/CI/cost/wall columns. 'missing' and 'skipped' are designed
+ * absences (no ledger yet, a join not attempted), never degradation;
+ * 'broken' is the authority chain's verified-prefix cutoff — partial
+ * evidence, so it fails like an unreadable ledger.
+ */
+const OBSERVE_DEGRADED_STATES: ReadonlySet<string> = new Set([
+  'unreadable', 'not-file', 'too-large', 'error', 'broken',
+]);
+
+function observeEvidenceDegraded(report: ExperimentObserveReport): boolean {
+  const d = (s: string): boolean => OBSERVE_DEGRADED_STATES.has(s);
+  const src = report.evidence.sources;
+  return d(report.evidence.jobs_state)
+    || d(report.evidence.queue_stamps.queue_state)
+    || d(src.merge_events_state)
+    || d(src.revert_ledger_state)
+    || d(src.authority_state)
+    || d(src.spend_state)
+    || d(src.reward_state);
+}
+
+/**
  * Per-experiment arm-outcome evidence (src/core/improve/experiment-observe.ts):
  * folds the jobs-ledger outcome window down to the rows stamped ab=<id>
  * and reports each declared arm's completed count against the record's
@@ -746,14 +773,34 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
   const r = res.report;
   if (json) {
     console.log(JSON.stringify(r, null, 2));
-    const degraded = ['unreadable', 'not-file', 'too-large', 'error'].includes(r.evidence.jobs_state);
-    return degraded ? 1 : 0;
+    return observeEvidenceDegraded(r) ? 1 : 0;
   }
   const e = r.experiment;
   console.log(`${e.id} ${e.state} ${e.kind} permille=${e.candidatePermille} digest=${e.digest.slice(0, 12)} rows=${e.journalRows}`);
   if (!e.jobSurface) console.log(`  note: kind '${e.kind}' has no per-job dispatch surface — ab=/arm= labels are never stamped, so arm tallies stay empty by construction`);
   console.log(`  metric=${e.metric.name} ${e.metric.direction} predictedDelta=${e.metric.predictedDelta} floor=${e.allocation.minCompletedPerArm}/arm`);
   console.log(`  evidence jobs=${r.evidence.jobs_state}${r.evidence.jobs_truncated ? ' (truncated)' : ''} outcomes=${r.evidence.outcomes} labeled=${r.evidence.labeled_outcomes}`);
+  const foldBits = [
+    r.evidence.malformed_rows > 0 ? `malformed=${r.evidence.malformed_rows}` : null,
+    r.evidence.unattached_rows > 0 ? `unattached=${r.evidence.unattached_rows}` : null,
+    r.evidence.ambiguous_urls > 0 ? `ambiguous_urls=${r.evidence.ambiguous_urls}` : null,
+    r.evidence.session_rows > 0 ? `session_rows=${r.evidence.session_rows}` : null,
+  ].filter((b): b is string => b !== null);
+  if (foldBits.length > 0) console.log(`  fold ${foldBits.join(' ')}`);
+  const src = r.evidence.sources;
+  const truncatedSrc = [
+    src.merge_events_truncated ? 'merge_events' : null,
+    src.spend_truncated ? 'spend' : null,
+    src.reward_truncated ? 'reward' : null,
+  ].filter((s): s is string => s !== null);
+  console.log(`  sources merge_events=${src.merge_events_state} revert_ledger=${src.revert_ledger_state} authority=${src.authority_state} spend=${src.spend_state} reward=${src.reward_state}${truncatedSrc.length > 0 ? ` (truncated: ${truncatedSrc.join(', ')})` : ''}`);
+  const qs = r.evidence.queue_stamps;
+  const stampCell = (v: number | null): string => v === null ? 'unknown' : String(v);
+  if (qs.queue_state === 'read') {
+    console.log(`  queue stamps lines=${stampCell(qs.stamped_lines)} jobs=${stampCell(qs.stamped_jobs)} dispatched=${stampCell(qs.dispatched_jobs)} labeled=${stampCell(qs.labeled_jobs)} unlabeled_dispatched=${stampCell(qs.unlabeled_dispatched)}`);
+  } else {
+    console.log(`  queue stamps unavailable — router-queue.md ${qs.queue_state}`);
+  }
   if (r.arms === null) {
     console.log(`  arms unavailable — jobs ledger ${r.evidence.jobs_state}`);
   } else {
@@ -768,7 +815,7 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
       console.log(`  other arm=${c.arm ?? 'null'}: jobs=${c.jobs} resolved=${c.resolved}`);
     }
   }
-  const degraded = ['unreadable', 'not-file', 'too-large', 'error'].includes(r.evidence.jobs_state);
+  const degraded = observeEvidenceDegraded(r);
   return degraded ? 1 : 0;
 }
 

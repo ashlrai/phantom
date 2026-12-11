@@ -394,4 +394,67 @@ describe('phm improve experiment observe <id>', () => {
     expect(q.stamped_lines).toBeNull();
     expect(q.dispatched_jobs).toBeNull();
   });
+
+  it('prints the side-ledger sources, fold diagnostics and queue stamp coverage', async () => {
+    journalCanary();
+    const queueDir = join(runsDir, 'queue');
+    mkdirSync(queueDir, { recursive: true });
+    writeFileSync(join(queueDir, 'router-queue.md'), [
+      '- CLAIMED RQ-GOOD (P1, repo=phantom, ab=exp-observe-1 arm=candidate): stamped good',
+      '- READY RQ-PEND (P1, repo=phantom, ab=exp-observe-1 arm=control): stamped pending',
+    ].join('\n'));
+    writeJobs([
+      'this line is not json',
+      JSON.stringify({ event: 'claim', job: 'RQ-GOOD', lane: 'codex', ab: ID, arm: 'candidate', ts: TS }),
+      JSON.stringify({ event: 'finish', job: 'RQ-GOOD', lane: 'codex', ab: ID, arm: 'candidate', exit_code: 0, outcome: 'MERGED', ts: TS }),
+      JSON.stringify({ event: 'enqueue', job: 'RQ-PEND', lane: 'codex', ab: ID, arm: 'control', ts: TS }),
+    ]);
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
+    const out = logs.join('\n');
+    // Every side ledger is absent on this install — the sources line names
+    // each join's own state rather than implying coverage.
+    expect(out).toContain('sources merge_events=missing revert_ledger=');
+    expect(out).toContain('spend=missing reward=');
+    // The malformed jobs line is reported, never silently dropped.
+    expect(out).toContain('fold malformed=1');
+    // Queue-side coverage renders with unknowns where the jobs tail cannot
+    // yet prove dispatch — RQ-PEND has only pre-dispatch rows.
+    expect(out).toContain('queue stamps lines=2 jobs=2 dispatched=1 labeled=1 unlabeled_dispatched=0');
+  });
+
+  it('prints queue stamps unavailable when the queue read degraded', async () => {
+    journalCanary();
+    const queueDir = join(runsDir, 'queue');
+    mkdirSync(queueDir, { recursive: true });
+    // A directory at the queue path reads 'not-file' — degraded, not absent.
+    mkdirSync(join(queueDir, 'router-queue.md'));
+    writeJobs([doneRow('RQ-C1', 'candidate')]);
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(1);
+    const out = logs.join('\n');
+    expect(out).toContain('queue stamps unavailable — router-queue.md not-file');
+    expect(out).toContain('sources merge_events=missing');
+  });
+
+  it('fails the command when a side ledger the tallies join through degraded', async () => {
+    journalCanary();
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    // merge-events.jsonl feeds resolved/held/reverted — a directory at the
+    // path reports 'not-file', so merge coverage is degraded evidence.
+    mkdirSync(join(runsDir, 'metrics', 'merge-events.jsonl'));
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(1);
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir, '--json'])).toBe(1);
+    const out = logs.join('\n');
+    expect(out).toContain('merge_events=not-file');
+  });
+
+  it('keeps the command clean when side ledgers are designed-absent', async () => {
+    journalCanary();
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    // No side ledger exists on this install — 'missing' is the honest empty
+    // state, not degradation, so the verdict stays 0.
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
+    const out = logs.join('\n');
+    expect(out).toContain('sources merge_events=missing');
+    expect(out).toContain('queue stamps unavailable — router-queue.md missing');
+  });
 });
