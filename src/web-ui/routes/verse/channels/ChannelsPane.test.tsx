@@ -62,7 +62,7 @@ describe.each([['desktop', 1280], ['phone', 390]])('Channels pane at %s width (%
     const slack = within(cards[0]!);
     expect(slack.getByText('slack bridge process not running')).toBeInTheDocument();
     expect(slack.getByText('Pending out')).toBeInTheDocument();
-    // Slack keeps no queue ledger on this surface — the count reads unknown.
+    // This fixture's send-store read proves no count — pending reads unknown.
     expect(slack.getByText('unknown')).toBeInTheDocument();
     expect(slack.getByText('5m ago')).toBeInTheDocument();
     expect(slack.getByText('2h ago')).toBeInTheDocument();

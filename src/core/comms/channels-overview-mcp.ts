@@ -21,8 +21,9 @@
  * Telegram, iMessage, mobile, desktop app, Phantom page, terminal,
  * Slack) reports connected, not-set-up, failing or unknown with last
  * inbound/outbound times, 24 h message counts, queued outbound
- * (`pendingOutbound`, the `phm channels status` ledger's count — 'unknown'
- * on Slack, which keeps no queue ledger on this surface), verified
+ * (`pendingOutbound` — the `phm channels status` ledger's count, or on
+ * Slack the send store's unconfirmed `attempted` sends `slack status`
+ * counts as `uncertainSends`), verified
  * senders, the one plain next step and a masked address (last four
  * characters at most; reasons and next steps are path- and
  * email-redacted by the projection). A channel whose source cannot be

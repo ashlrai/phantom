@@ -18,6 +18,7 @@ import {
 } from '../src/core/fleet/channels-overview.js';
 import type { ChannelHealth, ChannelSource } from '../src/core/fleet/channel-health.js';
 import type { ChannelStatusRow, ChannelsStatus } from '../src/core/fleet/channels.js';
+import { ashlrHome } from '../src/core/cloud/store.js';
 import { cmdChannels, cmdChannelsOverview } from '../src/cli/channels.js';
 
 const NOW = new Date('2026-11-17T18:00:00.000Z');
@@ -106,13 +107,27 @@ describe('buildChannelsOverview', () => {
     // The ledger's own unreadable pending read propagates — never a guessed 0.
     facts.status.channels[1] = statusRow('telegram', { credential: 'environment', paired: true, pendingOutbound: 'unknown' });
     // A channel the ledger does not cover at all (here: no imessage row) is
-    // unknown too — Slack's send path keeps no queue ledger on this surface.
+    // unknown too — and Slack reads its own send-store fact, absent here.
     facts.status.channels = facts.status.channels.filter((r) => r.kind !== 'imessage');
     const by = byChannel(buildChannelsOverview(facts).channels);
     expect(by['telegram']!.pendingOutbound).toBe('unknown');
     expect(by['imessage']!.pendingOutbound).toBe('unknown');
     expect(by['slack']!.pendingOutbound).toBe('unknown');
     expect(by['email']!.pendingOutbound).toBe(1);
+  });
+
+  it('counts Slack send-store attempted receipts as pendingOutbound; an unproven read stays unknown', () => {
+    const facts = connectedFacts();
+    facts.slackPendingOutbound = 2;
+    expect(byChannel(buildChannelsOverview(facts).channels)['slack']!.pendingOutbound).toBe(2);
+    // A degraded or unreadable store read proves no count — never a floor.
+    facts.slackPendingOutbound = 'unknown';
+    expect(byChannel(buildChannelsOverview(facts).channels)['slack']!.pendingOutbound).toBe('unknown');
+    // A measured empty store is a proven 0, distinct from never measured.
+    facts.slackPendingOutbound = 0;
+    expect(byChannel(buildChannelsOverview(facts).channels)['slack']!.pendingOutbound).toBe(0);
+    delete facts.slackPendingOutbound;
+    expect(byChannel(buildChannelsOverview(facts).channels)['slack']!.pendingOutbound).toBe('unknown');
   });
 
   it('keeps a stable wire shape: the same keys on every row', () => {
@@ -494,6 +509,49 @@ describe('default reader', () => {
     expect(by['imessage']!.lastOutboundAt).toBe(hoursAgo(3));
     for (const channel of ['mobile', 'page', 'cli'] as const) {
       expect(by[channel]!.lastOutboundAt).toBe('unknown');
+    }
+  });
+
+  it('folds the Slack send store\'s attempted receipts into pendingOutbound', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'channels-overview-'));
+    roots.push(root);
+    // The same store root `phm channels slack status` and the unified inbox
+    // read — under the isolated worker ASHLR_HOME, restored afterwards.
+    const storeDir = join(ashlrHome(), 'fleet', 'slack-transport');
+    const storePath = join(storeDir, 'messages.json');
+    const prior = existsSync(storePath) ? readFileSync(storePath) : null;
+    mkdirSync(storeDir, { recursive: true });
+    const source = (name: string): ChannelSource => ({
+      configMissing: () => [`${name} config`],
+      processAlive: () => false,
+      inbound: () => [],
+      replies: () => [],
+    });
+    const reader = createDefaultChannelsReader({
+      cfg: {} as never, homeDir: root, runsDir: join(root, '.ashlr-runs'), env: {}, now: () => NOW,
+      sources: { slack: source('slack'), imessage: source('imessage') },
+      mobileDevices: () => 0,
+    });
+    try {
+      writeFileSync(storePath, JSON.stringify({ version: 1, messages: {
+        ['a'.repeat(64)]: { channel: 'C0AGENTNET', state: 'attempted', thread: '1731000000.000100' },
+        ['b'.repeat(64)]: { channel: 'C0AGENTNET', state: 'sent', ts: '1731000050.000100' },
+        ['c'.repeat(64)]: { channel: 'C0AGENTNET', state: 'attempted' },
+      } }), { mode: 0o600 });
+      // Two attempted receipts — the same count `slack status` reports as
+      // uncertainSends; the proved 'sent' receipt never counts.
+      expect(byChannel(buildChannelsOverview(await reader()).channels)['slack']!.pendingOutbound).toBe(2);
+
+      // A structurally damaged store proves no count — unknown, never a floor.
+      writeFileSync(storePath, '{broken', { mode: 0o600 });
+      expect(byChannel(buildChannelsOverview(await reader()).channels)['slack']!.pendingOutbound).toBe('unknown');
+
+      // No store at all is a verified empty one — a proven 0.
+      rmSync(storePath);
+      expect(byChannel(buildChannelsOverview(await reader()).channels)['slack']!.pendingOutbound).toBe(0);
+    } finally {
+      if (prior === null) rmSync(storePath, { force: true });
+      else writeFileSync(storePath, prior);
     }
   });
 
