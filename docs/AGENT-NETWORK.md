@@ -652,7 +652,7 @@ phm agentnet identity register reviewer --json
 
 `peers read` accepts the shared bus filters (`--from`, `--exclude-from`,
 `--to`, `--with`, `--since`, `--before`, `--contains`, `--id`, `--kind`,
-`--body-kind`, `--priority`, `--peer-kind`, `--thread`, `--reply-to`, `--job`, `--result`, `--key`)
+`--body-kind`, `--priority`, `--peer-kind`, `--thread`, `--reply-to`, `--job`, `--result`, `--repo`, `--key`)
 applied to the
 admitted page only — they narrow the view, never the admission, and the cursor
 still advances over every scanned row — plus `--matched`, which adds the
@@ -677,7 +677,15 @@ grammar (wider than the printable label bound: path globs carry `*`/`?`/
 spaces); a `repo:` query also matches declared `path:` keys in that repo,
 other kinds never cross, a body declaring no key never matches and
 `peers dispatch` accepts the flag in its work.post-matchable subset for the
-same reason.
+same reason. `--repo` keeps bodies that provably scope to the
+`owner/name` repo under the same `busBodyRepoMatch` verdict every other
+bus read's `--repo` applies — a `work.post` body's own `repo` slug equal
+case-insensitively, or any claim key the body declares repo-scoped to it
+(a `repo:`, `path:` or `pr:` key; a `queue:` key names no repo and never
+matches); a body naming no repo — `peer.message`, note/context,
+work.status, a keyless work.post — never matches, and `peers dispatch`
+accepts the flag for the same reason: admitted `work.post` proposals are
+the only bodies a repo filter can ever keep.
 `peers work-feed` accepts
 the shared work-feed query instead —
 `--claims`, `--open`, `--claimable`, `--diverged`, `--status`, `--job`,

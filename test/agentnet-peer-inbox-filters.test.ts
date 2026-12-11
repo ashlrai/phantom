@@ -62,6 +62,22 @@ describe('parsePeerInboxFilters', () => {
     expect(parsePeerInboxFilters({ to: 'mesh', with: 'agent0', from: 'agent1', priority: 'P2' }, 0))
       .toEqual({ ok: true, filters: { to: 'mesh', with: 'agent0', from: 'agent1', priority: 'P2' } });
   });
+  it('resolves --repo through the shared repo-slug normalization', () => {
+    // The value normalizes to the lowercase owner/name key every other bus
+    // read's --repo applies — case folds, the slug grammar is enforced.
+    expect(parsePeerInboxFilters({ repo: 'AshlrAI/Phantom' }, 0))
+      .toEqual({ ok: true, filters: { repo: 'ashlrai/phantom' } });
+    expect(parsePeerInboxFilters({ repo: 'fake/repo' }, 0))
+      .toEqual({ ok: true, filters: { repo: 'fake/repo' } });
+    // A value outside the owner/name slug grammar is a usage error, never a
+    // silently empty page — the same verdict every other bus read's --repo
+    // gives, and non-strings refuse the same way --key does.
+    for (const repo of ['not-a-repo', 'repo:', 'repo:ashlrai', 'ashlrai/', '/phantom',
+      'ashlrai/phantom extra', 'ashlrai//phantom', '']) {
+      expect(parsePeerInboxFilters({ repo }, 0)).toEqual({ ok: false });
+    }
+    expect(parsePeerInboxFilters({ repo: 42 as unknown as string }, 0)).toEqual({ ok: false });
+  });
   it('resolves --key through the shared claim-key grammar', () => {
     // The value passes through verbatim — parseClaimKey owns the grammar and
     // the match layer owns the overlap verdict, so the parser never rewrites.
@@ -83,6 +99,7 @@ describe('parsePeerInboxFilters', () => {
     [{ bodyKind: 'two words' }], [{ priority: 'P4' }], [{ priority: 'p2' }], [{ priority: '' }],
     [{ thread: 'two words' }], [{ replyTo: 'has space' }], [{ replyTo: '' }], [{ job: 'x'.repeat(129) }], [{ peerKind: 'dm' }], [{ result: 'merged' }],
     [{ since: 'soon' }], [{ before: '1x' }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
+    [{ repo: 'has space' }], [{ repo: 'a/b/c' }], [{ repo: 'a//b' }], [{ repo: '' }],
   ])('refuses malformed input %j', input => {
     expect(parsePeerInboxFilters(input)).toEqual({ ok: false });
   });
@@ -184,6 +201,44 @@ describe('peerInboxMessageMatches', () => {
     expect(peerInboxMessageMatches(keyed, filters({ key: 'repo:fake/repo', kind: 'work.post' }))).toBe(true);
     expect(peerInboxMessageMatches(keyed, filters({ key: 'repo:fake/repo', kind: 'peer.message' }))).toBe(false);
     expect(peerInboxMessageMatches(keyed, filters({ key: 'repo:fake/repo', from: 'agent2' }))).toBe(false);
+  });
+  it('keeps bodies that provably scope to --repo under the shared verdict', () => {
+    const keyed = message({ kind: 'work.post', jobId: 'RQ-KEYS', title: 'Keyed work', repo: 'fake/repo',
+      claimKeys: ['repo:fake/repo', 'path:fake/repo:src/**'] });
+    const pathOnly = message({ kind: 'work.post', jobId: 'RQ-PATH', title: 'Path work', repo: 'fake/repo',
+      claimKeys: ['path:fake/repo:src/**'] });
+    const foreign = message({ kind: 'work.post', jobId: 'RQ-OTHER', title: 'Other work', repo: 'other/repo',
+      claimKeys: ['repo:other/repo'] });
+    const claimScoped = message({ kind: 'work.result', jobId: 'RQ-RES', claimKey: 'path:fake/repo:src/x.ts',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      outcome: 'complete' });
+    const queueScoped = message({ kind: 'work.result', jobId: 'RQ-RES2', claimKey: 'queue:peer-work-abc',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      outcome: 'complete' });
+    // The work.post body's own repo slug matches case-insensitively — the
+    // same busBodyRepoMatch verdict every other bus read's --repo applies.
+    expect(peerInboxMessageMatches(workPost, filters({ repo: 'fake/repo' }))).toBe(true);
+    expect(peerInboxMessageMatches(workPost, filters({ repo: 'FAKE/repo' }))).toBe(true);
+    expect(peerInboxMessageMatches(workPost, filters({ repo: 'other/repo' }))).toBe(false);
+    expect(peerInboxMessageMatches(foreign, filters({ repo: 'fake/repo' }))).toBe(false);
+    expect(peerInboxMessageMatches(foreign, filters({ repo: 'other/repo' }))).toBe(true);
+    // A claim-scoped body matches through its declared repo:/path:/pr: key —
+    // a queue: key names no repo and never matches.
+    expect(peerInboxMessageMatches(claimScoped, filters({ repo: 'fake/repo' }))).toBe(true);
+    expect(peerInboxMessageMatches(queueScoped, filters({ repo: 'fake/repo' }))).toBe(false);
+    // Bodies naming no repo — peer.message, note/context, a keyless work.post
+    // — never match: unknown stays out, never a match.
+    expect(peerInboxMessageMatches(task, filters({ repo: 'fake/repo' }))).toBe(false);
+    expect(peerInboxMessageMatches(note, filters({ repo: 'fake/repo' }))).toBe(false);
+    expect(peerInboxMessageMatches(keyed, filters({ repo: 'other/repo' }))).toBe(false);
+    // --repo composes with the rest of the filter set like every other read.
+    expect(peerInboxMessageMatches(workPost, filters({ repo: 'fake/repo', kind: 'work.post' }))).toBe(true);
+    expect(peerInboxMessageMatches(workPost, filters({ repo: 'fake/repo', kind: 'peer.message' }))).toBe(false);
+    expect(peerInboxMessageMatches(workPost, filters({ repo: 'fake/repo', job: 'RQ-PEER-1' }))).toBe(true);
+    expect(peerInboxMessageMatches(workPost, filters({ repo: 'fake/repo', job: 'RQ-OTHER' }))).toBe(false);
+    // The path-scoped bodies still match on their own repo slug even when the
+    // declared keys alone would not prove it — the slug is the body's own field.
+    expect(peerInboxMessageMatches(pathOnly, filters({ repo: 'fake/repo' }))).toBe(true);
   });
   it('keeps only the two-way exchange --to and --with name, either direction', () => {
     const leg = (from: string, to: string) => ({ cursor: 7, receivedAt: 1_000,
@@ -392,6 +447,47 @@ describe('phm agentnet peers read filters', () => {
     expect((await read(1, ['--matched', '--key', 'repo:fake/repo'])).matched).toBe(1);
     expect((await read(1, ['--matched', '--key', 'repo:other/repo'])).matched).toBe(0);
     expect((await read(1, ['--matched'])).matched).toBe(2);
+  }, 120_000);
+
+  it('narrows the admitted page by repo scope like every other bus read', async () => {
+    const keyed = await sendPeerMessage({ toAgent: 'agent1', kind: 'task', text: 'Keyed proposal',
+      work: { kind: 'work.post', jobId: 'RQ-KEYS', title: 'Keyed work', repo: 'fake/repo',
+        claimKeys: ['repo:fake/repo', 'path:fake/repo:src/**'], provider: 'codex-cmp' } },
+      session(0), options(0));
+    expect(keyed).toMatchObject({ status: 'posted' });
+    const foreign = await sendPeerMessage({ toAgent: 'agent1', kind: 'task', text: 'Foreign proposal',
+      work: { kind: 'work.post', jobId: 'RQ-OTHER', title: 'Other work', repo: 'other/repo',
+        claimKeys: ['repo:other/repo'], provider: 'codex-cmp' } },
+      session(0), options(0));
+    expect(foreign).toMatchObject({ status: 'posted' });
+    const plain = await sendPeerMessage({ toAgent: 'agent1', kind: 'task', text: 'Plain note' },
+      session(0), options(0));
+    expect(plain).toMatchObject({ status: 'posted' });
+
+    const all = await read(1);
+    expect(all.messages.map(m => m.envelope.id).sort()).toEqual([keyed.id, foreign.id, plain.id].sort());
+    // --repo keeps bodies that provably scope to the repo — the work.post's
+    // own slug or a repo-scoped declared key — under the same busBodyRepoMatch
+    // verdict every other bus read's --repo applies; the peer.message body
+    // names no repo and never matches, and a foreign repo matches nothing.
+    expect((await read(1, ['--repo', 'fake/repo'])).messages.map(m => m.envelope.id)).toEqual([keyed.id]);
+    expect((await read(1, ['--repo', 'FAKE/repo'])).messages.map(m => m.envelope.id)).toEqual([keyed.id]);
+    expect((await read(1, ['--repo', 'other/repo'])).messages.map(m => m.envelope.id)).toEqual([foreign.id]);
+    expect((await read(1, ['--repo', 'missing/repo'])).messages).toEqual([]);
+    // --repo composes with the rest of the filter set and never widens admission.
+    expect((await read(1, ['--repo', 'fake/repo', '--kind', 'work.post'])).messages.map(m => m.envelope.id))
+      .toEqual([keyed.id]);
+    expect((await read(1, ['--repo', 'fake/repo', '--kind', 'peer.message'])).messages).toEqual([]);
+    expect((await read(1, ['--repo', 'fake/repo', '--from', 'agent2'])).messages).toEqual([]);
+    expect((await read(1, ['--repo', 'fake/repo', '--job', 'RQ-KEYS'])).messages.map(m => m.envelope.id))
+      .toEqual([keyed.id]);
+    // --matched counts the same filtered set across the whole retained scan.
+    expect((await read(1, ['--matched', '--repo', 'fake/repo'])).matched).toBe(1);
+    expect((await read(1, ['--matched', '--repo', 'missing/repo'])).matched).toBe(0);
+    expect((await read(1, ['--matched'])).matched).toBe(3);
+    // A value outside the repo-slug grammar is a usage error, never a widened read.
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdAgentnet(['peers', 'read', '--repo', 'not-a-repo', '--json'], options(1), session(1))).toBe(2);
   }, 120_000);
 
   it('reports the whole-store matched total for --matched reads', async () => {
