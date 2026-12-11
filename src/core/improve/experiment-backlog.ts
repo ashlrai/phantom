@@ -78,7 +78,13 @@
  *    the canonical store cannot name — the earlier gap — while a
  *    fully 'stored' resolution isolates the consumer as the only
  *    remaining break, and an unreadable store leaves resolution
- *    'unknown' rather than guessed.
+ *    'unknown' rather than guessed. The same ledger read also checks
+ *    arm-label integrity: every row carrying a live experiment's
+ *    ab= label must carry arm=candidate or arm=control — the closed
+ *    vocabulary experimentArmForTask emits — and a labeled row whose
+ *    arm attribute is missing or foreign is cohort evidence the
+ *    outcome fold buckets where completedPerArm can never count it,
+ *    so the arm-labels cell reports it as its own item.
  *
  *  - Store health. A journal readExperimentJournal cannot verify —
  *    corrupt chain, unreadable, not a file, over the 8 MiB cap — means
@@ -454,6 +460,26 @@ export function foldLiveExposureExperiments(
 // ---------------------------------------------------------------------------
 
 /**
+ * Arm-label anomalies on one live experiment's ab=-labeled ledger rows.
+ * experiment-stamp (via activation.ts experimentArmForTask) is the only
+ * writer that pairs an improve.experiment.v1 id with arm=, and its
+ * vocabulary is closed at 'candidate' | 'control' — 'none' carries no
+ * labels at all. A labeled row whose arm attribute is absent, empty,
+ * non-string or any other value is evidence the outcome fold
+ * (experiment-arms.ts) buckets under an 'other' cell that never counts
+ * toward completedPerArm: the cohort silently under-measures and the
+ * expand floor can drift out of reach without any adverse journal row.
+ */
+export interface ExperimentArmAnomaly {
+  /** Labeled rows carrying no usable arm= attribute (absent, empty or non-string). */
+  missing: number;
+  /** Labeled rows whose arm= attribute is a string outside {candidate, control}. */
+  unexpected: number;
+  /** Distinct unexpected arm= values with their row counts, most frequent first, capped. */
+  values: { value: string; rows: number }[];
+}
+
+/**
  * The jobs-ledger label fold behind the live-exposure cell.
  * dispatchd's metric() copies each router-queue line's `ab=`/`arm=`
  * attributes onto every jobs.jsonl row it writes for the job
@@ -474,24 +500,35 @@ export interface ExperimentStampLabelEvidence {
   rowsWithoutJobId: number;
   /** Every row carrying a live `ab=` label, job id resolved or not. */
   labeledRows: number;
+  /** Live experiment id → arm-label anomalies on its labeled rows; absent means clean. */
+  armAnomalies: Map<string, ExperimentArmAnomaly>;
 }
 
 /** The outcome fold's JOB_TAG bound — mirrored so this fold sees exactly what experiment-arms tallies. */
 const LIVE_AB_TAG = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
+/** The stamped arm vocabulary activation.ts emits — the only values a live experiment's labels may carry. */
+const STAMPED_ARMS: ReadonlySet<string> = new Set(['candidate', 'control']);
+/** Distinct unexpected arm= values one experiment's anomaly record keeps, most frequent first. */
+const ARM_ANOMALY_VALUE_CAP = 5;
+
 /**
  * Pure: scan one jobs-ledger text for rows carrying a live
- * experiment's `ab=` label. Only `ab` is matched — the experiment tag
- * is the allocation proof; `arm` travels with it on the same line
- * attributes. Malformed lines and rows whose `ab` fails the tag shape
- * or names no live experiment contribute nothing — the unexperimented
- * remainder is never guessed.
+ * experiment's `ab=` label. Only `ab` is matched for the allocation
+ * proof — the experiment tag is what reached ledgered work; `arm`
+ * travels with it on the same line attributes and is checked against
+ * the closed stamped vocabulary, since an unlabeled or mislabeled arm
+ * is cohort evidence the outcome fold can never attribute. Malformed
+ * lines and rows whose `ab` fails the tag shape or names no live
+ * experiment contribute nothing — the unexperimented remainder is
+ * never guessed.
  */
 export function foldExperimentStampLabels(
   text: string,
   liveIds: ReadonlySet<string>,
 ): ExperimentStampLabelEvidence {
   const jobsByExperiment = new Map<string, Set<string>>();
+  const armAnomalies = new Map<string, ExperimentArmAnomaly & { valueCounts: Map<string, number> }>();
   let rowsWithoutJobId = 0;
   let labeledRows = 0;
   for (const line of text.split('\n')) {
@@ -503,13 +540,36 @@ export function foldExperimentStampLabels(
     const tag = ab.trim();
     if (!LIVE_AB_TAG.test(tag) || !liveIds.has(tag)) continue;
     labeledRows += 1;
+    const arm = row['arm'];
+    if (typeof arm !== 'string' || arm.trim() === '') {
+      const anomaly = armAnomalies.get(tag) ?? { missing: 0, unexpected: 0, values: [], valueCounts: new Map() };
+      anomaly.missing += 1;
+      armAnomalies.set(tag, anomaly);
+    } else {
+      const value = arm.trim();
+      if (!STAMPED_ARMS.has(value)) {
+        const anomaly = armAnomalies.get(tag) ?? { missing: 0, unexpected: 0, values: [], valueCounts: new Map() };
+        anomaly.unexpected += 1;
+        const capped = value.slice(0, FIELD_MAX);
+        anomaly.valueCounts.set(capped, (anomaly.valueCounts.get(capped) ?? 0) + 1);
+        armAnomalies.set(tag, anomaly);
+      }
+    }
     const jobId = ledgerJobId(row);
     if (jobId === null) { rowsWithoutJobId += 1; continue; }
     const jobs = jobsByExperiment.get(tag) ?? new Set<string>();
     jobs.add(jobId);
     jobsByExperiment.set(tag, jobs);
   }
-  return { jobsByExperiment, rowsWithoutJobId, labeledRows };
+  const anomalies = new Map<string, ExperimentArmAnomaly>();
+  for (const [id, anomaly] of armAnomalies) {
+    anomaly.values = [...anomaly.valueCounts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, ARM_ANOMALY_VALUE_CAP)
+      .map(([value, rows]) => ({ value, rows }));
+    anomalies.set(id, { missing: anomaly.missing, unexpected: anomaly.unexpected, values: anomaly.values });
+  }
+  return { jobsByExperiment, rowsWithoutJobId, labeledRows, armAnomalies: anomalies };
 }
 
 /** The bounded jobs-tail read behind the live-exposure cell. */
@@ -599,7 +659,7 @@ const daySpan = (first: number, last: number): number =>
 
 const NO_CHANGE = 'If the window has rolled forward, the experiments have since transitioned or closed, the journal has been repaired, or the cause is owner-only (a deliberate pause, Stop/Pause, credentials, billing) — report no-change and name the evidence.';
 
-const EVIDENCE = 'The evidence is the improve.experiment.v1 journal at $ASHLR_HOME/improve/experiments.jsonl (or ~/.ashlr/improve/experiments.jsonl) — the digest-chained, append-only record of every accepted runtime-policy experiment transition, written by registerExperiment/advanceExperiment (src/core/improve/experiments.ts) and verified whole-chain by readExperimentJournal before this feed sees a row — plus the sibling active-policy.json pointer verified by readActivePolicy. The state machine (proposed → evaluating → shadow → canary → expanded, with contained/closed/failed exits) is the recursive-self-improvement strategy\'s governed middle for routing weights, prompt fragments, skill cards and loop parameters (docs/strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md, "Proposed interfaces"). The harness-* backlog feeds cover the older learn/harness-* self-modification track and its authority-ledger rows — this journal never reaches that ledger, so until now no reader folded the runtime-policy track\'s own verdicts, stalls or store health into work. Allocation evidence is the jobs ledger itself: dispatchd copies each stamped router-queue line\'s ab=/arm= attributes onto every metrics/jobs.jsonl row it writes (contrib/mac/dispatchd.py metric()), and this feed\'s live-exposure cell reads that same bounded tail for rows carrying each live experiment\'s ab= label. When arms are stamped the cell also reads the sibling improve.policy-document.v1 store at $ASHLR_HOME/improve/policy-documents.jsonl through readPolicyDocumentStore — the canonical referent the records\' policyDigest fields name — and reports which live experiments\' candidate digests resolve \'stored\', \'missing\' or \'unknown\'.';
+const EVIDENCE = 'The evidence is the improve.experiment.v1 journal at $ASHLR_HOME/improve/experiments.jsonl (or ~/.ashlr/improve/experiments.jsonl) — the digest-chained, append-only record of every accepted runtime-policy experiment transition, written by registerExperiment/advanceExperiment (src/core/improve/experiments.ts) and verified whole-chain by readExperimentJournal before this feed sees a row — plus the sibling active-policy.json pointer verified by readActivePolicy. The state machine (proposed → evaluating → shadow → canary → expanded, with contained/closed/failed exits) is the recursive-self-improvement strategy\'s governed middle for routing weights, prompt fragments, skill cards and loop parameters (docs/strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md, "Proposed interfaces"). The harness-* backlog feeds cover the older learn/harness-* self-modification track and its authority-ledger rows — this journal never reaches that ledger, so until now no reader folded the runtime-policy track\'s own verdicts, stalls or store health into work. Allocation evidence is the jobs ledger itself: dispatchd copies each stamped router-queue line\'s ab=/arm= attributes onto every metrics/jobs.jsonl row it writes (contrib/mac/dispatchd.py metric()), and this feed\'s live-exposure cell reads that same bounded tail for rows carrying each live experiment\'s ab= label — checking the arm= attribute against the closed candidate|control vocabulary the stamp emits, since a labeled row with a missing or foreign arm is cohort evidence the outcome fold can never attribute to either arm. When arms are stamped the cell also reads the sibling improve.policy-document.v1 store at $ASHLR_HOME/improve/policy-documents.jsonl through readPolicyDocumentStore — the canonical referent the records\' policyDigest fields name — and reports which live experiments\' candidate digests resolve \'stored\', \'missing\' or \'unknown\'.';
 
 const truncationNote = (truncated: boolean): string =>
   truncated ? ' The journal read was capped, so these counts cover only what was retained — treat every tally as a lower bound.' : '';
@@ -892,6 +952,74 @@ function liveExposureAssessment(
   };
 }
 
+interface ArmLabelAnomalyAssessment {
+  priority: 2 | 3;
+  title: string;
+  prompt: string;
+}
+
+/**
+ * The arm-label integrity cell, assessed from the same bounded
+ * jobs-ledger tail read the live-exposure cell makes. Every row
+ * carrying a live experiment's `ab=` label must also carry
+ * `arm=candidate` or `arm=control` — the closed vocabulary
+ * activation.ts's experimentArmForTask emits and the only writer
+ * (experiment-stamp) that pairs an improve.experiment.v1 id with arm=
+ * on a queue line. A labeled row whose arm attribute is missing,
+ * empty, non-string or any other value is cohort evidence
+ * experiment-arms.ts buckets under an 'other' cell that never counts
+ * toward completedPerArm: the per-arm floors the expand transition
+ * enforces drift out of reach — or worse, silently measure a cohort
+ * nobody can attribute — with no adverse journal row to show for it.
+ * Any anomaly emits: there is no legitimate writer of a third arm
+ * value, so recurrence is not required — same current-state bar the
+ * pointer-health and live-exposure cells carry. Returns null when the
+ * ledger did not read (unknown stays unknown — the live-exposure
+ * cell's own unverifiable branch already reports that) or every
+ * labeled row's arm checks out.
+ */
+function armLabelAnomalyAssessment(
+  live: readonly ExperimentLiveExposure[],
+  stamp: LiveExposureStampRead,
+): ArmLabelAnomalyAssessment | null {
+  if (stamp.state !== 'read' || stamp.evidence === null) return null;
+  const anomalies: { exposure: ExperimentLiveExposure; anomaly: ExperimentArmAnomaly }[] = [];
+  for (const e of live) {
+    const anomaly = stamp.evidence.armAnomalies.get(e.id);
+    if (anomaly !== undefined && anomaly.missing + anomaly.unexpected > 0) {
+      anomalies.push({ exposure: e, anomaly });
+    }
+  }
+  if (anomalies.length === 0) return null;
+  const totalAnomalies = anomalies.reduce((n, a) => n + a.anomaly.missing + a.anomaly.unexpected, 0);
+  const listed = anomalies.slice(0, 8).map(({ exposure: e, anomaly }) => {
+    const id = EXPERIMENT_ID_RE.test(e.id) ? fieldText(e.id, 64) : '<unprintable id>';
+    const parts: string[] = [];
+    if (anomaly.missing > 0) parts.push(`${anomaly.missing} with no arm=`);
+    if (anomaly.unexpected > 0) {
+      const values = anomaly.values
+        .map((v) => `'${fieldText(v.value, 64)}'×${v.rows}`)
+        .join(', ');
+      parts.push(`${anomaly.unexpected} carrying ${values}`);
+    }
+    return `${id} (${kindText(e.kind)}, ${e.state}; ${parts.join(', ')})`;
+  });
+  const rest = anomalies.length - Math.min(8, anomalies.length);
+  return {
+    priority: 3,
+    title: `Runtime-policy experiment arm labels are not the stamped vocabulary on the jobs ledger (${anomalies.length} experiment(s), ${totalAnomalies} row(s))`,
+    prompt: [
+      `Phantom's improve.experiment.v1 runtime-policy track has ${totalAnomalies} jobs-ledger row(s) carrying a live experiment's ab= label whose arm= attribute is missing or outside the stamped vocabulary — ${anomalies.length} experiment(s) affected: ${listed.join('; ')}${rest > 0 ? `; and ${rest} more` : ''}.`,
+      '',
+      `The label pair is written in exactly one place: the daemon's off-tick 'experiment-stamp' job (src/core/improve/experiment-stamp.ts syncExperimentStamps → src/core/improve/activation.ts experimentArmForTask) stamps ab=<experimentId> arm=<candidate|control> onto READY/CLAIMED router-queue.md lines, and dispatchd's metric() copies the pair verbatim onto every metrics/jobs.jsonl row it writes for the job (contrib/mac/dispatchd.py). 'none' arms carry no labels at all, so candidate and control are the only values this channel can legitimately record — there is no third arm and no legitimate writer of one.`,
+      '',
+      `Why it matters: src/core/router/experiment-arms.ts folds jobs rows into per-(ab, arm) tallies and observeExperiment's completedPerArm counts only the candidate and control cells — a labeled row with a missing or foreign arm lands in the 'other' bucket that never counts toward either arm's floor. Enough mislabeled rows and the canary cohort can never reach allocation.minCompletedPerArm honestly: the experiment stalls toward containment on measurement noise, or an operator reads expand evidence that was never attributable. This feed's own allocation check still counts the rows (the ab= tag alone proves stamped work reached the ledger), so the live-exposure cell can report 'flowing' while the arm evidence underneath it is corrupt — this cell is the integrity check that verdict lacks.`,
+      '',
+      `Find where the labels drifted before changing anything: grep the live router-queue.md lines and queue history for the affected experiment ids — a line carrying ab=<id> with a missing, duplicated or foreign arm= attribute (a hand edit, a partial stamp write, a second producer writing arm= into the same attrs envelope, or dispatchd's attr regex splitting on an unexpected character) is the source; jobs.jsonl is append-only evidence and is never repaired, so the fix belongs on the queue-line side or in the stamping writer. If every affected row traces to a since-fixed one-off and the retained window has rolled past it, this cell clears on its own — report no-change only when the newest retained rows all carry the stamped vocabulary. ${NO_CHANGE}`,
+    ].join('\n'),
+  };
+}
+
 const fixedItemId = (cell: string, repo: string): string => {
   const hash = createHash('sha256').update(`experiment:${cell}:${repo.toLowerCase()}`).digest('hex').slice(0, 16);
   return `improve-exp-${cell}-${hash}`;
@@ -987,7 +1115,10 @@ export async function experimentBacklogItems(opts: ExperimentBacklogItemsOptions
     // experiment's ab= label and reports whether stamped work is
     // reaching recorded jobs (starving), flowing into measurement
     // whose policy documents or application consumer is missing
-    // (flowing), or unverifiable (ledger unreadable). Current-state
+    // (flowing), or unverifiable (ledger unreadable). The same read
+    // also checks the arm= vocabulary on those labeled rows — a
+    // missing or foreign arm is unattributable cohort evidence — and
+    // reports it as a sibling item when present. Current-state
     // evidence like the pointer-health cell: it leads the item list
     // so a full event-cell slate can never crowd it out.
     const liveItems: CloudBacklogItem[] = [];
@@ -1018,6 +1149,23 @@ export async function experimentBacklogItems(opts: ExperimentBacklogItemsOptions
         priority: assessment.priority,
         ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
       });
+      // Arm-label integrity rides the same ledger read: a live
+      // experiment's ab=-labeled rows must carry the closed
+      // candidate|control vocabulary or the cohort evidence beneath
+      // the exposure verdict is unattributable. Current-state
+      // evidence like its sibling — it emits on the recorded labels
+      // themselves, no recurrence bar.
+      const anomaly = armLabelAnomalyAssessment(live, stamp);
+      if (anomaly !== null) {
+        liveItems.push({
+          id: fixedItemId('arm-labels', repo),
+          title: anomaly.title.slice(0, MAX_TITLE_CHARS),
+          prompt: anomaly.prompt,
+          area: 'improve-experiment',
+          priority: anomaly.priority,
+          ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+        });
+      }
     }
 
     // Stalled non-terminal experiments: current-state evidence, no
