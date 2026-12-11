@@ -125,6 +125,14 @@ describe('M142 — durable candidate run observation', () => {
   }
 
   it('creates a running candidate record before dispatch and refreshes a scrubbed terminal record only when exactly enabled', async () => {
+    // Keep a real first execution with deterministic identity separate from
+    // the completed-attempt replay fixture below. The lease needs this private
+    // root before it runs mkdir/chmod (which cannot protect a Windows DACL).
+    const stateRoot = join(testHome, '.ashlr');
+    mkdirSync(stateRoot, { mode: 0o700 });
+    const secured = assurePrivateStoragePath(stateRoot, 'directory', 'secure-created', { anchorPath: testHome });
+    expect(secured, secured.reason).toMatchObject({ ok: true });
+    const attemptId = 'attempt-44444444-4444-4444-8444-444444444444' as const;
     const reader: { loadRun?: typeof import('../src/core/run/orchestrator.js').loadRun } = {};
     let sawRunningAtDispatch = false;
     const sandboxMock = vi.fn(async (
@@ -149,10 +157,14 @@ describe('M142 — durable candidate run observation', () => {
         runOutputPersistence: { enabled: true },
       },
     } as unknown as import('../src/core/types.js').AshlrConfig;
-    const result = await runBestOfN(makeItem(), cfg, { n: 1 });
-    const runId = result.candidates[0]!.runId!;
+    const result = await runBestOfN(makeItem(), cfg, { n: 1, attemptId });
+    const runId = deriveCandidateAttemptIdentity(attemptId, 0);
     const persisted = reader.loadRun(runId);
 
+    expect(result.candidates[0]?.error).toBeUndefined();
+    expect(result.candidates[0]).toMatchObject({ runId, providerDispatchAttempted: true });
+    expect(sandboxMock).toHaveBeenCalledOnce();
+    expect(existsSync(join(stateRoot, 'run-streams', `${runId}.log`))).toBe(true);
     expect(sawRunningAtDispatch).toBe(true);
     expect(persisted).toMatchObject({ id: runId, status: 'done', result: 'safe terminal result' });
     expect(persisted?.goal).toBe('Best-of-N candidate 1');
@@ -247,18 +259,9 @@ describe('M142 — durable candidate run observation', () => {
       writeFileSync(2, `[test-ci-progress] best-of-n-reused-attempt phase=${phase} elapsedMs=${Math.round(performance.now() - phaseStart)}\n`);
     };
     markPhase('start');
-    // attemptId acquires an execution lease before the stream claim. Its
-    // mkdir/chmod does not protect a Windows DACL, so prepare a fresh private
-    // root before the lease can create it and the stream must inspect it.
     const stateRoot = join(testHome, '.ashlr');
-    mkdirSync(stateRoot, { mode: 0o700 });
-    const secured = assurePrivateStoragePath(stateRoot, 'directory', 'secure-created', { anchorPath: testHome });
-    expect(secured, secured.reason).toMatchObject({ ok: true });
     const attemptId = 'attempt-22222222-2222-4222-8222-222222222222' as const;
     const runId = deriveCandidateAttemptIdentity(attemptId, 0);
-    const firstRunner = vi.fn(async () => ({ state: terminalCandidateState(runId) }));
-    mockSandboxedEngine(firstRunner);
-    vi.doMock('../src/core/fleet/manager.js', () => ({ judgeProposal: vi.fn() }));
     const cfg = {
       foundry: {
         bestOfN: 1,
@@ -266,25 +269,33 @@ describe('M142 — durable candidate run observation', () => {
         runOutputPersistence: { enabled: true },
       },
     } as never;
-    markPhase('before-first-import');
-    const firstModule = await import('../src/core/run/best-of-n.js?first-attempt=' + randomUUID());
-    markPhase('after-first-import');
-    const first = await firstModule.runBestOfN(makeItem(), cfg, { n: 1, attemptId });
-    markPhase('after-first-execution');
-    expect(first.candidates[0]?.error).toBeUndefined();
-    expect(first.candidates[0]).toMatchObject({ runId, providerDispatchAttempted: true });
-    expect(firstRunner).toHaveBeenCalledOnce();
-
-    const { loadRun } = await import('../src/core/run/orchestrator.js');
-    markPhase('after-first-orchestrator-import');
-    expect(loadRun(runId)).toMatchObject({ id: runId, status: 'done', result: 'safe terminal result' });
-    const beforeState = JSON.stringify(loadRun(runId));
+    // Native Windows measured ~21.8 s for the redundant first execution.
+    // Seed its completed observation independently through the same real
+    // storage primitives; the positive test above covers dispatch + refresh.
+    // claimRunOutputStream secures the fresh root, directory and stream.
+    markPhase('before-seed-import');
+    const { saveRun, loadRun } = await import('../src/core/run/orchestrator.js');
+    const { claimRunOutputStream, releaseRunOutputStreamClaim } = await import('../src/core/run/streaming.js');
+    markPhase('after-seed-import');
+    const claim = claimRunOutputStream(runId);
+    expect(claim).toBeDefined();
+    const completed = terminalCandidateState(runId);
+    completed.goal = 'Best-of-N candidate 1';
+    completed.tasks[0]!.goal = 'Candidate task 1';
+    completed.steps[0]!.summary = '[REDACTED]';
+    saveRun(completed);
+    const persisted = loadRun(runId);
+    expect(persisted).toMatchObject({ id: runId, status: 'done', result: 'safe terminal result' });
+    const beforeState = JSON.stringify(persisted);
     const statePath = join(stateRoot, 'runs', `${runId}.json`);
     const beforeStateBytes = readFileSync(statePath);
-    const streamPath = join(testHome, '.ashlr', 'run-streams', `${runId}.log`);
-    // Seed retained output in the stream the first execution claimed; r+
+    const streamPath = join(stateRoot, 'run-streams', `${runId}.log`);
+    // Seed retained output in the natively secured claimed stream; r+
     // refuses to create a missing stream and preserves its secured custody.
     writeFileSync(streamPath, '{"kind":"log","text":"original candidate output"}\n', { flag: 'r+' });
+    releaseRunOutputStreamClaim(claim!);
+    // Replay must collide with retained bytes, not a live fixture claim lock.
+    expect(existsSync(`${streamPath}.active.lock`)).toBe(false);
     const beforeStream = readFileSync(streamPath);
     markPhase('after-stream-seed');
     expect(beforeStream.toString('utf8')).toContain('original candidate output');
@@ -667,7 +678,7 @@ describe('M142 — all-empty → no winner', () => {
     expect(result.winner).toBeUndefined();
     expect(result.candidates).toHaveLength(2);
     // All candidates should have errors
-    expect(result.candidates.every(c => c.error != null)).toBe(true);
+    expect(result.candidates.every((c: import('../src/core/run/best-of-n.js').CandidateResult) => c.error != null)).toBe(true);
   });
 });
 
