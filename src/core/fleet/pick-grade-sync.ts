@@ -297,6 +297,13 @@ export interface PickGradeSyncResult {
   frictionClosed: string[];
   /** The accuracy line for the daily line, e.g. `picks 24h 7/10 70% · mae 0.21`. */
   line: string;
+  /**
+   * The eval-gate verdict on this pass's weight update: 'promoted' persisted
+   * the SGD-updated weights, 'rejected' kept the prior weights, 'skipped'
+   * means no held-out grades existed to gate against. Absent when no weight
+   * update was attempted.
+   */
+  weightGate?: 'promoted' | 'rejected' | 'skipped';
 }
 
 function emptyResult(
@@ -357,7 +364,7 @@ export async function syncPickGrades(opts: PickGradeSyncOptions = {}): Promise<P
       }
     }
 
-    const run = runPickGrader({
+    const run = await runPickGrader({
       home,
       picks,
       readSignals: (pick, window) => (fold === null ? undefined : pickSignals(pick, window, fold)),
@@ -374,6 +381,7 @@ export async function syncPickGrades(opts: PickGradeSyncOptions = {}): Promise<P
       picks: picks.length, picksSkipped: skipped,
       picksTruncated: picksRead.state === 'read' ? picksRead.truncated : false,
       newGrades: run.newGrades.length, frictionClosed: run.frictionClosed, line: run.line,
+      weightGate: run.weightGate,
     };
   } catch {
     return emptyResult('error', jobsPath);

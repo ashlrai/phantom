@@ -58,7 +58,7 @@ it('carries friction_id through the candidate, the READY line and the pick recor
   expect(parsed.candidates[0]!.frictionId).toBe('needs-you:x');
 });
 
-it('the grader closes an item only on its pick’s 7d hit — never the 24h grade or a miss', () => {
+it('the grader closes an item only on its pick’s 7d hit — never the 24h grade or a miss', async () => {
   const path = frictionLedgerPath(home);
   writeFileSync(path, ['noop-streak:RQ-A', 'noop-streak:RQ-B'].map((id) => `${JSON.stringify(item(id, 4))}\n`).join(''));
   const picks: PickRecord[] = [
@@ -66,7 +66,7 @@ it('the grader closes an item only on its pick’s 7d hit — never the 24h grad
     { id: 'b', pickedAt: 0, features: {}, frictionId: 'noop-streak:RQ-B' },
     { id: 'c', pickedAt: 0, features: {} },
   ];
-  const run = runPickGrader({ home, picks, frictionPath: path, now: 10 * 24 * 3_600_000,
+  const run = await runPickGrader({ home, picks, frictionPath: path, now: 10 * 24 * 3_600_000,
     readSignals: (p, w) => (w === '24h' ? win : p.id === 'a' ? win : lose) });
   expect(run.frictionClosed).toEqual(['noop-streak:RQ-A']);
   const items = readFrictionLedger(path).items;
