@@ -1,4 +1,5 @@
 /** Synthetic reader projections exercise the real join. No filesystem, owner or provider execution. */
+import { basename, resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { canonical, digest } from '../src/core/universe/artifacts.js';
 import { checkResourceEngineeringPredecessor, type ResourceEngineeringPredecessorCheckOptions } from '../src/core/resources/engineering-predecessor-check.js';
@@ -24,6 +25,9 @@ vi.mock('../src/core/universe/builtin-trial-custody.js', async original => ({ ..
 const hash = (value: unknown) => digest(canonical(value));
 const h = (text: string) => digest(text);
 const deadline = '2025-01-01T00:01:00.000Z';
+// The runtime validator admits only canonical native absolute paths (resolve(path) === path). A POSIX
+// literal is drive-relative on Windows, which held every scenario at the setup stage before its own stage.
+const fx = (...parts: string[]) => resolve('/fixture', ...parts);
 type Registration = { request: { id: string; profileId: string; name: string; objective: string }; enrollmentDigest: string; source?: { expectedDeliveryDigest: string } };
 type Source = { source: { expectedDeliveryDigest: string }; projectId: string; commit: string; objective: string; context: string };
 type JournalRow = { kind: string; key: string; id?: string; source?: unknown; task?: { id: string; mode: string };
@@ -33,17 +37,17 @@ function fixture() {
   const pool = { schemaVersion: 1, id: 'pool', workers: [{ id: 'worker', provider: 'local', model: 'fixture',
     maxConcurrent: 1, reservePercent: 10, maxTasksPerWindow: 5, taskWindowMs: 60_000, priority: 1 }] };
   const bindings = [{ workerId: 'worker', capacityKey: 'shared', kind: 'local-chat', endpoint: 'http://127.0.0.1:1/v1' }];
-  const runtime = { schemaVersion: 1, root: '/fixture/ledger', workspace: '/fixture/transport',
-    poolPath: '/fixture/pool.json', bindingsPath: '/fixture/bindings.json', observationsPath: '/fixture/observations.json' };
-  const config = { schemaVersion: 1, outputRoot: '/fixture/prepared', resourceRuntime: '/fixture/runtime.json', registrationScope: 'scope',
+  const runtime = { schemaVersion: 1, root: fx('ledger'), workspace: fx('transport'),
+    poolPath: fx('pool.json'), bindingsPath: fx('bindings.json'), observationsPath: fx('observations.json') };
+  const config = { schemaVersion: 1, outputRoot: fx('prepared'), resourceRuntime: fx('runtime.json'), registrationScope: 'scope',
     profiles: [{ id: 'profile', label: 'Fixed', acceptance: 'Fixed acceptance', recipe: { seedRevision: 'a'.repeat(40) } }] };
   const supervision = { schemaVersion: 1, id: 'queue', maxDurationMs: 60_000, pollIntervalMs: 100,
     maxConcurrent: 1, maxAttemptsPerEnrollment: 3, maxEnrollments: 4, enrollments: [{ enrollmentId: 'initial', expectedEnrollmentDigest: h('initial') }] };
   const successor = { schemaVersion: 1, supervisionId: 'queue', profileId: 'profile', allowedWorkerIds: ['worker'],
     maxOutputTokens: 100, proposalTimeoutMs: 1000, maxSuccessors: 3, pollIntervalMs: 100 };
   const plan = { planDigest: h('plan'), projectId: 'default', initialEnrollmentDigest: h('initial'), holds: [] as string[],
-    paths: { profiles: '/fixture/profiles.json', supervision: '/fixture/supervision.json', successors: '/fixture/successors.json' } };
-  const project = { id: 'default', label: 'Default', workspace: '/fixture/project', enabled: true };
+    paths: { profiles: fx('profiles.json'), supervision: fx('supervision.json'), successors: fx('successors.json') } };
+  const project = { id: 'default', label: 'Default', workspace: fx('project'), enabled: true };
   const registrations: Registration[] = [];
   const sources = new Map<string, Source>(); const rows: JournalRow[] = []; const attempts: Receipt[] = [];
   const add = (id: string) => {
@@ -71,12 +75,12 @@ function fixture() {
   add('initial'); add('child'); link('initial', 'child');
   const queue = { state: { configDigest: hash(supervision), deadlineAt: deadline,
     entries: registrations.map(row => ({ enrollmentId: row.request.id, enrollmentDigest: row.enrollmentDigest, attempts: 1, lastOutcome: 'settled' })) }, stateDigest: h('queue') };
-  const documents = new Map<string, unknown>([['/fixture/runtime.json', runtime], [runtime.poolPath, pool], [runtime.bindingsPath, bindings],
+  const documents = new Map<string, unknown>([[fx('runtime.json'), runtime], [runtime.poolPath, pool], [runtime.bindingsPath, bindings],
     [plan.paths.profiles, config], [plan.paths.supervision, supervision], [plan.paths.successors, successor],
-    ['/fixture/projects.json', { schemaVersion: 1, projects: [] }], ['/fixture/ledger/resource-console-state.json', {}]]);
+    [fx('projects.json'), { schemaVersion: 1, projects: [] }], [fx('ledger', 'resource-console-state.json'), {}]]);
   hooks.stat.mockImplementation(() => { throw Object.assign(new Error('absent'), { code: 'ENOENT' }); });
   hooks.json.mockImplementation((path: string) => { if (!documents.has(path)) throw Error('Unexpected read'); return structuredClone(documents.get(path)); });
-  const catalogRow = (id: string) => ({ id, graphRoot: '/fixture/graph-' + id, host: { root: '/fixture/universe-' + id,
+  const catalogRow = (id: string) => ({ id, graphRoot: fx('graph-' + id), host: { root: fx('universe-' + id),
     definition: { id: 'controller-' + id, tasks: [{ campaignId: 'campaign-' + id }] } } });
   hooks.registry.mockReturnValue({ registrations: () => structuredClone(registrations),
     committed: (row: Registration) => ({ catalog: { enrollments: [catalogRow(row.request.id)] } }) });
@@ -100,8 +104,8 @@ function fixture() {
     return { campaign, universe: hooks.universe(campaign, options) };
   });
   hooks.outcomes.mockReturnValue({ sourceState: 'healthy', campaigns: [{ sourceState: 'healthy', reasons: [] }], usage: { attempts: 1, joinedAttempts: 1 } });
-  const options = { setup: { recipe: {}, policy: {}, output: '/fixture/setup', resourceRuntime: '/fixture/runtime.json',
-    workspace: '/fixture/project', projectsFile: '/fixture/projects.json' }, expectedPlanDigest: plan.planDigest, expectedDeadlineAt: deadline } as ResourceEngineeringPredecessorCheckOptions;
+  const options = { setup: { recipe: {}, policy: {}, output: fx('setup'), resourceRuntime: fx('runtime.json'),
+    workspace: fx('project'), projectsFile: fx('projects.json') }, expectedPlanDigest: plan.planDigest, expectedDeadlineAt: deadline } as ResourceEngineeringPredecessorCheckOptions;
   return { options, plan, rows, attempts, registrations, sources, queue, add, link, runtime };
 }
 beforeEach(() => { vi.resetAllMocks(); });
@@ -110,16 +114,20 @@ const held = (options: ResourceEngineeringPredecessorCheckOptions, stage?: strin
   expect(result).toMatchObject({ status: 'held', evidenceDigest: null, tip: null, continuation: null,
     executionAuthorized: false, effectsExecuted: false, providerContacted: false });
   if (stage) expect(result.reasons).toEqual([stage + '-evidence-unavailable']);
-  expect(JSON.stringify(result)).not.toContain('/fixture'); return result;
+  expect(JSON.stringify(result)).not.toContain('fixture'); return result;
 };
 
 describe('predecessor completion joins over mocked host evidence', () => {
   it.each(['invalid-source', 'oversized-projection'])('does not publish a partial verified proof after %s failure', failure => {
     const f = fixture();
+    // Setup must be proven first: the untouched evidence verifies, so the refusal below belongs to the projection.
+    expect(checkResourceEngineeringPredecessor(f.options)).toMatchObject({ status: 'verified', reasons: [], continuation: 'eligible' });
+    hooks.setup.mockClear();
     if (failure === 'invalid-source') f.sources.get('child')!.source.expectedDeliveryDigest = 'invalid';
     else hooks.outcomes.mockReturnValue({ sourceState: 'healthy', campaigns: [{ sourceState: 'healthy', reasons: [] }],
       usage: { attempts: 1, joinedAttempts: 1 }, unexpected: 'x'.repeat(300 * 1024) });
     const result = held({ ...f.options, proposalFeedback: 'measured-outcomes-v1' }, 'stability');
+    expect(hooks.setup).toHaveBeenCalledTimes(2);
     expect(result).not.toHaveProperty('feedback');
   });
   it('projects only opt-in verified tip outcomes with nullable coverage and no additional evidence scans', () => {
@@ -171,8 +179,8 @@ describe('predecessor completion joins over mocked host evidence', () => {
     expect(checkResourceEngineeringPredecessor(f.options)).toMatchObject({ status: 'verified', reasons: [],
       executionAuthorized: false, effectsExecuted: false, providerContacted: false });
     expect(hooks.projection.mock.calls).toEqual([
-      ['campaign-initial', { root: '/fixture/universe-initial' }], ['campaign-child', { root: '/fixture/universe-child' }],
-      ['campaign-initial', { root: '/fixture/universe-initial' }], ['campaign-child', { root: '/fixture/universe-child' }],
+      ['campaign-initial', { root: fx('universe-initial') }], ['campaign-child', { root: fx('universe-child') }],
+      ['campaign-initial', { root: fx('universe-initial') }], ['campaign-child', { root: fx('universe-child') }],
     ]);
     expect(hooks.campaign).not.toHaveBeenCalled(); expect(hooks.universe).not.toHaveBeenCalled();
   });
@@ -192,7 +200,7 @@ describe('predecessor completion joins over mocked host evidence', () => {
       });
       held(f.options, 'custody'); expect(hooks.setup).toHaveBeenCalledTimes(2);
       expect(hooks.projection).toHaveBeenCalledTimes(f.registrations.length + 1);
-      expect(hooks.projection.mock.calls.at(-1)).toEqual(['campaign-initial', { root: '/fixture/universe-initial' }]);
+      expect(hooks.projection.mock.calls.at(-1)).toEqual(['campaign-initial', { root: fx('universe-initial') }]);
     });
   it('retains a verified stop outcome as stop-requested, not eligibility', () => {
     const f = fixture(); f.link('child');
@@ -246,11 +254,11 @@ describe('predecessor completion joins over mocked host evidence', () => {
   it.each(['.console-engineering.lock', '.control-execution.lock', '.control.lock', '.execution.lock', '.resource-console.lock',
     '.run.lock', '.pool.lock', '.resource-quota-refresh.lock', '.resource-quota-refresh-pending.json'])('holds present custody path %s', name => {
     const f = fixture(); hooks.stat.mockImplementation((path: string) => {
-      if (path.endsWith('/' + name)) return {};
+      if (basename(path) === name) return {};
       throw Object.assign(new Error('absent'), { code: 'ENOENT' });
     }); held(f.options, 'custody');
   });
-  it.each(['/fixture/ledger/engineering-supervision/queue/.execution.lock', '/fixture/ledger/engineering-successors/queue/.execution.lock'])(
+  it.each([fx('ledger', 'engineering-supervision', 'queue', '.execution.lock'), fx('ledger', 'engineering-successors', 'queue', '.execution.lock')])(
   'holds the exact predecessor owner lock %s', target => {
     const f = fixture(); hooks.stat.mockImplementation((path: string) => {
       if (path === target) return {};
@@ -331,7 +339,7 @@ describe('predecessor completion joins over mocked host evidence', () => {
   });
   it('does not recognize JSON-shaped lock tokens as acquired host ownership', () => {
     const f = fixture();
-    const result = checkResourceEngineeringPredecessor(f.options, [{ path: '/fixture/ledger/.pool.lock', token: 'forged', dev: 1n, ino: 2n }]);
+    const result = checkResourceEngineeringPredecessor(f.options, [{ path: fx('ledger', '.pool.lock'), token: 'forged', dev: 1n, ino: 2n }]);
     expect(result).toMatchObject({ status: 'held', reasons: ['inputs-evidence-unavailable'], executionAuthorized: false });
     expect(hooks.setup).not.toHaveBeenCalled();
   });
