@@ -541,8 +541,10 @@ describe('native MCP tool inventory', () => {
     expect(agentBusStatusBytes).toBeLessThanOrEqual(5130);
     const agentBusMesh = addedTools.find(tool => tool.name === 'ashlr_agent_bus_mesh')!;
     const agentBusMeshBytes = Buffer.byteLength(JSON.stringify(agentBusMesh)) + 1;
-    // ashlr_agent_bus_mesh measured 2,761 bytes with its comma; no headroom.
-    expect(agentBusMeshBytes).toBeLessThanOrEqual(2761);
+    // ashlr_agent_bus_mesh measured 4,319 bytes with its comma after the
+    // provider/lane/status/contains row filters joined the argument set;
+    // no headroom.
+    expect(agentBusMeshBytes).toBeLessThanOrEqual(4319);
     const agentBusTrail = addedTools.find(tool => tool.name === 'ashlr_agent_bus_trail')!;
     const agentBusTrailBytes = Buffer.byteLength(JSON.stringify(agentBusTrail)) + 1;
     // ashlr_agent_bus_trail measures 6,989 bytes with its comma after the
