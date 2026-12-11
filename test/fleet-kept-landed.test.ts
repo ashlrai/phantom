@@ -82,7 +82,16 @@ it('returns 1 when the worktree root cannot be read', async () => {
   const { deps: d } = deps();
   d.read = async () => { throw new Error('Worktree root unavailable'); };
   err();
+  const log = out();
   expect(await cmdFleetKeptLanded(['--json'], d)).toBe(1);
+  // --json failure answers with the typed envelope — a fixed reason, never
+  // the thrown error's text; text mode still prints nothing to stdout.
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+    schema: 'fleet.kept-landed.v1', readOnly: true, error: 'unable to scan kept worktrees',
+  });
+  log.mockClear();
+  expect(await cmdFleetKeptLanded([], d)).toBe(1);
+  expect(log).not.toHaveBeenCalled();
 });
 
 it('rejects bad arguments without reading', async () => {

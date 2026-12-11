@@ -126,6 +126,19 @@ it('blocks apply even with no candidates or a missing run directory', async () =
   expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ applied: false, total: 0, blockedReason: 'ownership-and-fencing-unavailable' });
   expect(rmdir).not.toHaveBeenCalled();
 });
+it('answers a --json read failure with the report envelope and keeps text mode on stderr', async () => {
+  // queue/run as a regular file makes readdir fail ENOTDIR — a non-ENOENT
+  // read failure, the path the catch covers.
+  await rm(run, { recursive: true });
+  await writeFile(run, 'not a directory');
+  expect(await cmdFleetReapMarks(['--json'])).toBe(1);
+  expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toEqual({
+    schema: 'fleet.reap-marks.v1', readOnly: true, error: 'unable to read reaping markers',
+  });
+  log.mockClear();
+  expect(await cmdFleetReapMarks([])).toBe(1);
+  expect(log).not.toHaveBeenCalled();
+});
 it('validates arguments, documents the blocker and treats a missing run directory as empty', async () => {
   expect(await cmdFleetReapMarks(['--min', '-1'])).toBe(2);
   expect(await cmdFleetReapMarks(['--min', 'NaN'])).toBe(2);

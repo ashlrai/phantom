@@ -102,6 +102,7 @@ describe('cmdFleetMemory', () => {
     expect(await cmdFleetMemory(['--root', root, '--json'], undefined, now, readAdmission)).toBe(0);
     expect(JSON.parse(String(output.mock.calls[0]![0]))).toEqual({
       schema: 'fleet.memory.v1',
+      readOnly: true,
       generatedAt: '2026-11-01T19:30:00.000Z',
       sample: {
         free_pct: 42.5, swap_gb: 1.2, swapouts_per_min: 0.25, disk_gb: 118.4,
@@ -182,6 +183,17 @@ describe('cmdFleetMemory', () => {
     expect(String(output.mock.calls[0]![0])).toContain('engine launch gate');
     expect(await cmdFleetMemory([], async () => { throw new Error('private path'); }, now, admission)).toBe(1);
     expect(error).toHaveBeenCalledWith('fleet memory: samples unavailable');
+    expect(admission).not.toHaveBeenCalled();
+    // --json failure answers with the typed envelope — a fixed reason, never
+    // the thrown error's text; text mode still prints nothing to stdout.
+    output.mockClear();
+    expect(await cmdFleetMemory(['--json'], async () => { throw new Error('private path'); }, now, admission)).toBe(1);
+    expect(JSON.parse(String(output.mock.calls.at(-1)![0]))).toEqual({
+      schema: 'fleet.memory.v1', readOnly: true, error: 'samples unavailable',
+    });
+    output.mockClear();
+    expect(await cmdFleetMemory([], async () => { throw new Error('private path'); }, now, admission)).toBe(1);
+    expect(output).not.toHaveBeenCalled();
     expect(admission).not.toHaveBeenCalled();
   });
 });

@@ -70,10 +70,14 @@ export async function cmdFleetMemory(args: string[], readFiles = readFleetMemory
     const files = await readFiles(root);
     view = memoryView(files.memstat, files.memguard, now);
   } catch {
+    // --json still answers with the report envelope — the same shape the
+    // unfed/lane-starve/dead-heads family uses — so a script never parses
+    // prose on stderr for the failure verdict.
+    if (json) console.log(JSON.stringify({ schema: 'fleet.memory.v1', readOnly: true, error: 'samples unavailable' }));
     console.error('fleet memory: samples unavailable');
     return 1;
   }
   const engine_admission = readAdmission();
-  console.log(json ? JSON.stringify({ ...view, engine_admission }) : formatFleetMemory(view, engine_admission));
+  console.log(json ? JSON.stringify({ ...view, engine_admission, readOnly: true }) : formatFleetMemory(view, engine_admission));
   return 0;
 }
