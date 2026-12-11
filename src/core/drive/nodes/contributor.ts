@@ -449,8 +449,18 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
     // not pin `--slots 0` (the rule joinHintCommand's slotsBound caller
     // follows; nodeProfile projects the same field the same way).
     const slots = n.slotsBound;
+    const fenced = fencedJobsForNode(state, n);
+    // The rejoin unions the caps this node's fenced jobs need — the same
+    // capsNeeded set `phm node status`/`list` folds into its expired-node
+    // rejoin — so one join --watch restores the session AND picks the fenced
+    // work up, rather than leaving the operator to rejoin a second time for
+    // the caps alone. capsNeeded already excludes the join-managed caps
+    // (the version marker, the lane-plan omlx set) joinHintCommand strips
+    // again regardless, and unioning can only widen the advertisement — a
+    // rejoin never drops a cap this way.
+    const rejoinCaps = [...new Set([...(n.caps ?? []), ...fenced.capsNeeded])];
     const recovery = !sessionLive
-      ? joinHintCommand(n.nodeId, { owners: n.owners, caps: n.caps,
+      ? joinHintCommand(n.nodeId, { owners: n.owners, caps: rejoinCaps,
           ...(slots === undefined ? {} : { slots }) }, { watch: true })
       : !routingLive ? `phm node beat --node ${n.nodeId} --session ${n.session} --watch` : undefined;
     // The advertised build marker stays observation metadata — `lanes`
@@ -458,7 +468,6 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
     // (contributorNodeDrift) and a --json consumer need, read off the raw
     // caps before that filter drops it.
     const phmVersion = versionFromCaps(n.caps ?? []);
-    const fenced = fencedJobsForNode(state, n);
     const lanes = (n.caps ?? []).filter(c => !isVersionCap(c));
     // The same pure spelling check the join reply's capSuggestions runs,
     // derived from the advertised names alone — no probe — so a --caps typo

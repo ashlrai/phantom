@@ -366,7 +366,10 @@ empty one (absent on a pool witness, matching `open`) — so status answers
 "is work waiting for this node"
 without a separate plan or a speculative pull, name the `phm node join … --watch`
 command that restores each expired node's last advertised profile and keeps it
-live (the same hint a session-expired error prints; the join-managed
+live — unioned with the `capsNeeded` the same row's `fenced` block reports, so
+the one rejoin brings the session and the fenced work back together rather
+than leaving a second leave-then-rejoin for the caps alone (the same hint a
+session-expired error prints; the join-managed
 `phm-<version>` build marker and the plan-owned `omlx` lane caps are left out
 because join re-derives them), mark a
 session-live node whose heartbeat aged past the router's freshness window as
@@ -1368,7 +1371,10 @@ No public broker is deployed, so the command is a plan, not a service:
   running target attaches neither field — absence of data is not drift.
   `recovery` names
   the command that restores a node's routing when its record needs one — the
-  profile-restoring `join --watch` rejoin for an expired session, the
+  profile-restoring `join --watch` rejoin for an expired session, unioned with
+  the `capsNeeded` the row's own `fenced` block reports so the one command also
+  picks the fenced work back up (the same rejoin `phm node status`/`list`
+  prints), the
   keep-alive `beat --watch` for a live session whose heartbeat went stale —
   the same fixes `phm node status` prints, and absent on a routing-live node.
   `localLaneState` carries the local-model lane staleness verdict `phm node

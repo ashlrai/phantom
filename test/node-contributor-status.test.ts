@@ -282,6 +282,24 @@ describe('phm node contributor status reads the local registry', () => {
     ]);
   });
 
+  it('unions the fenced jobs\' needed caps into an expired node\'s rejoin recovery', async () => {
+    // 'old-box' advertises build only; two queued jobs need caps it lacks, so
+    // they fence on caps. The expired session's recovery rejoin must carry
+    // those caps — the same union `phm node status`/`list` prints — so one
+    // join --watch restores the session AND picks the fenced work up, rather
+    // than leaving a second leave-then-rejoin for the caps alone.
+    const nodes = new DriveNodes(new LocalNodesStore(nodesDir()), { now: () => 0 });
+    nodes.join('old-box', { owners: ['mason'], caps: ['build'] });
+    nodes.enqueue('codex-job', { owner: 'mason', requires: ['codex'] });
+    nodes.enqueue('gemini-job', { owner: 'mason', requires: ['gemini'] });
+    const { out } = await statusJson();
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'old-box', sessionLive: false, routingLive: false,
+      fenced: { jobs: 2, caps: 2, auth: 0, declined: 0, capsNeeded: ['codex', 'gemini'] },
+      recovery: 'phm node join --node old-box --owner mason --caps build,codex,gemini --watch',
+    })]);
+  });
+
   it('keeps an expired bounded node\'s durable slots bound — never the stale measured zero — in text', async () => {
     // A join advertised --slots 2; a later capacity hold zeroed the effective
     // bound, then the session lapsed. The JSON keeps the measured pair

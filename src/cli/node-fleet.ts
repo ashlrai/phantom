@@ -205,7 +205,7 @@ const JOIN_CAPACITY_HELD_WORDS: Record<Exclude<NodeCapacity['held'], null>, stri
 function expiredRejoinHints(getState: () => NodesState | null, out: Record<string, unknown>): Map<string, string> | undefined {
   const view = out['nodes'];
   if (!Array.isArray(view)) return undefined;
-  const expired = (view as { nodeId?: unknown; live?: unknown }[])
+  const expired = (view as { nodeId?: unknown; live?: unknown; fenced?: { capsNeeded?: unknown } }[])
     .filter(n => n.live === false && typeof n.nodeId === 'string');
   if (expired.length === 0) return undefined;
   // One shared snapshot feeds every diagnostic, so each expired node's profile
@@ -226,11 +226,24 @@ function expiredRejoinHints(getState: () => NodesState | null, out: Record<strin
     // had chosen it — checkedProfile writes profile.slots back into both.
     const profile = rec === undefined ? null : { owners: [...(rec.owners ?? [])], caps: [...(rec.caps ?? [])],
       ...(rec.slotsBound === undefined ? {} : { slots: rec.slotsBound }) };
+    // capsNeeded is the union of caps this node's fenced jobs need that a
+    // --caps rejoin could advertise — version-report and lane-plan caps are
+    // already excluded upstream, the same set an empty pull's fence note and
+    // join's own fenced report name. The row reports those jobs fenced beside
+    // this rejoin, so folding them into --caps lets the one command restore
+    // the session AND pick the work up, instead of leaving the operator to
+    // rejoin a second time for the caps alone. Unioned caps can only widen
+    // the advertisement — joinDrops never reads an addition as a drop — and
+    // joinHintCommand still strips any join-managed cap that slipped through.
+    const needed = Array.isArray(n.fenced?.capsNeeded)
+      ? n.fenced.capsNeeded.filter((c): c is string => typeof c === 'string') : [];
+    const caps = [...new Set([...(profile?.caps ?? []), ...needed])];
+    const hinted = profile === null ? (caps.length ? { caps } : null) : { ...profile, caps };
     // The standalone keep-alive is `join --watch`: a bare join's session dies
     // 30 s after its last beat, so the hint that restores "Phantom running"
     // must also hold the session. This view only renders for the local store —
     // a pool Mac's status delegates before reaching here.
-    hints.set(nodeId, joinHintCommand(nodeId, profile, { watch: true }));
+    hints.set(nodeId, joinHintCommand(nodeId, hinted, { watch: true }));
   }
   return hints.size ? hints : undefined;
 }
