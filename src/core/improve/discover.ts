@@ -52,6 +52,14 @@
  *     skips for want of a local provider or whose runs keep dying before
  *     a verdict reaches the backlog instead of leaving the lane-scores
  *     projection frozen on the last good report;
+ *   - the saved attention-eval reports: the metadata-only roll-ups
+ *     `phm eval attention --save` persists under
+ *     <eval root>/eval/attention/reports/ — the writer's own
+ *     repoAttention verdict and dataQuality warnings
+ *     (attentionReportBacklogItems below), so a deliberately saved
+ *     evaluation's concentrated-attention verdict or recurring
+ *     coverage warnings reach the backlog instead of sitting in a
+ *     write-only store;
  *   - the fleet friction fold's firing categories: the dispatch→merge drags
  *     `phm friction` scores over a 7-day window — empty finishes,
  *     anomalous diffs, requeues, lane auth, quota, invalid tiers, red
@@ -4432,6 +4440,7 @@ import { mirrorStateBacklogItems } from './mirror-state-backlog.js';
 import { cosReconcileBacklogItems } from './cos-reconcile-backlog.js';
 import { passkAlertBacklogItems } from './passk-backlog.js';
 import { evalPasskBacklogItems } from './eval-passk-backlog.js';
+import { attentionReportBacklogItems } from './attention-report-backlog.js';
 import { frictionBacklogItems } from './friction-backlog.js';
 import { tickHealthBacklogItems } from './tick-health-backlog.js';
 import { discoveryErrorsBacklogItems } from './discovery-errors-backlog.js';
@@ -4917,6 +4926,15 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // left the lane-scores projection silently frozen; same fleet-repo
   // gate as the sibling passk-alert source.
   await feed('evalPasskBacklogItems', () => evalPasskBacklogItems({ repo }));
+
+  // Saved attention-eval reports: the metadata-only roll-ups
+  // `phm eval attention --save` persists under the eval root — the
+  // writer's own repoAttention verdict and dataQuality warnings —
+  // become backlog items too. Until now the store was write-only:
+  // loadAttentionReports had no non-test caller, so a deliberately
+  // saved evaluation never became work; same fleet-repo gate as the
+  // sibling passk sources.
+  await feed('attentionReportBacklogItems', () => attentionReportBacklogItems({ repo }));
 
   // Fleet friction fold: the dispatch→merge drag categories `phm friction`
   // scores become backlog items too — until now they only surfaced in that
