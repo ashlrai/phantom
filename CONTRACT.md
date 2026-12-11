@@ -5631,6 +5631,7 @@ prints it.
 `listBusWorkStatuses(BusWorkStatusesOptions)` (`root?`, `now?`, `job?`,
 `owner?`, `excludeOwner?`, `holder?`, `status?`, `provider?`, `repo?`, `claimKey?`,
 `since?`, `before?`, `contains?`, `claims?`, `open?`, `claimable?`,
+`result?`, `diverged?`,
 `limit?`) is the read-side
 companion over the
 coordination
@@ -5703,7 +5704,34 @@ the durable registry — and a set `claimable` keeps only rows whose
 `claimable` verdict is provably true, the `work feed --claimable` rule;
 both imply the claims join (the coverage verdict needs live holds) and
 apply over the annotated rows before the page slice, so `matched`/
-`omitted` count them like every other filter. A set `limit`
+`omitted` count them like every other filter. A set `result` keeps only
+rows whose newest retained `work.result` citation carries that one
+`WORK_RESULT_OUTCOMES` member — a value outside the closed set answers
+`invalid` — and a set `diverged` keeps only rows whose newest retained
+terminal (`complete`/`failed`) `work.result` citation postdates the
+row's last recorded `updatedAt` while the row still reads a
+non-`BUS_FEED_TERMINAL_STATUSES` status: the same outcome match `work
+feed --result` and the same `busWorkDivergedResult` verdict `work feed
+--diverged`, `claim list --diverged`, `claim-next --diverged`, `work
+mine`'s jobs/announced markers and the unified inbox's reconciliation
+items share, applied to the registry rows the feed no longer projects —
+the dispatch already answered and only the announcer can post the
+`work.status` that reconciles it. Both imply the retained-citation join:
+one tolerant `scanBusInbox` read over the same root indexes each job's
+newest schema-valid `work.result` body in cursor order — the same
+citation `projectBusWorkFeed` records on a feed job's `result`, never
+live holds — annotates every surviving `BusWorkStatusRow` with that
+citation (`result`) and the divergence verdict (`diverged: true`), and
+the ok result then carries `results` as `{source, skipped}`: `missing`
+is a verified-empty retained store so the filters honestly match
+nothing, `skipped` counts damaged retained rows the tolerant scan
+dropped so every verdict is a proven floor the count qualifies, and an
+`unavailable` citation scan answers `unavailable` for the whole read —
+the filtered question is unprovable, never a silently unfiltered page.
+A row with no retained result citation never matches `result`, a
+non-terminal outcome (`reserved`/`admitted`) never diverges, and the
+verdict is evidence only — it moves no status and grants no authority.
+A set `limit`
 keeps the first rows of the filtered order — a safe integer 1..512, the
 registry's own row bound `COORDINATION_STATUS_MAX_ROWS` so a page can
 cover the whole table — and the result then reports `matched` (the
@@ -5714,10 +5742,11 @@ page), the same honest-truncation pair `claim list --limit` reports;
 `phm agents bus work statuses [--job] [--owner] [--exclude-owner]
 [--holder] [--status] [--provider] [--repo] [--key] [--since] [--before]
 [--contains]
-[--claims] [--open] [--claimable] [--limit] [--frame
+[--claims] [--open] [--claimable] [--result] [--diverged] [--limit] [--frame
 <cli>]` prints it — one line per row (`jobId status=… owner=… provider=…
-repo=… updated=<iso> keys=… [claimable=yes|no|unknown]`) plus `held …`
-lines for each shown hold and the `statuses=… source=… claims=…
+repo=… updated=<iso> keys=… [claimable=yes|no|unknown] [result=…]
+[diverged]`) plus `held …`
+lines for each shown hold and the `statuses=… source=… claims=… results=…
 as-of=…` summary — exit 0 ok, 2 invalid, 1 unavailable; `--frame` renders the same
 lines as one bounded block under BEGIN/END UNTRUSTED AGENT BUS WORK
 STATUSES markers, carried as `framed` beside the JSON result.

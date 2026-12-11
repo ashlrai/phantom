@@ -114,10 +114,25 @@ const BUS_FEED_RESULT_TERMINAL: ReadonlySet<WorkResultOutcome> = new Set(['compl
  * should check before treating the open job as fresh claimable work.
  */
 export function busWorkJobDivergedResult(job: BusWorkFeedJob): WorkFeedResultCitation | undefined {
-  const result = job.result;
-  if (result === undefined || !BUS_FEED_RESULT_TERMINAL.has(result.outcome) ||
-      BUS_FEED_TERMINAL_STATUSES.has(job.status)) return undefined;
-  return result.receivedAt > job.updatedAt ? result : undefined;
+  return busWorkDivergedResult(job.result, job.status, job.updatedAt) ? job.result : undefined;
+}
+
+/**
+ * The same divergence verdict `busWorkJobDivergedResult` reports, factored
+ * over the three fields it reads so a surface holding a reported result
+ * citation and a recorded status — the durable work-status registry rows
+ * `agents bus work statuses` lists after the feed's retained receipts roll
+ * off — can ask it without a feed job. `status` is the recorded status
+ * string; the terminal set membership is the same `BUS_FEED_TERMINAL_STATUSES`
+ * check, so a status outside the `WORK_STATUSES` union simply never matches
+ * it. The verdict names evidence only: it moves no status and grants no
+ * authority.
+ */
+export function busWorkDivergedResult(
+  result: WorkFeedResultCitation | undefined, status: string, updatedAt: number,
+): boolean {
+  return result !== undefined && BUS_FEED_RESULT_TERMINAL.has(result.outcome) &&
+    !BUS_FEED_TERMINAL_STATUSES.has(status as WorkJob['status']) && result.receivedAt > updatedAt;
 }
 
 /**
