@@ -210,7 +210,7 @@ function verdictInput(over: Partial<DevinCliLaneInput> = {}): DevinCliLaneInput 
 
 describe('devinCliLaneVerdict — every check, first failure wins', () => {
   it('opens only when opt-in, grant, budget mode, free model and CLI all pass', () => {
-    expect(devinCliLaneVerdict(verdictInput())).toMatchObject({ ok:process.platform !== 'win32' });
+    expect(devinCliLaneVerdict(verdictInput())).toMatchObject({ ok: true });
   });
 
   it('refuses in order: enabled, fleet opt-in, grant, budget, probe, qualified pricing', () => {
