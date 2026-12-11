@@ -102,6 +102,9 @@ phm comms-agent drafts --status sent --transport email --json
 phm comms-agent drafts --to known@example.com --contains "invoice" --since 2h --json
 phm comms-agent drafts --message-id mail-1 --json
 phm comms-agent inbox --id mail-1 --json
+phm comms-agent archive --json
+phm comms-agent archive --class bulk --transport email --limit 20 --json
+phm comms-agent archive --id mail-1 --json
 phm comms-agent drafts --status pending --frame claude
 phm comms-agent inbox --class person --frame claude
 phm comms-agent runs --json
@@ -280,13 +283,42 @@ another verb — `status`, `--message-id`, `--class`, `--from`, `--id` or
 `--frame` — is a usage error, and an absent log is a verified-empty read,
 never an error and never a fabricated count.
 
+`archive` pages the resolved half of the mail lifecycle `inbox` cannot
+serve: `archive.jsonl` is where a pass files bulk and bot mail and where
+every message a delivered reply answered moves, so the row `inbox --id`
+stops resolving the moment pending depth drops it re-resolves here — "what
+mail did the role resolve, and what became of message id X" is one bounded
+read. Every verified archive row lists newest first — the journal's append
+order reversed, paralleling `runs[0]`/`sends[0]` — as the same
+`CommsInboxMessage` projection `inbox` serves: id, transport, sender,
+scrubbed subject, labels, the feeder's `receivedAt` stamp (`null` when
+absent or unparseable — unknown, never invented) and a scrubbed excerpt,
+never the stored body. `archived` counts the verified rows before the
+filter, `matched` the filtered total before `--limit` clips the page and
+`truncated` marks a clipped page — the same honest-truncation pair `inbox`
+reports. `--transport`, `--class`, `--from`, `--id`, `--contains`,
+`--since`/`--before` and `--limit` narrow the page under the identical
+rule `inbox` keeps (the window reads the feeder's arrival stamp, not an
+archive time the row does not carry), and `--frame` stays off this verb —
+it is a journal read like `runs` and `sends`. Two honesty notes: `class`
+is the live classification the current owner file yields, not a class
+recorded at archive time — the row keeps none, and a run's `summaries`
+carry the pass's own verdict — and `skipped` counts the damaged
+`archive.jsonl` rows the tolerant fold could not use, so a torn row that
+could be resolved mail is named rather than silently absent. An absent
+archive is a verified-empty read and an unreadable or malformed one is an
+error, never an empty list. `ashlr_comms_agent_archive` and
+`fleet_comms_agent_archive` accept the same set.
+
 MCP tools: `ashlr_comms_agent_status`, `ashlr_comms_agent_drafts`,
-`ashlr_comms_agent_inbox`, `ashlr_comms_agent_runs`,
+`ashlr_comms_agent_inbox`, `ashlr_comms_agent_archive`,
+`ashlr_comms_agent_runs`,
 `ashlr_comms_agent_sends`, `ashlr_comms_agent_run`, and
 `ashlr_comms_agent_intake`. The isolated
-fleet server serves the status, pending-inbox, run-journal, reply-draft
+fleet server serves the status, pending-inbox, resolved-archive, run-journal, reply-draft
 and send-log reads as `fleet_comms_agent_status`,
-`fleet_comms_agent_inbox`, `fleet_comms_agent_runs`,
+`fleet_comms_agent_inbox`, `fleet_comms_agent_archive`,
+`fleet_comms_agent_runs`,
 `fleet_comms_agent_drafts` and `fleet_comms_agent_sends`; `run` and
 `intake` stay native-gateway mutations.
 
