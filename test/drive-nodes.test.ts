@@ -1002,6 +1002,69 @@ describe('session-expired rejoin hint', () => {
       expect(err.fix, verb).toBe('Join with: phm node join --node ghost --owner <scope>; then use the new session.');
     }
   });
+  it('names the canonical spelling when --node differs from a live record only by case', () => {
+    const f = fixture();
+    const worker = f.a.join('MacBook-Pro', { owners: ['acme'], caps: ['build'] })!;
+    for (const verb of ['beat', 'pull'] as const) {
+      const err = failure(() => executeNodeFleet(verb, args('macbook-pro', worker.session), f.a));
+      expect(err.code, verb).toBe('session-expired');
+      expect(err.message, verb).toContain('macbook-pro');
+      expect(err.message, verb).toContain('MacBook-Pro');
+      // The live variant's session is named with its id — the same both-flags
+      // handoff the missing --node fix prints — instead of a join that would
+      // fragment the node under the mistyped spelling.
+      expect(err.fix, verb).toContain('case-sensitive');
+      expect(err.fix, verb).toContain(`retry with --node MacBook-Pro --session ${worker.session}`);
+      expect(err.fix, verb).not.toContain('phm node join');
+    }
+  });
+  it('a dead case-variant gets the profile-preserving rejoin under the canonical id', () => {
+    const f = fixture();
+    const worker = f.a.join('MacBook-Pro', { owners: ['acme'], caps: ['build'], slots: 2 })!;
+    f.advance(200); // past the 100 ms node TTL: the record stays, expired
+    const err = failure(() => executeNodeFleet('beat', args('macbook-pro', worker.session), f.a));
+    expect(err.code).toBe('session-expired');
+    expect(err.message).toContain('MacBook-Pro');
+    expect(err.fix).toContain('case-sensitive');
+    expect(err.fix).toContain('phm node join --node MacBook-Pro --owner acme --caps build --slots 2');
+    expect(err.fix).not.toContain('macbook-pro --owner');
+  });
+  it('two case variants stay unnamed — the fix never guesses a canonical id', () => {
+    const f = fixture();
+    f.a.join('Foo', { owners: ['acme'] });
+    f.a.join('FOO', { owners: ['acme'] });
+    const err = failure(() => executeNodeFleet('beat', args('foo', 1), f.a));
+    expect(err.code).toBe('session-expired');
+    expect(err.message).toContain('never joined');
+    expect(err.fix).toContain('Join with: phm node join --node foo --owner <scope>');
+    expect(err.fix).not.toContain('case-sensitive');
+  });
+  it('the standalone CLI envelope carries --watch on the case-variant rejoin', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      let now = 1_000_000;
+      const deps = { store, now: () => now,
+        // A bare beat self-measures capacity and host stats; the stub keeps
+        // those samples deterministic and off the real probes.
+        beatSample: {
+          measure: () => ({ ramBytes: 16 * 1024 ** 3, slots: 4, held: null }),
+          hostStats: () => ({ sampledAtMs: now, uptimeSeconds: 1, load: [1, 1, 1],
+            ramTotal: 16 * 1024 ** 3, ramUsed: 8 * 1024 ** 3, diskFree: 100 * 1024 ** 3, cores: [] }),
+          now: () => now,
+          host: () => 'box',
+        } };
+      const nodes = () => new DriveNodes(store, { now: () => now });
+      executeNodeFleet('join', ['--node', 'MacBook-Pro', '--owner', 'acme', '--caps', 'build'], nodes());
+      now += 31_000; // past the 30 s node TTL — the record stays, expired
+      expect(await cmdNodeFleet('beat', ['--node', 'macbook-pro', '--session', '1', '--json'], deps)).toBe(1);
+      const err = JSON.parse(lines.at(-1)!) as { error: { code: string; message: string; fix: string } };
+      expect(err.error.code).toBe('session-expired');
+      expect(err.error.message).toContain('MacBook-Pro');
+      expect(err.error.fix).toContain('phm node join --node MacBook-Pro --owner acme --caps build --watch');
+    } finally { vi.restoreAllMocks(); }
+  });
 });
 
 describe('live-session recovery hints', () => {
