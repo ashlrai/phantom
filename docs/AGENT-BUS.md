@@ -6505,7 +6505,15 @@ apply: a `work.post` body's `claimKeys` entry or a
 other body kind and a body declaring no key never matching, and a value
 `parseClaimKey` rejects refused — the grammar is deliberately wider than
 the printable-label bound the sibling filters share, since a `path:`
-glob may run to 256 chars and carry spaces; and `--contains <text>`
+glob may run to 256 chars and carry spaces; `--repo <owner/name>`
+keeps only links whose receipts' bodies provably scope to that one
+repo — the same `busBodyRepoMatch` verdict and `busWorkFeedRepoKey`
+normalization every other bus read's repo filter applies: a
+`work.post` body's own `repo` slug equal case-insensitively, or any
+claim key the body declares repo-scoped to it (a `repo:`, `path:` or
+`pr:` key; a `queue:` key names no repo), every other body kind and a
+body naming no repo never matching, and a value outside the repo-slug
+grammar refused; and `--contains <text>`
 keeps only links whose
 receipts' scrubbed one-line summaries carry the needle as a
 case-insensitive substring — the same `busReadContainsMatch` rule every
@@ -6522,7 +6530,7 @@ the traffic the edges aggregate, null when the store could not be read — so th
 links' coverage is stated, never implied. `fleet_agent_edges` (the isolated
 fleet MCP tool) serves the same `readFleetEdges` projection with the same
 `windowMinutes`/`from`/`to`/`with`/`excludeFrom`/`channel`/`topic`/`since`/`before`/`priority`/
-`kind`/`job`/`thread`/`bodyKind`/`result`/`key`/`contains` arguments — every other key
+`kind`/`job`/`thread`/`bodyKind`/`result`/`key`/`repo`/`contains` arguments — every other key
 refused and no caller root, path or working directory accepted, the bus store
 and registry roots staying server-owned — and `GET
 /api/verse/agent-bus/edges` serves it over HTTP (read session required) with

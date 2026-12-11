@@ -123,7 +123,7 @@ describe('ashlr_agent_bus_edges registration', () => {
         priority: { type: 'string' }, kind: { type: 'string' },
         job: { type: 'string' }, thread: { type: 'string' },
         bodyKind: { type: 'string' }, result: { type: 'string' },
-        key: { type: 'string' },
+        key: { type: 'string' }, repo: { type: 'string' },
         contains: { type: 'string' },
       },
     });
@@ -152,6 +152,8 @@ describe('ashlr_agent_bus_edges argument gates', () => {
       { key: 'has space' }, { key: '' }, { key: 'repo:' }, { key: 'repo:single' },
       { key: 'queue:' }, { key: 'path:ashlrai/phantom:/abs' }, { key: 'path:ashlrai/phantom:../escape' },
       { key: 5 }, { key: null }, { key: true },
+      { repo: 'has space' }, { repo: '' }, { repo: 'single' }, { repo: 'a/b/c' },
+      { repo: '/leading' }, { repo: 'trailing/' }, { repo: 5 }, { repo: null }, { repo: true },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 },
     ];
     for (const args of bad) {
@@ -300,6 +302,20 @@ describe('ashlr_agent_bus_edges read', () => {
     // The claim-key scope composes with the endpoint filters conjunctively.
     expect((await read({ key: 'repo:ashlrai/phantom', from: 'agent:leader' })).messages).toBe(1);
     expect((await read({ key: 'repo:ashlrai/phantom', to: 'agent:leader' })).messages).toBe(0);
+    // repo keeps only links whose receipts' bodies provably scope to that
+    // owner/name repo — the work.post's declared claimKeys entry here; notes,
+    // the keyless work.result and a queue:-scoped claim never match, and the
+    // slug normalizes case-insensitively like every other bus read's --repo.
+    const repoScoped = await read({ repo: 'ashlrai/phantom' });
+    expect(repoScoped.messages).toBe(1);
+    expect(repoScoped.keys).toEqual(['agent:leader->agent:claude']);
+    expect(repoScoped.edgeMessages).toEqual({ 'agent:leader->agent:claude': 1 });
+    expect((await read({ repo: 'AshlrAI/Phantom' })).messages).toBe(1);
+    expect((await read({ repo: 'ashlrai/other' })).messages).toBe(0);
+    // The repo scope composes with the endpoint and claim-key filters conjunctively.
+    expect((await read({ repo: 'ashlrai/phantom', from: 'agent:leader' })).messages).toBe(1);
+    expect((await read({ repo: 'ashlrai/phantom', to: 'agent:leader' })).messages).toBe(0);
+    expect((await read({ repo: 'ashlrai/phantom', key: 'repo:ashlrai/phantom' })).messages).toBe(1);
     // since/before compose into one [since, before) window on receipt time.
     expect((await read({ since: new Date(T0 + 2 * MIN).toISOString() })).messages).toBe(4);
     expect((await read({ before: new Date(T0 + 3 * MIN).toISOString() })).messages).toBe(3);
