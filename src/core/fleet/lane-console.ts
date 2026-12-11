@@ -336,7 +336,7 @@ interface ParsedTsv {
   dropped: number;
   /** Dispatcher rows the work market would reject (invalid_requirements): bad spec, invalid preferred_lane or lane cell. Dead work — counted, never supply. */
   invalid: number;
-  /** Dispatcher rows recognized but carrying no lane hint — open market rows the dispatcher may place on any lane. */
+  /** Rows recognized but carrying no lane hint — open market rows the dispatcher may place on any lane, plus lane-open status-first READY rows from tolerant exports. */
   unhinted: number;
   /** The validated job id, repo and tier of each lane-open row. */
   unhintedRows: { id: string; repo: string; tier: string }[];
@@ -359,6 +359,7 @@ type DispatcherRow =
  *   job repo lane tier prompt [requirements]                     ready row
  *   job repo PARKED-<reason>[.<lane>] tier prompt [requirements] lane-column parked
  *   PARKED-<reason>[.<lane>] job lane tier repo prompt [req]     status-first parked
+ *   READY job lane tier repo prompt [extra]                      status-first ready, tolerant export (empty lane = lane-open)
  * Returns null unless every cell validates — the generic positional reader
  * then applies its own contract to the line. A ready row's effective lane
  * hint resolves exactly like work_market.requirements: the requirements'
@@ -375,6 +376,16 @@ function dispatcherQueueRow(cells: string[], routerQueue?: string | null): Dispa
     if (!JOB_ID.test(id) || !LANE_ID.test(pool) || !isQueueTier(tier) || !REPO_ID.test(repo) || !promptCell(prompt)) return null;
     if (extra !== undefined && !extra.startsWith('{')) return null;
     return { kind: 'row', row: { id, status: first.toUpperCase(), pool, tier, repo, title: prompt } };
+  }
+  // Status-first READY rows — `READY job lane tier repo prompt [extra]` —
+  // carry the status-first parked dialect's column order minus the marker
+  // (the tolerant export dialect `fleet sessions` reads). An empty lane
+  // cell is lane-open supply: it counts with the unhinted rows like a
+  // dispatcher row's open hint instead of dropping for naming no lane.
+  // Rows with a lane, other statuses and malformed cells fall through to
+  // the generic positional reader unchanged.
+  if (first.toUpperCase() === 'READY' && cells[2] === '' && cells.length >= 6 && JOB_ID.test(cells[1]!)) {
+    return { kind: 'open', id: cells[1]!, repo: cells[4]!, tier: cells[3]! };
   }
   if (cells.length !== 5 && cells.length !== 6) return null;
   if (!JOB_ID.test(first) || KNOWN_STATUSES.has(first.toUpperCase())) return null;

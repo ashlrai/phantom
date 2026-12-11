@@ -104,7 +104,11 @@ sources and writes nothing, matching the marker the sibling fleet read
 reports set on their --json envelopes.
 
 `parseReadyTsv` returns `unhintedRows` entries with `id`, `repo` and `tier`
-for validated lane-open dispatcher jobs. Its optional `routerQueue` argument
+for validated lane-open rows: dispatcher jobs whose resolved hint is open,
+and status-first `READY` rows (`READY job lane tier repo prompt`) from
+tolerant exports whose lane cell is empty — the same lane-open supply the
+generic positional reader attributes to a named lane when one is present.
+Its optional `routerQueue` argument
 carries `queue/router-queue.md` text so a spec-less (five-column) dispatcher
 row resolves its lane through the same `(attrs)` envelope the work market
 reads — `preferred_lane` (or `lane`/`pool`) wins over the lane column, an
