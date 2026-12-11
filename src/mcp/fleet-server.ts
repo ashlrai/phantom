@@ -31,7 +31,7 @@ import { BUS_FOLLOW_MAX_INTERVAL_MS, BUS_FOLLOW_MIN_INTERVAL_MS } from '../core/
 import { parseFleetAgentMessagesArgs, readFleetAgentMessages, type FleetAgentMessagesArgs } from './fleet-agent-messages.js';
 import { parseFleetAgentChannelsArgs, readFleetAgentChannels, type FleetAgentChannelsArgs } from './fleet-agent-channels.js';
 import { parseFleetAgentIdentityArgs, readFleetAgentIdentity, type FleetAgentIdentityArgs } from './fleet-agent-identity.js';
-import { parseFleetAgentIdentitiesArgs, readFleetAgentIdentities } from './fleet-agent-identities.js';
+import { parseFleetAgentIdentitiesArgs, readFleetAgentIdentities, type FleetAgentIdentitiesArgs } from './fleet-agent-identities.js';
 import { parseFleetAgentConversationsArgs, readFleetAgentConversations, type FleetAgentConversationsArgs } from './fleet-agent-conversations.js';
 import { parseFleetAgentEdgesArgs, readFleetAgentEdges, type FleetAgentEdgesArgs } from './fleet-agent-edges.js';
 import { parseFleetAgentRosterArgs, readFleetAgentRoster, selectFleetAgentRoster } from './fleet-agent-roster.js';
@@ -291,7 +291,7 @@ export interface FleetReaders {
   agentMessages?: (input: FleetAgentMessagesArgs) => Promise<unknown>;
   agentChannels?: (input: FleetAgentChannelsArgs) => Promise<unknown>;
   agentIdentity?: (input: FleetAgentIdentityArgs) => Promise<unknown>;
-  agentIdentities?: () => Promise<unknown>;
+  agentIdentities?: (input: FleetAgentIdentitiesArgs) => Promise<unknown>;
   agentConversations?: (input: FleetAgentConversationsArgs) => Promise<unknown>;
   agentEdges?: (input: FleetAgentEdgesArgs) => Promise<unknown>;
   agentRoster?: () => Promise<unknown>;
@@ -713,10 +713,12 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_agent_identities',
-      description: 'Read the agent-bus identity roster — the same readAgentRegistry + seatParticipants join `phm agents bus id list` serves, where fleet_agent_identity resolves one ref to its card, fleet_agent_channels lists the channel roster, fleet_agent_roster the live session roster and fleet_bot_seats the full seat view — none answers the directory question an agent asks before it addresses anyone: "which identities are registered on this bus, under which handles, aliases and runtimes, and which seat participants answer alongside them" without shelling out to `phm`. Takes no arguments — every store root stays server-owned and any argument is refused — because the shared fleet server has no per-caller scope the roster could narrow to. `identities` reports each registered identity\'s stable agt_ id, handle, display name, aliases, runtimes and creation time; `channels` the registry channel names, creators, creation times and member handles; `participants` the bot-seat participant projection `id list` joins — participantId, provider, displayName, capabilities, wake and status, the routing labels seats answer under, where fleet_bot_seats carries the richer per-seat quota and claim view. `source` keeps registry provenance honest: `missing` is a verified-empty registry while an unreadable one stays `unavailable`, never an invented empty roster; a throwing seat-participant read reports `unavailable` with its own reason rather than an empty participant list passed off as fact. Read-only: no caller root, path or cwd is accepted, and the tool never registers, aliases, joins channels or writes; an identity is a routing name and the labels it answers to — never authentication, presence or authority.',
+      description: 'Read the agent-bus identity roster — the same readAgentRegistry + seatParticipants join `phm agents bus id list` serves, where fleet_agent_identity resolves one ref to its card, fleet_agent_channels lists the channel roster, fleet_agent_roster the live session roster and fleet_bot_seats the full seat view — none answers the directory question an agent asks before it addresses anyone: "which identities are registered on this bus, under which handles, aliases and runtimes, and which seat participants answer alongside them" without shelling out to `phm`. `provider` is the only argument, optional — one PROVIDERS member under the same `phm agents bus id list --provider` rule: it keeps only the identities whose recorded runtimes include that provider and the seat participants reporting it while registry channels stay whole context, `provider` echoes the applied filter on ok, and every other key is refused before either store is read; every store root stays server-owned because the shared fleet server has no per-caller scope the roster could narrow to. `identities` reports each registered identity\'s stable agt_ id, handle, display name, aliases, runtimes and creation time; `channels` the registry channel names, creators, creation times and member handles; `participants` the bot-seat participant projection `id list` joins — participantId, provider, displayName, capabilities, wake and status, the routing labels seats answer under, where fleet_bot_seats carries the richer per-seat quota and claim view. `source` keeps registry provenance honest: `missing` is a verified-empty registry while an unreadable one stays `unavailable`, never an invented empty roster; a throwing seat-participant read reports `unavailable` with its own reason rather than an empty participant list passed off as fact. Read-only: no caller root, path or cwd is accepted, and the tool never registers, aliases, joins channels or writes; an identity is a routing name and the labels it answers to — never authentication, presence or authority.',
       inputSchema: {
         type: 'object',
-        properties: {},
+        properties: {
+          provider: { type: 'string', enum: [...PROVIDERS], description: 'Keep only identities whose recorded runtimes include this provider and seat participants reporting it — the `phm agents bus id list --provider` rule; registry channels stay whole context either way.' },
+        },
         additionalProperties: false,
       },
       annotations,
@@ -2776,7 +2778,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         : name === 'fleet_agent_messages' ? await (readers.agentMessages ?? readFleetAgentMessages)(agentMessagesArgs as FleetAgentMessagesArgs)
         : name === 'fleet_agent_channels' ? await (readers.agentChannels ?? readFleetAgentChannels)(agentChannelsArgs as FleetAgentChannelsArgs)
         : name === 'fleet_agent_identity' ? await (readers.agentIdentity ?? readFleetAgentIdentity)(agentIdentityArgs as FleetAgentIdentityArgs)
-        : name === 'fleet_agent_identities' ? await (readers.agentIdentities ?? readFleetAgentIdentities)()
+        : name === 'fleet_agent_identities' ? await (readers.agentIdentities ?? readFleetAgentIdentities)(agentIdentitiesArgs as FleetAgentIdentitiesArgs)
         : name === 'fleet_agent_conversations' ? await (readers.agentConversations ?? readFleetAgentConversations)(agentConversationsArgs as FleetAgentConversationsArgs)
         : name === 'fleet_agent_edges' ? await (readers.agentEdges ?? readFleetAgentEdges)(agentEdgesArgs as FleetAgentEdgesArgs)
         : name === 'fleet_agent_roster' ? selectFleetAgentRoster(await (readers.agentRoster ?? readFleetAgentRoster)(), agentRosterArgs ?? {})

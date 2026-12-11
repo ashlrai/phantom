@@ -43,7 +43,7 @@ const participant: Participant = {
   provider: 'devin',
   displayName: 'Comms seat',
   capabilities: ['comms'],
-  wake: { kind: 'bus', target: 'agent:comms' },
+  wake: { kind: 'poll', target: 'agent:comms' },
   status: 'active',
 };
 
@@ -72,13 +72,17 @@ async function callIdentities(client: Client, args?: Record<string, unknown>) {
 }
 
 describe('fleet_agent_identities argument parsing', () => {
-  it('accepts only an empty argument object', () => {
+  it('accepts an empty object or one PROVIDERS-member provider', () => {
     expect(parseFleetAgentIdentitiesArgs({})).toEqual({});
+    expect(parseFleetAgentIdentitiesArgs({ provider: 'devin' })).toEqual({ provider: 'devin' });
+    expect(parseFleetAgentIdentitiesArgs({ provider: 'local' })).toEqual({ provider: 'local' });
   });
 
-  it('rejects every key — filters, roots and limits alike — before any read', () => {
+  it('rejects every other key and every non-member provider before any read', () => {
     for (const bad of [
       { agent: 'devin' }, { channel: 'ops' }, { limit: 10 }, { extra: 1 },
+      { provider: 'bogus' }, { provider: 'Devin' }, { provider: 7 }, { provider: null },
+      { provider: 'devin', agent: 'devin' },
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { runsDir: '/tmp' }, { home: '/tmp' },
     ]) expect(parseFleetAgentIdentitiesArgs(bad)).toBeNull();
   });
@@ -86,7 +90,7 @@ describe('fleet_agent_identities argument parsing', () => {
 
 describe('fleet_agent_identities reader', () => {
   it('joins the registry roster with seat participants and reports provenance', async () => {
-    const result = await readFleetAgentIdentities({
+    const result = await readFleetAgentIdentities({}, {
       registry: () => ({ status: 'ok', source: 'available', registry }),
       participants: async () => [participant],
     });
@@ -100,8 +104,31 @@ describe('fleet_agent_identities reader', () => {
     expect(result.generatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
+  it('narrows identities and participants to the provider while channels stay whole', async () => {
+    const claudeParticipant: Participant = { ...participant, participantId: 'seat-claude', provider: 'claude' };
+    const result = await readFleetAgentIdentities({ provider: 'devin' }, {
+      registry: () => ({ status: 'ok', source: 'available', registry }),
+      participants: async () => [participant, claudeParticipant],
+    });
+    expect(result).toMatchObject({ status: 'ok', source: 'available', provider: 'devin' });
+    expect(result.identities).toEqual(registry.identities);
+    expect(result.participants).toEqual([participant]);
+    expect(result.channels).toEqual(registry.channels);
+  });
+
+  it('reports an honest empty provider slice — never an invented roster', async () => {
+    const result = await readFleetAgentIdentities({ provider: 'claude' }, {
+      registry: () => ({ status: 'ok', source: 'available', registry }),
+      participants: async () => [participant],
+    });
+    expect(result).toMatchObject({ status: 'ok', source: 'available', provider: 'claude' });
+    expect(result.identities).toEqual([]);
+    expect(result.participants).toEqual([]);
+    expect(result.channels).toEqual(registry.channels);
+  });
+
   it('reports a missing registry as a verified-empty roster, not unavailable', async () => {
-    const result = await readFleetAgentIdentities({
+    const result = await readFleetAgentIdentities({}, {
       registry: () => ({ status: 'ok', source: 'missing', registry: { version: 1, identities: [], channels: [] } }),
       participants: async () => [],
     });
@@ -112,7 +139,7 @@ describe('fleet_agent_identities reader', () => {
   });
 
   it('passes an unreadable registry through as unavailable with its reason', async () => {
-    const result = await readFleetAgentIdentities({
+    const result = await readFleetAgentIdentities({}, {
       registry: () => ({ status: 'unavailable', reason: 'Agent identity registry is unreadable.' }),
       participants: async () => [participant],
     });
@@ -125,7 +152,7 @@ describe('fleet_agent_identities reader', () => {
   });
 
   it('reports a throwing participant read as unavailable, never an empty list', async () => {
-    const result = await readFleetAgentIdentities({
+    const result = await readFleetAgentIdentities({}, {
       registry: () => ({ status: 'ok', source: 'available', registry }),
       participants: async () => { throw new Error('seat store corrupt'); },
     });
@@ -138,7 +165,7 @@ describe('fleet_agent_identities reader', () => {
 
   it('deep-copies every record so the result cannot alias the stores', async () => {
     const mutable = structuredClone(registry);
-    const result = await readFleetAgentIdentities({
+    const result = await readFleetAgentIdentities({}, {
       registry: () => ({ status: 'ok', source: 'available', registry: mutable }),
       participants: async () => [structuredClone(participant)],
     });
@@ -153,7 +180,7 @@ describe('fleet_agent_identities reader', () => {
 });
 
 describe('fleet_agent_identities MCP tool', () => {
-  it('is advertised read-only beside the bus reads with no arguments', async () => {
+  it('is advertised read-only beside the bus reads with the provider filter', async () => {
     const client = await connect();
     const { tools } = await client.listTools();
     expect(tools.map(tool => tool.name)).toEqual([...FLEET_MCP_TOOL_NAMES]);
@@ -162,13 +189,21 @@ describe('fleet_agent_identities MCP tool', () => {
       readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
     });
     expect(tool?.description).toContain('no caller root, path or cwd is accepted');
+    expect(tool?.description).toContain('agents bus id list --provider');
     expect(tool?.inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
     expect(tool?.inputSchema.required).toBeUndefined();
-    expect(tool?.inputSchema.properties).toEqual({});
+    expect(tool?.inputSchema.properties).toEqual({
+      provider: {
+        type: 'string',
+        enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'],
+        description: expect.any(String),
+      },
+    });
   });
 
   it.each([
     [{ agent: 'devin' }], [{ channel: 'ops' }], [{ limit: 10 }], [{ extra: 1 }],
+    [{ provider: 'bogus' }], [{ provider: 7 }], [{ provider: 'devin', agent: 'devin' }],
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }], [{ runsDir: '/tmp' }], [{ home: '/tmp' }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const agentIdentities = vi.fn();
@@ -178,16 +213,23 @@ describe('fleet_agent_identities MCP tool', () => {
     expect(agentIdentities).not.toHaveBeenCalled();
   });
 
-  it('invokes the injected reader with no arguments and returns its projection', async () => {
+  it('invokes the injected reader with the parsed arguments and returns its projection', async () => {
     const payload = {
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
-      generatedAt: '2026-01-01T00:00:00.000Z', status: 'ok', source: 'available',
+      generatedAt: '2026-01-01T00:00:00.000Z', status: 'ok', source: 'available', provider: 'devin',
       identities: registry.identities, channels: registry.channels, participants: [participant],
     };
     const agentIdentities = vi.fn(async () => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), agentIdentities });
-    const { parsed } = await callIdentities(client);
-    expect(agentIdentities).toHaveBeenCalledWith();
+    const { parsed } = await callIdentities(client, { provider: 'devin' });
+    expect(agentIdentities).toHaveBeenCalledWith({ provider: 'devin' });
     expect(parsed).toEqual(payload);
+  });
+
+  it('invokes the injected reader with an empty object when no arguments are given', async () => {
+    const agentIdentities = vi.fn(async () => ({ status: 'ok' }));
+    const client = await connect({ status: async () => ({}), loop: async () => ({}), agentIdentities });
+    await callIdentities(client);
+    expect(agentIdentities).toHaveBeenCalledWith({});
   });
 });

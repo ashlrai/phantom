@@ -9,9 +9,9 @@
  * — without shelling out to `phm`.
  *
  * Two layers are covered: `callNativeTool` proves the gated pipeline —
- * the zero-argument schema that refuses every key before any store
- * read, the read-class KILL exemption and the shared secret scrub every
- * native result passes — while the read itself runs against the
+ * the provider-only schema that refuses every other key before any
+ * store read, the read-class KILL exemption and the shared secret scrub
+ * every native result passes — while the read itself runs against the
  * hermetic ASHLR_HOME/HOME exactly as `phm` resolves it: the registry
  * and seat-store roots stay server-owned and records are written
  * through the same `registerAgentIdentity`/`createAgentChannel` the CLI
@@ -62,20 +62,29 @@ function seedRegistry() {
 }
 
 describe('ashlr_agent_bus_identities registration', () => {
-  it('is a read-class native tool that takes no arguments', () => {
+  it('is a read-class native tool whose only argument is the provider filter', () => {
     expect(nativeToolSafety(NAME)).toBe('read');
     const tool = listNativeTools().find(candidate => candidate.name === NAME);
     expect(tool).toBeDefined();
-    expect(tool!.inputSchema).toEqual({
-      type: 'object', properties: {}, additionalProperties: false,
+    expect(tool!.inputSchema).toMatchObject({
+      type: 'object', additionalProperties: false,
+      properties: {
+        provider: {
+          type: 'string',
+          enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'],
+        },
+      },
     });
+    expect((tool!.inputSchema as { required?: unknown }).required).toBeUndefined();
   });
 });
 
 describe('ashlr_agent_bus_identities argument gates', () => {
-  it('refuses every key — filters, roots and limits alike — before any store read', async () => {
+  it('refuses every key but provider — filters, roots and limits alike — before any store read', async () => {
     for (const args of [
       { agent: 'devin' }, { channel: 'ops' }, { limit: 10 }, { extra: 1 },
+      { provider: 'bogus' }, { provider: 'Devin' }, { provider: 7 }, { provider: null },
+      { provider: 'devin', agent: 'devin' },
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { runsDir: '/tmp' }, { home: '/tmp' },
     ]) {
       const result = await callNativeTool(NAME, args);
@@ -127,6 +136,32 @@ describe('ashlr_agent_bus_identities read', () => {
     }]);
     // No seats.json under the stubbed HOME — a verified-empty participant list.
     expect(page['participants']).toEqual([]);
+  });
+
+  it('narrows the roster to one provider — the id list --provider parity', async () => {
+    seedRegistry();
+    const page = payload(await callNativeTool(NAME, { provider: 'devin' }));
+    expect(page['status']).toBe('ok');
+    expect(page['provider']).toBe('devin');
+    // devin recorded a devin runtime; comms registered no runtimes — the
+    // same agentIdentityRunsOnProvider verdict the CLI filter applies.
+    expect((page['identities'] as Record<string, unknown>[]).map(identity => identity['handle']))
+      .toEqual(['devin']);
+    // Channels carry no provider and stay whole context either way.
+    expect(page['channels']).toEqual([{
+      name: 'ops', members: ['devin', 'comms'], createdBy: 'devin',
+      createdAt: expect.any(Number),
+    }]);
+  });
+
+  it('reports an honest empty provider slice — never an invented roster', async () => {
+    seedRegistry();
+    const page = payload(await callNativeTool(NAME, { provider: 'claude' }));
+    expect(page['status']).toBe('ok');
+    expect(page['provider']).toBe('claude');
+    expect(page['identities']).toEqual([]);
+    expect(page['participants']).toEqual([]);
+    expect((page['channels'] as unknown[]).length).toBe(1);
   });
 
   it('keeps unavailable honest — an unreadable registry never reads as an empty roster', async () => {
