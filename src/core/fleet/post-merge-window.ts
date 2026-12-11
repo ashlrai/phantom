@@ -368,8 +368,15 @@ export function inspectPostMergeWindow(
       `This reverts commit ${canonicalMerge}`,
       `This reverts commit ${canonicalMerge}.`,
     ]);
+    // The fleet's own revert landings (the post-merge watch in host-merge.ts)
+    // squash-merge with a body line `Reverts <mergeSha> (PR #<n>) after the
+    // post-merge watch found it red: ...`, which the exact needles never
+    // match. A line opening `Reverts <full merge sha>` names that commit as
+    // reverted; the whole 40-hex sha plus the non-hex boundary keeps the
+    // match as deterministic as the needles above.
+    const revertShaReference = new RegExp(`^Reverts ${canonicalMerge}(?![0-9a-f])`, 'i');
     const reverted = history.find((commit) =>
-      commit.body.split('\n').some((line) => revertNeedles.has(line)));
+      commit.body.split('\n').some((line) => revertNeedles.has(line) || revertShaReference.test(line)));
     let adverse: PostMergeWindowAdverse | null = reverted
       ? {
           outcome: 'reverted',
