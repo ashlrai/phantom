@@ -418,14 +418,20 @@ export function joinDrift(org: Org, joins: readonly JoinRecord[]): JoinDrift[] {
  * `phm org show`/`plan`, and org.toml does not say which that is, so the
  * instruction stays honest rather than guessing one. A leader declaring no
  * machines — or no leader member at all — falls back to the bare phrase:
- * never a guessed computer.
+ * never a guessed computer. Every spelling names the conventional joins
+ * path too — `org/joins` under that machine's Phantom home, `~/.ashlr` by
+ * default — because a first-run member copying the record by hand otherwise
+ * has to discover where on the leader's computer the directory lives; the
+ * parenthetical is the documented default, not a claim about a relocated
+ * $ASHLR_HOME.
  */
 export function joinDeliveryDestination(org: Org): string {
   const machines = org.members.find((m) => m.id === org.leader)?.machines ?? [];
-  if (machines.length === 0) return "the leader's joins directory";
-  const named = machines.map((m) => (m.host === undefined ? m.id : `${m.id} (${m.host})`));
-  const where = named.length === 1 ? named[0]! : `one of the leader's machines (${named.join(', ')})`;
-  return `the leader's joins directory on ${where}`;
+  const where = machines.length === 0 ? '' :
+    ` on ${machines.length === 1
+      ? (machines[0]!.host === undefined ? machines[0]!.id : `${machines[0]!.id} (${machines[0]!.host})`)
+      : `one of the leader's machines (${machines.map((m) => (m.host === undefined ? m.id : `${m.id} (${m.host})`)).join(', ')})`}`;
+  return `the leader's joins directory${where} (~/.ashlr/org/joins/)`;
 }
 
 /**

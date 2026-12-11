@@ -465,9 +465,11 @@ are refused. Spending stays with each member; nothing here changes billing.
   the leader fix when the host likely changed. The
   record lands in `~/.ashlr/org/joins/`; copy another machine's record there to count it.
   The reply's `next` (and the text output's last line) names that copy step with the
-  record file's path and the leader's declared machine(s) — resolved from org.toml,
-  host included when declared — so a `--json` consumer gets the delivery instruction,
-  destination computer included, without re-running in text mode or looking the
+  record file's path, the leader's declared machine(s) — resolved from org.toml,
+  host included when declared — and the conventional joins path
+  (`~/.ashlr/org/joins/`, the documented default under that machine's Phantom
+  home), so a `--json` consumer gets the delivery instruction, destination
+  computer and folder included, without re-running in text mode or looking the
   leader's machine ids up in the file. When the leader joins on one of their own
   declared machines the record already sits in a leader joins directory, so `next`
   says the opt-in already counts there instead — naming the sibling machines only
