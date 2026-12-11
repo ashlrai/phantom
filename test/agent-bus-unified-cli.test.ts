@@ -831,6 +831,27 @@ describe('phm agents bus (unified)', () => {
       { topic: 'general', members: [{ member: 'agent:atlas', memberAgent: 'atlas', receivedAt: expect.any(Number) }] },
     ]);
     expect((await run(['channel', 'presence', 'release', '--topic', 'deploy'])).json.topics).toHaveLength(1);
+    // --frame prints the same snapshot as one bounded untrusted block, and
+    // --json carries it as framed beside the full result.
+    const framed = await run(['channel', 'presence', 'release', '--frame', 'claude']);
+    expect(framed.code).toBe(0);
+    expect(framed.json).toMatchObject({ status: 'ok', channel: 'release' });
+    expect(framed.json.framed).toContain('BEGIN UNTRUSTED AGENT BUS PRESENCE');
+    expect(framed.json.framed).toContain('#release:deploy  online=agent:nova(nova)');
+    expect(framed.json.framed).toContain('#release:general  online=agent:atlas(atlas)');
+    expect(framed.json.framed).toContain('topics=2');
+    expect(framed.json.framed).toContain('END UNTRUSTED AGENT BUS PRESENCE');
+    // A bad cli is a usage error; a refused read answers its own status and
+    // never frames an invented roster.
+    expect(await run(['channel', 'presence', 'release', '--frame', 'gemini'])).toMatchObject({ code: 2 });
+    const missed = await run(['channel', 'presence', 'missing', '--frame', 'claude']);
+    expect(missed).toMatchObject({ code: 1, json: { status: 'unknown-channel' } });
+    expect(missed.json).not.toHaveProperty('framed');
+    // Human output is the bare frame, not a JSON envelope.
+    const framedText: string[] = [];
+    expect(await runAgentsBusUnified(['channel', 'presence', 'release', '--frame', 'grok', '--root', root], t => framedText.push(t), () => {}, {})).toBe(0);
+    expect(framedText.join('\n')).toContain('BEGIN UNTRUSTED AGENT BUS PRESENCE');
+    expect(framedText.join('\n')).toContain('#release:deploy  online=agent:nova(nova)');
     // Offline clears the member; the transcript still shows no heartbeat rows.
     await run(['channel', 'heartbeat', 'release', '--from', 'atlas', '--state', 'offline']);
     expect((await run(['channel', 'presence', 'release', '--topic', 'general'])).json).toMatchObject({ topics: [] });

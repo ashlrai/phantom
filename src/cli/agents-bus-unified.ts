@@ -11,7 +11,7 @@ import {
 } from '../core/agents/bus-unified.js';
 import { PROVIDERS, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS, parseClaimKey, type WorkDispatch, type WorkJob, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { busWorkFeedExchangeMatcher, busWorkFeedHolderMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, busWorkJobResultSuffix, BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../core/agents/bus-work-feed-read.js';
-import { attachBusCliSession, busAgentView, detectBusCli, frameBusChannelList, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusHops, frameBusIdentities, frameBusInbox, frameBusShow, frameBusStatus, frameBusThread, frameBusWakes, frameBusWorkClaims, frameBusWorkFeed, frameBusWorkJobClaim, frameBusWorkMine, frameBusWorkStatuses, frameCommsBusRead, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
+import { attachBusCliSession, busAgentView, detectBusCli, frameBusChannelList, frameBusChannelPresence, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusHops, frameBusIdentities, frameBusInbox, frameBusShow, frameBusStatus, frameBusThread, frameBusWakes, frameBusWorkClaims, frameBusWorkFeed, frameBusWorkJobClaim, frameBusWorkMine, frameBusWorkStatuses, frameCommsBusRead, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
 import { BUS_WORK_STATUSES_LIMIT_MAX, listBusWorkStatuses } from '../core/agents/bus-statuses.js';
 import { BUS_WORK_CLAIM_STATES, BUS_WORK_CLAIMS_LIMIT_MAX, listBusWorkClaims } from '../core/agents/bus-work-claims-list.js';
 import { BUS_CLAIMS_LIST_LIMIT_MAX, busClaimExitCode, claimBusWorkJob, claimNextBusWorkJob, executeBusClaimBody, listBusClaims, newBusClaimOpId,
@@ -52,7 +52,7 @@ ashlr agents bus channel post <name> --text <text> [--kind note|context] [--from
 ashlr agents bus channel list [--agent <agent>] [--frame <cli>]
 ashlr agents bus channel read <name> [--topic <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--thread <t>] [--priority P0..P3] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claimKey>] [--repo <owner/name>] [--matched] [--after <cursor>] [--limit <1..100>] [--frame <cli>]
 ashlr agents bus channel heartbeat <name> --state online|offline [--topic <t>] [--from <agent>] [--id <id>]
-ashlr agents bus channel presence <name> [--topic <t>] [--member <agent>]
+ashlr agents bus channel presence <name> [--topic <t>] [--member <agent>] [--frame <cli>]
 ashlr agents bus handoff --to <agent> --task <job id> --prompt <text> [--from <agent>] [--priority ..] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus wake --to <agent> --reason <text> [--job <id>] [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>]
 ashlr agents bus send --provider <codex|devin|grok|claude> --to <allowlisted-id> --text <text> [--thread <id> | --task <id> | --org <id> --session <id>]
@@ -387,7 +387,15 @@ untrusted, expiring observation — never proof of identity, membership or
 authority — and reading needs no identity and no membership, the same
 rule channel read applies; a channel no registry entry carries answers
 unknown-channel, an unreadable store unavailable, never an empty
-snapshot passed off as "nobody is here".
+snapshot passed off as "nobody is here". --frame <cli> prints the same
+snapshot — every per-topic online-member line with its resolved handles,
+the topics count and the skipped-damage footer — as one bounded block
+marked untrusted under BEGIN/END UNTRUSTED AGENT BUS PRESENCE markers,
+the same scrub, flattening and 32 KiB clip bound every other bus --frame
+read applies with the cut stated, so a host can hand who-is-online to a
+CLI's next turn as data in a single block; --json carries it as framed
+beside the full snapshot, and a refused read answers its own status
+rather than an invented roster.
 follow streams that same addressed-inbox projection as JSONL — one
 {"type":"message",...} record per matching row carrying the inbox row's
 kind, priority, sender handle, channel, held/holder and job annotations
@@ -2060,13 +2068,17 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         // silently keep only the first ref, so the read refuses it outright.
         const members = p.values.get('--member');
         if (members !== undefined && members.length > 1) throw new UsageError('Duplicate --member.');
+        const frame = one('--frame');
+        if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
         const result = readAgentChannelPresence(arg, { topic: one('--topic'), member: members?.[0] }, options);
         if (result.status !== 'ok') return finish(result, '');
-        out(json ? JSON.stringify(result) : [
+        const lines = [
           ...result.topics.map(t => `#${result.channel}:${t.topic}  online=${t.members.map(m => `${m.member}${m.memberAgent === null ? '' : `(${m.memberAgent})`}`).join(',') || '-'}`),
           `topics=${result.topics.length}`,
           ...(result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : []),
-        ].join('\n'));
+        ];
+        if (frame) { out(json ? JSON.stringify({ ...result, framed: frameBusChannelPresence(frame as BusCli, lines) }) : frameBusChannelPresence(frame as BusCli, lines)); return 0; }
+        out(json ? JSON.stringify(result) : lines.join('\n'));
         return 0;
       }
     }

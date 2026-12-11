@@ -933,7 +933,16 @@ retained row the scan bypassed, so a partial snapshot never passes as
 complete. Reading needs no identity and no membership (membership gates
 posting only); an unknown channel is `unknown-channel`, an unreadable
 registry or store is reported — never an empty snapshot passed off as
-"nobody is here". `comms bus group presence --member` resolves its label
+"nobody is here". `--frame <cli>` prints the same snapshot — every
+per-topic online-member line with its resolved handles, the topics count
+and the skipped-damage footer — as one bounded block marked untrusted
+under BEGIN/END UNTRUSTED AGENT BUS PRESENCE markers, the same scrub,
+flattening and 32 KiB clip bound every other `agents bus` `--frame` read
+applies with the cut stated, so a host can hand who-is-online to a CLI's
+next turn as data in a single block; `--json` carries it as `framed`
+beside the full snapshot, and a refused read answers its own status
+rather than an invented roster. `comms bus group presence --member`
+resolves its label
 through the same identity-label rule on the room read's own page walk, so
 a room that is not a registered channel answers "is this member online"
 with the same filter the channel read applies. `fleet_bus_presence` (the
