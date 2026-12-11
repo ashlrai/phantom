@@ -315,7 +315,13 @@ count is the pending-id total alone.
 When the live thread passes its message or byte cap it archives the oldest
 half to `owner-thread-archive-<first>-<last>.json` beside it in the leader
 runs directory. Sequence numbers keep counting, and archived idempotency keys
-still dedupe replays.
+still dedupe replays. Archived inbound channel references still resolve:
+`send-owner` finds its reply target — and the channel ref that threads the
+answer — through the archives, and the hourly phone update
+(`phm fleet owner-live --apply`) threads each channel under the newest
+archived inbound the owner sent on it, so a Slack DM ref or Telegram reply
+id survives rotation instead of dropping the send to unthreaded — or, for
+Slack, to a refused delivery.
 
 ```sh
 phm fleet owner-history --limit 50 --json   # read-only; page back with --before <seq>
