@@ -39,5 +39,13 @@ export async function cmdFleetMergeQueueAge(args: string[]): Promise<number> {
       for (const row of report.blocked_conflicts) console.log(`Needs a person: #${row.number} (${row.reason})`);
     }
     return 0;
-  } catch { console.error('error: unable to read valid merge queue snapshot; use --help for its shape'); return 1; }
+  } catch {
+    // --json still answers with the report envelope: the same schema the
+    // success path emits, readOnly and an error reason, so a script never
+    // parses prose on stderr for the failure verdict — the contract the
+    // queue-* family already keeps.
+    if (json) console.log(JSON.stringify({ schema: 'fleet.merge-queue-age.v1', readOnly: true, error: 'unable to read valid merge queue snapshot' }));
+    console.error('error: unable to read valid merge queue snapshot; use --help for its shape');
+    return 1;
+  }
 }

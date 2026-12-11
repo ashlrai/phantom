@@ -59,7 +59,7 @@ it('exposes read-only JSON through the registered CLI and rejects malformed snap
   const dir = await mkdtemp(join(tmpdir(), 'merge-age-'));
   const path = join(dir, 'snapshot.json');
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
     const text = JSON.stringify({ prs: [pr(1)], queue: [{ ...entry(1, '2020-01-01T00:00:00Z'), requiredChecks: [{ name: 'Merge Gate', status: 'failure' }] }] });
     await writeFile(path, text);
@@ -71,6 +71,19 @@ it('exposes read-only JSON through the registered CLI and rejects malformed snap
       expect(await cmdFleetMergeAge(['--input', path])).toBe(1);
     }
     expect(await cmdFleetMergeAge(['--input', join(dir, 'missing')])).toBe(1);
+    // --json failure answers with the same typed envelope the unfed/
+    // skip-reasons family emits, not prose alone on stderr.
+    log.mockClear(); err.mockClear();
+    expect(await cmdFleetMergeAge(['--input', join(dir, 'missing'), '--json'])).toBe(1);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toEqual({
+      schema: 'fleet.merge-age.v1', readOnly: true, error: 'unable to read valid merge-age snapshot',
+    });
+    expect(String(err.mock.calls.at(-1)![0])).toBe('error: unable to read valid merge-age snapshot; use --help for its shape');
+    // Text mode still prints no stdout on failure — only the stderr sentence.
+    log.mockClear();
+    expect(await cmdFleetMergeAge(['--input', join(dir, 'missing')])).toBe(1);
+    expect(log).not.toHaveBeenCalled();
+    expect(String(err.mock.calls.at(-1)![0])).toBe('error: unable to read valid merge-age snapshot; use --help for its shape');
     for (const args of [[], ['--json'], ['--input'], ['--admin'], ['--input', path, '--json', '--json']]) expect(await cmdFleetMergeAge(args)).toBe(2);
     expect(await cmdFleetMergeAge(['--help'])).toBe(0);
     expect(typeof (await FLEET_SUBCOMMAND_LOADERS['merge-age']!()).cmdFleetMergeAge).toBe('function');

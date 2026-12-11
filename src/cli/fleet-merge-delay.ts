@@ -31,6 +31,11 @@ export async function cmdFleetMergeDelay(args: string[], deps: FleetMergeDelayDe
       `${r.repo}#${r.pr}: ${r.status}${r.stalledEnrollment ? ' (enrollment stalled)' : ''}; publication to enrollment: ${r.publicationToEnrollmentSeconds ?? 'unknown'} s; enrollment to merge: ${r.enrollmentToMergeSeconds ?? 'unknown'} s; total: ${r.publicationToMergeSeconds ?? 'unknown'} s; enrollment wait: ${r.enrollmentWaitSeconds ?? 'unknown'} s; merge wait: ${r.mergeWaitSeconds ?? 'unknown'} s`).join('\n') || 'No PR events found.');
     return 0;
   } catch {
+    // --json still answers with the report envelope: the same schema the
+    // success path emits, readOnly and an error reason, so a script never
+    // parses prose on stderr for the failure verdict — the contract the
+    // queue-* family already keeps.
+    if (json) out.log(JSON.stringify({ schema: 'fleet.merge-delay.v1', readOnly: true, error: 'unable to read a valid merge-delay event array' }));
     out.error('Cannot report merge delay: input must be a readable JSON event array with valid PRs and timestamps no later than now.');
     return 1;
   }
