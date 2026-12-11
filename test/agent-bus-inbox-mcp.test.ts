@@ -113,6 +113,7 @@ describe('ashlr_agent_bus_inbox argument gates', () => {
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },
       { inReplyTo: 'has space' }, { id: 'has space' }, { bodyKind: 'has space' },
       { key: 'bogus' }, { key: 'repo:' }, { key: 'has space' }, { key: 'path:o/n:../up' }, { key: 5 }, { key: '' },
+      { repo: 'has space' }, { repo: 'noslash' }, { repo: 'a/b/c' }, { repo: 'o/' }, { repo: '/n' }, { repo: 5 }, { repo: '' }, { repo: null },
     ]) {
       const result = await callNativeTool(NAME, { agent: 'worker-a', ...args });
       expect(result.isError, JSON.stringify(args)).toBe(true);
@@ -207,5 +208,43 @@ describe('ashlr_agent_bus_inbox read', () => {
     expect((byQueue['messages'] as { envelope: { id: string } }[]).map(m => m.envelope.id)).toEqual(['m-res']);
     const byMiss = payload(await callNativeTool(NAME, { agent: 'worker-a', key: 'repo:other/repo' }));
     expect((byMiss['messages'] as unknown[])).toHaveLength(0);
+  });
+
+  it('narrows to mail whose body provably scopes to the repo', async () => {
+    register('worker-a');
+    register('worker-b');
+    // A work.post naming the repo on its own slug — matched case-insensitively.
+    postMail('m-post', 'agent:worker-a', { body: { kind: 'work.post', jobId: 'RQ-1', title: 't', repo: 'O/N',
+      claimKeys: ['repo:o/n', 'path:o/n:src/**'] } });
+    // A work.result whose own claimKey is repo-scoped to the same repo.
+    postMail('m-res-repo', 'agent:worker-a', { body: { kind: 'work.result', jobId: 'RQ-1', claimKey: 'repo:o/n',
+      queueId: 'q', receiptId: 'r', outcome: 'complete' } });
+    // A work.result whose claimKey is queue-scoped names no repo — never matches.
+    postMail('m-res-queue', 'agent:worker-a', { body: { kind: 'work.result', jobId: 'RQ-2', claimKey: 'queue:RQ-9',
+      queueId: 'q', receiptId: 'r', outcome: 'complete' } });
+    // A work.post naming a different repo, a note, and mail to another agent.
+    postMail('m-post-other', 'agent:worker-a', { body: { kind: 'work.post', jobId: 'RQ-3', title: 't', repo: 'other/repo',
+      claimKeys: ['repo:other/repo'] } });
+    postMail('m-note', 'agent:worker-a', { body: { kind: 'note', text: 'no repo here' } });
+    postMail('m-other', 'agent:worker-b', { body: { kind: 'work.post', jobId: 'RQ-4', title: 't', repo: 'o/n' } });
+
+    const ids = (result: Record<string, unknown>) =>
+      (result['messages'] as { envelope: { id: string } }[]).map(m => m.envelope.id).sort();
+
+    // repo keeps the work.post naming it and the work.result whose
+    // repo-scoped claimKey names it; the queue-scoped result, the
+    // other-repo post, the note and worker-b's mail all stay out.
+    const byRepo = payload(await callNativeTool(NAME, { agent: 'worker-a', repo: 'o/n' }));
+    expect(byRepo['status']).toBe('ok');
+    expect(ids(byRepo)).toEqual(['m-post', 'm-res-repo']);
+
+    // The owner/name slug is case-insensitive on input as well as on the body.
+    const byRepoCase = payload(await callNativeTool(NAME, { agent: 'worker-a', repo: 'O/N' }));
+    expect(ids(byRepoCase)).toEqual(['m-post', 'm-res-repo']);
+
+    // A repo nothing scopes to is an honest empty page, never an error.
+    const byMiss = payload(await callNativeTool(NAME, { agent: 'worker-a', repo: 'absent/repo' }));
+    expect(byMiss['status']).toBe('ok');
+    expect(ids(byMiss)).toEqual([]);
   });
 });

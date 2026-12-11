@@ -1008,7 +1008,8 @@ post, so inbox and thread reads never show it as mail.
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>]
 [--topic <topic>]
 [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>]
-[--result <reserved|admitted|complete|failed>] [--key <claimKey>]`
+[--result <reserved|admitted|complete|failed>] [--key <claimKey>]
+[--repo <owner/name>]`
 returns one page of
 DMs, handoffs,
 posts in the agent's channels (minus its own and minus `group.presence`
@@ -1140,7 +1141,20 @@ v2 claim-key grammar `parseClaimKey` owns (wider than the
 printable-label bound — a `path:` glob may run to 256 chars and carry
 spaces), a malformed key is a usage error here and an `invalid` result
 inside the core read, and it counts in `matched` like every other
-filter.
+filter. `--repo` keeps only mail whose body provably scopes to one
+`owner/name` repo — the same `busBodyRepoMatch` verdict and
+`busWorkFeedRepoKey` normalization the work feed's `--repo`, work
+statuses `--repo`, `claim list --repo`, `claim-next --repo` and `work
+mine --repo` apply: a `work.post` body's own `repo` slug equal
+case-insensitively, or any claim key the body declares repo-scoped to
+it (a `repo:`, `path:` or `pr:` key; a `queue:` key names no repo and
+never matches) — so "which of my pending mail concerns this repo" is
+one filtered read on the addressed inbox, the mail-plane counterpart of
+the feed's per-job `--repo` join; bodies naming no repo — notes,
+contexts, statuses, wakes, handoffs, claimable work — never match, a
+value outside the owner/name slug grammar is a usage error here and an
+`invalid` result inside the core read, and it counts in `matched` like
+every other filter.
 `--matched` additionally reports `matched`, the true pending total — every
 row the same filters accept across the whole retained store, the same count
 `work mine`'s inbox section reports — while `messages` still caps at
