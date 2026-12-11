@@ -620,6 +620,10 @@ describe('getFleetLaneSnapshot (fixture)', () => {
   it('projects credit, queue depth, live jobs and merges per lane', async () => {
     const snapshot = await getFleetLaneSnapshot(fixtureOptions);
     expect(snapshot.schema).toBe('fleet.lanes.v1');
+    // The snapshot only reads queue, ledger, usage and budget sources — it
+    // writes nothing — so the report carries the readOnly marker the sibling
+    // fleet read reports set.
+    expect(snapshot.readOnly).toBe(true);
     expect(snapshot.generatedAt).toBe('2026-10-28T02:00:00.000Z');
     expect(snapshot.mergeWindowMinutes).toBe(60);
 
@@ -988,6 +992,7 @@ describe('GET /api/fleet/lanes', () => {
     expect(res.statusCode).toBe(200);
     const snapshot = JSON.parse(res.body) as FleetLaneSnapshot;
     expect(snapshot.schema).toBe('fleet.lanes.v1');
+    expect(snapshot.readOnly).toBe(true);
     expect(Array.isArray(snapshot.lanes)).toBe(true);
     // Default queue dir is absent under the isolated test HOME → honest nulls.
     expect(snapshot.sources.queue.state).toBe('missing');

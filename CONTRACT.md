@@ -98,7 +98,10 @@ The count is `null` unless the retained ledger provably covers the merge window.
 running counts in `status.json`. `healthy` requires a tick at or before report
 time and less than five minutes old, plus a nonempty lane map whose running
 counts are all nonnegative safe integers. `missing` means the reader obtained
-no file contents. Other snapshots are `degraded`.
+no file contents. Other snapshots are `degraded`. `FleetLaneSnapshot` carries
+`readOnly: true`: the projection only reads queue, ledger, usage and budget
+sources and writes nothing, matching the marker the sibling fleet read
+reports set on their --json envelopes.
 
 `parseReadyTsv` returns `unhintedRows` entries with `id`, `repo` and `tier`
 for validated lane-open dispatcher jobs. Its optional `routerQueue` argument

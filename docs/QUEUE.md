@@ -2065,7 +2065,8 @@ a held or drained lane has an unknown READY count — the total is unknown
 whether or not a lane is starved; with no starved lane and a known total it
 reports zero.
 The command exits 1 when a lane is starved. The same data is the `starved` object of the
-`fleet.lanes.v1` read (`phm fleet lanes --json`, `GET /api/fleet/lanes`): per lane
+`fleet.lanes.v1` read (`phm fleet lanes --json`, `GET /api/fleet/lanes`), whose envelope
+carries `readOnly: true` — the projection writes nothing: per lane
 `free_slots` (slot target minus running, 0 when held or drained), `ready_rows` and `starved_since`,
 plus read-level `open_rows` — the lane-open READY rows (no lane hint) the market
 may place on eligible executors that accept open work. Open supply keeps a free
