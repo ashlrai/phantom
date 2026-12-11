@@ -44,7 +44,8 @@ mobile, desktop, page, cli.
   `pendingOutbound` — the queued-outbound count folded from the same
   `ChannelsStatus` ledger `status` reports, measured or `unknown` when the
   ledger has no row for the channel (Slack keeps no queue ledger on this
-  surface; its unconfirmed send attempts stay under `slack status`).
+  surface; its send outcomes and claim-notice pass health stay under
+  `slack status`).
 - `cli`, `desktop`, and `page` are built in — `add` writes nothing and reports
   the existing path. `mobile` points at the `~/.ashlr/verse-remote.json`
   gateway file; it is never written by this command.
@@ -55,8 +56,12 @@ mobile, desktop, page, cli.
 one of `INBOUND_CHANNELS` and shares none of the `add` paths.
 
 - `slack status [--json]` parses `~/.ashlr/agent-network.toml` and
-  `~/.ashlr/comms.toml`, and reads the bounded `slack-bridge` journal under the
-  runs dir. It reports `phm_` reference names only, never a token value.
+  `~/.ashlr/comms.toml`, reads the bounded `slack-bridge` inbound journal and
+  folds the sibling `outbound.jsonl` observation journal into `outbound`
+  tallies — delivery outcomes (`sent`/`duplicate`/`uncertain`/`refused`) and
+  claim-notice pass statuses including the four store halts and thrown
+  errors, with `degraded` marking completed passes that recorded failed
+  notices. It reports `phm_` reference names only, never a token value.
 - `slack map [--topic <t>] [--snapshot <file>] [--json]` is a dry run: the
   topic/channel table, one topic's route, and the audience gates and send-policy
   verdict for an operator-supplied `{conversation, members}` snapshot.

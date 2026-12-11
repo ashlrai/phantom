@@ -45,6 +45,11 @@ function statusFixture(overrides: Partial<SlackBridgeStatus> = {}): SlackBridgeS
     teamIdentities: { slack: 2, total: 2 },
     comms: { confirmedByMason: true },
     journal: { state: 'ok', ingested: 3, ignored: 1, lastAt: '2026-11-13T18:28:00.000Z' },
+    outbound: {
+      state: 'ok', lastAt: '2026-11-13T18:29:00.000Z',
+      deliveries: { sent: 2, duplicate: 0, uncertain: 0, refused: 1 },
+      noticePasses: { completed: 3, degraded: 0, dryRun: 0, boardUnavailable: 0, ledgerUnavailable: 0, bindingsUnavailable: 0, prevUnavailable: 0, error: 0 },
+    },
     replies: { state: 'ok', answered: 3, unanswered: 0, oldestUnansweredAt: null, uncertainSends: 0, unverified: 0, uncertainRequests: 0, rejected: 0, futureDated: 0, unansweredSample: [], busFailed: 0, busFailedSample: [] },
     work: { asOf: null, inbox: 'ok', truncated: false, items: [] },
     ready: true,

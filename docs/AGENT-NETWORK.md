@@ -358,7 +358,7 @@ deleted and bot flags). Slack Connect, shared channels, guests, unknown
 bots and any member who is not an allowlisted team identity refuse; anything
 that cannot be proved stays a draft. Explicitly mapped DMs require the same authenticated membership proof. A durable intent precedes one post; uncertain outcomes are reconciled by client message ID through history, never blindly resent. Rate limits stop the bounded pass. Sends still unconfirmed surface as `slack-sends` items in `phm comms inbox` — the same send-store receipts `phm channels slack status` counts as `uncertainSends` — until a later pass proves or leaves them uncertain.
 
-Every delivery outcome — `sent`, `duplicate`, `uncertain` or `refused`, including refusals that never reach the send store — is journaled metadata-only (ids, timestamps, status and reason codes, the bus topic; never text or tokens) to `<runs>/slack-bridge/outbound.jsonl` beside the inbound `journal.jsonl`, and each claim-notice pass the `run` tick executes lands there as well. The self-improvement backlog folds recurring adverse cells — unproved or refused sends per topic and reason, halted or degraded notice passes — into work; healthy outcomes count as context only.
+Every delivery outcome — `sent`, `duplicate`, `uncertain` or `refused`, including refusals that never reach the send store — is journaled metadata-only (ids, timestamps, status and reason codes, the bus topic; never text or tokens) to `<runs>/slack-bridge/outbound.jsonl` beside the inbound `journal.jsonl`, and each claim-notice pass the `run` tick executes lands there as well. `phm channels slack status` folds the retained window into `outbound` tallies — per-outcome delivery counts and per-status notice-pass counts with the four store halts and thrown errors broken out — so refused sends and halting passes are visible on the same surface that reports inbound health; the unified inbox folds recurring adverse cells — unproved or refused sends per topic and reason, halted or degraded notice passes — into work items, and the self-improvement backlog folds the same cells into recurring pattern backlog; healthy outcomes count as context only.
 
 ```sh
 phm channels slack status --json
@@ -381,7 +381,10 @@ delivery does not add another request. Reads are bounded; `work.truncated` marks
 a partial list. The status line is a plain-text Slack attachment below the reply.
 
 `status` reports the config parse, bridge and workspace ids, `phm_` reference
-names (never values), journal counts and the next step. The journal read is a
+names (never values), inbound journal counts, the outbound journal tallies
+(`outbound.state`/`lastAt` plus per-status delivery and notice-pass counts —
+a degraded read reports verified-row floors with `skipped`/`projectionOmitted`
+markers, a missing journal measured zeroes) and the next step. The journal read is a
 bounded newest-first projection: when valid stored rows fall past it the
 report carries `journal.projectionOmitted`, the `ingested`/`ignored` and
 `replies` counts cover only the retained window, and the all-ignored `next`
