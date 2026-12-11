@@ -161,9 +161,11 @@ phm skills list --jobs --json
 One obvious path: `list` is read-only and needs no setup. It prints the newest
 revision of each skill, newest first.
 
-To see every skill fleet agents have (Claude Code and Codex user skills plus
-these learned cards), run `phm skills list --all --json`. The desktop Skills
-pane shows the same list. A source that cannot be read says `unknown`.
+To see every skill fleet agents have — the user skill directories of each
+agent tool (Claude Code, Codex, Devin, Cursor, GitHub Copilot, Windsurf,
+Kiro, Antigravity and the shared agents dir) plus these learned cards — run
+`phm skills list --all --json`. The desktop Skills pane shows the same list.
+A source that cannot be read says `unknown`.
 
 ```json
 {
