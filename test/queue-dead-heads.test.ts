@@ -124,6 +124,26 @@ describe('queue dead heads', () => {
     });
     expect(error).toHaveBeenCalledWith('fleet dead-heads: queue evidence unavailable');
   });
+  it('answers --json usage refusals with the report envelope on stdout', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // --json can sit after the flag that fails, so the envelope reads it off
+    // raw argv — the same rule fleet supply's work mode follows.
+    for (const args of [['--json', '--write'], ['--cap', '0', '--json'], ['--json', '--json']]) {
+      log.mockClear();
+      expect(await cmdFleetDeadHeads(args)).toBe(2);
+      expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({
+        schema: 'fleet.dead-heads.v1', readOnly: true, error: expect.stringContaining('dead-heads'),
+      });
+      expect(error).toHaveBeenCalled();
+    }
+    // Text mode keeps the refusal on stderr and prints nothing to stdout.
+    log.mockClear();
+    error.mockClear();
+    expect(await cmdFleetDeadHeads(['--write'])).toBe(2);
+    expect(log).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalled();
+  });
   it('discloses a cut jobs-ledger tail as ledgerTruncated in JSON and a note in text', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dead-heads-trunc-'));
     try {

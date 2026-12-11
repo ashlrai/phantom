@@ -935,6 +935,18 @@ describe('cmdFleetLaneStarve', () => {
     expect((await run(['--bogus'])).code).toBe(2);
     expect((await run(['--help'])).code).toBe(0);
   });
+  it('answers --json usage refusals with the report envelope on stdout', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // --json can sit after the flag that fails, so the envelope reads it off
+    // raw argv — the same rule fleet supply's work mode follows.
+    for (const args of [['--json', '--bogus'], ['--bogus', '--json'], ['--json', '--json']]) {
+      const { code, lines } = await run(args);
+      expect(code).toBe(2);
+      expect(JSON.parse(lines[0]!)).toMatchObject({
+        schema: 'fleet.lane-starve.v1', readOnly: true, error: expect.stringContaining('Usage: ashlr fleet lane-starve'),
+      });
+    }
+  });
   it('is registered', () => {
     expect(FLEET_SUBCOMMAND_LOADERS['lane-starve']).toBeTypeOf('function');
   });
