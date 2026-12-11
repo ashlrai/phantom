@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdImprove } from '../src/cli/improve.js';
-import { observeExperiment, EXPERIMENT_OBSERVE_SCHEMA } from '../src/core/improve/experiment-observe.js';
+import { observeExperiment, experimentMetricColumn, EXPERIMENT_OBSERVE_SCHEMA } from '../src/core/improve/experiment-observe.js';
 import {
   advanceExperiment,
   experimentJournalPath,
@@ -456,5 +456,104 @@ describe('phm improve experiment observe <id>', () => {
     const out = logs.join('\n');
     expect(out).toContain('sources merge_events=missing');
     expect(out).toContain('queue stamps unavailable — router-queue.md missing');
+  });
+});
+
+describe('experimentMetricColumn', () => {
+  it('resolves spellings that literally name a measured column', () => {
+    expect(experimentMetricColumn('merge-rate')).toBe('merge_rate');
+    expect(experimentMetricColumn('merge_rate')).toBe('merge_rate');
+    expect(experimentMetricColumn('Merge Rate')).toBe('merge_rate');
+    expect(experimentMetricColumn('held-merge-rate')).toBe('merge_rate');
+    expect(experimentMetricColumn('ci-first-pass-rate')).toBe('ci_first_pass_rate');
+    expect(experimentMetricColumn('ci_first_pass')).toBe('ci_first_pass_rate');
+    expect(experimentMetricColumn('ci pass rate')).toBe('ci_first_pass_rate');
+    expect(experimentMetricColumn('cost-usd-mean')).toBe('cost_usd_mean');
+    expect(experimentMetricColumn('mean cost usd')).toBe('cost_usd_mean');
+    expect(experimentMetricColumn('wall_s_mean')).toBe('wall_s_mean');
+    expect(experimentMetricColumn('wall-time-mean')).toBe('wall_s_mean');
+    expect(experimentMetricColumn('mean wall time')).toBe('wall_s_mean');
+  });
+
+  it('leaves names outside the registry unresolved — never a borrowed column', () => {
+    // The strategy doc's own example metric names evidence the jobs
+    // ledger does not carry.
+    expect(experimentMetricColumn('durable-completions-per-assignment')).toBeNull();
+    // Names that resemble a column but name a different statistic stay
+    // unresolved rather than borrowing an unrelated delta.
+    expect(experimentMetricColumn('cost-per-merge')).toBeNull();
+    expect(experimentMetricColumn('tokens-per-merge')).toBeNull();
+    expect(experimentMetricColumn('time-to-merge')).toBeNull();
+    expect(experimentMetricColumn('merge-rate-delta')).toBeNull();
+    expect(experimentMetricColumn('')).toBeNull();
+    expect(experimentMetricColumn('   ')).toBeNull();
+  });
+});
+
+describe('observeExperiment metric column resolution', () => {
+  it('reports metric_column and metric_delta for a recognized metric name', async () => {
+    journalCanary(); // fixture metric.name is 'merge-rate' -> merge_rate
+    writeJobs([
+      doneRow('RQ-C1', 'candidate'),
+      doneRow('RQ-C2', 'candidate', { cost_usd: 0.5, wall_s: 200 }),
+      doneRow('RQ-T1', 'control'),
+      doneRow('RQ-T2', 'control'),
+    ]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    expect(res.report.experiment.metric_column).toBe('merge_rate');
+    const arms = res.report.arms!;
+    expect(arms.metric_delta).not.toBeNull();
+    expect(arms.metric_delta!.column).toBe('merge_rate');
+    // The resolved row is the same object arms.deltas carries — the
+    // observedDelta candidate with its own denominators.
+    const mergeDelta = arms.deltas.find((d) => d.column === 'merge_rate')!;
+    expect(arms.metric_delta).toEqual(mergeDelta);
+    expect(arms.metric_delta!.delta).toBe(mergeDelta.delta);
+  });
+
+  it('resolves metric_column even when the jobs ledger did not read', async () => {
+    journalCanary();
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    expect(res.report.evidence.jobs_state).toBe('missing');
+    expect(res.report.arms).toBeNull();
+    // The column resolution is a property of the record's declared
+    // metric — it reports even with no arm evidence to delta over.
+    expect(res.report.experiment.metric_column).toBe('merge_rate');
+  });
+
+  it('reports metric_column null and metric_delta null for an unrecognized name', async () => {
+    journalCanary({ metric: { name: 'durable-completions-per-assignment', direction: 'increase', predictedDelta: 0.03 } });
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    expect(res.report.experiment.metric.name).toBe('durable-completions-per-assignment');
+    expect(res.report.experiment.metric_column).toBeNull();
+    expect(res.report.arms!.metric_delta).toBeNull();
+    // The per-column deltas still report — the caller's semantic choice
+    // is unchanged for names the registry does not recognize.
+    expect(res.report.arms!.deltas).toHaveLength(4);
+  });
+
+  it('prints the resolved column and the observedDelta candidate', async () => {
+    journalCanary();
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
+    const out = logs.join('\n');
+    expect(out).toContain('column=merge_rate');
+    expect(out).toContain('observedDelta candidate (merge_rate): 0 (n=1/1)');
+  });
+
+  it('prints column=unresolved and no observedDelta line for an unrecognized name', async () => {
+    journalCanary({ metric: { name: 'durable-completions-per-assignment', direction: 'increase', predictedDelta: 0.03 } });
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
+    const out = logs.join('\n');
+    expect(out).toContain('column=unresolved');
+    expect(out).not.toContain('observedDelta candidate');
   });
 });

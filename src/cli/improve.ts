@@ -778,7 +778,7 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
   const e = r.experiment;
   console.log(`${e.id} ${e.state} ${e.kind} permille=${e.candidatePermille} digest=${e.digest.slice(0, 12)} rows=${e.journalRows}`);
   if (!e.jobSurface) console.log(`  note: kind '${e.kind}' has no per-job dispatch surface — ab=/arm= labels are never stamped, so arm tallies stay empty by construction`);
-  console.log(`  metric=${e.metric.name} ${e.metric.direction} predictedDelta=${e.metric.predictedDelta} floor=${e.allocation.minCompletedPerArm}/arm`);
+  console.log(`  metric=${e.metric.name} ${e.metric.direction} predictedDelta=${e.metric.predictedDelta} column=${e.metric_column ?? 'unresolved'} floor=${e.allocation.minCompletedPerArm}/arm`);
   console.log(`  evidence jobs=${r.evidence.jobs_state}${r.evidence.jobs_truncated ? ' (truncated)' : ''} outcomes=${r.evidence.outcomes} labeled=${r.evidence.labeled_outcomes}`);
   const foldBits = [
     r.evidence.malformed_rows > 0 ? `malformed=${r.evidence.malformed_rows}` : null,
@@ -810,6 +810,12 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
     }
     for (const d of r.arms.deltas) {
       console.log(`  delta ${d.column}: candidate=${d.candidate ?? 'unknown'} control=${d.control ?? 'unknown'} diff=${d.delta ?? 'unknown'} (n=${d.candidate_n}/${d.control_n})`);
+    }
+    if (e.metric_column !== null) {
+      const md = r.arms.metric_delta;
+      const diff = md === null || md.delta === null ? 'unknown' : String(md.delta);
+      const ns = md === null ? 'unknown/unknown' : `${md.candidate_n}/${md.control_n}`;
+      console.log(`  observedDelta candidate (${e.metric_column}): ${diff} (n=${ns}) — windowComplete/guardrailBreaches stay caller-supplied`);
     }
     for (const c of r.arms.other) {
       console.log(`  other arm=${c.arm ?? 'null'}: jobs=${c.jobs} resolved=${c.resolved}`);
