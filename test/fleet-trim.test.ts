@@ -6,6 +6,9 @@ import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.j
 import { cmdFleetTrim, FLEET_TRIM_SCHEMA, trimFleet } from '../src/cli/fleet-trim.js';
 
 const SECRET = 'status-file-secret-do-not-print';
+const TICK = '2026-11-24T14:00:00.000Z';
+/** Sixty seconds after TICK: inside the two-minute freshness window. */
+const TEST_NOW = Date.parse('2026-11-24T14:01:00.000Z');
 const dirs: string[] = [];
 
 afterEach(async () => {
@@ -16,16 +19,19 @@ afterEach(async () => {
 const lane = (running: number, target: number, queued: number, held = false) => ({ running, target, queued, held, note: SECRET });
 const stats = (jobs: number, merged: number, merge_rate: number, empty_rate: number) => ({ jobs, merged, merge_rate, empty_rate, note: SECRET });
 
-function status(patch: { running?: number; cap?: number; lanes?: Record<string, unknown>; by_lane?: Record<string, unknown> } = {}) {
-  return {
+function status(patch: { running?: number; cap?: number; lanes?: Record<string, unknown>; by_lane?: Record<string, unknown>; last_tick?: string | null; schema?: string | null } = {}) {
+  const doc: Record<string, unknown> = {
     unrelated: SECRET,
     admission: { cap: patch.cap ?? 8, running: patch.running ?? 8, warnings: [SECRET] },
     lanes: patch.lanes ?? {},
     rollup_24h: { by_lane: patch.by_lane ?? {} },
   };
+  if (patch.schema !== null) doc.schema = patch.schema ?? 'dispatchd.status.v1';
+  if (patch.last_tick !== null) doc.last_tick = patch.last_tick ?? TICK;
+  return doc;
 }
 
-async function run(contents: unknown, args: string[]) {
+async function run(contents: unknown, args: string[], now = TEST_NOW) {
   const dir = await mkdtemp(join(tmpdir(), 'fleet-trim-'));
   dirs.push(dir);
   const path = join(dir, 'status.json');
@@ -33,7 +39,7 @@ async function run(contents: unknown, args: string[]) {
   await writeFile(path, text);
   const reader = vi.fn(async (_requested: string) => readFile(path, 'utf8'));
   const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-  const code = await cmdFleetTrim(args, reader);
+  const code = await cmdFleetTrim(args, reader, now);
   expect(reader).toHaveBeenCalledExactlyOnceWith(join(homedir(), '.ashlr-runs', 'queue', 'status.json'));
   expect(await readFile(path, 'utf8')).toBe(text);
   const printed = String(output.mock.calls[0]?.[0] ?? '');
@@ -102,6 +108,14 @@ describe('trimFleet', () => {
     expect(() => trimFleet(status({ lanes: { a: lane(1, 1, 0) }, by_lane: { a: stats(10, 0, 1.5, 0) } }))).toThrow();
     expect(() => trimFleet(status({ lanes: { a: { running: 0, target: 1, queued: 0 } } }))).toThrow();
   });
+
+  it('reports the snapshot freshness against the supplied clock', () => {
+    const fresh = trimFleet(status({ lanes: { a: lane(1, 1, 0) } }), TEST_NOW);
+    expect(fresh.statusAsOf).toBe(TICK);
+    expect(fresh.statusFresh).toBe(true);
+    expect(trimFleet(status({ last_tick: '2026-11-24T13:00:00.000Z', lanes: {} }), TEST_NOW).statusFresh).toBe(false);
+    expect(trimFleet(status({ lanes: {} })).statusFresh).toBeNull();
+  });
 });
 
 describe('ashlr fleet trim', () => {
@@ -124,9 +138,59 @@ describe('ashlr fleet trim', () => {
     const { code, printed } = await run(sample, ['--json']);
     expect(code).toBe(0);
     const body = JSON.parse(printed);
-    expect(body).toMatchObject({ schema: FLEET_TRIM_SCHEMA, readOnly: true });
+    expect(body).toMatchObject({
+      schema: FLEET_TRIM_SCHEMA, readOnly: true,
+      statusAsOf: TICK, statusFresh: true,
+    });
     expect(body.flagged.map((row: { flag: string }) => row.flag)).toEqual(['starved', 'wastes']);
     expect(body.suggestions).toEqual([{ lane: 'wasteful', from: 3, to: 2, line: 'SLOTS wasteful 3 -> 2' }]);
+  });
+
+  it('flags a stale dispatcher tick, keeps the last published flags and exits 2', async () => {
+    const stale = '2026-11-24T13:00:00.000Z';
+    const { code, printed } = await run(status({
+      last_tick: stale,
+      lanes: { starved: lane(0, 2, 4) },
+    }), []);
+    expect(code).toBe(2);
+    expect(printed).toBe([
+      'starved is starved: 4 queued, none running, the global cap is full.',
+      `Status snapshot is stale: last dispatcher tick ${stale}; flags above are the last published state, not live.`,
+    ].join('\n'));
+    const json = await run(status({ last_tick: stale, lanes: { starved: lane(0, 2, 4) } }), ['--json']);
+    expect(json.code).toBe(2);
+    const view = JSON.parse(json.printed);
+    expect(view.statusAsOf).toBe(stale);
+    expect(view.statusFresh).toBe(false);
+    expect(view.flagged).toHaveLength(1);
+  });
+
+  it('flags an untimestamped snapshot after the clean bill and exits 2', async () => {
+    const { code, printed } = await run(status({ last_tick: null }), []);
+    expect(code).toBe(2);
+    expect(printed).toBe([
+      'No lane is starved or wasting slots.',
+      'Status snapshot age unknown: status.json has no readable last_tick; flags above are the last published state.',
+    ].join('\n'));
+  });
+
+  it('rejects a future last_tick and holds the freshness boundary at two minutes', async () => {
+    const future = await run(status({ last_tick: '2026-11-24T14:02:00.000Z', lanes: { starved: lane(0, 2, 4) } }), []);
+    expect(future.code).toBe(2);
+    const edge = new Date(TEST_NOW - 120_000).toISOString();
+    const fresh = await run(status({ last_tick: edge, lanes: { starved: lane(0, 2, 4) } }), []);
+    expect(fresh.code).toBe(0);
+    expect(fresh.printed).not.toContain('Status snapshot');
+    const over = await run(status({ last_tick: new Date(TEST_NOW - 120_001).toISOString(), lanes: { starved: lane(0, 2, 4) } }), []);
+    expect(over.code).toBe(2);
+  });
+
+  it('treats a non-dispatchd document as not fresh even with a recent tick', async () => {
+    const { code, printed } = await run(status({ schema: 'other.v1' }), ['--json']);
+    expect(code).toBe(2);
+    const view = JSON.parse(printed);
+    expect(view.statusAsOf).toBe(TICK);
+    expect(view.statusFresh).toBe(false);
   });
 
   it('says so when nothing is flagged', async () => {
