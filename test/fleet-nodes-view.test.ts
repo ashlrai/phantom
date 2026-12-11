@@ -927,6 +927,27 @@ describe('phm nodes', () => {
     expect(peerRow).not.toContain('unverified caps');
   });
 
+  it('tags advertised caps that look like misspellings — on peer rows too', async () => {
+    // The join's capSuggestions warning is a one-shot reply and caps are
+    // frozen at join, so the fleet overview re-runs the same pure vocabulary
+    // check on every row's advertised lanes. It reads only the advertised
+    // names — no machine probe — so unlike the self-only checks it is exact
+    // for peers: node-b's `gkemini` claims a lane no job requires on THAT
+    // computer, evidence this machine's binary probes could never see.
+    const d: NodesCliDeps = { ...deps(tailnet([peer('node-b', true)]), registry([
+      node('node-a', { caps: ['claudee', 'build'] }),
+      node('node-b', { caps: ['gkemini', 'codex'] }),
+    ])) };
+    const { out } = await run([], d);
+    const [self, peerRow] = out.split('\n');
+    expect(self).toContain('lanes build,claudee | cap suggestions claudee->claude');
+    expect(peerRow).toContain('lanes codex,gkemini | cap suggestions gkemini->gemini');
+    vi.restoreAllMocks();
+    // --json stays the pure projection: the tag is a text annotation.
+    const json = await run(['--json'], d);
+    expect(json.out).not.toContain('cap suggestions');
+  });
+
   it('carries the tag into --can-take rows and keeps --json the pure projection', async () => {
     const d: NodesCliDeps = { ...deps(tailnet([]), registry([node('node-a', { caps: ['aider'] })])), cliBinaryDeps: { executable: () => false } };
     expect((await run(['--can-take', 'aider'], d)).out).toContain('unverified caps aider');

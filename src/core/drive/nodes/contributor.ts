@@ -4,6 +4,7 @@ import { isLocalModelCap, type OmlxLanePlan } from '../../local-runtime/omlx/mod
 import { compareReleaseVersions, isVersionCap, versionFromCaps, type DriftStatus } from './phm-version.js';
 import { joinHintCommand } from './commands.js';
 import { localLaneCaps, localLaneNodeState, type OmlxEndpointState } from './local-model-caps.js';
+import { capSpellSuggestions } from './cap-suggest.js';
 import { NODE_PROVIDERS, signedOutProviderCaps, type NodeProvider } from './provider-binary.js';
 import { actionableClaim, fencedJobsForNode, nodeCanAcceptWork, openJobsForNode } from './router.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
@@ -341,6 +342,23 @@ export interface ContributorLocalNode {
    *  re-join: the advertised cap serves again the moment the CLI signs
    *  back in. */
   signedOutLanes?: string[];
+  /** Advertised caps that look like misspellings of known lane names — the
+   *  same pure vocabulary check the join reply's `capSuggestions` and `phm
+   *  node status`'s `cap-suggest=` clause run (capSpellSuggestions). The
+   *  join warning is a one-shot reply and caps are frozen at join, so
+   *  without this field a `--caps` typo (`gkemini` for `gemini`) keeps
+   *  reading as a ready lane here forever: a job requiring the corrected
+   *  name will not route to the node. Derived by the pure projection from
+   *  the advertised names alone — no machine probe — so it marks every
+   *  record, live or expired, and an injected localNodes seam gets the same
+   *  map the real read does. The map's keys are the advertised names, each
+   *  valued with the known spelling it most likely meant; present only when
+   *  a near-miss exists, so an absent field reads "no suggestion" (exact
+   *  spellings, custom names and ambiguous near-ties never appear), never a
+   *  guessed verdict. Advice, not a gate: capability names are open, the
+   *  node stays as advertised, and the fix is a re-join `--caps` naming the
+   *  corrected spelling. */
+  capSuggestions?: Record<string, string>;
   /** The `phm-<version>` build the node advertised at join — observation
    *  metadata `lanes` filters out, surfaced here because the advertised cap
    *  is frozen at join and beats never re-stamp it: it is the drift read's
@@ -441,10 +459,15 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
     // caps before that filter drops it.
     const phmVersion = versionFromCaps(n.caps ?? []);
     const fenced = fencedJobsForNode(state, n);
+    const lanes = (n.caps ?? []).filter(c => !isVersionCap(c));
+    // The same pure spelling check the join reply's capSuggestions runs,
+    // derived from the advertised names alone — no probe — so a --caps typo
+    // keeps flagging on every read, live record or expired.
+    const capSuggestions = capSpellSuggestions(lanes);
     return {
       nodeId: n.nodeId,
       owners: [...(n.owners ?? [])],
-      lanes: (n.caps ?? []).filter(c => !isVersionCap(c)),
+      lanes,
       session: n.session,
       sessionLive,
       routingLive,
@@ -457,6 +480,7 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
       running: runningByNode.get(n.nodeId) ?? 0,
       ...(n.usage === undefined ? {} : { usage: n.usage }),
       ...(phmVersion === null ? {} : { phmVersion }),
+      ...(Object.keys(capSuggestions).length === 0 ? {} : { capSuggestions }),
       ...(n.slots === undefined ? {} : { slots: n.slots }),
       ...(n.slotsBound === undefined ? {} : { slotsBound: n.slotsBound }),
       ...(n.auth === undefined ? {} : { auth: n.auth }),

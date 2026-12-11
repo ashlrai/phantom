@@ -4514,7 +4514,17 @@ pair plus the leave+rejoin fix in text; a bare join's machine-detected caps
 are never checked. A fresh enqueue (`enqueued: true`) carries the same map
 for its `--requires` — an idempotent retry does not, since the stored spec
 governs routing — and text names each pair with the new-job-id remedy,
-because job ids are single-use and the stored requires cannot change. See
+because job ids are single-use and the stored requires cannot change. The
+standing reads re-run the same pure check so the one-shot warning cannot be
+the only flag: `phm node status`/`list` text annotates each affected node
+`cap-suggest=<typed>-><suggested>` (live and expired records alike — an
+expired node's rejoin restores the same caps), `phm nodes` tags each row
+`cap suggestions <typed>-><suggested>` including peers (the check reads only
+the advertised names, so it needs no machine probe), `phm nodes doctor`
+adds a non-blocking caveat per affected computer (never a gap — `ready`
+does not wait on a spelling guess), and `phm node contributor status`'s
+`localNodes` rows carry the map as `capSuggestions` in `--json` plus a
+`cap-suggest=` text clause. See
 [add a computer](docs/add-a-computer.md).
 
 ## Node route fleet footprint costs

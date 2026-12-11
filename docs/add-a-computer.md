@@ -102,7 +102,17 @@ advertises the corrected caps: a job requiring the corrected name will not
 route to a node still advertising the misspelling. Capability names are
 open, so the join stands as typed — the suggestion is advice for a likely
 typo, never a refusal, and exact known spellings, `phm-<version>` stamps,
-short prefixes and custom names never appear. A `phm-<version>` stamp in
+short prefixes and custom names never appear. The same vocabulary check
+re-runs on every standing read so the one-shot warning cannot be the only
+flag: `phm node status` and `phm node list` annotate the node's line
+`cap-suggest=<typed>-><suggested>` for live and expired records alike — an
+expired node's profile-restoring rejoin carries the same caps — `phm nodes`
+tags each affected row `cap suggestions <typed>-><suggested>` including
+peers (the check reads only the advertised names, so it needs no machine
+probe), `phm nodes doctor` adds a non-blocking caveat per affected computer
+(never a gap — `ready` does not wait on a spelling guess), and `phm node
+contributor status` carries the map as `capSuggestions` on each `localNodes`
+row plus a `cap-suggest=` text clause. A `phm-<version>` stamp in
 `--caps` is join-managed — the node always advertises the build it runs — so
 a requested spelling the advertisement does not carry is reported under
 `replacedVersionCaps` in `--json` and named in text, the same adjusted-input

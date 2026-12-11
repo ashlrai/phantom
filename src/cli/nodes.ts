@@ -1,5 +1,6 @@
 /** `phm nodes [--json] [--can-take <lane>]`: one read-only row per known computer. Thin: core/fleet/nodes-view.ts does the work. */
 import { validCap } from '../core/drive/nodes/state.js';
+import { capSpellSuggestions } from '../core/drive/nodes/cap-suggest.js';
 import { unverifiedCliCaps, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import { isLocalModelCap } from '../core/local-runtime/omlx/models.js';
 import { probeOmlxEndpoint, type OmlxEndpointDeps } from '../core/drive/nodes/local-model-caps.js';
@@ -43,6 +44,10 @@ One row per known computer: reachable or not, whether Phantom is running there,
 free memory, CPU headroom, lanes, free slots, running jobs, open work its live
 sessions could claim, the fenced work waiting behind cap, auth or decline
 fences and a plain-words state.
+Every row also names an advertised cap that looks like a misspelling of a
+known lane ("cap suggestions claudee->claude") — the same pure vocabulary
+check the join reply's capSuggestions runs; it reads only the advertised
+names, so unlike the self-only checks below it is exact for peer rows too.
 This computer's row also names advertised agent-CLI caps whose binary is not at
 Phantom's checked install paths (unverified caps ...) — the same live check
 phm node status/list re-run — and, when it advertises local-model caps while
@@ -76,7 +81,8 @@ peers' endpoints live on their own machines), which ashlrai repo clones
 exist and free disk. Fix
 lines and the "ready for jobs" verdict cover advertised lanes only — a lane
 the computer never advertised is listed but never counted as a gap; caveat
-lines name unverified sign-ins, ready lanes left unadvertised, and installed
+lines name unverified sign-ins, ready lanes left unadvertised, advertised caps
+that look like misspellings of known lanes, and installed
 community CLIs a re-join --caps could claim. A computer that never joined
 this pool gets the enrollment command as its one fix line (or one unknown
 line when this computer has no pool) instead of per-check unknowns.
@@ -120,6 +126,17 @@ function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>
     `disk free ${unknownOr(node.diskFreeBytes, bytes => `${(bytes / 1024 ** 3).toFixed(1)} GB`)}`,
     `CPU free ${unknownOr(node.cpuHeadroomPercent, percent => `${percent}%`)}`,
     `lanes ${unknownOr(node.lanes, lanes => lanes.join(',') || 'none')}`,
+    // Advertised caps that near-miss a known lane spelling — the same pure
+    // vocabulary check the join reply's capSuggestions and `phm node status`'s
+    // cap-suggest= clause run. It reads only the advertised names, so unlike
+    // the self-only machine checks it is exact for peer rows too: a peer's
+    // typo'd cap claims a lane no job requires on that computer, and this
+    // machine's binary probes could never see it.
+    ...(() => {
+      if (node.lanes === UNKNOWN) return [];
+      const pairs = Object.entries(capSpellSuggestions(node.lanes)).map(([typed, fix]) => `${typed}->${fix}`);
+      return pairs.length === 0 ? [] : [`cap suggestions ${pairs.join(',')}`];
+    })(),
     // This computer's advertised agent-CLI caps re-checked against the
     // binaries actually present — the join's unverifiedCaps warning is a
     // one-shot reply, so without this tag a cap installed nowhere would read

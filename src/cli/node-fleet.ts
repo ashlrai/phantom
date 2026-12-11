@@ -455,6 +455,29 @@ async function statusSignedOutCaps(
   return out.size > 0 ? out : undefined;
 }
 
+/** nodeId -> the misspelling suggestions `capSpellSuggestions` derives from a
+ * node's advertised caps — the same pure vocabulary check the join reply and
+ * the enqueue reply run, re-run on every status/list so a `--caps` typo
+ * keeps flagging after the one-shot join warning scrolls away. Unlike the
+ * live re-checks (unverifiedCaps, signedOutCaps) this reads only the
+ * advertised names against the finite known-lane vocabulary — no machine
+ * probe — so it is exact for every node in the registry, live or expired
+ * (an expired node's profile-restoring rejoin carries the same caps, typo
+ * included), and costs nothing. Returns undefined when nothing suggests so
+ * callers can omit the annotation entirely. */
+async function statusCapSuggestions(
+  nodes: readonly { nodeId?: unknown; caps?: unknown }[],
+): Promise<Map<string, Record<string, string>> | undefined> {
+  const { capSpellSuggestions } = await import('../core/drive/nodes/cap-suggest.js');
+  const out = new Map<string, Record<string, string>>();
+  for (const n of nodes) {
+    if (typeof n.nodeId !== 'string' || !Array.isArray(n.caps)) continue;
+    const suggestions = capSpellSuggestions(n.caps.filter((c): c is string => typeof c === 'string'));
+    if (Object.keys(suggestions).length > 0) out.set(n.nodeId, suggestions);
+  }
+  return out.size > 0 ? out : undefined;
+}
+
 /** nodeId -> the local-model lane staleness verdict for a live node whose
  * advertised omlx caps the machine's current lane plan no longer produces —
  * the same `localLaneNodeState` read `phm node lanes` prints per node and
@@ -614,6 +637,10 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
    * machine, live-probed — the sign-in half of the unverifiedCaps honesty
    * check. */
   signedOutCaps?: ReadonlyMap<string, readonly string[]>;
+  /** nodeId -> the capSpellSuggestions map for advertised caps that near-miss
+   * a known lane spelling — the pure re-run of the join reply's one-shot
+   * capSuggestions warning. */
+  capSuggestions?: ReadonlyMap<string, Record<string, string>>;
   /** nodeId -> the local-model lane staleness verdict ('differs'/'stale')
    * for a live node whose advertised omlx caps the current lane plan no
    * longer produces — the same read `phm node lanes` prints per node. */
@@ -1115,6 +1142,23 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       const row = notes?.drift?.nodes.find(n => n.nodeId === nodeId);
       return row !== undefined && row.status !== 'current' ? ` phm=${row.status}` : '';
     };
+    // The join's capSuggestions warning is the same one-shot class: a --caps
+    // name that near-misses a known lane (`gkemini` for `gemini`) advertises
+    // a capability no job requires, and caps are frozen at join — the node
+    // reads ready while the intended lane silently takes nothing. Status
+    // re-runs the same pure vocabulary check on every read (no machine
+    // probe, so it is exact for live and expired records alike) and names
+    // each suspect's likely spelling. The clause carries the consequence
+    // and the fix like unverifiedFor: a job requiring the corrected name
+    // will not route here until the node rejoins --caps naming it — and,
+    // like the join, the advertisement stands as typed because capability
+    // names are open. Text only like the other notes.
+    const suggestFor = (nodeId: string): string => {
+      const suggestions = notes?.capSuggestions?.get(nodeId);
+      if (suggestions === undefined) return '';
+      const pairs = Object.entries(suggestions).map(([typed, fix]) => `${typed}->${fix}`).join(',');
+      return ` cap-suggest=${pairs} — a job requiring the corrected name will not route here; if one was meant, rejoin --caps naming it (capability names are open — the node stays as advertised)`;
+    };
     // The join's unverifiedCaps warning is a one-shot reply field — nothing
     // stores it — so an advertised agent-CLI cap whose binary is missing would
     // read as ready forever. Status re-checks file presence live (the same
@@ -1258,7 +1302,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         + `${fleetLive.reduce((s, n) => s + n.routerSlots!.running, 0)} running, `
         + `${fleetLive.reduce((s, n) => s + n.routerSlots!.reserved, 0)} reserved`;
     const lines = [`Owner scope: ${scope}`,
-      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${usageText(n.usage)} auth=${n.auth} slots=${slotsText(n)}${n.live && n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`}${fencedFor(n)} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${endpointFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
+      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${usageText(n.usage)} auth=${n.auth} slots=${slotsText(n)}${n.live && n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`}${fencedFor(n)} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${suggestFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${endpointFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
       ...(fleet === null ? [] : [fleet]),
       ...jobs.map(j => {
         // A secrets job awaiting a taker — pending, or running on a claim no
@@ -2496,6 +2540,14 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const signedOutCaps = !json && (verb === 'status' || verb === 'list') && Array.isArray(out['nodes'])
       ? await statusSignedOutCaps(out['nodes'] as { nodeId?: unknown; caps?: unknown }[], deps.providerStates)
       : undefined;
+    // status/list re-run the join's capSpellSuggestions vocabulary check on
+    // the advertised caps — the join warning is a one-shot reply, so a --caps
+    // typo would otherwise keep reading as a ready lane forever. Pure: no
+    // machine probe, exact for every node live or expired. Text only, like
+    // unverifiedCaps: --json consumers already get caps per node.
+    const capSuggestions = !json && (verb === 'status' || verb === 'list') && Array.isArray(out['nodes'])
+      ? await statusCapSuggestions(out['nodes'] as { nodeId?: unknown; caps?: unknown }[])
+      : undefined;
     // status/list mark a live node whose advertised local-model caps the
     // machine's current lane plan no longer produces — caps are join-time
     // state and no beat re-derives them, so a node that joined before
@@ -2550,7 +2602,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       : undefined;
     console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out,
       ...(NODE_FLEET_READ_ONLY.has(verb) ? { readOnly: true } : {}) })
-      : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, signedOutCaps, laneStale, laneEndpoint, staleBeats, authBeats, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
+      : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, signedOutCaps, capSuggestions, laneStale, laneEndpoint, staleBeats, authBeats, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
     if (joinWatch !== null) {
       // The join printed its session; now hold it live exactly like
       // `phm node beat --watch` — same loop, same fresh capacity/host-stats

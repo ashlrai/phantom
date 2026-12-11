@@ -1335,7 +1335,20 @@ No public broker is deployed, so the command is a plan, not a service:
   the provider's own login (`codex login`, `claude auth login`), not a
   re-join — and the field is absent when every provider lane's sign-in
   reads `ok`, `unknown` or was never probed: a check that could not
-  complete is never a verdict. `phmVersion` carries the `phm-<version>`
+  complete is never a verdict. `capSuggestions` carries the same
+  spelling check the join reply's `capSuggestions` runs — a map from each
+  advertised cap that near-misses a known lane spelling to the likely one
+  (`claudee` -> `claude`) — re-derived on every read from the advertised
+  names alone (no machine probe), so a `--caps` typo keeps flagging on the
+  standing surfaces the way `unverifiedCaps`/`signedOutLanes` keep flagging
+  their checks: `phm node status`/`list` print it as `cap-suggest=`, `phm
+  nodes` as a `cap suggestions` row tag (peers included — the check needs
+  no probe), `phm nodes doctor` as a non-blocking caveat, and this field on
+  `localNodes` rows here. The field is absent when nothing suggests — exact
+  known spellings, `phm-<version>` stamps, short prefixes, custom names and
+  ambiguous near-ties never appear — and it is advice, never a gap: a job
+  requiring the corrected name will not route to the node, and the fix is a
+  re-join `--caps` naming it. `phmVersion` carries the `phm-<version>`
   build the node advertised at join — the cap `lanes` filters out as
   observation metadata — and `drift` reads that frozen cap against the
   running build the `phm` verdict reports: present only for a confirmed
