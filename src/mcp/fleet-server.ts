@@ -1768,7 +1768,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_trim',
-      description: 'Read lanes that are starved (queued, none running, global cap full) or waste slots (low merge rate or high empty rate), with SLOTS suggestions. Advisory only; applies no target or hold change.',
+      description: 'Read lanes that are starved (queued, none running, global cap full) or waste slots (low merge rate or high empty rate), with SLOTS suggestions. The verdict needs a fresh status.json last_tick (two-minute window); statusAsOf/statusFresh report the snapshot\'s age — a stale or untimestamped snapshot is flagged as the last published state, never hidden. Advisory only; applies no target or hold change.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations,
     },

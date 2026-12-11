@@ -2008,6 +2008,11 @@ has no phantom room, so `fleet admission --details`, `fleet lane-idle`, `fleet l
 and the bottleneck ideas
 all measure "under target", "full" and "starved" against it. `fleet trim`'s
 `SLOTS` suggestion still retunes the configured target it would change.
+`fleet trim`'s verdict needs the same fresh `status.json`: `last_tick` must
+parse, not be in the future, and be within two minutes of now — the same
+freshness rule `fleet starved` applies. `--json` carries `statusAsOf` and
+`statusFresh`; a stale or untimestamped snapshot is still reported, flagged
+never live, with the same caveat line last, and the command exits 2.
 
 `ashlr fleet idle-lanes` takes the newest event for each lane at or before
 report time from the bounded tails of `metrics/jobs.jsonl` and the legacy
