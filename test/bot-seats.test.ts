@@ -219,11 +219,13 @@ it('CLI handoffs plans the whole roster read-only and reports an empty roster', 
   const out: string[] = [], emit = (text: string) => out.push(text);
   expect(await runBotsCli(['handoffs', '--json'], emit, o.home)).toBe(0);
   expect(JSON.parse(out.pop()!)).toEqual({ schema: 'phantom-bot-handoffs-plan.v1', apply: false,
-    seats: [{ seatId: 'helper', participantId: 'helper', state: 'active', eligible: false, handoffs: [] }] });
+    seats: [{ seatId: 'helper', participantId: 'helper', state: 'active', eligible: false, handoffs: [] }],
+    notices: { status: 'missing' } });
   expect(await readdir(o.root)).toEqual(['seats.json']);
   await rm(join(o.root, 'seats.json'));
   expect(await runBotsCli(['handoffs', '--json'], emit, o.home)).toBe(0);
-  expect(JSON.parse(out.pop()!)).toEqual({ schema: 'phantom-bot-handoffs-plan.v1', apply: false, seats: [] });
+  expect(JSON.parse(out.pop()!)).toEqual({ schema: 'phantom-bot-handoffs-plan.v1', apply: false, seats: [],
+    notices: { status: 'missing' } });
 });
 it('fences source releases to the lease generation and still releases the current holder', async () => {
   const o = await fixture();

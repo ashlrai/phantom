@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { filterSeatHandoffsPlan, planSeatHandoffs, seatHandoffFeedCitation, type QuotaEvidence, type SeatHandoffsFilter, type SeatHandoffsPlan, type SeatOptions } from '../src/core/bots/seats.js';
+import { filterSeatHandoffsPlan, planSeatHandoffs, readSeatHandoffsPlan, seatHandoffFeedCitation, type QuotaEvidence, type SeatHandoffsFilter, type SeatHandoffsPlan, type SeatOptions } from '../src/core/bots/seats.js';
 import { acquireCoordination, teamClaimKey } from '../src/core/agents/claim-store.js';
 import type { BusWorkFeedReadResult } from '../src/core/agents/bus-work-feed-read.js';
 import { runBotsCli } from '../src/cli/bots.js';
@@ -256,6 +256,90 @@ it('cites feed jobs a live team claim provably blocks, matching claim list --job
     readFeed: () => ({ status: 'unavailable', asOf: iso(realNow) }) });
   expect(blind(teamKey)).toEqual([]);
   expect(blind('path:ashlrai/phantom:src/**')).toEqual([]);
+});
+
+it('joins the journaled notice-debt ledger into the handoffs plan read', async () => {
+  const { o, root } = await fixture();
+  // The fixture journals old-handoff for idler with no receipts file, so both
+  // channels are owed — the same ledger work mine and the inbox seats source read.
+  const plan = await readSeatHandoffsPlan({}, o);
+  expect(plan.notices).toMatchObject({ status: 'ok', skipped: 0 });
+  const owed = plan.notices?.status === 'ok' ? plan.notices.owed : [];
+  expect(owed).toHaveLength(1);
+  expect(owed[0]).toMatchObject({ handoffId: 'old-handoff', seatId: 'idler',
+    work: { kind: 'bus-claim', ref: 'pr:o/r#9' }, owed: ['bus', 'owner'] });
+  // A confirmed receipt retires its channel; the failed one stays owed with
+  // its last recorded status.
+  await writeFile(join(root, 'handoff-notices.json'), JSON.stringify({ 'old-handoff': { bus: 'posted', owner: 'failed' } }));
+  const partial = await readSeatHandoffsPlan({}, o);
+  const partialOwed = partial.notices?.status === 'ok' ? partial.notices.owed : [];
+  expect(partialOwed).toHaveLength(1);
+  expect(partialOwed[0]).toMatchObject({ owed: ['owner'], owner: 'failed' });
+  // Both channels confirmed retires the record from the debt ledger entirely.
+  await writeFile(join(root, 'handoff-notices.json'), JSON.stringify({ 'old-handoff': { bus: 'posted', owner: 'sent' } }));
+  const settled = await readSeatHandoffsPlan({}, o);
+  expect(settled.notices?.status === 'ok' ? settled.notices.owed : ['x']).toEqual([]);
+});
+
+it('narrows the joined notice ledger by seat and held-work filters only', async () => {
+  const { o, root } = await fixture();
+  // A second journaled record for reviewer exercises participant-label seat
+  // matching on the debt side alongside the idler bus-claim record.
+  const record = { schema: 'phantom-bot-handoff.v1', handoffId: 'rev-handoff', seatId: 'reviewer',
+    work: { kind: 'node-job', ref: 'job-77' }, done: 'unknown', left: 'unknown', branch: null, pr: null, createdAt: iso() };
+  await writeFile(join(root, 'handoffs.jsonl'),
+    `${JSON.stringify({ schema: 'phantom-bot-handoff.v1', handoffId: 'old-handoff', seatId: 'idler', work: { kind: 'bus-claim', ref: 'pr:o/r#9' }, done: 'unknown', left: 'unknown', branch: null, pr: null, createdAt: iso() })}\n${JSON.stringify(record)}\n`);
+  const owedIds = (plan: SeatHandoffsPlan) => plan.notices?.status === 'ok' ? plan.notices.owed.map(n => n.handoffId) : [];
+  // --seat matches the seat id or the bus participant label, the same rule
+  // the pending records obey — resolved through the roster, not the slice.
+  expect(owedIds(await readSeatHandoffsPlan({ seat: 'idler' }, o))).toEqual(['old-handoff']);
+  expect(owedIds(await readSeatHandoffsPlan({ seat: 'rev-bot' }, o))).toEqual(['rev-handoff']);
+  expect(owedIds(await readSeatHandoffsPlan({ seat: 'helper' }, o))).toEqual([]);
+  // Record filters decide on the held-work ref: --key overlaps the bus-claim
+  // ref on claimKeysOverlap, --contains matches the node-job ref text, --job
+  // cites a node-job by equality and a bus-claim only through the feed —
+  // absent a citation it never matches, so pr:o/r#9 as a job id stays out.
+  expect(owedIds(await readSeatHandoffsPlan({ key: 'pr:o/r#9' }, o))).toEqual(['old-handoff']);
+  expect(owedIds(await readSeatHandoffsPlan({ contains: 'job-77' }, o))).toEqual(['rev-handoff']);
+  expect(owedIds(await readSeatHandoffsPlan({ job: 'job-77' }, o))).toEqual(['rev-handoff']);
+  expect(owedIds(await readSeatHandoffsPlan({ job: 'pr:o/r#9' }, o))).toEqual([]);
+  // Seat-posture predicates select pending-work seats and never narrow debt:
+  // idler and reviewer owe their notices whether or not the state filter
+  // keeps their seats in the plan slice.
+  const byState = await readSeatHandoffsPlan({ state: 'active' }, o);
+  expect(byState.seats.map(s => s.seatId)).toEqual(['reviewer']);
+  expect(owedIds(byState)).toEqual(['old-handoff', 'rev-handoff']);
+  const byPending = await readSeatHandoffsPlan({ pending: true }, o);
+  expect(owedIds(byPending)).toEqual(['old-handoff', 'rev-handoff']);
+});
+
+it('reports missing and unreadable notice ledgers honestly, never empty debt', async () => {
+  const { o, root } = await fixture();
+  // No journal at all: no handoff was ever applied, so no notice can be owed.
+  await rm(join(root, 'handoffs.jsonl'));
+  expect(await readSeatHandoffsPlan({}, o).then(p => p.notices)).toEqual({ status: 'missing' });
+  // A receipts file that is not the plain object saveReceipts writes degrades
+  // the whole ledger read — unknown stays unknown, never an empty owed list.
+  const { o: o2, root: root2 } = await fixture();
+  await writeFile(join(root2, 'handoff-notices.json'), '[]');
+  expect(await readSeatHandoffsPlan({}, o2).then(p => p.notices)).toEqual({ status: 'unavailable' });
+});
+
+it('CLI handoffs carries the notice-debt ledger in JSON and frame', async () => {
+  const { home } = await fixture();
+  const out: string[] = [], emit = (text: string) => out.push(text);
+  expect(await runBotsCli(['handoffs', '--json'], emit, home)).toBe(0);
+  const body = JSON.parse(out.pop()!);
+  expect(body.notices).toMatchObject({ status: 'ok', skipped: 0 });
+  expect(body.notices.owed.map((n: { handoffId: string }) => n.handoffId)).toEqual(['old-handoff']);
+  // --seat narrows the ledger the same way it narrows pending records.
+  expect(await runBotsCli(['handoffs', '--seat', 'helper', '--json'], emit, home)).toBe(0);
+  expect(JSON.parse(out.pop()!).notices.owed).toEqual([]);
+  // The framed read marks the same debt under BOT SEATS markers.
+  expect(await runBotsCli(['handoffs', '--frame', 'claude'], emit, home)).toBe(0);
+  const framed = out.join('\n');
+  expect(framed).toContain('notice id=old-handoff');
+  expect(framed).toContain('notices=owed:1');
 });
 
 it('keeps the read filters off the other bots verbs', async () => {

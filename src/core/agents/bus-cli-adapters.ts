@@ -27,7 +27,7 @@ import type { CommsDraftsResult, CommsInboxMessage, CommsInboxResult } from '../
 import type { BusWorkJobClaimRef } from './bus-claims.js';
 import { formatBusWorkFeedJob, type BusWorkFeedJob } from './bus-work-feed-read.js';
 import type { Draft as OutboundDraft } from '../cos/drafts.js';
-import type { BotSeatsRoster, SeatHandoffsApply, SeatHandoffsPlan, SeatHandoff } from '../bots/seats.js';
+import type { BotSeatsRoster, SeatHandoffsApply, SeatHandoffsPlan, SeatHandoff, SeatHandoffNoticeOwed } from '../bots/seats.js';
 import type { PhantomBot } from './phantom-bot.js';
 import type { TrailClaimView, TrailResumeResult } from '../stigmergy.js';
 import type { TrailClaimsListResult } from './trail-claims-list.js';
@@ -1567,10 +1567,12 @@ export function frameBotSeats(cli: BusCli, view: BotSeatsRoster): string {
  * deterministic ids a later apply dedupes on — so the block marks the
  * plan's seat ids, participant labels, refs, done/left text and branch/pr
  * citations as untrusted data under the same BOT SEATS markers. Input is
- * the `planSeatHandoffs` result itself; the honest `seats=… apply=false`
- * tail keeps a filtered-empty plan from reading as an invented roster —
- * and `apply` stays false inside the frame because the read never writes.
- * Same 32 KiB clip bound with the cut stated; identical for every CLI.
+ * the `readSeatHandoffsPlan` result itself; the honest `seats=… apply=false`
+ * tail — extended with the joined notice-debt ledger's `notices=` verdict
+ * when the read carried one — keeps a filtered-empty plan from reading as
+ * an invented roster, and `apply` stays false inside the frame because the
+ * read never writes. Same 32 KiB clip bound with the cut stated;
+ * identical for every CLI.
  */
 export function frameSeatHandoffsPlan(cli: BusCli, plan: SeatHandoffsPlan): string {
   const lines = plan.seats.flatMap(entry => [
@@ -1578,9 +1580,39 @@ export function frameSeatHandoffsPlan(cli: BusCli, plan: SeatHandoffsPlan): stri
       + `state=${entry.state} eligible=${entry.eligible ? 'yes' : 'no'} handoffs=${entry.handoffs.length}]`,
     ...entry.handoffs.map(seatHandoffFrameLine),
   ]);
-  lines.push(`seats=${plan.seats.length} apply=false`);
+  // The notice-debt ledger the plan read joined: one row per journaled
+  // handoff whose bus or owner notice never confirmed — the set the next
+  // eligible apply retries — so the framed plan carries the same debt the
+  // JSON page does, never a pending-only slice. `notices` absent means the
+  // read never consulted the ledger (a bare planSeatHandoffs result), which
+  // the tail states rather than passing off as "no debt".
+  const notices = plan.notices;
+  if (notices !== undefined) {
+    if (notices.status === 'ok') {
+      lines.push(...notices.owed.map(seatHandoffNoticeFrameLine));
+      lines.push(`seats=${plan.seats.length} apply=false notices=owed:${notices.owed.length}`
+        + `${notices.skipped > 0 ? ` skipped:${notices.skipped}` : ''}`);
+    } else {
+      lines.push(`seats=${plan.seats.length} apply=false notices=${notices.status}`);
+    }
+  } else {
+    lines.push(`seats=${plan.seats.length} apply=false`);
+  }
   return frameFormattedLines(cli, BOT_SEATS_FRAME_BEGIN, BOT_SEATS_FRAME_END, lines,
     omitted => `(${omitted} more handoff lines not shown; read the handoffs again)`);
+}
+
+/** One journaled handoff record still owed a confirmed bus or owner notice:
+ * the seat it belongs to, the held-work citation, the channels still owed
+ * and their last recorded receipt statuses — every field another agent's
+ * claim or journal wrote, clipped untrusted like the handoff rows. */
+function seatHandoffNoticeFrameLine(notice: SeatHandoffNoticeOwed): string {
+  const channels = notice.owed.join(',');
+  const receipts = [notice.bus === undefined ? '' : `bus=${botFrameField(notice.bus, 20)}`,
+    notice.owner === undefined ? '' : `owner=${botFrameField(notice.owner, 20)}`].filter(part => part !== '').join(' ');
+  return `  notice id=${botFrameField(notice.handoffId, 64)} seat=${botFrameField(notice.seatId, 80)} `
+    + `${notice.work.kind}:${botFrameField(notice.work.ref, 160)} owed=${channels} `
+    + `at=${notice.createdAt ?? 'unknown'}${receipts === '' ? '' : ` last=${receipts}`}`;
 }
 
 /**

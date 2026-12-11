@@ -2709,7 +2709,9 @@ mine`. The section rides the async digest read
 `readBusWorkMine` leaves `seats` absent rather than reporting a section
 it never read. The fleet-wide plan the section narrows — every roster
 seat's projected state, eligibility and pending handoff records under
-the `phm bots handoffs` dry-run filters — also reads on the native
+the `phm bots handoffs` dry-run filters, plus the joined notice-debt
+ledger (`notices`, the journaled handoffs whose bus or owner notice
+never confirmed) — also reads on the native
 gateway as `ashlr_agent_bus_seat_handoffs`, the same shared
 `readSeatHandoffsPlan` adapter the isolated fleet server's
 `fleet_seat_handoffs` re-exports, so an MCP-connected agent answers

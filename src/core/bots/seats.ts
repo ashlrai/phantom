@@ -554,6 +554,17 @@ export interface SeatHandoffsPlan {
    * every `filterSeatHandoffsPlan` result that named at least one, so a
    * consumer can always tell a slice from the roster. */
   filter?: SeatHandoffsPlanFilter;
+  /** The journaled notice-debt ledger — every `handoffs.jsonl` record whose
+   * bus or owner notice never confirmed, exactly the set the next eligible
+   * apply retries. Present only on `readSeatHandoffsPlan` results, which
+   * join `readSeatHandoffNotices`; `planSeatHandoffs` and
+   * `filterSeatHandoffsPlan` alone never populate it, so its absence means
+   * "this read did not consult the ledger", never "no debt". The `seat`,
+   * `job`, `key` and `contains` filters narrow `owed` by the same held-work
+   * match the pending records obey; `state`, `pending` and `eligible` select
+   * pending-work candidacy and leave the debt ledger whole — a seat owes its
+   * notices regardless of whether it still has work to hand off. */
+  notices?: SeatHandoffNoticesRead;
 }
 
 /**
@@ -772,16 +783,63 @@ export function seatHandoffFeedCitation(options: {
 }
 
 /**
+ * The notice-debt join `readSeatHandoffsPlan` adds beside the pending-work
+ * plan: the same `readSeatHandoffNotices` ledger `work mine`'s seats section
+ * and the unified inbox's seats source read, so "which journaled handoffs
+ * still owe their bus or owner notice" — the exact set the next eligible
+ * apply retries — answers on the same surface the plan dry-run reports,
+ * instead of needing a second read in `work mine` or the inbox. Until now a
+ * `failed`/`halted`/`refused`/`unavailable`/`unknown` or absent receipt
+ * suppressed both the resend and any listing on this surface: the plan
+ * showed only work still to hand off, never work already handed off whose
+ * notice never landed.
+ *
+ * The ledger narrows by the plan's seat selector and record filters so the
+ * slice stays coherent: `seat` matches the owed record's seat id or its
+ * roster participant label — resolved through the unfiltered roster, so a
+ * seat the pending filters dropped still matches its own debt — while `job`,
+ * `key` and `contains` run the shared `seatHandoffRecordMatch` verdict with
+ * the same lazy feed citations the pending records use (a notice record
+ * satisfies `SeatHandoffMatchable`; its haystack is the work ref alone).
+ * `state`, `pending` and `eligible` are pending-work posture predicates and
+ * never narrow the debt ledger — a seat owes its notices whether or not it
+ * still has work to hand off. An absent or damaged ledger reports its own
+ * `missing`/`unavailable` status — never an empty owed list passed off as
+ * fact — and `skipped` keeps the verified damaged-row count the tolerant
+ * journal parse dropped.
+ */
+async function seatHandoffPlanNoticesRead(o: SeatOptions, nowMs: number, roster: SeatHandoffsPlan,
+  filter: SeatHandoffsPlanFilter,
+  blockedJobIds?: (claimKey: string) => readonly string[],
+  keyBlockedJobIds?: () => readonly string[]): Promise<SeatHandoffNoticesRead> {
+  const read = await readSeatHandoffNotices({ ...o, now: () => nowMs });
+  if (read.status !== 'ok') return read;
+  const needle = filter.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
+  const recordFilter = filter.job !== undefined || filter.key !== undefined || (needle !== undefined && needle !== '');
+  if (filter.seat === undefined && !recordFilter) return read;
+  const participantOf = new Map(roster.seats.map(entry => [entry.seatId, entry.participantId]));
+  const owed = read.owed.filter(notice => {
+    if (filter.seat !== undefined) {
+      const participantId = participantOf.get(notice.seatId);
+      if (notice.seatId !== filter.seat && participantId !== filter.seat) return false;
+    }
+    return !recordFilter || seatHandoffRecordMatch(notice, filter.job, needle, blockedJobIds, filter.key, keyBlockedJobIds);
+  });
+  return { status: 'ok', owed, skipped: read.skipped };
+}
+
+/**
  * The `phm bots handoffs` read: `planSeatHandoffs` under one frozen clock —
- * the same instant the plan snapshot and the lazy work-feed join share —
- * then `filterSeatHandoffsPlan`. Under `job` or `key` the feed read runs
- * once, on the first record the filter cannot decide on key text alone —
- * a bus-claim ref for `job`, a node-job ref for `key` — against the same
- * fleet root the seat notices post to; a feed that cannot complete leaves
- * those citations absent — unproven stays out — exactly as `work mine`'s
- * seats section rules, and one citation serves both filters so the two
- * can never disagree on what a claim key cites. Read-only like the plan:
- * no locks, no writes, `apply:false` stays.
+ * the same instant the plan snapshot, the lazy work-feed join and the
+ * notice-debt ledger share — then `filterSeatHandoffsPlan`, then the
+ * `readSeatHandoffNotices` join `seatHandoffPlanNoticesRead` narrows. Under
+ * `job` or `key` the feed read runs once, on the first record the filter
+ * cannot decide on key text alone — a bus-claim ref for `job`, a node-job
+ * ref for `key` — against the same fleet root the seat notices post to; a
+ * feed that cannot complete leaves those citations absent — unproven stays
+ * out — exactly as `work mine`'s seats section rules, and one citation
+ * serves both filters so the two can never disagree on what a claim key
+ * cites. Read-only like the plan: no locks, no writes, `apply:false` stays.
  */
 export async function readSeatHandoffsPlan(filter: SeatHandoffsPlanFilter = {},
   o: SeatOptions = {}): Promise<SeatHandoffsPlan> {
@@ -793,7 +851,9 @@ export async function readSeatHandoffsPlan(filter: SeatHandoffsPlanFilter = {},
   let keyJobIds: readonly string[] | undefined;
   const keyBlockedJobIds = filter.key === undefined || citation === undefined ? undefined
     : (): readonly string[] => (keyJobIds ??= citation(filter.key!));
-  return filterSeatHandoffsPlan(plan, filter, blockedJobIds, keyBlockedJobIds);
+  const narrowed = filterSeatHandoffsPlan(plan, filter, blockedJobIds, keyBlockedJobIds);
+  const notices = await seatHandoffPlanNoticesRead(o, nowMs, plan, filter, blockedJobIds, keyBlockedJobIds);
+  return { ...narrowed, notices };
 }
 /** The receipt statuses that prove a handoff notice reached its store: the
  * bus note's `posted` (or `duplicate` — the handoff id is the envelope id,
