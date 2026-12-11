@@ -61,14 +61,14 @@ describe('fleet_work_claims argument parsing', () => {
       state: 'expired', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-9',
       job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post',
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
-      channel: 'releases', topic: 'deploys',
+      channel: 'releases', topic: 'deploys', priority: 'P2',
       since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
       contains: 'worker', limit: 25,
     })).toEqual({
       state: 'expired', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-9',
       job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post',
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
-      channel: 'releases', topic: 'deploys',
+      channel: 'releases', topic: 'deploys', priority: 'P2',
       since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
       contains: 'worker', limit: 25,
     });
@@ -104,6 +104,9 @@ describe('fleet_work_claims argument parsing', () => {
       // `bodyKind` takes the same printable routing-label bound `id`/`job`
       // validate under — the kind discriminator is matched verbatim.
       { bodyKind: 'has space' }, { bodyKind: '' }, { bodyKind: 'x'.repeat(129) }, { bodyKind: 5 }, { bodyKind: null },
+      // `priority` takes the same P0..P3 band vocabulary every bus read's
+      // `--priority` validates — the closed enum, never a wider string.
+      { priority: 'P4' }, { priority: 'p1' }, { priority: '' }, { priority: 1 }, { priority: null },
     ]) expect(parseFleetWorkClaimsArgs(bad)).toBeNull();
   });
 
@@ -132,7 +135,7 @@ describe('fleet_work_claims reader', () => {
       { state: 'live', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-1',
         job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post',
         from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
-        channel: 'releases', topic: 'deploys',
+        channel: 'releases', topic: 'deploys', priority: 'P1',
         since: 1_700_000_000_000, before: 1_900_000_000_000,
         contains: 'worker', limit: 10 },
       { list },
@@ -141,7 +144,7 @@ describe('fleet_work_claims reader', () => {
       state: 'live', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-1',
       job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post',
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
-      channel: 'releases', topic: 'deploys',
+      channel: 'releases', topic: 'deploys', priority: 'P1',
       since: 1_700_000_000_000, before: 1_900_000_000_000,
       contains: 'worker', limit: 10,
     }]);
@@ -200,6 +203,7 @@ describe('fleet_work_claims MCP tool', () => {
         with: { type: 'string' },
         channel: { type: 'string' },
         topic: { type: 'string' },
+        priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] },
       },
       additionalProperties: false,
     });
@@ -218,6 +222,7 @@ describe('fleet_work_claims MCP tool', () => {
     [{ with: 'has space' }], [{ with: '' }], [{ with: 5 }], [{ with: 'peer' }],
     [{ channel: 'Bad Channel' }], [{ channel: 'has space' }], [{ channel: '' }], [{ channel: 5 }],
     [{ topic: 'has space' }], [{ topic: 'Bad Topic' }], [{ topic: '' }], [{ topic: 5 }],
+    [{ priority: 'P4' }], [{ priority: 'p1' }], [{ priority: '' }], [{ priority: 1 }], [{ priority: null }],
     [{ since: 'bogus' }], [{ before: 5 }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
     [{ limit: 0 }], [{ limit: 1.5 }], [{ limit: '5' }], [{ limit: 1025 }],
     [{ extra: 1 }],
@@ -241,7 +246,7 @@ describe('fleet_work_claims MCP tool', () => {
       state: 'completed', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-1',
       job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post',
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
-      channel: 'releases', topic: 'deploys',
+      channel: 'releases', topic: 'deploys', priority: 'P0',
       since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
       contains: 'worker', limit: 7,
     });
@@ -249,7 +254,7 @@ describe('fleet_work_claims MCP tool', () => {
       state: 'completed', owner: 'agent:worker', excludeOwner: 'agent:other', id: 'bus-msg-1',
       job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post',
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
-      channel: 'releases', topic: 'deploys',
+      channel: 'releases', topic: 'deploys', priority: 'P0',
       since: 1_800_000_000_000,
       before: Date.parse('2026-06-01T00:00:00.000Z'), contains: 'worker', limit: 7,
     });

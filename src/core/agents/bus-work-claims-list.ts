@@ -50,7 +50,13 @@
  * dead-letters` decides on a report's ORIGINAL labels, so "which of my
  * claims cover mail from this agent, to this agent, or in this room" is
  * one filtered journal read; a row whose message cannot be resolved names
- * no provable endpoint and never satisfies a routing filter either.
+ * no provable endpoint and never satisfies a routing filter either. The
+ * leased envelope's own P0..P3 band feeds the same `--priority` match
+ * every sibling bus read applies — the same `envelope.priority` equality
+ * `agents bus dead-letters --priority` decides on a report's letter — so
+ * "which of my claims leased urgent mail" is one filtered journal read;
+ * a row whose message cannot be resolved names no provable band and
+ * never matches either.
  *
  * Rows sort newest `receivedAt` first (the claimed envelope's arrival, id
  * then cursor breaking ties), the recency order a claim-journal read
@@ -62,7 +68,7 @@ import { CLAIM_MAX_ROWS, busWorkClaimState, inspectBusWorkClaims,
   type BusWorkClaimState, type BusWorkClaimView } from '../fleet/bus-work-claims.js';
 import { scanBusInbox, type BusInboxReceipt } from '../fleet/bus-inbox.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
-import type { BusPriority } from '../fleet/bus-envelope.js';
+import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { busBodyFallbackSummary, busBodyJobId, busBodyJobIds, busBodySummary, busReadContains,
   busReadContainsMatch, jobAnnotationFromFeed, type BusEnvelopeLookupJob } from './bus-unified.js';
@@ -257,6 +263,17 @@ export interface BusWorkClaimsListOptions {
    */
   topic?: string;
   /**
+   * When set, keep only rows whose leased envelope's own P0..P3 band
+   * equals the value — the same exact-band match every bus read's
+   * `--priority` applies, decided on the resolved message's `priority`
+   * field. The value takes the `BUS_PRIORITIES` vocabulary; a row whose
+   * message cannot be resolved names no provable band and never matches —
+   * unknown stays out of the match rather than being counted as
+   * unprioritized, the same rule every other resolved-message filter
+   * keeps.
+   */
+  priority?: BusPriority;
+  /**
    * When set, only rows whose `receivedAt` — the claimed envelope's arrival
    * stamp — lands at or after this epoch-ms cutoff: the inclusive lower
    * bound every bus read's `--since` applies.
@@ -423,6 +440,11 @@ function busWorkClaimRowBodyKind(row: BusWorkClaimRow, bodyKind: string): boolea
   return row.message.status === 'resolved' && row.message.bodyKind === bodyKind;
 }
 
+/** The `--priority` verdict: only a resolved message's own P0..P3 band can prove the match; unresolved rows never match. */
+function busWorkClaimRowPriority(row: BusWorkClaimRow, priority: BusPriority): boolean {
+  return row.message.status === 'resolved' && row.message.priority === priority;
+}
+
 /** The matchers the leased-envelope routing filters share, built once per read. */
 interface BusWorkClaimRouteMatch {
   from?: (value: string) => boolean;
@@ -485,6 +507,13 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   // parsed into a closed enum, so any printable value is a legal needle.
   const bodyKind = options.bodyKind;
   if (bodyKind !== undefined && !ID_LABEL.test(bodyKind)) return { status: 'invalid', asOf };
+  // `priority` takes the same P0..P3 band vocabulary every bus read's
+  // `--priority` validates — matched verbatim against the resolved
+  // message's own band, never widened into a range or alias set.
+  const priority = options.priority;
+  if (priority !== undefined && !(BUS_PRIORITIES as readonly string[]).includes(priority)) {
+    return { status: 'invalid', asOf };
+  }
   // The leased-envelope routing refs take the same printable routing-label
   // bound `id`/`job` validate under; `channel`/`topic` the strict
   // channel-name grammar every bus read's room filters share, and `with`
@@ -581,6 +610,7 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   if (job !== undefined) rows = rows.filter(row => busWorkClaimRowJob(row, job));
   if (key !== undefined) rows = rows.filter(row => busWorkClaimRowKey(row, key));
   if (bodyKind !== undefined) rows = rows.filter(row => busWorkClaimRowBodyKind(row, bodyKind));
+  if (priority !== undefined) rows = rows.filter(row => busWorkClaimRowPriority(row, priority));
   if (routeFiltered) rows = rows.filter(row => busWorkClaimRowRoute(row, route));
   if (containsNeedle !== undefined) rows = rows.filter(row => busWorkClaimRowContains(row, containsNeedle));
   if (since !== undefined || before !== undefined) {

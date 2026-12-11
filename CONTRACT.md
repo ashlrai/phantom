@@ -5755,7 +5755,7 @@ lines as one bounded block under BEGIN/END UNTRUSTED AGENT BUS WORK
 STATUSES markers, carried as `framed` beside the JSON result.
 `listBusWorkClaims(BusWorkClaimsListOptions)` (`root?`, `now?`, `state?`,
 `id?`, `owner?`, `excludeOwner?`, `job?`, `key?`, `bodyKind?`, `from?`,
-`excludeFrom?`, `to?`, `with?`, `channel?`, `topic?`, `since?`, `before?`,
+`excludeFrom?`, `to?`, `with?`, `channel?`, `topic?`, `priority?`, `since?`, `before?`,
 `contains?`, `limit?`) is the read-side companion over the `bus-work-claims` journal —
 the durable per-envelope table `mutateBusWorkClaim` writes one row per
 claimed bus receipt into (`BusWorkClaimView` `{id, cursor, receivedAt,
@@ -5795,7 +5795,7 @@ arrival, id then cursor breaking ties — with `source` of `missing`
 (verified empty), `available` or `unavailable` (claims unknown, not
 absent), plus `asOf`. A malformed `id`, `owner`, `excludeOwner`, `job`,
 `key`, `bodyKind`, `from`, `excludeFrom`, `to`, `with`, `channel`,
-`topic`, `state`,
+`topic`, `priority`, `state`,
 `contains`, `since`, `before` or `limit` answers `invalid`; a set `id`
 keeps one exact bus envelope id, `job` one printable routing label
 matched against the leased body's job citations — a row whose message
@@ -5814,7 +5814,11 @@ rule every bus `--body-kind` read applies — the v2 `kind` field, a
 case-sensitive — a row whose message cannot be resolved or whose body
 carries no discriminator never matching —
 `state` one `BUS_WORK_CLAIM_STATES`
-member, `since`/`before` bound `receivedAt` as the same `[since, before)`
+member, `priority` one P0..P3 band matched verbatim against the resolved
+message's own `priority` — the same `envelope.priority` equality every
+bus read's `--priority` applies, a row whose message cannot be resolved
+naming no provable band and never matching — `since`/`before` bound
+`receivedAt` as the same `[since, before)`
 window every bus read's time filters share. A set `owner`/`excludeOwner`
 resolves through the identity registry under the same label rule
 `listBusClaims`/`listBusWorkStatuses` apply — a ref matching every label
@@ -5838,7 +5842,7 @@ pair `claim list --limit` and `work statuses --limit` report;
 `phm agents bus work claims [--state] [--id] [--owner] [--exclude-owner]
 [--job] [--key] [--body-kind <kind>] [--from <agent>]
 [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>]
-[--topic <topic>] [--since] [--before] [--contains] [--limit] [--frame <cli>]`
+[--topic <topic>] [--priority P0..P3] [--since] [--before] [--contains] [--limit] [--frame <cli>]`
 prints it —
 one line per row (`id owner=… state=… cursor=… received=<iso>
 leaseUntil=<iso> [completed=<iso>]` plus the `msg=<id> <kind> "<summary>"

@@ -18,8 +18,8 @@
  * lifecycle filter, `owner`/`excludeOwner` identity-label match, `id`
  * exact-envelope match, `job` leased-body citation match, `key`
  * leased-body claim-key-overlap match, `bodyKind` leased-body
- * kind-discriminator match, the leased
- * envelope's own `from`/`excludeFrom`/`to`/`with`/`channel`/`topic`
+ * kind-discriminator match, `priority` leased-envelope band match, the
+ * leased envelope's own `from`/`excludeFrom`/`to`/`with`/`channel`/`topic`
  * routing dims every sibling bus read applies, `since`/`before`
  * receivedAt window, `contains` row-text search and
  * `limit` honest page the CLI flags apply, with `source` keeping a
@@ -55,7 +55,8 @@
  * exchange — `key` the v2 claim-key grammar `parseClaimKey` owns keeping
  * rows whose leased envelope declares a claim key overlapping it under
  * `claimKeysOverlap`, `channel`/`topic` the channel-name grammar matching the
- * leased recipient's `group:<room>:<topic>` address, `since`/`before` the shared
+ * leased recipient's `group:<room>:<topic>` address, `priority` the
+ * P0..P3 band vocabulary matching the leased envelope's own band, `since`/`before` the shared
  * bus time grammar (15m, 2h, 1d, epoch ms or ISO) resolved to the
  * epoch-ms `receivedAt` window the CLI applies — `since` inclusive,
  * `before` exclusive — `contains` the shared `BUS_READ_CONTAINS_MAX`
@@ -76,6 +77,7 @@ import {
   type BusWorkClaimsListOptions, type BusWorkClaimsListResult,
 } from './bus-work-claims-list.js';
 import { agentChannelNameSchema } from './bus-identity.js';
+import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { BUS_READ_CONTAINS_MAX } from './bus-unified.js';
 import { parseClaimKey } from './bus-v2-schema.js';
 import { parseSince } from '../fleet/agent-messages.js';
@@ -89,7 +91,7 @@ const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 const ENVELOPE_ID = /^[\x21-\x7e]{1,128}$/;
 
 const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'job', 'key', 'bodyKind', 'from', 'excludeFrom', 'to', 'with',
-  'channel', 'topic', 'since', 'before', 'contains', 'limit']);
+  'channel', 'topic', 'priority', 'since', 'before', 'contains', 'limit']);
 
 export interface AgentBusWorkClaimsArgs {
   /** Keep only journal rows in this lifecycle state — live (lease still held), completed (settled with completedAt) or expired (lease lapsed unsettled); absent lists every retained row. */
@@ -118,6 +120,8 @@ export interface AgentBusWorkClaimsArgs {
   channel?: string;
   /** Keep only rows whose leased envelope's `to` label is a well-formed `group:<room>:<topic>` address carrying this exact topic — the same groupAddressTopicOf match every bus read's topic filter applies, composing with `channel` into one room AND one topic. */
   topic?: string;
+  /** Keep only rows whose leased envelope's own P0..P3 band equals this value — the same exact-band match every bus read's `--priority` applies, decided on the resolved message's `priority` field; a row whose message cannot be resolved names no provable band and never matches. */
+  priority?: BusPriority;
   /** Keep only rows whose `receivedAt` — the claimed envelope's arrival stamp — is at or after this cutoff: 15m, 2h, 1d, epoch ms or an ISO time, the same grammar `work claims --since` takes. */
   since?: number;
   /** Keep only rows whose `receivedAt` is strictly before this cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window, the same rule `work claims --before` applies. */
@@ -189,6 +193,13 @@ export function parseAgentBusWorkClaimsArgs(args: Record<string, unknown>): Agen
     if (value === undefined) continue;
     if (typeof value !== 'string' || !agentChannelNameSchema.safeParse(value).success) return null;
     parsed[key] = value;
+  }
+  // `priority` takes the same P0..P3 band vocabulary every bus read's
+  // `--priority` validates — the closed enum, never a wider string match.
+  const priority = args.priority;
+  if (priority !== undefined) {
+    if (typeof priority !== 'string' || !(BUS_PRIORITIES as readonly string[]).includes(priority)) return null;
+    parsed.priority = priority as BusPriority;
   }
   // `key` takes the wider v2 claim-key grammar `parseClaimKey` owns — the
   // same validation `claim list --key` and `work statuses --key` apply —
@@ -279,6 +290,7 @@ export async function readAgentBusWorkClaims(
     ...(args.with === undefined ? {} : { with: args.with }),
     ...(args.channel === undefined ? {} : { channel: args.channel }),
     ...(args.topic === undefined ? {} : { topic: args.topic }),
+    ...(args.priority === undefined ? {} : { priority: args.priority }),
     ...(args.since === undefined ? {} : { since: args.since }),
     ...(args.before === undefined ? {} : { before: args.before }),
     ...(args.contains === undefined ? {} : { contains: args.contains }),
