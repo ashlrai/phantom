@@ -3076,6 +3076,11 @@ export interface UnifiedInboxOptions {
   readSeatStoreSizes?: () => SeatStoreSizes;
   /** Peer-dispatch journal seam; default reads `agentnet/work-dispatch.json` under the bus root like `phm agentnet peers dispatch`. */
   readPeerDispatch?: (options: { busRoot?: string }) => WorkDispatchJournal;
+  /** Peer-dispatch capacity seam; default stats `agentnet/work-dispatch.json`
+   * under the bus root and folds the same gated journal read the
+   * peer-dispatch source runs, so the store-capacity leg and
+   * `phm agentnet peers dispatch` can never disagree about the store. */
+  readPeerDispatchCapacity?: (options: { busRoot?: string }) => PeerDispatchCapacityRead;
   /** Peer-inbox seam; default applies `readPeerInbox`'s admission proofs fleet-wide — the same bindings, coordination-ledger, dispatch-journal and bus-store reads `phm agentnet peers read` and the `peerInbox` section of `phm agents bus status` resolve. */
   readPeerInbox?: (options: { busRoot?: string; bindings?: string; now?: () => number }) => PeerInboxRead;
   /** Peer bindings path override — the same `PeerBusOptions.bindings`/`agentnetBindings` resolution the peer verbs and the bus-status probe apply (`<realHome>/.ashlr/agentnet/bindings.json`); a `busRoot` override never relocates it. */
@@ -5908,8 +5913,17 @@ const peerDispatchReceiptSchema = workResultBodySchema.extend({
   queueDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   sent: workResultBodySchema.shape.outcome.optional(),
 }).strict();
+/** The journal's two write walls, restated locally for the same closure
+ * reason as the schema mirror: `consumePeerWork` throws 'dispatch-full'
+ * once `journal.receipts.length` reaches `PEER_DISPATCH_MAX_RECEIPTS` —
+ * the same `.max()` the canonical `workDispatchJournalSchema` enforces —
+ * and `readPeerJson`'s bounded stable read refuses a file past
+ * `PEER_DISPATCH_MAX_BYTES`, so every dispatch call answers
+ * 'dispatch-unavailable-or-gated' before the schema ever parses. */
+const PEER_DISPATCH_MAX_RECEIPTS = 512;
+const PEER_DISPATCH_MAX_BYTES = 512 * 1024;
 const peerDispatchJournalSchema = z.object({ version: z.literal(1),
-  receipts: z.array(peerDispatchReceiptSchema).max(512) }).strict();
+  receipts: z.array(peerDispatchReceiptSchema).max(PEER_DISPATCH_MAX_RECEIPTS) }).strict();
 
 /**
  * The journal's bus root: `agentnetPaths().busRoot` is
@@ -5952,6 +5966,54 @@ function readPeerDispatchJournal(options: { busRoot?: string }): WorkDispatchJou
     return { status: 'available',
       receipts: peerDispatchJournalSchema.parse(JSON.parse(read.text)).receipts };
   } catch { return { status: 'unavailable', receipts: [] }; }
+}
+
+/** The peer work-dispatch journal's capacity read for the store-capacity
+ * leg: 'missing' a verified-absent `work-dispatch.json` (dispatch never
+ * ran), 'available' the receipt count and on-disk byte size — `receipts`
+ * null when the file already passes the read bound, which proves the
+ * journal unreadable so the count is unmeasurable until it is truncated —
+ * 'unavailable' a path the same custody gate `readPeerDispatchJournal`
+ * applies refuses for a non-capacity reason. `bytes` is the same
+ * `stat.size` `readStableRegularFile`'s byte-limit check measures, kept
+ * even past the bound so the leg proves the wall rather than only
+ * tripping it — the same rule the leader-reply ledger and bot-seat size
+ * reads keep. */
+export type PeerDispatchCapacityRead =
+  | { source: 'missing' }
+  | { source: 'available'; receipts: number | null; bytes: number }
+  | { source: 'unavailable' };
+
+/** Default peer-dispatch capacity seam: `lstatSync` over
+ * `<busRoot>/agentnet/work-dispatch.json` for the byte measure plus the
+ * same gated `readPeerDispatchJournal` read the peer-dispatch source
+ * runs for the receipt count, so this leg and `phm agentnet peers
+ * dispatch` can never disagree about the store. A file failing the
+ * journal read's custody gate reports 'unavailable'; one past the byte
+ * bound reports 'available' with `receipts` null — the wall itself is
+ * the proven fact. */
+function readPeerDispatchCapacitySource(options: { busRoot?: string }): PeerDispatchCapacityRead {
+  const busRoot = peerDispatchBusRoot(options.busRoot);
+  const file = join(busRoot, 'agentnet', 'work-dispatch.json');
+  let stat: ReturnType<typeof lstatSync>;
+  try { stat = lstatSync(file); }
+  catch (error) {
+    return { source: (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'missing' : 'unavailable' };
+  }
+  if (!stat.isFile() || stat.nlink !== 1 ||
+      (process.platform !== 'win32' && (stat.mode & 0o777) !== 0o600) ||
+      (process.getuid !== undefined && stat.uid !== process.getuid())) {
+    return { source: 'unavailable' };
+  }
+  const bytes = stat.size;
+  const journal = readPeerDispatchJournal({ busRoot });
+  if (journal.status === 'unavailable') {
+    return bytes > PEER_DISPATCH_MAX_BYTES
+      ? { source: 'available', receipts: null, bytes }
+      : { source: 'unavailable' };
+  }
+  if (journal.status === 'missing') return { source: 'missing' };
+  return { source: 'available', receipts: journal.receipts.length, bytes };
 }
 
 /**
@@ -10694,11 +10756,12 @@ function readLeaderRepliesLedgerSizeSource(options: { runsDir?: string }): Leade
 
 /**
  * Bounded comms-store capacity — the write walls every bus and channel verb
- * hits and no other surface itemizes. Fifteen durable stores refuse, throw or
+ * hits and no other surface itemizes. Sixteen durable stores refuse, throw or
  * evict once they fill, and until now an agent polling this inbox saw a
  * healthy feed right up until `agents bus send`/`post` answered 'full',
  * every claim acquire failed, channel receives could not commit a dedupe
- * receipt, peer sends refused 'peer-store-full', context replies had
+ * receipt, peer sends refused 'peer-store-full', peer work conversions
+ * refused 'dispatch-full', context replies had
  * nowhere to spool, the forum stopped accepting posts, the hop audit
  * stopped recording, the statuses registry began evicting the oldest job
  * statuses, the shared task board stopped taking threads, deliveries
@@ -10746,6 +10809,22 @@ function readLeaderRepliesLedgerSizeSource(options: { runsDir?: string }): Leade
  *   past the ledger's own capacity proves every `sendPeerMessage` refuses
  *   'peer-store-full' (each send debits at least one target row) until rows
  *   age out of the 24h window;
+ * - the peer work-dispatch journal (`agentnet/work-dispatch.json`):
+ *   `consumePeerWork` throws 'dispatch-full' once `journal.receipts`
+ *   reaches the 512-receipt bound `workDispatchJournalSchema` also
+ *   enforces — receipts never prune, so the first `work.post` proposal
+ *   mapping to a new queueId aborts the whole apply pass
+ *   'dispatch-unavailable-or-gated' while publishes of
+ *   already-journaled receipts still run and dry runs never reach the
+ *   check; the same file must also fit `readPeerJson`'s 512 KiB bound —
+ *   past it the gated read refuses before the schema parse, so every
+ *   `peers dispatch` call (dry run included) answers
+ *   'dispatch-unavailable-or-gated', and 512 large receipts can pass it
+ *   before the count bound — `bytes` is the same on-disk `stat.size`
+ *   both bound checks measure, kept even past the bound so the wall is
+ *   proven rather than only tripped, and `receipts` is the parsed
+ *   array's length, null when the byte wall already proves the journal
+ *   unreadable;
  * - the channel dedupe receipts (`<runsDir>/channel-receipts/receipts.json`):
  *   receipts never prune — at `CHANNEL_RECEIPT_LIMIT` the next commit
  *   throws and every inbound channel receive fails its dedupe commit; the
@@ -11004,6 +11083,51 @@ function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInbo
       push('peer-ledger', 'warn', 'Peer admission ledger nearing capacity',
         `${ledger.liveRows} live rows of ${cap} — sendPeerMessage answers 'peer-store-full' once live rows plus the send's targets pass the bound; rows age out after 24h`,
         ['phm agentnet peers read --json', 'phm agents bus status --json']);
+    }
+  }
+
+  // Peer work-dispatch journal (<busRoot>/agentnet/work-dispatch.json):
+  // consumePeerWork throws 'dispatch-full' once journal.receipts reaches
+  // the 512-receipt bound workDispatchJournalSchema also enforces —
+  // receipts never prune, so the first work.post proposal mapping to a
+  // new queueId aborts the whole apply pass
+  // 'dispatch-unavailable-or-gated' while publishes of
+  // already-journaled receipts still run and dry runs never reach the
+  // check. The same file must also fit readPeerJson's 512 KiB bound —
+  // past it the gated read refuses before the schema parse, so every
+  // peers dispatch call (dry run included) answers
+  // 'dispatch-unavailable-or-gated', and 512 large receipts can pass it
+  // before the count bound. `receipts` is the parsed array's length —
+  // null when the byte wall already proves the journal unreadable —
+  // and `bytes` the same on-disk stat.size both bound checks measure;
+  // 'missing' a verified-absent journal (dispatch never ran) and
+  // 'unavailable' a file the custody gate or schema refuses for a
+  // non-capacity reason.
+  let peerDispatchCap: PeerDispatchCapacityRead;
+  try { peerDispatchCap = (options.readPeerDispatchCapacity ?? readPeerDispatchCapacitySource)({ busRoot: options.busRoot }); }
+  catch { peerDispatchCap = { source: 'unavailable' }; }
+  if (peerDispatchCap.source === 'unavailable') failed += 1;
+  else if (peerDispatchCap.source === 'missing') absent += 1;
+  else {
+    const receipts = peerDispatchCap.receipts;
+    const bytes = peerDispatchCap.bytes;
+    if (bytes > PEER_DISPATCH_MAX_BYTES) {
+      push('peer-dispatch-file', 'high', 'Peer dispatch journal past its read bound — dispatch refuses',
+        `${bytes} bytes pass the ${PEER_DISPATCH_MAX_BYTES}-byte readPeerJson bound — the gated journal read refuses before the schema parses, so every phm agentnet peers dispatch call answers 'dispatch-unavailable-or-gated' (dry runs included) and the journal never rotates; the receipt count is unmeasurable until the file is truncated`,
+        ['phm agentnet peers dispatch --json', 'phm comms inbox --source store-capacity --json']);
+    } else if (bytes >= warnFloor(PEER_DISPATCH_MAX_BYTES)) {
+      push('peer-dispatch-file', 'warn', 'Peer dispatch journal nearing its read bound',
+        `${bytes} of ${PEER_DISPATCH_MAX_BYTES} journal bytes — readPeerJson refuses the file past the bound and every peers dispatch call then answers 'dispatch-unavailable-or-gated'; the journal never prunes`,
+        ['phm agentnet peers dispatch --json', 'phm comms inbox --source store-capacity --json']);
+    }
+    if (receipts !== null && receipts >= PEER_DISPATCH_MAX_RECEIPTS) {
+      push('peer-dispatch', 'high', 'Peer dispatch journal full — new work conversions refuse',
+        `${receipts} receipts reach the ${PEER_DISPATCH_MAX_RECEIPTS}-receipt bound — consumePeerWork throws 'dispatch-full' on the first work.post proposal mapping to a new queueId and the whole apply pass answers 'dispatch-unavailable-or-gated' (publishes of already-journaled receipts still run and dry runs never reach the check); receipts never prune`,
+        ['phm agentnet peers dispatch --json', 'phm comms inbox --source store-capacity --json']);
+    } else if (receipts !== null && receipts >= warnFloor(PEER_DISPATCH_MAX_RECEIPTS)) {
+      push('peer-dispatch', 'warn', 'Peer dispatch journal nearing capacity',
+        `${receipts} receipts of ${PEER_DISPATCH_MAX_RECEIPTS} — consumePeerWork throws 'dispatch-full' for the next new work.post conversion at the bound and the journal never prunes; the ${PEER_DISPATCH_MAX_BYTES}-byte read bound can refuse earlier`,
+        ['phm agentnet peers dispatch --json', 'phm comms inbox --source store-capacity --json']);
     }
   }
 
@@ -11362,7 +11486,7 @@ function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInbo
     if (measured === 0 && unmeasurable > 0) failed += 1;
   }
 
-  const state: UnifiedInboxSourceState = failed === 15 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 15 ? 'missing' : 'healthy';
+  const state: UnifiedInboxSourceState = failed === 16 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 16 ? 'missing' : 'healthy';
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 

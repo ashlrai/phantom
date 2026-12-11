@@ -12435,6 +12435,65 @@ describe('readUnifiedInbox store capacity', () => {
     expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
   });
 
+  it('itemizes the peer work-dispatch journal — receipt count and read-byte walls prove separately', async () => {
+    // 409 receipts: warn band under the 512 bound — the next new work.post
+    // conversion is still admitted.
+    const warn = await read({ readPeerDispatchCapacity: () => ({ source: 'available', receipts: 409, bytes: 300_000 }) });
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:peer-dispatch');
+    expect(warnItem).toMatchObject({
+      source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false,
+      since: null, expiresAt: null,
+    });
+    expect(warnItem!.detail).toContain('512');
+    expect(warnItem!.act).toContain('phm agentnet peers dispatch --json');
+    expect(warn.sources['store-capacity']).toEqual({ state: 'healthy', pending: 1 });
+
+    // At the bound consumePeerWork throws 'dispatch-full' on the first
+    // work.post proposal mapping to a new queueId — proven refuse.
+    const high = await read({ readPeerDispatchCapacity: () => ({ source: 'available', receipts: 512, bytes: 300_000 }) });
+    const highItem = high.items.find(i => i.id === 'store-capacity:peer-dispatch');
+    expect(highItem).toMatchObject({ severity: 'high' });
+    expect(highItem!.detail).toContain('dispatch-full');
+    expect(highItem!.detail).toContain('dispatch-unavailable-or-gated');
+
+    // The byte wall is independent: 512 KiB + 1 byte makes the gated read
+    // refuse before the schema parses, so every dispatch call — dry run
+    // included — answers 'dispatch-unavailable-or-gated' and the receipt
+    // count is unmeasurable (null), never a guessed 0.
+    const byteHigh = await read({ readPeerDispatchCapacity: () => ({ source: 'available', receipts: null, bytes: 524_289 }) });
+    const byteItem = byteHigh.items.find(i => i.id === 'store-capacity:peer-dispatch-file');
+    expect(byteItem).toMatchObject({ severity: 'high' });
+    expect(byteItem!.detail).toContain('524288');
+    expect(byteItem!.detail).toContain('dry runs included');
+    expect(byteHigh.items.filter(i => i.id === 'store-capacity:peer-dispatch')).toHaveLength(0);
+
+    // Exactly at the byte bound the read still fits — warn band, like the
+    // leader-reply ledger's strictly-larger rule.
+    const atBound = await read({ readPeerDispatchCapacity: () => ({ source: 'available', receipts: 100, bytes: 524_288 }) });
+    expect(atBound.items.find(i => i.id === 'store-capacity:peer-dispatch-file')).toMatchObject({ severity: 'warn' });
+
+    // Both walls can warn together — a large-receipt journal nears the byte
+    // bound while its count nears the receipt bound.
+    const both = await read({ readPeerDispatchCapacity: () => ({ source: 'available', receipts: 450, bytes: 419_430 }) });
+    const bothIds = capacityItems(both).map(i => i.id).sort();
+    expect(bothIds).toEqual(['store-capacity:peer-dispatch', 'store-capacity:peer-dispatch-file']);
+    expect(both.sources['store-capacity']).toEqual({ state: 'healthy', pending: 2 });
+
+    // Under every warn floor the journal is honestly silent.
+    const silent = await read({ readPeerDispatchCapacity: () => ({ source: 'available', receipts: 100, bytes: 300_000 }) });
+    expect(silent.items.filter(i => i.id.startsWith('store-capacity:peer-dispatch'))).toHaveLength(0);
+
+    // A verified-absent journal — dispatch never ran — stays silent.
+    const missing = await read({ readPeerDispatchCapacity: () => ({ source: 'missing' }) });
+    expect(missing.items.filter(i => i.id.startsWith('store-capacity:peer-dispatch'))).toHaveLength(0);
+
+    // An unreadable or custody-refused journal degrades the source like
+    // every sibling store leg.
+    const down = await read({ readPeerDispatchCapacity: () => ({ source: 'unavailable' }) });
+    expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+    expect(capacityItems(down)).toHaveLength(0);
+  });
+
   it('warns on channel dedupe receipts — they never prune', async () => {
     const warn = await read({ readChannelReceipts: () => ({ status: 'ok', receipts: receiptEntries(Math.floor(CHANNEL_RECEIPT_LIMIT * 0.8)) }) });
     expect(warn.items.find(i => i.id === 'store-capacity:channel-receipts')).toMatchObject({ severity: 'warn' });
@@ -12872,6 +12931,7 @@ describe('readUnifiedInbox store capacity', () => {
       readClaims: () => ({ source: 'unavailable', claims: [] }),
       readContextReplies: () => ({ status: 'unavailable', scanned: null, pending: null, expired: null, corrupt: null, truncated: null, entries: [] }),
       readPeerLedger: () => peerReport(0, 'unavailable'),
+      readPeerDispatchCapacity: () => ({ source: 'unavailable' }),
       readChannelReceipts: () => ({ status: 'unavailable' }),
       readForumStore: () => ({ source: 'unavailable', posts: null, threads: null, channels: null, wakes: null }),
       readBusHops: () => ({ state: 'unreadable', logBytes: null, hops: null, skippedRows: null, truncated: null }),

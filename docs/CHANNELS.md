@@ -1813,12 +1813,13 @@ work item id `--job` already matches; a verified-absent office file is
 `missing` (no assignment can exist) and an unreadable or invalid one
 `unavailable` — an open assignment it may hide stays unknown, never an
 empty office passed off as fact; deep links `phm leader status`, `phm
-leader assign`) — and the bounded comms stores' capacity walls (fifteen
+leader assign`) — and the bounded comms stores' capacity walls (sixteen
 durable stores refuse, throw or evict once they fill, and until now an
 agent polling this inbox saw a healthy feed right up until `agents bus
 send`/`post` answered 'full', every claim acquire failed, channel
 receives could not commit a dedupe receipt, peer sends refused
-'peer-store-full', context replies had nowhere to spool, the forum
+'peer-store-full', peer work conversions refused 'dispatch-full',
+context replies had nowhere to spool, the forum
 stopped accepting posts, the hop audit stopped recording, the
 statuses registry began evicting the oldest job statuses, the
 shared task board refused every write, PLAN-LOG reply sends
@@ -1848,7 +1849,17 @@ each claim to its still-live inbox receipt — the claim's stored ttl
 equals the envelope's, so the mutation sweep lands on the same scan —
 and an unreadable scan leaves only the stored count, which warns
 without proving; the context-reply spool's record files, the peer
-admission ledger's `liveRows` against its own capacity, the channel
+admission ledger's `liveRows` against its own capacity, the peer
+work-dispatch journal's never-pruned receipts — `consumePeerWork`
+throws 'dispatch-full' once they reach the 512 bound the journal
+schema also enforces, so the first `work.post` proposal mapping to
+a new queueId aborts the whole apply pass while publishes of
+already-journaled receipts still run, and the same file must fit
+`readPeerJson`'s 512 KiB bound, past which every dispatch call —
+dry run included — answers 'dispatch-unavailable-or-gated' (the leg
+measures the same on-disk `stat.size` and parsed receipt count the
+writer's checks read, kept even past the byte bound so the wall is
+proven rather than only tripped) — the channel
 dedupe receipts that never prune, the forum's never-pruned posts
 and threads and the bus hop log's `BUS_HOPLOG_MAX_BYTES` bound —
 `appendBusHop` answers false past it while `hops.jsonl` never prunes,
