@@ -3223,6 +3223,21 @@ describe('readUnifiedInbox comms requests', () => {
     expect(inbox.sources.requests).toEqual({ state: 'healthy', pending: 1 });
   });
 
+  it('notes the live send-failure count on a pending request and never on a sent one', async () => {
+    const failing = req({ id: 'req-fail', kind: 'leader-question', type: 'question', status: 'pending',
+      sentAt: undefined, sendFailures: 2, createdAt: new Date(now - 30 * 60_000).toISOString() });
+    // A sent row's sendFailures is resolved history — it delivered, so the
+    // count must not read as a live rejection.
+    const sentFailing = req({ id: 'req-sentfail', status: 'sent', sendFailures: 3 });
+    const inbox = await readReq(() => available([failing, sentFailing]));
+    const pendingItem = inbox.items.find(i => i.id === 'requests:req-fail')!;
+    expect(pendingItem.detail).toContain('queued');
+    expect(pendingItem.detail).toContain('send failed 2 times');
+    const sentItem = inbox.items.find(i => i.id === 'requests:req-sentfail')!;
+    expect(sentItem.detail).toContain('awaiting reply');
+    expect(sentItem.detail).not.toContain('send failed');
+  });
+
   it('reports missing, unavailable and throwing reads honestly', async () => {
     const missing = await readReq(() => ({ status: 'missing', requests: [] }));
     expect(missing.sources.requests).toEqual({ state: 'missing', pending: 0 });
