@@ -14,7 +14,7 @@ import { COMMS_AGENT_ROLE } from '../src/core/comms-agent/role.js';
 import { selectCommsLane } from '../src/core/comms-agent/route.js';
 import { commsDrafts, commsStatus, envelopeExternal, executeSend, preservedIds, runCommsAgent } from '../src/core/comms-agent/run.js';
 import { appendRunRecord, appendSendLog, listDrafts, ownerApprovalsPath, privateOwnerFile, readApprovalsFile, readArchiveIds, readInbox, readOwnerApprovals, readOwnerNotices, readRunJournal, readSendLog, writeInbox, type CommsRunRecord } from '../src/core/comms-agent/store.js';
-import { triageInbox, type InboxMessage } from '../src/core/comms-agent/triage.js';
+import { classifyMessage, triageInbox, type InboxMessage } from '../src/core/comms-agent/triage.js';
 import { isPaused } from '../src/core/comms/pause.js';
 import { realHome, useAccountHomeForTest } from '../src/core/real-home.js';
 import { killSwitchPath } from '../src/core/sandbox/policy.js';
@@ -193,6 +193,22 @@ describe('Comms role and triage', () => {
     const long = selectCommsLane(['claude'], () => ({ engine: 'claude', reason: 'r'.repeat(900) }));
     expect(long.reason.length).toBeLessThanOrEqual(500);
     expect(long.reason.endsWith('…')).toBe(true);
+  });
+
+  it('classifies the owner by the same trimmed sender and owner-id rule on every read', () => {
+    const message = (from: string): InboxMessage =>
+      ({ id: 'm', transport: 'email', from, subject: 's', body: 'b' });
+    // The owner file and the inbox document each trim their own side, but
+    // classifyMessage is exported and a caller may hand it raw ids — stray
+    // whitespace on either side must not split the owner class.
+    expect(classifyMessage(message('  boss@example.com  '), ['boss@example.com'])).toBe('owner');
+    expect(classifyMessage(message('boss@example.com'), ['  boss@example.com  '])).toBe('owner');
+    expect(classifyMessage(message('boss@example.com'), ['other@example.com'])).toBe('person');
+    // Exact match only: a different-case id is a different label, never an
+    // owner widened by case folding.
+    expect(classifyMessage(message('Boss@example.com'), ['boss@example.com'])).toBe('person');
+    expect(classifyMessage(message('   '), ['boss@example.com'])).toBe('unknown');
+    expect(classifyMessage(message('news@x.example'), ['news@x.example'])).toBe('owner');
   });
 
   it('archives bulk and bot mail, drafts a person reply, and deletes nothing', async () => {
