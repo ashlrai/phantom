@@ -666,7 +666,11 @@ the queue/dispatch writer `src/core/improve/activation.ts` names as the
 remaining consumer (`src/core/improve/experiment-stamp.ts`): for every
 `improve.experiment.v1` record the digest-chained journal verifies in
 live exposure (canary or expanded — the only states that may carry
-`candidatePermille`), it resolves each queued task's arm through
+`candidatePermille`) whose kind has a per-job dispatch surface —
+`experiments.ts` `EXPERIMENT_PER_JOB_KINDS`, today routing and prompt; a
+skill or loop policy is not a property of one dispatched job, so both
+arms would run identical behavior and the fold would tally task-mix
+noise — it resolves each queued task's arm through
 `experimentArmForTask` and stamps the `ab=<id> arm=<candidate|control>`
 labels into the job's `router-queue.md` attribute envelope, which
 dispatchd's metric writer copies onto the jobs.jsonl rows the per-arm
@@ -674,7 +678,12 @@ outcome fold tallies into `completedPerArm`. Only READY/CLAIMED lines
 with no `ab=`/`arm=` token and no execution-or-terminal jobs-ledger row
 are stamped — RUNNING lines, already-dispatched jobs and previously
 labeled lines are never touched, and concurrent live experiments share
-the single label slot through a deterministic per-job partition. The
+the single label slot through a deterministic per-job partition that
+spans only the per-job kinds. Live exposure on the other kinds stays
+journaled but is reported `noSurface` — `phm improve experiment stamp`
+prints `noSurface=N` and marks each such experiment `jobSurface:false` —
+and `phm improve experiment observe <id>` flags the same boundary so a
+zero labeled cohort never reads as a starving channel. The
 journal is verified before anything is planned, so corrupt or absent
 exposure stamps nothing; queue rewrites go through the dispatcher's
 `ready.lock` plus a whole-file before-snapshot check. It is best-effort,

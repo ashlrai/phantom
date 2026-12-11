@@ -166,6 +166,7 @@ import {
   activePolicyPath,
   authorizedCandidatePermille,
   experimentJournalPath,
+  experimentKindIsPerJob,
   readActivePolicy,
   readExperimentJournal,
   type ActivePolicyPointer,
@@ -1057,6 +1058,54 @@ function armLabelAnomalyAssessment(
   };
 }
 
+interface NoJobSurfaceAssessment {
+  priority: 3;
+  title: string;
+  prompt: string;
+}
+
+/**
+ * Live exposure on a kind with no per-job dispatch surface. experiment-stamp
+ * allocates ab=/arm= labels only for EXPERIMENT_PER_JOB_KINDS (routing,
+ * prompt — src/core/improve/experiments.ts): a skill or loop policy is not a
+ * property of one dispatched job, so stamping would mark both arms with
+ * identical behavior and fold task-mix noise into the per-arm tallies expand
+ * reads. Those experiments stay journaled in canary/expanded — their
+ * candidatePermille is authorized — but the job-outcome channel can never
+ * measure them, so this cell names the designed boundary rather than let a
+ * zero labeled cohort read as the starving channel the live-exposure cell
+ * reports for per-job kinds. Returns null when every live experiment's kind
+ * has a per-job surface.
+ */
+function noJobSurfaceAssessment(
+  noSurface: readonly ExperimentLiveExposure[],
+): NoJobSurfaceAssessment | null {
+  if (noSurface.length === 0) return null;
+  const listed = noSurface.slice(0, 8).map((e) => {
+    const id = EXPERIMENT_ID_RE.test(e.id) ? fieldText(e.id, 64) : '<unprintable id>';
+    const permille = `${e.permille}‰ (${(e.permille / 10).toFixed(1)}% of eligible work)`;
+    const since = Number.isFinite(e.lastMs)
+      ? `, live since ${new Date(e.lastMs).toISOString()}`
+      : '';
+    return `${id} (${kindText(e.kind)}, ${e.state}, ${permille}${since})`;
+  });
+  const rest = noSurface.length - Math.min(8, noSurface.length);
+  const kinds = [...new Set(noSurface.map((e) => e.kind))].sort();
+  return {
+    priority: 3,
+    title: `Runtime-policy live exposure includes kind(s) with no per-job dispatch surface (${noSurface.length} experiment(s))`,
+    prompt: [
+      `Phantom's improve.experiment.v1 runtime-policy track holds ${noSurface.length} experiment(s) in live exposure — canary or expanded records whose allocation.candidatePermille authorizes a share of eligible work — on kind(s) the job-label channel cannot measure: ${listed.join('; ')}${rest > 0 ? `; and ${rest} more` : ''}.`,
+      '',
+      `Kind(s): ${kinds.join(', ')}. src/core/improve/experiment-stamp.ts stamps ab=/arm= labels only for EXPERIMENT_PER_JOB_KINDS (src/core/improve/experiments.ts): a skill or loop policy is not a property of one dispatched job, so both arms would run identical behavior and the jobs-ledger outcome fold (src/core/router/experiment-arms.ts, src/core/improve/experiment-observe.ts) would fold pure task-mix noise into completedPerArm/observedDelta — evidence the expand transition could act on. The stamp writer therefore reports these jobSurface:false and never allocates them a queue line; 'phm improve experiment observe <id>' shows jobSurface:false and labeled_outcomes stays 0 by construction, not by starvation.`,
+      '',
+      EVIDENCE,
+      '',
+      `This is a designed boundary, not a broken channel — but the exposure is also unmeasurable through the job-outcome fold. Until a per-job application consumer for the kind lands (and the kind joins EXPERIMENT_PER_JOB_KINDS so stamping resumes), a canary/expanded experiment on it cannot produce the completedPerArm/observedDelta evidence expand reads. The honest options are to build that consumer or to contain/close the experiment through the guarded journaled transitions so authorized work stops pretending to be measured. Verify before changing anything: 'phm improve experiment stamp' lists these noSurface=N and 'phm improve experiment observe <id>' reports jobSurface:false; if a per-job consumer for the kind has since landed, the fix is adding the kind to EXPERIMENT_PER_JOB_KINDS — otherwise report no-change and name the evidence. ${NO_CHANGE}`,
+    ].join('\n'),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Live-exposure arm-progress evidence (the expand completion floor)
 // ---------------------------------------------------------------------------
@@ -1340,81 +1389,104 @@ export async function experimentBacklogItems(opts: ExperimentBacklogItemsOptions
     const liveItems: CloudBacklogItem[] = [];
     const live = foldLiveExposureExperiments(rows);
     if (live.length > 0) {
-      const stamp = await readLiveExposureStampEvidence({
-        jobsPath,
-        liveIds: new Set(live.map((e) => e.id)),
-      });
-      // The policy-document store sits beside the journal by contract
-      // (policy-documents.jsonl in the same state dir), so the journal
-      // path's own directory locates it under every override.
-      const docs = foldLiveExposurePolicyDocs(
-        live,
-        readPolicyDocumentStore({ dir: dirname(journalPath) }),
-      );
-      const assessment = liveExposureAssessment(
-        live,
-        pointer.state === 'read' ? pointer.pointer : null,
-        stamp,
-        docs,
-      );
-      liveItems.push({
-        id: fixedItemId('live-exposure', repo),
-        title: assessment.title.slice(0, MAX_TITLE_CHARS),
-        prompt: assessment.prompt,
-        area: 'improve-experiment',
-        priority: assessment.priority,
-        ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
-      });
-      // Arm-label integrity rides the same ledger read: a live
-      // experiment's ab=-labeled rows must carry the closed
-      // candidate|control vocabulary or the cohort evidence beneath
-      // the exposure verdict is unattributable. Current-state
-      // evidence like its sibling — it emits on the recorded labels
-      // themselves, no recurrence bar.
-      const anomaly = armLabelAnomalyAssessment(live, stamp);
-      if (anomaly !== null) {
+      // Only kinds with a per-job dispatch surface can be stamped into the
+      // ab=/arm= job-label channel (experiments.ts EXPERIMENT_PER_JOB_KINDS);
+      // the stamped-work evidence below is meaningless for the rest, which
+      // get their own honest cell instead of reading as a starving channel.
+      const measurable = live.filter((e) => experimentKindIsPerJob(e.kind));
+      const noSurface = live.filter((e) => !experimentKindIsPerJob(e.kind));
+      if (measurable.length > 0) {
+        const stamp = await readLiveExposureStampEvidence({
+          jobsPath,
+          liveIds: new Set(measurable.map((e) => e.id)),
+        });
+        // The policy-document store sits beside the journal by contract
+        // (policy-documents.jsonl in the same state dir), so the journal
+        // path's own directory locates it under every override.
+        const docs = foldLiveExposurePolicyDocs(
+          measurable,
+          readPolicyDocumentStore({ dir: dirname(journalPath) }),
+        );
+        const assessment = liveExposureAssessment(
+          measurable,
+          pointer.state === 'read' ? pointer.pointer : null,
+          stamp,
+          docs,
+        );
         liveItems.push({
-          id: fixedItemId('arm-labels', repo),
-          title: anomaly.title.slice(0, MAX_TITLE_CHARS),
-          prompt: anomaly.prompt,
+          id: fixedItemId('live-exposure', repo),
+          title: assessment.title.slice(0, MAX_TITLE_CHARS),
+          prompt: assessment.prompt,
           area: 'improve-experiment',
-          priority: anomaly.priority,
+          priority: assessment.priority,
           ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
         });
-      }
-      // Arm-progress evidence: the expand floor's completedPerArm
-      // counts. The only other producer is the manual
-      // 'phm improve experiment observe <id>' verb, so discover never
-      // saw each arm's distance to allocation.minCompletedPerArm.
-      // The fold runs once, only when the jobs tail already proved
-      // readable — an unreadable outcome window leaves the question
-      // unverifiable and the live-exposure cell already says so.
-      if (stamp.state === 'read') {
-        const outcomeRead = await readRouterOutcomes({ runsDir }).catch(() => null);
-        if (outcomeRead !== null && outcomeRead.state === 'read') {
-          // Latest journaled record per live id supplies the floor —
-          // rows arrive in append order, so the last write wins.
-          const floorById = new Map<string, number>();
-          for (const row of rows) {
-            floorById.set(row.id, row.record.allocation.minCompletedPerArm);
-          }
-          const floors = new Map<string, number>();
-          for (const e of live) {
-            const floor = floorById.get(e.id);
-            if (floor !== undefined) floors.set(e.id, floor);
-          }
-          const progress = foldExperimentArmProgress(outcomeRead.outcomes, floors);
-          for (const a of armProgressAssessments(live, progress, outcomeRead.truncated)) {
-            liveItems.push({
-              id: fixedItemId(a.cell, repo),
-              title: a.title.slice(0, MAX_TITLE_CHARS),
-              prompt: a.prompt,
-              area: 'improve-experiment',
-              priority: a.priority,
-              ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
-            });
+        // Arm-label integrity rides the same ledger read: a live
+        // experiment's ab=-labeled rows must carry the closed
+        // candidate|control vocabulary or the cohort evidence beneath
+        // the exposure verdict is unattributable. Current-state
+        // evidence like its sibling — it emits on the recorded labels
+        // themselves, no recurrence bar.
+        const anomaly = armLabelAnomalyAssessment(measurable, stamp);
+        if (anomaly !== null) {
+          liveItems.push({
+            id: fixedItemId('arm-labels', repo),
+            title: anomaly.title.slice(0, MAX_TITLE_CHARS),
+            prompt: anomaly.prompt,
+            area: 'improve-experiment',
+            priority: anomaly.priority,
+            ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+          });
+        }
+        // Arm-progress evidence: the expand floor's completedPerArm
+        // counts. The only other producer is the manual
+        // 'phm improve experiment observe <id>' verb, so discover never
+        // saw each arm's distance to allocation.minCompletedPerArm.
+        // The fold runs once, only when the jobs tail already proved
+        // readable — an unreadable outcome window leaves the question
+        // unverifiable and the live-exposure cell already says so.
+        if (stamp.state === 'read') {
+          const outcomeRead = await readRouterOutcomes({ runsDir }).catch(() => null);
+          if (outcomeRead !== null && outcomeRead.state === 'read') {
+            // Latest journaled record per live id supplies the floor —
+            // rows arrive in append order, so the last write wins.
+            const floorById = new Map<string, number>();
+            for (const row of rows) {
+              floorById.set(row.id, row.record.allocation.minCompletedPerArm);
+            }
+            const floors = new Map<string, number>();
+            for (const e of measurable) {
+              const floor = floorById.get(e.id);
+              if (floor !== undefined) floors.set(e.id, floor);
+            }
+            const progress = foldExperimentArmProgress(outcomeRead.outcomes, floors);
+            for (const a of armProgressAssessments(measurable, progress, outcomeRead.truncated)) {
+              liveItems.push({
+                id: fixedItemId(a.cell, repo),
+                title: a.title.slice(0, MAX_TITLE_CHARS),
+                prompt: a.prompt,
+                area: 'improve-experiment',
+                priority: a.priority,
+                ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+              });
+            }
           }
         }
+      }
+      // Live exposure on a kind with no per-job dispatch surface: the
+      // stamp writer never allocates it a queue line, so its authorized
+      // candidatePermille produces no measurable cohort — a designed
+      // boundary worth its own cell, not the starving channel above.
+      const noSurfaceAssessment = noJobSurfaceAssessment(noSurface);
+      if (noSurfaceAssessment !== null) {
+        liveItems.push({
+          id: fixedItemId('no-job-surface', repo),
+          title: noSurfaceAssessment.title.slice(0, MAX_TITLE_CHARS),
+          prompt: noSurfaceAssessment.prompt,
+          area: 'improve-experiment',
+          priority: noSurfaceAssessment.priority,
+          ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+        });
       }
     }
 

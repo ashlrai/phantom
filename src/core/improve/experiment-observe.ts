@@ -60,6 +60,7 @@ import {
 import {
   authorizedCandidatePermille,
   experimentJournalPath,
+  experimentKindIsPerJob,
   experimentRecordDigest,
   experimentStates,
   readExperimentJournal,
@@ -126,6 +127,14 @@ export interface ExperimentObserveReport {
     state: ExperimentState;
     ownerScope: string;
     dataClass: string;
+    /**
+     * Whether the kind's policy can vary per dispatched job
+     * (experiments.ts EXPERIMENT_PER_JOB_KINDS). When false the stamp
+     * writer never allocates this experiment's ab=/arm= labels, so a live
+     * candidatePermille produces no labeled cohort — labeled_outcomes
+     * stays 0 by construction, not by starvation.
+     */
+    jobSurface: boolean;
     /** authorizedCandidatePermille(record) — live exposure right now, 0 outside canary/expanded. */
     candidatePermille: number;
     /** experimentRecordDigest — the value the active-policy pointer pins. */
@@ -296,6 +305,7 @@ export async function observeExperiment(opts: {
       state: record.state,
       ownerScope: record.ownerScope,
       dataClass: record.dataClass,
+      jobSurface: experimentKindIsPerJob(record.kind),
       candidatePermille: authorizedCandidatePermille(record),
       digest: experimentRecordDigest(record),
       metric: { ...record.metric },

@@ -101,6 +101,30 @@ const ZERO_DIGEST = '0'.repeat(64);
 export type ExperimentKind = 'routing' | 'prompt' | 'skill' | 'loop';
 export const EXPERIMENT_KINDS: readonly ExperimentKind[] = ['routing', 'prompt', 'skill', 'loop'];
 
+/**
+ * The kinds whose candidate/base policy can be applied to an individual
+ * dispatched job, so the `ab=`/`arm=` job-outcome fold
+ * (src/core/router/experiment-arms.ts) measures a real per-job behavioral
+ * delta. 'routing' varies a job's lane/tier/model dispatch decision and
+ * 'prompt' varies its prompt fragment — both are per-job surfaces a
+ * dispatch consumer can key on the arm label. 'skill' and 'loop' have no
+ * such surface: learned-skill injection is a fleet-wide, credit-release-
+ * gated selection no per-job label reaches, and loop policy (self-
+ * improvement cadence, budgets, thresholds) is daemon-wide, not a property
+ * of one job. Stamping arm labels for those kinds would mark both arms
+ * with identical behavior and fold pure task-mix noise into
+ * completedPerArm/observedDelta — evidence expand could act on. A kind
+ * joins this set only when a per-job consumer for it lands; until then its
+ * live exposure is journaled but never allocated to queued work.
+ */
+export const EXPERIMENT_PER_JOB_KINDS: readonly ExperimentKind[] = ['routing', 'prompt'];
+const PER_JOB_KIND_SET: ReadonlySet<ExperimentKind> = new Set(EXPERIMENT_PER_JOB_KINDS);
+
+/** True when the kind's policy can vary per dispatched job (see EXPERIMENT_PER_JOB_KINDS). */
+export function experimentKindIsPerJob(kind: ExperimentKind): boolean {
+  return PER_JOB_KIND_SET.has(kind);
+}
+
 export type ExperimentState =
   | 'proposed' | 'evaluating' | 'shadow' | 'canary' | 'expanded'
   | 'contained' | 'closed' | 'failed';
