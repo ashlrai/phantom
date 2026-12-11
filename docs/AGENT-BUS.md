@@ -1289,7 +1289,7 @@ call — there is no `agent` argument because the stream is fleet-wide by
 default and an addressed watch is `ashlr_agent_bus_follow`'s job; a
 required `durationMs` capped at 60000, optional `intervalMs` and
 `untilReply`, `after` resuming at a persisted cursor, and the full
-raw-page filter set (`to`, `channel`, `groupTopic`, `job`, `key`,
+raw-page filter set (`to`, `channel`, `groupTopic`, `job`, `key`, `repo`,
 `from`/`excludeFrom`, `with`, `priority`, `thread`, the `[since, before)`
 window, `contains`, `id`, `inReplyTo`, `kind`, `topic`, `bodyKind` and
 `result`) — collecting the emitted `{cursor, receivedAt, envelope}`
@@ -5834,7 +5834,18 @@ kind and a body declaring no key never matching; the value takes the
 `parseClaimKey` grammar — wider than the printable-label bound, since a
 `path:` glob may run to 256 chars and carry spaces — so a malformed key is
 an invalid request, never a silently widened match, and filtered rows
-still advance checkpoints exactly like every other filter. `fleet bus-follow` also narrows on
+still advance checkpoints exactly like every other filter. `--repo
+<owner/name>` narrows `fleet bus-follow` and `ashlr_agent_bus_stream`'s
+`repo` to envelopes whose body provably scopes to that repo — the same
+`busBodyRepoMatch` verdict and `busWorkFeedRepoKey` normalization every
+bus read's `--repo` applies: a `work.post` body's own `repo` slug equal
+case-insensitively, or any claim key the body declares repo-scoped to it
+under `claimKeyRepoMatch` (a `repo:`/`path:`/`pr:` key; a `queue:` key
+names no repo and never matches); notes, contexts, statuses, wakes,
+handoffs and claimable work name no repo and never match, the value
+takes the owner/name slug grammar so a malformed slug is an invalid
+request, and filtered rows still advance checkpoints exactly like every
+other filter. `fleet bus-follow` also narrows on
 the fields the inbox reads filter by: `--from` keeps envelopes sent under any
 registered spelling of one identity — the same `agentRefAddressMatcher` rule
 `agents bus inbox --from` applies, resolved once at stream start, with an

@@ -290,6 +290,21 @@ it('applies --job on top of --to matching', async () => {
   expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
+it('delivers only envelopes scoped to --repo while checkpoints advance past the rest', async () => {
+  post('plain');
+  post('own-repo', 'worker-a', { body: { kind: 'work.post', repo: 'AshlrAI/Phantom', title: 'x' } });
+  post('own-claim', 'worker-a', { body: { kind: 'work.post', title: 'x', claimKeys: ['path:ashlrai/phantom:src/**'] } });
+  post('claim-op', 'worker-a', { body: { kind: 'work.claim', op: 'acquire', claimKey: 'repo:ashlrai/phantom' } });
+  post('other-repo', 'worker-a', { body: { kind: 'work.post', repo: 'other/repo', title: 'x' } });
+  post('queue-key', 'worker-a', { body: { kind: 'work.post', title: 'x', claimKeys: ['queue:lane-1'] } });
+  const { records, pending, expire } = follow({ repo: 'ashlrai/phantom' });
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['own-repo', 'own-claim', 'claim-op']);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 6, skipped: 0 });
+});
+
 it('resumes from an emitted checkpoint without redelivering messages', async () => {
   post('first');
   const before = follow();
@@ -431,6 +446,11 @@ it('bus-follow rejects invalid arguments before touching the store', async () =>
     ['--after', '0', '--duration-ms', '100', '--job', 'bad label', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--job=', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--job', 'RQ-1', '--job', 'RQ-2', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--repo', 'no-slash', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--repo', 'has space', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--repo', 'a/b/c', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--repo=', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--repo', 'one/repo', '--repo', 'two/repo', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--from', 'bad label', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--exclude-from', 'bad label', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--to', 'worker-a', '--with', 'bad label', '--root', root, '--json'],
@@ -492,6 +512,20 @@ it('filters the CLI stream by --job', async () => {
   const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
   expect(messages(rows).map(row => row.envelope.id)).toEqual(['hit']);
   expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 2, skipped: 0 });
+});
+
+it('filters the CLI stream by --repo', async () => {
+  post('noise');
+  post('hit', 'worker-a', { body: { kind: 'work.post', repo: 'fake/repo', title: 't' } });
+  post('miss', 'worker-a', { body: { kind: 'work.post', repo: 'other/repo', title: 't' } });
+  const emitted: string[] = [];
+  const code = await cmdFleetBusFollow(['--after', '0', '--duration-ms', '250', '--interval-ms', '100',
+    '--repo', 'fake/repo', '--root', root, '--json'],
+    { emit: (json: string) => { emitted.push(json); } });
+  expect(code).toBe(0);
+  const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
+  expect(messages(rows).map(row => row.envelope.id)).toEqual(['hit']);
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('filters the CLI stream by --channel', async () => {
