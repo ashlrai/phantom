@@ -8,19 +8,21 @@
  */
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { discoverBacklog } from '../src/core/improve/discover.js';
 import {
   EXPERIMENT_STALLED_MS,
   classifyExperimentTransition,
   experimentBacklogItems,
+  foldExperimentArmProgress,
   foldExperimentRows,
   foldExperimentStampLabels,
   foldLiveExposureExperiments,
   foldLiveExposurePolicyDocs,
   foldStalledExperiments,
 } from '../src/core/improve/experiment-backlog.js';
+import type { RouterOutcome } from '../src/core/router/outcomes.js';
 import {
   putPolicyDocument,
   readPolicyDocumentStore,
@@ -94,6 +96,45 @@ const CANARY_OK = {
   completedPerArm: { candidate: 40, control: 41 },
   observedDelta: 0.06,
 };
+
+/** record() with a small per-arm floor so fixture cohorts can reach it. */
+function lowFloorRecord(id: string, kind: Kind = 'routing', floor = 2): Record<string, unknown> {
+  const rec = record(id, kind);
+  (rec['allocation'] as Record<string, unknown>)['minCompletedPerArm'] = floor;
+  return rec;
+}
+
+const JOBS_TS = '2026-12-01T00:00:00Z';
+/**
+ * Claim+finish row pairs per arm — the jobs.jsonl shape
+ * readRouterOutcomes folds into per-job outcomes. `completed` of each
+ * arm's `jobs` get a finish row carrying exit_code (a terminal
+ * verdict); the rest stay claimed with no verdict.
+ */
+function armJobLines(id: string, arms: Record<string, { jobs: number; completed: number }>): string[] {
+  const rows: string[] = [];
+  for (const [arm, spec] of Object.entries(arms)) {
+    for (let i = 0; i < spec.jobs; i++) {
+      const job = `job-${id}-${arm}-${i}`;
+      rows.push(JSON.stringify({ event: 'claim', job, lane: 'codex', ab: id, arm, ts: JOBS_TS }));
+      if (i < spec.completed) {
+        rows.push(JSON.stringify({ event: 'finish', job, lane: 'codex', ab: id, arm, exit_code: 0, outcome: 'MERGED', ts: JOBS_TS }));
+      }
+    }
+  }
+  return rows;
+}
+
+function writeJobsFile(path: string, lines: readonly string[]): string {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${lines.join('\n')}\n`);
+  return path;
+}
+
+/** jobs.jsonl under <runsDir>/metrics — the layout both the stamp tail read and the outcome fold resolve. */
+function writeArmJobs(runsDir: string, id: string, arms: Record<string, { jobs: number; completed: number }>): string {
+  return writeJobsFile(join(runsDir, 'metrics', 'jobs.jsonl'), armJobLines(id, arms));
+}
 
 interface Journal {
   dir: string;
@@ -360,6 +401,55 @@ describe('foldLiveExposurePolicyDocs', () => {
     expect(broken.candidate.get('exp-x')).toBe('unknown');
     const huge = foldLiveExposurePolicyDocs(live, { state: 'too-large', path: 'p', entries: [], corrupt: 0 });
     expect(huge.candidate.get('exp-x')).toBe('unknown');
+  });
+});
+
+describe('foldExperimentArmProgress', () => {
+  const outcome = (over: Record<string, unknown>): RouterOutcome =>
+    ({ ab: null, arm: null, exit_code: null, task_outcome: null, merged: null, ...over }) as RouterOutcome;
+
+  it('counts per-arm jobs and terminal verdicts against the recorded floor', () => {
+    const floors = new Map([['exp-a', 2], ['exp-b', 5]]);
+    const outcomes = [
+      // exp-a candidate: two finished jobs — both completed.
+      outcome({ ab: 'exp-a', arm: 'candidate', exit_code: 0 }),
+      outcome({ ab: 'exp-a', arm: 'candidate', merged: true }),
+      // exp-a control: one finished, one still open — one completed.
+      outcome({ ab: 'exp-a', arm: 'control', task_outcome: 'done' }),
+      outcome({ ab: 'exp-a', arm: 'control' }),
+      // exp-a labeled row with a foreign arm — 'other', never an arm.
+      outcome({ ab: 'exp-a', arm: 'treatment', exit_code: 0 }),
+      outcome({ ab: 'exp-a', arm: null, exit_code: 0 }),
+      // exp-b: labeled but every arm unfinished.
+      outcome({ ab: 'exp-b', arm: 'candidate' }),
+      outcome({ ab: 'exp-b', arm: 'control' }),
+      // Unlabeled and non-live labels contribute nothing.
+      outcome({ ab: null, arm: 'candidate', exit_code: 0 }),
+      outcome({ ab: 'exp-gone', arm: 'candidate', exit_code: 0 }),
+    ];
+    const fold = foldExperimentArmProgress(outcomes, floors);
+    const a = fold.get('exp-a');
+    expect(a).toBeDefined();
+    expect(a!.labeled).toBe(6);
+    expect(a!.candidate).toEqual({ jobs: 2, completed: 2 });
+    expect(a!.control).toEqual({ jobs: 2, completed: 1 });
+    expect(a!.other).toBe(2);
+    expect(a!.floor).toBe(2);
+    const b = fold.get('exp-b');
+    expect(b!.labeled).toBe(2);
+    expect(b!.candidate).toEqual({ jobs: 1, completed: 0 });
+    expect(b!.control).toEqual({ jobs: 1, completed: 0 });
+    expect(b!.floor).toBe(5);
+    expect(fold.has('exp-gone')).toBe(false);
+  });
+
+  it('returns an empty fold when nothing labeled matches a live floor', () => {
+    const fold = foldExperimentArmProgress(
+      [outcome({ ab: 'exp-a', arm: 'candidate', exit_code: 0 })],
+      new Map([['exp-b', 3]]),
+    );
+    expect(fold.size).toBe(0);
+    expect(foldExperimentArmProgress([], new Map([['exp-a', 1]])).size).toBe(0);
   });
 });
 
@@ -814,5 +904,107 @@ describe('experimentBacklogItems', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('emits the arm-floor item when a canary cohort reaches the per-arm completion floor', async () => {
+    const j = journal();
+    drive(j, 'exp-floor-1', 'routing', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ], lowFloorRecord('exp-floor-1', 'routing', 2));
+    // jobs.jsonl sits under <runsDir>/metrics — jobsPath alone implies
+    // the runs dir for the outcome fold, no runsDir override needed.
+    const runsDir = join(j.dir, 'runs');
+    const jobsPath = writeArmJobs(runsDir, 'exp-floor-1', {
+      candidate: { jobs: 2, completed: 2 },
+      control: { jobs: 2, completed: 2 },
+    });
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    const floor = items.filter((i) => i.id.startsWith('improve-exp-arm-floor-'));
+    expect(floor).toHaveLength(1);
+    expect(floor[0]!.priority).toBe(3);
+    expect(floor[0]!.prompt).toContain('exp-floor-1');
+    expect(floor[0]!.prompt).toContain('candidate 2/2 completed of 2 job(s)');
+    expect(floor[0]!.prompt).toContain('control 2/2 completed of 2 job(s)');
+    expect(floor[0]!.prompt).toContain('minCompletedPerArm');
+    expect(floor[0]!.prompt).toContain('observedDelta');
+    expect(floor[0]!.prompt).toContain('experiment observe');
+    expect(items.filter((i) => i.id.startsWith('improve-exp-arm-void-'))).toHaveLength(0);
+    expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+  });
+
+  it('emits the arm-void item when exactly one arm shows zero completed verdicts', async () => {
+    const j = journal();
+    drive(j, 'exp-void-1', 'prompt', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ], lowFloorRecord('exp-void-1', 'prompt', 2));
+    const runsDir = join(j.dir, 'runs');
+    const jobsPath = writeArmJobs(runsDir, 'exp-void-1', {
+      candidate: { jobs: 2, completed: 2 },
+      // Control jobs are claimed but carry no terminal verdict yet.
+      control: { jobs: 2, completed: 0 },
+    });
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    const voided = items.filter((i) => i.id.startsWith('improve-exp-arm-void-'));
+    expect(voided).toHaveLength(1);
+    expect(voided[0]!.priority).toBe(3);
+    expect(voided[0]!.prompt).toContain('exp-void-1');
+    expect(voided[0]!.prompt).toContain('candidate 2/2 completed of 2 job(s)');
+    expect(voided[0]!.prompt).toContain('control 0/2 completed of 2 job(s)');
+    expect(voided[0]!.prompt).toContain('experiment observe');
+    expect(items.filter((i) => i.id.startsWith('improve-exp-arm-floor-'))).toHaveLength(0);
+  });
+
+  it('emits no arm-progress item while both arms accumulate below the floor', async () => {
+    const j = journal();
+    drive(j, 'exp-growing-1', 'routing', daysAgo(1), [
+      bindEval(daysAgo(1)), recordEval(daysAgo(1, 1)), openCanary(daysAgo(1, 2)),
+    ], lowFloorRecord('exp-growing-1', 'routing', 4));
+    const runsDir = join(j.dir, 'runs');
+    const jobsPath = writeArmJobs(runsDir, 'exp-growing-1', {
+      candidate: { jobs: 2, completed: 1 },
+      control: { jobs: 2, completed: 1 },
+    });
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    expect(items.filter((i) => i.id.startsWith('improve-exp-arm-floor-'))).toHaveLength(0);
+    expect(items.filter((i) => i.id.startsWith('improve-exp-arm-void-'))).toHaveLength(0);
+    // The live-exposure cell still reports the flowing channel beside them.
+    expect(items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'))).toHaveLength(1);
+  });
+
+  it('emits no arm-floor item for an already-expanded experiment', async () => {
+    const j = journal();
+    drive(j, 'exp-expanded-1', 'loop', daysAgo(3), [
+      bindEval(daysAgo(3)), recordEval(daysAgo(3, 1)), openCanary(daysAgo(3, 2)), expand(daysAgo(3, 3)),
+    ], lowFloorRecord('exp-expanded-1', 'loop', 2));
+    const runsDir = join(j.dir, 'runs');
+    const jobsPath = writeArmJobs(runsDir, 'exp-expanded-1', {
+      candidate: { jobs: 3, completed: 3 },
+      control: { jobs: 3, completed: 3 },
+    });
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    // 'expanded' is the deployed goal state — its floor was met to get
+    // here, so only a canary approaching the expand decision reports.
+    expect(items.filter((i) => i.id.startsWith('improve-exp-arm-floor-'))).toHaveLength(0);
+    expect(items.filter((i) => i.id.startsWith('improve-exp-arm-void-'))).toHaveLength(0);
+  });
+
+  it('emits no arm-progress item when the outcome fold cannot resolve the runs dir', async () => {
+    const j = journal();
+    drive(j, 'exp-noruns-1', 'routing', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ], lowFloorRecord('exp-noruns-1', 'routing', 2));
+    // jobsPath is readable for the stamp tail but sits outside a
+    // metrics/ directory, so the outcome fold falls back to the default
+    // runs dir — missing under the fake home — and progress stays
+    // unverifiable rather than guessed.
+    const jobsPath = writeJobsFile(join(j.dir, 'jobs.jsonl'), armJobLines('exp-noruns-1', {
+      candidate: { jobs: 2, completed: 2 },
+      control: { jobs: 2, completed: 2 },
+    }));
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    expect(items.filter((i) => i.id.startsWith('improve-exp-arm-floor-'))).toHaveLength(0);
+    expect(items.filter((i) => i.id.startsWith('improve-exp-arm-void-'))).toHaveLength(0);
+    // The stamp tail still proved flowing — the live-exposure cell emits.
+    expect(items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'))).toHaveLength(1);
   });
 });
