@@ -80,6 +80,73 @@ describe('daemon tick pass fold', () => {
     expect(cell).toMatchObject({ ticks: 2, total: 3, contextTotal: 9 });
   });
 
+  it('cells degraded inbox reads on the handoff path and keeps stop-reason samples', () => {
+    const degraded = (stopReasons: string[]) => ({
+      checked: 0, merged: 0, closed: 0, open: 0, unknown: 0,
+      sourceQuality: { sourceState: 'degraded', complete: false, stopReasons },
+    });
+    const rows = [
+      tick(9, { remoteHandoff: degraded(['io-error']) }),
+      tick(8, { remoteHandoff: degraded(['io-error', 'invalid-file']) }),
+      tick(7, { remoteHandoff: degraded(['file-limit']) }),
+      // A healthy verdict with all-zero counters is a clean read, not a cell.
+      tick(6, { remoteHandoff: { checked: 0, merged: 0, closed: 0, open: 0, unknown: 0, sourceQuality: { sourceState: 'healthy', complete: true, stopReasons: [] } } }),
+      tick(5, { remoteHandoff: { checked: 0, merged: 0, closed: 0, open: 0, unknown: 0 } }),
+    ];
+    const fold = foldTickPass(rows, NOW);
+    expect(fold.handoffObserved).toBe(5);
+    const cell = fold.cells.find((c) => c.kind === 'handoff-degraded')!;
+    expect(cell).toMatchObject({ ticks: 3, total: 3 });
+    expect(cell.reasons).toEqual(['io-error', 'io-error, invalid-file', 'file-limit']);
+    expect(fold.cells.filter((c) => c.kind === 'handoff-degraded')).toHaveLength(1);
+  });
+
+  it('cells per-check autoMerge skip holds, skipping names a scalar cell already owns', () => {
+    const rows = [
+      tick(9, {
+        autoMerge: autoMerge({
+          attempted: 0, judged: 0, merged: 0,
+          skippedChecks: [
+            { check: 'red-team', count: 2, reason: 'red-team check failed closed: boom' },
+            { check: 'verify-before-judge-cap', count: 4 },   // owned by verify-capped
+            { check: 'ephemeral-regression-goal', count: 3 }, // owned by invalid-rejected
+            { check: 'readiness-preflight', count: 1 },
+            { check: '', count: 9 },                          // malformed: ignored
+            { check: 'spec-contract', count: 0 },              // zero count: ignored
+            'garbage',
+          ],
+          verifyBeforeJudgeCapped: 4,
+          invalidRejected: 3,
+        }),
+      }),
+      tick(8, {
+        autoMerge: autoMerge({
+          attempted: 0, judged: 0, merged: 0,
+          skippedChecks: [{ check: 'red-team', count: 1, reason: 'red-team check failed closed: boom' }],
+        }),
+      }),
+      tick(7, {
+        autoMerge: autoMerge({
+          attempted: 0, judged: 0, merged: 0,
+          skippedChecks: [{ check: 'decision-source', count: 2, reason: 'decisions ledger source is degraded or incomplete' }],
+        }),
+      }),
+    ];
+    const fold = foldTickPass(rows, NOW);
+    expect(fold.autoMergeObserved).toBe(3);
+    const gateCells = fold.cells.filter((c) => c.kind === 'gate-skip');
+    expect(gateCells.map((c) => c.mode).sort()).toEqual(['decision-source', 'readiness-preflight', 'red-team']);
+    const redTeam = gateCells.find((c) => c.mode === 'red-team')!;
+    expect(redTeam).toMatchObject({ ticks: 2, total: 3 });
+    expect(redTeam.reasons).toEqual(['red-team check failed closed: boom']);
+    // The excluded names produced no gate-skip cells — their scalar cells own that evidence.
+    expect(fold.cells.filter((c) => c.kind === 'gate-skip' && (c.mode ?? '').endsWith('-cap'))).toHaveLength(0);
+    expect(fold.cells.filter((c) => c.mode === 'ephemeral-regression-goal')).toHaveLength(0);
+    // The scalar cells for the same ticks still fire from the counters.
+    expect(fold.cells.find((c) => c.kind === 'verify-capped')).toMatchObject({ ticks: 1, total: 4 });
+    expect(fold.cells.find((c) => c.kind === 'invalid-rejected')).toMatchObject({ ticks: 1, total: 3 });
+  });
+
   it('groups restricted direction modes separately and keeps reason samples', () => {
     const rows = [
       tick(9, { directionMode: 'pause', directionReason: 'daemon daily budget is exhausted' }),
@@ -172,6 +239,49 @@ describe('tickPassBacklogItems', () => {
     const direction = items.find((i) => i.title.includes("'pause'"))!;
     expect(direction.prompt).toContain('guard health has 2 blocking issue(s)');
     expect(direction.prompt).toContain('resource strategy');
+    for (const item of items) expect(validBacklogItem(item)).not.toBeNull();
+  });
+
+  it('emits items for recurring per-check gate holds and degraded inbox reads', async () => {
+    const degraded = {
+      checked: 0, merged: 0, closed: 0, open: 0, unknown: 0,
+      sourceQuality: { sourceState: 'degraded', complete: false, stopReasons: ['io-error'] },
+    };
+    const rows = [
+      ...Array.from({ length: 3 }, (_, i) => tick(60 - i, {
+        autoMerge: autoMerge({
+          attempted: 0, judged: 0, merged: 0,
+          skippedChecks: [{ check: 'red-team', count: 2, reason: 'red-team check failed closed: timeout' }],
+        }),
+      })),
+      ...Array.from({ length: 3 }, (_, i) => tick(50 - i, { remoteHandoff: degraded })),
+      ...Array.from({ length: 3 }, (_, i) => tick(40 - i, {
+        autoMerge: autoMerge({
+          attempted: 0, judged: 0, merged: 0,
+          skippedChecks: [{ check: 'verify-before-judge-cap', count: 5 }],
+          verifyBeforeJudgeCapped: 5,
+        }),
+      })),
+    ];
+    const rootDir = writeState('.ashlr-k', { ticks: rows });
+    const items = await tickPassBacklogItems({ repo: 'ashlrai/phantom', rootDir, now: NOW });
+    // gate-skip(red-team) + handoff-degraded + verify-capped — the
+    // '*-cap' skip name folds into the scalar verify-capped cell, never
+    // a second gate-skip item for the same evidence.
+    expect(items).toHaveLength(3);
+    const gate = items.find((i) => i.title.includes("'red-team'"))!;
+    expect(gate).toBeDefined();
+    expect(validBacklogItem(gate)).not.toBeNull();
+    expect(gate.prompt).toContain('red-team check failed closed: timeout');
+    expect(gate.prompt).toContain('skippedChecks');
+    const degradedItem = items.find((i) => i.title.includes('degraded inbox'))!;
+    expect(degradedItem).toBeDefined();
+    expect(degradedItem.prompt).toContain('io-error');
+    expect(degradedItem.prompt).toContain('sourceQuality');
+    // The '*-cap' skip name produced no gate-skip item — the scalar
+    // verify-capped cell owns that evidence (its title names the cap).
+    expect(items.some((i) => i.title.includes("at 'verify-before-judge-cap'"))).toBe(false);
+    expect(items.some((i) => i.title.includes('verify-before-judge cap'))).toBe(true);
     for (const item of items) expect(validBacklogItem(item)).not.toBeNull();
   });
 
