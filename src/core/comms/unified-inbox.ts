@@ -2114,7 +2114,7 @@ import { readLinkedInDrop, type LinkedInMessage } from './linkedin-drop.js';
 import { readOwnerAwaitingReplies, readOwnerMirrorPending, readOwnerUndeliveredReplies, type OwnerAwaitingReplies, type OwnerMirrorPendingRead, type OwnerUndeliveredReplies } from './owner-thread.js';
 import { fixedOwnerConfigDir, fixedOwnerRunsDir } from './owner-channel.js';
 import { readOwnerPairPending, type OwnerPairPendingRead } from './owner-pair-pending.js';
-import { readOwnerReplyLedger, type OwnerReplyLedgerRead } from './owner-reply-ledger.js';
+import { OWNER_REPLY_LEDGER_MAX_KEYS, readOwnerReplyLedger, type OwnerReplyLedgerRead } from './owner-reply-ledger.js';
 import { readInboxAcks, type InboxAcksRead } from '../fleet/inbox-acks-read.js';
 import { inboxEntryMs } from '../fleet/inbox-ack-match.js';
 import { commsRequestAgeStartMs, commsRequestTtlMs, DEFAULT_REQUEST_TTL_HOURS, pendingSendFailures, readCommsRequests, type CommsRequest, type CommsRequestsRead } from './requests.js';
@@ -10640,15 +10640,16 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
 
 /**
  * Bounded comms-store capacity — the write walls every bus and channel verb
- * hits and no other surface itemizes. Nine durable stores refuse, throw or
+ * hits and no other surface itemizes. Ten durable stores refuse, throw or
  * evict once they fill, and until now an agent polling this inbox saw a
  * healthy feed right up until `agents bus send`/`post` answered 'full',
  * every claim acquire failed, channel receives could not commit a dedupe
  * receipt, peer sends refused 'peer-store-full', context replies had
  * nowhere to spool, the forum stopped accepting posts, the hop audit
  * stopped recording, the statuses registry began evicting the oldest job
- * statuses and the shared task board stopped taking threads, deliveries
- * and task claims:
+ * statuses, the shared task board stopped taking threads, deliveries
+ * and task claims, and PLAN-LOG reply sends answered 'Reply state is
+ * full':
  *
  * - the bus inbox snapshot (`bus-inbox/messages.json`): `appendBusInbox`
  *   prunes TTL-expired rows, serializes the live set and answers 'full'
@@ -10710,7 +10711,14 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
  *   claim answers full, so pending board mail stays visible right up until
  *   coordination itself stops. `inspect()`'s lock-free validated read is the
  *   same state read `agents bus status`'s board probe runs, so this leg and
- *   the status probe can never disagree about the store.
+ *   the status probe can never disagree about the store;
+ * - the PLAN-LOG reply ledger (`<runsDir>/leader/owner-reply.json`):
+ *   `sendOwnerPlanReply` answers 'Reply state is full' once the ledger
+ *   holds `OWNER_REPLY_LEDGER_MAX_KEYS` (10,000) reply-id keys and the
+ *   file never prunes — 'sent' dedupe keys accumulate forever — so at the
+ *   bound every new plan- reply id stays blocked until the file is
+ *   cleaned up by hand, while an already-'sent' id still answers
+ *   'duplicate' and a 'pending' id still blocks its resend.
  *
  * Each leg reads through the same seams its sibling source uses, so this
  * source and `agents bus status`, `work mine`, the forum/read surfaces and
@@ -10989,7 +10997,33 @@ function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInbo
     }
   }
 
-  const state: UnifiedInboxSourceState = failed === 9 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 9 ? 'missing' : 'healthy';
+  // Owner-reply ledger: sendOwnerPlanReply refuses 'Reply state is full'
+  // once the ledger holds OWNER_REPLY_LEDGER_MAX_KEYS reply-id keys and
+  // owner-reply.json never prunes — 'sent' dedupe keys accumulate forever —
+  // so at the bound every new plan- reply id answers blocked until the file
+  // is cleaned up by hand (a 'sent' id still answers 'duplicate' and a
+  // 'pending' id still blocks its resend, both ahead of the bound check).
+  // `keys` is the same Object.keys count the send path's bound check reads;
+  // 'missing' is a verified-absent ledger — no send ever recorded — and
+  // 'unavailable' a file that cannot be read, parsed or validated.
+  let ownerReply: OwnerReplyLedgerRead;
+  try { ownerReply = (options.readOwnerReply ?? ((o: { runsDir: string }) => readOwnerReplyLedger(o.runsDir)))({ runsDir }); }
+  catch { ownerReply = { status: 'unavailable' }; }
+  if (ownerReply.status === 'unavailable') failed += 1;
+  else if (ownerReply.status === 'missing') absent += 1;
+  else {
+    if (ownerReply.keys >= OWNER_REPLY_LEDGER_MAX_KEYS) {
+      push('owner-reply', 'high', 'Owner-reply ledger full — new PLAN-LOG replies refuse',
+        `${ownerReply.keys} ledger keys reach the ${OWNER_REPLY_LEDGER_MAX_KEYS}-key bound — sendOwnerPlanReply answers 'Reply state is full' for every new plan- reply id and owner-reply.json never prunes ('sent' dedupe keys accumulate), so plan replies stay blocked until the file is cleaned up by hand`,
+        ['phm owner reply --dry-run --json', 'phm comms inbox --source store-capacity --json']);
+    } else if (ownerReply.keys >= warnFloor(OWNER_REPLY_LEDGER_MAX_KEYS)) {
+      push('owner-reply', 'warn', 'Owner-reply ledger nearing capacity',
+        `${ownerReply.keys} ledger keys of ${OWNER_REPLY_LEDGER_MAX_KEYS} — sendOwnerPlanReply answers 'Reply state is full' for new plan- reply ids past the bound and the ledger never prunes, so 'sent' dedupe keys fill it permanently`,
+        ['phm owner reply --dry-run --json', 'phm comms inbox --source store-capacity --json']);
+    }
+  }
+
+  const state: UnifiedInboxSourceState = failed === 10 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 10 ? 'missing' : 'healthy';
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 

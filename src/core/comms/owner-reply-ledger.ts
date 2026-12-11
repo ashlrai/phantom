@@ -11,6 +11,11 @@ import { join } from 'node:path';
 import { readPrivateFileCapped } from '../verse/preferences.js';
 
 export const OWNER_REPLY_LEDGER_FILE = 'owner-reply.json';
+/** The reply-id key bound `sendOwnerPlanReply` enforces: once the ledger
+ * holds this many keys every new plan- reply answers 'Reply state is
+ * full' — the file never prunes, so 'sent' dedupe keys fill it
+ * permanently. */
+export const OWNER_REPLY_LEDGER_MAX_KEYS = 10_000;
 // The same bound the send path applies: 1 MiB comfortably exceeds a full
 // 10,000-key ledger while bounding parse and I/O cost.
 const OWNER_REPLY_LEDGER_MAX_BYTES = 1024 * 1024;
@@ -29,10 +34,12 @@ export function isOwnerReplyLedger(value: unknown): value is Record<string, 'sen
  * rule, 'unavailable' a file that exists but cannot be read, parsed or
  * validated — a pending send it may hide stays unknown, never an empty
  * ledger passed off as fact. The ledger keeps no timestamps and no reply
- * text, so `pending` is the reply-id list alone. */
+ * text, so `pending` is the reply-id list alone; `keys` is the total
+ * reply-id count — sent and pending — the same `Object.keys` measure the
+ * send path's `OWNER_REPLY_LEDGER_MAX_KEYS` bound checks. */
 export type OwnerReplyLedgerRead =
   | { status: 'missing' }
-  | { status: 'ok'; pending: string[] }
+  | { status: 'ok'; pending: string[]; keys: number }
   | { status: 'unavailable' };
 
 export function readOwnerReplyLedger(runsDir: string): OwnerReplyLedgerRead {
@@ -43,5 +50,6 @@ export function readOwnerReplyLedger(runsDir: string): OwnerReplyLedgerRead {
   let raw: unknown;
   try { raw = JSON.parse(read.text); } catch { return { status: 'unavailable' }; }
   if (!isOwnerReplyLedger(raw)) return { status: 'unavailable' };
-  return { status: 'ok', pending: Object.keys(raw).filter(key => raw[key] === 'pending') };
+  const keys = Object.keys(raw);
+  return { status: 'ok', pending: keys.filter(key => raw[key] === 'pending'), keys: keys.length };
 }

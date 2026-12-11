@@ -79,7 +79,7 @@ describe('owner-live status', () => {
 describe('owner-live reply ledger status', () => {
   it('keeps the ledger verdict honest: missing is a real 0, unavailable stays unknown', () => {
     expect(ownerLiveReplyStatus({ status: 'missing' })).toEqual({ state: 'missing', pending: 0 });
-    expect(ownerLiveReplyStatus({ status: 'ok', pending: ['plan-aaaaaaaaaaaaaaaa', 'plan-bbbbbbbbbbbbbbbb'] }))
+    expect(ownerLiveReplyStatus({ status: 'ok', pending: ['plan-aaaaaaaaaaaaaaaa', 'plan-bbbbbbbbbbbbbbbb'], keys: 2 }))
       .toEqual({ state: 'ok', pending: 2 });
     expect(ownerLiveReplyStatus({ status: 'unavailable' })).toEqual({ state: 'unavailable', pending: null });
   });
