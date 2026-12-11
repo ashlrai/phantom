@@ -2,16 +2,20 @@
  * weight-replay-sync.ts — the daemon-side recorder for learned-weight replays.
  *
  * `phm fleet router-weights` computes advisory per-(work_class, lane)
- * weight proposals from the jobs-ledger outcome fold, and `phm eval router
- * --policy weights --weights <report>` can replay that table through the
- * router-eval harness — but only when a human runs both by hand, and the
- * verdict leaves no record. This module closes that gap on the
- * self-improvement cadence: it folds the same bounded outcome read into a
- * router-eval.v1 dataset, replays BOTH the learned weight table and the
- * `logged` baseline policy through evaluateRouterPolicy, and appends one
- * `router.weight-replay.v1` row to `<runs>/metrics/router-weight-replay.jsonl`.
- * `phm fleet router-weights` surfaces the newest row as `latest_replay`, so
- * the counterfactual verdict sits beside the proposals it evaluates.
+ * weight proposals from the jobs-ledger outcome fold, `phm router tune
+ * --apply` and the tune-weights-sync job record a second proposal table
+ * (router.weights.v1 multipliers) that the tune-weights shadow policy
+ * replays on live route requests, and `phm eval router --policy weights
+ * --weights <report>` can replay a table through the router-eval harness —
+ * but only when a human runs both by hand, and the verdict leaves no
+ * record. This module closes that gap on the self-improvement cadence:
+ * it folds the same bounded outcome read into a router-eval.v1 dataset,
+ * replays the learned weight table, the recorded tune-weights table and
+ * the `logged` baseline policy through evaluateRouterPolicy, and appends
+ * one `router.weight-replay.v1` row to
+ * `<runs>/metrics/router-weight-replay.jsonl`. `phm fleet router-weights`
+ * surfaces the newest row as `latest_replay`, so the counterfactual
+ * verdict sits beside the proposals it evaluates.
  *
  * THE RULES, matching the sibling syncs:
  *   - REAL EVIDENCE ONLY. The dataset is foldRouterEvalDataset over
@@ -53,6 +57,7 @@ import {
   type RouterEvalDataset,
   type RouterEvalReport,
 } from '../eval/router-eval.js';
+import { readTuneWeightTable, type TuneWeightTableRead } from './tune-weight-ledger.js';
 import { proposeRouterWeights } from './weight-proposals.js';
 import {
   appendLedgerLine,
@@ -88,6 +93,59 @@ export interface WeightReplayTableEntry {
   weight: number;
 }
 
+/**
+ * The recorded router.weights.v1 journal table folded for replay — the
+ * same newest-per-cell table readTuneWeightTable hands the tune-weights
+ * shadow policy, so the eval replay and the live-request shadow eval
+ * always score the identical recorded proposals.
+ */
+export interface TuneWeightReplayInput {
+  /** router-weights.jsonl tail read state; anything but 'read' leaves the policy slice null. */
+  state: string;
+  /** True when the bounded tail cut older proposal rows — the table is then a lower-bound view. */
+  truncated: boolean;
+  /** Contract-valid router.weights.v1 proposal rows retained, pre-dedupe. */
+  proposals: number;
+  /** Retained lines that failed JSON parse or the writer's row contract. */
+  malformed: number;
+  /** tuneWeightEvidenceKey(work_class, lane) -> newest recorded weight multiplier (~1.0 neutral). */
+  weights: ReadonlyMap<string, number>;
+}
+
+/** One recorded tune-weights proposal as the row reports it — raw multiplier plus the eval-space weight replayed. */
+export interface TuneWeightReplayEntry {
+  work_class: string;
+  lane: string;
+  /** The recorded router.weights.v1 multiplier verbatim (1.0 = pool merge rate). */
+  weight: number;
+  /** The eval-table weight actually replayed: clamp(0.5 * weight, 0, 1). */
+  eval_weight: number;
+}
+
+/**
+ * Multiplier -> eval-weight reparameterization. The recorded
+ * router.weights.v1 weight is a merge-rate ratio vs the work-class pool
+ * (1.0 neutral, writer-clamped to [1 - maxShift, 1 + maxShift]); the eval
+ * weight table scores in [0, 1] with 0.5 neutral
+ * (ROUTER_WEIGHT_NEUTRAL). weightsRouterPolicy only ever compares weights
+ * inside one work_class, so the linear map eval = 0.5 * weight preserves
+ * every argmax exactly for in-contract multipliers in [0, 2]; the [0, 1]
+ * clamp only guards out-of-contract journal rows, never reshapes an
+ * in-contract ordering.
+ */
+export const TUNE_WEIGHT_EVAL_SCALE = 0.5;
+
+/** The tune-journal block every row carries — 'not-read' when the build had no journal input. */
+export interface TuneWeightReplayBlock {
+  journal: { state: string; truncated: boolean };
+  /** Contract-valid router.weights.v1 proposal rows retained. */
+  proposals: number;
+  /** Retained lines that failed the writer's row contract. */
+  malformed: number;
+  /** Class-scoped recorded proposals, sorted for deterministic rows. */
+  weight_table: TuneWeightReplayEntry[];
+}
+
 export interface WeightReplayRow {
   schema: typeof WEIGHT_REPLAY_SCHEMA;
   /** Sync clock — when the replay ran, not when the evidence happened. */
@@ -116,7 +174,20 @@ export interface WeightReplayRow {
     unclassified_outcomes: number | null;
     weight_table: WeightReplayTableEntry[];
   };
-  policies: { weights: WeightReplayPolicySlice; logged: WeightReplayPolicySlice };
+  policies: {
+    weights: WeightReplayPolicySlice;
+    logged: WeightReplayPolicySlice;
+    /**
+     * The recorded router.weights.v1 journal table replayed through the
+     * same harness — null when the journal was not read ('missing',
+     * 'unreadable', 'not-file', 'not-read'), never a fabricated slice.
+     * Rows written before this field existed lack the key entirely;
+     * parseWeightReplayRow accepts both.
+     */
+    tune_weights: WeightReplayPolicySlice | null;
+  };
+  /** The router-weights.jsonl read behind policies.tune_weights. */
+  tune_weights: TuneWeightReplayBlock;
   bootstrap: { seed: number; resamples: number };
 }
 
@@ -131,12 +202,59 @@ function slimPolicy(name: string, report: RouterEvalReport): WeightReplayPolicyS
   };
 }
 
+/** The tune-journal input a build without one reports — honest 'not-read', never a guessed table. */
+const NO_TUNE_WEIGHTS: TuneWeightReplayInput = {
+  state: 'not-read', truncated: false, proposals: 0, malformed: 0, weights: new Map(),
+};
+
+/**
+ * Fold the recorded tune-weight table into replay entries: split each
+ * tuneWeightEvidenceKey back into (work_class, lane), keep the raw
+ * multiplier for evidence and compute the eval-space weight the policy
+ * actually scores. Keys are the reader's own JSON.stringify([wc, lane])
+ * encoding; an unparseable key is skipped — it cannot name a pair.
+ */
+function tuneWeightEntries(input: TuneWeightReplayInput): TuneWeightReplayEntry[] {
+  if (input.state !== 'read') return [];
+  const entries: TuneWeightReplayEntry[] = [];
+  for (const [key, weight] of input.weights) {
+    if (!Number.isFinite(weight)) continue;
+    let pair: unknown;
+    try {
+      pair = JSON.parse(key);
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(pair) || pair.length !== 2 ||
+        typeof pair[0] !== 'string' || typeof pair[1] !== 'string') continue;
+    entries.push({
+      work_class: pair[0],
+      lane: pair[1],
+      weight,
+      eval_weight: Math.min(1, Math.max(0, weight * TUNE_WEIGHT_EVAL_SCALE)),
+    });
+  }
+  entries.sort((a, b) =>
+    a.work_class === b.work_class
+      ? (a.lane < b.lane ? -1 : a.lane > b.lane ? 1 : 0)
+      : (a.work_class < b.work_class ? -1 : 1));
+  return entries;
+}
+
 /**
  * Fold one RouterOutcomeRead into a weight-replay row. Pure: no I/O, no
- * clock beyond the supplied timestamp. Throws when the folded job lines
- * fail the dataset contract — the caller reports 'error', never a row.
+ * clock beyond the supplied timestamp. `tuneWeights` is the caller's
+ * readTuneWeightTable result — the same recorded router.weights.v1 table
+ * the tune-weights shadow policy replays; omitted, the row reports
+ * journal state 'not-read' and a null policy slice. Throws when the
+ * folded job lines fail the dataset contract — the caller reports
+ * 'error', never a row.
  */
-export function buildWeightReplayRow(read: RouterOutcomeRead, nowMs: number): WeightReplayRow {
+export function buildWeightReplayRow(
+  read: RouterOutcomeRead,
+  nowMs: number,
+  tuneWeights: TuneWeightReplayInput = NO_TUNE_WEIGHTS,
+): WeightReplayRow {
   const computation = foldRouterEvalDataset(read.outcomes);
   // Serialize then re-parse: the emitted lines must satisfy the same
   // contract `phm eval dataset | phm eval router` relies on, and the parse
@@ -163,6 +281,19 @@ export function buildWeightReplayRow(read: RouterOutcomeRead, nowMs: number): We
   const weightsReport = evaluateRouterPolicy(dataset, weightsRouterPolicy(table));
   const loggedReport = evaluateRouterPolicy(dataset, builtinRouterPolicy('logged', dataset.jobs)!);
 
+  // The recorded tune-weights journal table replays through the same
+  // weightsRouterPolicy after the multiplier -> eval-weight map. A
+  // readable journal always yields a slice — an empty table is honest
+  // evidence the recorded proposals reroute nothing; any other read
+  // state leaves the slice null and the journal block says why.
+  const tuneTableEntries = tuneWeightEntries(tuneWeights);
+  const tuneTable = new Map(tuneTableEntries.map((e) => [
+    JSON.stringify([e.work_class, e.lane]), e.eval_weight,
+  ]));
+  const tuneWeightsReport = tuneWeights.state === 'read'
+    ? evaluateRouterPolicy(dataset, weightsRouterPolicy(tuneTable))
+    : null;
+
   const sources: Record<string, string> = {
     jobs: read.state,
     eval: read.eval_state,
@@ -179,6 +310,7 @@ export function buildWeightReplayRow(read: RouterOutcomeRead, nowMs: number): We
     cross_review: read.cross_review_state,
     review_signal: read.review_signal_state,
     job_cost: read.job_cost_state,
+    router_weights: tuneWeights.state,
   };
   const truncatedFlags: Array<[string, boolean]> = [
     ['jobs', read.truncated],
@@ -193,6 +325,7 @@ export function buildWeightReplayRow(read: RouterOutcomeRead, nowMs: number): We
     ['cross_review', read.cross_review_truncated],
     ['review_signal', read.review_signal_truncated],
     ['job_cost', read.job_cost_truncated],
+    ['router_weights', tuneWeights.truncated],
   ];
 
   const evidence = {
@@ -208,6 +341,14 @@ export function buildWeightReplayRow(read: RouterOutcomeRead, nowMs: number): We
     },
     weights: slimPolicy('weights', weightsReport),
     logged: slimPolicy('logged', loggedReport),
+    tune_weights: tuneWeightsReport === null ? null : slimPolicy('tune-weights', tuneWeightsReport),
+    tune_weight_table: tuneTableEntries,
+    tune_weights_journal: {
+      state: tuneWeights.state,
+      truncated: tuneWeights.truncated,
+      proposals: tuneWeights.proposals,
+      malformed: tuneWeights.malformed,
+    },
   };
 
   return {
@@ -235,6 +376,13 @@ export function buildWeightReplayRow(read: RouterOutcomeRead, nowMs: number): We
     policies: {
       weights: slimPolicy('weights', weightsReport),
       logged: slimPolicy('logged', loggedReport),
+      tune_weights: tuneWeightsReport === null ? null : slimPolicy('tune-weights', tuneWeightsReport),
+    },
+    tune_weights: {
+      journal: { state: tuneWeights.state, truncated: tuneWeights.truncated },
+      proposals: tuneWeights.proposals,
+      malformed: tuneWeights.malformed,
+      weight_table: tuneTableEntries,
     },
     bootstrap: { seed: weightsReport.bootstrap.seed, resamples: weightsReport.bootstrap.resamples },
   };
@@ -283,6 +431,14 @@ export function parseWeightReplayRow(value: unknown): WeightReplayRow | null {
     || typeof dataset['sha256'] !== 'string' || dataset['sha256'] === '') return null;
   const policies = asRecord(row['policies']);
   if (policies === undefined || !isPolicySlice(policies['weights']) || !isPolicySlice(policies['logged'])) return null;
+  // Rows written before the tune-weights slice lack the key; new rows
+  // carry a policy slice or an explicit null. Anything else is drift.
+  const tuneSlice = policies['tune_weights'];
+  if (tuneSlice !== undefined && tuneSlice !== null && !isPolicySlice(tuneSlice)) return null;
+  // The tune-journal block is evidence detail the validator reads
+  // tolerantly — absent or null stays absent, a present non-record is drift.
+  const tuneBlock = row['tune_weights'];
+  if (tuneBlock !== undefined && tuneBlock !== null && asRecord(tuneBlock) === undefined) return null;
   return value as WeightReplayRow;
 }
 
@@ -324,6 +480,8 @@ export interface WeightReplaySyncOptions {
   signal?: AbortSignal;
   /** Injected outcome read; defaults to the live bounded readRouterOutcomes fold. */
   readOutcomes?: (opts: { runsDir?: string; ashlarDir?: string }) => Promise<RouterOutcomeRead>;
+  /** Injected tune-weights journal read; defaults to the live bounded readTuneWeightTable fold. */
+  readTuneWeights?: (opts: { runsDir?: string }) => Promise<TuneWeightTableRead>;
   /** Injected journal tail text; skips the dedup read when set. */
   journalText?: string;
 }
@@ -375,10 +533,11 @@ function syncResult(
 }
 
 /**
- * Replay the learned weight table and the logged baseline over the live
- * outcome fold and journal the comparison. Runs inside the daemon's
- * weight-replay-sync off-tick job on the self-improvement cadence; safe to
- * call any time. Never throws: source problems come back as state.
+ * Replay the learned weight table, the recorded tune-weights journal
+ * table and the logged baseline over the live outcome fold and journal
+ * the comparison. Runs inside the daemon's weight-replay-sync off-tick
+ * job on the self-improvement cadence; safe to call any time. Never
+ * throws: source problems come back as state.
  */
 export async function syncWeightReplay(opts: WeightReplaySyncOptions = {}): Promise<WeightReplaySyncResult> {
   const nowMs = (opts.now ?? Date.now)();
@@ -396,7 +555,18 @@ export async function syncWeightReplay(opts: WeightReplaySyncOptions = {}): Prom
     if (opts.signal?.aborted) {
       return syncResult('skipped', { ledgerState: read.state });
     }
-    const row = buildWeightReplayRow(read, nowMs);
+    // The recorded tune-weights journal is advisory context like the
+    // outcome fold's side ledgers: a read failure degrades to an
+    // 'unreadable' block on the row, never to a failed pass — the
+    // weight-proposals and logged slices remain honest evidence.
+    const readTuneWeights = opts.readTuneWeights
+      ?? ((o: { runsDir?: string }) => readTuneWeightTable(o.runsDir));
+    const tuneWeights: TuneWeightReplayInput = await readTuneWeights({ runsDir })
+      .catch((): TuneWeightTableRead => ({
+        state: 'unreadable', path: '', weights: new Map(),
+        proposals: 0, malformed: 0, truncated: false,
+      }));
+    const row = buildWeightReplayRow(read, nowMs, tuneWeights);
     const computed = {
       ledgerState: read.state,
       datasetJobs: row.dataset.jobs,

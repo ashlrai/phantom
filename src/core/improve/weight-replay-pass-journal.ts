@@ -6,9 +6,10 @@
  * runs syncWeightReplay (src/core/router/weight-replay-sync.ts) on the
  * self-improvement cadence — every twentieth maintenance tick while
  * selfImprove is armed — which folds the same bounded outcome projection
- * `phm eval dataset` uses into a router-eval.v1 dataset, replays BOTH the
- * learned weight table `phm fleet router-weights` proposes and the
- * `logged` baseline policy through evaluateRouterPolicy, and appends one
+ * `phm eval dataset` uses into a router-eval.v1 dataset, replays the
+ * learned weight table `phm fleet router-weights` proposes, the recorded
+ * tune-weights journal table and the `logged` baseline policy through
+ * evaluateRouterPolicy, and appends one
  * `router.weight-replay.v1` row to <runs>/metrics/router-weight-replay.jsonl
  * — the counterfactual verdict outcome-driven router tuning (docs/router/
  * tune.md) and `phm eval router --policy weights` read as latest_replay.
