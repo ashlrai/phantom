@@ -2975,6 +2975,32 @@ describe('text output names outcomes in plain words', () => {
       expect(out).not.toContain('rejoin: phm node join --node old --owner acme --slots 0');
     } finally { vi.restoreAllMocks(); }
   });
+  it('status rejoin hints add the caps this node\'s fenced jobs need', async () => {
+    const { deps, nodes, lines, advance } = harness();
+    try {
+      // 'box' advertises build only; two queued jobs need caps it lacks, so
+      // they fence on caps. Once the session expires the node row reports the
+      // fence beside the rejoin — the one command must carry the needed caps
+      // or the operator rejoins twice (once for the session, once for caps).
+      executeNodeFleet('join', ['--node', 'box', '--owner', 'acme', '--caps', 'build'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'jc', '--owner', 'acme', '--requires', 'codex'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'jg', '--owner', 'acme', '--requires', 'gemini'], nodes());
+      advance(31_000);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      const out = last(lines);
+      expect(out).toContain('node box expired');
+      expect(out).toContain('fenced=2 (caps) needs codex,gemini');
+      // The rejoin restores the advertised profile AND the caps the fenced
+      // jobs need — one join --watch brings the session and the work back.
+      expect(out).toContain('rejoin: phm node join --node box --owner acme --caps build,codex,gemini --watch');
+      // list renders the same widened hint.
+      expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('rejoin: phm node join --node box --owner acme --caps build,codex,gemini');
+      // --json stays the bare scoped view — no rejoin text leaks into it.
+      expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      expect(last(lines)).not.toContain('rejoin:');
+    } finally { vi.restoreAllMocks(); }
+  });
   it('an empty pull names this node\'s own hold in plain words', async () => {
     const { deps, nodes, lines } = harness();
     try {
