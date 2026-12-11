@@ -9,6 +9,7 @@
  *   discover [--repo owner/name] [--dry-run] [--json]        add backlog items from member issues, a red default branch and proposals
  *   promote  <id> --repo <dir> [--queue-merge] [--json]      evaluate the promotion gate; --queue-merge queues auto-merge when admitted
  *   lessons  [--json]                                        lessons trial: cloud runs with lessons vs the holdout without them
+ *   knowledge [--json] [--limit <1-200>]                     read-only report of the learned-knowledge store: notes, injection hits, trajectory outcomes, holdout trial
  *   nightly  [--json] [--limit <1-200>]                      read-only report of the nightly self-improvement state
  *   experiment <verb> [args] [--json]                        runtime-policy experiment journal (improve.experiment.v1)
  */
@@ -31,6 +32,7 @@ const USAGE = `Usage:
   phm improve observe --repo <dir>
   phm improve promote <id> --repo <dir> [--queue-merge] [--json]
   phm improve lessons [--json]
+  phm improve knowledge [--json] [--limit <1-200>]
   phm improve nightly [--json] [--limit <1-200>]
   phm improve experiment <status|plan|register|advance|activate|assign|observe|stamp|policy> [args] [--json]`;
 
@@ -47,6 +49,7 @@ export async function cmdImprove(argv: string[]): Promise<number> {
     case 'discover': return discover(val('--repo'), args.includes('--dry-run'), args.includes('--json'));
     case 'promote': return promote(args[1], val('--repo'), !args.includes('--queue-merge'), args.includes('--json'));
     case 'lessons': return lessons(args.includes('--json'));
+    case 'knowledge': return knowledge(args.slice(1));
     case 'nightly': return nightly(args.slice(1));
     case 'experiment': return experiment(args.slice(1));
     default: console.error(USAGE); return 2;
@@ -412,6 +415,40 @@ async function lessons(json: boolean): Promise<number> {
   for (const e of report.byNote) console.log(`  ${trial.renderLessonEffect(e)}`);
   if (report.excluded.launchFailed || report.excluded.unfinished) console.log(`Not counted: ${report.excluded.launchFailed} launch failure(s), ${report.excluded.unfinished} still running.`);
   console.log(trial.renderFamilyPromotion(report.byFamily));
+  return 0;
+}
+
+const KNOWLEDGE_USAGE = 'Usage: phm improve knowledge [--json] [--limit <1-200>]';
+
+/**
+ * `phm improve knowledge` — the learned-knowledge store as a report. Reads
+ * the same buildLessonsState projection GET /api/verse/learning/lessons
+ * serves (knowledge notes with their injection hits, the trajectory outcome
+ * tallies and cloud-holdout trial each note carries, recurring causes and
+ * the playbook veto lessons) so an agent can inspect what the fleet has
+ * learned and whether injected lessons correlate with runs that hold —
+ * evidence that previously reached only the Verse web panel and the
+ * adverse-only discover backlog folds. Read-only: nothing is written.
+ */
+async function knowledge(args: string[]): Promise<number> {
+  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--limit'] });
+  const limitRaw = args.includes('--limit') ? args[args.indexOf('--limit') + 1] : undefined;
+  const limit = limitRaw === undefined ? undefined : Number(limitRaw);
+  if (bad) { console.error(bad.message); console.error(KNOWLEDGE_USAGE); return 2; }
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)) {
+    console.error(KNOWLEDGE_USAGE);
+    return 2;
+  }
+  const { buildLessonsState, lessonsStateLines } = await import('../core/learn/retro/knowledge.js');
+  let state;
+  try {
+    state = await buildLessonsState(Date.now());
+  } catch {
+    console.error('! could not read the learned-knowledge state');
+    return 1;
+  }
+  if (args.includes('--json')) { console.log(JSON.stringify(state, null, 2)); return 0; }
+  console.log(lessonsStateLines(state, limit === undefined ? {} : { limit }).join('\n'));
   return 0;
 }
 
