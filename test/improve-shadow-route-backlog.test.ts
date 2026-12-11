@@ -507,6 +507,24 @@ describe('shadowRouteBacklogItems', () => {
     expect(item.prompt).toContain('no-change');
   });
 
+  it('emits merge-queue-friction divergence as its own item naming the policy and its mechanism', async () => {
+    const shadow = [
+      ...disagreeSeries(3, 2, { job: 'RQ-MQ1', policy: 'merge-queue-friction' }),
+      ...disagreeSeries(3, 2, { job: 'RQ-MQ2', policy: 'merge-queue-friction' }),
+    ];
+    const dir = await runsDir('runs-mq', shadow, outcomeRows({ 'RQ-MQ1': 'fail', 'RQ-MQ2': 'fail' }));
+    const items = await shadowRouteBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'route-shadow' });
+    expect(item.title).toContain('merge-queue-friction');
+    expect(item.prompt).toContain('merge-queue-friction shadow policy');
+    expect(item.prompt).toContain('merge-queue friction rate');
+    expect(item.prompt).toContain('counterfactual');
+    expect(item.prompt).toContain('no-change');
+  });
+
   it('emits same-shape divergence of both policies as separate items with distinct stable ids', async () => {
     const shadow = [
       ...disagreeSeries(3, 2, { job: 'RQ-M1' }),
