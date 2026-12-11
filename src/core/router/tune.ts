@@ -1725,7 +1725,7 @@ export interface RouterTuneReport {
    * Per attributed-agent outside-PR tallies — merge verdicts, closure
    * counts and the journaled latency/review/CI/diff evidence
    * community-seats.ts folds (community_seats_coverage carries the newest
-   * scan receipt's source/revert-ledger state). Null unless
+   * scan receipt's journaled `at` plus source/revert-ledger state). Null unless
    * community_seats_state==='read'; an empty array then means no outside
    * merges or closures were journaled inside the window, a real
    * measurement.

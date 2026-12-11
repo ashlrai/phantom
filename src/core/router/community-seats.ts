@@ -108,9 +108,13 @@
  *     or sits past the evaluation-time skew cannot prove they are
  *     inside the window and are skipped.
  *   - Coverage is stated, not implied. The newest scan row's gh source
- *     state, revert-ledger state and per-repo read health ride along as
- *     `coverage`; a truncated tail or ignored lines mark every count a
- *     recorded floor ("at least"), matching the sibling feeds' rule.
+ *     state, revert-ledger state, per-repo read health and receipt
+ *     timestamp ride along as `coverage` — the `at` the sync journaled
+ *     is the only freshness signal the tallies carry, so a collection
+ *     pass that went dark reads as its last receipt's age, never as a
+ *     fresh quiet window; a truncated tail or ignored lines mark every
+ *     count a recorded floor ("at least"), matching the sibling feeds'
+ *     rule.
  *   - Nothing here routes, weights or applies anything — the tallies are
  *     reported as evidence context only.
  */
@@ -377,6 +381,14 @@ export interface CommunityAreaTally {
 
 /** Coverage context from the journal's newest scan receipt; null when none parsed. */
 export interface CommunitySeatsCoverage {
+  /**
+   * The scan receipt's journaled `at` — when the sync last collected
+   * outside-PR evidence. The tallies' window bounds PR event stamps, not
+   * collection time: a pass that stopped running leaves this stamp
+   * behind while seat counts keep reading as current, so the receipt's
+   * own age is the freshness signal the report owes the reader.
+   */
+  scan_at: string;
   /** The scan's gh source state; 'missing'/'degraded' means coverage may be partial. */
   source_state: 'healthy' | 'missing' | 'degraded';
   /** The scan's standing revert-ledger state; anything but 'read' marks every verdict 'unknown'. */
@@ -408,7 +420,7 @@ export interface OutsidePrCommunitySeatsRead {
    * null counts — unmeasured, never a guessed zero.
    */
   areas: CommunityAreaTally;
-  /** Newest scan receipt's coverage fields; null when no scan row parsed or state!=='read'. */
+  /** Newest scan receipt's coverage fields incl. its journaled `at`; null when no scan row parsed or state!=='read'. */
   coverage: CommunitySeatsCoverage | null;
 }
 
@@ -721,7 +733,7 @@ function coverageFromScan(scan: OutsidePrScanJournalRow | null): CommunitySeatsC
     .map((repo) => repo.repo)
     .sort((a, b) => a.localeCompare(b))
     .slice(0, COMMUNITY_SEATS_MAX_DEGRADED_REPOS);
-  return { source_state: scan.sourceState, revert_ledger: scan.revertLedger, degraded_repos: degraded };
+  return { scan_at: scan.at, source_state: scan.sourceState, revert_ledger: scan.revertLedger, degraded_repos: degraded };
 }
 
 /**

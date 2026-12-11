@@ -4189,8 +4189,10 @@ areas counts once per label, so per-label `prs` can sum past the seat
 merge total), with `unknown`/`empty` counting the cohort's submissions
 whose `areas` was null versus the recorded `[]`; and
 `community_seats_coverage` carries the newest scan row's recorded
-`source_state`/`revert_ledger` plus the degraded repo list so a
-partial community picture reads as partial. `community_seats_truncated`
+`at` (`scan_at` — the collection pass's own freshness signal, since the
+tallies' window bounds PR event stamps rather than when gh was last
+queried) plus its `source_state`/`revert_ledger` and the degraded repo
+list so a partial or stale community picture reads as partial or stale. `community_seats_truncated`
 marks a journal exceeding the retained tail and
 `community_seats_ignored` counts rows that failed the recorded
 contract. Community-seat reports and outside-PR improvement discovery

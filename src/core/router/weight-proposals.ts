@@ -3660,9 +3660,10 @@ export interface RouterWeightProposalReport {
    */
   community_seats_areas: CommunityAreaTally | null;
   /**
-   * Newest scan receipt's coverage fields — gh source state, revert-ledger
-   * state and degraded/partial repo reads. Null when no scan row parsed or
-   * the journal was not read; the tallies then carry no coverage context.
+   * Newest scan receipt's coverage fields — its journaled `at` (`scan_at`),
+   * gh source state, revert-ledger state and degraded/partial repo reads.
+   * Null when no scan row parsed or the journal was not read; the tallies
+   * then carry no coverage context.
    */
   community_seats_coverage: CommunitySeatsCoverage | null;
   proposals: RouterWeightProposal[];

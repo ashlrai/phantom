@@ -2760,8 +2760,11 @@ ascending and cap at `COMMUNITY_SEATS_MAX_AREA_CELLS`. The read
 reports the tally as `areas` (`{cells, unknown, empty}` — on non-'read'
 states cells is empty and both counts are null, unmeasured rather than
 a guessed zero). `coverage` carries the
-newest scan row's `source_state`, `revert_ledger` and bounded
-`degraded_repos`; `truncated`/`ignored_rows` mark a cut tail and
+newest scan row's journaled `at` as `scan_at` — the collection pass's
+own freshness signal, since the tallies' window bounds PR event stamps
+rather than when gh was last queried — plus its `source_state`,
+`revert_ledger` and bounded `degraded_repos`; `truncated`/`ignored_rows`
+mark a cut tail and
 contract-rejected lines. The read feeds the advisory
 `router.weight-proposals.v1` report: `buildRouterWeightProposalReport`
 accepts `opts.communitySeats` and reports `community_seats_state`

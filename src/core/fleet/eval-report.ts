@@ -1312,6 +1312,7 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
     }
     const coverage = seats.coverage;
     if (coverage !== null) {
+      lines.push(`  community-seat coverage: newest outside-PR scan ${coverage.scan_at}`);
       if (coverage.source_state !== 'healthy') {
         lines.push(`  community-seat coverage: newest scan row reports sourceState '${coverage.source_state}'`);
       }
