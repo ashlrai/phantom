@@ -202,17 +202,22 @@ with a randomized holdout, not with hit counts:
   ledger from checkout-free evidence — a merged task's recorded
   `outcome.mergeSha`/`revertedBy`, the fleet merge-state landing record for
   a superseded task's intake proposal (the merge machinery's own merge SHA,
-  covering landings whose tracker read failed or predates it), and the
+  covering landings whose tracker read failed or predates it), the
   newest record per PR in `improve/revert-outcomes.jsonl` (the
   git-verified revert journal `phm fleet reverts --record` writes and the
   cloud scheduler's hourly `syncRevertOutcomes` pass appends, whose
-  `relandedBy` is positive re-land evidence). Both delivery lanes feed the pass — Devin
+  `relandedBy` is positive re-land evidence), and the merge-bisect
+  pipeline's `metrics/red-master.jsonl` breakage journal, whose recorded
+  culprit commits become `broke-master` observations — permanent incident
+  evidence that `scoreOutcomes` reads beside the merge state as a
+  regression reason (`broke-master-after-merge`), never as merge state
+  itself. Both delivery lanes feed the pass — Devin
   tasks carry no `outcome` block, so their merge evidence is the fleet
   merge-state record and the revert journal. Evidence keys on the carrier PR: a proposal
   whose ledger `pr` event still names the closed cloud PR is re-pointed at
   the fleet PR that superseded it. A standing revert clears only on re-land
-  evidence; an unreadable revert journal contributes nothing rather than a
-  stale prefix.
+  evidence; an unreadable revert or red-master journal contributes nothing
+  rather than a stale prefix.
 * Cloud retros cite that evidence: a PR closed with failing checks becomes a
   lesson candidate naming the checks and `owner/repo#n @sha`; a review that
   asked for changes or a revert is cited as the cause. Candidates still need

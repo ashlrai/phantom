@@ -197,7 +197,7 @@ async function syncBacklog(): Promise<number> {
     if (obs.reason === 'append-failed') { console.error('! could not append to the outcome ledger'); return 1; }
     if (obs.reason === 'source-unavailable') { console.error('! could not read the cloud task store or outcome ledger'); return 1; }
     console.log(res.registered ? `ok registered ${res.registered} cloud backlog PR(s); measure them with phm improve measure <id> --repo <dir>` : 'No new cloud backlog PRs with a declared metric.');
-    if (obs.appended > 0) console.log(`ok recorded ${obs.appended} post-merge observation(s) (${obs.merged} merged, ${obs.reverted} reverted)`);
+    if (obs.appended > 0) console.log(`ok recorded ${obs.appended} post-merge observation(s) (${obs.merged} merged, ${obs.reverted} reverted, ${obs.brokeMaster} broke-master)`);
     return 0;
   } catch (err) { console.error(`! ${err instanceof Error ? err.message : String(err)}`); return 1; }
 }

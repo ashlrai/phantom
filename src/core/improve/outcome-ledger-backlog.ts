@@ -167,6 +167,7 @@ export interface OutcomeLedgerEvidence {
   promotionQueuedRows: number;
   observedMergedRows: number;
   observedRevertedRows: number;
+  observedBrokeMasterRows: number;
   /** Recurring measurement-failure and promotion-refusal cells, strongest first. */
   measureCells: OutcomeLedgerReasonCell[];
   promoteCells: OutcomeLedgerReasonCell[];
@@ -322,6 +323,7 @@ export function foldOutcomeLedgerEvidence(
   let promotionQueuedRows = 0;
   let observedMergedRows = 0;
   let observedRevertedRows = 0;
+  let observedBrokeMasterRows = 0;
   let oldestMs = Number.POSITIVE_INFINITY;
   let newestMs = Number.NEGATIVE_INFINITY;
   const measureTallies = new Map<string, CellTally>();
@@ -372,7 +374,8 @@ export function foldOutcomeLedgerEvidence(
       }
       case 'observed': {
         if (rec.observation === 'merged') observedMergedRows += 1;
-        else observedRevertedRows += 1;
+        else if (rec.observation === 'reverted') observedRevertedRows += 1;
+        else observedBrokeMasterRows += 1;
         break;
       }
     }
@@ -396,7 +399,7 @@ export function foldOutcomeLedgerEvidence(
     rows, outsideWindow, undatedRows,
     registeredRows, prRows, measuredRows, measuredUnknownRows,
     promotionRows, promotionQueuedRows,
-    observedMergedRows, observedRevertedRows,
+    observedMergedRows, observedRevertedRows, observedBrokeMasterRows,
     measureCells, promoteCells,
     oldestAt: rows === 0 ? null : new Date(oldestMs).toISOString(),
     newestAt: rows === 0 ? null : new Date(newestMs).toISOString(),
@@ -443,7 +446,7 @@ function coverageNote(ev: OutcomeLedgerEvidence): string {
 }
 
 function contextText(ev: OutcomeLedgerEvidence): string {
-  return ` Of ${ev.rows} in-window rows: ${ev.registeredRows} registered, ${ev.prRows} PR-linked, ${ev.measuredRows} measured (${ev.measuredUnknownRows} unknown), ${ev.promotionRows} promotion decisions (${ev.promotionQueuedRows} merge-queued), ${ev.observedMergedRows} observed merges and ${ev.observedRevertedRows} observed reverts.`;
+  return ` Of ${ev.rows} in-window rows: ${ev.registeredRows} registered, ${ev.prRows} PR-linked, ${ev.measuredRows} measured (${ev.measuredUnknownRows} unknown), ${ev.promotionRows} promotion decisions (${ev.promotionQueuedRows} merge-queued), ${ev.observedMergedRows} observed merges, ${ev.observedRevertedRows} observed reverts and ${ev.observedBrokeMasterRows} observed breakages.`;
 }
 
 function integrityPrompt(read: LedgerRead, ev: OutcomeLedgerEvidence): string {

@@ -40,8 +40,13 @@ export type LedgerEvent =
   | { type: 'pr'; proposalId: string; repository: string; number: number }
   | { type: 'measured'; proposalId: string; phase: MeasurementPhase; sha: string; value: number | null; reason: string | null }
   | { type: 'promotion'; proposalId: string; headSha: string; decision: 'merge-queued' | 'refused'; reasons: string[] }
-  /** What happened after the PR: it merged as `sha`, or `sha` on the default branch reverted it. */
-  | { type: 'observed'; proposalId: string; observation: 'merged' | 'reverted'; sha: string };
+  /**
+   * What happened after the PR: it merged as `sha`, `sha` on the default
+   * branch reverted it, or `sha` — the recorded culprit commit — is the
+   * merge-bisect pipeline's red-master verdict that the PR's merge
+   * observably broke the default branch.
+   */
+  | { type: 'observed'; proposalId: string; observation: 'merged' | 'reverted' | 'broke-master'; sha: string };
 export type LedgerRecord = LedgerEvent & { v: 1; at: string; prev: string; digest: string };
 
 export const MAX_LEDGER_BYTES = 8 * 1024 * 1024;
@@ -116,7 +121,7 @@ function validateEvent(e: LedgerEvent): LedgerEvent {
       if (e.decision !== 'merge-queued' && e.decision !== 'refused') throw new Error('Invalid decision.');
       return { type: e.type, proposalId: e.proposalId, headSha: e.headSha, decision: e.decision, reasons: e.reasons.map((r) => String(r).slice(0, 300)).slice(0, 20) };
     case 'observed':
-      if (e.observation !== 'merged' && e.observation !== 'reverted') throw new Error('Invalid observation.');
+      if (e.observation !== 'merged' && e.observation !== 'reverted' && e.observation !== 'broke-master') throw new Error('Invalid observation.');
       if (typeof e.sha !== 'string' || !SHA.test(e.sha)) throw new Error('Observations need an exact 40-hex commit.');
       return { type: e.type, proposalId: e.proposalId, observation: e.observation, sha: e.sha };
     default: throw new Error('Unknown ledger event.');
@@ -182,6 +187,13 @@ export interface ProposalOutcome {
   merged: { sha: string } | null;
   /** A revert on the default branch overrides any measured gain: the change did not hold. */
   reverted: { sha: string } | null;
+  /**
+   * The recorded red-master culprit commit for the carrier PR: the merge
+   * observably broke the default branch. Incidents are permanent recorded
+   * facts — no later observation clears them, matching how every other
+   * outcome consumer treats the journal's culprit verdict.
+   */
+  brokeMaster: { sha: string } | null;
 }
 
 /** Repeated measurements of one commit must agree exactly, otherwise the metric is not deterministic. */
@@ -224,15 +236,30 @@ export function scoreOutcomes(records: readonly LedgerRecord[]): ProposalOutcome
     const promo = after.filter((r): r is LedgerRecord & { type: 'promotion' } => r.type === 'promotion').at(-1);
     const observed = after.filter((r): r is LedgerRecord & { type: 'observed' } => r.type === 'observed');
     const merged = observed.filter((o) => o.observation === 'merged').at(-1);
-    // Only a revert that still stands counts: a later merge observation (a re-land) clears it.
-    const last = observed.at(-1);
-    const reverted = last?.observation === 'reverted' ? last : undefined;
+    // Only a revert that still stands counts: a later merge observation (a
+    // re-land) clears it. 'broke-master' rows are incident evidence beside
+    // the merge state, never merge state themselves, so the standing check
+    // compares the two merge-state kinds by position — a breakage recorded
+    // after a revert can neither mask nor clear it.
+    let lastMergedAt = -1;
+    let lastRevertedAt = -1;
+    observed.forEach((o, i) => {
+      if (o.observation === 'merged') lastMergedAt = i;
+      else if (o.observation === 'reverted') lastRevertedAt = i;
+    });
+    const reverted = lastRevertedAt > lastMergedAt ? observed[lastRevertedAt] : undefined;
+    const brokeMaster = observed.filter((o) => o.observation === 'broke-master').at(-1);
     if (reverted) { status = 'regressed'; reasons.push('reverted-after-merge'); }
+    // A recorded red-master incident is the same family of post-merge harm
+    // as a revert: the merge observably broke the default branch, so the
+    // realized outcome cannot outrank the damage the fleet paid to repair.
+    if (brokeMaster) { status = 'regressed'; reasons.push('broke-master-after-merge'); }
     out.push({ proposalId, title: reg.title, proposalKind: reg.proposalKind, source: reg.source, metric: reg.metric,
       predictedDelta: reg.predictedDelta, pr: pr ? { repository: pr.repository, number: pr.number } : null,
       base, head, effect, relativeEffect, status, reasons,
       promotion: promo ? { headSha: promo.headSha, decision: promo.decision } : null,
-      merged: merged ? { sha: merged.sha } : null, reverted: reverted ? { sha: reverted.sha } : null });
+      merged: merged ? { sha: merged.sha } : null, reverted: reverted ? { sha: reverted.sha } : null,
+      brokeMaster: brokeMaster ? { sha: brokeMaster.sha } : null });
   }
   return out;
 }
