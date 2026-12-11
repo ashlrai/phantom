@@ -127,9 +127,9 @@ const closedRow = (
   closedAt, createdAt: null, reviews: null, ci: null, diff: null, areas: null, ...over,
 });
 
-/** The evidence tallies every seat reports when its journaled rows carry no createdAt/reviews/ci/diff and no closures. */
+/** The evidence tallies every seat reports when its journaled rows carry no createdAt/reviews/ci/diff/model and no closures. */
 const NO_EVIDENCE = {
-  closed: 0, closed_ttc_known: 0, closed_ttc_minutes_mean: null,
+  model_known: 0, closed: 0, closed_model_known: 0, closed_ttc_known: 0, closed_ttc_minutes_mean: null,
   closed_reviews_known: 0, closed_reviewed: 0, closed_unreviewed: 0,
   closed_approved: 0, closed_changes_requested: 0, closed_review_required: 0,
   closed_ci_known: 0, closed_ci_passed: 0, closed_ci_failed: 0, closed_ci_pending: 0, closed_ci_none: 0,
@@ -177,7 +177,7 @@ describe('foldCommunitySeats', () => {
     ]);
   });
 
-  it('stamps the seat model only when every in-window row declared the same label', () => {
+  it('stamps the seat model only when every in-window submission declared the same label', () => {
     const seats = foldCommunitySeats([
       row('acme/widgets', 1, 'yes', 'devin', daysAgo(2), { model: 'swe-2-max' }),
       row('acme/widgets', 2, 'no', 'devin', daysAgo(3), { model: 'swe-2-max' }),
@@ -186,14 +186,25 @@ describe('foldCommunitySeats', () => {
       // The unattributed bucket folds the same way: one declared label
       // across its rows still resolves to that label.
       row('acme/widgets', 5, 'no', null, daysAgo(6), { model: 'gpt-5' }),
+      // gemini: one merge declares a label, the next records none — a
+      // partly-declared seat is unknown, never the declared label read
+      // as unanimous; model_known still counts the declared merge.
+      row('acme/widgets', 6, 'no', 'gemini', daysAgo(7), { model: 'gemini-3' }),
+      row('acme/widgets', 7, 'no', 'gemini', daysAgo(8)),
+      // copilot: merges agree on a label but its counted closure recorded
+      // none — the closure side of the unanimity rule applies too.
+      row('acme/widgets', 8, 'no', 'copilot', daysAgo(9), { model: 'gpt-5-copilot' }),
     ], [
       // A closure's declared model counts toward the same seat fold.
       closedRow('acme/widgets', 9, 'devin', daysAgo(6), { model: 'swe-2-max' }),
+      closedRow('acme/widgets', 10, 'copilot', daysAgo(10)),
     ], opts);
-    expect(seats.map((s) => [s.agent, s.model, s.prs, s.closed])).toEqual([
-      ['devin', 'swe-2-max', 2, 1],
-      ['cursor', null, 2, 0],
-      [null, 'gpt-5', 1, 0],
+    expect(seats.map((s) => [s.agent, s.model, s.model_known, s.closed_model_known, s.prs, s.closed])).toEqual([
+      ['devin', 'swe-2-max', 2, 1, 2, 1],
+      ['copilot', null, 1, 0, 1, 1],
+      ['cursor', null, 2, 0, 2, 0],
+      ['gemini', null, 1, 0, 2, 0],
+      [null, 'gpt-5', 1, 0, 1, 0],
     ]);
   });
 
@@ -219,7 +230,7 @@ describe('foldCommunitySeats', () => {
     ], [], opts);
     expect(seats.map(seatCore)).toEqual([
       {
-        agent: 'devin', model: null, repos: 1, prs: 3, reverted: 2, kept: 1, unknown: 0,
+        agent: 'devin', model: null, model_known: 0, repos: 1, prs: 3, reverted: 2, kept: 1, unknown: 0,
         ttm_known: 2, ttm_minutes_mean: 90,
         reviews_known: 2, reviewed: 1, unreviewed: 1,
         approved: 1, changes_requested: 0, review_required: 0,
@@ -230,9 +241,10 @@ describe('foldCommunitySeats', () => {
         closed_approved: 0, closed_changes_requested: 0, closed_review_required: 0,
         closed_ci_known: 0, closed_ci_passed: 0, closed_ci_failed: 0, closed_ci_pending: 0, closed_ci_none: 0,
         closed_diff_known: 0, closed_diff_lines_mean: null, closed_diff_files_mean: null,
+        closed_model_known: 0,
       },
       {
-        agent: 'cursor', model: null, repos: 1, prs: 1, reverted: 1, kept: 0, unknown: 0,
+        agent: 'cursor', model: null, model_known: 0, repos: 1, prs: 1, reverted: 1, kept: 0, unknown: 0,
         ttm_known: 0, ttm_minutes_mean: null,
         reviews_known: 1, reviewed: 1, unreviewed: 0,
         approved: 0, changes_requested: 1, review_required: 0,
@@ -243,6 +255,7 @@ describe('foldCommunitySeats', () => {
         closed_approved: 0, closed_changes_requested: 0, closed_review_required: 0,
         closed_ci_known: 0, closed_ci_passed: 0, closed_ci_failed: 0, closed_ci_pending: 0, closed_ci_none: 0,
         closed_diff_known: 0, closed_diff_lines_mean: null, closed_diff_files_mean: null,
+        closed_model_known: 0,
       },
     ]);
   });
@@ -843,12 +856,13 @@ describe('phm fleet router-weights', () => {
     });
     expect((report.community_seats ?? []).map(seatCore)).toEqual([
       {
-        agent: 'devin', model: null, repos: 1, prs: 2, reverted: 1, kept: 1, unknown: 0,
+        agent: 'devin', model: null, model_known: 0, repos: 1, prs: 2, reverted: 1, kept: 1, unknown: 0,
         closed: 1, closed_ttc_known: 1, closed_ttc_minutes_mean: 45,
         closed_reviews_known: 1, closed_reviewed: 1, closed_unreviewed: 0,
         closed_approved: 0, closed_changes_requested: 1, closed_review_required: 0,
         closed_ci_known: 1, closed_ci_passed: 0, closed_ci_failed: 1, closed_ci_pending: 0, closed_ci_none: 0,
         closed_diff_known: 1, closed_diff_lines_mean: 40, closed_diff_files_mean: 3,
+        closed_model_known: 0,
         ttm_known: 1, ttm_minutes_mean: 90,
         reviews_known: 1, reviewed: 1, unreviewed: 0,
         approved: 1, changes_requested: 0, review_required: 0,

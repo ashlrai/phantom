@@ -30,9 +30,9 @@ const observations = (rows: EvalObservationRow[]): NonNullable<Parameters<typeof
   ({ sourceState: 'healthy', rows });
 
 const SEAT: CommunitySeatOutcome = {
-  agent: 'cursor', model: null, repos: 2, prs: 2, reverted: 1, kept: 1, unknown: 0,
+  agent: 'cursor', model: null, model_known: 1, repos: 2, prs: 2, reverted: 1, kept: 1, unknown: 0,
   durability: { resolved: 2, rate: 0.5, ci95: wilsonInterval(1, 2) },
-  closed: 1, closed_ttc_known: 1, closed_ttc_minutes_mean: 45,
+  closed: 1, closed_model_known: 1, closed_ttc_known: 1, closed_ttc_minutes_mean: 45,
   closed_reviews_known: 1, closed_reviewed: 1, closed_unreviewed: 0,
   closed_approved: 0, closed_changes_requested: 1, closed_review_required: 0,
   closed_ci_known: 1, closed_ci_passed: 0, closed_ci_failed: 1, closed_ci_pending: 0, closed_ci_none: 0,
