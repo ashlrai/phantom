@@ -38,7 +38,9 @@
  * matches, `priority` one P0–P3 band, `kind` one protocol-v1 body kind,
  * `topic` a protocol topic name or namespace prefix, `thread` the v2
  * note/context label, `job` one job id, `key` one validated claim key the
- * body's declared claim keys overlap, `bodyKind` the body's own kind
+ * body's declared claim keys overlap, `repo` one normalized owner/name
+ * repo key the body's own repo field or repo-scoped claim keys prove,
+ * `bodyKind` the body's own kind
  * discriminator, `result` one `work.result` outcome, `channel` the
  * `group:<channel>:*` address prefix, `groupTopic` the exact topic
  * component of a well-formed group address, `since`/`before` the shared
@@ -76,6 +78,7 @@ import {
 } from '../fleet/bus-envelope.js';
 import { BUS_PROTOCOL_KINDS, isTopicPattern } from '../fleet/bus-protocol.js';
 import { agentChannelNameSchema } from './bus-identity.js';
+import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
 import { busReadContains } from './bus-unified.js';
 import {
@@ -154,7 +157,7 @@ export interface AgentBusPageResult {
 }
 
 const PAGE_KEYS = new Set(['after', 'limit', 'to', 'from', 'with', 'matched',
-  'id', 'inReplyTo', 'excludeFrom', 'priority', 'kind', 'topic', 'thread', 'job', 'key', 'bodyKind', 'result', 'channel', 'groupTopic', 'since', 'before', 'contains']);
+  'id', 'inReplyTo', 'excludeFrom', 'priority', 'kind', 'topic', 'thread', 'job', 'key', 'repo', 'bodyKind', 'result', 'channel', 'groupTopic', 'since', 'before', 'contains']);
 /** The printable-label rule `--thread`, `--job` and the address fields share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
@@ -222,6 +225,17 @@ export function parseAgentBusPageArgs(args: Record<string, unknown>): AgentBusPa
   if (key !== undefined) {
     if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
     filters.key = key;
+  }
+  // `repo` takes the owner/name slug grammar every other bus read's repo
+  // filter shares — `busWorkFeedRepoKey` owns the normalization (a bad slug
+  // is an argument error, never a silently widened or emptied page), and
+  // the filter stores the lowercase key `busBodyRepoMatch` compares under.
+  const repo = args['repo'];
+  if (repo !== undefined) {
+    if (typeof repo !== 'string') return null;
+    const normalized = busWorkFeedRepoKey(repo);
+    if (normalized === undefined) return null;
+    filters.repo = normalized;
   }
   const result = args['result'];
   if (result !== undefined) {

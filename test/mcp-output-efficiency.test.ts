@@ -414,8 +414,10 @@ describe('native MCP tool inventory', () => {
     expect(agentBusStreamBytes).toBeLessThanOrEqual(9837);
     const agentBusPage = addedTools.find(tool => tool.name === 'ashlr_agent_bus_page')!;
     const agentBusPageBytes = Buffer.byteLength(JSON.stringify(agentBusPage)) + 1;
-    // ashlr_agent_bus_page measured 8,967 bytes with its comma; no headroom.
-    expect(agentBusPageBytes).toBeLessThanOrEqual(8967);
+    // ashlr_agent_bus_page measured 9,727 bytes with its comma after its
+    // repo scope filter joined the argument set on top of the key
+    // claim-overlap filter; no headroom.
+    expect(agentBusPageBytes).toBeLessThanOrEqual(9727);
     const agentBusShow = addedTools.find(tool => tool.name === 'ashlr_agent_bus_show')!;
     const agentBusShowBytes = Buffer.byteLength(JSON.stringify(agentBusShow)) + 1;
     // ashlr_agent_bus_show measured 2,379 bytes with its comma after its
@@ -428,8 +430,10 @@ describe('native MCP tool inventory', () => {
     expect(agentBusWakesBytes).toBeLessThanOrEqual(11494);
     const agentBusGroup = addedTools.find(tool => tool.name === 'ashlr_agent_bus_group')!;
     const agentBusGroupBytes = Buffer.byteLength(JSON.stringify(agentBusGroup)) + 1;
-    // ashlr_agent_bus_group measured 8,108 bytes with its comma; no headroom.
-    expect(agentBusGroupBytes).toBeLessThanOrEqual(8108);
+    // ashlr_agent_bus_group measured 8,879 bytes with its comma after its
+    // repo scope filter joined the argument set on top of the key
+    // claim-overlap filter; no headroom.
+    expect(agentBusGroupBytes).toBeLessThanOrEqual(8879);
     const agentBusPresence = addedTools.find(tool => tool.name === 'ashlr_agent_bus_presence')!;
     const agentBusPresenceBytes = Buffer.byteLength(JSON.stringify(agentBusPresence)) + 1;
     // ashlr_agent_bus_presence measured 3,787 bytes with its comma; no headroom.

@@ -122,10 +122,20 @@ describe('fleet job retained bus context', () => {
     // same claimKeysOverlap verdict every other bus read's key filter applies.
     post('claim', 'mason', 'JOB1', { kind: 'work.post', jobId: 'RQ-9', title: 't', repo: 'o/n', claimKeys: ['repo:o/n', 'path:o/n:src/**'] });
     post('claimless', 'mason', 'JOB1', { kind: 'work.status', jobId: 'RQ-9', status: 'open' });
+    post('pr-scoped', 'mason', 'JOB1', { kind: 'work.release', claimKey: 'pr:o/n#7', token: 'tok', outcome: 'released' });
+    post('queue-scoped', 'mason', 'JOB1', { kind: 'work.claim', op: 'acquire', claimKey: 'queue:deploy', owner: 'alice', leaseMs: 60_000 });
     expect(ids((await run('JOB1', '--bus', '--key', 'repo:o/n', '--json')).result)).toEqual(['claim']);
     expect(ids((await run('JOB1', '--bus', '--key', 'path:o/n:src/deep/**', '--json')).result)).toEqual(['claim']);
     expect(ids((await run('JOB1', '--bus', '--key', 'queue:missing', '--json')).result)).toEqual([]);
     expect(ids((await run('JOB1', '--bus', '--key', 'repo:o/n', '--job', 'RQ-9', '--json')).result)).toEqual(['claim']);
+    // --repo keeps rows whose body provably scopes to the owner/name repo —
+    // the same busBodyRepoMatch verdict every other bus read's repo filter
+    // applies: the work.post's own repo slug and the pr: claim key both
+    // prove o/n while a queue: key names no repo and never matches.
+    expect(ids((await run('JOB1', '--bus', '--repo', 'o/n', '--json')).result)).toEqual(['claim', 'pr-scoped']);
+    expect(ids((await run('JOB1', '--bus', '--repo', 'O/N', '--json')).result)).toEqual(['claim', 'pr-scoped']);
+    expect(ids((await run('JOB1', '--bus', '--repo', 'o/other', '--json')).result)).toEqual([]);
+    expect(ids((await run('JOB1', '--bus', '--repo', 'o/n', '--job', 'RQ-9', '--json')).result)).toEqual(['claim']);
   });
 
   it('counts filtered matches toward --limit and resumes the scan honestly', async () => {
@@ -152,7 +162,9 @@ describe('fleet job retained bus context', () => {
       ['JOB1', '--bus', '--with', 'mason', '--with', 'other'], ['JOB1', '--bus', '--from', '--to'],
       ['JOB1', '--bus', '--contains', ''], ['JOB1', '--bus', '--id', 'has space'],
       ['JOB1', '--key', 'repo:o/n'], ['JOB1', '--bus', '--key', 'not a claim key'],
-      ['JOB1', '--bus', '--key', 'repo:'],
+      ['JOB1', '--bus', '--key', 'repo:'], ['JOB1', '--repo', 'o/n'],
+      ['JOB1', '--bus', '--repo', 'not a repo'], ['JOB1', '--bus', '--repo', 'a/b/c'],
+      ['JOB1', '--bus', '--repo'], ['JOB1', '--bus', '--repo', '--json'],
     ]) expect((await run(...args)).code).not.toBe(0);
     expect(scan).not.toHaveBeenCalled();
   });

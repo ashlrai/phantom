@@ -101,7 +101,7 @@ describe('fleet_bus_group argument parsing', () => {
       thread: 't-1', priority: 'P1', job: 'RQ-9',
       since: '1800000000000', before: '1700000000000', contains: '  Parser   Fix ',
       inReplyTo: 'm-0', id: 'm-9', bodyKind: 'group.message', result: 'admitted',
-      kind: 'task',
+      kind: 'task', key: 'repo:acme/widgets', repo: 'Acme/Widgets',
     });
     expect(parsed).toMatchObject({
       room: 'ops', topic: 'general', after: 3, limit: 10, matched: true,
@@ -110,7 +110,7 @@ describe('fleet_bus_group argument parsing', () => {
         thread: 't-1', priority: 'P1', job: 'RQ-9',
         since: 1800000000000, before: 1700000000000, contains: 'parser fix',
         inReplyTo: 'm-0', id: 'm-9', bodyKind: 'group.message', result: 'admitted',
-        kind: 'task',
+        kind: 'task', key: 'repo:acme/widgets', repo: 'acme/widgets',
       },
     });
   });
@@ -143,6 +143,10 @@ describe('fleet_bus_group argument parsing', () => {
       { room: 'ops', topic: 'general', before: '1960-01-01T00:00:00.000Z' },
       { room: 'ops', topic: 'general', contains: '' }, { room: 'ops', topic: 'general', contains: '   ' },
       { room: 'ops', topic: 'general', contains: 'x'.repeat(513) }, { room: 'ops', topic: 'general', contains: 42 },
+      { room: 'ops', topic: 'general', key: 'not a claim key' }, { room: 'ops', topic: 'general', key: 'repo:' },
+      { room: 'ops', topic: 'general', repo: 'not a repo' }, { room: 'ops', topic: 'general', repo: 'a/b/c' },
+      { room: 'ops', topic: 'general', repo: '' }, { room: 'ops', topic: 'general', repo: '/leading' },
+      { room: 'ops', topic: 'general', repo: 5 }, { room: 'ops', topic: 'general', repo: null },
     ]) expect(parseFleetBusGroupArgs(bad)).toBeNull();
   });
 });
