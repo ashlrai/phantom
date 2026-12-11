@@ -14,9 +14,10 @@
  * — the counterfactual verdict outcome-driven router tuning (docs/router/
  * tune.md) and `phm eval router --policy weights` read as latest_replay.
  * Its result — {state, ledgerState, journalState, journalTruncated,
- * datasetJobs, evidenceSha, appended, duplicate} — was returned to the
- * tick wrapper and reduced to the ok/degraded/skipped verdict the tick
- * ledger keeps: a pass whose jobs-ledger outcome fold went missing or
+ * datasetJobs, evidenceSha, sources, appended, duplicate} — was
+ * returned to the tick wrapper and reduced to the ok/degraded/skipped
+ * verdict the tick ledger keeps: a pass whose jobs-ledger outcome fold
+ * went missing or
  * unreadable, whose replay journal could not be read (dedup unverifiable
  * — 'ledger-blocked', nothing appended), or whose fold produced an empty
  * dataset looked identical to a healthy pass over an unchanged evidence
@@ -65,6 +66,44 @@
  *                            never reaches this state (a missing
  *                            journal is the clean first-run ledger the
  *                            pass appends against).
+ *  - 'src-<source>-<state>' — one per side source the replay row
+ *                            reported whose read state is present-but-
+ *                            broken, where <source> is a
+ *                            WeightReplaySourceName ('eval', 'spend',
+ *                            'market', 'empty_tags', 'dupcheck',
+ *                            'merge_events', 'red_master',
+ *                            'revert_ledger', 'authority', 'reward',
+ *                            'launch_cost', 'cross_review',
+ *                            'review_signal', 'job_cost',
+ *                            'router_weights') and <state> is one of
+ *                            'unreadable' | 'not-file' | 'too-large' |
+ *                            'broken' | 'degraded'. These are all
+ *                            side sources — enrichment and verdict
+ *                            joins behind the replayed outcomes,
+ *                            never the dataset fold's fact
+ *                            producers — so they signal only on a
+ *                            present-but-broken read, the
+ *                            learn-propose convention: a 'missing'
+ *                            side ledger may simply have no
+ *                            evidence yet (the eval never ran, no
+ *                            review was recorded, the reaper never
+ *                            fired, no tune proposal was ever
+ *                            recorded) and stays detail-only, while
+ *                            'unreadable'/'not-file'/'too-large'/
+ *                            'broken'/'degraded' means evidence that
+ *                            should be there could not be read — a
+ *                            broken revert or authority join lets
+ *                            reverted merges count as clean
+ *                            counterfactual evidence, and a broken
+ *                            market join drops the market_lane
+ *                            fallback arm dataset jobs need, so the
+ *                            pass must not look identical to a
+ *                            healthy fold. 'skipped' (the authority
+ *                            opt-out this caller never sets),
+ *                            'healthy' (the lane-scores read state),
+ *                            'read', 'missing' and 'not-read' (the
+ *                            tune journal's no-input build state)
+ *                            never signal.
  *  - 'empty-dataset'       — state:'ok' with datasetJobs:0: the
  *                            outcome fold read cleanly yet produced
  *                            zero dataset jobs — either the fleet is
@@ -73,13 +112,20 @@
  *                            dataset fold recognizes, and the tallies
  *                            alone cannot tell those apart (the
  *                            learn-propose 'empty-fold' precedent).
+ *                            A pass whose market read is
+ *                            present-but-broken never emits it: zero
+ *                            dataset jobs may be an artifact of the
+ *                            dark join (market_lane is the fallback
+ *                            arm `chosen` needs when no lane was
+ *                            recorded), and the src-market-* signal
+ *                            already names the real cause.
  *
  * Designed absences emit NO signal: state:'skipped' (an aborted pass —
  * the daemon caller does not journal aborted passes at all), a
  * 'missing' replay journal (first run — the pass appends against the
- * clean empty ledger), a truncated journal tail (the bounded read
- * clipping older bytes is normal — dedup still covers the newest row,
- * and the detail line marks the truncation), duplicate:true (content-
+ * clean empty ledger), a 'missing' or truncated side source (above —
+ * bounded tails clipping older bytes are normal on a busy fleet),
+ * duplicate:true (content-
  * hash dedup is the mechanism working — an unchanged evidence window
  * appends nothing by design), and a pass over a fleet with
  * self-improvement off — the job simply does not launch, which is
@@ -87,7 +133,7 @@
  *
  * Honesty rules: the row records only what the pass reported —
  * signals derive from the result's own fields, detail is the pass's
- * own tallies plus the two ledger read states formatted compactly
+ * own tallies plus the per-source read states formatted compactly
  * (scrubbed, bounded), and nothing is inferred. A state:'error'
  * result journals 'pass-error' with the bounded error text only —
  * its zeroed tallies are untrusted and never printed as measured.
@@ -101,15 +147,20 @@ import { dirname, join } from 'node:path';
 
 import { scrubSecrets } from '../util/scrub.js';
 import type { WeightReplaySyncResult } from '../router/weight-replay-sync.js';
+import {
+  WEIGHT_REPLAY_ADVERSE_SOURCE_STATES,
+  WEIGHT_REPLAY_SOURCE_NAMES,
+  type WeightReplaySourceName,
+} from '../router/weight-replay-sources.js';
 
 /** Journal path relative to the runs dir: metrics/improve-weight-replay-sync.jsonl. */
 export const WEIGHT_REPLAY_PASS_JOURNAL_RELATIVE = join('metrics', 'improve-weight-replay-sync.jsonl');
-/** Signal keys kept per row; the vocabulary is bounded by the two source cells plus the pass-level keys. */
-export const WEIGHT_REPLAY_PASS_MAX_SIGNALS = 8;
+/** Signal keys kept per row; the vocabulary is bounded by the source cells plus the pass-level keys (pass-error, src-ledger-*, src-journal-*, src-<source>-*, empty-dataset). */
+export const WEIGHT_REPLAY_PASS_MAX_SIGNALS = 20;
 /** Per-signal character bound; signal keys are module constants plus bounded state names. */
 const MAX_SIGNAL_CHARS = 96;
-/** Detail bound after scrubbing — a compact tally line, never a payload. */
-export const WEIGHT_REPLAY_PASS_MAX_DETAIL_CHARS = 400;
+/** Detail bound after scrubbing — a compact tally line plus the fifteen source states, never a payload. */
+export const WEIGHT_REPLAY_PASS_MAX_DETAIL_CHARS = 512;
 /** Tally parts kept per detail line. */
 const MAX_DETAIL_PARTS = 10;
 /** Error text kept inside an error row's detail before the shared scrub/bound. */
@@ -142,9 +193,11 @@ export function weightReplayPassJournalPath(runsDir?: string): string {
 
 /**
  * Classify one completed pass into bounded adverse signals. Pass-level
- * failure leads, then the two source cells in ledger-then-journal order
- * so the same pass always yields the same row, then the empty-dataset
- * verdict last — it is only meaningful once the fold reported.
+ * failure leads, then the two primary source cells in ledger-then-
+ * journal order so the same pass always yields the same row, then the
+ * side sources in WEIGHT_REPLAY_SOURCE_NAMES order, then the
+ * empty-dataset verdict last — it is only meaningful once the fold
+ * reported and the market join read cleanly.
  */
 function classifyPass(result: WeightReplaySyncResult): string[] {
   const signals: string[] = [];
@@ -167,6 +220,19 @@ function classifyPass(result: WeightReplaySyncResult): string[] {
         && ADVERSE_JOURNAL_STATES.has(result.journalState)) {
       signal(`src-journal-${result.journalState}`);
     }
+    // Per-side-source cells: only a reported, present-but-broken read
+    // signals — 'missing'/'skipped'/'healthy'/'read'/'not-read' are
+    // designed absences or clean reads (the learn-propose convention),
+    // and an absent sources map means the pass never built a row, so
+    // there is nothing honest to classify.
+    const sources = result.sources;
+    if (sources !== undefined) {
+      for (const name of WEIGHT_REPLAY_SOURCE_NAMES) {
+        const read = sources[name];
+        if (read === undefined || !WEIGHT_REPLAY_ADVERSE_SOURCE_STATES.has(read.state)) continue;
+        signal(`src-${name}-${read.state}`);
+      }
+    }
     // The empty-dataset verdict needs the fold's own completeness
     // evidence: state 'ok' means the outcome read reported 'read' and
     // a row was computed — a zero dataset count over a readable ledger
@@ -174,8 +240,15 @@ function classifyPass(result: WeightReplaySyncResult): string[] {
     // recognizes, which the tallies cannot tell apart. An unavailable
     // or blocked pass never reaches it — the src-* signals already
     // name the dark channel — and an unreported datasetJobs (a partial
-    // result) stays silent: unknown is not an empty dataset.
-    if (result.state === 'ok' && result.datasetJobs === 0) {
+    // result) stays silent: unknown is not an empty dataset. A
+    // present-but-broken market read suppresses it too: zero dataset
+    // jobs may be an artifact of the dark join — market_lane is the
+    // fallback arm `chosen` needs when no lane was recorded — and the
+    // src-market-* signal already names the real cause. 'missing'
+    // stays clean because the join simply has nothing to offer.
+    const marketAdverse = sources?.market !== undefined
+      && WEIGHT_REPLAY_ADVERSE_SOURCE_STATES.has(sources.market.state);
+    if (result.state === 'ok' && result.datasetJobs === 0 && !marketAdverse) {
       signal('empty-dataset');
     }
   }
@@ -197,6 +270,23 @@ function tallyDetail(result: WeightReplaySyncResult): string {
     .slice(0, MAX_DETAIL_PARTS)
     .map(([key, value]) => `${key}=${value}`)
     .join(' ');
+}
+
+/**
+ * Compact per-source read-state suffix: `src=eval:healthy spend:read
+ * ...` with a `+T` marker on truncated tails, or `src=unreported` when
+ * the pass never built a row. Absent keys inside a reported map stay
+ * 'unreported' per source — unknown is never a guessed 'read'.
+ */
+function sourceDetail(result: WeightReplaySyncResult): string {
+  const sources = result.sources;
+  if (sources === undefined) return 'src=unreported';
+  const parts = WEIGHT_REPLAY_SOURCE_NAMES.map((name: WeightReplaySourceName) => {
+    const read = sources[name];
+    if (read === undefined) return `${name}:unreported`;
+    return `${name}:${read.state}${read.truncated ? '+T' : ''}`;
+  });
+  return `src=${parts.join(' ')}`;
 }
 
 /** One journaled pass row — the contract weight-replay-pass-backlog.ts validates. */
@@ -248,7 +338,7 @@ export function appendWeightReplayPass(
   // tallies.
   const detail = result.state === 'error'
     ? [`error=${(result.error ?? 'weight-replay sync failed').slice(0, MAX_ERROR_DETAIL_CHARS)}`]
-    : [tallyDetail(result)];
+    : [tallyDetail(result), sourceDetail(result)];
   appendWeightReplayRow({
     v: 1,
     at: (opts.now ?? new Date()).toISOString(),

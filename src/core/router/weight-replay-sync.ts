@@ -61,6 +61,11 @@ import {
 import { readTuneWeightTable, type TuneWeightTableRead } from './tune-weight-ledger.js';
 import { proposeRouterWeights } from './weight-proposals.js';
 import {
+  weightReplaySourceReads,
+  type WeightReplaySourceName,
+  type WeightReplaySourceRead,
+} from './weight-replay-sources.js';
+import {
   appendLedgerLine,
   readLedgerTail,
   readRouterOutcomes,
@@ -531,6 +536,14 @@ export interface WeightReplaySyncResult {
   datasetJobs: number | null;
   /** The computed row's dedup hash; null when none was built. */
   evidenceSha: string | null;
+  /**
+   * Per-side-source join states the computed row reported
+   * (WeightReplaySourceName keys, the row's own `sources` spelling) —
+   * which evidence actually reached the replay fold this pass, with
+   * each bounded tail's truncation flag. Absent when the pass never
+   * built a row: unknown stays unknown, never a guessed all-read map.
+   */
+  sources?: Partial<Record<WeightReplaySourceName, WeightReplaySourceRead>>;
   /** Rows appended this pass (0 or 1). */
   appended: number;
   /** True when the newest journal row already carried this evidence hash. */
@@ -595,6 +608,10 @@ export async function syncWeightReplay(opts: WeightReplaySyncOptions = {}): Prom
       ledgerState: read.state,
       datasetJobs: row.dataset.jobs,
       evidenceSha: row.evidence_sha,
+      // The row's own per-source join evidence, projected typed — the
+      // pass journal classifies adverse reads from exactly what the
+      // recorded row reported, never a second derivation.
+      sources: weightReplaySourceReads(row.sources, row.truncated_sources),
     };
 
     // The journal gates the append: without a readable tail the newest

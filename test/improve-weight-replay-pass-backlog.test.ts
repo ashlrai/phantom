@@ -225,6 +225,46 @@ describe('weightReplaySyncPassBacklogItems', () => {
     expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
   });
 
+  it('emits a labeled item for a recurring side-source signal', async () => {
+    await writeJournal([
+      ...signalSeries('src-revert_ledger-unreadable', { rows: 3, days: 2 }).map((r) => journalRow({
+        at: iso(r.atMs), state: r.state, signals: r.signals, detail: r.detail ?? undefined,
+      })),
+      journalRow({ at: iso(NOW_MS - HOUR), state: 'ok', signals: [], detail: 'state=ok ledger=read journal=read datasetJobs=27' }),
+    ]);
+    const items = await weightReplaySyncPassBacklogItems(base());
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(item.id).toMatch(/^weight-replay-sync-[0-9a-f]{16}$/);
+    expect(item.title).toContain('revert-outcomes ledger');
+    expect(item.title).toContain('unreadable');
+    expect(item.area).toBe('weight-replay');
+    expect(item.priority).toBe(3);
+    expect(item.prompt).toContain('src-revert_ledger-unreadable');
+    expect(item.prompt).toContain('improve/revert-outcomes.jsonl');
+    expect(item.prompt).toContain('src-<source>-*');
+    expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+  });
+
+  it('labels broken and degraded side-source states in titles', async () => {
+    await writeJournal([
+      ...signalSeries('src-authority-broken', { rows: 3, days: 2 }).map((r) => journalRow({
+        at: iso(r.atMs), state: r.state, signals: r.signals, detail: r.detail ?? undefined,
+      })),
+      ...signalSeries('src-eval-degraded', { rows: 3, days: 2, newestAgeMs: 2 * HOUR }).map((r) => journalRow({
+        at: iso(r.atMs), state: r.state, signals: r.signals, detail: r.detail ?? undefined,
+      })),
+    ]);
+    const items = await weightReplaySyncPassBacklogItems(base());
+    expect(items).toHaveLength(2);
+    const titles = items.map((i) => i.title).join(' | ');
+    expect(titles).toContain('authority ledger');
+    expect(titles).toContain('broken');
+    expect(titles).toContain('lane-scores projection');
+    expect(titles).toContain('degraded');
+    expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+  });
+
   it('emits pass-error and empty-dataset items from their own signals', async () => {
     await writeJournal([
       ...signalSeries('pass-error', { rows: 3, days: 2 }).map((r) => journalRow({

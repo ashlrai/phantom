@@ -2346,6 +2346,7 @@
     "src/core/router/tune.ts",
     "src/core/router/typed-decisions.ts",
     "src/core/router/weight-proposals.ts",
+    "src/core/router/weight-replay-sources.ts",
     "src/core/router/weight-replay-sync.ts",
     "src/core/router/weights-journal.ts",
     "src/core/routing/arms.ts",
