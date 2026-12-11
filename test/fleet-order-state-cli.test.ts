@@ -8,7 +8,7 @@ import type { LiveWorkersSnapshot } from '../src/core/fleet/runs-live-workers.js
 const PR_URL = 'https://github.com/ashlrai/phantom/pull/123';
 const trace = (sources: Partial<OrderTraceV1['sources']> = {}): OrderTraceV1 => ({
   v: 1, generatedAt: '2026-11-13T12:00:00.000Z',
-  sources: { inbox: 'healthy', prompts: 'healthy', publishes: 'healthy', ...sources },
+  sources: { inbox: 'healthy', prompts: 'healthy', publishes: 'healthy', queue: 'healthy', ...sources },
   orders: [
     { at: '2026-11-12 22:29', source: 'Phantom desktop', key: '11-12 22:29', jobs: [
       { id: 'RQ-PHX-FAKE1', lane: 'devin', state: 'merged', url: PR_URL }] },
@@ -20,7 +20,7 @@ const trace = (sources: Partial<OrderTraceV1['sources']> = {}): OrderTraceV1 => 
 const now = () => Date.parse('2026-11-13T12:00:00Z');
 const noLive: LiveWorkersSnapshot = { v: 1, generatedAt: '2026-11-13T12:00:00.000Z', sourceState: 'healthy', workers: [], leaders: [], orchestratorAgents: 0 };
 const run = (args: string[], t = trace()) => cmdFleetOrderState(args, { read: async () => t, now, live: async () => noLive });
-const out = (log: ReturnType<typeof vi.spyOn>) => log.mock.calls.map((c) => String(c[0])).join('\n');
+const out = (log: ReturnType<typeof vi.spyOn>) => log.mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -62,7 +62,7 @@ describe('fleet order-state', () => {
   it('caps output at 20 orders', async () => {
     const many: OrderTraceV1 = {
       v: 1, generatedAt: '2026-11-13T12:00:00.000Z',
-      sources: { inbox: 'healthy', prompts: 'healthy', publishes: 'healthy' },
+      sources: { inbox: 'healthy', prompts: 'healthy', publishes: 'healthy', queue: 'healthy' },
       orders: Array.from({ length: 25 }, (_, i) => ({
         at: `2026-11-${String(i + 1).padStart(2, '0')} 10:00`, source: 'Phantom desktop', key: `11-${String(i + 1).padStart(2, '0')} 10:00`, jobs: [],
       })),
@@ -78,8 +78,20 @@ describe('fleet order-state', () => {
     expect(log.mock.calls[0]![0]).toContain('warning: order sources not healthy: publishes=degraded');
   });
   it('exits 1 when the trace cannot be read', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdFleetOrderState([], { read: async () => { throw new Error('boom'); } })).toBe(1);
+    expect(log).not.toHaveBeenCalled();
+    expect(out(err)).toContain('unable to read the order trace');
+  });
+  it('answers --json trace-read failures with a typed envelope and keeps the stderr line', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failing = { read: async (): Promise<OrderTraceV1> => { throw new Error('boom'); } };
+    expect(await cmdFleetOrderState(['--json'], failing)).toBe(1);
+    expect(JSON.parse(out(log))).toEqual({
+      schema: 'fleet.order-state.v1', readOnly: true, error: 'unable to read the order trace',
+    });
     expect(out(err)).toContain('unable to read the order trace');
   });
   it('exits 2 on bad arguments', async () => {

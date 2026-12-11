@@ -66,5 +66,11 @@ export async function cmdFleetPathHistory(args: string[], deps: { log?: Paramete
     else for (const row of rows) console.log(`${row.pr === null ? '#?' : `#${row.pr}`} ${row.jobId} ${row.date} ${row.title}`);
     if (!json && skipped) console.log(`skipped ${skipped} bulk commit${skipped === 1 ? '' : 's'} (>=${BULK_COMMIT_MIN_FILES} files) that cannot attribute this path`);
     return 0;
-  } catch { console.error('error: unable to read path history from git'); return 1; }
+  } catch {
+    // --json still answers with the report envelope so a script never parses
+    // prose on stderr for the failure verdict.
+    if (json) console.log(JSON.stringify({ schema: 'fleet.path-history.v1', readOnly: true, error: 'unable to read path history from git' }));
+    console.error('error: unable to read path history from git');
+    return 1;
+  }
 }

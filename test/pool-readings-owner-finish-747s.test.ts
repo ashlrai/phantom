@@ -106,6 +106,13 @@ describe('measured pool readings', () => {
     await writeFile(join(root, 'queue'), 'fixture invalid directory');
     await expect(showPoolReadings(undefined, root)).rejects.toMatchObject({ code: 'ENOTDIR' });
     expect(await cmdFleetPoolReadings(['--json'], reader)).toBe(1);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual({
+      schema: 'fleet.pool-readings.v1', readOnly: true, error: 'pool readings unavailable',
+    });
+    expect(error).toHaveBeenLastCalledWith('error: pool readings unavailable');
+    const calls = log.mock.calls.length;
+    expect(await cmdFleetPoolReadings([], reader)).toBe(1);
+    expect(log.mock.calls.length).toBe(calls);
     expect(error).toHaveBeenLastCalledWith('error: pool readings unavailable');
   });
 
