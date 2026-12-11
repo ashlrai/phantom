@@ -206,6 +206,7 @@ describe('ashlr_agent_bus_peer_inbox argument gates', () => {
       { thread: 'has space' }, { thread: '' }, { replyTo: 'has space' }, { replyTo: 5 },
       { job: 'has space' }, { job: '' }, { id: 'has space' }, { id: '' },
       { key: 'not-a-key' }, { key: 'repo:' }, { key: 'queue:' }, { key: '' }, { key: 5 }, { key: null },
+      { repo: 'not-a-repo' }, { repo: 'a/b/c' }, { repo: '' }, { repo: 5 }, { repo: null },
       { since: 'not-a-time' }, { since: 5 }, { before: 'not-a-time' }, { before: 5 },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },
     ]) {
@@ -338,6 +339,15 @@ describe('ashlr_agent_bus_peer_inbox read', () => {
     expect(await ids({ key: 'repo:c/d' })).toEqual([]);
     expect(await ids({ key: 'repo:a/b', kind: 'work.post' })).toEqual([peerId(13)]);
     expect(await ids({ key: 'repo:a/b', kind: 'peer.message' })).toEqual([]);
+    // --repo keeps bodies that provably scope to the repo under the shared
+    // busBodyRepoMatch verdict: the work.post's own a/b slug matches
+    // case-insensitively while every peer.message/note body names no repo
+    // and never matches; a foreign repo is an honest empty page.
+    expect(await ids({ repo: 'a/b' })).toEqual([peerId(13)]);
+    expect(await ids({ repo: 'A/B' })).toEqual([peerId(13)]);
+    expect(await ids({ repo: 'c/d' })).toEqual([]);
+    expect(await ids({ repo: 'a/b', kind: 'work.post' })).toEqual([peerId(13)]);
+    expect(await ids({ repo: 'a/b', kind: 'peer.message' })).toEqual([]);
     // A filter nothing carries is an honest empty page, never an error.
     expect(await ids({ thread: 'conv-none' })).toEqual([]);
     expect(await ids({ result: 'failed' })).toEqual([]);

@@ -11,8 +11,9 @@
  * not a subscription — an unfiltered poll sees everything.
  */
 import { busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
-import { busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, busBodyThread,
+import { busBodyClaimKeyMatch, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, busBodyThread,
   parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { busWorkFeedRepoKey } from '../agents/bus-work-feed-read.js';
 import { BUS_PRIORITIES, type BusEnvelope, type BusPriority } from '../fleet/bus-envelope.js';
 import { parseSince } from '../fleet/agent-messages.js';
 
@@ -56,6 +57,9 @@ export interface PeerInboxFilterInput {
   replyTo?: string;
   job?: string;
   result?: string;
+  /** One `owner/name` repo slug — the shared `busWorkFeedRepoKey`
+   * normalization every other bus read's `--repo` applies. */
+  repo?: string;
   /** One v2 claim key (`repo:`/`path:`/`queue:`/`pr:`) — the shared
    * `parseClaimKey` grammar every other bus read's `--key` enforces,
    * wider than the printable label bound since path globs carry spaces. */
@@ -88,6 +92,8 @@ export interface PeerInboxFilters {
   replyTo?: string;
   job?: string;
   result?: WorkResultOutcome;
+  /** The normalized lowercase `owner/name` key `busBodyRepoMatch` scopes bodies to. */
+  repo?: string;
   /** The validated claim key `busBodyClaimKeyMatch` overlaps declared body keys against. */
   key?: string;
 }
@@ -143,6 +149,15 @@ export function parsePeerInboxFilters(input: PeerInboxFilterInput, now = Date.no
     // work.result body can report.
     if (!(WORK_RESULT_OUTCOMES as readonly string[]).includes(input.result)) return { ok: false };
     filters.result = input.result as WorkResultOutcome;
+  }
+  if (input.repo !== undefined) {
+    // The same owner/name slug grammar and lowercase normalization every
+    // other bus read's --repo applies through busWorkFeedRepoKey — a value
+    // outside it is a usage error, never a silently empty page.
+    if (typeof input.repo !== 'string') return { ok: false };
+    const repo = busWorkFeedRepoKey(input.repo);
+    if (repo === undefined) return { ok: false };
+    filters.repo = repo;
   }
   if (input.key !== undefined) {
     // The same claim-key grammar every other bus read's --key validates
@@ -228,12 +243,20 @@ function peerBodyReplyTo(body: unknown): string | null {
  * read share, decided on the envelope's own verbatim `to`/`from` labels
  * and consuming `to` into the pair so either direction lists. The parser
  * refuses `with` without `to`; a hand-built filter that still reaches here
- * matches nothing, never a widened page. `key` keeps bodies whose declared
- * claim keys overlap the query under the shared `claimKeysOverlap` verdict
- * every other bus read's `--key` applies — a `work.post` body's `claimKeys`
- * entry or a `work.result`/`work.claim`/`work.release` body's own
- * `claimKey`; a `repo:` query also matches declared `path:` keys in that
- * repo, every other body kind and a body declaring no key never match.
+ * matches nothing, never a widened page. `repo` keeps bodies that provably
+ * scope to the normalized repo under the same `busBodyRepoMatch` verdict
+ * every other bus read's `--repo` applies — a `work.post` body's own `repo`
+ * slug equal case-insensitively, or any claim key the body declares
+ * repo-scoped to it (a `repo:`, `path:` or `pr:` key; a `queue:` key names
+ * no repo and never matches); a body naming no repo — peer.message,
+ * note/context, work.status, work.result with no repo-scoped key — never
+ * matches: unknown stays out, never a match. `key` keeps bodies whose
+ * declared claim keys overlap the query under the shared
+ * `claimKeysOverlap` verdict every other bus read's `--key` applies — a
+ * `work.post` body's `claimKeys` entry or a `work.result`/`work.claim`/
+ * `work.release` body's own `claimKey`; a `repo:` query also matches
+ * declared `path:` keys in that repo, every other body kind and a body
+ * declaring no key never match.
  */
 export function peerInboxMessageMatches(message: PeerInboxMessage, filters: PeerInboxFilters): boolean {
   const { envelope } = message;
@@ -258,6 +281,7 @@ export function peerInboxMessageMatches(message: PeerInboxMessage, filters: Peer
   if (filters.replyTo !== undefined && peerBodyReplyTo(body) !== filters.replyTo) return false;
   if (filters.job !== undefined && !busBodyJobMatch(body, filters.job)) return false;
   if (filters.result !== undefined && busBodyResultOutcome(body) !== filters.result) return false;
+  if (filters.repo !== undefined && !busBodyRepoMatch(body, filters.repo)) return false;
   if (filters.key !== undefined && !busBodyClaimKeyMatch(body, filters.key)) return false;
   return true;
 }

@@ -75,7 +75,14 @@
  * a widened read); `priority` one exact P0..P3 band; `peerKind` one of
  * the closed `task|review|handoff|query|social` inner kinds a
  * `peer.message` payload carries; `result` one `WORK_RESULT_OUTCOMES`
- * code; `key` one validated v2 claim key under the shared
+ * code; `repo` one `owner/name` repo slug normalized through the shared
+ * `busWorkFeedRepoKey` rule every other bus read's `--repo` applies,
+ * keeping bodies that provably scope to it under the same
+ * `busBodyRepoMatch` verdict — a `work.post` body's own `repo` slug equal
+ * case-insensitively or any claim key the body declares repo-scoped to it
+ * (`repo:`/`path:`/`pr:`; a `queue:` key names no repo and never matches),
+ * a body naming no repo never matching; `key` one validated v2 claim key
+ * under the shared
  * `parseClaimKey` grammar — wider than the printable label bound since
  * path globs carry `*`/`?`/spaces — keeping bodies whose declared claim
  * keys overlap it under the same `claimKeysOverlap` verdict every other
@@ -127,14 +134,14 @@ const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 const PEER_INBOX_KEYS = new Set(['agent', 'after', 'limit', 'matched',
   'from', 'excludeFrom', 'to', 'with', 'since', 'before', 'contains', 'id',
   'kind', 'bodyKind', 'priority', 'peerKind', 'thread', 'replyTo', 'job',
-  'result', 'key']);
+  'result', 'repo', 'key']);
 
 /** The `PeerInboxFilterInput` fields the flat arguments collect — the same
  * names `phm agentnet peers read` flags fill, carried as strings until the
  * read resolves them against its frozen clock. */
 const FILTER_KEYS = ['from', 'excludeFrom', 'to', 'with', 'since', 'before',
   'contains', 'id', 'kind', 'bodyKind', 'priority', 'peerKind', 'thread',
-  'replyTo', 'job', 'result', 'key'] as const;
+  'replyTo', 'job', 'result', 'repo', 'key'] as const;
 
 export interface AgentBusPeerInboxArgs {
   /** Agent ref — handle, `agent:<handle>`, stable `agt_` id or alias — whose denoted live peer callsigns the page admits for. */
