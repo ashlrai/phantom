@@ -512,6 +512,35 @@ describe('readNodesView', () => {
       state: 'reachable but Phantom not running: run `phm node join --node laptop --owner <scope> --watch` here' });
   });
 
+  it('standalone registry: every expired record\'s rejoin is named, not just the newest', () => {
+    // The standalone store is single-host: a machine that joined under several
+    // node ids carries one advertised profile per record, and the row's lanes
+    // union covers them all. Naming only the newest record's rejoin would
+    // silently drop the other records' owners, caps and slot bounds — the same
+    // per-record restore `phm node status` already prints, newest first.
+    const view = readNodesView(deps(tailnet([]), { source: 'local', selfNode: null, pool: null, state: {
+      version: 'drive.nodes.v1', sequence: 3, observedAt: NOW - 1_000,
+      nodes: [
+        node('old-node', { expiresAt: NOW - 1, heartbeatAt: NOW - 9_000, owners: ['acme'], caps: ['gkemini'], slotsBound: 2 }),
+        node('new-node', { expiresAt: NOW - 1, heartbeatAt: NOW - 2_000, owners: ['acme'], caps: ['cursor', 'gemini'] }),
+      ], leader: null, jobs: [] } }));
+    expect(view.nodes).toHaveLength(1);
+    expect(view.nodes[0]).toMatchObject({ isSelf: true, stateCode: 'not-running',
+      state: 'reachable but Phantom not running: run `phm node join --node new-node --owner acme --caps cursor,gemini --watch`, `phm node join --node old-node --owner acme --caps gkemini --slots 2 --watch` here' });
+  });
+
+  it('standalone registry: rejoins past the shown count point at phm node status', () => {
+    // Past a few records the state words would become a script, so the row
+    // names the newest few and counts the rest — `phm node status` prints
+    // every node's rejoin on its own line.
+    const records = ['n1', 'n2', 'n3', 'n4'].map((id, i) =>
+      node(id, { expiresAt: NOW - 1, heartbeatAt: NOW - (i + 1) * 1_000, owners: ['acme'], caps: [] }));
+    const view = readNodesView(deps(tailnet([]), { source: 'local', selfNode: null, pool: null, state: {
+      version: 'drive.nodes.v1', sequence: 3, observedAt: NOW - 1_000, nodes: records, leader: null, jobs: [] } }));
+    expect(view.nodes[0]).toMatchObject({ isSelf: true, stateCode: 'not-running',
+      state: 'reachable but Phantom not running: run `phm node join --node n1 --owner acme --watch`, `phm node join --node n2 --owner acme --watch`, `phm node join --node n3 --owner acme --watch` +1 more here — `phm node status` names each node\'s rejoin' });
+  });
+
   it('missing tailscale: reachability is unknown with the reason, registry facts still shown', () => {
     const view = readNodesView(deps(null, registry([node('node-a'), node('node-b')])));
     expect(view.reasons).toEqual(['tailscale unavailable or status unreadable']);

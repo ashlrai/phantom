@@ -344,8 +344,8 @@ left), says so and prints a first `join` instead — unless the id differs from
 a recorded one only by letter case (node ids are case-sensitive; the default
 id, your hostname, is not), in which case the error names that spelling and
 the fix retries under it or rejoins under it when its session is dead
-(`phm nodes` and `phm node status` print the same hint ending in `--watch`, so
-the suggested rejoin also keeps the session live). For `beat` and `pull`, if
+(`phm nodes` and `phm node status` print the same per-node hints ending in `--watch`, so
+the suggested rejoins also keep the sessions live). For `beat` and `pull`, if
 the node already rejoined under a newer session the fix names that session and
 the exact `leave` command instead, so you can resume without hunting for the
 number; a claim verb names the live session for the re-pull instead, since its
