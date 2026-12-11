@@ -100,7 +100,7 @@ interface ClaimsPage {
   source: string;
   claims: { id: string; owner: string; state: string; cursor: number; receivedAt: number;
     leaseUntil: number; completedAt: number | null;
-    message?: { status: string; bodyKind?: string | null; claimKeys?: string[] } }[];
+    message?: { status: string; bodyKind?: string | null; claimKeys?: string[]; repo?: string } }[];
   matched?: number;
   omitted?: number;
   owner?: { ref: string; identity: string | null; registry: string };
@@ -141,6 +141,7 @@ describe('ashlr_agent_bus_work_claims registration', () => {
         id: { type: 'string' }, since: { type: 'string' }, before: { type: 'string' },
         contains: { type: 'string' }, limit: { type: 'integer' },
         job: { type: 'string' }, key: { type: 'string' }, bodyKind: { type: 'string' },
+        repo: { type: 'string' },
         from: { type: 'string' }, excludeFrom: { type: 'string' },
         to: { type: 'string' }, with: { type: 'string' },
         channel: { type: 'string' }, topic: { type: 'string' },
@@ -175,6 +176,9 @@ describe('ashlr_agent_bus_work_claims argument gates', () => {
       // `bodyKind` takes the same printable routing-label bound `id`/`job`
       // validate under — the kind discriminator is matched verbatim.
       { bodyKind: 'has space' }, { bodyKind: '' }, { bodyKind: 'x'.repeat(129) }, { bodyKind: 5 }, { bodyKind: null },
+      // `repo` takes the owner/name slug grammar busWorkFeedRepoKey
+      // validates every bus --repo under — normalized to the lowercase key.
+      { repo: 'has space' }, { repo: 'noslash' }, { repo: 'a/b/c' }, { repo: '' }, { repo: 5 }, { repo: null },
     ];
     for (const args of bad) {
       const result = await callNativeTool(NAME, args);
@@ -331,6 +335,26 @@ describe('ashlr_agent_bus_work_claims read', () => {
     // match, and a case-differing needle never widens it.
     expect((await read({ bodyKind: 'work.post' })).claims).toEqual([]);
     expect((await read({ bodyKind: 'Note' })).claims).toEqual([]);
+  });
+
+  it('filters by repo on the leased body\'s repo scope', async () => {
+    const posted = appendBusInbox({ id: 'env-repo', from: 'planner', to: 'worker', priority: 'P1',
+      ttl: 3_600_000, body: { kind: 'work.post', jobId: 'job-repo', title: 'Ship',
+        repo: 'AshlrAI/Phantom', claimKeys: ['queue:lane-mcp'] } },
+      { root: fleetRoot, now: () => NOW - 5_000 });
+    expect(posted.status).toBe('posted');
+    acquire('env-repo', 'worker');
+    // The plain claim's string body names no repo and stays out.
+    seedClaim('env-plain', 'worker', { receivedAt: NOW - 4_000 });
+    // The own-slug leg matches case-insensitively — the arg normalizes to
+    // the lowercase owner/name key before the read.
+    for (const needle of ['ashlrai/phantom', 'AshlrAI/Phantom']) {
+      const byRepo = await read({ repo: needle });
+      expect(byRepo.claims.map(row => row.id)).toEqual(['env-repo']);
+      expect(byRepo.claims[0]!.message).toMatchObject({ status: 'resolved', repo: 'AshlrAI/Phantom' });
+    }
+    // A well-formed slug nothing scopes to is an honest empty match.
+    expect((await read({ repo: 'other/repo' })).claims).toEqual([]);
   });
 
   it('keeps unavailable honest — a damaged journal never reads as an empty list', async () => {

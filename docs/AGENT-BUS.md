@@ -2162,7 +2162,8 @@ passes a degraded source through untouched.
 
 `phm agents bus work claims [--state <live|completed|expired>]
 [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>]
-[--job <id>] [--key <claimKey>] [--body-kind <kind>] [--from <agent>] [--exclude-from <agent>]
+[--job <id>] [--key <claimKey>] [--body-kind <kind>] [--repo <owner/name>]
+[--from <agent>] [--exclude-from <agent>]
 [--to <agent>]
 [--with <agent>] [--channel <name>] [--topic <topic>]
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
@@ -2188,7 +2189,9 @@ covered in the same read instead of one `agents bus show` per row: a
 `to`/`from` labels (`fromAgent` the resolved handle), the body's own kind
 discriminator, the scrubbed one-line summary, every job id the body cites
 under the shared `busBodyJobMatch` rule, every claim key the body declares
-under the shared `busBodyClaimKeys` rule, and `job` — the live feed state
+under the shared `busBodyClaimKeys` rule, the leased body's own
+`owner/name` repo slug under the shared `busBodyRepo` read, and `job` —
+the live feed state
 of the primary citation. A row whose pinned generation expired or was
 reclaimed reports `message` `not-found` — a same-id receipt that replaced
 it is a different generation the claim does not cover — and an
@@ -2212,6 +2215,14 @@ the v2 `kind` field, a `worker-handoff` assignment, a notice kind, a
 bus-transport v1 `protocol.kind` or a `type`/`schema` notice
 discriminator, exact and case-sensitive — a row whose message cannot be
 resolved or whose body carries no discriminator never matching —
+`--repo` keeps only rows whose leased envelope provably scopes to that
+`owner/name` repo under the same `busBodyRepoMatch` verdict every bus
+read's `--repo` applies — the resolved message's own repo slug equal
+case-insensitively, or any claim key the body declares repo-scoped to it
+(`repo:`/`path:`/`pr:` keys — `queue:` keys name no repo and never
+match) — a row whose message cannot be resolved or whose body names no
+repo never matching, the same "unknown stays out" rule `--job` and
+`--key` keep —
 `--from`/`--exclude-from`/`--to` match the leased envelope's own
 routing labels through the identity registry under the same
 `agentRefAddressMatcher` rule every bus `--from`/`--to` read applies — a
@@ -2247,7 +2258,7 @@ bound every other bus `--frame` read applies. `source` stays honest —
 unknown, never an invented empty journal. `fleet_work_claims` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_claims` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkClaims` projection
-off one shared parser — `state`/`owner`/`excludeOwner`/`id`/`job`/`key`/`from`/
+off one shared parser — `state`/`owner`/`excludeOwner`/`id`/`job`/`key`/`bodyKind`/`repo`/`from`/
 `excludeFrom`/`to`/`with`/`channel`/`topic`/`since`/
 `before`/`contains`/`limit` the same filters under the same validation —
 so an MCP-connected agent audits its own claim history on either surface

@@ -41,7 +41,16 @@
  * case-sensitive — so "which of my claims leased work.post announcements"
  * is one filtered journal read; a row whose message cannot be resolved
  * or whose body carries no discriminator names no provable kind and
- * never matches either. The leased
+ * never matches either. The leased body's own repo scope feeds the same
+ * `--repo` match every bus read applies — the `busBodyRepoMatch` verdict
+ * decomposed over the resolved message's `repo` slug (a `work.post`
+ * body's own `repo` field) and `claimKeys` evidence: the slug equal
+ * case-insensitively, or any declared claim key repo-scoped to the
+ * normalized `owner/name` key (`repo:`/`path:`/`pr:` — `queue:` keys
+ * name no repo and never match) — so "which of my claims cover
+ * envelopes concerning this repo" is one filtered journal read; a row
+ * whose message cannot be resolved or whose body names no repo never
+ * matches either. The leased
  * envelope's own
  * routing labels feed the same sender, recipient, channel/topic and
  * exchange dims every sibling bus read applies — `--from`,
@@ -66,8 +75,8 @@ import type { BusPriority } from '../fleet/bus-envelope.js';
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { busBodyFallbackSummary, busBodyJobId, busBodyJobIds, busBodySummary, busReadContains,
   busReadContainsMatch, jobAnnotationFromFeed, type BusEnvelopeLookupJob } from './bus-unified.js';
-import { busBodyClaimKeys, busBodyKind, claimKeysOverlap, parseClaimKey } from './bus-v2-schema.js';
-import { readBusWorkFeed, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
+import { busBodyClaimKeys, busBodyKind, busBodyRepo, claimKeyRepoMatch, claimKeysOverlap, parseClaimKey } from './bus-v2-schema.js';
+import { busWorkFeedRepoKey, readBusWorkFeed, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** The lifecycle state one journal row reports, computed against the read clock. */
@@ -119,7 +128,14 @@ export type BusWorkClaimMessage =
        * `work.claim`/`work.release`/`work.result` body's own `claimKey` —
        * sorted and deduplicated; the set a `--key` filter matches against
        * under `claimKeysOverlap`. Absent when the body declares no key. */
-      claimKeys?: string[] }
+      claimKeys?: string[]
+      /** The leased body's own `owner/name` repo slug — the `work.post`
+       * body's `repo` field verbatim under the shared `busBodyRepo` read;
+       * absent when the body declares none (every other body kind names
+       * its repo through `claimKeys` instead). The `--repo` filter's
+       * own-slug leg reads it beside `claimKeys`, the same evidence
+       * `busBodyRepoMatch` decides on the raw body. */
+      repo?: string }
   | { status: 'not-found'; id: string }
   | { status: 'unavailable'; id: string };
 
@@ -199,6 +215,22 @@ export interface BusWorkClaimsListOptions {
    * keeps.
    */
   bodyKind?: string;
+  /**
+   * When set, keep only rows whose leased envelope provably scopes to
+   * this `owner/name` repo — the same `busBodyRepoMatch` verdict and
+   * `busWorkFeedRepoKey` normalization every bus read's `--repo`
+   * applies: a `work.post` body's own `repo` slug equal
+   * case-insensitively, or any claim key the body declares repo-scoped
+   * to it under `claimKeyRepoMatch` (`repo:`/`path:`/`pr:` keys —
+   * `queue:` keys name no repo and never match). The verdict reads the
+   * resolved message's own `repo` slug and `claimKeys` evidence, so
+   * "which of my claims cover envelopes concerning this repo" is one
+   * filtered journal read; a row whose message cannot be resolved, or
+   * whose body names no repo, never matches — unknown stays out, never
+   * a widened match. The value takes the owner/name slug grammar;
+   * anything else is an invalid read.
+   */
+  repo?: string;
   /**
    * When set, keep only rows whose leased envelope's `from` routing label
    * matches this ref — a handle, `agent:<handle>`, stable id or alias
@@ -371,6 +403,7 @@ function annotateClaimMessages(seeds: BusWorkClaimSeed[], root: string | undefin
     const jobId = busBodyJobId(body);
     const jobIds = busBodyJobIds(body);
     const claimKeys = [...new Set(busBodyClaimKeys(body))].sort();
+    const repoSlug = busBodyRepo(body);
     // The shared scan leaves the wire ttl unrewritten, so expiry is receipt
     // time plus the ttl the sender set — the same math `agents bus show`
     // reports for the same receipt.
@@ -383,7 +416,8 @@ function annotateClaimMessages(seeds: BusWorkClaimSeed[], root: string | undefin
       bodyKind: busBodyKind(body),
       summary: claimRowField(busBodySummary(body) ?? busBodyFallbackSummary(body), WORK_CLAIMS_SUMMARY_MAX),
       ...(jobIds.length === 0 ? {} : { jobIds }),
-      ...(claimKeys.length === 0 ? {} : { claimKeys }) };
+      ...(claimKeys.length === 0 ? {} : { claimKeys }),
+      ...(repoSlug === null ? {} : { repo: repoSlug }) };
     if (jobId !== undefined) jobCitations.push({ message, jobId });
     return { ...seed, message };
   });
@@ -421,6 +455,24 @@ function busWorkClaimRowKey(row: BusWorkClaimRow, key: string): boolean {
 /** The `--body-kind` verdict: only a resolved message's own kind discriminator can prove the match; unresolved rows and kindless bodies never match. */
 function busWorkClaimRowBodyKind(row: BusWorkClaimRow, bodyKind: string): boolean {
   return row.message.status === 'resolved' && row.message.bodyKind === bodyKind;
+}
+
+/**
+ * The `--repo` verdict — the same `busBodyRepoMatch` rule decomposed over
+ * the resolved message's own evidence: the `work.post` body's `repo` slug
+ * equal case-insensitively (`busBodyRepo`'s own-slug leg), OR any declared
+ * claim key repo-scoped to the normalized `owner/name` key
+ * (`claimKeyRepoMatch`: `repo:`/`path:`/`pr:` keys name it, `queue:` keys
+ * and unparseable values never do). Only a `resolved` message can prove a
+ * repo scope: a `not-found` or `unavailable` annotation names no provable
+ * body, so it never matches — the same "unknown stays out" rule `--job`'s
+ * citation match keeps.
+ */
+function busWorkClaimRowRepo(row: BusWorkClaimRow, repo: string): boolean {
+  const message = row.message;
+  if (message.status !== 'resolved') return false;
+  if (message.repo !== undefined && message.repo.toLowerCase() === repo) return true;
+  return message.claimKeys?.some(declared => claimKeyRepoMatch(declared, repo)) === true;
 }
 
 /** The matchers the leased-envelope routing filters share, built once per read. */
@@ -485,6 +537,11 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   // parsed into a closed enum, so any printable value is a legal needle.
   const bodyKind = options.bodyKind;
   if (bodyKind !== undefined && !ID_LABEL.test(bodyKind)) return { status: 'invalid', asOf };
+  // `repo` takes the same owner/name slug grammar every bus read's `--repo`
+  // validates through `busWorkFeedRepoKey`, normalized to the lowercase key
+  // the match compares — a bad slug is invalid before any store read.
+  const repo = options.repo === undefined ? undefined : busWorkFeedRepoKey(options.repo);
+  if (options.repo !== undefined && repo === undefined) return { status: 'invalid', asOf };
   // The leased-envelope routing refs take the same printable routing-label
   // bound `id`/`job` validate under; `channel`/`topic` the strict
   // channel-name grammar every bus read's room filters share, and `with`
@@ -581,6 +638,7 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   if (job !== undefined) rows = rows.filter(row => busWorkClaimRowJob(row, job));
   if (key !== undefined) rows = rows.filter(row => busWorkClaimRowKey(row, key));
   if (bodyKind !== undefined) rows = rows.filter(row => busWorkClaimRowBodyKind(row, bodyKind));
+  if (repo !== undefined) rows = rows.filter(row => busWorkClaimRowRepo(row, repo));
   if (routeFiltered) rows = rows.filter(row => busWorkClaimRowRoute(row, route));
   if (containsNeedle !== undefined) rows = rows.filter(row => busWorkClaimRowContains(row, containsNeedle));
   if (since !== undefined || before !== undefined) {
