@@ -742,7 +742,7 @@ describe('phm node capacity / route CLI', () => {
       expect(await cmdNodeRoute(['--capacity', malformed, '--costs', costs, '--jobs', jobs, '--json'])).toBe(2);
       expect(await cmdNodeRoute(['--bogus', '--json'])).toBe(2);
     } finally { console.log = log; }
-    expect(JSON.parse(lines[0]!)).toMatchObject({ schemaVersion: 1, command: 'route',
+    expect(JSON.parse(lines[0]!)).toMatchObject({ schemaVersion: 1, command: 'route', readOnly: true,
       schema: 'phantom.node-route.v1', plan: [{ jobId: 'j1', nodeId: 'mbp', provider: 'grok' }] });
     expect(JSON.parse(lines[1]!).error.message).toMatch(/node-capacity\.v1/);
     expect(JSON.parse(lines[2]!).error.message).toMatch(/node-capacity\.v1/);

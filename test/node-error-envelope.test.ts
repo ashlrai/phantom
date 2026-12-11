@@ -143,7 +143,7 @@ describe('phm node capacity and route', () => {
   it('route usage refusals carry the command name and fix', async () => {
     const lines = capture();
     expect(await cmdNodeRoute(['--json'])).toBe(2);
-    expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'route',
+    expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'route', readOnly: true,
       error: { code: 'usage', fix: 'Run: phm node route --help' } });
   });
 

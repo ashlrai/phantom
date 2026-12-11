@@ -76,14 +76,14 @@ describe('phm node measure', () => {
   it('wraps the sample in the standard envelope under --json', async () => {
     const lines = capture();
     expect(await cmdNodeMeasure(['--json'], deps(ready))).toBe(0);
-    expect(lastJson(lines)).toEqual({ schemaVersion: 1, command: 'measure',
+    expect(lastJson(lines)).toEqual({ schemaVersion: 1, command: 'measure', readOnly: true,
       capacity: { hostId: 'node-one', ramBytes: 16 * GIB, slots: 11, held: null, sampledAtMs: 42 } });
   });
 
   it('refuses unknown arguments as usage, with the envelope under --json', async () => {
     const lines = capture();
     expect(await cmdNodeMeasure(['--bogus', '--json'], deps(ready))).toBe(2);
-    expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'measure', error: { code: 'usage' } });
+    expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'measure', readOnly: true, error: { code: 'usage' } });
     expect(await cmdNodeMeasure(['extra'], deps(ready))).toBe(2);
   });
 
