@@ -928,7 +928,8 @@ export interface UnifiedBusStatus {
    * `phm comms-agent status` reports (inbox messages awaiting a pass,
    * pending drafts awaiting the owner), `sendsLogged` the completed-send
    * ledger depth, `ownerNotices` the journaled owner-attention records,
-   * `standingApprovals` the send gate's trust verdict (accepted, fixed
+   * `archived` the verified resolved-mail depth, `standingApprovals` the
+   * send gate's trust verdict (accepted, fixed
    * reason code, config counts — never approval or owner handles),
    * `lastRun` the newest completed pass's summary — `source` 'missing'
    * on a verified-empty journal, 'available' carrying `at`, `lane`,
@@ -936,10 +937,12 @@ export interface UnifiedBusStatus {
    * per-message `summaries` stay with `phm comms-agent runs` — mail-
    * derived text never enters the probe), 'unavailable' when the
    * journal cannot be read or holds no readable record — a pass may
-   * have run, the answer is unknown, never reported as never-ran — and
-   * `skipped` the damaged-row count each tolerant store dropped while
-   * the counts were read (null per store when that store could not be
-   * read, so partial coverage is named, never passed off as complete).
+   * have run, the answer is unknown, never reported as never-ran —
+   * `archived` the verified resolved-mail depth the archive journal
+   * retains, and `skipped` the damaged-row count each tolerant store
+   * dropped while the counts were read (null per store when that store
+   * could not be read, so partial coverage is named, never passed off
+   * as complete).
    * Every count is null when its store cannot be read — unknown stays
    * unknown, never an invented zero. Present only on the async
    * `readUnifiedBusStatusWithChannelHealth` read the `status` verb and
@@ -964,6 +967,9 @@ export interface UnifiedBusStatus {
     /** Owner-thread draft notices journaled — null when
      * `owner-thread.jsonl` cannot be read. */
     ownerNotices: number | null;
+    /** Verified resolved-mail records the archive journal retains —
+     * null when `archive.jsonl` cannot be read. */
+    archived: number | null;
     /** The standing-approvals send gate's trust verdict — `accepted`,
      * the fixed `reason` code and the config `approvalCount`/`ownerCount`
      * `commsStatus` reports; null when the owner file cannot be read —
@@ -981,15 +987,17 @@ export interface UnifiedBusStatus {
       run: Omit<CommsRunSummary, 'summaries'> | null;
     };
     /** Damaged rows each tolerant append-only store skipped while the
-     * counts above were read — `drafts`, `sendLog`, `runJournal` and
-     * `ownerNotices`; a nonzero count means the matching count covers
-     * verified rows only — a floor, never the complete store; null per
-     * store when it could not be read (its count is already null). */
+     * counts above were read — `drafts`, `sendLog`, `runJournal`,
+     * `ownerNotices` and `archive`; a nonzero count means the matching
+     * count covers verified rows only — a floor, never the complete
+     * store; null per store when it could not be read (its count is
+     * already null). */
     skipped: {
       drafts: number | null;
       sendLog: number | null;
       runJournal: number | null;
       ownerNotices: number | null;
+      archive: number | null;
     };
   };
   /** Outbound send gate behind every bus write verb — the kill-switch

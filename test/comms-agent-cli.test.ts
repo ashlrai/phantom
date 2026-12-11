@@ -1021,7 +1021,7 @@ describe('phm comms-agent', () => {
       messageId: 'm-1', createdAt: '2026-01-01T00:00:00.000Z',
     };
     writeFileSync(join(runsDir, 'comms-agent', 'drafts.jsonl'), `${JSON.stringify(draft)}\n{ torn\n`, { mode: 0o600 });
-    writeFileSync(join(runsDir, 'comms-agent', 'archive.jsonl'), `${JSON.stringify({ id: 'old-1' })}\n{ torn\n`, { mode: 0o600 });
+    writeFileSync(join(runsDir, 'comms-agent', 'archive.jsonl'), `${JSON.stringify({ id: 'old-1', transport: 'email', from: 'bob@example.com', subject: 'Old', body: 'Resolved' })}\n{ torn\n`, { mode: 0o600 });
 
     // status carries the per-store skipped counts beside the totals they qualify.
     const status = capture();
@@ -1029,12 +1029,16 @@ describe('phm comms-agent', () => {
     const snapshot = JSON.parse(status.lines.at(-1) ?? '{}') as {
       drafts: number | null;
       ownerNotices: number | null;
-      skipped: { drafts: number | null; sendLog: number | null; runJournal: number | null; ownerNotices: number | null };
+      archived: number | null;
+      skipped: { drafts: number | null; sendLog: number | null; runJournal: number | null; ownerNotices: number | null; archive: number | null };
     };
     status.restore();
     expect(snapshot.drafts).toBe(1);
     expect(snapshot.ownerNotices).toBe(0);
-    expect(snapshot.skipped).toEqual({ drafts: 1, sendLog: 0, runJournal: 0, ownerNotices: 0 });
+    // The archive read counts the one verified resolved row and names the
+    // torn row it could not use — the same coverage `archive` reports.
+    expect(snapshot.archived).toBe(1);
+    expect(snapshot.skipped).toEqual({ drafts: 1, sendLog: 0, runJournal: 0, ownerNotices: 0, archive: 1 });
 
     // The drafts read and its --frame tail carry the same verified count.
     const page = capture();

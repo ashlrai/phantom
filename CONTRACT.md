@@ -9190,8 +9190,9 @@ run over the probe's `runsRoot` runs dir — `commsRunsRoot` resolving
 unified inbox's comms sources, `phm comms-agent` verbs and this probe
 can never disagree about whether the role's passes complete or its
 stores are sick; `inbox`/`drafts` the pending depths awaiting a pass
-and the owner, `sendsLogged`/`ownerNotices` the send-log and
-owner-notice ledger depths, `standingApprovals` the send gate's trust
+and the owner, `sendsLogged`/`ownerNotices`/`archived` the send-log,
+owner-notice and resolved-mail archive ledger depths,
+`standingApprovals` the send gate's trust
 verdict — `accepted`, the fixed `reason` code and the config counts,
 never approval or owner handles — `lastRun` the newest completed
 pass's `at`/`lane`/`laneReason`/triage/send-outcome summary with

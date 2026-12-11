@@ -4398,8 +4398,9 @@ but the run journal, the completed-send ledger and the owner-notice
 journal had no fleet-health surface — a Comms pass that stopped
 completing left pending replies piled up drafted while every bus section
 read green. `inbox`/`drafts` are the pending depths awaiting a pass and
-the owner, `sendsLogged`/`ownerNotices` the send-log and owner-notice
-ledger depths, `standingApprovals` the send gate's trust verdict
+the owner, `sendsLogged`/`ownerNotices`/`archived` the send-log,
+owner-notice and resolved-mail archive ledger depths,
+`standingApprovals` the send gate's trust verdict
 (`accepted`, the fixed `reason` code and the config counts — never
 approval or owner handles), `lastRun` the newest completed pass's
 `at`/`lane`/`laneReason`/triage/send-outcome summary — `source`

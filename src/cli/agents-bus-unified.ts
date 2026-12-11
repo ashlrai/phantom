@@ -1763,6 +1763,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
             `drafts=${result.commsAgent.drafts ?? unknown} ` +
             `sends=${result.commsAgent.sendsLogged ?? unknown} ` +
             `notices=${result.commsAgent.ownerNotices ?? unknown} ` +
+            `archived=${result.commsAgent.archived ?? unknown} ` +
             `lastRun=${result.commsAgent.lastRun.source}` +
             `${result.commsAgent.lastRun.run === null ? '' : ` at=${result.commsAgent.lastRun.run.at}`}` +
             ` approvals=${result.commsAgent.standingApprovals === null ? unknown :
@@ -1771,7 +1772,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
             ` skippedDrafts=${result.commsAgent.skipped.drafts ?? unknown} ` +
             `skippedSends=${result.commsAgent.skipped.sendLog ?? unknown} ` +
             `skippedRuns=${result.commsAgent.skipped.runJournal ?? unknown} ` +
-            `skippedNotices=${result.commsAgent.skipped.ownerNotices ?? unknown}`}`,
+            `skippedNotices=${result.commsAgent.skipped.ownerNotices ?? unknown} ` +
+            `skippedArchive=${result.commsAgent.skipped.archive ?? unknown}`}`,
         ]),
         `sendGate ${result.sendGate.state} kill=${result.sendGate.kill.state}:${result.sendGate.kill.reason} ` +
           `pause=${result.sendGate.pause.state}` +

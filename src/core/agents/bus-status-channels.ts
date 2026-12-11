@@ -108,7 +108,7 @@ export interface UnifiedBusStatusChannelHealthDeps {
  * constants the probe does not repeat. */
 export type UnifiedBusCommsAgentRead = Pick<
   Awaited<ReturnType<typeof commsStatus>>,
-  'inbox' | 'drafts' | 'sendsLogged' | 'ownerNotices' | 'standingApprovals' | 'lastRun' | 'skipped'
+  'inbox' | 'drafts' | 'sendsLogged' | 'ownerNotices' | 'archived' | 'standingApprovals' | 'lastRun' | 'skipped'
 >;
 
 type AgentSessionsSection = NonNullable<UnifiedBusStatus['agentSessions']>;
@@ -120,9 +120,9 @@ const AGENT_SESSIONS_UNAVAILABLE: AgentSessionsSection = {
 
 const COMMS_AGENT_UNAVAILABLE: CommsAgentSection = {
   source: 'unavailable', inbox: null, drafts: null, sendsLogged: null,
-  ownerNotices: null, standingApprovals: null,
+  ownerNotices: null, archived: null, standingApprovals: null,
   lastRun: { source: 'unavailable', run: null },
-  skipped: { drafts: null, sendLog: null, runJournal: null, ownerNotices: null },
+  skipped: { drafts: null, sendLog: null, runJournal: null, ownerNotices: null, archive: null },
 };
 
 /**
@@ -232,6 +232,7 @@ async function probeCommsAgentSection(
       drafts: count(status.drafts),
       sendsLogged: count(status.sendsLogged),
       ownerNotices: count(status.ownerNotices),
+      archived: count(status.archived),
       standingApprovals: commsApprovals(status.standingApprovals),
       lastRun,
       skipped: {
@@ -239,6 +240,7 @@ async function probeCommsAgentSection(
         sendLog: count(skipped.sendLog),
         runJournal: count(skipped.runJournal),
         ownerNotices: count(skipped.ownerNotices),
+        archive: count(skipped.archive),
       },
     };
   } catch {
