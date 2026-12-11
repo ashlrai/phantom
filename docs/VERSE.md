@@ -1219,7 +1219,12 @@ the two share the `retro-sweep.json` freshness stamp and never double up.
 everywhere. Opening Lessons also starts a sweep
 when the last one is over 10 minutes old, and **Sweep now** runs one
 immediately. Everything is stored under `~/.ashlr/learn/` (0700/0600), scrubbed
-of secrets, home paths and emails.
+of secrets, home paths and emails. The store keeps two bounded corpora — at
+most 500 retros and 400 knowledge notes; past those caps the oldest rejected,
+then pending, notes and the oldest retros are dropped. Every prune pass that
+actually drops records appends one row to `~/.ashlr/learn/pruned.jsonl`, so a
+review queue or sweep outpacing retention is recorded evidence the
+self-improvement backlog can see instead of silent loss.
 
 `ashlr fleet status` also shows signed post-merge stable-window witnesses and
 adverse observations when both evidence stores read completely. Missing or

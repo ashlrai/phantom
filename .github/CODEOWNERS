@@ -802,6 +802,7 @@
 /test/improve-leader-tick-backlog.test.ts @masonwyatt23
 /test/improve-learn-propose-pass-backlog.test.ts @masonwyatt23
 /test/improve-learn-propose-pass-journal.test.ts @masonwyatt23
+/test/improve-learn-prune-backlog.test.ts @masonwyatt23
 /test/improve-learned-routing-backlog.test.ts @masonwyatt23
 /test/improve-lesson-trial-backlog.test.ts @masonwyatt23
 /test/improve-lesson-trial.test.ts @masonwyatt23

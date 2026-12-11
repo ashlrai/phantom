@@ -1152,6 +1152,22 @@
  *     withhold rather than guess, and items emit only for the fleet's
  *     own repository since the store describes this install's lesson
  *     machinery;
+ *   - the learn-store retention-loss evidence: the learn.pruned.v1
+ *     journal (readLearnPruned over ~/.ashlr/learn/pruned.jsonl)
+ *     recordLearnPrune appends from pruneRetros (retros past
+ *     MAX_RETROS) and updateKnowledge's pruneNotes (notes past
+ *     MAX_NOTES) — until now both bounds shed recorded learn evidence
+ *     silently, so review or sweep inflow outpacing retention looked
+ *     identical to a quiet store (learnPruneBacklogItems below). A
+ *     pending-notes cell emits at its in-window dropped bar — pending
+ *     drops are unreviewed suggestions destroyed, rejected drops ride
+ *     as designed-housekeeping context only — and a retros cell at its
+ *     own; notes rows' exact pending/rejected tallies are the fold's
+ *     counts (the item sample is capped), only 'read' journal states
+ *     fold, truncated tails are named lower bounds, invalid rows are
+ *     counted and skipped, and items emit only for the fleet's own
+ *     repository since the store describes this install's lesson
+ *     machinery;
  *   - the learn eval-gate decision journal's recurring adverse cells:
  *     the {at, candidateId, kind, status, reason, pairs} rows
  *     promoteWithEval (src/core/learn/eval-gate.ts) appends to
@@ -4562,6 +4578,7 @@ import { custodyBacklogItems } from './custody-backlog.js';
 import { launchCostBacklogItems } from './launch-cost-backlog.js';
 import { knowledgeOutcomeBacklogItems } from './knowledge-outcome-backlog.js';
 import { knowledgeServeBacklogItems } from './knowledge-serve-backlog.js';
+import { learnPruneBacklogItems } from './learn-prune-backlog.js';
 import { playbookOutcomeBacklogItems } from './playbook-outcome-backlog.js';
 import { landedCloseBacklogItems } from './landed-close-backlog.js';
 import { supersededCloseBacklogItems } from './superseded-close-backlog.js';
@@ -6984,6 +7001,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // inherits the items since the store describes this install's lesson
   // machinery.
   await feed('knowledgeServeBacklogItems', () => knowledgeServeBacklogItems({ repo }));
+
+  // Learn-store retention prunes: the learn.pruned.v1 journal
+  // (readLearnPruned over ~/.ashlr/learn/pruned.jsonl) records every
+  // pruneRetros/pruneNotes pass that actually dropped records — pending
+  // knowledge notes destroyed before any owner decision, and retros
+  // destroyed past MAX_RETROS. Until now both bounds shed evidence
+  // silently, so a review queue or sweep inflow outpacing retention looked
+  // identical to a quiet store. A pending-notes cell emits at the
+  // in-window dropped bar (rejected drops ride as designed-housekeeping
+  // context only) and a retros cell at its own, only 'read' journal
+  // states fold, truncated tails are named lower bounds, invalid rows
+  // are counted and skipped, and only the fleet's own repository
+  // inherits the items since the store describes this install's lesson
+  // machinery.
+  await feed('learnPruneBacklogItems', () => learnPruneBacklogItems({ repo }));
 
   // Playbook-version trajectory outcome tallies: the per-version
   // {merged, refused, reverted, failed, total} buckets
