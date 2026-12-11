@@ -8,7 +8,7 @@ import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
   buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, evaluateShadowPolicy, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, recordShadowPolicyDecision,
-  REVIEW_ACCEPTANCE_SHADOW_POLICY, shadowRequestWorkClass,
+  REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
 } from '../src/core/router/shadow-policy.js';
@@ -1263,6 +1263,136 @@ describe('evaluateShadowPolicy merge-queue-friction', () => {
       mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
       mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
       mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy review-load', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the review-load ranking over the same outcome fold.
+  const POLICY = { policy: REVIEW_LOAD_SHADOW_POLICY } as const;
+
+  const mkLoad = (findings: number | null, state: 'triggered' | 'refused' = 'triggered') =>
+    ({ state, findings, sampled: findings ?? 0, at: '2024-01-01T00:00:00.000Z' });
+
+  it('picks the eligible lane with the lowest recorded review findings mean and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four findings-known triggered observations, mean 6 —
+      // the tally counts every member outcome, so the in-flight claim's
+      // observation counts the same as a held merge's: review attention is
+      // recorded on the PR regardless of merge resolution.
+      mkOutcome('a1', 'alpha', true, { review_load: mkLoad(8) }),
+      mkOutcome('a2', 'alpha', true, { review_load: mkLoad(4) }),
+      mkOutcome('a3', 'alpha', false, { review_load: mkLoad(6) }),
+      mkOutcome('a4', 'alpha', null, { review_load: mkLoad(6) }),
+      // beta: three findings-known observations at mean 2 — strictly lower.
+      mkOutcome('b1', 'beta', true, { review_load: mkLoad(2) }),
+      mkOutcome('b2', 'beta', false, { review_load: mkLoad(2) }),
+      mkOutcome('b3', 'beta', true, { review_load: mkLoad(2) }),
+      // Non-measurements contribute nothing: a refused observation never
+      // read findings, a triggered row whose fetch failed carries null,
+      // and an outcome with no joined observation stays unknown.
+      mkOutcome('a5', 'alpha', true, { review_load: mkLoad(null, 'refused') }),
+      mkOutcome('a6', 'alpha', true, { review_load: mkLoad(null) }),
+      mkOutcome('a7', 'alpha', true),
+      // Observations in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort — beta's
+      // heavier records there stay out.
+      mkOutcome('x1', 'beta', true, { review_load: mkLoad(9), repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { review_load: mkLoad(9), repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { review_load: mkLoad(9), repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { review_load: mkLoad(9), work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { review_load: mkLoad(9), work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { review_load: mkLoad(9), work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'review-load', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['review_load_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', review_load_known: 4, review_findings_mean: 6 }),
+      expect.objectContaining({ lane: 'beta', review_load_known: 3, review_findings_mean: 2 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded findings mean, ties included', () => {
+    const req = mkRequest();
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { review_load: mkLoad(1) }),
+      mkOutcome('a2', 'alpha', true, { review_load: mkLoad(1) }),
+      mkOutcome('a3', 'alpha', true, { review_load: mkLoad(1) }),
+      mkOutcome('b1', 'beta', true, { review_load: mkLoad(5) }),
+      mkOutcome('b2', 'beta', true, { review_load: mkLoad(5) }),
+      mkOutcome('b3', 'beta', true, { review_load: mkLoad(5) }),
+    ], POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_review_load_best'],
+    });
+    // Equal recorded means tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { review_load: mkLoad(3) }),
+      mkOutcome('a2', 'alpha', true, { review_load: mkLoad(3) }),
+      mkOutcome('a3', 'alpha', true, { review_load: mkLoad(3) }),
+      mkOutcome('b1', 'beta', true, { review_load: mkLoad(3) }),
+      mkOutcome('b2', 'beta', true, { review_load: mkLoad(3) }),
+      mkOutcome('b3', 'beta', true, { review_load: mkLoad(3) }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_review_load_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the findings-known bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but no standing PR carried a findings-known
+    // triggered observation — refused rows, failed fetches and
+    // unjoined outcomes are all non-measurements, never a guessed
+    // clean pick.
+    const noLoad = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { review_load: mkLoad(null, 'refused') }),
+      mkOutcome('a2', 'alpha', true, { review_load: mkLoad(null) }),
+      mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true, { review_load: mkLoad(null, 'refused') }),
+      mkOutcome('b2', 'beta', true),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noLoad).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_review_load_evidence'],
+    });
+    expect(noLoad.lane_stats[0]).toMatchObject({ review_load_known: 0, review_findings_mean: null });
+    // Thin coverage stays unranked: beta's two findings-known
+    // observations are under the support bar even though both
+    // recorded clean.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { review_load: mkLoad(4) }),
+      mkOutcome('a2', 'alpha', true, { review_load: mkLoad(4) }),
+      mkOutcome('a3', 'alpha', true, { review_load: mkLoad(4) }),
+      mkOutcome('b1', 'beta', true, { review_load: mkLoad(0) }),
+      mkOutcome('b2', 'beta', true, { review_load: mkLoad(0) }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_review_load_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ review_load_known: 2, review_findings_mean: 0 });
+  });
+
+  it('still honors the shared no_candidates gate before ranking review load', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { review_load: mkLoad(1) }),
+      mkOutcome('a2', 'alpha', true, { review_load: mkLoad(1) }),
+      mkOutcome('a3', 'alpha', true, { review_load: mkLoad(1) }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });

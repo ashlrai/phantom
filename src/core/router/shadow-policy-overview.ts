@@ -11,8 +11,8 @@
  * explain` surfaces only the class-failure-avoidance report as
  * `shadow_comparison`; the other registered policies — tune-weights,
  * tokens-per-merge, ci-first-pass, wall-time-per-merge,
- * review-acceptance, merge-latency, empty-finish-rate and
- * merge-queue-friction — accrue the
+ * review-acceptance, merge-latency, empty-finish-rate,
+ * merge-queue-friction and review-load — accrue the
  * same prospective matched evidence on the same journal, but an
  * operator had to already know each policy's name and run its report
  * separately before any of it was visible. A report with no --policy
