@@ -688,8 +688,11 @@ async function experimentAssignCmd(args: string[]): Promise<number> {
  * folds the jobs-ledger outcome window down to the rows stamped ab=<id>
  * and reports each declared arm's completed count against the record's
  * minCompletedPerArm floor plus the standing merge/CI/cost/wall tallies —
- * the completedPerArm/observedDelta evidence an expand event needs.
- * Read-only; writes nothing.
+ * the completedPerArm/observedDelta evidence an expand event needs. The
+ * observed block carries the candidate − control delta of every measured
+ * column and, when the declared metric.name binds to one, that column's
+ * delta as observedDelta — null, never guessed, when unmapped or
+ * unmeasured. Read-only; writes nothing.
  */
 async function experimentObserveCmd(args: string[]): Promise<number> {
   const json = args.includes('--json');
@@ -725,6 +728,8 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
       console.log(`  other arm=${c.arm ?? 'null'}: jobs=${c.jobs} resolved=${c.resolved}`);
     }
   }
+  const o = r.observed;
+  console.log(`  observed column=${o.metric_column ?? 'unmapped'} observedDelta=${o.observedDelta ?? 'unknown'} deltas[merge_rate=${o.columns.merge_rate ?? 'unknown'} ci_first_pass_rate=${o.columns.ci_first_pass_rate ?? 'unknown'} cost_usd_mean=${o.columns.cost_usd_mean ?? 'unknown'} wall_s_mean=${o.columns.wall_s_mean ?? 'unknown'}]`);
   const degraded = ['unreadable', 'not-file', 'too-large', 'error'].includes(r.evidence.jobs_state);
   return degraded ? 1 : 0;
 }

@@ -60,8 +60,8 @@ const RECEIPT = {
 const SHADOW_OK = { windowComplete: true, guardrailBreaches: 0, observedDelta: 0.02 };
 
 /** Journal the fixture experiment to 'canary' — live exposure, candidatePermille 50. */
-function journalCanary(): void {
-  const base = record();
+function journalCanary(rec: ExperimentRecord = record()): void {
+  const base = rec;
   expect(registerExperiment(experimentJournalPath(), base).ok).toBe(true);
   expect(advanceExperiment(experimentJournalPath(), ID, BIND).ok).toBe(true);
   expect(advanceExperiment(experimentJournalPath(), ID, { type: 'record-eval', receipt: RECEIPT }).ok).toBe(true);
@@ -227,6 +227,16 @@ describe('phm improve experiment observe <id>', () => {
     expect(placebo.jobs).toBe(1);
     expect(noArm.jobs).toBe(1);
     expect(noArm.ab).toBe(ID);
+
+    // The observed block: 'merge-rate' canonicalizes onto merge_rate, so
+    // observedDelta is the candidate − control merge-rate delta; every
+    // measured column's delta rides along for semantic binding.
+    expect(r.observed.metric_column).toBe('merge_rate');
+    expect(r.observed.observedDelta).toBeCloseTo(-0.25, 6);
+    expect(r.observed.columns.merge_rate).toBeCloseTo(-0.25, 6);
+    expect(r.observed.columns.ci_first_pass_rate).toBeCloseTo(-0.25, 6);
+    expect(r.observed.columns.cost_usd_mean).toBeCloseTo(0.0625, 6);
+    expect(r.observed.columns.wall_s_mean).toBeCloseTo(25, 6);
   });
 
   it('meets_min_completed stays false while an arm is under the record floor', async () => {
@@ -241,6 +251,63 @@ describe('phm improve experiment observe <id>', () => {
     expect(res.report.arms!.control.meets_min_completed).toBe(false);
   });
 
+  it('observed columns are all null with the ledger state when jobs.jsonl is absent', async () => {
+    journalCanary();
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    expect(res.report.arms).toBeNull();
+    // The name still binds — the column mapping is a property of the
+    // declaration, not the evidence — but no delta is guessed.
+    expect(res.report.observed.metric_column).toBe('merge_rate');
+    expect(res.report.observed.observedDelta).toBeNull();
+    expect(res.report.observed.columns).toEqual({
+      merge_rate: null,
+      ci_first_pass_rate: null,
+      cost_usd_mean: null,
+      wall_s_mean: null,
+    });
+  });
+
+  it('an unmapped metric name binds no column but the per-column deltas still report', async () => {
+    journalCanary(record({
+      metric: { name: 'durable-completions-per-assignment', direction: 'increase', predictedDelta: 0.03 },
+    }));
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    expect(res.report.observed.metric_column).toBeNull();
+    expect(res.report.observed.observedDelta).toBeNull();
+    // Both arms recorded every column here, so each delta is a measured
+    // value — a real 0 where the arms tied, never an unknown.
+    expect(res.report.observed.columns.merge_rate).toBe(0);
+    expect(res.report.observed.columns.ci_first_pass_rate).toBe(0);
+    expect(res.report.observed.columns.cost_usd_mean).toBe(0);
+    expect(res.report.observed.columns.wall_s_mean).toBe(0);
+  });
+
+  it('a bound name whose column either arm left unmeasured reports observedDelta null', async () => {
+    journalCanary(record({
+      metric: { name: 'Cost-USD-Mean', direction: 'decrease', predictedDelta: -0.1 },
+    }));
+    writeJobs([
+      doneRow('RQ-C1', 'candidate'),
+      // Control finished and merged but recorded no cost_usd — its
+      // cost_usd_mean stays null, so the bound column's delta is unknown.
+      JSON.stringify({ event: 'finish', job: 'RQ-T1', lane: 'codex', ab: ID, arm: 'control', exit_code: 0, outcome: 'MERGED', ts: TS }),
+    ]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    expect(res.report.observed.metric_column).toBe('cost_usd_mean');
+    expect(res.report.observed.observedDelta).toBeNull();
+    expect(res.report.observed.columns.cost_usd_mean).toBeNull();
+    // The columns both arms did measure still report their deltas.
+    expect(res.report.observed.columns.merge_rate).toBe(0);
+    expect(res.report.observed.columns.wall_s_mean).toBeNull();
+  });
+
   it('prints a human-readable arm summary', async () => {
     journalCanary();
     writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
@@ -250,5 +317,6 @@ describe('phm improve experiment observe <id>', () => {
     expect(out).toContain('candidate: jobs=1 completed=1');
     expect(out).toContain('control: jobs=1 completed=1');
     expect(out).toContain('meets_floor=false');
+    expect(out).toContain('observed column=merge_rate observedDelta=0');
   });
 });
