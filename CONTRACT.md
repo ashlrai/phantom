@@ -4779,6 +4779,14 @@ not the authority), while an absent field keeps null's unreadable-store
 unknown; the field is absent on every non-pool machine and when the pool
 module cannot load, and status text swaps the standalone `join --watch`
 compute pointer — refused on a pool Mac — for the pool verbs.
+`localNodesStore` names that unreadable-store unknown: it carries the store's
+own failure reason (`corrupt`, `unsafe`, `capacity`, `invalid` or
+`unreadable`) only when the real registry read threw on a non-pool machine —
+the one `localNodes: null` that is a broken `~/.ashlr/nodes` store every
+`phm node` verb refuses on, where the pool witness's null and a healthy
+read's `[]`/rows carry no verdict. It is absent on a never-joined machine, a
+pool Mac and a dep-injected `localNodes` seam (which owns its answer);
+status text prints the reason and the repair the fleet verbs name.
 Profile-restoring rejoin hints (`phm node status`/`list`, `phm nodes`,
 `phm node contributor status`, `phm node self-update`, the lanes refresh
 reports) print `slotsBound`, never the measured `slots`, so a transient

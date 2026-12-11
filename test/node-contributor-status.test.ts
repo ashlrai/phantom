@@ -381,6 +381,51 @@ describe('phm node contributor status reads the local registry', () => {
     expect(out).toMatchObject({ enrolled: false, localNodes: null });
   });
 
+  it('names the broken store as localNodesStore when nodes.json is damaged', async () => {
+    // Build a real store so the directory passes privateDirectory's 0700
+    // check, then damage the state file — the read fails integrity, not
+    // permissions, so the reason is 'corrupt' and not the pool witness's
+    // silent null or the unsafe-directory verdict.
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build'] });
+    writeFileSync(join(nodesDir(), 'nodes.json'), 'not a nodes state', { mode: 0o600 });
+    const { out } = await statusJson();
+    expect(out).toMatchObject({ enrolled: false, localNodes: null, localNodesStore: 'corrupt' });
+    // The pool field stays absent — this is a standalone machine whose store
+    // failed, the one null localNodesStore exists to disambiguate.
+    expect(out).not.toHaveProperty('nodePool');
+  });
+
+  it('keeps localNodesStore absent on a healthy store and on a pool Mac', async () => {
+    // A readable store — joined or never-joined — reports its nodes and no
+    // store verdict; the field's presence is always a real broken registry.
+    const joined = await statusJson();
+    expect(joined.out['localNodes']).toEqual([]);
+    expect(joined.out).not.toHaveProperty('localNodesStore');
+    mkdirSync(join(home, 'node-pool'), { recursive: true });
+    writeFileSync(join(home, 'node-pool', 'config.json'), '{}');
+    const pooled = await statusJson();
+    expect(pooled.out).toMatchObject({ localNodes: null, nodePool: true });
+    expect(pooled.out).not.toHaveProperty('localNodesStore');
+  });
+
+  it('prints the broken-store clause and repair in text mode', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build'] });
+    writeFileSync(join(nodesDir(), 'nodes.json'), 'not a nodes state', { mode: 0o600 });
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    // The clause names the damaged store and the repair the fleet verbs print,
+    // where the silent null previously read as "no nodes" with no signal the
+    // compute path is down.
+    expect(body).toContain('local node registry could not be read (nodes.json is damaged)');
+    expect(body).toContain('move it aside and rejoin');
+  });
+
   it('answers localNodes:null on a pool-configured Mac even with a joined node', async () => {
     new DriveNodes(new LocalNodesStore(nodesDir()))
       .join('mini-8gb', { owners: ['mason'], caps: ['build'] });
