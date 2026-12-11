@@ -70,6 +70,54 @@ describe('fleet teammate-texts', () => {
     expect(out.slice(0, -1).map((l) => l.split('  ')[1])).toEqual(['10']);
   });
 
+  it('filters with --contains on the scrubbed text, case-insensitive and whitespace-collapsed', async () => {
+    seed(10, 'deploy  the\nservice tonight');
+    seed(11, 'lunch?');
+    seed(12, 'DEPLOY status');
+    expect(await run(['--contains', 'Deploy'])).toBe(0);
+    expect(out.slice(0, -1).map((l) => l.split('  ')[1])).toEqual(['10', '12']);
+    expect(out.at(-1)).toBe('2 waiting, oldest 0m');
+    out.length = 0;
+    expect(await run(['--contains', 'deploy  the service'])).toBe(0);
+    expect(out.slice(0, -1).map((l) => l.split('  ')[1])).toEqual(['10']);
+    out.length = 0;
+    expect(await run(['--contains', 'nomatch'])).toBe(0);
+    expect(out).toEqual(['0 waiting']);
+  });
+
+  it('filters with --from on the reported senderId and composes with --contains', async () => {
+    const OTHER = 'other@example.test';
+    seed(10, 'deploy now');
+    recordTeammateText({ rowid: 11, handle: OTHER, text: 'deploy later' }, runs, NOW);
+    recordTeammateText({ rowid: 12, handle: OTHER, text: 'unrelated' }, runs, NOW);
+    const mine = senderIdFor(HANDLE), theirs = senderIdFor(OTHER);
+    expect(await run(['--from', mine])).toBe(0);
+    expect(out.slice(0, -1).map((l) => l.split('  ')[1])).toEqual(['10']);
+    out.length = 0;
+    expect(await run(['--from', theirs, '--contains', 'deploy'])).toBe(0);
+    expect(out.slice(0, -1).map((l) => l.split('  ')[1])).toEqual(['11']);
+    out.length = 0;
+    expect(await run(['--from', 'imessage:0000000000000000'])).toBe(0);
+    expect(out).toEqual(['0 waiting']);
+  });
+
+  it('refuses read filters combined with the --answered write', async () => {
+    seed(10, 'one');
+    for (const args of [
+      ['--answered', '10', '--since', '5'],
+      ['--answered', '10', '--contains', 'one'],
+      ['--answered', '10', '--from', senderIdFor(HANDLE)],
+    ]) {
+      out.length = 0; err = [];
+      expect(await run(args)).toBe(2);
+      expect(err[0]).toContain('Usage: ashlr fleet teammate-texts');
+      expect(out).toHaveLength(0);
+    }
+    // None of the refused combos marked the rowid.
+    expect(await run([])).toBe(0);
+    expect(out.join('\n')).toContain('one');
+  });
+
   it('--answered marks rowids and prints the count, then they leave the list', async () => {
     seed(10, 'one'); seed(11, 'two');
     expect(await run(['--answered', '10,11'])).toBe(0);
