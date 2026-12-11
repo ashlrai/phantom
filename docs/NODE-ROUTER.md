@@ -666,7 +666,12 @@ registry still holds the record (placeholders when it does not — the
 When the store holds no record for the id at all — it never joined, or it
 left and `leave` removed the record — the message says so instead of claiming
 the session expired, and the fix leads `Join with:` rather than `Rejoin with:`;
-the printed command is the same. For `beat`
+the printed command is the same. A `--node` that differs from a recorded id
+only by letter case — ids are case-sensitive while the default id, the
+hostname, is not — is the exception: the message names the spelling the store
+holds, and the fix retries the verb under it with its live session, or prints
+the profile-preserving rejoin under that id when the variant's session is
+dead — never a join that would fragment the node under the mistyped spelling. For `beat`
 and `pull`, if the node already rejoined under a newer session the fix names
 that session and the exact `leave` command instead, so an operator who lost
 track of the number can resume without re-joining again; a claim verb's fix

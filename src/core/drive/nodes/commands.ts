@@ -243,6 +243,26 @@ function nodeRecorded(nodes: DriveNodes, nodeId: string): boolean {
   try { return nodes.nodeProfile(nodeId) !== null; } catch { return true; }
 }
 
+/** The canonical spelling of the one recorded node id that differs from
+ * `nodeId` only by letter case, or null. Node ids are case-sensitive, but
+ * join's default id is the hostname — case-insensitive on every platform an
+ * outside node realistically runs — so an agent that lowercases `hostname`
+ * output names a node this store has never seen, and the plain "no record"
+ * refusal would then teach a second join under the mistyped id. Exactly one
+ * distinct variant is named; two or more (reachable only by joining the
+ * same machine under several casings on purpose) stay unnamed — picking one
+ * would invent the canonical id. */
+function caseVariantId(nodes: DriveNodes, nodeId: string): string | null {
+  try {
+    const want = nodeId.toLowerCase();
+    const matches = new Set<string>();
+    for (const n of nodes.snapshot().nodes) {
+      if (n.nodeId !== nodeId && n.nodeId.toLowerCase() === want) matches.add(n.nodeId);
+    }
+    return matches.size === 1 ? [...matches][0]! : null;
+  } catch { return null; }
+}
+
 /** Rejoin command for a dead session's fix text. When the store holds no
  * profile for the id — the node never joined or left — joinHintCommand can
  * only print `--owner <scope>`; name the scopes the store does know, the same
@@ -342,6 +362,18 @@ function expiredSession(nodes: DriveNodes, nodeId: string): number | null {
     const node = state.nodes.find(n => n.nodeId === nodeId);
     return node !== undefined && node.expiresAt <= state.observedAt ? node.session : null;
   } catch { return null; }
+}
+
+/** The refusal fix for a --node that differs from a recorded id only by
+ * letter case: the verb must be retried under the spelling the store holds —
+ * with its live session when the variant is live (the same both-flags
+ * handoff missingNodeFix prints), or the profile-preserving rejoin when the
+ * variant's session is dead. */
+function caseVariantFix(nodes: DriveNodes, variant: string, watch: boolean): string {
+  const live = liveSession(nodes, variant);
+  return live !== null
+    ? `Node ids are case-sensitive — '${variant}' is the spelling this store knows and it is live as session ${live}: retry with --node ${variant} --session ${live}.`
+    : `Node ids are case-sensitive — '${variant}' is the spelling this store knows: rejoin with ${joinHint(nodes, variant, watch)}; then use the new session.`;
 }
 
 /** The owner scopes one registry snapshot already knows — node profiles and
@@ -574,16 +606,26 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
     // node already left. "Expired, left, or was replaced" and "Rejoin" presume
     // a membership the store cannot prove.
     const unrecorded = live === null && !nodeRecorded(nodes, nodeId);
+    // A --node that differs from a recorded id only by letter case lands in
+    // the same unrecorded branch — ids are case-sensitive while the default
+    // id (the hostname) is not, so the realistic first-run typo would
+    // otherwise be answered with a join that fragments the node's identity.
+    // Name the spelling the store holds instead of teaching that join.
+    const variant = unrecorded ? caseVariantId(nodes, nodeId) : null;
     return new UsageError('session-expired',
       unrecorded
-        ? `Node '${nodeId}' has no live session — this store holds no record for it (it never joined here, or it left and its record was removed).`
+        ? variant === null
+          ? `Node '${nodeId}' has no live session — this store holds no record for it (it never joined here, or it left and its record was removed).`
+          : `Node '${nodeId}' has no live session — this store holds no record under that spelling ('${variant}' differs only by letter case).`
         : `Node '${nodeId}' has no live session (it expired, left, or was replaced).`,
       live !== null && live !== attempted
         ? `Node '${nodeId}' is live as session ${live}: retry with --session ${live}, or run phm node leave --node ${nodeId} --session ${live} and rejoin.`
-        // rejoinWatch is set only on the standalone path (cmdNodeFleet): there
-        // `join --watch` both creates the session and holds it live. The SSH
-        // endpoint leaves it off — pool joins release their probe session.
-        : `${unrecorded ? 'Join' : 'Rejoin'} with: ${joinHint(nodes, nodeId, opts.rejoinWatch === true)}; then use the new session.`, 1);
+        : variant !== null
+          ? caseVariantFix(nodes, variant, opts.rejoinWatch === true)
+          // rejoinWatch is set only on the standalone path (cmdNodeFleet): there
+          // `join --watch` both creates the session and holds it live. The SSH
+          // endpoint leaves it off — pool joins release their probe session.
+          : `${unrecorded ? 'Join' : 'Rejoin'} with: ${joinHint(nodes, nodeId, opts.rejoinWatch === true)}; then use the new session.`, 1);
   };
   /** A claim verb refused while its session is dead is a session failure, not
    * a lease failure: the session's death fenced the claim, so "pull again"
