@@ -4730,6 +4730,7 @@ import { sessionOutcomeBacklogItems } from './session-outcome-backlog.js';
 import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
 import { mergeBisectBacklogItems, MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from './merge-bisect-backlog.js';
 import { checkFlapBacklogItems } from './check-flap-backlog.js';
+import { proposalPrBacklogItems } from './proposal-pr-backlog.js';
 import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
 import { processSnapshotBacklogItems } from './process-snapshot-backlog.js';
 import { nodeCapacityBacklogItems } from './node-capacity-backlog.js';
@@ -10518,6 +10519,32 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // attributes rows by exact owner/name, and states a truncated tail
   // as a recorded floor.
   await feed('checkFlapBacklogItems', () => checkFlapBacklogItems({ repo }));
+
+  // Draft-proposal PR lifecycle outcomes: improve/proposal-prs.jsonl
+  // records every draft PR `phm improve propose --open-pr` opened and
+  // improve/proposal-pr-states.jsonl records each observed GitHub
+  // verdict (open/merged/closed — 'closed' is closed UNMERGED) the
+  // scheduler's hourly syncProposalPrStates pass resolves. Until now
+  // the states journal's only consumer was the `phm improve outcomes`
+  // report — a display someone had to run — while scheduled-sync's
+  // backlog covers only the sync PASS's health, so two recorded
+  // conditions of the draft-proposal loop never became work: a
+  // proposal kind whose drafts keep closing unmerged (the
+  // gatherProposals rule keeps re-proposing a shape review refuses)
+  // and drafts sitting open or unresolved past the staleness bound
+  // (each stalled 'open' draft also suppresses re-proposal of its
+  // proposalId through the propose pass's live state check). The fold
+  // judges each distinct PR url once — latest opened row for
+  // identity, newest state row for the verdict, the same grain the
+  // outcomes report uses — emits a rejection cell at three in-window
+  // closed verdicts across two UTC days outnumbering in-window merges
+  // per (repo, kind), a stalled cell at two awaiting-verdict drafts
+  // past seven days per repo, attributes rows by exact owner/name,
+  // treats an unreadable opened journal or a non-clean states read as
+  // a silent feed (unresolved unknowable, sync health already owned
+  // by the scheduled-sync backlog), counts unplaceable timestamps
+  // rather than guessing days, and states nothing it cannot verify.
+  await feed('proposalPrBacklogItems', () => proposalPrBacklogItems({ repo }));
 
   // Caps-sweep journal EMPTY_READY starvation: the pinned dispatcher's
   // dynamic-caps sweep appends one status 'event' row per transition
