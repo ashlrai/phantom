@@ -48,7 +48,7 @@ describe('classifyJobShare', () => {
 describe('jobClassShare', () => {
   it('reports per-lane jobs, tokens and class token shares plus a total row', () => {
     const report = jobClassShare(fixture, 6, now);
-    expect(report).toMatchObject({ schema: 'fleet.job-class-share.v1', hours: 6, malformed: 2 });
+    expect(report).toMatchObject({ schema: 'fleet.job-class-share.v1', readOnly: true, hours: 6, malformed: 2 });
     expect(report.rows).toEqual([
       { lane: 'claude', jobs: 2, tokens: 1000, author_pct: 0, drain_pct: 50, real_pct: 50 },
       { lane: 'codex-personal', jobs: 2, tokens: 10000, author_pct: 86, drain_pct: 0, real_pct: 14 },
@@ -180,7 +180,7 @@ describe('cmdFleetJobClassShare', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdFleetJobClassShare(['--json'], async () => { throw new Error('private path'); }, now)).toBe(1);
-    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({ schema: 'fleet.job-class-share.v1', error: 'metrics unavailable' });
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({ schema: 'fleet.job-class-share.v1', readOnly: true, error: 'metrics unavailable' });
     expect(error).not.toHaveBeenCalled();
   });
 });

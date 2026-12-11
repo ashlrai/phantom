@@ -10,6 +10,7 @@ export interface JobClassShareRow {
 }
 export interface JobClassShareReport {
   schema: 'fleet.job-class-share.v1';
+  readOnly: true;
   hours: number;
   generatedAt: string;
   malformed: number;
@@ -80,5 +81,5 @@ export function jobClassShare(input: string | readonly unknown[], hours = 6, now
   total.author_pct = pct(totalByClass.author, total.tokens);
   total.drain_pct = pct(totalByClass.drain, total.tokens);
   total.real_pct = pct(totalByClass.real, total.tokens);
-  return { schema: 'fleet.job-class-share.v1', hours, generatedAt: new Date(now).toISOString(), malformed, rows: [...laneRows, total] };
+  return { schema: 'fleet.job-class-share.v1', readOnly: true, hours, generatedAt: new Date(now).toISOString(), malformed, rows: [...laneRows, total] };
 }
