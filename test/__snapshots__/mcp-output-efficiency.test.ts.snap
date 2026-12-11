@@ -8230,7 +8230,45 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
   {
     "inputSchema": {
       "additionalProperties": false,
-      "properties": {},
+      "properties": {
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "lane": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "provider": {
+          "description": "<description>",
+          "enum": [
+            "grokbot",
+            "openai-dot",
+            "codex-cmp",
+            "codex-personal",
+            "devin",
+            "cursor-cloud",
+            "claude",
+            "glm",
+            "stacksync",
+            "local",
+          ],
+          "type": "string",
+        },
+        "status": {
+          "description": "<description>",
+          "enum": [
+            "active",
+            "idle",
+            "offline",
+            "unknown",
+          ],
+          "type": "string",
+        },
+      },
       "type": "object",
     },
     "name": "ashlr_agent_bus_mesh",

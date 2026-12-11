@@ -210,6 +210,52 @@ describe('flat agent mesh', () => {
     expect(JSON.parse(out.mock.calls[1]![0])).not.toHaveProperty('framed');
   });
 
+  it('filters the mesh rows by provider, lane, status and contains on the CLI read', async () => {
+    // The CLI read stamps its own clock, so the observations publish on real
+    // time — freshness keys off the receipt's receivedAt, not the body's
+    // lastSeen, and a fake-future publish would read as not-yet-received.
+    const realNow = Date.now();
+    publishMeshObservation({ ...observation('claude'), lane: 'claude', provider: 'claude',
+      currentTask: 'Review the parser', status: 'active',
+      lastSeen: realNow - 1000, expiresAt: realNow + 60_000 }, { root });
+    publishMeshObservation({ ...observation('codex'), lane: 'codex', provider: 'codex-personal',
+      currentTask: 'Ship the fix', status: 'idle',
+      lastSeen: realNow - 2000, expiresAt: realNow + 60_000 }, { root });
+    const out = vi.fn(), err = vi.fn();
+    const read = async (flags: string[]) => {
+      out.mockClear();
+      expect(await runAgentsCli(['mesh', 'status', '--root', root, '--json', ...flags], out, err)).toBe(0);
+      return JSON.parse(out.mock.calls[0]![0]) as { agents: { agent: string }[]; filters?: Record<string, string> };
+    };
+    expect((await read(['--provider', 'claude'])).agents.map(a => a.agent)).toEqual(['claude']);
+    expect((await read(['--lane', 'codex'])).agents.map(a => a.agent)).toEqual(['codex']);
+    expect((await read(['--status', 'idle'])).agents.map(a => a.agent)).toEqual(['codex']);
+    expect((await read(['--contains', 'parser'])).agents.map(a => a.agent)).toEqual(['claude']);
+    const combined = await read(['--provider', 'claude', '--status', 'active', '--contains', 'review']);
+    expect(combined.agents.map(a => a.agent)).toEqual(['claude']);
+    expect(combined.filters).toEqual({ provider: 'claude', status: 'active', contains: 'review' });
+    expect((await read(['--provider', 'claude', '--status', 'idle'])).agents).toEqual([]);
+    // The flags compose conjunctively and never widen the read.
+    expect((await read(['--status', 'unknown'])).agents).toEqual([]);
+  });
+
+  it('refuses malformed mesh filter flags and keeps them off every other verb', async () => {
+    const out = vi.fn(), err = vi.fn();
+    for (const flags of [
+      ['--provider'], ['--provider', 'nope'], ['--lane', 'two words'], ['--status', 'disabled'],
+      ['--contains'], ['--bogus', 'x'], ['--provider', 'claude', '--provider', 'codex'],
+    ]) {
+      expect(await runAgentsCli(['mesh', 'status', '--root', root, ...flags], out, err), flags.join(' ')).toBe(2);
+    }
+    // --provider/--lane/--status belong to mesh status alone; edges' own
+    // --contains keeps working while the mesh-only flags are refused there.
+    expect(await runAgentsCli(['edges', '--provider', 'claude'], out, err)).toBe(2);
+    expect(await runAgentsCli(['edges', '--lane', 'codex'], out, err)).toBe(2);
+    expect(await runAgentsCli(['edges', '--status', 'active'], out, err)).toBe(2);
+    expect(await runAgentsCli(['bus', 'contract', '--contains', 'x'], out, err)).toBe(2);
+    expect(await runAgentsCli(['mesh', 'status', '--root', root, '--contains', 'x'], out, err)).toBe(0);
+  });
+
   it('keeps concurrent desktop sessions individually addressable', async () => {
     const desktop = await sources().desktop!();
     desktop.sessions = [desktop.sessions[0]!, { ...desktop.sessions[0]!, windowTitle: 'Second task', sessionTitle: 'Second task' }];

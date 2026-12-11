@@ -13,23 +13,26 @@ import {
   parseAgentBusMeshArgs, readAgentBusMesh,
 } from '../core/agents/bus-mesh-mcp.js';
 import type {
-  AgentBusMeshDeps, AgentBusMeshResult,
+  AgentBusMeshArgs, AgentBusMeshDeps, AgentBusMeshResult,
 } from '../core/agents/bus-mesh-mcp.js';
 
+export type FleetAgentMeshArgs = AgentBusMeshArgs;
 export type FleetAgentMeshDeps = AgentBusMeshDeps;
 export type FleetAgentMeshResult = AgentBusMeshResult;
 
 /** Validate MCP arguments into the shared mesh read — the shared core parser. */
-export function parseFleetAgentMeshArgs(args: Record<string, unknown>): Record<string, never> | null {
+export function parseFleetAgentMeshArgs(args: Record<string, unknown>): FleetAgentMeshArgs | null {
   return parseAgentBusMeshArgs(args);
 }
 
 /**
  * One fleet-wide mesh read through the shared `readAgentMesh` projection —
- * the shared core read `ashlr_agent_bus_mesh` runs identically.
+ * the shared core read `ashlr_agent_bus_mesh` runs identically, with the
+ * parsed row filters forwarded verbatim.
  */
 export function readFleetAgentMesh(
+  args: FleetAgentMeshArgs = {},
   deps: FleetAgentMeshDeps = {},
 ): Promise<FleetAgentMeshResult> {
-  return readAgentBusMesh(deps);
+  return readAgentBusMesh(args, deps);
 }

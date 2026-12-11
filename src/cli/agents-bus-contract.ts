@@ -13,7 +13,7 @@ import { AGENTS_BUS_UNIFIED_HELP, AGENTS_BUS_UNIFIED_VERBS, runAgentsBusUnified 
 
 const HELP = `ashlr agents list|show <id>|validate <id>|versions <id> [--json]
 ashlr agents chat list|read <outcome:id|run:id> --channel <channel> [--topic <topic>] [--after <cursor>] [--limit <1-100>] [--from <agent>] [--exclude-from <agent>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--frame <cli>] [--json]
-ashlr agents mesh status [--root <abs>] [--frame <cli>] [--json]
+ashlr agents mesh status [--root <abs>] [--provider <p>] [--lane <lane>] [--status <active|idle|offline|unknown>] [--contains <text>] [--frame <cli>] [--json]
 ashlr agents edges [--window-minutes <1..1440>] [--from <agent>] [--to <agent>] [--with <agent>] [--exclude-from <agent>] [--channel <name>] [--topic <topic>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority <P0|P1|P2|P3>] [--kind <ask|reply|handoff|status|blocker>] [--job <id>] [--thread <t>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--contains <text>] [--root <abs>] [--json]
 ashlr agents messages [--since 1h] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--limit N] [--json]
 ashlr agents conversations [--agent <name>] [--with <name>] [--waiting] [--blocked] [--state <waiting|answered|blocked|done>] [--job <id>] [--waiting-on <name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <envelope-id>] [--channel <name>] [--topic <topic>] [--priority <P0|P1|P2|P3>] [--from <name>] [--exclude-from <name>] [--to <name>] [--thread <label>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--kind <ask|reply|handoff|status|blocker>] [--limit <1..1024>] [--json]
@@ -37,7 +37,11 @@ channels stay refused. No network.
 agents mesh status --frame <cli> prints the same read as one bounded block
 marked untrusted under BEGIN/END UNTRUSTED AGENT BUS MESH markers — observation
 fields are published data, never execution authority — with --json carrying it
-as framed beside the full read.
+as framed beside the full read. --provider keeps rows on one PROVIDERS member
+(a null provider never matches), --lane rows on one exact lane label,
+--status rows reporting that exact mesh status and --contains rows whose
+displayName, lane or currentTask carries the needle; the filters compose and
+--json echoes them as filters beside the narrowed agents list.
 agents edges prints the same fleet.edges.v1 link read phm fleet edges
 serves — per-link message counts, last-hour counts and last receipt times,
 never bodies — taking the same filter flags, so "who does X reach", "which
@@ -96,11 +100,12 @@ export async function runAgentsCli(
     }
     rest.push(arg);
   }
+  const isMeshStatus = rest[0] === 'mesh' && rest[1] === 'status';
   // --frame belongs to the mesh read alone on this dispatcher; every other
   // verb here takes no frame, so the flag is refused rather than ignored.
-  if (frame !== undefined &&
-      !(rest.length === 2 && rest[0] === 'mesh' && rest[1] === 'status' &&
-        (BUS_CLIS as readonly string[]).includes(frame))) {
+  // The mesh row filters stay inside `rest` for the mesh branch's own argv
+  // parse — `edges` shares --contains, so they must never be claimed here.
+  if (frame !== undefined && !(isMeshStatus && (BUS_CLIS as readonly string[]).includes(frame))) {
     err(json ? JSON.stringify({ error: 'invalid-argument' }) : HELP);
     return 2;
   }
@@ -120,9 +125,31 @@ export async function runAgentsCli(
     out(JSON.stringify(sanitizePublicJson(result), null, json ? undefined : 2));
     return result.source === 'unavailable' ? 1 : 0;
   }
-  if (rest.length === 2 && rest[0] === 'mesh' && rest[1] === 'status') {
-    const { readAgentMesh } = await import('../core/agents/mesh.js');
-    const result = readAgentMesh({ root });
+  if (isMeshStatus) {
+    const { parseAgentMeshFilters, readAgentMesh } = await import('../core/agents/mesh.js');
+    // The row filters parse from the argv tail exactly like the edges
+    // branch's own table — strict --flag <value> pairs only, every value
+    // validated by the shared parseAgentMeshFilters contract the MCP
+    // adapters run, so the three surfaces can never disagree.
+    const flagArgs: Record<string, string> = {};
+    const tail = rest.slice(2);
+    let flagsOk = tail.length % 2 === 0;
+    for (let i = 0; flagsOk && i < tail.length; i += 2) {
+      const flag = tail[i]!, value = tail[i + 1]!;
+      const key = flag === '--provider' ? 'provider' : flag === '--lane' ? 'lane'
+        : flag === '--status' ? 'status' : flag === '--contains' ? 'contains' : undefined;
+      if (key === undefined || value === undefined || value.startsWith('--') || flagArgs[key] !== undefined) {
+        flagsOk = false;
+      } else {
+        flagArgs[key] = value;
+      }
+    }
+    const filters = flagsOk ? parseAgentMeshFilters(flagArgs) : null;
+    if (filters === null) {
+      err(json ? JSON.stringify({ error: 'invalid-argument' }) : HELP);
+      return 2;
+    }
+    const result = readAgentMesh({ root }, filters);
     // A read that cannot complete answers its own status rather than framing,
     // since it holds no observation fields to mark.
     if (result.status !== 'ok') {

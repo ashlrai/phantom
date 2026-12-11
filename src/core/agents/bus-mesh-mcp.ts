@@ -24,23 +24,30 @@
  * (`handleAgentBusMeshTool`), so the two surfaces can never disagree on
  * the argument rule or a row's honest verdict.
  *
- * No arguments: every store root — the identity registry, the retained
- * bus store — and the read clock stays server-owned, so unknown keys,
- * caller roots, paths and working directories are all refused before any
- * store is touched; the shared gateway has no per-caller `PHM_AGENT_ID`
- * or `--root` the read could narrow to. On `ok` the result is the
- * projection's own `agent-mesh.v1` view plus MCP metadata: `asOf` the
- * read clock and `agents` every registered identity joined to its
- * freshest retained `fleet.mesh` observation — `address`, `lane`,
- * `lastSeen`, `currentTask`, `status` and whether the row came from a
- * `registry` runtime or a bus `desktop`/`cli`/`imessage` observation.
- * Unknown providers and unobserved timestamps stay `null`, stale
- * observations report `unknown`/`offline`, the tolerant store scan's
- * `skipped` count reports verified damaged-row coverage, and a missing
- * registry is an honest empty `agents` list — no identities are
- * registered to observe — while an unreadable registry or bus store
- * reports its own status, never an invented mesh; a throwing read
- * reports `unavailable`, never an empty roster passed off as fact.
+ * `provider`, `lane`, `status` and `contains` are the only arguments,
+ * all optional row filters under the same rule `phm agents mesh status`
+ * flags and every sibling bus read's filters share — the shared
+ * `parseAgentMeshFilters` validator admits no other key, so caller
+ * roots, paths, working directories, agent refs and every unknown key
+ * are refused before either store is read; every store root — the
+ * identity registry, the retained bus store — and the read clock stays
+ * server-owned because the shared gateway has no per-caller
+ * `PHM_AGENT_ID` or `--root` the read could narrow to. On `ok` the
+ * result is the projection's own `agent-mesh.v1` view plus MCP
+ * metadata: `asOf` the read clock, `skipped` the tolerant scan's
+ * verified damaged-row count, `filters` the applied narrowing when any
+ * filter was supplied, and `agents` every registered identity joined to
+ * its freshest retained `fleet.mesh` observation matching the filters —
+ * `address`, `lane`, `lastSeen`, `currentTask`, `status` and whether
+ * the row came from a `registry` runtime or a bus
+ * `desktop`/`cli`/`imessage` observation. Unknown providers and
+ * unobserved timestamps stay `null`, stale observations report
+ * `unknown`/`offline`, the tolerant store scan's `skipped` count reports
+ * verified damaged-row coverage, and a missing registry is an honest
+ * empty `agents` list — no identities are registered to observe —
+ * while an unreadable registry or bus store reports its own status,
+ * never an invented mesh; a throwing read reports `unavailable`, never
+ * an empty roster passed off as fact.
  *
  * Read-only: the read joins the identity registry and retained bus
  * receipts only — no probes, no network calls, no writes — and the tool
@@ -49,19 +56,28 @@
  * presence proof or execution authority; no caller root, path or cwd is
  * accepted.
  */
-import { readAgentMesh, type MeshAgent } from './mesh.js';
+import {
+  parseAgentMeshFilters, readAgentMesh,
+  type AgentMeshFilters, type MeshAgent,
+} from './mesh.js';
 
-/** The mesh read takes no caller input — every store root stays server-owned. */
-export type AgentBusMeshArgs = Record<string, never>;
+/**
+ * The mesh read's optional row filters — the same `provider`/`lane`/
+ * `status`/`contains` dimensions `phm agents mesh status` flags take,
+ * validated by the shared `parseAgentMeshFilters` contract both MCP
+ * surfaces and the CLI run.
+ */
+export type AgentBusMeshArgs = AgentMeshFilters;
 
 /**
  * Runtime argument validation: low-level SDK servers never check the
- * tools/list schema, so the server re-validates on every call. Any key —
- * caller roots, filters, agent refs — is refused before either store is
- * read.
+ * tools/list schema, so the server re-validates on every call. Only the
+ * four filter keys are admitted — caller roots, agent refs, limits and
+ * every unknown key are refused before either store is read, and each
+ * filter value takes the same rule its sibling read applies.
  */
 export function parseAgentBusMeshArgs(args: Record<string, unknown>): AgentBusMeshArgs | null {
-  return Object.keys(args).length === 0 ? {} : null;
+  return parseAgentMeshFilters(args);
 }
 
 export interface AgentBusMeshDeps {
@@ -87,17 +103,20 @@ export type AgentBusMeshResult = AgentBusMeshMeta & (
  * One fleet-wide mesh read through the shared `readAgentMesh` projection —
  * the identical read `phm agents mesh status` and `fleet_agent_mesh` run,
  * so registry joining, observation freshness, expiry, the tolerant scan's
- * skipped count and every status verdict can never diverge between the
- * CLI and either MCP surface. Non-ok results pass through untouched with
- * their own status and empty `agents` list: an unreadable registry or bus
- * store is never an invented mesh — while `ok` keeps the projection's
- * `agent-mesh.v1` schema tag, `asOf` clock and every agent row's address,
- * lane, last-seen, current task, status and observation source. A
- * throwing read reports `unavailable` with an empty list and its own
- * reason — the same honesty the per-store failure statuses apply — never
- * an invented roster.
+ * skipped count, the row filters and every status verdict can never
+ * diverge between the CLI and either MCP surface. The parsed filters
+ * forward verbatim as the projection's second argument — store roots and
+ * the read clock stay server-owned. Non-ok results pass through
+ * untouched with their own status and empty `agents` list: an unreadable
+ * registry or bus store is never an invented mesh — while `ok` keeps the
+ * projection's `agent-mesh.v1` schema tag, `asOf` clock, the applied
+ * `filters` echo and every agent row's address, lane, last-seen, current
+ * task, status and observation source. A throwing read reports
+ * `unavailable` with an empty list and its own reason — the same honesty
+ * the per-store failure statuses apply — never an invented roster.
  */
 export async function readAgentBusMesh(
+  args: AgentBusMeshArgs = {},
   deps: AgentBusMeshDeps = {},
 ): Promise<AgentBusMeshResult> {
   const mesh = deps.mesh ?? readAgentMesh;
@@ -106,7 +125,7 @@ export async function readAgentBusMesh(
     generatedAt: new Date().toISOString(),
   };
   try {
-    return { ...meta, ...mesh() };
+    return { ...meta, ...mesh({}, args) };
   } catch {
     return {
       ...meta, status: 'unavailable' as const,
@@ -125,5 +144,5 @@ export async function readAgentBusMesh(
 export async function handleAgentBusMeshTool(args: Record<string, unknown>): Promise<unknown> {
   const parsed = parseAgentBusMeshArgs(args);
   if (parsed === null) return { error: 'invalid' };
-  return readAgentBusMesh();
+  return readAgentBusMesh(parsed);
 }

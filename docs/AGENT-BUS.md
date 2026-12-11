@@ -4824,6 +4824,17 @@ other bus read, a damaged retained row is skipped and counted in `skipped`
 rather than failing the whole mesh; `skipped` is 0 on a clean scan and the
 field is absent when the store itself is unreadable.
 
+`--provider`, `--lane`, `--status` and `--contains` narrow the rows on the
+dimensions a mesh row honestly carries, exactly as every sibling bus read's
+filters do: `--provider` keeps rows whose provider strictly equals one
+PROVIDERS member (a `null` provider never matches), `--lane` keeps rows on
+one exact printable lane label, `--status` keeps rows reporting that exact
+mesh status (`active`, `idle`, `offline` or `unknown`) and `--contains`
+keeps rows whose displayName, lane or currentTask carries the needle as a
+case-insensitive substring. The filters compose conjunctively, never widen
+the read, and `--json` echoes them as `filters` beside the narrowed `agents`
+list; malformed values are refused before any store is read.
+
 The live console publishes local observations once a minute:
 desktop roster-hook windows, CLI job claims, and iMessage teammate loop/task
 metadata. No message bodies, contact handles, credentials or result tokens are published.
@@ -4840,7 +4851,10 @@ desktop source does not prevent CLI or teammate observations.
 `fleet_agent_mesh` (the isolated fleet MCP tool) and `ashlr_agent_bus_mesh`
 (the native `phm mcp` gateway tool) serve the same `agent-mesh.v1` read to
 MCP-connected agents — the identical `readAgentMesh` projection through one
-shared adapter, with every store root server-owned and no arguments accepted.
+shared adapter, with every store root server-owned and the same optional
+`provider`/`lane`/`status`/`contains` row filters the CLI flags take as the
+only accepted arguments; every other key is refused before either store is
+read.
 
 `phm agentnet peers mesh --json` and `phm agentnet peers work-feed --json` expose
 these shared projections to every enrolled, authenticated peer, independent of

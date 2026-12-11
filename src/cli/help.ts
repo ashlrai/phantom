@@ -531,10 +531,10 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     jsonShape: 'Local: agent-roster.v1 {schema, principal, observedAt, latencyMs, sources[{source, ok, availability, sessions, error, observedAt, truncated}], sessions[], members, claims}; reduced: [{qualifiedHandle, kind, status, lastSeen}]',
   },
   {
-    usage: 'ashlr agents mesh status [--root <absolute>] [--frame <cli>] [--json]',
-    description: 'Read the flat fleet mesh: every known identity, direct address, lane, last-seen and current task. No probes or writes. --frame <cli> prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS MESH markers.',
+    usage: 'ashlr agents mesh status [--root <absolute>] [--provider <p>] [--lane <lane>] [--status <active|idle|offline|unknown>] [--contains <text>] [--frame <cli>] [--json]',
+    description: 'Read the flat fleet mesh: every known identity, direct address, lane, last-seen and current task. --provider/--lane/--status/--contains narrow the rows; no probes or writes. --frame <cli> prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS MESH markers.',
     safety: 'read',
-    jsonShape: 'agent-mesh.v1 {status, asOf, skipped, agents[{agent, address, lane, lastSeen, currentTask, status, source}]}',
+    jsonShape: 'agent-mesh.v1 {status, asOf, skipped, filters?, agents[{agent, address, lane, lastSeen, currentTask, status, source}]}',
   },
   {
     usage: 'ashlr runtime status --store <absolute> --json',
@@ -1100,7 +1100,8 @@ export function agentDocsText(): string {
   lines.push('arguments, per-section unavailable stays honest.');
   lines.push('Agent bus mesh: ashlr_agent_bus_mesh — the `phm agents mesh status`/');
   lines.push('`fleet_agent_mesh` flat agent-mesh observation read over MCP;');
-  lines.push('read-only, no arguments, missing-vs-unavailable stays honest.');
+  lines.push('read-only, optional provider/lane/status/contains row filters,');
+  lines.push('missing-vs-unavailable stays honest.');
   lines.push('Fleet coordination ledger: ashlr_fleet_coordination_board,');
   lines.push('ashlr_fleet_coordination_inbox, ashlr_fleet_coordination_claims');
   lines.push('and ashlr_fleet_coordination_returns — the `phm fleet coordination`');
@@ -1669,7 +1670,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'agents bus dm|channel|handoff ... [--json]', desc: 'Unified agent bus: DMs, member-only channels and handoffs on the one local bus store, with priority wake.', topic: 'autonomy' },
   { cmd: 'agents bus inbox|wakes|show|adapters|follow [<agent|id>] [--json]', desc: 'Read an identity inbox or wake hints, one retained envelope by id, list the claude/codex/devin/cursor/grok session adapters, or stream the inbox projection as JSONL for a bounded window. Read-only.', topic: 'autonomy' },
   { cmd: 'agents roster [--principal <id>|--all-owners] [--json] [--frame <cli>]', desc: 'Unified live session roster. One probe per source, about 5s each, unknown on timeout or an unverified command. --principal local keeps the detailed view; --all-owners and opaque principals expose only qualified handle, kind, coarse status and last-seen. --frame <cli> prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT ROSTER markers. Read-only.', topic: 'autonomy' },
-  { cmd: 'agents mesh status [--json] [--frame <cli>]', desc: 'Flat agent mesh: direct addresses, lanes, last-seen and current tasks. --frame <cli> prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS MESH markers. Read-only.', topic: 'autonomy' },
+  { cmd: 'agents mesh status [--json] [--provider <p>] [--lane <lane>] [--status <active|idle|offline|unknown>] [--contains <text>] [--frame <cli>]', desc: 'Flat agent mesh: direct addresses, lanes, last-seen and current tasks. --provider/--lane/--status/--contains narrow the rows. --frame <cli> prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS MESH markers. Read-only.', topic: 'autonomy' },
   { cmd: 'bus thread|task|board <verb> [--peer <id>] [--json]', desc: 'Shared task board: local threads plus task claim, handoff, renew and release tied to fenced fleet queue claims; `board pending` digests unacknowledged mail and per-task hold state across joined threads. Cooperative labels only; no execution authority.', topic: 'autonomy' },
   { cmd: 'bus recent [--since 5m] [--before <10m|2h|1d|ISO>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--frame <cli>] [--json]', desc: 'Who messaged whom lately: agent-to-agent messages from the last 5 minutes, newest first, with a plain summary of at most 100 characters. --before keeps only messages received strictly before its cutoff, so --since and --before read one closed [since, before) window; every other flag is the phm messages filter vocabulary. matched reports the true filtered total (null when the bus cannot be read) and skipped counts damaged records. --frame <cli> prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS TIMELINE markers. The Fleet map pulses the same lines. Read only.', topic: 'autonomy' },
   { cmd: 'bus send|inbox|ack [--json]', desc: 'Durable local message mailbox: send JSON, read a recipient inbox and acknowledge messages; separate from the task board. `phm bus send --help` for options.', topic: 'autonomy' },
