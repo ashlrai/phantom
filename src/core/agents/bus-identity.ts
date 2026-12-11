@@ -171,6 +171,20 @@ export function agentIdentityRunsOnProvider(identity: AgentIdentity, provider: B
   return identity.runtimes.some(runtime => runtime.provider === provider);
 }
 
+/**
+ * The `agents bus id list --cli` match on one registered identity: true
+ * when any runtime the identity recorded ran on `cli`. An identity that
+ * ran on several CLIs answers under each of them — the filter keeps the
+ * whole identity card, never a narrowed runtime list — and an identity
+ * with no runtimes never matches, so unknown stays out of a cli read the
+ * same way it stays out of every other bus filter. Seat participants
+ * carry no cli and stay unfiltered context, the same registry-context
+ * rule `work mine`'s channels section follows under its own filters.
+ */
+export function agentIdentityRunsOnCli(identity: AgentIdentity, cli: BusCli): boolean {
+  return identity.runtimes.some(runtime => runtime.cli === cli);
+}
+
 function emptyRegistry(): AgentRegistry {
   return { version: AGENT_REGISTRY_VERSION, identities: [], channels: [] };
 }

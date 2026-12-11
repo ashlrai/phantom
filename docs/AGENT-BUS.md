@@ -585,10 +585,16 @@ when any runtime it recorded runs on that provider — the whole card, never
 a narrowed runtime list — a seat participant stays when its own `provider`
 equals it, and the registry channels pass through unfiltered because channel
 definitions carry no provider, the same registry-context rule `work mine`'s
-channels section follows under `--job`/`--contains`. A provider nothing runs
-on is an honest empty roster rather than an error, a malformed value is a
+channels section follows under `--job`/`--contains`. `--cli <cli>` narrows
+the identities the same way on the runtime's CLI (`claude`, `codex`,
+`devin`, `cursor` or `grok`): an identity stays when any runtime it
+recorded ran on that CLI — again the whole card — while seat participants
+carry no CLI and pass through unfiltered as context, the same
+registry-context rule the channels follow. The two filters compose
+conjunctively on identities. A filter nothing matches is an honest empty
+roster rather than an error, a malformed value is a
 usage error before the store is read, and the JSON result echoes the applied
-`provider` beside the filtered `identities` and `participants`. `--frame <cli>` on the registry reads prints the same lines as one
+`provider`/`cli` beside the filtered `identities` and `participants`. `--frame <cli>` on the registry reads prints the same lines as one
 bounded block marked untrusted: `id list` and `id show` under BEGIN/END
 UNTRUSTED AGENT BUS IDENTITIES markers — handles, `agt_` ids, aliases,
 display names, runtime strings, member channels and the seat-participant

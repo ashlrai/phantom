@@ -96,6 +96,59 @@ describe('phm agents bus (unified)', () => {
       expect(await run(['id', 'list', '--provider', 'anthropic'])).toMatchObject({ code: 2 });
     } finally { read.mockRestore(); }
   });
+  it('narrows the id list roster to one cli', async () => {
+    const devinSeat = { participantId: 'devin-seat', provider: 'devin' as const, displayName: 'Devin seat', capabilities: ['code'],
+      status: 'idle' as const, wake: { kind: 'poll' as const, target: 'devin-seat' } };
+    const claudeSeat = { participantId: 'claude-seat', provider: 'claude' as const, displayName: 'Claude seat', capabilities: ['code'],
+      status: 'idle' as const, wake: { kind: 'poll' as const, target: 'claude-seat' } };
+    const read = vi.spyOn(seats, 'seatParticipants').mockResolvedValue([devinSeat, claudeSeat]);
+    try {
+      // atlas runs on claude then devin — the whole card answers under each cli.
+      expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
+      expect((await run(['id', 'register', 'atlas', '--cli', 'devin'])).json).toMatchObject({ status: 'updated' });
+      expect((await run(['id', 'register', 'nova'], { CODEX_SANDBOX: 'seatbelt' })).json)
+        .toMatchObject({ status: 'created', identity: { runtimes: [{ cli: 'codex', provider: 'codex-personal' }] } });
+      // orion registers no runtime — it can never match a cli read.
+      expect((await run(['id', 'register', 'orion'])).json).toMatchObject({ status: 'created', identity: { runtimes: [] } });
+      expect((await run(['channel', 'create', 'ops', '--from', 'atlas', '--member', 'nova'])).json).toMatchObject({ status: 'created' });
+
+      const claude = await run(['id', 'list', '--cli', 'claude']);
+      expect(claude.code).toBe(0);
+      expect(claude.json.cli).toBe('claude');
+      expect(claude.json.identities.map((i: { handle: string }) => i.handle)).toEqual(['atlas']);
+      // Seat participants carry no cli — they stay the unfiltered context rows.
+      expect(claude.json.participants).toEqual([devinSeat, claudeSeat]);
+      expect(claude.json.channels.map((c: { name: string }) => c.name)).toEqual(['ops']);
+
+      const codex = await run(['id', 'list', '--cli', 'codex']);
+      expect(codex.json.identities.map((i: { handle: string }) => i.handle)).toEqual(['nova']);
+      expect(codex.json.participants).toEqual([devinSeat, claudeSeat]);
+
+      const devin = await run(['id', 'list', '--cli', 'devin']);
+      expect(devin.json.identities.map((i: { handle: string }) => i.handle)).toEqual(['atlas']);
+
+      // --cli and --provider compose conjunctively on identities; participants
+      // still answer only to the provider they carry.
+      const both = await run(['id', 'list', '--cli', 'claude', '--provider', 'devin']);
+      expect(both.json.identities.map((i: { handle: string }) => i.handle)).toEqual(['atlas']);
+      expect(both.json.participants).toEqual([devinSeat]);
+      expect(both.json).toMatchObject({ cli: 'claude', provider: 'devin' });
+
+      // A cli nothing runs on is an honest empty identity roster — the
+      // unfiltered participants and channels still report as context.
+      const grok = await run(['id', 'list', '--cli', 'grok']);
+      expect(grok.code).toBe(0);
+      expect(grok.json).toMatchObject({ cli: 'grok', identities: [] });
+      expect(grok.json.participants).toEqual([devinSeat, claudeSeat]);
+      const all = await run(['id', 'list']);
+      expect(all.json.identities.map((i: { handle: string }) => i.handle)).toEqual(['atlas', 'nova', 'orion']);
+      expect(all.json).not.toHaveProperty('cli');
+
+      // A malformed cli is a usage error before the store is read.
+      expect(await run(['id', 'list', '--cli', 'gemini'])).toMatchObject({ code: 2 });
+      expect(await run(['id', 'list', '--cli', 'CLAUDE'])).toMatchObject({ code: 2 });
+    } finally { read.mockRestore(); }
+  });
   it('registers, messages, hands off and reads an inbox end to end', async () => {
     expect((await run(['id', 'register', 'atlas', '--cli', 'claude', '--model', 'opus'])).json).toMatchObject({ status: 'created', identity: { handle: 'atlas' } });
     expect((await run(['id', 'register'], { PHM_AGENT_ID: 'nova', CODEX_SANDBOX: 'seatbelt' })).json)
