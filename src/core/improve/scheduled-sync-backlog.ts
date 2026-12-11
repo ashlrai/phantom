@@ -1,7 +1,7 @@
 /**
  * Scheduled sync pass journal → self-improvement backlog items.
  *
- * WHY THIS FEED. Three cloud-scheduler jobs each wrap ONE
+ * WHY THIS FEED. Four cloud-scheduler jobs each wrap ONE
  * total-function sync and, until scheduled-sync-pass-journal.ts,
  * kept only the happy-path counts — every degraded state the sync
  * computed was logged once to stderr and then discarded:
@@ -13,14 +13,22 @@
  *    refreshes the self-awareness loop report behind the
  *    selection-hints.json freshness gate;
  *  - the ciMetrics job (syncCiMetrics, src/core/ci-metrics.ts)
- *    refreshes ci-metrics.json behind the saved generatedAt gate.
+ *    refreshes ci-metrics.json behind the saved generatedAt gate;
+ *  - the improve job's proposal-PR state sync
+ *    (syncProposalPrStates, src/core/improve/proposal-pr-sync.ts)
+ *    resolves recorded draft proposal PRs' GitHub lifecycle states
+ *    into improve/proposal-pr-states.jsonl — the draft-proposal
+ *    loop's only outcome signal.
  *
- * All three run on the scheduler's hourly cadence
- * (CLOUD_BETS_EVERY_MS / CLOUD_LOOP_EVERY_MS / CLOUD_CI_METRICS_EVERY_MS)
- * behind only the unattended hold, and all three degrade the same
+ * All four run on the scheduler's hourly cadence
+ * (CLOUD_BETS_EVERY_MS / CLOUD_LOOP_EVERY_MS / CLOUD_CI_METRICS_EVERY_MS
+ * / CLOUD_IMPROVE_EVERY_MS)
+ * behind only the unattended hold, and all four degrade the same
  * ways: the gate read of the standing artifact fails (intact:false —
  * the pass is blind), the refresh work throws (score-failed /
- * collect-failed / compute-failed) or the persist step throws
+ * collect-failed / compute-failed, or the proposal-PR sync's own
+ * opened-unreadable / states-unreadable / all-reads-unknown) or the
+ * persist step throws
  * (write-failed — evidence computed and lost). The consumers' own
  * staleness bounds are slow — loop-hints-backlog waits 72h, the
  * ci-metrics document judge waits ~20h, and nothing at all flags
@@ -63,10 +71,10 @@
  *    stall item emits per sync, and only while no unattended hold is
  *    active (the deliberate-silence gate mirrors the scheduler's
  *    own: a held plane produces no rows by design, which is expected
- *    silence, not a stall). Unlike the improve job's syncs these
- *    jobs do NOT gate on the self-improvement budget — they are the
- *    fleet's metrics producers and run with self-improvement off —
- *    so the enabled gate does not apply here.
+ *    silence, not a stall). Unlike the launch pick these jobs do NOT
+ *    gate on the self-improvement budget — they are the fleet's
+ *    metrics producers and run with self-improvement off — so the
+ *    enabled gate does not apply here.
  *  - Fleet machinery only: the journal describes this install's
  *    scheduler syncs, which maintain this repository's
  *    self-improvement metrics — items emit only when the backlog
@@ -137,11 +145,12 @@ const SCHEDULED_SYNC_FUTURE_SKEW_MS = 60_000;
 const SYNC_KINDS: ReadonlySet<string> = new Set(SCHEDULED_SYNC_KINDS);
 const SYNC_STATES: ReadonlySet<string> = new Set(['ok', 'degraded', 'error']);
 
-/** Human-facing names for the three syncs, used across titles and prompts. */
+/** Human-facing names for the scheduled syncs, used across titles and prompts. */
 const SYNC_LABELS: Record<ScheduledSyncKind, string> = {
   'bets-score': 'bet-scoring pass (syncBetScoring)',
   'loop-report': 'loop-report pass (syncLoopReport)',
   'ci-metrics': 'CI-metrics pass (syncCiMetrics)',
+  'proposal-prs': 'proposal-PR state sync (syncProposalPrStates)',
 };
 
 export interface ScheduledSyncItemsOptions {
@@ -389,7 +398,7 @@ export function scheduledSyncCells(fold: ScheduledSyncFold): SignalAccum[] {
 // Items
 // ---------------------------------------------------------------------------
 
-const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-scheduled-syncs.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR), written by appendBetScoreSyncPass / appendLoopReportSyncPass / appendCiMetricsSyncPass / appendScheduledSyncPassError in src/core/improve/scheduled-sync-pass-journal.ts — one {v:1, at, sync, state, signals[], detail, intact} row per completed pass of the cloud scheduler\'s three standalone hourly jobs (syncBetScoring scoring launched bets, syncLoopReport refreshing the self-awareness loop report, syncCiMetrics refreshing ci-metrics.json — CLOUD_BETS_EVERY_MS / CLOUD_LOOP_EVERY_MS / CLOUD_CI_METRICS_EVERY_MS in src/core/cloud/cloud-api.ts). Until the journal existed each pass\'s {intact, reason?} result was computed and only logged once per distinct error, so a sync whose gate read broke, whose refresh kept throwing or whose writes kept failing looked identical to a healthy pass with nothing new to record.';
+const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-scheduled-syncs.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR), written by appendBetScoreSyncPass / appendLoopReportSyncPass / appendCiMetricsSyncPass / appendProposalPrSyncPass / appendScheduledSyncPassError in src/core/improve/scheduled-sync-pass-journal.ts — one {v:1, at, sync, state, signals[], detail, intact} row per completed pass of the cloud scheduler\'s hourly sync jobs (syncBetScoring scoring launched bets, syncLoopReport refreshing the self-awareness loop report, syncCiMetrics refreshing ci-metrics.json, syncProposalPrStates resolving recorded draft proposal PRs\' GitHub states — CLOUD_BETS_EVERY_MS / CLOUD_LOOP_EVERY_MS / CLOUD_CI_METRICS_EVERY_MS / CLOUD_IMPROVE_EVERY_MS in src/core/cloud/cloud-api.ts). Until the journal existed each pass\'s {intact, reason?} result was computed and only logged once per distinct error, so a sync whose gate read broke, whose refresh kept throwing or whose writes kept failing looked identical to a healthy pass with nothing new to record.';
 
 const NO_CHANGE = 'If the condition was a bounded incident the later passes recovered from (the newest retained row no longer carries the signal — this feed only emits while it does), Phantom is paused or the kill switch is armed (the deliberate-silence gate — the syncs run inside the held jobs, so a held plane writes no rows by design), the runs dir moved ($ASHLR_RUNS_DIR resolving differently for the scheduler process than for this read — a moved dir reads as a missing journal, a clean empty source), or repairing the cause needs an owner decision (credentials, billing, a protected gate) — report no-change and name the evidence.';
 
@@ -404,8 +413,11 @@ function signalKindText(sync: ScheduledSyncKind, signal: string): string {
   if (signal === 'gate-unreadable') {
     if (sync === 'bets-score') return `${subject} — the bets.jsonl fold failed (intact:false, reason:'ledger-unavailable'), so the pass cannot see launched bets and no score events can land`;
     if (sync === 'loop-report') return `${subject} — the selection-hints.json stamp read failed (intact:false, reason:'hints-unreadable'), so the pass cannot evaluate freshness honestly`;
+    if (sync === 'proposal-prs') return `${subject} — the opened proposal-PR journal read failed (intact:false, reason:'opened-unreadable'), so the pass cannot see which draft PRs need state resolution`;
     return `${subject} — the ci-metrics.json load failed (intact:false, reason:'metrics-unreadable'), so the pass cannot evaluate the saved stamp honestly`;
   }
+  if (sync === 'proposal-prs' && signal === 'states-unreadable') return `${subject} — the proposal-PR states journal could not be read back, so the pass skipped rather than resolve states it cannot journal honestly`;
+  if (sync === 'proposal-prs' && signal === 'all-reads-unknown') return `${subject} — every GitHub state read returned 'unknown' (gh missing, unauthenticated or erroring), so no lifecycle evidence landed this pass`;
   if (signal === 'score-failed') return `${subject} — the scoring cycle threw before decisions could land (reason:'score-failed'); launched bets stay unscored`;
   if (signal === 'collect-failed') return `${subject} — collectLoop threw before the report could be written (reason:'collect-failed')`;
   if (signal === 'compute-failed') return `${subject} — the gh sweep threw before fresh metrics could merge (reason:'compute-failed')`;
@@ -415,7 +427,10 @@ function signalKindText(sync: ScheduledSyncKind, signal: string): string {
 }
 
 function signalTitle(sync: ScheduledSyncKind, signal: string): string {
-  const short = sync === 'bets-score' ? 'bet-scoring' : sync === 'loop-report' ? 'loop-report' : 'CI-metrics';
+  const short = sync === 'bets-score' ? 'bet-scoring'
+    : sync === 'loop-report' ? 'loop-report'
+    : sync === 'ci-metrics' ? 'CI-metrics'
+    : 'proposal-PR state';
   if (signal === 'gate-unreadable') return `Scheduled ${short} sync keeps failing its gate read`;
   if (signal === 'pass-error') return `Scheduled ${short} sync keeps throwing before reporting`;
   return `Scheduled ${short} sync keeps recording '${signal}'`;
@@ -432,7 +447,7 @@ function signalPrompt(accum: SignalAccum, fold: ScheduledSyncFold, repo: string)
   return [
     `Phantom's scheduled ${signalKindText(accum.sync, accum.signal)} on ${repo} — ${accum.rows} adverse pass row(s) carrying '${accum.signal}' recorded across ${accum.days.size} distinct UTC day(s) inside the ${windowDays}-day journal window, the signal still seen inside the last ${SCHEDULED_SYNC_SIGNAL_RECENT_HOURS} hours with no clean pass since, so the sync's evidence feed is degraded while the scheduler looks healthy.`,
     '',
-    `The three scheduled syncs (src/core/metrics/bets-score-sync.ts, src/core/metrics/loop-sync.ts, src/core/ci-metrics.ts) are total functions: every failure mode returns a typed {intact, reason?} result rather than throwing, and until appendScheduledSyncPass journaled each pass the scheduler kept only a once-per-distinct-error stderr line. '${accum.signal}' is the writer's own classification of those results; ${fold.rows} pass row(s) sit inside the window.${examples}`,
+    `The scheduled syncs (src/core/metrics/bets-score-sync.ts, src/core/metrics/loop-sync.ts, src/core/ci-metrics.ts, src/core/improve/proposal-pr-sync.ts) are total functions: every failure mode returns a typed {intact, reason?} result rather than throwing, and until appendScheduledSyncPass journaled each pass the scheduler kept only a once-per-distinct-error stderr line. '${accum.signal}' is the writer's own classification of those results; ${fold.rows} pass row(s) sit inside the window.${examples}`,
     '',
     EVIDENCE,
     '',
@@ -447,7 +462,7 @@ function stallPrompt(stall: SyncStall, repo: string, staleHours: number): string
     '',
     `The ${stall.sync} sync journals one row per completed pass — healthy passes included — on the cloud scheduler's hourly tick, so a live job's newest row is never more than a few hours old. ${stall.newestDetail === null ? 'The newest row carried no detail line.' : `The newest row's detail: '${stall.newestDetail}'.`} A missing row means one of the recorded silences: the scheduler job itself stopped ticking, the pass now throws before the journal append (the catch path journals 'pass-error' rows, so a silent gap points earlier — at the job wrapper or an import failure), or the journal write itself is failing (the append is best-effort and swallows fs errors, so a read-only runs dir produces exactly this silence).`,
     '',
-    'Check the cloud scheduler\'s job log for this sync (src/core/cloud/cloud-api.ts — the bets, loop and ciMetrics jobs each wrap one sync), that $ASHLR_RUNS_DIR resolves to the same runs dir for the scheduler process, that metrics/ is writable, and that the job is not held (unattendedHold — this feed already suppresses the item under a hold, so a live item means no hold was seen). Run the affected suite. ' + NO_CHANGE,
+    'Check the cloud scheduler\'s job log for this sync (src/core/cloud/cloud-api.ts — the bets, loop and ciMetrics jobs each wrap one sync, and the improve job wraps syncProposalPrStates beside its other outcome syncs), that $ASHLR_RUNS_DIR resolves to the same runs dir for the scheduler process, that metrics/ is writable, and that the job is not held (unattendedHold — this feed already suppresses the item under a hold, so a live item means no hold was seen). Run the affected suite. ' + NO_CHANGE,
     '',
     EVIDENCE,
   ];

@@ -26,10 +26,21 @@
  *    model's ci.repos / ci.medianDailyTtgSeconds fields fresh. Its
  *    result carries intact, fresh, wrote, generatedAt, repos and
  *    reason 'metrics-unreadable' | 'compute-failed' | 'write-failed'.
+ *  - the improve job's proposal-PR state sync
+ *    (syncProposalPrStates, src/core/improve/proposal-pr-sync.ts)
+ *    resolves every recorded draft proposal PR's GitHub lifecycle
+ *    state on the same hourly cadence and appends changed verdicts
+ *    to improve/proposal-pr-states.jsonl — the draft-proposal loop's
+ *    only outcome signal. Its result carries intact, opened,
+ *    pending, candidates, resolved, appended, unknown and reason
+ *    'opened-unreadable' | 'states-unreadable' |
+ *    'all-reads-unknown'.
  *
- * All three run on the scheduler's hourly cadence
+ * All four run on the scheduler's hourly cadence
  * (CLOUD_BETS_EVERY_MS / CLOUD_LOOP_EVERY_MS / CLOUD_CI_METRICS_EVERY_MS
- * in src/core/cloud/cloud-api.ts) behind only the unattended hold —
+ * / CLOUD_IMPROVE_EVERY_MS in src/core/cloud/cloud-api.ts — the
+ * proposal-PR sync rides the improve job's tick) behind only the
+ * unattended hold —
  * kill switch or pause — and each degrades the same ways: the gate
  * read of the standing artifact fails (intact:false — the pass is
  * blind: it cannot even evaluate freshness honestly, and for bets the
@@ -80,8 +91,10 @@
  *                         null — unknown, never zeroed.
  *
  * Designed absences emit NO signal: bets 'no-launched-bets' (nothing
- * launched waits for a decision — the common case) and the loop /
- * ci-metrics fresh-gate skips (fresh:true carries no reason at all).
+ * launched waits for a decision — the common case), the loop /
+ * ci-metrics fresh-gate skips (fresh:true carries no reason at all),
+ * and a proposal-PR pass with no recorded draft PRs or nothing left
+ * to resolve (the sync records no reason for a clean empty pass).
  * Their rows still journal — the heartbeat is the point.
  *
  * Honesty rules: the row records only what the pass reported —
@@ -100,12 +113,13 @@ import { dirname, join } from 'node:path';
 import type { SyncCiMetricsResult } from '../ci-metrics.js';
 import type { SyncBetScoring } from '../metrics/bets-score-sync.js';
 import type { SyncLoopReport } from '../metrics/loop-sync.js';
+import type { ProposalPrStateSyncResult } from './proposal-pr-sync.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Journal path relative to the runs dir: metrics/improve-scheduled-syncs.jsonl. */
 export const SCHEDULED_SYNC_PASS_JOURNAL_RELATIVE = join('metrics', 'improve-scheduled-syncs.jsonl');
-/** The three scheduled sync jobs, discriminated on every row. */
-export const SCHEDULED_SYNC_KINDS = ['bets-score', 'loop-report', 'ci-metrics'] as const;
+/** The scheduled sync jobs, discriminated on every row. */
+export const SCHEDULED_SYNC_KINDS = ['bets-score', 'loop-report', 'ci-metrics', 'proposal-prs'] as const;
 export type ScheduledSyncKind = (typeof SCHEDULED_SYNC_KINDS)[number];
 /** Signal keys kept per row; the classifier's vocabulary is far smaller. */
 export const SCHEDULED_SYNC_PASS_MAX_SIGNALS = 16;
@@ -142,6 +156,7 @@ const DESIGNED_ABSENCES: Readonly<Record<ScheduledSyncKind, ReadonlySet<string>>
   'bets-score': new Set(['no-launched-bets']),
   'loop-report': new Set(),
   'ci-metrics': new Set(),
+  'proposal-prs': new Set(),
 };
 
 /**
@@ -154,6 +169,7 @@ const GATE_REASONS: Readonly<Record<ScheduledSyncKind, ReadonlySet<string>>> = {
   'bets-score': new Set(['ledger-unavailable']),
   'loop-report': new Set(['hints-unreadable']),
   'ci-metrics': new Set(['metrics-unreadable']),
+  'proposal-prs': new Set(['opened-unreadable']),
 };
 
 /**
@@ -296,6 +312,25 @@ export function appendCiMetricsSyncPass(
 ): void {
   appendPass('ci-metrics', result.intact, result.reason, [
     ['fresh', result.fresh], ['wrote', result.wrote], ['generatedAt', result.generatedAt], ['repos', result.repos],
+  ], opts);
+}
+
+/**
+ * Append one row for a completed proposal-PR state sync pass
+ * (syncProposalPrStates). Every degraded state the pass computed —
+ * an unreadable opened journal (the gate), an unreadable states
+ * journal (the dedup map), or gh reads that all returned 'unknown' —
+ * journals under its own reason; a pass with no recorded proposal PRs
+ * is a clean heartbeat row.
+ */
+export function appendProposalPrSyncPass(
+  result: ProposalPrStateSyncResult,
+  opts: { now?: Date; runsDir?: string; journalPath?: string } = {},
+): void {
+  appendPass('proposal-prs', result.intact, result.reason, [
+    ['opened', result.opened], ['pending', result.pending], ['candidates', result.candidates],
+    ['resolved', result.resolved], ['appended', result.appended], ['unknown', result.unknown],
+    ['states', result.states], ['truncated', result.statesTruncated ? 'yes' : 'no'],
   ], opts);
 }
 

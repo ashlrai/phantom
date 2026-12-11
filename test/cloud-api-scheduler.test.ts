@@ -79,6 +79,14 @@ const revertSync = vi.hoisted(() => ({
   })),
 }));
 vi.mock('../src/core/improve/revert-sync.js', () => ({ syncRevertOutcomes: revertSync.syncRevertOutcomes }));
+const proposalPrSync = vi.hoisted(() => ({
+  syncProposalPrStates: vi.fn(async () => ({
+    intact: true as const, opened: 0, openedState: 'missing' as const,
+    states: 'missing' as const, statesTruncated: false,
+    pending: 0, candidates: 0, resolved: 0, appended: 0, unknown: 0,
+  })),
+}));
+vi.mock('../src/core/improve/proposal-pr-sync.js', () => ({ syncProposalPrStates: proposalPrSync.syncProposalPrStates }));
 const stop = vi.hoisted(() => ({ kill: false, paused: false }));
 vi.mock('../src/core/sandbox/policy.js', () => ({ killSwitchOn: () => stop.kill }));
 vi.mock('../src/core/comms/pause.js', () => ({ isPaused: () => stop.paused }));
@@ -122,6 +130,7 @@ beforeEach(() => {
     appended: 0, closuresAppended: 0, scanAppended: false, seen: 0, truncated: false,
   });
   revertSync.syncRevertOutcomes.mockClear();
+  proposalPrSync.syncProposalPrStates.mockClear();
   vi.useFakeTimers();
 });
 
@@ -289,7 +298,7 @@ describe('cadence', () => {
     const rows = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
       .map((l) => JSON.parse(l) as Record<string, unknown>);
     const bySync = new Map(rows.map((r) => [r['sync'], r]));
-    expect([...bySync.keys()].sort()).toEqual(['bets-score', 'ci-metrics', 'loop-report']);
+    expect([...bySync.keys()].sort()).toEqual(['bets-score', 'ci-metrics', 'loop-report', 'proposal-prs']);
     for (const row of bySync.values()) {
       expect(row['v']).toBe(1);
       expect(row['state']).toBe('ok');
@@ -348,12 +357,17 @@ describe('cadence', () => {
     // The outside-PR outcome journal runs before discovery so this same
     // tick's autoDiscover folds fresh revert evidence into the backlog.
     expect(outsideOutcomes.syncOutsidePrOutcomes).toHaveBeenCalledTimes(1);
+    // The proposal-PR state sync runs beside the outcome syncs before
+    // discovery so this same tick sees fresh lifecycle evidence.
+    expect(proposalPrSync.syncProposalPrStates).toHaveBeenCalledTimes(1);
     // The revert-outcomes journal runs first so this same tick's
     // outside-PR sync and autoDiscover see fresh git-history reverts.
     expect(revertSync.syncRevertOutcomes).toHaveBeenCalledTimes(1);
     expect(revertSync.syncRevertOutcomes.mock.invocationCallOrder[0])
       .toBeLessThan(outsideOutcomes.syncOutsidePrOutcomes.mock.invocationCallOrder[0]);
     expect(outsideOutcomes.syncOutsidePrOutcomes.mock.invocationCallOrder[0])
+      .toBeLessThan(proposalPrSync.syncProposalPrStates.mock.invocationCallOrder[0]);
+    expect(proposalPrSync.syncProposalPrStates.mock.invocationCallOrder[0])
       .toBeLessThan(discover.autoDiscover.mock.invocationCallOrder[0]);
     expect(outcomes.syncCloudBacklogOutcomes.mock.invocationCallOrder[0])
       .toBeLessThan(core.runSelfImprove.mock.invocationCallOrder[0]);
@@ -450,6 +464,23 @@ describe('cadence', () => {
     expect(failed).toMatchObject({ signals: ['pass-error'] });
     expect(String(failed!['detail'])).toContain('outside boom');
     expect(log).toHaveBeenCalledWith(expect.stringContaining('outside-PR outcome sync failed (outside boom)'));
+  });
+
+  it('a thrown proposal-PR state sync still journals its pass-error row and never blocks discovery', async () => {
+    core.runSelfImprove.mockResolvedValue({ launched: [], skipped: [] });
+    proposalPrSync.syncProposalPrStates.mockRejectedValueOnce(new Error('proposal states boom'));
+    const log = vi.fn();
+    startCloudScheduler({}, { log });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    expect(discover.autoDiscover).toHaveBeenCalledTimes(1);
+    expect(core.runSelfImprove).toHaveBeenCalledWith({ count: 1, auto: true });
+    const journalPath = path.join(home, '.ashlr-runs', 'metrics', 'improve-scheduled-syncs.jsonl');
+    const rows = fs.readFileSync(journalPath, 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const failed = rows.find((r) => r['sync'] === 'proposal-prs');
+    expect(failed).toMatchObject({ state: 'error', signals: ['pass-error'], intact: null });
+    expect(String(failed!['detail'])).toContain('proposal states boom');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('proposal PR state sync failed (proposal states boom)'));
   });
 
   it('journals every launch pick to the runs-dir pass journal', async () => {

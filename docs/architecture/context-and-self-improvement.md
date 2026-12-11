@@ -68,6 +68,18 @@ proposals because their metric is prose, not a runnable MetricSpec).
 recorded PR is still open or already merged is skipped (`skipped` in `--json`)
 instead of crashing on the existing `improve/*` branch; a closed-unmerged or
 unverifiable PR is treated as openable, exactly the pre-journal behavior.
+Opened PRs' lifecycle outcomes are journaled too: the cloud scheduler's
+hourly improve tick runs `syncProposalPrStates`
+(`src/core/improve/proposal-pr-sync.ts`), which asks GitHub for each recorded
+PR's state — bounded reads per pass, `merged` urls never re-queried since a
+merged PR cannot reopen — and appends changed verdicts to
+`$ASHLR_HOME/improve/proposal-pr-states.jsonl` (one row per observed change,
+deduped; `unknown` reads journal nothing). `phm improve outcomes` folds the
+two journals into a `proposalPrs` block — per-PR rows plus per-state and
+per-kind tallies, per recorded PR url so a proposal reopened as a new draft
+keeps each verdict — and every completed pass journals one row to
+`metrics/improve-scheduled-syncs.jsonl` so the shared scheduled-sync feed
+folds recurring adverse signals and stalls into discovery.
 
 ### Measured outcomes (`src/core/improve/outcomes.ts`, `measure.ts`, `promote.ts`)
 
