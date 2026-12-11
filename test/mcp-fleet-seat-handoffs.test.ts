@@ -2,7 +2,8 @@
  * fleet_seat_handoffs: the fleet-wide bot-seat handoff plan over the
  * isolated fleet MCP server — the same readSeatHandoffsPlan projection
  * `phm bots handoffs` serves, with the CLI dry-run filters (`seat`,
- * `state`, `pending`, `eligible`, `job`, `key`, `repo`, `contains`) as its only
+ * `state`, `pending`, `eligible`, `job`, `key`, `repo`, `contains`, `since`,
+ * `before`) as its only
  * arguments. The
  * unified inbox seats source and `phm agents bus work mine`'s seats
  * section share the unfiltered planSeatHandoffs projection;
@@ -97,9 +98,12 @@ describe('fleet_seat_handoffs argument parsing', () => {
     expect(parseFleetSeatHandoffsArgs({})).toEqual({});
     expect(parseFleetSeatHandoffsArgs({
       seat: 'helper', state: 'draining', pending: true, eligible: true, job: 'RQ-JOB-1', key: 'pr:o/r#20', repo: 'O/R', contains: ' pr:o/r#20 ',
-    })).toEqual({ seat: 'helper', state: 'draining', pending: true, eligible: true, job: 'RQ-JOB-1', key: 'pr:o/r#20', repo: 'o/r', contains: 'pr:o/r#20' });
+      since: '15m', before: '2026-11-18T00:00:00.000Z',
+    })).toEqual({ seat: 'helper', state: 'draining', pending: true, eligible: true, job: 'RQ-JOB-1', key: 'pr:o/r#20', repo: 'o/r', contains: 'pr:o/r#20', since: expect.any(Number), before: expect.any(Number) });
     expect(parseFleetSeatHandoffsArgs({ pending: false })).toEqual({ pending: false });
     expect(parseFleetSeatHandoffsArgs({ eligible: false })).toEqual({ eligible: false });
+    expect(parseFleetSeatHandoffsArgs({ since: '1h', before: '2h' }))
+      .toEqual({ since: expect.any(Number), before: expect.any(Number) });
   });
 
   it('rejects caller roots, unknown keys and malformed values before any plan runs', () => {
@@ -113,6 +117,8 @@ describe('fleet_seat_handoffs argument parsing', () => {
       { key: '' }, { key: 'not-a-key' }, { key: 'bogus:thing' }, { key: 3 },
       { repo: '' }, { repo: 'not-a-repo' }, { repo: 'a/b/c' }, { repo: 3 },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 9 },
+      { since: '' }, { since: 'bogus' }, { since: 123 },
+      { before: '' }, { before: 'not-a-time' }, { before: 456 },
     ]) expect(parseFleetSeatHandoffsArgs(bad)).toBeNull();
   });
 });
@@ -241,7 +247,7 @@ describe('fleet_seat_handoffs reader', () => {
 });
 
 describe('fleet_seat_handoffs MCP tool', () => {
-  it('is advertised read-only beside the bus reads with the eight filter arguments', async () => {
+  it('is advertised read-only beside the bus reads with the ten filter arguments', async () => {
     const client = await connect();
     const { tools } = await client.listTools();
     expect(tools.map(tool => tool.name)).toEqual([...FLEET_MCP_TOOL_NAMES]);
@@ -262,6 +268,8 @@ describe('fleet_seat_handoffs MCP tool', () => {
         key: { type: 'string' },
         repo: { type: 'string' },
         contains: { type: 'string' },
+        since: { type: 'string' },
+        before: { type: 'string' },
       },
       additionalProperties: false,
     });
@@ -272,6 +280,7 @@ describe('fleet_seat_handoffs MCP tool', () => {
     [{ home: '/tmp' }], [{ limit: 5 }], [{ extra: 1 }], [{ agent: 'x' }],
     [{ seat: 'Bad Seat' }], [{ state: 'paused' }], [{ pending: 'yes' }], [{ eligible: 'yes' }],
     [{ job: '' }], [{ key: 'not-a-key' }], [{ repo: 'not-a-repo' }], [{ contains: '   ' }],
+    [{ since: 'bogus' }], [{ before: 'not-a-time' }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const seatHandoffs = vi.fn();
     const client = await connect({ status: async () => ({}), loop: async () => ({}), seatHandoffs });

@@ -15,7 +15,8 @@
  * `notices`, the journaled notice-debt ledger the plan read joins —
  * every handoff whose bus or owner notice never confirmed, the set the
  * next eligible apply retries — narrowed by the same `seat`/`job`/`key`/
- * `repo`/`contains` filters while `state`/`pending`/`eligible` leave it whole,
+ * `repo`/`contains` filters plus the `since`/`before` journaled-`createdAt`
+ * window while `state`/`pending`/`eligible` leave it whole,
  * with `missing`/`unavailable` reporting the ledger's own honest status.
  *
  * Served twice off this one implementation: `fleet_seat_handoffs` on
@@ -34,13 +35,16 @@
  * move" — so it had to shell out to `phm bots handoffs` or reach for
  * the isolated fleet server's `fleet_seat_handoffs`.
  *
- * `seat`, `state`, `pending`, `eligible`, `job`, `key`, `repo` and
- * `contains` are
+ * `seat`, `state`, `pending`, `eligible`, `job`, `key`, `repo`,
+ * `contains`, `since` and `before` are
  * the only arguments, all optional and conjunctive — the
  * `SeatHandoffsPlanFilter` fields `phm bots handoffs
- * --seat|--state|--pending|--eligible|--ineligible|--job|--key|--repo|--contains`
+ * --seat|--state|--pending|--eligible|--ineligible|--job|--key|--repo|--contains|--since|--before`
  * share (`eligible` is the JSON boolean the CLI's `--eligible`/
- * `--ineligible` pair maps onto). `job` is the filter an MCP client could
+ * `--ineligible` pair maps onto, `since`/`before` the shared bus time
+ * grammar resolved to the epoch-ms window the notice ledger's journaled
+ * `createdAt` narrows under — pending seat records carry no journal time
+ * and are never windowed). `job` is the filter an MCP client could
  * never reproduce client-side: a `bus-claim` record matches only when the
  * work feed proves its claim key blocks that job, and that citation join
  * runs lazily inside the shared plan read; `key` narrows records by the
@@ -67,6 +71,7 @@ import { BOT_ID_PATTERN } from './bot-templates.js';
 import { busReadContains } from './bus-unified.js';
 import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { parseClaimKey } from './bus-v2-schema.js';
+import { parseSince } from '../fleet/agent-messages.js';
 import {
   readSeatHandoffsPlan,
   type SeatHandoffsPlan,
@@ -96,9 +101,13 @@ export interface AgentBusSeatHandoffsArgs {
   repo?: string;
   /** Keep only records whose scrubbed ref/branch/pr text carries this needle — the `--contains` rule, normalized by `busReadContains`. */
   contains?: string;
+  /** Keep only owed notice records journaled at or after this cutoff — the shared 15m/2h/1d/epoch-ms/ISO grammar resolved to epoch-ms, the `--since` rule; narrows the notice ledger only, never the pending seat records. */
+  since?: number;
+  /** Keep only owed notice records journaled strictly before this cutoff — the exclusive upper bound composing with `since` into one `[since, before)` window, the `--before` rule. */
+  before?: number;
 }
 
-const SEAT_HANDOFFS_KEYS = new Set(['seat', 'state', 'pending', 'eligible', 'job', 'key', 'repo', 'contains']);
+const SEAT_HANDOFFS_KEYS = new Set(['seat', 'state', 'pending', 'eligible', 'job', 'key', 'repo', 'contains', 'since', 'before']);
 
 /**
  * Runtime argument validation: low-level SDK servers never check the
@@ -160,6 +169,14 @@ export function parseAgentBusSeatHandoffsArgs(args: Record<string, unknown>): Ag
   const contains = busReadContains(args.contains);
   if (contains === null) return null;
   if (contains !== undefined) parsed.contains = contains;
+  for (const key of ['since', 'before'] as const) {
+    const value = args[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string') return null;
+    const resolved = parseSince(value);
+    if (resolved === null || !Number.isSafeInteger(resolved) || resolved < 0) return null;
+    parsed[key] = resolved;
+  }
   return parsed;
 }
 

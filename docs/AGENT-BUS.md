@@ -2801,9 +2801,11 @@ eligible and still carries pending (not yet journaled) handoff records,
 the first 20 shown with `matched` the true total and `truncated`
 definitive. `phm bots handoffs` itself narrows the whole-roster plan
 with `--seat`, `--state`, `--eligible`/`--ineligible`, `--pending`,
-`--job`, `--key`, `--repo` and `--contains` — the eligibility, pending-record and
+`--job`, `--key`, `--repo`, `--contains`, `--since` and `--before` — the eligibility, pending-record and
 held-work predicates through the same core projection, the section
-sharing the `job`/`contains` record verdict —
+sharing the `job`/`contains` record verdict, `--since`/`--before` the
+shared bus time window the notice-debt ledger's journaled `createdAt`
+narrows under while pending seat records carry no journal time —
 echoing the applied filter and never combining with `--apply` (see
 [BOT-SEATS](BOT-SEATS.md#inspect-and-hand-off)). Each seat reports its
 config `seatId` (the `--seat` handle

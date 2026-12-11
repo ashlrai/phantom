@@ -1,6 +1,7 @@
 import { applySeatHandoff, applySeatHandoffs, filterBotSeatsRoster, filterBotSeatsRosterByClaimKey, listSeats, planSeatHandoff, readSeatHandoffsPlan, sendSeatMessage, type SeatState } from '../core/bots/seats.js';
 import { busWorkFeedRepoKey } from '../core/agents/bus-work-feed-read.js';
 import { parseClaimKey } from '../core/agents/bus-v2-schema.js';
+import { parseSince } from '../core/fleet/agent-messages.js';
 import { explainPhantomBot, listPhantomBots, planPhantomBot, readPhantomBot } from '../core/agents/phantom-bot.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameBotSeats, framePhantomBot, framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan } from '../core/agents/bus-cli-adapters.js';
@@ -8,7 +9,7 @@ import { frameBotSeats, framePhantomBot, framePhantomBotExplain, framePhantomBot
 const VALUE_FLAGS = ['--seat', '--id', '--outcome', '--profile', '--needs', '--min-tier', '--max-tier', '--max-cost-class', '--from', '--to', '--text', '--frame'];
 // `handoffs` alone takes the fleet-plan filters; `--seat` is already a shared
 // value flag, the rest join it only for this verb so no other verb accepts them.
-const HANDOFFS_VALUE_FLAGS = [...VALUE_FLAGS, '--state', '--contains', '--job', '--key', '--repo'];
+const HANDOFFS_VALUE_FLAGS = [...VALUE_FLAGS, '--state', '--contains', '--job', '--key', '--repo', '--since', '--before'];
 // `seats` and `handoffs` each take the v2 claim-key filter under their own
 // verdict — roster claims for seats, held-work refs for handoffs; it joins
 // the shared value flags only for these verbs so no other verb accepts it.
@@ -52,7 +53,7 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
   try {
     const [verb, ...args] = argv;
     if (!verb || ['help', '--help', '-h'].includes(verb) || wantsHelp(args)) {
-      out('phm bots list|seats|handoffs [--seat <id>] [--state <active|draining|idle>] [--eligible|--ineligible] [--pending] [--job <id>] [--contains <text>] [--key <claimKey>] [--repo <owner/name>] [--apply]|handoff --seat <id> [--apply]|show <id>|explain <id>|create --dry-run --id <id> --outcome <text> --profile <id>|message --from <seat> --to <seat|owner> --text <text> [--kind note|context] [--thread <t>] [--ref <r>]... [--reply-to <id>] [--json] [--frame <cli>]'); return 0;
+      out('phm bots list|seats|handoffs [--seat <id>] [--state <active|draining|idle>] [--eligible|--ineligible] [--pending] [--job <id>] [--contains <text>] [--key <claimKey>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--apply]|handoff --seat <id> [--apply]|show <id>|explain <id>|create --dry-run --id <id> --outcome <text> --profile <id>|message --from <seat> --to <seat|owner> --text <text> [--kind note|context] [--thread <t>] [--ref <r>]... [--reply-to <id>] [--json] [--frame <cli>]'); return 0;
     }
     const name = ['show', 'explain'].includes(verb) ? args.shift()! : '';
     // --ref is the one repeatable message flag: collect every occurrence
@@ -95,7 +96,7 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
       const filtered = opts['--seat'] !== undefined || opts['--state'] !== undefined ||
         opts['--pending'] !== undefined || opts['--eligible'] !== undefined || opts['--ineligible'] !== undefined ||
         opts['--job'] !== undefined || opts['--contains'] !== undefined || opts['--key'] !== undefined ||
-        opts['--repo'] !== undefined;
+        opts['--repo'] !== undefined || opts['--since'] !== undefined || opts['--before'] !== undefined;
       if (opts['--apply']) {
         // A filtered apply would silently skip seats the filter hid — refuse
         // instead of draining a subset the caller may not have meant.
@@ -120,6 +121,20 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
         if (opts['--repo'] !== undefined && repo === undefined) {
           throw new Error('Invalid --repo (expected an owner/name repo slug).');
         }
+        // --since/--before take the shared bus time grammar (15m, 2h, 1d,
+        // epoch ms or an ISO time) resolved to the epoch-ms window the
+        // notice-debt ledger's journaled createdAt narrows under.
+        const windowMs = (flag: '--since' | '--before'): number | undefined => {
+          const raw = opts[flag];
+          if (raw === undefined) return undefined;
+          const resolved = parseSince(raw);
+          if (resolved === null || !Number.isSafeInteger(resolved) || resolved < 0) {
+            throw new Error(`Invalid ${flag} (expected 15m, 2h, 1d, epoch ms or an ISO time).`);
+          }
+          return resolved;
+        };
+        const since = windowMs('--since');
+        const before = windowMs('--before');
         const plan = await readSeatHandoffsPlan({
           ...(opts['--seat'] === undefined ? {} : { seat: opts['--seat'] }),
           ...(opts['--state'] === undefined ? {} : { state: opts['--state'] as SeatState['state'] }),
@@ -130,6 +145,8 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
           ...(opts['--key'] === undefined ? {} : { key: opts['--key'] }),
           ...(repo === undefined ? {} : { repo }),
           ...(opts['--contains'] === undefined ? {} : { contains: opts['--contains'] }),
+          ...(since === undefined ? {} : { since }),
+          ...(before === undefined ? {} : { before }),
         }, { home });
         result = plan;
         framed = cli === undefined ? undefined : frameSeatHandoffsPlan(cli, plan);

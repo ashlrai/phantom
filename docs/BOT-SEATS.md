@@ -146,7 +146,10 @@ key and a malformed value name no provable repo and never match), a
 `node-job` ref, a job id proving no repo, never matching — and
 `--contains <text>`
 keeps only records whose scrubbed
-ref/branch/pr text carries the substring, case-insensitive. `job`, `key`,
+ref/branch/pr text carries the substring, case-insensitive — and
+`--since`/`--before` take the shared bus time grammar (`15m`, `2h`, `1d`,
+epoch ms or an ISO time) resolved to the `[since, before)` window the
+notice-debt ledger's journaled `createdAt` narrows under. `job`, `key`,
 `repo` and `contains` narrow each entry's records and drop seats left with none;
 filters never fabricate rows and `apply:false` stays; a filtered read echoes the applied predicates as `filter` (absent on an unfiltered read, and a needle that normalizes to nothing is no predicate). The read also carries `notices`, the journaled
 notice-debt ledger — every `handoffs.jsonl` record whose bus or owner
@@ -158,7 +161,11 @@ second lookup in `work mine` or the unified inbox. `notices` is the
 no journal exists, `unavailable` when the store cannot be read — never an
 empty owed list passed off as fact), narrowed by the same `--seat`
 selector and `--job`/`--key`/`--repo`/`--contains` record filters the pending
-records obey — a notice record's haystack is its work ref alone — while
+records obey — a notice record's haystack is its work ref alone — plus the
+`--since`/`--before` window on each owed record's journaled `createdAt`
+(the only real timestamp the ledger carries; a pending plan record's
+`createdAt` is the plan clock, not a journal stamp, so the window never
+drops a seat's pending work) — while
 `--state`/`--pending`/`--eligible` select pending-work candidacy and never
 narrow the debt ledger, since a seat owes its notices whether or not it
 still has work to hand off. `--frame` marks the same owed records under
@@ -181,7 +188,7 @@ first failure, so one command drains the whole roster and a re-run resumes
 where a partial apply stopped. The isolated fleet
 MCP server serves the same plan as `fleet_seat_handoffs` — the
 `phm bots handoffs` dry-run filters (`seat`, `state`, `pending`,
-`eligible`, `job`, `key`, `repo`, `contains`) as its only optional arguments,
+`eligible`, `job`, `key`, `repo`, `contains`, `since`, `before`) as its only optional arguments,
 server-owned roots, `apply` always false — and the native `phm mcp`
 gateway serves the
 identical read as `ashlr_agent_bus_seat_handoffs`, both running the one

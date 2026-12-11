@@ -9,7 +9,7 @@
  * with pending records as ranked items; this is the whole-roster
  * lifecycle/eligibility/pending-record read — "which seats hold work a
  * drain would move" — with the CLI dry-run filters (`seat`, `state`,
- * `pending`, `eligible`, `job`, `key`, `repo`, `contains`), `apply` pinned false,
+ * `pending`, `eligible`, `job`, `key`, `repo`, `contains`, `since`, `before`), `apply` pinned false,
  * server-owned
  * roots and the unavailable verdict proven against a temp home.
  *
@@ -105,7 +105,7 @@ const plan = (over: Partial<SeatHandoffsPlan> = {}): SeatHandoffsPlan => ({
 });
 
 describe('ashlr_agent_bus_seat_handoffs registration', () => {
-  it('is a read-class native tool with the eight optional plan filters', () => {
+  it('is a read-class native tool with the ten optional plan filters', () => {
     expect(nativeToolSafety(NAME)).toBe('read');
     const tool = listNativeTools().find(candidate => candidate.name === NAME);
     expect(tool).toBeDefined();
@@ -120,6 +120,8 @@ describe('ashlr_agent_bus_seat_handoffs registration', () => {
         key: { type: 'string', description: expect.any(String) },
         repo: { type: 'string', description: expect.any(String) },
         contains: { type: 'string', minLength: 1, maxLength: 512, description: expect.any(String) },
+        since: { type: 'string', description: expect.any(String) },
+        before: { type: 'string', description: expect.any(String) },
       },
       required: [],
       additionalProperties: false,
@@ -132,9 +134,12 @@ describe('adapter argument parsing', () => {
     expect(parseAgentBusSeatHandoffsArgs({})).toEqual({});
     expect(parseAgentBusSeatHandoffsArgs({
       seat: 'helper', state: 'draining', pending: true, eligible: true, job: 'RQ-JOB-1', key: 'pr:o/r#20', repo: 'O/R', contains: ' pr:o/r#20 ',
-    })).toEqual({ seat: 'helper', state: 'draining', pending: true, eligible: true, job: 'RQ-JOB-1', key: 'pr:o/r#20', repo: 'o/r', contains: 'pr:o/r#20' });
+      since: '15m', before: '2026-11-18T00:00:00.000Z',
+    })).toEqual({ seat: 'helper', state: 'draining', pending: true, eligible: true, job: 'RQ-JOB-1', key: 'pr:o/r#20', repo: 'o/r', contains: 'pr:o/r#20', since: expect.any(Number), before: expect.any(Number) });
     expect(parseAgentBusSeatHandoffsArgs({ pending: false })).toEqual({ pending: false });
     expect(parseAgentBusSeatHandoffsArgs({ eligible: false })).toEqual({ eligible: false });
+    expect(parseAgentBusSeatHandoffsArgs({ since: '1h', before: '2h' }))
+      .toEqual({ since: expect.any(Number), before: expect.any(Number) });
   });
 
   it('rejects caller roots, unknown keys and malformed values before any plan runs', () => {
@@ -148,6 +153,8 @@ describe('adapter argument parsing', () => {
       { key: '' }, { key: 'not-a-key' }, { key: 'bogus:thing' }, { key: 3 },
       { repo: '' }, { repo: 'not-a-repo' }, { repo: 'a/b/c' }, { repo: 'has space/x' }, { repo: 3 },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 9 },
+      { since: '' }, { since: 'bogus' }, { since: 123 }, { since: '15m ' },
+      { before: '' }, { before: 'not-a-time' }, { before: 456 },
     ]) expect(parseAgentBusSeatHandoffsArgs(bad)).toBeNull();
   });
 });

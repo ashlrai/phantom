@@ -742,6 +742,19 @@ export interface SeatHandoffsPlanFilter {
   repo?: string;
   /** Keep only records whose held-work text carries this substring (raw text; normalized here). */
   contains?: string;
+  /**
+   * Epoch-ms window on the notice-debt ledger's journaled `createdAt` — the
+   * same `[since, before)` rule every bus read's `--since`/`--before`
+   * applies (`since` inclusive, `before` exclusive). The window narrows
+   * `notices.owed` only: a pending plan record carries no journal creation
+   * time — its `createdAt` is the plan clock, not a record stamp — so it is
+   * never dropped by the window, while an owed record whose journal stamp
+   * is absent or unparseable (`createdAt` null) stays out of the match,
+   * unknown never counted as in-window.
+   */
+  since?: number;
+  /** The exclusive upper bound composing with `since` into one `[since, before)` window — see `since`. */
+  before?: number;
 }
 
 /** The read-filter shape under the name the seat-handoff filter surface first shipped it as. */
@@ -919,7 +932,12 @@ export function seatHandoffFeedCitation(options: {
  * `node-job` notice ref never matches, a job id proving no repo.
  * `state`, `pending` and `eligible` are pending-work posture predicates and
  * never narrow the debt ledger — a seat owes its notices whether or not it
- * still has work to hand off. An absent or damaged ledger reports its own
+ * still has work to hand off. `since`/`before` are the one filter that
+ * reaches the ledger alone: they select owed records by the journaled
+ * `createdAt` stamp — the `[since, before)` window every bus read applies —
+ * while pending plan records, whose `createdAt` is the plan clock rather
+ * than a journal time, are never narrowed by it. An absent or damaged
+ * ledger reports its own
  * `missing`/`unavailable` status — never an empty owed list passed off as
  * fact — and `skipped` keeps the verified damaged-row count the tolerant
  * journal parse dropped.
@@ -933,12 +951,21 @@ async function seatHandoffPlanNoticesRead(o: SeatOptions, nowMs: number, roster:
   const needle = filter.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
   const recordFilter = filter.job !== undefined || filter.key !== undefined || filter.repo !== undefined ||
     (needle !== undefined && needle !== '');
-  if (filter.seat === undefined && !recordFilter) return read;
+  const windowed = filter.since !== undefined || filter.before !== undefined;
+  if (filter.seat === undefined && !recordFilter && !windowed) return read;
   const participantOf = new Map(roster.seats.map(entry => [entry.seatId, entry.participantId]));
   const owed = read.owed.filter(notice => {
     if (filter.seat !== undefined) {
       const participantId = participantOf.get(notice.seatId);
       if (notice.seatId !== filter.seat && participantId !== filter.seat) return false;
+    }
+    // The journaled `createdAt` is the only real timestamp an owed record
+    // carries; a null or unparseable stamp never satisfies a bounded window.
+    if (windowed) {
+      const at = notice.createdAt === null ? NaN : Date.parse(notice.createdAt);
+      if (!Number.isFinite(at) ||
+          (filter.since !== undefined && at < filter.since) ||
+          (filter.before !== undefined && at >= filter.before)) return false;
     }
     return !recordFilter || seatHandoffRecordMatch(notice, filter.job, needle, blockedJobIds, filter.key, keyBlockedJobIds, filter.repo);
   });
@@ -970,7 +997,13 @@ export async function readSeatHandoffsPlan(filter: SeatHandoffsPlanFilter = {},
     : (): readonly string[] => (keyJobIds ??= citation(filter.key!));
   const narrowed = filterSeatHandoffsPlan(plan, filter, blockedJobIds, keyBlockedJobIds);
   const notices = await seatHandoffPlanNoticesRead(o, nowMs, plan, filter, blockedJobIds, keyBlockedJobIds);
-  return { ...narrowed, notices };
+  // `since`/`before` narrow the notice ledger rather than the seat plan —
+  // echo them on the read's applied filter so the time window it ran under
+  // is visible even when no seat-level predicate was supplied.
+  const echoed = filter.since === undefined && filter.before === undefined ? narrowed.filter
+    : { ...(narrowed.filter ?? {}), ...(filter.since === undefined ? {} : { since: filter.since }),
+        ...(filter.before === undefined ? {} : { before: filter.before }) };
+  return { ...narrowed, ...(echoed === undefined ? {} : { filter: echoed }), notices };
 }
 /** The receipt statuses that prove a handoff notice reached its store: the
  * bus note's `posted` (or `duplicate` — the handoff id is the envelope id,

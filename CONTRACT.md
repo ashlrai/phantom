@@ -779,7 +779,10 @@ Exports:
   absent it a node-job cites nothing and never matches; `repo` matches a
   `bus-claim` ref on `claimKeyRepoMatch` — the same repo verdict every bus
   read's `--repo` applies — and never matches a `node-job` ref, needing no
-  feed citation since a claim key's own text decides it. The plan's
+  feed citation since a claim key's own text decides it. `since`/`before`
+  are not seat-entry predicates — pending records carry no journal
+  creation time — so this projection leaves them untouched; they narrow
+  only the notice-debt ledger inside `readSeatHandoffsPlan`. The plan's
   `schema`/`apply:false` pass through untouched, and a `notices` ledger
   already on the plan passes through unfiltered — debt narrowing lives in
   `readSeatHandoffsPlan`, which owns the ledger join.
@@ -792,7 +795,13 @@ Exports:
   (seat id or roster participant label) and `job`/`key`/`repo`/`contains`
   record
   filters the pending records obey — a notice record satisfies
-  `SeatHandoffMatchable`, its haystack the work ref alone — while
+  `SeatHandoffMatchable`, its haystack the work ref alone — plus the
+  `since`/`before` epoch-ms window on each owed record's journaled
+  `createdAt` (the `[since, before)` rule every bus read applies; a
+  pending plan record's `createdAt` is the plan clock, not a journal
+  stamp, so the window never drops a seat's pending work and an owed
+  record whose stamp is absent or unparseable stays out of the match) —
+  while
   `state`/`pending`/`eligible` select pending-work candidacy and never
   narrow the debt ledger, since a seat owes its notices whether or not it
   still has work to hand off; `missing`/`unavailable` report the ledger's
