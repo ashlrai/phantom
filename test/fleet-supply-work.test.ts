@@ -197,6 +197,7 @@ describe('fleet supply work', () => {
     vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
     const code = await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5', '--json'], deps);
     return { code, report: JSON.parse(out[0]!) as {
+      readOnly: true;
       sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
       lines: string[]; emitted: number; gap: number; promoted: number;
       inFlight: { issue: number; prs: number[]; claimActivity?: string }[];
@@ -214,6 +215,10 @@ describe('fleet supply work', () => {
       writeFileSync(join(root, 'queue', 'router-queue.md'), queuedTitle);
       const { code, report } = await runSupply(supplyDeps(root));
       expect(code).toBe(0);
+      // The --lane suggestion only reads queue, roadmap, TODOs and the
+      // tracker — it writes no queue line — so the --json envelope carries
+      // the same readOnly marker the sibling fleet read reports do.
+      expect(report.readOnly).toBe(true);
       expect(report.sources.queue).toEqual({ status: 'ok', count: null });
       expect(report.lines).toHaveLength(1);
       expect(report.lines[0]).toContain('Brand new work');
@@ -2123,7 +2128,7 @@ describe('fleet supply work', () => {
       vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
       const code = await cmdFleetSupplyWork(args, deps);
       return { code, report: JSON.parse(out[0]!) as {
-        schema: string; repo: string; repoUrl: string; guide: string; guideUrl: string; readiness: string; nodeJoin: string;
+        schema: string; readOnly: true; repo: string; repoUrl: string; guide: string; guideUrl: string; readiness: string; nodeJoin: string;
         checkoutElsewhere?: string; checkoutRemotes?: string[]; checkoutRemoteFix?: string;
         requested: number; skip: number; emitted: number; available: number; gap: number; nextSkip?: number;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
@@ -2144,6 +2149,10 @@ describe('fleet supply work', () => {
         const { code, report } = await runContributor(['--contributor', '--json'], contributorDeps(root));
         expect(code).toBe(0);
         expect(report.schema).toBe('fleet.supply-contributor.v1');
+        // The listing only reads — issues, PRs and checkout files — and
+        // writes nothing, so the --json envelope carries the same readOnly
+        // marker the sibling fleet read reports do.
+        expect(report.readOnly).toBe(true);
         // The report names the tracker every repo-relative string resolves
         // against — guide and item refs — so a --json consumer with no clone
         // never guesses the repository, the same repo/repoUrl pair the

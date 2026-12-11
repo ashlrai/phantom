@@ -485,7 +485,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // repositories is why checkout-local items carry no `url`, while a list
     // containing ashlrai/phantom or empty (no GitHub remote proven) is why
     // they do. Absent only when no checkout-local source ran.
-    const report = { schema: 'fleet.supply-contributor.v1', repo: ISSUES_REPO, repoUrl: SUPPLY_REPO_URL,
+    const report = { schema: 'fleet.supply-contributor.v1', readOnly: true, repo: ISSUES_REPO, repoUrl: SUPPLY_REPO_URL,
       guide: CONTRIBUTOR_GUIDE, guideUrl: `${SUPPLY_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}`,
       // `readiness` names the read-only command that reports this machine's
       // contributor-readiness verdicts — the "is my machine ready" check the
@@ -990,7 +990,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   // checkout but the conventional-location probe found a clone — the same
   // hint --contributor's report carries, naming where the unknown
   // checkout-local sources could have been read from.
-  const report = { schema: 'fleet.supply-work.v1', requested: n, emitted: lines.length, gap: n - lines.length,
+  const report = { schema: 'fleet.supply-work.v1', readOnly: true, requested: n, emitted: lines.length, gap: n - lines.length,
     promoted: planned.promoted,
     ...(checkoutElsewhere === null ? {} : { checkoutElsewhere }), sources, lines, inFlight: inFlightList,
     mergedRefs, mergedRefsUnknown, unmergedRefs, flagged };

@@ -2544,7 +2544,9 @@ a validated 0 reports verbatim in the JSON while text mode prints the
 count only when positive, since zero reactions is the unremarkable
 default) —
 under
-schema `fleet.supply-contributor.v1`, whose `guide`
+schema `fleet.supply-contributor.v1` — `readOnly: true`, the marker the
+sibling fleet read reports carry, since the listing only reads and writes
+nothing — whose `guide`
 field names `docs/CONTRIBUTE-WITH-AN-AGENT.md`, whose `guideUrl` field
 carries that doc's fetchable `blob/master` URL, whose `readiness` field
 names the `phm node contributor status --json` command that reports this
