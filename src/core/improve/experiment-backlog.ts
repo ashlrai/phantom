@@ -84,7 +84,18 @@
  *    vocabulary experimentArmForTask emits — and a labeled row whose
  *    arm attribute is missing or foreign is cohort evidence the
  *    outcome fold buckets where completedPerArm can never count it,
- *    so the arm-labels cell reports it as its own item.
+ *    so the arm-labels cell reports it as its own item. The same
+ *    stamped cohort also carries the expand floor's own evidence:
+ *    once the jobs ledger proves readable the cell folds the
+ *    router-outcome window (readRouterOutcomes — the same read
+ *    experiment-observe.ts makes) into per-arm completed-verdict
+ *    counts and reports the two conditions discover could never see
+ *    without the manual observe verb — a canary cohort whose arms
+ *    BOTH reached allocation.minCompletedPerArm (expand's
+ *    completedPerArm precondition is recorded) and a live cohort
+ *    where exactly one arm shows zero completed verdicts (in-flight
+ *    work, a window-edge artifact or a starving partition — verified,
+ *    never guessed).
  *
  *  - Store health. A journal readExperimentJournal cannot verify —
  *    corrupt chain, unreadable, not a file, over the 8 MiB cap — means
@@ -136,7 +147,7 @@
  *    writer's own bounded identifier shape.
  */
 import { createHash } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
@@ -146,7 +157,9 @@ import {
   ROUTER_OUTCOME_LEDGER_RELATIVE,
   parseJsonObjectLine,
   readLedgerTail,
+  readRouterOutcomes,
   type LedgerTailState,
+  type RouterOutcome,
 } from '../router/outcomes.js';
 import {
   EXPERIMENT_ID_RE,
@@ -237,6 +250,14 @@ export interface ExperimentBacklogItemsOptions {
   pointerPath?: string;
   /** Jobs-ledger override (default: <runsDir>/metrics/jobs.jsonl — $ASHLR_RUNS_DIR or ~/.ashlr-runs). */
   jobsPath?: string;
+  /**
+   * Runs-dir override for the router-outcome fold behind the arm-progress
+   * cell (default: derived from jobsPath when it sits under a metrics/
+   * directory, else the same $ASHLR_RUNS_DIR / ~/.ashlr-runs resolution
+   * jobsPath uses). The outcome fold reads the whole <runsDir>/metrics
+   * ledger family, so it cannot follow an arbitrary jobsPath file.
+   */
+  runsDir?: string;
   /** Most items one call emits (default EXPERIMENT_BACKLOG_MAX_ITEMS, hard-capped). */
   limit?: number;
   /** Clock anchoring the window and stall bound (default: now). */
@@ -600,6 +621,22 @@ async function readLiveExposureStampEvidence(opts: {
     truncated: read.truncated,
     evidence: foldExperimentStampLabels(read.text, opts.liveIds),
   };
+}
+
+/**
+ * The runs dir an overridden jobs ledger implies for the outcome fold:
+ * the jobsPath contract is <runsDir>/metrics/jobs.jsonl, so an
+ * absolute override parented by metrics/ locates its own runs dir;
+ * anything else — a relative path or a file elsewhere — cannot
+ * identify one and falls back to the default resolution the jobs
+ * ledger itself uses.
+ */
+function experimentRunsDirForJobsPath(jobsPath: string | undefined): string {
+  if (jobsPath !== undefined && isAbsolute(jobsPath)) {
+    const parent = dirname(jobsPath);
+    if (basename(parent) === 'metrics') return dirname(parent);
+  }
+  return defaultRunsDir();
 }
 
 // ---------------------------------------------------------------------------
@@ -1020,6 +1057,178 @@ function armLabelAnomalyAssessment(
   };
 }
 
+// ---------------------------------------------------------------------------
+// Live-exposure arm-progress evidence (the expand completion floor)
+// ---------------------------------------------------------------------------
+
+/**
+ * Per-arm completed-verdict progress for one live experiment, folded
+ * from the router-outcome window — the same evidence
+ * src/core/improve/experiment-observe.ts reports through the manual
+ * 'phm improve experiment observe <id>' verb, which until this cell was
+ * the only producer of the completedPerArm counts the expand transition
+ * enforces (src/core/improve/experiments.ts requires BOTH arms at or
+ * above allocation.minCompletedPerArm). 'completed' reuses that
+ * module's terminal-verdict rule verbatim — a recorded exit_code, a
+ * batch member's task_outcome word, or a standing merge verdict —
+ * because a different denominator here would report a floor the expand
+ * gate does not actually check. Labeled outcomes whose arm= is missing
+ * or outside the stamped candidate|control vocabulary count in 'other'
+ * and toward neither arm — the same 'other' bucket
+ * src/core/router/experiment-arms.ts keeps out of completedPerArm and
+ * the arm-labels cell already flags as unattributable.
+ */
+export interface ExperimentArmProgress {
+  /** Outcomes in the retained window stamped ab=<id>, any arm value. */
+  labeled: number;
+  /** arm=candidate outcomes and how many carry a terminal verdict. */
+  candidate: { jobs: number; completed: number };
+  /** arm=control outcomes and how many carry a terminal verdict. */
+  control: { jobs: number; completed: number };
+  /** Labeled outcomes whose arm= is absent or foreign — never arm evidence. */
+  other: number;
+  /** The record's allocation.minCompletedPerArm — expand's per-arm floor. */
+  floor: number;
+}
+
+/** experiment-observe.ts's terminal-verdict rule, kept identical so both surfaces count the same unit. */
+const hasArmTerminalVerdict = (o: RouterOutcome): boolean =>
+  o.exit_code !== null || o.task_outcome !== null || o.merged !== null;
+
+/**
+ * Pure: fold one router-outcome window into per-experiment arm progress.
+ * `floors` maps each live experiment id to its record's
+ * allocation.minCompletedPerArm; outcomes stamped ab=<id> outside that
+ * set — unlabeled work and experiments no longer live — contribute
+ * nothing. Only the closed stamped vocabulary counts toward an arm;
+ * everything else lands in 'other' and is never guessed into a cohort.
+ */
+export function foldExperimentArmProgress(
+  outcomes: readonly RouterOutcome[],
+  floors: ReadonlyMap<string, number>,
+): Map<string, ExperimentArmProgress> {
+  const out = new Map<string, ExperimentArmProgress>();
+  for (const o of outcomes) {
+    if (o.ab === null) continue;
+    const floor = floors.get(o.ab);
+    if (floor === undefined) continue;
+    const p = out.get(o.ab) ?? {
+      labeled: 0,
+      candidate: { jobs: 0, completed: 0 },
+      control: { jobs: 0, completed: 0 },
+      other: 0,
+      floor,
+    };
+    p.labeled += 1;
+    if (o.arm === 'candidate' || o.arm === 'control') {
+      p[o.arm].jobs += 1;
+      if (hasArmTerminalVerdict(o)) p[o.arm].completed += 1;
+    } else {
+      p.other += 1;
+    }
+    out.set(o.ab, p);
+  }
+  return out;
+}
+
+interface ArmProgressAssessment {
+  /** The fixed-item cell this assessment emits under. */
+  cell: 'arm-floor' | 'arm-void';
+  priority: 3;
+  title: string;
+  prompt: string;
+}
+
+const armProgressListed = (
+  e: ExperimentLiveExposure,
+  p: ExperimentArmProgress,
+): string => {
+  const id = EXPERIMENT_ID_RE.test(e.id) ? fieldText(e.id, 64) : '<unprintable id>';
+  const parts = [
+    `candidate ${p.candidate.completed}/${p.floor} completed of ${p.candidate.jobs} job(s)`,
+    `control ${p.control.completed}/${p.floor} completed of ${p.control.jobs} job(s)`,
+  ];
+  if (p.other > 0) parts.push(`${p.other} labeled row(s) with no usable arm=`);
+  return `${id} (${kindText(e.kind)}, ${e.state}; ${parts.join(', ')})`;
+};
+
+/**
+ * The arm-progress cells, assessed from the outcome fold's per-arm
+ * completed counts. Two honest conditions emit; ordinary canary
+ * accumulation — both arms below floor and still completing — emits
+ * nothing, the same bar every current-state cell here carries:
+ *
+ *  - 'arm-floor': a canary experiment whose candidate AND control arms
+ *    both reached allocation.minCompletedPerArm completed verdicts —
+ *    the completedPerArm half of expand's evidence is recorded, and
+ *    until this cell nothing in discover could see it without the
+ *    manual observe verb.
+ *  - 'arm-void': a live experiment whose labeled cohort shows exactly
+ *    one arm with zero completed verdicts while the other has some —
+ *    in-flight work, a window-edge artifact or a starving partition,
+ *    all worth one verification pass but never a guessed verdict.
+ */
+function armProgressAssessments(
+  live: readonly ExperimentLiveExposure[],
+  progress: ReadonlyMap<string, ExperimentArmProgress>,
+  truncated: boolean,
+): ArmProgressAssessment[] {
+  const out: ArmProgressAssessment[] = [];
+  const bound = truncated
+    ? ' The outcome read was capped, so every count covers only the retained window — a lower bound, not the cohort\'s full history.'
+    : '';
+
+  const met = live.filter((e) => {
+    if (e.state !== 'canary') return false;
+    const p = progress.get(e.id);
+    return p !== undefined && p.candidate.completed >= p.floor && p.control.completed >= p.floor;
+  });
+  if (met.length > 0) {
+    const listed = met.slice(0, 8).map((e) => armProgressListed(e, progress.get(e.id)!));
+    const rest = met.length - Math.min(8, met.length);
+    out.push({
+      cell: 'arm-floor',
+      priority: 3,
+      title: `Runtime-policy canary cohort(s) recorded the per-arm completion floor (${met.length} experiment(s))`,
+      prompt: [
+        `Phantom's improve.experiment.v1 runtime-policy track has ${met.length} canary experiment(s) whose measured arm cohorts both reached the completion floor the expand transition enforces: ${listed.join('; ')}${rest > 0 ? `; and ${rest} more` : ''}.`,
+        '',
+        `The expand event's completedPerArm precondition (src/core/improve/experiments.ts) requires candidate and control completed counts at or above each record's allocation.minCompletedPerArm — 'completed' means a recorded terminal productivity verdict (a finish row's exit_code, a batch member's task_outcome word or a standing merge verdict), the same unit src/core/improve/experiment-observe.ts counts. This cell folds that evidence from the retained router-outcome window.${bound} Until now the only producer of these counts was the manual 'phm improve experiment observe <id>' verb, so discover never saw how close each arm was to the floor.`,
+        '',
+        EVIDENCE,
+        '',
+        `What remains before expand is not measurement: the event also needs observedDelta — which no fold computes, because the record's metric.name is a free-text declaration with no registry mapping it to a measured column (experiment-observe.ts echoes the metric verbatim for exactly this reason) — plus zero recorded guardrail breaches and the guarded advanceExperiment 'expand' call itself. For each listed experiment run 'phm improve experiment observe <id>' for the full per-arm merge/CI/cost/wall tallies, pick the measured column the declared metric names, and advance or contain through the journaled transitions — never hand-set the pointer. ${NO_CHANGE}`,
+      ].join('\n'),
+    });
+  }
+
+  const voided = live.filter((e) => {
+    const p = progress.get(e.id);
+    return p !== undefined && p.labeled > 0 &&
+      (p.candidate.completed === 0) !== (p.control.completed === 0);
+  });
+  if (voided.length > 0) {
+    const listed = voided.slice(0, 8).map((e) => armProgressListed(e, progress.get(e.id)!));
+    const rest = voided.length - Math.min(8, voided.length);
+    out.push({
+      cell: 'arm-void',
+      priority: 3,
+      title: `Runtime-policy experiment arm cohort(s) show one arm with no completed verdicts (${voided.length} experiment(s))`,
+      prompt: [
+        `Phantom's improve.experiment.v1 runtime-policy track has ${voided.length} live experiment(s) whose labeled outcome cohort shows exactly one arm with zero completed verdicts while the other arm has recorded some: ${listed.join('; ')}${rest > 0 ? `; and ${rest} more` : ''}.`,
+        '',
+        `Inside the retained router-outcome window each listed cohort's candidate and control arms should accumulate completed verdicts at roughly the rate the arm draw assigns them work — experiment-stamp's deterministic slot partition plus the record's candidatePermille split eligible jobs across both arms. A persistent one-sided void is evidence worth one verification pass: the void arm's stamped jobs may still be in flight (unfinished is not failed — honest starvation of verdicts, not of work), its outcomes may have aged out of the bounded window while the sibling's did not${bound}, its arm= labels may have drifted off the stamped vocabulary (the arm-labels cell reports that separately), or the partition itself may be starving one arm.`,
+        '',
+        EVIDENCE,
+        '',
+        `Verify with 'phm improve experiment observe <id>' — its per-arm jobs/completed/unfinished columns say whether the void arm has stamped work still running (wait for verdicts) or no stamped outcomes at all (the partition or the label channel is the suspect, not the work). If the window rolled forward or the void arm's cohort simply has not finished — report no-change and name the evidence. ${NO_CHANGE}`,
+      ].join('\n'),
+    });
+  }
+
+  return out;
+}
+
 const fixedItemId = (cell: string, repo: string): string => {
   const hash = createHash('sha256').update(`experiment:${cell}:${repo.toLowerCase()}`).digest('hex').slice(0, 16);
   return `improve-exp-${cell}-${hash}`;
@@ -1049,6 +1258,13 @@ export async function experimentBacklogItems(opts: ExperimentBacklogItemsOptions
     const nowMs = (opts.now ?? new Date()).getTime();
     const journalPath = opts.journalPath ?? experimentJournalPath();
     const pointerPath = opts.pointerPath ?? activePolicyPath();
+    // The outcome fold behind the arm-progress cell reads the whole
+    // <runsDir>/metrics ledger family, so its runs dir resolves first:
+    // an explicit override wins, a metrics/-parented jobsPath override
+    // implies its own runs dir, and anything else falls back to the
+    // same default the jobs ledger used before this option existed.
+    const runsDir = opts.runsDir ?? experimentRunsDirForJobsPath(opts.jobsPath);
+    const jobsPath = opts.jobsPath ?? join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE);
 
     const journal: ExperimentJournalRead = readExperimentJournal(journalPath);
     const items: CloudBacklogItem[] = [];
@@ -1125,7 +1341,7 @@ export async function experimentBacklogItems(opts: ExperimentBacklogItemsOptions
     const live = foldLiveExposureExperiments(rows);
     if (live.length > 0) {
       const stamp = await readLiveExposureStampEvidence({
-        ...(opts.jobsPath !== undefined ? { jobsPath: opts.jobsPath } : {}),
+        jobsPath,
         liveIds: new Set(live.map((e) => e.id)),
       });
       // The policy-document store sits beside the journal by contract
@@ -1165,6 +1381,40 @@ export async function experimentBacklogItems(opts: ExperimentBacklogItemsOptions
           priority: anomaly.priority,
           ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
         });
+      }
+      // Arm-progress evidence: the expand floor's completedPerArm
+      // counts. The only other producer is the manual
+      // 'phm improve experiment observe <id>' verb, so discover never
+      // saw each arm's distance to allocation.minCompletedPerArm.
+      // The fold runs once, only when the jobs tail already proved
+      // readable — an unreadable outcome window leaves the question
+      // unverifiable and the live-exposure cell already says so.
+      if (stamp.state === 'read') {
+        const outcomeRead = await readRouterOutcomes({ runsDir }).catch(() => null);
+        if (outcomeRead !== null && outcomeRead.state === 'read') {
+          // Latest journaled record per live id supplies the floor —
+          // rows arrive in append order, so the last write wins.
+          const floorById = new Map<string, number>();
+          for (const row of rows) {
+            floorById.set(row.id, row.record.allocation.minCompletedPerArm);
+          }
+          const floors = new Map<string, number>();
+          for (const e of live) {
+            const floor = floorById.get(e.id);
+            if (floor !== undefined) floors.set(e.id, floor);
+          }
+          const progress = foldExperimentArmProgress(outcomeRead.outcomes, floors);
+          for (const a of armProgressAssessments(live, progress, outcomeRead.truncated)) {
+            liveItems.push({
+              id: fixedItemId(a.cell, repo),
+              title: a.title.slice(0, MAX_TITLE_CHARS),
+              prompt: a.prompt,
+              area: 'improve-experiment',
+              priority: a.priority,
+              ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+            });
+          }
+        }
       }
     }
 
