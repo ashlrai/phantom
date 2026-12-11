@@ -375,12 +375,12 @@ describe('unrouted-job join fixes carry --watch on the standalone path', () => {
     // the fix keeps the bare join — pool joins release their probe session and
     // `join --watch` is refused there.
     const pooled = executeNodeFleet('plan', ['--owner', 'acme'], nodes);
-    expect(fixOf(pooled, 'j1')).toBe("No live node belongs to owner 'acme'. Run: phm node join --owner acme");
+    expect(fixOf(pooled, 'j1')).toBe("No live node belongs to owner 'acme'. This store knows: ops. Run: phm node join --owner acme");
 
     // runNodeFleet with rejoinWatch is the standalone CLI path: the same fix
     // ends in --watch so the pasted join also holds the session live.
     const local = runNodeFleet('plan', parseNodeFleetFlags('plan', ['--owner', 'acme']), nodes, () => 'unknown', { rejoinWatch: true });
-    expect(fixOf(local, 'j1')).toBe("No live node belongs to owner 'acme'. Run: phm node join --owner acme --watch");
+    expect(fixOf(local, 'j1')).toBe("No live node belongs to owner 'acme'. This store knows: ops. Run: phm node join --owner acme --watch");
   });
 
   it('status and list carry the same hint; a fix naming no join is untouched', () => {
@@ -428,7 +428,7 @@ describe('unrouted-job join fixes carry --watch on the standalone path', () => {
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], { store })).toBe(0);
-      expect(lines.at(-1)).toContain("job j1 pending — No live node belongs to owner 'acme'. Run: phm node join --owner acme --watch");
+      expect(lines.at(-1)).toContain("job j1 pending — No live node belongs to owner 'acme'. This store knows: ops. Run: phm node join --owner acme --watch");
     } finally { vi.restoreAllMocks(); }
   });
 
@@ -457,6 +457,68 @@ describe('unrouted-job join fixes carry --watch on the standalone path', () => {
       expect(out.split('\n')).toHaveLength(2);
       expect(out).toContain("j2 -> nobody.");
       expect(out).toContain("j3 -> nobody.");
+    } finally { vi.restoreAllMocks(); }
+  });
+});
+
+describe('an unrouted job under a scope no node serves names the scopes the store knows', () => {
+  // `phm node enqueue --owner acmee` (a typo of 'acme') used to answer a fix
+  // that taught `join --owner acmee` — fragmenting the registry — while every
+  // sibling surface (plan's empty note, status/list's empty scope, join's
+  // knownScopes, absent result/withdraw) already names the scopes the store
+  // does know. The first-join route fix now carries the same "This store
+  // knows" clause, so plan, status/list routes and jobs[].route.fix, result
+  // and the enqueue route annotation all print it — and it is advice, never
+  // a refusal: a deliberate new scope still joins exactly as typed.
+  const routeFix = (out: Record<string, unknown>, jobId: string): string | undefined =>
+    (out['routes'] as { jobId: string; fix?: string }[]).find(r => r.jobId === jobId)?.fix;
+
+  it('names node and job scopes beyond the job\'s own owner, sorted and deduped', () => {
+    const nodes = new DriveNodes(new MemoryStore());
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes);
+    // A job-only scope counts too — ownerScopesFromState's definition of
+    // "known" — so 'ops' is named even though no node ever joined it.
+    executeNodeFleet('enqueue', ['--job', 'j-ops', '--owner', 'ops'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acmee'], nodes);
+    const out = executeNodeFleet('plan', ['--owner', 'acmee'], nodes);
+    // The job's own owner is excluded: 'acmee' exists only because j1 does,
+    // so listing it would answer the typo with itself.
+    expect(routeFix(out, 'j1')).toBe("No live node belongs to owner 'acmee'. This store knows: acme, ops. Run: phm node join --owner acmee");
+  });
+
+  it('a store that knows no other scope keeps the bare first-join fix', () => {
+    // Two jobs under one fresh scope: 'acmee' exists only because they do, so
+    // excluding the job's own owner leaves nothing to name — the clause is
+    // absent rather than echoing the scope back.
+    const nodes = new DriveNodes(new MemoryStore());
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acmee'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acmee'], nodes);
+    const out = executeNodeFleet('plan', ['--owner', 'acmee'], nodes);
+    for (const jobId of ['j1', 'j2']) {
+      expect(routeFix(out, jobId), jobId).toBe("No live node belongs to owner 'acmee'. Run: phm node join --owner acmee");
+    }
+  });
+
+  it('the enqueue route annotation and status jobs[].route.fix carry the same clause', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes);
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeFleet('enqueue', ['--job', 'typo-1', '--owner', 'acmee'], { store })).toBe(0);
+      expect(lines.at(-1)).toBe("Enqueued typo-1. No live node belongs to owner 'acmee'. This store knows: acme. Run: phm node join --owner acmee --watch");
+      lines.length = 0;
+      // --json consumers read the same fix on the route object.
+      expect(await cmdNodeFleet('enqueue', ['--job', 'typo-2', '--owner', 'acmee', '--json'], { store })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'enqueue', jobId: 'typo-2', enqueued: true,
+        route: { nodeId: null, fix: "No live node belongs to owner 'acmee'. This store knows: acme. Run: phm node join --owner acmee --watch" } });
+      lines.length = 0;
+      // status inlines the same fix on the job's route field.
+      expect(await cmdNodeFleet('status', ['--owner', 'acmee'], { store })).toBe(0);
+      const jobLine = lines.at(-1)!.split('\n').find(l => l.startsWith('job typo-1'))!;
+      expect(jobLine).toContain("This store knows: acme.");
+      expect(jobLine).toContain('phm node join --owner acmee --watch');
     } finally { vi.restoreAllMocks(); }
   });
 });

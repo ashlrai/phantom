@@ -2096,7 +2096,7 @@ describe('result: read-only owner-scoped outcome', () => {
     expect(executeNodeFleet('result', resultArgs('foreign', 'o'), f.a)).toEqual({ jobId: 'foreign', state: 'absent', asOf: 1000 });
     expect(executeNodeFleet('result', resultArgs('foreign', 'other'), f.a))
       .toEqual({ jobId: 'foreign', state: 'pending', asOf: 1000, enqueuedAt: 1000,
-        fix: "No live node belongs to owner 'other'. Run: phm node join --owner other" });
+        fix: "No live node belongs to owner 'other'. This store knows: o. Run: phm node join --owner other" });
     // Pull the one routable job: running names the node whose live claim can act.
     const claim = f.a.pull(worker)!.claim;
     expect(claim.jobId).toBe('waiting');
