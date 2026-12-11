@@ -208,6 +208,10 @@ function tallyDetail(result: HarnessProposeSyncResult): string {
     ['proposed', result.proposed],
     ['recorded', result.recorded],
     ['refused', result.refused],
+    // The standing OPEN pool depth the pass finished with — recorded=0
+    // against a full pool and recorded=0 against thin evidence are
+    // different readings; absent when the store was unreadable.
+    ['open', result.openHypotheses],
     // Which error-rate evidence scored the clusters: a real lane-health
     // snapshot ('health') or each engine's in-window failure share
     // ('share-fallback') — the two populations are not interchangeable,

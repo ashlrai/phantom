@@ -55,6 +55,9 @@ describe('learn propose sync: daemon cadence feed', () => {
     expect(first.proposed).toBeGreaterThan(0);
     expect(first.recorded).toBe(first.proposed);
     expect(first.refused).toBe(0);
+    // The OPEN pool depth the pass finished with — this pass's own
+    // accepted hypotheses included, read back from the real store.
+    expect(first.openHypotheses).toBe(first.recorded);
     // The fold's per-source read states ride the result for the pass journal.
     expect(first.sources?.jobs).toEqual({ state: 'read', truncated: false });
     expect(first.sources?.dispatchEvents).toEqual({ state: 'missing', truncated: false });
@@ -79,6 +82,10 @@ describe('learn propose sync: daemon cadence feed', () => {
     expect(second.proposed).toBe(first.proposed);
     expect(second.recorded).toBe(0);
     expect(second.refused).toBe(second.proposed);
+    // Every re-derived hypothesis was refused 'already recorded': the
+    // standing pool is unchanged — recorded=0 against a full pool, not
+    // against thin evidence.
+    expect(second.openHypotheses).toBe(first.recorded);
     expect(loadHarnessState().hypotheses).toHaveLength(first.recorded);
   });
 
@@ -88,7 +95,30 @@ describe('learn propose sync: daemon cadence feed', () => {
     expect(res.jobs).toBe(0);
     expect(res.proposed).toBe(0);
     expect(res.recorded).toBe(0);
+    // No store exists: the empty registry is the honest empty pool — 0,
+    // never null and never a guessed count.
+    expect(res.openHypotheses).toBe(0);
     expect(existsSync(harnessDir())).toBe(false);
+  });
+
+  it('reports the OPEN pool depth through the openCount seam, null when unobserved', async () => {
+    const measured = await syncHarnessProposals({
+      now: () => NOW, propose: proposeFrom(LEDGER, NOW), openCount: () => 7,
+    });
+    expect(measured.state).toBe('ok');
+    expect(measured.openHypotheses).toBe(7);
+    // A throwing or absent-reading store is unknown, never a guessed count.
+    const dark = await syncHarnessProposals({
+      now: () => NOW, propose: proposeFrom(LEDGER, NOW), openCount: () => null,
+    });
+    expect(dark.state).toBe('ok');
+    expect(dark.openHypotheses).toBeNull();
+    const throwing = await syncHarnessProposals({
+      now: () => NOW, propose: proposeFrom(LEDGER, NOW),
+      openCount: () => { throw new Error('store exploded'); },
+    });
+    expect(throwing.state).toBe('ok');
+    expect(throwing.openHypotheses).toBeNull();
   });
 
   it('counts record refusals without failing the pass', async () => {
