@@ -813,6 +813,7 @@
 /test/improve-lost-launch-backlog.test.ts @masonwyatt23
 /test/improve-market-posture-backlog.test.ts @masonwyatt23
 /test/improve-market-ranking-backlog.test.ts @masonwyatt23
+/test/improve-market-view-calibration-backlog.test.ts @masonwyatt23
 /test/improve-measure-sync.test.ts @masonwyatt23
 /test/improve-memory-backlog.test.ts @masonwyatt23
 /test/improve-merge-bisect-backlog.test.ts @masonwyatt23
@@ -1717,6 +1718,7 @@
 /test/router-market-move-outcomes.test.ts @masonwyatt23
 /test/router-market-reason-outcomes.test.ts @masonwyatt23
 /test/router-market-reject-outcomes.test.ts @masonwyatt23
+/test/router-market-view-calibration.test.ts @masonwyatt23
 /test/router-market-view-outcomes.test.ts @masonwyatt23
 /test/router-merge-queue-reason-outcomes.test.ts @masonwyatt23
 /test/router-merge-signal-outcomes.test.ts @masonwyatt23

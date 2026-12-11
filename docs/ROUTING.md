@@ -1610,7 +1610,21 @@ signal by signal in declaration order — `yield_rate`,
 cells alphabetically, capped at 48; the block covers the whole
 retained window, not just the `--limit` page, and stays empty
 when no retained outcome's standing decision recorded a market
-view for the lane that ran it.
+view for the lane that ran it. The same `market_view` pairs feed
+a per-lane calibration check the pooled bands cannot see:
+`foldMarketViewCalibration`
+(`src/core/router/market-view-calibration.ts`) scores each
+lane's recorded `yield_rate`/`empty_rate` against the realized
+held-merge/empty verdicts of the jobs that lane ran — Brier
+score plus signed mean gap per lane — and the
+market-view-calibration backlog feed
+(`marketViewCalibrationBacklogItems` in
+`src/core/improve/discover.ts`) turns a lane whose estimate is
+materially biased (the scored-pair floor plus the absolute gap
+bar, bias wide enough to reorder `choose()`'s eligible-lane
+sort) into self-improvement work, so a lane the market keeps
+ranking on a wrong signal becomes a queue item rather than
+silently skewing every close ranking.
 The report's `merge_signals` block is the same rollup for the
 merge queue's own per-PR signals:
 `foldMergeSignalOutcomes` (`src/core/router/merge-signal-outcomes.ts`)
