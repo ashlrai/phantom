@@ -1,8 +1,9 @@
 /**
  * `phm channels` (no verb) — one row per messaging channel the owner can reach
  * the Leader on: is it connected, when did it last carry a message each way,
- * how busy was it in the last 24 h, how many senders are verified, and the one
- * plain next step when it is not connected.
+ * how busy was it in the last 24 h, how many sends are still queued outbound,
+ * how many senders are verified, and the one plain next step when it is not
+ * connected.
  *
  * No second registry: the channel list is RECEIVER_CHANNELS (channel-envelope),
  * the inbox channels' setup state is `buildChannelsStatus` (channels.ts), and
@@ -150,6 +151,19 @@ function lastOutboundAcross(facts: ChannelFacts, channel: ReceiverChannel, dedic
   return receipt !== null && Date.parse(receipt) > Date.parse(dedicated) ? receipt : dedicated;
 }
 
+/**
+ * Queued outbound on the channel's `phm channels status` ledger — the same
+ * `ChannelsStatus` read this overview already folds in for `received` and
+ * `lastSeenAt`, so the count costs no extra IO. 'unknown' when the ledger
+ * has no row for the channel (Slack is a relay channel outside
+ * INBOUND_CHANNELS and keeps its unconfirmed send attempts on a different
+ * ledger — `phm channels slack status`) or when the row's own pending read
+ * could not prove a count; never a guessed 0.
+ */
+function pendingOutboundOf(facts: ChannelFacts, channel: ReceiverChannel): Unknowable<number> {
+  return facts.status.channels.find((r) => r.kind === channel)?.pendingOutbound ?? 'unknown';
+}
+
 function within24h(times: Unknowable<string[]>, nowMs: number, parse: (t: string) => number = Date.parse): Unknowable<number> {
   if (times === 'unknown') return 'unknown';
   return times.filter((t) => { const ms = parse(t); return Number.isFinite(ms) && ms <= nowMs && nowMs - ms < DAY_MS; }).length;
@@ -253,6 +267,7 @@ function relayRow(channel: ChannelName, facts: ChannelFacts, nowMs: number): Cha
     lastInboundAt: newest(relay.inbound),
     lastOutboundAt: lastOutboundAcross(facts, channel, newest(relay.replies)),
     messages24h: within24h(relay.inbound, nowMs),
+    pendingOutbound: pendingOutboundOf(facts, channel),
     ...(relay24hIsFloor(relay.inbound, relay.inboundOmitted, nowMs) ? { messages24hFloor: true as const } : {}),
     verifiedSenders: facts.verified[channel],
     address: maskAddress(facts.addresses[channel]),
@@ -291,8 +306,8 @@ export function buildChannelsOverview(facts: ChannelFacts): ChannelsOverview {
     if (!row) {
       rows.push({
         channel, label: LABELS[channel], state: 'unknown', reason: 'no status reader for this channel',
-        lastInboundAt: 'unknown', lastOutboundAt: 'unknown', messages24h: 'unknown', verifiedSenders: 'unknown',
-        address: null, next: null,
+        lastInboundAt: 'unknown', lastOutboundAt: 'unknown', messages24h: 'unknown', pendingOutbound: 'unknown',
+        verifiedSenders: 'unknown', address: null, next: null,
       });
       continue;
     }
@@ -328,6 +343,7 @@ export function buildChannelsOverview(facts: ChannelFacts): ChannelsOverview {
       // page and cli have no owner-channel receipts, so they stay unknown.
       lastOutboundAt: provenOutboundAt(facts, channel) ?? 'unknown',
       messages24h: facts.inbox === null ? 'unknown' : within24h(inboxBy.get(channel) ?? [], nowMs, parseInboxAt),
+      pendingOutbound: row.pendingOutbound,
       ...(inbox24hFloor ? { messages24hFloor: true as const } : {}),
       // Only channels inside the receipts vocabulary can have an outbound
       // the bounded tail failed to observe — mobile, page and cli have no

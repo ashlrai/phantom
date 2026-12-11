@@ -39,6 +39,12 @@ mobile, desktop, page, cli.
   `enabled:false` — the pause `phm comms cycle` and `phm comms email-cycle`
   honor — and the row then carries `paused: true` plus the resume step as
   `next`, so a paused channel never reports ready or `connected`.
+- The bare `phm channels` overview (`phantom.channels.v1`, also GET
+  `/api/channels` and both MCP channel-matrix tools) carries each row's
+  `pendingOutbound` — the queued-outbound count folded from the same
+  `ChannelsStatus` ledger `status` reports, measured or `unknown` when the
+  ledger has no row for the channel (Slack keeps no queue ledger on this
+  surface; its unconfirmed send attempts stay under `slack status`).
 - `cli`, `desktop`, and `page` are built in — `add` writes nothing and reports
   the existing path. `mobile` points at the `~/.ashlr/verse-remote.json`
   gateway file; it is never written by this command.

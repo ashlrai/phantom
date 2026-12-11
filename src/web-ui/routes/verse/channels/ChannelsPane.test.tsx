@@ -15,8 +15,8 @@ const NOW = Date.parse('2026-11-17T18:00:00.000Z');
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 
 const row = (patch: Partial<ChannelOverviewRow> & Pick<ChannelOverviewRow, 'channel' | 'label'>): ChannelOverviewRow => ({
-  state: 'connected', reason: null, lastInboundAt: ago(5), lastOutboundAt: 'unknown', messages24h: 3, verifiedSenders: 1,
-  address: null, next: null, ...patch,
+  state: 'connected', reason: null, lastInboundAt: ago(5), lastOutboundAt: 'unknown', messages24h: 3, pendingOutbound: 0,
+  verifiedSenders: 1, address: null, next: null, ...patch,
 });
 
 // The server already sorted failing first; the pane must keep its order.
@@ -25,7 +25,7 @@ const fixture: ChannelsOverview = {
   counts: { connected: 2, 'not-set-up': 1, failing: 1, unknown: 1 },
   channels: [
     row({ channel: 'slack', label: 'Slack', state: 'failing', reason: 'slack bridge process not running', address: '*****ABCD',
-      lastOutboundAt: ago(120), next: 'start the bridge: `phm channels slack run --seconds 300`' }),
+      pendingOutbound: 'unknown', lastOutboundAt: ago(120), next: 'start the bridge: `phm channels slack run --seconds 300`' }),
     row({ channel: 'imessage', label: 'iMessage', state: 'unknown', reason: 'imessage bridge process liveness unverifiable',
       lastInboundAt: 'unknown', messages24h: 'unknown', address: '********4567', next: 'run `phm fleet channel-health` for the detail' }),
     row({ channel: 'email', label: 'Email', state: 'not-set-up', lastInboundAt: null, messages24h: 0, verifiedSenders: 0,
@@ -61,6 +61,9 @@ describe.each([['desktop', 1280], ['phone', 390]])('Channels pane at %s width (%
 
     const slack = within(cards[0]!);
     expect(slack.getByText('slack bridge process not running')).toBeInTheDocument();
+    expect(slack.getByText('Pending out')).toBeInTheDocument();
+    // Slack keeps no queue ledger on this surface — the count reads unknown.
+    expect(slack.getByText('unknown')).toBeInTheDocument();
     expect(slack.getByText('5m ago')).toBeInTheDocument();
     expect(slack.getByText('2h ago')).toBeInTheDocument();
     expect(slack.getByText('*****ABCD')).toBeInTheDocument();
