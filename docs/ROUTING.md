@@ -4144,7 +4144,12 @@ convention first, else the body's declared "Agent used:" line; `null`
 rendered as
 `unattributed`, `model` the seat's single declared model aside when
 every in-window row recorded the same one, else `null`) with its PR count, `reverted`/`kept`/`unknown` revert
-verdict counts, its `closed` count of outside PRs closed without
+verdict counts (a merge's standing verdict is verifiable only against
+default-branch history, so a row journaled `baseIsDefault: false` —
+recorded evidence it merged into a non-default branch — tallies
+`unknown` rather than `kept`; a standing 'yes' revert still counts
+`reverted`, and `baseIsDefault: null` keeps the journaled verdict,
+absent evidence never reclassifying recorded evidence), its `closed` count of outside PRs closed without
 merging (a close→reopen→merge lifecycle's stale closure never counts —
 a same-key in-window merge stamped at or after the close supersedes
 it; gh records no who-or-why on a close, so `closed` is honest
