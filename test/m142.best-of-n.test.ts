@@ -269,33 +269,31 @@ describe('M142 — durable candidate run observation', () => {
         runOutputPersistence: { enabled: true },
       },
     } as never;
-    // Native Windows measured ~21.8 s for the redundant first execution.
-    // Seed its completed observation independently through the same real
-    // storage primitives; the positive test above covers dispatch + refresh.
-    // claimRunOutputStream secures the fresh root, directory and stream.
+    // Seed retained output through the real private writer, without a second
+    // claim/lock lifecycle (the positive test above covers claim + dispatch).
+    // End the sink before saveRun so it secures the fresh root and stream and
+    // drains the buffered log; chmod alone cannot protect a Windows DACL.
     markPhase('before-seed-import');
     const { saveRun, loadRun } = await import('../src/core/run/orchestrator.js');
-    const { claimRunOutputStream, releaseRunOutputStreamClaim } = await import('../src/core/run/streaming.js');
+    const { fileSink } = await import('../src/core/run/streaming.js');
     markPhase('after-seed-import');
-    const claim = claimRunOutputStream(runId);
-    expect(claim).toBeDefined();
+    const seedSink = fileSink(runId);
+    seedSink({ kind: 'log', text: 'original candidate output', ts: new Date().toISOString() });
+    seedSink.end?.();
+    markPhase('after-seed-sink');
     const completed = terminalCandidateState(runId);
     completed.goal = 'Best-of-N candidate 1';
     completed.tasks[0]!.goal = 'Candidate task 1';
     completed.steps[0]!.summary = '[REDACTED]';
     saveRun(completed);
+    markPhase('after-seed-save');
     const persisted = loadRun(runId);
+    markPhase('after-seed-load');
     expect(persisted).toMatchObject({ id: runId, status: 'done', result: 'safe terminal result' });
     const beforeState = JSON.stringify(persisted);
     const statePath = join(stateRoot, 'runs', `${runId}.json`);
     const beforeStateBytes = readFileSync(statePath);
     const streamPath = join(stateRoot, 'run-streams', `${runId}.log`);
-    // Seed retained output in the natively secured claimed stream; r+
-    // refuses to create a missing stream and preserves its secured custody.
-    writeFileSync(streamPath, '{"kind":"log","text":"original candidate output"}\n', { flag: 'r+' });
-    releaseRunOutputStreamClaim(claim!);
-    // Replay must collide with retained bytes, not a live fixture claim lock.
-    expect(existsSync(`${streamPath}.active.lock`)).toBe(false);
     const beforeStream = readFileSync(streamPath);
     markPhase('after-stream-seed');
     expect(beforeStream.toString('utf8')).toContain('original candidate output');
