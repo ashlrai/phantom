@@ -193,6 +193,29 @@ describe('phm agents messages', () => {
       .toEqual({ ok: false, error: '--key takes a v2 claim key (repo:, path:, queue: or pr:).' });
   });
 
+  it('the --repo filter keeps only bodies provably scoped to that repo', () => {
+    const root = store([
+      [T0, 'leader', 'claude', { kind: 'work.post', jobId: 'RQ-REP1', title: 'Parser fix', repo: 'a/b',
+        claimKeys: ['repo:a/b', 'queue:peer-work-abc'] }],
+      [T0 + 1_000, 'claude', 'leader', { kind: 'work.claim', claimKey: 'path:a/b:src/**', token: 'tok-1' }],
+      [T0 + 2_000, 'codex', 'leader', { kind: 'work.release', claimKey: 'queue:peer-work-abc', token: 'tok-2', outcome: 'released' }],
+      [T0 + 3_000, 'leader', 'claude', { kind: 'work.post', jobId: 'RQ-REP2', title: 'Other', repo: 'c/d', claimKeys: ['repo:c/d'] }],
+      // A repo-shaped string in free text is not a declaration.
+      [T0 + 4_000, 'leader', 'claude', { text: 'chat about a/b' }],
+    ]);
+    const rows = (input: AgentsMessagesFlags) => read(root, input).messages!.map(m => `${m.from}->${m.to}`);
+    // a/b keeps the post's own repo slug and the path:-scoped claim key; the
+    // queue:-only release, another repo's post and repo-less mail never match.
+    expect(rows({ repo: 'a/b' })).toEqual(['lane:claude->leader', 'leader->lane:claude']);
+    expect(rows({ repo: 'A/B' })).toEqual(['lane:claude->leader', 'leader->lane:claude']);
+    expect(read(root, { repo: 'c/d' }).matched).toBe(1);
+    expect(read(root, { repo: 'never/posted' })).toMatchObject({ matched: 0, messages: [] });
+    // --repo composes with the other filters on the same matched set.
+    expect(rows({ repo: 'a/b', from: 'claude' })).toEqual(['lane:claude->leader']);
+    expect(readAgentsMessages({ repo: 'not-a-repo' }, { root, now: () => NOW }))
+      .toEqual({ ok: false, error: '--repo takes an owner/name repo slug.' });
+  });
+
   it('aggregates edge weights per node pair over the whole window, keeping the last 5 summaries', () => {
     const many: Said[] = Array.from({ length: 7 }, (_, i): Said => [T0 + i * 1_000, 'claude', 'RQ-ONE', { text: `step ${i}` }]);
     // Two labels the map does not draw pool under one unknown line.
@@ -290,9 +313,13 @@ describe('phm agents messages', () => {
     expect(byResult).toMatchObject({ handled: true, status: 200, body: { matched: 0 } });
     const byKey = await call(`${AGENT_MESSAGES_PATH}?key=repo%3Aashlrai%2Fphantom`);
     expect(byKey).toMatchObject({ handled: true, status: 200, body: { matched: 0 } });
+    const byRepo = await call(`${AGENT_MESSAGES_PATH}?repo=a%2Fb`);
+    expect(byRepo).toMatchObject({ handled: true, status: 200, body: { matched: 0 } });
     expect((await call(`${AGENT_MESSAGES_PATH}?bogus=1`)).status).toBe(400);
     expect((await call(`${AGENT_MESSAGES_PATH}?key=not-a-key`)).status).toBe(400);
     expect((await call(`${AGENT_MESSAGES_PATH}?key=repo%3Aa%2Fb&key=repo%3Ac%2Fd`)).status).toBe(400);
+    expect((await call(`${AGENT_MESSAGES_PATH}?repo=not-a-repo`)).status).toBe(400);
+    expect((await call(`${AGENT_MESSAGES_PATH}?repo=a%2Fb&repo=c%2Fd`)).status).toBe(400);
     expect((await call(`${AGENT_MESSAGES_PATH}?id=has%20space`)).status).toBe(400);
     expect((await call(`${AGENT_MESSAGES_PATH}?to=has%20space`)).status).toBe(400);
     expect((await call(`${AGENT_MESSAGES_PATH}?bodyKind=has%20space`)).status).toBe(400);

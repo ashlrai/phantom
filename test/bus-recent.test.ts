@@ -163,6 +163,33 @@ describe('phm bus recent', () => {
       .toEqual({ ok: false, error: '--key takes a v2 claim key (repo:, path:, queue: or pr:).' });
   });
 
+  it('the repo filter keeps only bodies provably scoped to that repo', () => {
+    const root = store();
+    const post = (id: string, at: number, body: Record<string, unknown>) =>
+      expect(appendBusInbox({ id, from: 'claude', to: 'leader', priority: 'P2', ttl: 86_400_000, body },
+        { root, now: () => at }).status).toBe('posted');
+    post('r1', T0, { kind: 'work.post', jobId: 'RQ-REP1', title: 'ship it', repo: 'a/b',
+      claimKeys: ['repo:a/b', 'queue:peer-work-abc'] });
+    post('r2', T0 + 1_000, { kind: 'work.claim', claimKey: 'path:a/b:src/**', token: 'tok-1' });
+    post('r3', T0 + 2_000, { kind: 'work.release', claimKey: 'queue:peer-work-abc', token: 'tok-2', outcome: 'released' });
+    post('r4', T0 + 3_000, { kind: 'work.post', jobId: 'RQ-REP2', title: 'other', repo: 'c/d', claimKeys: ['repo:c/d'] });
+    post('r5', T0 + 4_000, { text: 'chat about a/b' });
+    // a/b keeps the post's own repo slug and the path:-scoped claim key; the
+    // queue:-only release, another repo's post and repo-less mail never match.
+    expect(readBusRecent({ repo: 'a/b' }, { root, now: () => NOW }))
+      .toMatchObject({ ok: true, result: { matched: 2 } });
+    expect(readBusRecent({ repo: 'A/B' }, { root, now: () => NOW }))
+      .toMatchObject({ ok: true, result: { matched: 2 } });
+    expect(readBusRecent({ repo: 'c/d' }, { root, now: () => NOW }))
+      .toMatchObject({ ok: true, result: { matched: 1 } });
+    expect(readBusRecent({ repo: 'never/posted' }, { root, now: () => NOW }))
+      .toMatchObject({ ok: true, result: { matched: 0, messages: [] } });
+    // A malformed repo slug is a usage error, never a silent empty page —
+    // the same refusal every other bus read's repo filter gives.
+    expect(readBusRecent({ repo: 'not-a-repo' }, { root, now: () => NOW }))
+      .toEqual({ ok: false, error: '--repo takes an owner/name repo slug.' });
+  });
+
   it('reports the true filtered total as matched and counts damaged rows as skipped', () => {
     const root = store([[T0, 'leader', 'claude', 'first'], [T0 + 1_000, 'claude', 'leader', 'second'], [T0 + 2_000, 'codex', 'claude', 'third']]);
     // matched counts every filter-kept row, not only the listed page.

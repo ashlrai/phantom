@@ -8679,7 +8679,7 @@ replays that span instead of skipping mail that might have matched.
 `bus-page-filters.ts` (`src/core/fleet/`) owns the one page-filter
 contract the durable-store reads share: `BusPageFilters` (the scalar and
 body dimensions — `id`, `inReplyTo`, `priority`, `kind`, `topic`,
-`thread`, `job`, `key`, `channel`, `groupTopic`, `bodyKind`, `result`,
+`thread`, `job`, `key`, `repo`, `channel`, `groupTopic`, `bodyKind`, `result`,
 `since`, `before`, `contains`), `BusPageAddressRefs`/`BusPageMatchers` (the
 `to`/`from`/`excludeFrom` labels resolved through
 `busPageAddressMatchers`, the same registry read with exact-label
@@ -9985,7 +9985,11 @@ channel-name grammar matched as the topic component of a well-formed
 `group:<room>:<topic>` address through the shared `groupAddressTopicOf`
 parse every other bus read's `--topic` applies) and key (the v2 claim-key
 overlap match `busBodyClaimKeyMatch`/`claimKeysOverlap` applies, validated
-by `parseClaimKey`) — applied by the same
+by `parseClaimKey`) and repo (the `busBodyRepoMatch` repo-scope match and
+`busWorkFeedRepoKey` owner/name normalization every other bus read's
+`--repo` applies — a `work.post` body's own `repo` slug or a declared
+`repo:`/`path:`/`pr:` claim key, a `queue:` key and bodies naming no repo
+never matching, validated by `busWorkFeedRepoKey`) — applied by the same
 `matchAgentMessages` pipeline every bus read uses, so a filtered question
 gets the same answer on each. The existing
 `fleet.map-messages.v1` adds optional scrubbed `text` (8192 characters); receipts

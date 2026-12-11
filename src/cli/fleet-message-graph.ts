@@ -2,7 +2,7 @@
 import { parseAgentMessagesQuery, parseSince } from '../core/fleet/agent-messages.js';
 import { formatMessageGraphText, readMessageGraph } from '../core/fleet/message-graph.js';
 
-const usage = `Usage: phm fleet message-graph [--json] [--since <10m|2h|1d|ISO>] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>]
+const usage = `Usage: phm fleet message-graph [--json] [--since <10m|2h|1d|ISO>] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--repo <owner/name>]
 
 Recent agent messages as lines between organizations (default: the last 15
 minutes). Each line lists the agents behind it with message counts and the
@@ -20,7 +20,7 @@ const FILTER_FLAGS: Record<string, string> = {
   '--agent': 'agent', '--with': 'with', '--kind': 'kind', '--priority': 'priority',
   '--job': 'job', '--thread': 'thread', '--channel': 'channel', '--topic': 'topic', '--contains': 'contains',
   '--from': 'from', '--exclude-from': 'excludeFrom', '--to': 'to',
-  '--in-reply-to': 'inReplyTo', '--id': 'id', '--body-kind': 'bodyKind', '--result': 'result', '--key': 'key',
+  '--in-reply-to': 'inReplyTo', '--id': 'id', '--body-kind': 'bodyKind', '--result': 'result', '--key': 'key', '--repo': 'repo',
 };
 
 export async function cmdFleetMessageGraph(args: string[]): Promise<number> {

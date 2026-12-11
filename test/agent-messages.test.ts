@@ -1049,6 +1049,49 @@ describe('phm messages projection', () => {
     }
   });
 
+  it('filters to the messages whose body provably scopes to --repo', () => {
+    const root = store();
+    // The same busBodyRepoMatch verdict every other bus read's repo filter
+    // applies: a work.post's own repo slug or any declared repo:/path:/pr:
+    // claim key scopes the body; a queue: key and a body naming no repo
+    // never match.
+    post(root, T0, { id: 'rp1', from: 'agent:planner', to: 'agent:worker-1',
+      body: { kind: 'work.post', jobId: 'RQ-REPO1', title: 'Parser fix', repo: 'ashlrai/phantom',
+        claimKeys: ['repo:ashlrai/phantom', 'path:ashlrai/phantom:src/**', 'queue:peer-work-abc'] } });
+    post(root, T0 + 1_000, { id: 'rp2', from: 'agent:worker-1', to: 'agent:planner',
+      body: { kind: 'work.claim', claimKey: 'path:ashlrai/phantom:src/core/**', token: 'tok-1' } });
+    post(root, T0 + 2_000, { id: 'rp3', from: 'agent:worker-1', to: 'agent:planner',
+      body: { kind: 'work.release', claimKey: 'queue:peer-work-abc', token: 'tok-1', outcome: 'released' } });
+    post(root, T0 + 3_000, { id: 'rp4', from: 'agent:planner', to: 'agent:worker-2',
+      body: { kind: 'work.post', jobId: 'RQ-REPO2', title: 'Other repo', repo: 'other/repo',
+        claimKeys: ['repo:other/repo'] } });
+    post(root, T0 + 4_000, { id: 'rp5', from: 'agent:planner', to: 'agent:worker-1',
+      body: { kind: 'note', text: 'chat about ashlrai/phantom' } });
+    // The post's own repo slug and the path:-scoped claim key match; the
+    // queue:-only release, another repo's post and repo-less mail never do.
+    expect(read(root, { repo: 'ashlrai/phantom' }).messages.map(m => m.id)).toEqual(['rp2', 'rp1']);
+    // Repo names compare case-insensitively, the same verdict every other
+    // bus read's repo filter reports.
+    expect(read(root, { repo: 'Ashlrai/Phantom' }).messages.map(m => m.id)).toEqual(['rp2', 'rp1']);
+    expect(read(root, { repo: 'other/repo' }).messages.map(m => m.id)).toEqual(['rp4']);
+    expect(read(root, { repo: 'never/posted' })).toMatchObject({ matched: 0, messages: [] });
+    // --repo composes with the other filters; matched counts only the rows
+    // every filter accepts and limit caps the page, not the count.
+    expect(read(root, { repo: 'ashlrai/phantom', job: 'RQ-REPO1' }).messages.map(m => m.id)).toEqual(['rp1']);
+    expect(read(root, { repo: 'ashlrai/phantom', kind: 'reply' })).toMatchObject({ matched: 0, messages: [] });
+    expect(read(root, { repo: 'ashlrai/phantom', limit: 1 }))
+      .toMatchObject({ matched: 2, messages: [{ id: 'rp2' }] });
+  });
+
+  it('parses --repo against the owner/name slug grammar and refuses anything else', () => {
+    expect(parseAgentMessagesQuery({ repo: 'ashlrai/phantom' })).toEqual({ ok: true, query: { repo: 'ashlrai/phantom' } });
+    expect(parseAgentMessagesQuery({ repo: 'Ashlrai/Phantom', kind: 'reply', limit: '5' }))
+      .toEqual({ ok: true, query: { repo: 'ashlrai/phantom', kind: 'reply', limit: 5 } });
+    for (const bad of ['', 'not-a-repo', 'a/b/c', 'has space', 'a/', '/b', 'x'.repeat(300)]) {
+      expect(parseAgentMessagesQuery({ repo: bad }).ok).toBe(false);
+    }
+  });
+
   it('serves the same read at GET /api/verse/agent-bus/messages', async () => {
     const calls: unknown[] = [];
     const api = createAgentBusApi({ messages: query => { calls.push(query); return { schema: 'agent-messages.v1', source: 'missing', messages: [], matched: 0, omitted: 0, skipped: 0 }; } });
@@ -1059,11 +1102,11 @@ describe('phm messages projection', () => {
       const handled = await api(ctx, { url, headers: {} } as never, res, url.split('?')[0]!, 'GET');
       return { handled, status: status || (res as { statusCode: number }).statusCode, body };
     };
-    const ok = await send('/api/verse/agent-bus/messages?since=1704067200000&before=1704153600000&agent=claude&kind=ask&priority=P0&job=RQ-JOB1&thread=t-1&channel=eng&topic=general&contains=parser%20fix&from=atlas&excludeFrom=grok&inReplyTo=m-1&id=m-2&bodyKind=work.post&result=failed&key=repo%3Aashlrai%2Fphantom&limit=5');
+    const ok = await send('/api/verse/agent-bus/messages?since=1704067200000&before=1704153600000&agent=claude&kind=ask&priority=P0&job=RQ-JOB1&thread=t-1&channel=eng&topic=general&contains=parser%20fix&from=atlas&excludeFrom=grok&inReplyTo=m-1&id=m-2&bodyKind=work.post&result=failed&key=repo%3Aashlrai%2Fphantom&repo=ashlrai%2Fphantom&limit=5');
     expect(ok.handled).toBe(true);
     expect(ok.status).toBe(200);
     expect(JSON.parse(ok.body)).toMatchObject({ schema: 'agent-messages.v1' });
-    expect(calls).toEqual([{ kind: 'ask', priority: 'P0', job: 'RQ-JOB1', thread: 't-1', channel: 'eng', topic: 'general', contains: 'parser fix', since: 1704067200000, before: 1704153600000, agent: 'claude', limit: 5, from: 'atlas', excludeFrom: 'grok', inReplyTo: 'm-1', id: 'm-2', bodyKind: 'work.post', result: 'failed', key: 'repo:ashlrai/phantom' }]);
+    expect(calls).toEqual([{ kind: 'ask', priority: 'P0', job: 'RQ-JOB1', thread: 't-1', channel: 'eng', topic: 'general', contains: 'parser fix', since: 1704067200000, before: 1704153600000, agent: 'claude', limit: 5, from: 'atlas', excludeFrom: 'grok', inReplyTo: 'm-1', id: 'm-2', bodyKind: 'work.post', result: 'failed', key: 'repo:ashlrai/phantom', repo: 'ashlrai/phantom' }]);
     expect((await send('/api/verse/agent-bus/messages?limit=0')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?topic=has%20space')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?kind=chatter')).status).toBe(400);
@@ -1081,6 +1124,8 @@ describe('phm messages projection', () => {
     expect((await send('/api/verse/agent-bus/messages?result=released')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?key=not-a-key')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?key=repo%3Aa%2Fb&key=repo%3Ac%2Fd')).status).toBe(400);
+    expect((await send('/api/verse/agent-bus/messages?repo=not-a-repo')).status).toBe(400);
+    expect((await send('/api/verse/agent-bus/messages?repo=a%2Fb&repo=c%2Fd')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?id=a&id=b')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?from=a&from=b')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?excludeFrom=a&excludeFrom=b')).status).toBe(400);

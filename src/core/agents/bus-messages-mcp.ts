@@ -43,7 +43,9 @@
  * filter applies — `contains` the bounded needle `busReadContains`
  * normalizes, `key` the v2 claim key `parseClaimKey` validates — wider
  * than the printable-label bound since a `path:` glob may carry spaces
- * — and `limit` an integer in 1–1024 (the projection's own
+ * — `repo` the `owner/name` slug `busWorkFeedRepoKey` normalizes, the
+ * same repo-scope match every other bus read's `repo` filter applies —
+ * and `limit` an integer in 1–1024 (the projection's own
  * default of 50 applies when absent). Unknown keys, wrong types,
  * caller roots and malformed values are all refused before the store
  * is touched.
@@ -68,6 +70,7 @@ import {
 import { WORK_RESULT_OUTCOMES, parseClaimKey } from './bus-v2-schema.js';
 import { agentChannelNameSchema } from './bus-identity.js';
 import { busReadContains } from './bus-unified.js';
+import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 
 /** The printable-label rule `agent`, `with`, `job`, `thread`, `from`, `excludeFrom`, `inReplyTo`, `id`, `bodyKind` and `to` share. */
@@ -75,7 +78,7 @@ const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const MESSAGE_KEYS = new Set([
   'since', 'before', 'agent', 'with', 'kind', 'priority', 'job', 'thread',
-  'contains', 'from', 'excludeFrom', 'inReplyTo', 'channel', 'topic', 'id', 'bodyKind', 'to', 'result', 'key', 'limit',
+  'contains', 'from', 'excludeFrom', 'inReplyTo', 'channel', 'topic', 'id', 'bodyKind', 'to', 'result', 'key', 'repo', 'limit',
 ]);
 const LABEL_KEYS = ['job', 'thread', 'from', 'excludeFrom', 'inReplyTo', 'id', 'bodyKind', 'to'] as const;
 
@@ -175,6 +178,18 @@ export function parseAgentBusMessagesArgs(args: Record<string, unknown>): AgentB
     // key filter apply.
     if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
     query.key = key;
+  }
+  const repo = args.repo;
+  if (repo !== undefined) {
+    // The owner/name slug grammar `busWorkFeedRepoKey` owns — the same
+    // normalization every bus read's `repo` filter applies; a malformed
+    // value is refused before the store is touched, never a silently
+    // emptied page — the same verdict `parseAgentMessagesQuery` and the
+    // other bus reads' repo filters validate.
+    if (typeof repo !== 'string') return null;
+    const normalized = busWorkFeedRepoKey(repo);
+    if (normalized === undefined) return null;
+    query.repo = normalized;
   }
   const limit = args.limit;
   if (limit !== undefined) {

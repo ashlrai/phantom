@@ -127,10 +127,20 @@ whose body declares a claim key overlapping that v2 claim key — the same
 own `claimKey` matches, every other body kind and a body declaring no key
 never does, so "which of the fleet's traffic touches this repo, path,
 queue or pull request" is one filtered read of the whole fleet timeline —
+`--repo <owner/name>` for only the messages whose body provably scopes to
+that one repo — a `work.post` body's own `repo` slug equal
+case-insensitively, or any claim key the body declares repo-scoped to it
+(a `repo:`, `path:` or `pr:` key; a `queue:` key names no repo and never
+matches) — the same `busBodyRepoMatch` verdict and `busWorkFeedRepoKey`
+normalization `comms bus read|watch --repo`, `fleet bus-follow --repo`,
+`fleet_bus_inbox`'s `repo`, `agents bus inbox --repo`, the work feed's
+`--repo` and `phm fleet edges --repo` apply, so "which of the fleet's
+traffic concerns this repo" is one filtered read of the whole fleet
+timeline, bodies naming no repo never matching —
 `--limit <n>`)
 or GET `/api/verse/agent-bus/messages` with the same
 `since`, `before`, `agent`, `with`, `kind`, `priority`, `job`, `thread`, `channel`,
-`topic`, `contains`, `from`, `excludeFrom`, `inReplyTo`, `id`, `bodyKind`, `to`, `result`, `key` and `limit` params. Both return `agent-messages.v1`: newest
+`topic`, `contains`, `from`, `excludeFrom`, `inReplyTo`, `id`, `bodyKind`, `to`, `result`, `key`, `repo` and `limit` params. Both return `agent-messages.v1`: newest
 first, each with `id`, `ts`, `priority` (the envelope's P0–P3 band, the
 same band `comms bus read --priority` filters on), `from` and `to` (name and lane, lane `null` when
 unknown), `kind` (ask, reply, handoff, status, blocker), a scrubbed one-line
