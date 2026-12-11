@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdImprove } from '../src/cli/improve.js';
-import { observeExperiment, EXPERIMENT_OBSERVE_SCHEMA } from '../src/core/improve/experiment-observe.js';
+import { observeExperiment, experimentObservedDelta, normalizeExperimentMetricName, EXPERIMENT_OBSERVE_SCHEMA, type ExperimentArmEvidence } from '../src/core/improve/experiment-observe.js';
 import {
   advanceExperiment,
   experimentJournalPath,
@@ -60,9 +60,8 @@ const RECEIPT = {
 const SHADOW_OK = { windowComplete: true, guardrailBreaches: 0, observedDelta: 0.02 };
 
 /** Journal the fixture experiment to 'canary' — live exposure, candidatePermille 50. */
-function journalCanary(): void {
-  const base = record();
-  expect(registerExperiment(experimentJournalPath(), base).ok).toBe(true);
+function journalCanary(rec: ExperimentRecord = record()): void {
+  expect(registerExperiment(experimentJournalPath(), rec).ok).toBe(true);
   expect(advanceExperiment(experimentJournalPath(), ID, BIND).ok).toBe(true);
   expect(advanceExperiment(experimentJournalPath(), ID, { type: 'record-eval', receipt: RECEIPT }).ok).toBe(true);
   expect(advanceExperiment(experimentJournalPath(), ID, { type: 'open-canary', observation: SHADOW_OK }).ok).toBe(true);
@@ -147,6 +146,7 @@ describe('observeExperiment journal handling', () => {
     expect(res.report.evidence.jobs_state).toBe('missing');
     expect(res.report.evidence.labeled_outcomes).toBe(0);
     expect(res.report.arms).toBeNull();
+    expect(res.report.metric_delta).toBeNull();
     expect(res.report.experiment.id).toBe(ID);
     expect(res.report.experiment.state).toBe('canary');
     expect(res.report.experiment.candidatePermille).toBe(50);
@@ -227,6 +227,19 @@ describe('phm improve experiment observe <id>', () => {
     expect(placebo.jobs).toBe(1);
     expect(noArm.jobs).toBe(1);
     expect(noArm.ab).toBe(ID);
+
+    // The declared 'merge-rate' metric resolves to the merge_rate column:
+    // candidate 0.75 - control 1.0 = -0.25, each arm's resolved coverage beside it.
+    const d = r.metric_delta;
+    expect(d.metric).toBe('merge-rate');
+    expect(d.resolution).toBe('resolved');
+    expect(d.column).toBe('merge_rate');
+    expect(d.candidate_value).toBe(0.75);
+    expect(d.control_value).toBe(1);
+    expect(d.candidate_coverage).toBe(4);
+    expect(d.control_coverage).toBe(2);
+    expect(d.observed_delta).toBeCloseTo(-0.25, 6);
+    expect(d.reason).toBeNull();
   });
 
   it('meets_min_completed stays false while an arm is under the record floor', async () => {
@@ -250,5 +263,99 @@ describe('phm improve experiment observe <id>', () => {
     expect(out).toContain('candidate: jobs=1 completed=1');
     expect(out).toContain('control: jobs=1 completed=1');
     expect(out).toContain('meets_floor=false');
+    expect(out).toContain('metric_delta merge-rate: candidate=1 control=1 observed_delta=0 (merge_rate; coverage 1/1)');
+  });
+});
+
+describe('metric_delta — declared metric bound to a measured column', () => {
+  function armEvidence(over: Partial<ExperimentArmEvidence> = {}): ExperimentArmEvidence {
+    return {
+      jobs: 0, completed: 0, unfinished: 0, finish_verdicts: 0, task_outcomes: 0,
+      meets_min_completed: false, resolved: 0, held: 0, reverted: 0,
+      merge_rate: null, ci_first_pass_known: 0, ci_first_pass_rate: null,
+      cost_known: 0, cost_usd_mean: null, wall_known: 0, wall_s_mean: null,
+      ...over,
+    };
+  }
+
+  it('normalizes declared names case- and separator-insensitively', () => {
+    expect(normalizeExperimentMetricName('merge-rate')).toBe('merge-rate');
+    expect(normalizeExperimentMetricName('merge_rate')).toBe('merge-rate');
+    expect(normalizeExperimentMetricName('Merge Rate')).toBe('merge-rate');
+    expect(normalizeExperimentMetricName('CI-FIRST-PASS-RATE')).toBe('ci-first-pass-rate');
+    expect(normalizeExperimentMetricName('  cost  usd   mean ')).toBe('cost-usd-mean');
+    expect(normalizeExperimentMetricName('wall.s.mean!')).toBe('wall-s-mean');
+  });
+
+  it('resolves registered names to candidate-minus-control on the mapped column', () => {
+    const candidate = armEvidence({ resolved: 8, held: 6, merge_rate: 0.75, ci_first_pass_known: 8, ci_first_pass_rate: 0.5, cost_known: 8, cost_usd_mean: 0.4, wall_known: 8, wall_s_mean: 120 });
+    const control = armEvidence({ resolved: 8, held: 4, merge_rate: 0.5, ci_first_pass_known: 8, ci_first_pass_rate: 0.75, cost_known: 8, cost_usd_mean: 0.6, wall_known: 8, wall_s_mean: 100 });
+    for (const [name, column, delta] of [
+      ['merge-rate', 'merge_rate', 0.25],
+      ['ci-first-pass-rate', 'ci_first_pass_rate', -0.25],
+      ['cost-usd-mean', 'cost_usd_mean', -0.2],
+      ['wall-s-mean', 'wall_s_mean', 20],
+    ] as const) {
+      const d = experimentObservedDelta(name, candidate, control);
+      expect(d.resolution).toBe('resolved');
+      expect(d.column).toBe(column);
+      expect(d.observed_delta).toBeCloseTo(delta, 6);
+      expect(d.reason).toBeNull();
+    }
+  });
+
+  it('keeps observed_delta null for unregistered names and uncovered arms', () => {
+    const candidate = armEvidence({ resolved: 4, held: 3, merge_rate: 0.75 });
+    const control = armEvidence({ resolved: 4, held: 4, merge_rate: 1 });
+    const unregistered = experimentObservedDelta('durable-completions-per-assignment', candidate, control);
+    expect(unregistered.resolution).toBe('unregistered-metric');
+    expect(unregistered.column).toBeNull();
+    expect(unregistered.observed_delta).toBeNull();
+    expect(unregistered.reason).toBe('metric-name-not-registered');
+
+    // merge_rate needs resolved coverage on both arms; a verdict-free arm stays unmeasured.
+    const unmeasured = experimentObservedDelta('merge-rate', candidate, armEvidence());
+    expect(unmeasured.resolution).toBe('unmeasured');
+    expect(unmeasured.column).toBe('merge_rate');
+    expect(unmeasured.candidate_value).toBe(0.75);
+    expect(unmeasured.control_value).toBeNull();
+    expect(unmeasured.observed_delta).toBeNull();
+    expect(unmeasured.reason).toBe('arm-coverage-missing');
+
+    // A registered rate whose denominator recorded nothing is equally unknown.
+    const noCoverage = experimentObservedDelta('cost-usd-mean', armEvidence({ cost_known: 0, cost_usd_mean: null }), control);
+    expect(noCoverage.resolution).toBe('unmeasured');
+    expect(noCoverage.observed_delta).toBeNull();
+  });
+
+  it('reports unregistered-metric end to end without inventing a delta', async () => {
+    journalCanary(record({ metric: { name: 'durable-completions-per-assignment', direction: 'increase', predictedDelta: 0.03 } }));
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const d = res.report.metric_delta!;
+    expect(d.metric).toBe('durable-completions-per-assignment');
+    expect(d.resolution).toBe('unregistered-metric');
+    expect(d.observed_delta).toBeNull();
+  });
+
+  it('reports unmeasured end to end when the mapped column has no coverage', async () => {
+    journalCanary(record({ metric: { name: 'wall-s-mean', direction: 'decrease', predictedDelta: -10 } }));
+    // wall_s omitted entirely — the wall column records no coverage on either arm.
+    writeJobs([
+      doneRow('RQ-C1', 'candidate', { wall_s: undefined }),
+      doneRow('RQ-T1', 'control', { wall_s: undefined }),
+    ]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const d = res.report.metric_delta!;
+    expect(d.resolution).toBe('unmeasured');
+    expect(d.column).toBe('wall_s_mean');
+    expect(d.candidate_coverage).toBe(0);
+    expect(d.control_coverage).toBe(0);
+    expect(d.observed_delta).toBeNull();
+    expect(d.reason).toBe('arm-coverage-missing');
   });
 });

@@ -703,6 +703,14 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
       console.log(`  other arm=${c.arm ?? 'null'}: jobs=${c.jobs} resolved=${c.resolved}`);
     }
   }
+  const d = r.metric_delta;
+  if (d != null) {
+    if (d.resolution === 'resolved') {
+      console.log(`  metric_delta ${d.metric}: candidate=${d.candidate_value} control=${d.control_value} observed_delta=${d.observed_delta} (${d.column}; coverage ${d.candidate_coverage}/${d.control_coverage})`);
+    } else {
+      console.log(`  metric_delta ${d.metric}: ${d.resolution}${d.column !== null ? ` (${d.column})` : ''} — observed_delta unknown`);
+    }
+  }
   const degraded = ['unreadable', 'not-file', 'too-large', 'error'].includes(r.evidence.jobs_state);
   return degraded ? 1 : 0;
 }
