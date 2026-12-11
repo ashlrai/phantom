@@ -72,6 +72,32 @@ describe('phm nodes --json error envelope', () => {
     }
   });
 
+  it('read-only subcommands mark every --json reply readOnly; offload and dispatch do not', async () => {
+    const { log } = logged();
+    // Success replies: the view, plan, doctor and pool reports only read, so
+    // each carries the marker the sibling fleet read reports set.
+    for (const args of [[], ['plan'], ['doctor'], ['pool']]) {
+      log.mockClear();
+      expect(await cmdNodes([...args, '--json'], deps(), noQueue, noProbe)).toBe(0);
+      expect(envelope(log).readOnly).toBe(true);
+    }
+    // Usage failures on the same read-only verbs carry it too — a consumer
+    // learns the reply mutates nothing even when the arguments were refused.
+    for (const [args, command] of [[['bogus', '--json'], 'nodes'], [['plan', '--json', '--json'], 'plan'],
+      [['doctor', '--node', '--json'], 'doctor'], [['pool', '--bogus', '--json'], 'pool']] as const) {
+      log.mockClear();
+      expect(await cmdNodes([...args], deps(), noQueue, noProbe)).toBe(2);
+      expect(envelope(log)).toMatchObject({ command, readOnly: true });
+    }
+    // offload can write the setting or record move events and dispatch hands
+    // work to another computer, so their envelopes stay unmarked.
+    for (const args of [['offload', 'maybe', '--json'], ['dispatch', '--json']]) {
+      log.mockClear();
+      expect(await cmdNodes([...args], deps(), noQueue, noProbe)).toBe(2);
+      expect(envelope(log).readOnly).toBeUndefined();
+    }
+  });
+
   it('doctor --node with an unknown name is a not-found envelope, exit 1', async () => {
     const { log, err } = logged();
     expect(await cmdNodes(['doctor', '--node', 'nope', '--json'], deps(), noQueue, noProbe)).toBe(1);

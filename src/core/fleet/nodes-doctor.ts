@@ -94,7 +94,7 @@ export interface DoctorNode {
   ready: boolean;
 }
 export interface NodesDoctor {
-  schema: typeof NODES_DOCTOR_SCHEMA; schemaVersion: 1; asOf: string; nodes: DoctorNode[]; reasons: string[];
+  schema: typeof NODES_DOCTOR_SCHEMA; readOnly: true; schemaVersion: 1; asOf: string; nodes: DoctorNode[]; reasons: string[];
   /** The command a computer runs to join this registry: the pool enrollment
    * command when this computer belongs to a node pool (`pool: true` — every
    * computer can enroll with it), or this standalone store's own join
@@ -429,7 +429,7 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
   const join = registry === null ? null
     : registry.pool !== null ? { command: poolJoinCommand(registry.pool)!, pool: true }
     : { command: 'phm node join --owner <scope> --watch', pool: false };
-  return { schema: NODES_DOCTOR_SCHEMA, schemaVersion: 1, asOf: view.asOf, nodes, reasons: view.reasons, join };
+  return { schema: NODES_DOCTOR_SCHEMA, readOnly: true, schemaVersion: 1, asOf: view.asOf, nodes, reasons: view.reasons, join };
 }
 
 export function doctorText(report: NodesDoctor): string {

@@ -58,6 +58,7 @@ const profileView = (p: NodeProfile): NodeProfileView => ({ label: p.label, ramG
  */
 export interface NodesSnapshot {
   schema: typeof NODES_SCHEMA;
+  readOnly: true;
   generatedAt: string;
   sourcePath: string;
   observedAt: string | null;
@@ -77,7 +78,7 @@ export function buildNodesSnapshot(deps: { dir?: string; nowMs?: number; profile
   const profiles = deps.profiles ?? [];
   const dir = deps.dir ?? join(ashlrHome(), 'nodes');
   const file = join(dir, 'nodes.json');
-  const base: Pick<NodesSnapshot, 'schema' | 'generatedAt' | 'sourcePath'> = { schema: NODES_SCHEMA, generatedAt: new Date(now).toISOString(), sourcePath: file };
+  const base: Pick<NodesSnapshot, 'schema' | 'readOnly' | 'generatedAt' | 'sourcePath'> = { schema: NODES_SCHEMA, readOnly: true, generatedAt: new Date(now).toISOString(), sourcePath: file };
   const offlineRow = (p: NodeProfile): NodeRow => ({ id: p.id, role: 'worker', owners: [...p.owners].sort(), caps: [], status: 'offline',
     heartbeatAt: null, heartbeatAgeMs: null, liveJobs: [], ghAuth: 'unknown', slots: null, held: null, usage: null, leader: false, source: 'profile', profile: profileView(p) });
   // A declared host is always listed, even when the inventory cannot be read, so the roster never hides it.

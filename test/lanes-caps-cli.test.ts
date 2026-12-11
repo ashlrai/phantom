@@ -17,6 +17,7 @@ describe('phm lanes caps', () => {
     expect(await cmdLanes(['caps', '--json'])).toBe(0);
     const report = JSON.parse(last(out));
     expect(report.schema).toBe('lanes.caps.v1');
+    expect(report.readOnly).toBe(true);
     const row = (lane: string) => report.lanes.find((l: { lane: string }) => l.lane === lane);
     expect(row('claude').gh).toBe(false);
     expect(row('codex-personal').gh).toBe(true);

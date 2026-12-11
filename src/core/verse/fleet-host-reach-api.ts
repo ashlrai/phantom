@@ -53,7 +53,7 @@ export function createFleetHostReachApi(deps: FleetHostReachApiDeps = {}): ApiMo
       try {
         plan = await readNodesPlan({ view: deps.nodesDeps ?? defaultNodesViewDeps(), readQueue: () => (deps.readQueue ?? readQueueOrder)() });
       } catch {
-        plan = { schema: 'phantom.nodes-plan.v1', as_of: generatedAt, nodes: [], assignable: [], unassigned: UNKNOWN, unassigned_reasons: [], reasons: ['plan: reader failed; all fields unknown'] };
+        plan = { schema: 'phantom.nodes-plan.v1', readOnly: true, as_of: generatedAt, nodes: [], assignable: [], unassigned: UNKNOWN, unassigned_reasons: [], reasons: ['plan: reader failed; all fields unknown'] };
       }
       sendJson(res, 200, plan);
       return true;
@@ -63,7 +63,7 @@ export function createFleetHostReachApi(deps: FleetHostReachApiDeps = {}): ApiMo
       try {
         view = readNodesView(deps.nodesDeps ?? defaultNodesViewDeps());
       } catch {
-        view = { schema: NODES_SCHEMA, schemaVersion: 1, asOf: generatedAt, self: UNKNOWN, registry: UNKNOWN, nodes: [], reasons: ['computers: reader failed; all fields unknown'] };
+        view = { schema: NODES_SCHEMA, readOnly: true, schemaVersion: 1, asOf: generatedAt, self: UNKNOWN, registry: UNKNOWN, nodes: [], reasons: ['computers: reader failed; all fields unknown'] };
       }
       sendJson(res, 200, { v: 1, generatedAt, ...view });
       return true;

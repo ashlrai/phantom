@@ -170,6 +170,14 @@ function planText(plan: NodesPlan): string {
   return [...rows, '', ...jobs, ...waiting, ...plan.reasons.map(reason => `note: ${reason}`)].join('\n');
 }
 
+/** The `phm nodes` subcommands that only read state — the view, plan, doctor
+ * and pool reports all carry `readOnly: true` on their --json replies, the
+ * same marker the sibling fleet read reports set, so a consumer tells a
+ * report from an actionable reply without a verb table. `offload` can write
+ * the setting or record move events and `dispatch` hands work to another
+ * computer, so their replies stay unmarked. */
+const READ_ONLY_COMMANDS = new Set(['nodes', 'plan', 'doctor', 'pool']);
+
 /** Argument-shape failures: exit 2. Under --json the caller gets the same error
  * envelope `phm node` emits — {"schemaVersion":1,"command","error":{"code",
  * "message","fix"}} on stdout — so an agent scripting the computers view never
@@ -178,6 +186,7 @@ function planText(plan: NodesPlan): string {
  * value, because valued flags refuse '-' led tokens. */
 function nodesUsage(json: boolean, command: string, message: string): number {
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command,
+    ...(READ_ONLY_COMMANDS.has(command) ? { readOnly: true } : {}),
     error: { code: 'usage', message, fix: 'Run: phm nodes --help' } }));
   else console.error(USAGE);
   return 2;

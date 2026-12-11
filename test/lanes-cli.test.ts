@@ -13,7 +13,7 @@ it('prints lanes.health.v1 JSON and plain text, rejects other verbs', async () =
   const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   expect(await cmdLanes(['health', '--json'])).toBe(0);
   const json = JSON.parse(out.mock.calls[0]![0]);
-  expect(json).toMatchObject({ schema: 'lanes.health.v1', commit: 'abc1234',
+  expect(json).toMatchObject({ schema: 'lanes.health.v1', readOnly: true, commit: 'abc1234',
     lanes: [{ lane: 'codex', calls: 1, errorRate: null, stuck: [{ runId: 'r', phase: 'producing' }] }] });
   expect(await cmdLanes(['health'])).toBe(0);
   expect(out.mock.calls.at(-1)![0]).toContain('[stuck · producing 1h]');
@@ -37,7 +37,7 @@ it('lists the dispatchd omlx lane with measured endpoint health', async () => {
     const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     expect(await cmdLanes(['--json'])).toBe(0);
     expect(JSON.parse(out.mock.calls[0]![0])).toMatchObject({
-      schema: 'lanes.dispatchd.v1', lanes: [{ lane: 'omlx', healthy: true, target: 2 }],
+      schema: 'lanes.dispatchd.v1', readOnly: true, lanes: [{ lane: 'omlx', healthy: true, target: 2 }],
     });
   } finally {
     vi.unstubAllEnvs();

@@ -32,6 +32,11 @@ phm lanes pool
 phm fleet lane-auth --json
 ```
 
+Every `phm lanes` verb only reads, so each `--json` report carries
+`readOnly: true` beside its schema — the marker the sibling fleet read
+reports set — and a consumer tells a report from an actionable reply
+without a verb table.
+
 `phm fleet lane-auth` reports `ok`, `missing_signin`, `expired` or `unknown`
 from sign-in presence and job outcomes over the last 24 hours, without reading
 credential values. Blocked lanes include a fix; when at least 25% of their plan

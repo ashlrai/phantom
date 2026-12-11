@@ -38,6 +38,7 @@ export interface PoolTotal {
 }
 export interface NodesPool {
   schema: typeof NODES_POOL_SCHEMA;
+  readOnly: true;
   schemaVersion: 1;
   asOf: string;
   nodes: PoolNode[];

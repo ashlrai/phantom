@@ -55,6 +55,7 @@ export interface LaneHealth {
 
 export interface LaneHealthV1 {
   schema: typeof LANE_HEALTH_SCHEMA;
+  readOnly: true;
   generatedAt: string;
   window: { hours: number; since: string; until: string };
   commit: string | null;
@@ -123,6 +124,7 @@ export function computeLaneHealth(live: FleetLiveSnapshotV1, nowMs: number = Dat
   });
   return {
     schema: LANE_HEALTH_SCHEMA,
+    readOnly: true,
     generatedAt: live.generatedAt,
     window: { hours: LANE_HEALTH_WINDOW_HOURS, since: new Date(sinceMs).toISOString(), until: new Date(untilMs).toISOString() },
     commit,

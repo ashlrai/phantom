@@ -153,6 +153,7 @@ export const NODES_SCHEMA = 'phantom.nodes-view.v1';
 const HEARTBEAT_OFFLINE_MS = 5 * 60_000;
 export interface NodesView {
   schema: typeof NODES_SCHEMA;
+  readOnly: true;
   schemaVersion: 1;
   asOf: string;
   self: string;
@@ -524,7 +525,7 @@ function buildNodesView(
     };
   });
   nodes.sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  return { schema: NODES_SCHEMA, schemaVersion: 1, asOf, self: selfName, registry: registry?.source ?? UNKNOWN, nodes, reasons };
+  return { schema: NODES_SCHEMA, readOnly: true, schemaVersion: 1, asOf, self: selfName, registry: registry?.source ?? UNKNOWN, nodes, reasons };
 }
 
 /** The oMLX cap family a node advertises for local-model work: `omlx` plus
