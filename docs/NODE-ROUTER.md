@@ -236,10 +236,12 @@ phm node enqueue --job review-1 --owner acme --requires codex,pack:codex-file \
 ```
 
 `phm node result --job <id> --owner <scope>` is the read-only way back to a
-job's outcome: `pending`, `running` (naming the node whose live claim can act,
-or `no live claim` once the claim lapsed or was fenced — the same words
-`status` prints), `completed` with the accepted `--result` text, executor and
-completion time, or `absent` for an unknown id or another owner's job. A
+job's outcome: `pending`, `running` (naming the node whose live claim can act
+and that claim's lease expiry — the moment it frees for re-dispatch if the
+node stops renewing — or `no live claim` once the claim lapsed or was fenced,
+the same words `status` prints), `completed` with the accepted `--result`
+text, executor and completion time, or `absent` for an unknown id or another
+owner's job. A
 `pending` job also names its wait age — `pending (enqueued 5 min ago)` —
 measured against the read's own clock against the job's stored enqueue time;
 a job enqueued under a minute ago, before the field existed, or with a

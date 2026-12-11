@@ -113,6 +113,12 @@ export interface JobOutcome {
   completedAt?: number;
   /** Node whose live session can still act on a running claim. */
   claimedBy?: string;
+  /** That claim's lease expiry (witness-clock ms) — the moment a `running`
+   * read's claim stops being actionable and the job routes again. The same
+   * pair `claimedBy`/`expiresAt` `withdraw`'s `held`, pull's `heldClaims` and
+   * `leave`'s fenced list report, so an owner polling `result` reads "retry
+   * after T" instead of a bare claimant that never says when it frees. */
+  expiresAt?: number;
   producerWithdrawn?: true;
   /** Witness-clock enqueue time; absent on jobs enqueued before the field existed. */
   enqueuedAt?: number;
@@ -716,9 +722,10 @@ export class DriveNodes implements QueueV1 {
   }
 
   /** Read-only counterpart of `withdraw` for the job's owner: the accepted
-   * result text once completed, the live claim's node while running, or the
-   * bare state otherwise. Same owner match as `withdraw`, so a job in another
-   * scope answers `absent`. Never mutates state and never exposes tokens. */
+   * result text once completed, the live claim's node and lease expiry while
+   * running, or the bare state otherwise. Same owner match as `withdraw`, so
+   * a job in another scope answers `absent`. Never mutates state and never
+   * exposes tokens. */
   jobOutcome(jobId: string, owner: string): JobOutcome & { asOf: number } {
     if (!validId(jobId) || !validId(owner)) throw new Error('Invalid drive job ID');
     return this.transaction((state, now) => {
@@ -733,7 +740,9 @@ export class DriveNodes implements QueueV1 {
       }
       if (job.state === 'running') {
         return { state: 'running' as const, asOf: now, ...enqueued,
-          ...(actionableClaim(state, job, now) ? { claimedBy: job.claim!.nodeId } : {}) };
+          ...(actionableClaim(state, job, now)
+            ? { claimedBy: job.claim!.nodeId, expiresAt: job.claim!.expiresAt }
+            : {}) };
       }
       return { state: 'pending' as const, asOf: now, ...enqueued };
     });
