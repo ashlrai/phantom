@@ -41,9 +41,9 @@ export function buildBusRecent(asOf: string, agents: AgentsMessages): BusRecent 
     matched: agents.matched, omitted: agents.omitted, skipped: agents.skipped };
 }
 
-/** `since`/`before` take 10m, 2h, 1d, epoch ms or ISO (`before` exclusive); every other filter is the `phm messages` vocabulary `phm agents messages` forwards. exit-code hint: ok false is a bad flag. */
+/** `since`/`before` take 10m, 2h, 1d, epoch ms or ISO (`before` exclusive); `limit` takes 1..1024 and defaults to the whole bounded window the way every other read's page bound does; every other filter is the `phm messages` vocabulary `phm agents messages` forwards. exit-code hint: ok false is a bad flag. */
 export function readBusRecent(input: AgentsMessagesFlags = {}, options: BusInboxOptions = {}): { ok: true; result: BusRecent } | { ok: false; error: string } {
-  const read = readAgentsMessages({ ...input, since: input.since ?? BUS_RECENT_DEFAULT_SINCE, limit: '1024' }, options);
+  const read = readAgentsMessages({ ...input, since: input.since ?? BUS_RECENT_DEFAULT_SINCE, limit: input.limit ?? '1024' }, options);
   return read.ok ? { ok: true, result: buildBusRecent(read.result.generatedAt, read.result) } : read;
 }
 
