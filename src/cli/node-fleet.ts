@@ -2720,6 +2720,11 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       ? secretsJobNames(diagSnapshot)
       : undefined;
     console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out,
+      // A join --watch prints this envelope before its beat watch starts;
+      // name the in-flight keep-alive so a --json first run does not read
+      // `next` as a step still owed and spawn a second watch. Text mode says
+      // the same via joinWatchEverySeconds; a bare join emits no watch key.
+      ...(joinWatch !== null ? { watch: { everySeconds: joinWatch.everySeconds } } : {}),
       ...(NODE_FLEET_READ_ONLY.has(verb) ? { readOnly: true } : {}) })
       : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, signedOutCaps, capSuggestions, laneStale, laneEndpoint, staleBeats, authBeats, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
     if (joinWatch !== null) {

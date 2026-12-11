@@ -39,7 +39,9 @@ the repo-relative path alone cannot resolve).
 To join and stay live in one step, add `--watch` to the join itself:
 `phm node join --owner acme --caps build,gh --watch` prints the join answer —
 its keep-alive line notes the watch is already beating at the `--every`
-interval — then holds the new session with the same beat watch described
+interval, and the `--json` reply names that running watch under `watch`
+(`everySeconds`), so a scripted join does not read `next` as a step still
+owed — then holds the new session with the same beat watch described
 below (`--every <seconds>` works too). It is refused on a pool-configured Mac —
 there `phm node worker` holds the live sessions instead.
 
