@@ -239,6 +239,7 @@ import {
   TICK_PHASE_JUDGE_PLAYBOOK_SYNC_MS,
   TICK_PHASE_SCORECARD_SNAPSHOT_MS,
   TICK_PHASE_EVAL_PRS_EXPORT_MS,
+  TICK_PHASE_EXPERIMENT_ROUTING_APPLY_MS,
   TICK_PHASE_EXPERIMENT_STAMP_MS,
   TICK_PHASE_MODEL_RACE_MS,
   TICK_PHASE_WEIGHT_REPLAY_SYNC_MS,
@@ -5956,6 +5957,37 @@ export async function tick(
           return skipTickPhase(`experiment-stamp: ${result.journalState === 'missing' ? 'journal' : 'queue'} missing`);
         }
       }, { deadlineMs: TICK_PHASE_EXPERIMENT_STAMP_MS, parentSignal: opts.signal, log: phaseLog });
+      // Routing-kind experiment policy consumer: the dispatch-surface
+      // sibling of the stamp's labeling. Every READY/CLAIMED line carrying
+      // ab=/arm= labels resolves its arm's policyDigest through the
+      // improve.policy-document.v1 store, and a kind:'routing' document
+      // declaring {"apply":"queue-attrs"} rewrites the bounded
+      // tier=/preferred_lane= attrs on the queue envelope AND the
+      // matching ready.tsv rows dispatchd reads live — what makes a
+      // routing experiment's arms actually route differently. Both
+      // writes share ready.lock with restock/dispatchd; a moved file
+      // retries. Best-effort; launchOffTickJob keeps it single-flight.
+      launchOffTickJob('experiment-routing-apply', async signal => {
+        const { syncExperimentRoutingPolicies } = await import('../improve/experiment-routing-apply.js');
+        const result = await syncExperimentRoutingPolicies({ signal, apply: true });
+        // Same verdict derivation as experiment-stamp: per-source states
+        // report instead of throwing; unverifiable inputs or an exhausted
+        // apply is degraded, absent journal/queue/ready is a designed
+        // absence (ready.tsv legitimately absent before the first restock).
+        if (signal.aborted) return skipTickPhase('experiment-routing-apply: aborted');
+        if (result.error !== undefined) throw new Error(`experiment-routing-apply: ${result.error}`);
+        const degraded = ['corrupt', 'unreadable', 'not-file', 'too-large', 'error'];
+        const storeDegraded = ['unreadable', 'not-file', 'too-large', 'error'].includes(result.storeState);
+        if (degraded.includes(result.journalState) || degraded.includes(result.queueState) || degraded.includes(result.readyState) || storeDegraded) {
+          throw new Error(`experiment-routing-apply: journal=${result.journalState} queue=${result.queueState} ready=${result.readyState}${storeDegraded ? ` store=${result.storeState}` : ''}`);
+        }
+        if (result.journalState === 'missing' || result.queueState === 'missing') {
+          return skipTickPhase(`experiment-routing-apply: ${result.journalState === 'missing' ? 'journal' : 'queue'} missing`);
+        }
+        if (result.state === 'not-run') {
+          return skipTickPhase(`experiment-routing-apply: ${result.reason ?? 'nothing to apply'}`);
+        }
+      }, { deadlineMs: TICK_PHASE_EXPERIMENT_ROUTING_APPLY_MS, parentSignal: opts.signal, log: phaseLog });
       // Agent-quality telemetry producer: fold the same jobs-ledger tail into
       // events.jsonl session/usage/pr.* rows — the kinds scoring, metrics
       // recommend and the telemetry-quality backlog read but nothing wrote.
