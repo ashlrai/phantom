@@ -53,6 +53,34 @@ describe('readNodesDoctor', () => {
     expect(studio.lanes.map(l => l.status)).toEqual(['ready', 'ready', 'ready', 'ready', 'ready']);
   });
 
+  it('a live node with a stale heartbeat is a gap, never "ready for jobs"', async () => {
+    // renewClaim keeps expiresAt fresh without beating, so a node working one
+    // claim under `renew --watch` alone stays session-live while the router
+    // offers it no new work — the heartbeatStale verdict `phm node status`
+    // prints. Every lane, disk and repo check can pass and the row must
+    // still not certify readiness for jobs it cannot be assigned.
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [
+          { nodeId: 'home-mac', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['codex'], slots: 1 },
+          { nodeId: 'studio-mac', session: 1, heartbeatAt: NOW - 400_000, expiresAt: NOW + 30_000,
+            caps: ['claude', 'codex', 'devin', 'gemini', 'omlx'], slots: 2 },
+        ],
+        leader: null, jobs: [] } };
+    const report = await readNodesDoctor({ view: { ...deps([['studio-mac', true]]), readRegistry: () => pool },
+      probe: fake({ 'home-mac': healthy(), 'studio-mac': healthy() }) });
+    const studio = report.nodes.find(n => n.name === 'studio-mac')!;
+    expect(studio.gaps).toEqual(['studio-mac: Phantom is running but its heartbeat is stale — the router offers it no new work until it beats again; on that computer keep its node beat (or pool worker) alive — `phm node status` there names the session.']);
+    expect(studio.ready).toBe(false);
+    // The same record with a fresh heartbeat stays ready — the gap is the
+    // staleness, not the membership or the lanes.
+    const fresh = await readNodesDoctor({ view: { ...deps([['studio-mac', true]]), readRegistry: () => ({ ...pool, state: { ...pool.state!,
+      nodes: pool.state!.nodes.map(n => n.nodeId === 'studio-mac' ? { ...n, heartbeatAt: NOW - 2_000 } : n) } }) },
+      probe: fake({ 'home-mac': healthy(), 'studio-mac': healthy() }) });
+    expect(fresh.nodes.find(n => n.name === 'studio-mac')).toMatchObject({ gaps: [], ready: true });
+  });
+
   it('missing CLI: one plain install line', async () => {
     const report = await readNodesDoctor({ view: deps([['studio-mac', true]]),
       probe: fake({ 'home-mac': healthy(), 'studio-mac': healthy({ gemini: { installed: false, signedIn: false } }) }) }, 'studio-mac');

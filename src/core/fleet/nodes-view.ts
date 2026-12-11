@@ -117,6 +117,16 @@ export interface NodeRow {
    * share the host budget, so mixed or pool sessions keep the conservative
    * unknown answer. */
   slotsUnbounded?: true;
+  /** Every live session's heartbeat is older than the router's freshness
+   * window: claim renewals keep `expiresAt` fresh without beating, so a node
+   * working one job under `renew --watch` alone stays session-live — `phantom`
+   * still reads 'running' and `jobsRunning`/`freeSlots` stay real — while
+   * `planRoutes` offers it no NEW work. The same `heartbeatStale` verdict
+   * `phm node status` prints as `live (heartbeat stale)` and an empty `pull`
+   * reports. Present only while a session lives; `--can-take`, `nodes plan`,
+   * `nodes offload`, the state words and `nodes doctor` all refuse it as a
+   * taker of new work. */
+  heartbeatStale?: true;
   stateCode: NodeStateCode;
   /** The same state in plain words. */
   state: string;
@@ -383,6 +393,13 @@ function buildNodesView(
       return job.state === 'running' && claim !== undefined && claim.expiresAt > nowMs &&
         live.some(record => record.nodeId === claim.nodeId && record.session === claim.session);
     }).map(job => job.id).sort();
+    // Session-live is not routing-live: a claim renewal keeps expiresAt
+    // fresh without refreshing heartbeatAt, so a node working one job under
+    // `renew --watch` alone stays live while planRoutes offers it nothing —
+    // the same heartbeatStale verdict `phm node status` and an empty pull
+    // print. phantom keeps saying 'running' (its claims are real) but no
+    // readiness or placement verdict may call it ready for NEW work.
+    const heartbeatStale = live.length > 0 && !live.some(record => nodeCanAcceptWork(record, nowMs));
     // Per-session running claims under the same liveness rule `jobs` applies.
     const claimsOn = (record: NodeRecord): number => state === null || mirrorStale ? 0 : state.jobs.filter(job => {
       const claim = job.claim;
@@ -488,10 +505,20 @@ function buildNodesView(
       const since = machine.lastSeen === UNKNOWN ? null : clock(machine.lastSeen, now, options.timeZone);
       words = since === null ? 'offline' : `offline since ${since}`;
     } else if (phantom === 'running') {
-      if (held || slots === 0 && jobs.length === 0) { stateCode = 'held'; words = `holding: ${HELD_WORDS[held ?? ''] ?? 'no job slots open'}`; }
-      else if (slots === 0) { stateCode = 'busy'; words = `busy: ${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'} running, no free slots`; }
+      // A stale heartbeat means the router offers no NEW work even though
+      // the session and its claims live on: 'ready for work' would certify
+      // the one thing it cannot do, so that verdict demotes to unknown —
+      // the same "cannot confirm" code the unmeasured-slots branch uses.
+      // held/busy stay truthful (the claims and holds are real) and carry
+      // the clause so the fleet view never reads a stale node as taking
+      // work once its slots free up.
+      const stale = heartbeatStale ? '; heartbeat stale' : '';
+      if (held || slots === 0 && jobs.length === 0) { stateCode = 'held'; words = `holding: ${HELD_WORDS[held ?? ''] ?? 'no job slots open'}${stale}`; }
+      else if (slots === 0) { stateCode = 'busy'; words = `busy: ${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'} running, no free slots${stale}`; }
       else if (machine.reachable !== true || slots === UNKNOWN) {
-        stateCode = UNKNOWN; words = `Phantom running; ${machine.reachable !== true ? 'reachability' : 'free slots'} unknown`;
+        stateCode = UNKNOWN; words = `Phantom running; ${machine.reachable !== true ? 'reachability' : 'free slots'} unknown${stale}`;
+      } else if (heartbeatStale) {
+        stateCode = UNKNOWN; words = 'Phantom running; heartbeat stale — the router offers it no new work until it beats again';
       } else { stateCode = 'ready'; words = 'ready for work'; }
     } else if (phantom === 'not-running') {
       stateCode = machine.reachable === true ? 'not-running' : UNKNOWN;
@@ -526,6 +553,7 @@ function buildNodesView(
         : live.some(record => record.auth === 'missing') ? 'missing' : 'unknown',
       jobsRunning: jobs, openJobs, fencedJobs, freeSlots: slots,
       ...(slotsUnbounded ? { slotsUnbounded: true as const } : {}),
+      ...(heartbeatStale ? { heartbeatStale: true as const } : {}),
       stateCode, state: words,
       joined, joinCommand: joined ? null : enroll,
       ...(phmVersion === null ? {} : { phmVersion }),
@@ -570,7 +598,11 @@ function canTakeLaneNames(lane: string): readonly string[] {
  * A standalone machine whose live sessions are all slot-unbounded takes work
  * the router would route (`slots === undefined` is eligible in planRoutes)
  * even though its free-slot count reads unknown — `slotsUnbounded` carries
- * that verdict; every other unknown count stays untakeable. */
+ * that verdict; every other unknown count stays untakeable. A machine whose
+ * live sessions all have stale heartbeats (`heartbeatStale`) is session-live
+ * but routing-dead — claim renewals keep it alive without beating, so
+ * planRoutes offers it no new work — and never qualifies, the same fence
+ * `phm node status`'s `live (heartbeat stale)` verdict draws. */
 export function nodesThatCanTake(view: NodesView, lane: string): NodeRow[] {
   const names = canTakeLaneNames(lane);
   // `gh` is the one advertised cap routing also fences on the node's own
@@ -581,6 +613,7 @@ export function nodesThatCanTake(view: NodesView, lane: string): NodeRow[] {
   // that work, so the placement answer must not count it either.
   const needsGhAuth = names.includes('gh');
   return view.nodes.filter(node => node.reachable === true && node.lanes !== UNKNOWN
+    && node.heartbeatStale !== true
     && (node.stateCode === 'ready'
         ? typeof node.freeSlots === 'number' && node.freeSlots > 0
         : node.slotsUnbounded === true)

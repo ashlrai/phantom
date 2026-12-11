@@ -419,6 +419,66 @@ describe('readNodesView', () => {
     expect(nodesThatCanTake(measured, 'build').map(row => row.name)).toEqual(['node-a']);
   });
 
+  it('a session-live node whose heartbeat is stale cannot take new work', () => {
+    // renewClaim extends expiresAt without refreshing heartbeatAt, so a node
+    // working one claim under `renew --watch` alone stays session-live while
+    // planRoutes offers it nothing — the same heartbeatStale verdict `phm
+    // node status` prints as `live (heartbeat stale)`. The row must not read
+    // 'ready for work', and --can-take/placement must not name it: the
+    // router would never assign it the job.
+    const stale = node('node-b', { heartbeatAt: NOW - 400_000, expiresAt: NOW + 30_000, slots: 1 });
+    const view = readNodesView(deps(tailnet([peer('node-b', true)]), registry(
+      [node('node-a'), stale],
+      [{ id: 'job-1', state: 'running', claim: { jobId: 'job-1', nodeId: 'node-b', session: 1, token: 2, leaderToken: 1, expiresAt: NOW + 5_000 } }],
+    )));
+    const row = view.nodes.find(r => r.name === 'node-b')!;
+    // The claim is real: jobsRunning and freeSlots keep reporting it — one
+    // advertised slot is spoken for, so the row reads busy, not ready.
+    expect(row).toMatchObject({ phantom: 'running', heartbeatStale: true, jobsRunning: ['job-1'], freeSlots: 0,
+      stateCode: 'busy', state: 'busy: 1 job running, no free slots; heartbeat stale' });
+    expect(nodesThatCanTake(view, 'codex').map(r => r.name)).toEqual(['node-a']);
+    expect(chooseNodeForLane(view, 'codex')).toMatchObject({ node: 'node-a' });
+    // With no claim holding its only slot the same stale node would
+    // otherwise read 'ready for work' — the demoted verdict names why.
+    const idle = readNodesView(deps(tailnet([peer('node-b', true)]), registry(
+      [node('node-a'), { ...stale, slots: 2 }])));
+    expect(idle.nodes.find(r => r.name === 'node-b')).toMatchObject({ phantom: 'running', heartbeatStale: true,
+      stateCode: 'unknown', state: 'Phantom running; heartbeat stale — the router offers it no new work until it beats again' });
+  });
+
+  it('one fresh session on a machine clears the stale verdict for all of them', () => {
+    // heartbeatStale needs EVERY live record stale: a sibling session still
+    // beating means the router can offer the machine work, so the row keeps
+    // its ordinary ready verdict — the same any-live-session rule `auth`
+    // already follows.
+    const view = readNodesView(deps(tailnet([peer('node-b', true)]), registry([
+      node('node-a'),
+      node('node-b', { session: 1, heartbeatAt: NOW - 400_000, expiresAt: NOW + 30_000, slots: 1 }),
+      node('node-b', { session: 2, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, slots: 1 }),
+    ])));
+    const row = view.nodes.find(r => r.name === 'node-b')!;
+    expect(row).not.toHaveProperty('heartbeatStale');
+    expect(row.stateCode).toBe('ready');
+    expect(nodesThatCanTake(view, 'codex').map(r => r.name)).toEqual(['node-a', 'node-b']);
+  });
+
+  it('standalone unbounded routing does not admit a stale heartbeat either', () => {
+    // slotsUnbounded says the router's slot check treats the node as
+    // eligible — but only while its heartbeat is fresh. A stale beat makes
+    // the same node routing-dead, so the unbounded exception must not
+    // resurrect it in --can-take: this is the first-run contributor case —
+    // joined --watch, then only renew --watch ran.
+    const local: NodesRegistry = { source: 'local', selfNode: null, pool: null, state: {
+      version: 'drive.nodes.v1', sequence: 3, observedAt: NOW - 1_000,
+      nodes: [node('laptop', { caps: ['build'], slots: undefined, heartbeatAt: NOW - 400_000 })], leader: null, jobs: [] } };
+    const view = readNodesView(deps(tailnet([]), local));
+    const self = view.nodes.find(row => row.isSelf)!;
+    expect(self).toMatchObject({ phantom: 'running', heartbeatStale: true, slotsUnbounded: true, freeSlots: 'unknown',
+      stateCode: 'unknown', state: 'Phantom running; free slots unknown; heartbeat stale' });
+    expect(nodesThatCanTake(view, 'build')).toEqual([]);
+    expect(chooseNodeForLane(view, 'build')).toMatchObject({ node: null, reason: 'no-ready-node' });
+  });
+
   it('chooseNodeForLane ranks a measured ready node ahead of a slot-unbounded one', () => {
     // A slotsUnbounded row's freeSlots is 'unknown', so the throughput score
     // has no number to rank it by — the sort must stay total and honest:
