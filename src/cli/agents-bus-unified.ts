@@ -1196,10 +1196,14 @@ feed read — wakes keeps hints whose resolved referent provably scopes
 to the repo, and forum, subagents, orgOutbox and board come back
 honestly empty the same way they do under --key — a board delivery's
 underlying envelope and a forum payload's fields expose no repo the
-digest can prove; channels, sendGate, the three thread sections and
-claimDrift stay
-unfiltered — the shared conversations and drift reads expose no
-repo-scoped filter a row's repo scope could be proven through — and
+digest can prove; the three thread sections forward the value to the
+shared conversations read's own repo filter — a thread survives only
+when a member message's body provably scopes to it — claimDrift forwards
+it to the shared claim-store drift read's repo join — a drift row lists
+only when its envelope id resolves to a retained receipt whose body
+provably scopes to the repo — and channels and sendGate stay
+unfiltered, the shared registry and gate reads exposing no repo-scoped
+filter a row's repo scope could be proven through — and
 every count stays the filtered total, the result echoes repo in JSON
 and the human header prints it. --diverged on work mine keeps only the feed
 jobs whose newest retained work.result citation reports a terminal

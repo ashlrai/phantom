@@ -4044,8 +4044,12 @@ feed job the repo provably scopes — the same lazy
 `busWorkFeedJobIdsInRepo` join the `key` filter runs over the digest's
 one shared feed read, conjunctive when both are set — while `board`,
 `subagents`, `forum` and `orgOutbox` carry no per-item repo evidence
-the digest can prove and report honestly empty, and
-`channels`/`sendGate`/`busMirror`/`claimDrift` stay whole as the
+the digest can prove and report honestly empty, `claimDrift` forwards
+the value to the shared drift read's `repo` join — a drift row lists
+only when its envelope id resolves to a live retained receipt whose
+body provably scopes to the repo under `busBodyRepoMatch`, an
+unavailable repo source degrading only that section — and
+`channels`/`sendGate`/`busMirror` stay whole as the
 fleet-wide context sections every filter leaves alone; a repo nothing
 on the bus carries is an honest empty match, every count stays the
 filtered total, the result echoes `repo` in JSON and the human header
@@ -5035,6 +5039,13 @@ overlapping it — the same `busBodyClaimKeyMatch`/`claimKeysOverlap`
 verdict every bus read's `--key` applies, joined through the tolerant
 `scanBusInbox` retained-store scan the hop-log `--key` read runs; a body
 declaring no key and an id no live receipt resolves never match.
+`--repo <owner/name>` narrows the same row lists through the same join —
+a drift row lists only when its claimed envelope id resolves to a live
+retained bus receipt whose body provably scopes to that repo under the
+`busBodyRepoMatch` verdict every bus read's `--repo` applies (a
+`work.post` body's own `repo` slug or a declared repo-scoped claim key;
+every other body kind and an unresolvable id never match), composing
+conjunctively with `--key`.
 `matched`, `state`, `bus`, `coordination`, `missing` and `asOf` stay the
 unfiltered two-store verdict, so the scoped row lists can never pass a
 partial join off as the store's own verdict; the report echoes `key` and
@@ -5042,8 +5053,11 @@ names the join's coverage as `keySource` (`available`, `missing` on a
 verified-absent bus inbox, `unavailable` when the message store cannot
 be read — rows empty, never widened — or `invalid` for a value
 `parseClaimKey` rejects) plus `keySkippedRows` when the scan proves a
-damaged-row count, and the text `state:` line prints the same
-`key=`/`keySource=`/`keySkipped=` qualifiers. `--key` never combines with
+damaged-row count, `repo`/`repoSource`/`repoSkippedRows` reporting the
+same coverage for the repo join (`invalid` a value
+`busWorkFeedRepoKey` rejects), and the text `state:` line prints the
+same `key=`/`keySource=`/`keySkipped=` and `repo=`/`repoSource=`/
+`repoSkipped=` qualifiers. Neither filter combines with
 `--resolve`, which heals every reported row. `--resolve` is the write
 path (`resolveClaimStoreDrift` in `src/core/fleet/claim-store-reconcile.ts`,
 reported as `fleet.claim-drift-resolve.v1`): each reported row is healed

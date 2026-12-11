@@ -33,7 +33,8 @@ import {
   listCoordination,
   type CoordinationView,
 } from '../agents/claim-store.js';
-import { busBodyClaimKeyMatch, parseClaimKey } from '../agents/bus-v2-schema.js';
+import { busBodyClaimKeyMatch, busBodyRepoMatch, parseClaimKey } from '../agents/bus-v2-schema.js';
+import { busWorkFeedRepoKey } from '../agents/bus-work-feed-read.js';
 
 export const CLAIM_DRIFT_SCHEMA = 'fleet.claim-drift.v1';
 const QUEUE_PREFIX = 'queue:';
@@ -83,6 +84,17 @@ export interface ClaimStoreDrift {
    * verified count every bus read reports; present only when the scan ran
    * far enough to prove one. */
   keySkippedRows?: number;
+  /** The repo filter echoed when `repo` was supplied — absent otherwise. */
+  repo?: string;
+  /** Join coverage behind the `repo` filter — the same
+   * `available`/`missing`/`unavailable`/`invalid` verdict `keySource`
+   * reports, 'invalid' a value `busWorkFeedRepoKey` rejects. Present only
+   * alongside `repo`. */
+  repoSource?: 'available' | 'missing' | 'unavailable' | 'invalid';
+  /** Damaged retained rows the repo join's tolerant scan dropped — the
+   * same verified count `keySkippedRows` reports; present only when the
+   * scan ran far enough to prove one. */
+  repoSkippedRows?: number;
 }
 
 export interface ClaimDriftDeps {
@@ -107,7 +119,22 @@ export interface ClaimDriftDeps {
    * `parseClaimKey` rejects answers `keySource:'invalid'` with empty rows —
    * never a widened read. */
   key?: string;
-  /** Retained-store scan seam for the key join; default `scanBusInbox`. */
+  /** `owner/name` repo narrowing the three drift row lists to rows whose
+   * envelope id resolves to a live retained bus receipt whose body
+   * provably scopes to that repo — the same `busBodyRepoMatch` verdict
+   * and `busWorkFeedRepoKey` normalization every bus read's `--repo`
+   * applies, joined through the same tolerant retained-store scan `key`
+   * uses: a `work.post` body's own `repo` slug or a declared repo-scoped
+   * claim key (`repo:`/`path:`/`pr:` — `queue:` keys name no repo) matches,
+   * every other body kind and an id no live receipt resolves never
+   * matching. Conjunctive with `key`: a row must satisfy every supplied
+   * predicate, and the filter narrows only the row lists — `matched`,
+   * `state`, `bus`, `coordination`, `missing` and `asOf` stay the
+   * unfiltered two-store verdict. A value `busWorkFeedRepoKey` rejects
+   * answers `repoSource:'invalid'` with empty rows — never a widened
+   * read. */
+  repo?: string;
+  /** Retained-store scan seam for the key/repo joins; default `scanBusInbox`. */
   scanInbox?: typeof scanBusInbox;
 }
 
@@ -214,33 +241,70 @@ export function readClaimStoreDrift(opts: ClaimDriftDeps = {}): ClaimStoreDrift 
     schema: CLAIM_DRIFT_SCHEMA, asOf: iso(now), bus: busSource, coordination: coordSource,
     matched, busOnly, coordOnly, ownerMismatch, state, missing,
   };
-  if (opts.key === undefined) return report;
-  // The claim-key filter narrows only the row lists — the verdict fields
-  // above stay the unfiltered two-store comparison. A drift row carries an
-  // envelope id and no body, so the overlap verdict joins each candidate
-  // id through the tolerant retained-store scan, the same live-receipt
-  // join the hop-log and wakes `--key` reads run: a row matches only when
-  // its id resolves to a receipt whose body declares an overlapping key.
-  // An unproven join — an unreadable store or a value the claim-key
-  // grammar rejects — empties the rows under its own keySource rather than
-  // passing unfiltered or partially proven rows off as the scoped answer.
-  if (parseClaimKey(opts.key) === undefined) {
-    return { ...report, key: opts.key, keySource: 'invalid', busOnly: [], coordOnly: [], ownerMismatch: [] };
+  const wantsKey = opts.key !== undefined;
+  const wantsRepo = opts.repo !== undefined;
+  if (!wantsKey && !wantsRepo) return report;
+  // The claim-key and repo filters narrow only the row lists — the verdict
+  // fields above stay the unfiltered two-store comparison, and the two
+  // predicates compose conjunctively. A drift row carries an envelope id
+  // and no body, so each verdict joins candidate ids through the tolerant
+  // retained-store scan, the same live-receipt join the hop-log and wakes
+  // `--key` reads run: a row matches a filter only when its id resolves to
+  // a receipt whose body satisfies it — an overlapping declared claim key
+  // for `key`, a provable `owner/name` scope for `repo`. An unproven
+  // join — an unreadable store or a value the grammar rejects — empties
+  // the rows under its own `*Source` rather than passing unfiltered or
+  // partially proven rows off as the scoped answer.
+  const repoKey = wantsRepo ? busWorkFeedRepoKey(opts.repo as string) : undefined;
+  const keyInvalid = wantsKey && parseClaimKey(opts.key as string) === undefined;
+  const repoInvalid = wantsRepo && repoKey === undefined;
+  const scoped: ClaimStoreDrift = { ...report };
+  if (wantsKey) scoped.key = opts.key;
+  if (wantsRepo) scoped.repo = opts.repo;
+  if ((!wantsKey || keyInvalid) && (!wantsRepo || repoInvalid)) {
+    // Every supplied filter rejects its value: no row can satisfy the
+    // conjunctive set, and no join ever ran — each filter reports
+    // 'invalid' without paying for a scan that could prove nothing.
+    if (wantsKey) scoped.keySource = 'invalid';
+    if (wantsRepo) scoped.repoSource = 'invalid';
+    return { ...scoped, busOnly: [], coordOnly: [], ownerMismatch: [] };
   }
   const scan = (opts.scanInbox ?? scanBusInbox)({
     ...(opts.root === undefined ? {} : { root: opts.root }), now: () => now,
   });
   if (scan.source === 'unavailable') {
-    return { ...report, key: opts.key, keySource: 'unavailable', busOnly: [], coordOnly: [], ownerMismatch: [] };
+    if (wantsKey) scoped.keySource = keyInvalid ? 'invalid' : 'unavailable';
+    if (wantsRepo) scoped.repoSource = repoInvalid ? 'invalid' : 'unavailable';
+    return { ...scoped, busOnly: [], coordOnly: [], ownerMismatch: [] };
   }
-  const matchIds = new Set<string>();
+  const keyIds = new Set<string>();
+  const repoIds = new Set<string>();
   for (const row of scan.rows) {
-    if (busBodyClaimKeyMatch(row.envelope.body, opts.key)) matchIds.add(row.envelope.id);
+    if (wantsKey && !keyInvalid && busBodyClaimKeyMatch(row.envelope.body, opts.key as string)) {
+      keyIds.add(row.envelope.id);
+    }
+    if (wantsRepo && !repoInvalid && busBodyRepoMatch(row.envelope.body, repoKey as string)) {
+      repoIds.add(row.envelope.id);
+    }
   }
+  if (wantsKey) {
+    scoped.keySource = keyInvalid ? 'invalid' : scan.source;
+    if (!keyInvalid) scoped.keySkippedRows = scan.skipped;
+  }
+  if (wantsRepo) {
+    scoped.repoSource = repoInvalid ? 'invalid' : scan.source;
+    if (!repoInvalid) scoped.repoSkippedRows = scan.skipped;
+  }
+  // A filter whose value failed validation is an unsatisfiable predicate:
+  // the conjunctive row set is empty even when a sibling filter's join
+  // proved matches — the invalid `*Source` is what explains the emptiness.
+  const passes = (row: ClaimDriftRow): boolean =>
+    !keyInvalid && !repoInvalid &&
+    (!wantsKey || keyIds.has(row.id)) && (!wantsRepo || repoIds.has(row.id));
   return {
-    ...report, key: opts.key, keySource: scan.source, keySkippedRows: scan.skipped,
-    busOnly: busOnly.filter(row => matchIds.has(row.id)),
-    coordOnly: coordOnly.filter(row => matchIds.has(row.id)),
-    ownerMismatch: ownerMismatch.filter(row => matchIds.has(row.id)),
+    ...scoped,
+    busOnly: busOnly.filter(passes),
+    coordOnly: coordOnly.filter(passes),
+    ownerMismatch: ownerMismatch.filter(passes),
   };
 }

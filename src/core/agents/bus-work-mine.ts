@@ -921,12 +921,14 @@ export interface BusWorkMineOptions {
    * unfiltered like they do under every per-item filter — a board
    * delivery's underlying envelope is not exposed to the digest and the
    * verdict sections are fleet context, not per-item records — while
-   * `claimDrift` and `coordination`'s unfiltered message/return rows
-   * stay unfiltered or honestly empty the same way: the shared
-   * `readClaimStoreDrift` read exposes no repo-scoped filter a drift
-   * row's repo scope could be proven through, so those sections keep
-   * their whole page rather than pass an unproven slice off as
-   * repo-scoped. The three thread sections (`threads`, `awaiting`,
+   * `claimDrift` forwards the value to `readClaimStoreDrift`'s `repo`
+   * join — drift rows match only through a retained receipt whose body
+   * provably scopes to the repo (`busBodyRepoMatch`: a `work.post`
+   * body's own `repo` slug or a declared repo-scoped claim key), an
+   * unproven join reporting the section unavailable rather than an
+   * unfiltered slice; `coordination`'s unfiltered message/return rows
+   * stay honestly empty the same way: they carry no repo field the
+   * digest can prove. The three thread sections (`threads`, `awaiting`,
    * `blocked`) instead forward the value to the shared
    * `readAgentConversations` read's own `repo` filter — the same
    * `busBodyRepoMatch` verdict decomposed over each member message's
@@ -4940,7 +4942,12 @@ function subagentsSection(options: BusWorkMineOptions, contains: string | undefi
  * exact-label matching, so unknown identity state never widens or
  * narrows the slice. `--id` narrows the slice to rows whose envelope id
  * matches — the same exact-id rule every bus `--id` read applies, with
- * `state`/`total` re-derived over the filtered rows; every other filter
+ * `state`/`total` re-derived over the filtered rows; `--key` and `--repo`
+ * forward to `readClaimStoreDrift`'s own joins — a drift row lists only
+ * when its envelope id resolves to a live retained receipt whose body
+ * declares an overlapping claim key or provably scopes to the repo, an
+ * unproven join reporting the section unavailable rather than an
+ * unfiltered slice. Every other filter
  * leaves the section whole (`--job` included — a drift row carries no
  * job citation the projection exposes, so narrowing it would fake a
  * job-scoped verdict). The read never throws by contract; a
@@ -4951,17 +4958,20 @@ function claimDriftSection(agent: string, identity: AgentIdentity | undefined,
   registry: AgentRegistry | undefined, options: BusWorkMineOptions, nowMs: number): BusWorkMineClaimDrift {
   let drift: ClaimStoreDrift;
   try {
-    drift = readClaimStoreDrift({ root: options.root, now: nowMs, key: options.key });
+    drift = readClaimStoreDrift({ root: options.root, now: nowMs, key: options.key,
+      repo: busWorkMineRepoKey(options) });
   } catch {
     return { status: 'unavailable' };
   }
-  // A `key` read whose retained-store join cannot run leaves every row
-  // list empty under `keySource:'unavailable'` — an unproven verdict the
-  // section reports as unreadable rather than an invented verified
-  // empty, the same fail-closed rule the fleet claim-drift read's
-  // `keySource` field documents. `invalid` cannot reach here: the
-  // digest validates `options.key` before any section runs.
-  if (options.key !== undefined && drift.keySource === 'unavailable') {
+  // A `key`/`repo` read whose retained-store join cannot run leaves every
+  // row list empty under `keySource`/`repoSource:'unavailable'` — an
+  // unproven verdict the section reports as unreadable rather than an
+  // invented verified empty, the same fail-closed rule the fleet
+  // claim-drift read's `*Source` fields document. `invalid` cannot reach
+  // here: the digest validates `options.key`/`options.repo` before any
+  // section runs.
+  if ((options.key !== undefined && drift.keySource === 'unavailable') ||
+      (options.repo !== undefined && drift.repoSource === 'unavailable')) {
     return { status: 'unavailable' };
   }
   const identityId = identity?.id;
