@@ -280,6 +280,25 @@ function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[], pooled: boolea
   return `No node owned by '${job.owner}' advertises every required cap (${requires.join(',')}).${versionCapNote(versioned)}${pooled ? '' : localModelCapNote(localMissing)}${ghAuthNote(requires, pooled)} On ${best.nodeId}, ${recovery}`;
 }
 
+/** The owner scopes the store knows beyond `owner` — node profiles and job
+ * owners, the same set commands.ts's ownerScopesFromState collects (that
+ * module already imports this one, so the collection is mirrored here rather
+ * than shared). firstJoinFix names them so a mistyped --owner reads as a
+ * correction instead of silently teaching a second scope fragment — the same
+ * "this store knows" hint plan's empty-queue note, status/list's
+ * empty-scope line, join's knownScopes and the absent result/withdraw hint
+ * already carry. The job's own owner is excluded from both sources: the
+ * unrouted job itself makes that scope known, so listing it would answer the
+ * typo with itself — and a pool store reaches this fix with the scope's
+ * expired records still on file, where the node side would echo it back. */
+function otherOwnerScopes(state: NodesState, owner: string): string[] {
+  const scopes = new Set<string>();
+  for (const n of state.nodes) for (const o of n.owners ?? []) scopes.add(o);
+  for (const j of state.jobs) if (j.owner !== undefined) scopes.add(j.owner);
+  scopes.delete(owner);
+  return [...scopes].sort();
+}
+
 /** The fix when no live node belongs to the job's owner scope at all: a first
  * join on a new machine. It advertises exactly the job's requirements — minus
  * version-report caps, which join re-derives from the running build and can
@@ -292,11 +311,16 @@ function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[], pooled: boolea
  * job also carries ghAuthNote — the advertised cap alone does not supply the
  * machine's gh login. The caveats precede the command so the fix still ends
  * in the join — the shape routesWithJoinWatch rewrites with --watch on the
- * standalone path. */
-function firstJoinFix(job: QueueJobV1, requires: string[], pooled: boolean): string {
+ * standalone path. When the store knows other scopes the fix names them
+ * first: this branch also fires for a scope no node ever served, where the
+ * typed owner may be a typo of one that does — naming the known scopes is
+ * the correction every sibling surface already prints, never a refusal, so a
+ * deliberate new scope still joins exactly as typed. */
+function firstJoinFix(job: QueueJobV1, requires: string[], pooled: boolean, otherScopes: readonly string[]): string {
   const caps = requires.filter(c => !isVersionCap(c) && (pooled || !isLocalModelCap(c)));
   const capsArg = caps.length ? ` --caps ${caps.join(',')}` : '';
-  return `No live node belongs to owner '${job.owner}'.${versionCapNote(requires.filter(isVersionCap))}${pooled ? '' : localModelCapNote(requires.filter(isLocalModelCap))}${ghAuthNote(requires, pooled)} Run: phm node join --owner ${job.owner}${capsArg}`;
+  const known = otherScopes.length ? ` This store knows: ${otherScopes.join(', ')}.` : '';
+  return `No live node belongs to owner '${job.owner}'.${known}${versionCapNote(requires.filter(isVersionCap))}${pooled ? '' : localModelCapNote(requires.filter(isLocalModelCap))}${ghAuthNote(requires, pooled)} Run: phm node join --owner ${job.owner}${capsArg}`;
 }
 
 /** The fix when no routing-live node belongs to the job's owner scope but a
@@ -664,7 +688,7 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
     // slot frees, so naming auth first loses nothing and hides no real wait.
     const fix = inScope.length === 0
       ? staleBeatFix(job, state, now) ?? expiredRejoinFix(job, state, now)
-        ?? firstJoinFix(job, requires, state.pool !== undefined)
+        ?? firstJoinFix(job, requires, state.pool !== undefined, otherOwnerScopes(state, job.owner))
       : reasons.has('auth')
         ? authFix(job, nodes, state, authStates)
         : reasons.has('capacity')

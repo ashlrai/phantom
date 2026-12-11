@@ -171,8 +171,11 @@ describe('node router', () => {
     f.box.join('old-box', { owners: ['ops'], caps: ['build'] });
     f.box.enqueue('j', { owner: 'o' });
     f.advance(100);
+    // 'ops' is a scope the store knows, so the first-join fix names it — the
+    // same "this store knows" correction plan's empty note and join's
+    // knownScopes print for a possibly mistyped owner.
     expect(f.box.plan()[0]).toMatchObject({ nodeId: null,
-      fix: "No live node belongs to owner 'o'. Run: phm node join --owner o" });
+      fix: "No live node belongs to owner 'o'. This store knows: ops. Run: phm node join --owner o" });
   });
 
   it('keeps the bare first join on a pool store — workers rejoin themselves', () => {

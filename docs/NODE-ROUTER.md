@@ -177,7 +177,13 @@ expired outright, when the fix is that dead record's own rejoin —
 merged with the job's `--requires` minus the same join-managed caps, and its
 `--slots` bound — since the bare
 first join would run but silently drop the profile the record last
-advertised.
+advertised. That first-join fix also names the other owner scopes the store
+knows — node profiles and queued jobs, minus the job's own owner — as
+`This store knows: <scopes>`: the scope may be a mistyped `--owner`, and
+naming the known scopes is the same correction plan's empty-queue note,
+status/list's empty scope, join's `knownScopes` and the absent
+result/withdraw hint already print. It is advice, never a refusal — a
+deliberate new scope still joins exactly as typed.
 
 To send real work instead of an empty claim, embed the task text in the job:
 
