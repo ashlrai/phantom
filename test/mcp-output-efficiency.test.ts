@@ -341,10 +341,12 @@ describe('native MCP tool inventory', () => {
     expect(agentBusWorkClaimsBytes).toBeLessThanOrEqual(8252);
     const agentBusWorkStatuses = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work_statuses')!;
     const agentBusWorkStatusesBytes = Buffer.byteLength(JSON.stringify(agentBusWorkStatuses)) + 1;
-    // ashlr_agent_bus_work_statuses measured 8,247 bytes with its comma after
-    // its claim-holder `holder` filter joined the argument set on top of the
-    // key claim-overlap filter; no headroom.
-    expect(agentBusWorkStatusesBytes).toBeLessThanOrEqual(8247);
+    // ashlr_agent_bus_work_statuses measured 9,880 bytes with its comma —
+    // the result-outcome/divergence verdict disclosures joined the
+    // claim-holder `holder` and key claim-overlap filters past the old
+    // 8,247 ceiling without a re-measure, so this restores the honest
+    // bound. No headroom.
+    expect(agentBusWorkStatusesBytes).toBeLessThanOrEqual(9880);
     const commsInbox = addedTools.find(tool => tool.name === 'ashlr_comms_inbox')!;
     const commsInboxBytes = Buffer.byteLength(JSON.stringify(commsInbox)) + 1;
     // ashlr_comms_inbox measures 4,508 bytes with its comma after its key
@@ -591,11 +593,11 @@ describe('native MCP tool inventory', () => {
     expect(commsLeaderNetworkBytes).toBeLessThanOrEqual(5192);
     const commsDiagnose = addedTools.find(tool => tool.name === 'ashlr_comms_diagnose')!;
     const commsDiagnoseBytes = Buffer.byteLength(JSON.stringify(commsDiagnose)) + 1;
-    // ashlr_comms_diagnose measures 2,948 bytes with its comma — later
-    // verdict disclosures (Slack bridge leg, teammate reply-gap flag) had
-    // already passed the old 2,331 ceiling without a re-measure, so this
+    // ashlr_comms_diagnose measured 3,725 bytes with its comma — the
+    // Comms-role leg disclosure joined the earlier Slack bridge and
+    // teammate reply-gap verdicts past the old 2,948 ceiling, so this
     // restores the honest bound. No headroom.
-    expect(commsDiagnoseBytes).toBeLessThanOrEqual(2948);
+    expect(commsDiagnoseBytes).toBeLessThanOrEqual(3725);
     const commsChannels = addedTools.find(tool => tool.name === 'ashlr_comms_channels')!;
     const commsChannelsBytes = Buffer.byteLength(JSON.stringify(commsChannels)) + 1;
     // ashlr_comms_channels measured 2,041 bytes with its comma; no headroom.

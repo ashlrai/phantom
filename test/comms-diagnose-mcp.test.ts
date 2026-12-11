@@ -55,12 +55,19 @@ const DIAGNOSIS: CommsDiagnoseResult = {
     config: 'ok', polling: 'enabled', sendReplies: 'enabled', outbox: 'ok',
     counts: { queued: 1, drafted: 0, sent: 2, stuck: 0 }, replies: 'send-enabled', coverage: COVERAGE,
   },
+  commsAgent: {
+    inbox: 0, drafts: 0,
+    lastRun: { source: 'missing', at: null },
+    standingApprovals: { accepted: true, reason: 'missing', approvalCount: 0, ownerCount: 0 },
+    halted: false,
+  },
   checks: [
     { id: 'transport', state: 'ok', reason: 'transport-configured-not-delivery-proof', nextStep: 'phm comms diagnose --json' },
     { id: 'requests', state: 'ok', reason: 'no-requests-observed-reader-may-degrade', nextStep: 'phm comms diagnose --json' },
     { id: 'local-bus', state: 'ok', reason: 'bus-source-available', nextStep: 'phm comms bus status' },
     { id: 'local-receiver', state: 'ok', reason: 'receiver-inbox-source-healthy', nextStep: 'phm comms inbox read --json' },
     { id: 'owner-thread', state: 'ok', reason: 'owner-thread-clear', nextStep: 'phm comms diagnose --json' },
+    { id: 'comms-agent', state: 'ok', reason: 'comms-agent-clear', nextStep: 'phm comms diagnose --json' },
     { id: 'delivery', state: 'unsupported', reason: 'local-evidence-cannot-verify-end-to-end-delivery', nextStep: 'phm comms diagnose --json' },
   ],
 };
