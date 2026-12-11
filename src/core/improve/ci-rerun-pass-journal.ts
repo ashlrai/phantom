@@ -14,7 +14,8 @@
  * ci-reruns/status.json. Its returned status — {lastRunAt, status,
  * repos: {<repo>: {groups, attempted, ok, failed, skippedDuplicate,
  * skippedCap, queued, flakeFixesQueued, recurringFlakes,
- * verdictsPending, verdictsResolved, queueBlocked, errors, passError?}}}
+ * verdictsPending, verdictsResolved, queueBlocked, errors, passError?,
+ * prsFreshness?, prsUnknown?, masterKnown?, degradedReads?}}}
  * — was then reduced to one check in the tick wrapper: any repo whose
  * passError was set failed the tick phase, and everything else was
  * discarded. A pass whose analyzer kept reporting degraded evidence
@@ -67,6 +68,26 @@
  *                         passError message itself (the catch pushes
  *                         it there), so the throw is repo-pass-
  *                         error's cell, not degraded-read evidence.
+ *  - 'repo-degraded-reads' — one or more completed repos recorded
+ *                         degradedReads tallies above zero: the
+ *                         analyzer's own count of evidence reads it
+ *                         could not complete — workflow-runs lists,
+ *                         job logs, the master ref, or failure logs
+ *                         no parser could read — the reads behind
+ *                         the freshness and master verdicts that
+ *                         errors[] never names.
+ *  - 'repo-master-unproven' — one or more completed repos recorded
+ *                         masterKnown 0: master evidence could not
+ *                         prove the tip's checks, so every
+ *                         shared-baseline verdict rests on an
+ *                         unproven master.
+ *  - 'repo-prs-unverified' — one or more completed repos recorded
+ *                         every freshness verdict 'unknown' (and at
+ *                         least one): no open PR's check evidence
+ *                         reached the analyzer's grouping — the
+ *                         structural dark-sensor signature a renamed
+ *                         or disabled workflow leaves even when
+ *                         every read succeeds.
  *
  * Designed absences emit NO signal: an aborted pass (the daemon
  * caller does not journal aborted passes — status:'aborted' only
@@ -109,7 +130,7 @@ const MAX_SIGNAL_CHARS = 96;
 /** Detail bound after scrubbing — a compact tally line, never a payload. */
 export const CI_RERUN_PASS_MAX_DETAIL_CHARS = 400;
 /** Tally parts kept per detail line. */
-const MAX_DETAIL_PARTS = 16;
+const MAX_DETAIL_PARTS = 20;
 /** Adverse repo names quoted inside detail before the remainder is elided. */
 const MAX_DETAIL_REPO_NAMES = 4;
 /** First passError message quoted inside detail, before scrubbing and the detail cap. */
@@ -134,6 +155,25 @@ export function ciRerunPassJournalPath(runsDir?: string): string {
 
 type RepoStatus = CiRerunPassStatus['repos'][string];
 
+const DEGRADED_READ_KEYS = ['runsLists', 'jobLogs', 'masterRef', 'failureLogs'] as const;
+
+/**
+ * Total degraded evidence reads a repo recorded; undefined when it
+ * reported none — status.json is unvalidated JSON, so only finite
+ * non-negative counters count and an absent block stays unreported,
+ * never a fabricated zero.
+ */
+function degradedReadsTotal(degraded: RepoStatus['degradedReads']): number | undefined {
+  if (typeof degraded !== 'object' || degraded === null) return undefined;
+  let total = 0;
+  let seen = false;
+  for (const key of DEGRADED_READ_KEYS) {
+    const value = degraded[key];
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) { total += value; seen = true; }
+  }
+  return seen ? total : undefined;
+}
+
 /** The status's per-repo records as a bounded entry list; a foreign partial status yields none. */
 function repoEntries(status: CiRerunPassStatus): Array<readonly [string, RepoStatus]> {
   const repos: Record<string, RepoStatus> = typeof status.repos === 'object' && status.repos !== null ? status.repos : {};
@@ -144,11 +184,11 @@ function repoEntries(status: CiRerunPassStatus): Array<readonly [string, RepoSta
 /**
  * Classify one completed pass into bounded adverse signals. Pass-level
  * failure first (only reachable through appendCiRerunPassError — a
- * completed status never reports 'error'), then the two per-repo
- * evidence cells in passError-then-errors order so the same status
+ * completed status never reports 'error'), then the per-repo evidence
+ * cells in passError-then-errors-then-verdict order so the same status
  * always yields the same row.
  */
-function classifyPass(status: CiRerunPassStatus): { signals: string[]; passErrorRepos: string[]; errorRepos: string[]; firstPassError?: string } {
+function classifyPass(status: CiRerunPassStatus): { signals: string[]; passErrorRepos: string[]; errorRepos: string[]; degradedRepos: string[]; masterUnprovenRepos: string[]; prsUnverifiedRepos: string[]; degradedReadsSum: number | undefined; firstPassError?: string } {
   const signals: string[] = [];
   const seen = new Set<string>();
   const signal = (key: string): void => {
@@ -164,14 +204,31 @@ function classifyPass(status: CiRerunPassStatus): { signals: string[]; passError
   // errors[] — repo-pass-error already names that cell, so degraded-
   // read evidence counts only repos whose pass completed.
   const passErrorSet = new Set(passErrorRepos.map((name) => name.toLowerCase()));
-  const errorRepos = entries
-    .filter(([name, repo]) => !passErrorSet.has(name.toLowerCase())
-      && Array.isArray(repo.errors) && repo.errors.length > 0)
+  const completed = entries.filter(([name]) => !passErrorSet.has(name.toLowerCase()));
+  const errorRepos = completed
+    .filter(([, repo]) => Array.isArray(repo.errors) && repo.errors.length > 0)
     .map(([name]) => name);
+  const degradedRepos = completed
+    .filter(([, repo]) => (degradedReadsTotal(repo.degradedReads) ?? 0) > 0)
+    .map(([name]) => name);
+  const masterUnprovenRepos = completed
+    .filter(([, repo]) => repo.masterKnown === 0)
+    .map(([name]) => name);
+  const prsUnverifiedRepos = completed
+    .filter(([, repo]) => typeof repo.prsFreshness === 'number' && Number.isFinite(repo.prsFreshness)
+      && repo.prsFreshness > 0 && repo.prsUnknown === repo.prsFreshness)
+    .map(([name]) => name);
+  const degradedSums = completed
+    .map(([, repo]) => degradedReadsTotal(repo.degradedReads))
+    .filter((value): value is number => value !== undefined);
+  const degradedReadsSum = degradedSums.length === 0 ? undefined : degradedSums.reduce((a, b) => a + b, 0);
   if (passErrorRepos.length > 0) signal('repo-pass-error');
   if (errorRepos.length > 0) signal('repo-errors');
+  if (degradedRepos.length > 0) signal('repo-degraded-reads');
+  if (masterUnprovenRepos.length > 0) signal('repo-master-unproven');
+  if (prsUnverifiedRepos.length > 0) signal('repo-prs-unverified');
   const firstPassError = entries.find(([, repo]) => typeof repo.passError === 'string' && repo.passError !== '')?.[1].passError;
-  return { signals, passErrorRepos, errorRepos, ...(firstPassError !== undefined ? { firstPassError } : {}) };
+  return { signals, passErrorRepos, errorRepos, degradedRepos, masterUnprovenRepos, prsUnverifiedRepos, degradedReadsSum, ...(firstPassError !== undefined ? { firstPassError } : {}) };
 }
 
 /** Sum one numeric tally across repo records; undefined when no repo recorded a finite value — unknown stays unknown, never a fabricated zero. */
@@ -188,7 +245,7 @@ function sumField(entries: ReadonlyArray<readonly [string, RepoStatus]>, key: ke
 /** Compact recorded-tally suffix shared by every pass row's detail. */
 function tallyDetail(
   status: CiRerunPassStatus,
-  adverse: { passErrorRepos: string[]; errorRepos: string[]; firstPassError?: string },
+  adverse: { passErrorRepos: string[]; errorRepos: string[]; degradedRepos: string[]; masterUnprovenRepos: string[]; prsUnverifiedRepos: string[]; degradedReadsSum: number | undefined; firstPassError?: string },
 ): string {
   // A status outside its contract (a partial mock or a foreign caller)
   // leaves the repo tallies unreported rather than printing a
@@ -210,6 +267,10 @@ function tallyDetail(
     ['recurringFlakes', sumField(entries, 'recurringFlakes')],
     ['pending', sumField(entries, 'verdictsPending')],
     ['resolved', sumField(entries, 'verdictsResolved')],
+    ['degReads', adverse.degradedReadsSum],
+    ['degRepos', adverse.degradedRepos.length === 0 ? undefined : adverse.degradedRepos.length],
+    ['masterUnproven', adverse.masterUnprovenRepos.length === 0 ? undefined : adverse.masterUnprovenRepos.length],
+    ['prsUnverified', adverse.prsUnverifiedRepos.length === 0 ? undefined : adverse.prsUnverifiedRepos.length],
     ['passErr', adverse.passErrorRepos.length === 0 ? undefined : adverse.passErrorRepos.length],
     ['errRepos', adverse.errorRepos.length === 0 ? undefined : adverse.errorRepos.length],
     ['blocked', blocked === 0 ? undefined : blocked],
@@ -278,13 +339,13 @@ export function appendCiRerunPass(
   status: CiRerunPassStatus,
   opts: { now?: Date; runsDir?: string; journalPath?: string } = {},
 ): void {
-  const { signals, passErrorRepos, errorRepos, firstPassError } = classifyPass(status);
+  const { signals, passErrorRepos, errorRepos, degradedRepos, masterUnprovenRepos, prsUnverifiedRepos, degradedReadsSum, firstPassError } = classifyPass(status);
   appendCiRerunRow({
     v: 1,
     at: (opts.now ?? new Date()).toISOString(),
     state: stateFor(signals),
     signals,
-    detail: scrubSecrets(tallyDetail(status, { passErrorRepos, errorRepos, firstPassError })).slice(0, CI_RERUN_PASS_MAX_DETAIL_CHARS),
+    detail: scrubSecrets(tallyDetail(status, { passErrorRepos, errorRepos, degradedRepos, masterUnprovenRepos, prsUnverifiedRepos, degradedReadsSum, firstPassError })).slice(0, CI_RERUN_PASS_MAX_DETAIL_CHARS),
   }, opts);
 }
 

@@ -89,7 +89,15 @@ signals: `repo-pass-error` (one or more repos' whole maintenance threw
 into `passError`), `repo-errors` (analyzer reports carrying `errors[]`
 degraded-evidence markers on repos whose pass completed — a throwing
 repo's `errors[]` also holds its passError message, so it stays the
-repo-pass-error cell) and `pass-error` (the pass threw before
+repo-pass-error cell), `repo-degraded-reads` (completed repos whose
+analyzer `degradedReads` tallies — unreadable runs lists, job logs,
+the master ref, unparsed failure logs — came back nonzero),
+`repo-master-unproven` (completed repos whose `masterKnown` recorded
+0 — master evidence could not prove the tip's checks) and
+`repo-prs-unverified` (completed repos whose every freshness verdict
+read `unknown` — no PR check evidence reached the grouping, the
+dark-sensor signature a renamed or disabled workflow leaves), plus
+`pass-error` (the pass threw before
 reporting, journaled by `appendCiRerunPassError`); `ci-rerun-pass-backlog.ts` folds recurring
 ones — three adverse rows across two UTC days, the signal still seen
 inside the last day, no clean pass since — into `improve discover`.

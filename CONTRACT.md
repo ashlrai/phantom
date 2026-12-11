@@ -1173,7 +1173,11 @@ tallies, `pending` unresolved fired reruns inside 24 hours, and
 records gain `recurringFlakes`, `flakeFixesQueued`, `verdictsPending` and
 `verdictsResolved` counts, plus `passError` — the scrubbed, capped marker
 set only when that repo's whole pass threw (the analyzer's own `errors`
-entries are partial-input markers, never a pass failure). An optional
+entries are partial-input markers, never a pass failure) — and the
+analyzer's verdict-level evidence slices `prsFreshness`/`prsUnknown`
+(freshness verdict counts), `masterKnown` (1/0) and `degradedReads`
+(the analyzer's unreadable-runs-lists/job-logs/master-ref/unparsed-
+failure-logs tallies), each absent when the report did not carry it. An optional
 `verdictCursor` records the last
 checked rerun (`at` from the successful call row, `repo`, `head`, and
 `runId`). Polling resumes after that position in timestamp and identity
@@ -1363,7 +1367,14 @@ all reached DONE re-queues as the next `RQ-CIBASE-*-G<n>` id while the
 failure is still observed on current evidence.
 `applyBaselineUpdates(report, gh?)` explicitly applies expected-head guarded
 updates only after current master test-pass and merged-fix ancestry evidence.
-Unknown evidence never authorizes mutation. See [CI baseline](docs/CI-BASELINE.md).
+Unknown evidence never authorizes mutation. The report's `degradedReads`
+object tallies the evidence reads the analysis could not complete —
+`runsLists` (workflow-runs lists that returned null), `jobLogs` (job-log
+evidence reads that returned null), `masterRef` (1 when the branches/master
+read could not name the tip sha) and `failureLogs` (failure-conclusion logs
+that parsed zero baseline failures) — the reads a freshness or master
+verdict rests on when they fail, tallied so a sensor drifting dark is
+visible as missing proof rather than clean. See [CI baseline](docs/CI-BASELINE.md).
 # Frontier CLI discovery and daemon health
 
 ## Router catalog refresh

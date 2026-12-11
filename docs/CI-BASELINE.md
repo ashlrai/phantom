@@ -11,7 +11,8 @@ Run `phm ci baseline --json` to inspect open PRs in ashlrai/phantom. Use
 read-only: it does not rerun jobs, change tests, merge PRs, or update branches.
 
 The version 1 JSON report contains failure groups, per-PR freshness, master
-evidence, unknown reasons, and proposed update-branch commands.
+evidence, unknown reasons, degraded evidence-read tallies, and proposed
+update-branch commands.
 
 An additive `repairShadow` object is a deterministic advisory sample for offline
 repair-routing evaluation. Its first supported class, `refresh-generated-docs`,
@@ -40,12 +41,17 @@ command to run a model.
 
 Every completed analysis also appends one bounded row to
 `metrics/improve-ci-baseline.jsonl` under the runs dir (`$ASHLR_RUNS_DIR` else
-`~/.ashlr-runs`): the group/freshness/master tallies, per-group `bg-<slug>`
-and per-class `shadow-<class>` signal keys, and the `--queue`/`--apply` counts
+`~/.ashlr-runs`): the group/freshness/master tallies plus the degraded-read
+total, per-group `bg-<slug>`
+and per-class `shadow-<class>` signal keys, the pass-level evidence signals
+(`evidence-degraded` when the analyzer's `degradedReads` tallies are nonzero,
+`master-unproven` when `master.known` is false, `prs-unverified` when every
+freshness verdict reads `unknown`), and the `--queue`/`--apply` counts
 (null when the flag was not passed). The journal is the analysis's durable
 memory — `phm improve discover` folds signals that recur across days into
-backlog items, so a master failure group or repair-shadow prediction that
-keeps appearing becomes work instead of being re-derived from scratch. The
+backlog items, so a master failure group, repair-shadow prediction or a
+sensor drifting dark becomes work instead of being re-derived from scratch or
+reading `ok` forever. The
 append is best-effort: a journal write failure never changes the command's
 result.
 
@@ -142,6 +148,15 @@ default reporter's green-module pass lines are expected from checkout jobs
 that never bound a receipt, so they neither verify nor poison a run; any
 other consumable evidence in an unverifiable log keeps the run unknown.
 Unreadable, incomplete, capped, or unverified logs are unknown, never clean.
+Because those degraded reads were previously silent — a `gh` outage, an API
+shape change or parser drift could hold every freshness and master verdict at
+`unknown` while the report still looked clean — the report tallies them in
+`degradedReads`: `runsLists` counts workflow-runs lists that returned null,
+`jobLogs` counts job-log evidence reads that returned null, `masterRef` is 1
+when the `branches/master` read could not name the tip sha, and `failureLogs`
+counts failure-conclusion logs that parsed zero baseline failures. A designed
+absence — an empty runs list, an in-flight or cancelled check, a PR with no
+head-verifiable workflow — is not a degraded read and stays uncounted.
 Workflow-run and job lists must include a total count matching the number of
 returned entries before the analyzer uses them. A partial list can hide a
 failed check even when the reported total is inside the 100-entry cap.
