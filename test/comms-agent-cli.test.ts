@@ -274,7 +274,6 @@ describe('phm comms-agent', () => {
       ['runs', '--from', 'a@example.com'],
       ['runs', '--status', 'sent'],
       ['runs', '--to', 'a@example.com'],
-      ['runs', '--contains', 'x'],
       ['runs', '--id', 'd-1'],
       ['runs', '--message-id', 'm-1'],
       ['runs', '--frame', 'claude'],
@@ -1742,7 +1741,18 @@ describe('phm comms-agent', () => {
       expect((JSON.parse(text(windowed)) as { runs: Array<{ at: string }> }).runs.map(row => row.at))
         .toEqual(['2026-01-02T00:00:00.000Z']);
 
+      // contains narrows on the pass's laneReason and triage summary text —
+      // every record here shares one laneReason, so the needle is all or
+      // nothing; the fleet suite covers per-record summary matching.
+      const contained = await callNativeTool('ashlr_comms_agent_runs', { contains: 'available lane' });
+      expect(contained.isError).toBeUndefined();
+      expect((JSON.parse(text(contained)) as { matched: number }).matched).toBe(3);
+      const missed = await callNativeTool('ashlr_comms_agent_runs', { contains: 'no such pass text' });
+      expect(missed.isError).toBeUndefined();
+      expect((JSON.parse(text(missed)) as { matched: number }).matched).toBe(0);
+
       expect((await callNativeTool('ashlr_comms_agent_runs', { since: 'bogus' })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_runs', { contains: '' })).isError).toBe(true);
       expect((await callNativeTool('ashlr_comms_agent_runs', { limit: 0 })).isError).toBe(true);
       expect((await callNativeTool('ashlr_comms_agent_runs', { path: '/tmp/x' })).isError).toBe(true);
     } finally {

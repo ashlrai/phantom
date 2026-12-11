@@ -76,9 +76,9 @@ describe('fleet_comms_agent_runs argument parsing', () => {
   it('parses the shared filter set into the commsRuns filter', () => {
     expect(parseFleetCommsAgentRunsArgs({})).toEqual({});
     expect(parseFleetCommsAgentRunsArgs({
-      since: '2026-01-01T00:00:00.000Z', before: '15m', limit: 5,
+      since: '2026-01-01T00:00:00.000Z', before: '15m', limit: 5, contains: 'deploy',
     })).toEqual({
-      since: Date.parse('2026-01-01T00:00:00.000Z'), before: expect.any(Number), limit: 5,
+      since: Date.parse('2026-01-01T00:00:00.000Z'), before: expect.any(Number), limit: 5, contains: 'deploy',
     });
   });
 
@@ -86,6 +86,7 @@ describe('fleet_comms_agent_runs argument parsing', () => {
     for (const bad of [
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { runsDir: '/tmp/x' },
       { since: 'bogus' }, { before: 12 }, { limit: 0 }, { limit: 201 }, { limit: 1.5 },
+      { contains: '' }, { contains: '   ' }, { contains: 42 }, { contains: 'x'.repeat(513) },
       { transport: 'email' }, { class: 'owner' }, { status: 'sent' }, { extra: 1 },
     ]) expect(parseFleetCommsAgentRunsArgs(bad)).toBeNull();
   });
@@ -158,6 +159,47 @@ describe('fleet_comms_agent_runs reader', () => {
     });
     expect(windowed).toMatchObject({ matched: 1, truncated: false });
     expect((windowed as { runs: Array<{ at: string }> }).runs.map(row => row.at)).toEqual(['2026-01-02T00:00:00.000Z']);
+  });
+
+  it('filters passes on laneReason and triage summary text under --contains', async () => {
+    const root = runsDir();
+    const record = (at: string, laneReason: string, summary: string | null): CommsRunRecord => ({
+      at,
+      schema: 'comms-agent.run.v1',
+      lane: 'local',
+      laneReason,
+      triage: { kept: 1, archived: 0, drafted: 0, deleted: 0 },
+      sends: [],
+      ...(summary === null ? {} : { summaries: [{ id: 'mail-1', class: 'person' as const, summary }] }),
+    });
+    await appendRunRecord(root, record('2026-01-01T00:00:00.000Z', 'The router picked the deploy lane.', 'Question about the billing export'));
+    await appendRunRecord(root, record('2026-01-02T00:00:00.000Z', 'The router picked the review lane.', 'Newsletter digest'));
+    // A pre-summaries record carries no per-message decisions: it can match
+    // on its laneReason alone, never on decisions it never recorded.
+    await appendRunRecord(root, record('2026-01-03T00:00:00.000Z', 'The router picked the deploy lane.', null));
+
+    const runs = (filter = {}) => readFleetCommsAgentRuns(filter, {
+      runsDir: () => root,
+      runs: (dir, f) => commsRuns(dir, f),
+    });
+
+    // Summary text matches case-insensitively with whitespace collapsed.
+    const billing = await runs({ contains: 'BILLING   export' });
+    expect(billing).toMatchObject({ matched: 1, truncated: false });
+    expect((billing as { runs: Array<{ at: string }> }).runs.map(row => row.at))
+      .toEqual(['2026-01-01T00:00:00.000Z']);
+
+    // laneReason is searchable free text too — both deploy-lane passes list,
+    // newest first, the pre-summaries record included.
+    const deploy = await runs({ contains: 'deploy lane' });
+    expect(deploy).toMatchObject({ matched: 2 });
+    expect((deploy as { runs: Array<{ at: string }> }).runs.map(row => row.at))
+      .toEqual(['2026-01-03T00:00:00.000Z', '2026-01-01T00:00:00.000Z']);
+
+    // A needle no free-text field carries is an honest empty match.
+    const none = await runs({ contains: 'no such pass text' });
+    expect(none).toMatchObject({ matched: 0 });
+    expect((none as { runs: unknown[] }).runs).toEqual([]);
   });
 
   it('reports an absent journal as an honest empty page', async () => {
