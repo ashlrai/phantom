@@ -71,9 +71,9 @@
  * reports, it never resumes, terminates or rewrites a session.
  */
 import { inspectAgentSessions, type AgentSession, type SessionInspection } from './session.js';
-import { busWorkFeedJobIdsBlockedByKey, readBusWorkFeed } from './bus-work-feed-read.js';
+import { busWorkFeedJobIdsBlockedByKey, busWorkFeedJobIdsInRepo, readBusWorkFeed } from './bus-work-feed-read.js';
 import { scrubSecrets } from '../util/scrub.js';
-import type { BusWorkMineAgentSessions, BusWorkMineAgentSession, BusWorkMineOptions } from './bus-work-mine.js';
+import { busWorkMineRepoKey, type BusWorkMineAgentSessions, type BusWorkMineAgentSession, type BusWorkMineOptions } from './bus-work-mine.js';
 
 /** Rescheduling agent sessions a digest shows, newest update first; `matched` keeps the true total. */
 const WORK_MINE_AGENT_SESSIONS_MAX = 20;
@@ -112,26 +112,33 @@ export async function readBusWorkMineAgentSessions(
   const needle = options.contains === undefined ? undefined
     : options.contains.toLowerCase().replace(/\s+/g, ' ').trim();
 
-  // The `--key` join is lazy: the feed read fires once, on the first
-  // rescheduling session whose last turn names a job id, under the
+  // The `--key`/`--repo` join is lazy: the feed read fires once, on the
+  // first rescheduling session whose last turn names a job id, under the
   // digest's frozen clock — the same citation `seatHandoffFeedCitation`
-  // and the unified inbox's `agent-sessions` `jobIds` join run. A feed
-  // that cannot complete leaves `keyJobIds` empty, so every session
-  // stays unproven under `key` — the same "unknown stays out" rule the
-  // feed-dependent sections follow.
-  let keyJobIds: ReadonlySet<string> | undefined;
-  const keyBlocked = (jobId: string | null): boolean => {
-    if (options.key === undefined) return true;
+  // and the unified inbox's `agent-sessions` `jobIds` join run, with the
+  // repo leg decided by the same feed's `repo` field. A feed that cannot
+  // complete leaves both job-id sets empty, so every session stays
+  // unproven under either scope filter — the same "unknown stays out"
+  // rule the feed-dependent sections follow; both filters compose
+  // conjunctively.
+  const repoKey = busWorkMineRepoKey(options);
+  let scopeJobIds: { key?: ReadonlySet<string>; repo?: ReadonlySet<string> } | undefined;
+  const scopeBlocked = (jobId: string | null): boolean => {
+    if (options.key === undefined && repoKey === undefined) return true;
     if (jobId === null) return false;
-    if (keyJobIds === undefined) {
+    if (scopeJobIds === undefined) {
       try {
         const feed = readBusWorkFeed({ root: options.root, now: () => nowMs });
-        keyJobIds = feed.status === 'ok'
-          ? new Set(busWorkFeedJobIdsBlockedByKey(feed.jobs, options.key))
-          : new Set();
-      } catch { keyJobIds = new Set(); }
+        scopeJobIds = feed.status === 'ok'
+          ? {
+              ...(options.key === undefined ? {} : { key: new Set(busWorkFeedJobIdsBlockedByKey(feed.jobs, options.key)) }),
+              ...(repoKey === undefined ? {} : { repo: busWorkFeedJobIdsInRepo(feed.jobs, repoKey) }),
+            }
+          : {};
+      } catch { scopeJobIds = {}; }
     }
-    return keyJobIds.has(jobId);
+    return (options.key === undefined || scopeJobIds.key?.has(jobId) === true) &&
+      (repoKey === undefined || scopeJobIds.repo?.has(jobId) === true);
   };
 
   const matched: BusWorkMineAgentSession[] = [];
@@ -141,7 +148,7 @@ export async function readBusWorkMineAgentSessions(
     const jobId = last?.jobId ?? null;
     if (options.job !== undefined && jobId !== options.job) continue;
     if (options.id !== undefined && session.id !== options.id) continue;
-    if (!keyBlocked(jobId)) continue;
+    if (!scopeBlocked(jobId)) continue;
     const at = Date.parse(session.updatedAt);
     if (options.since !== undefined && !(Number.isFinite(at) && at >= options.since)) continue;
     if (options.before !== undefined && !(Number.isFinite(at) && at < options.before)) continue;

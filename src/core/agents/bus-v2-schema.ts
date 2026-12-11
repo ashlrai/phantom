@@ -488,6 +488,54 @@ export function busBodyClaimKeyMatch(body: unknown, key: string): boolean {
 }
 
 /**
+ * Whether one claim key's own scope sits inside `repo` — the normalized
+ * lowercase `owner/name` key `busWorkFeedRepoKey` returns: a `repo:`,
+ * `path:` or `pr:` key naming it matches (`parseClaimKey` already
+ * lowercases the repo), while `queue:` keys, `board:`/`team:` keys the
+ * v2 grammar cannot parse and malformed values name no provable repo and
+ * never match — the same scope rule `busClaimRepoMatch` applies to a
+ * coordination claim row's own key.
+ */
+export function claimKeyRepoMatch(claimKey: string, repo: string): boolean {
+  const parsed = parseClaimKey(claimKey);
+  return parsed !== undefined && parsed.kind !== 'queue' && parsed.repo === repo;
+}
+
+/**
+ * The repo slug a body provably declares — read verbatim and unvalidated
+ * like `busBodyClaimKeys`: a `work.post` body's own `repo` field, null
+ * for every other body kind and shape. A `work.post` is the only v2 body
+ * carrying a repo field directly; claim-scoped bodies (`work.claim`,
+ * `work.release`, `work.result`) name their repo through `claimKey`,
+ * which `busBodyRepoMatch` reads via `busBodyClaimKeys` instead.
+ */
+export function busBodyRepo(body: unknown): string | null {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return null;
+  const record = body as Record<string, unknown>;
+  if (record['kind'] !== 'work.post') return null;
+  const repo = record['repo'];
+  return typeof repo === 'string' && repo.length > 0 ? repo : null;
+}
+
+/**
+ * Whether the body provably scopes to `repo` — the normalized lowercase
+ * `owner/name` key `busWorkFeedRepoKey` returns, the same comparison the
+ * work feed's `--repo` filter and `busClaimRepoMatch` apply: a
+ * `work.post` body's own `repo` slug equal case-insensitively, OR any
+ * claim key the body declares (`busBodyClaimKeys` — a `work.post` body's
+ * `claimKeys` list or a `work.claim`/`work.release`/`work.result`
+ * body's own `claimKey`) repo-scoped to it under `claimKeyRepoMatch`, so
+ * "which retained envelopes concern this repo" is one exact-field read.
+ * Bodies naming no repo — notes, contexts, statuses, wakes, handoffs,
+ * claimable work — never match: unknown stays out, never a match.
+ */
+export function busBodyRepoMatch(body: unknown, repo: string): boolean {
+  const own = busBodyRepo(body);
+  if (own !== null && own.toLowerCase() === repo) return true;
+  return busBodyClaimKeys(body).some(declared => claimKeyRepoMatch(declared, repo));
+}
+
+/**
  * The v2 body kinds that are bus operations rather than mail: `work.post`,
  * `work.status` and `work.result` mutate the work-feed projection,
  * `work.claim` and `work.release` execute against the coordination table.

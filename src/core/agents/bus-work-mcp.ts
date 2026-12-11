@@ -47,10 +47,13 @@
  * registry with the same handle/`agent:`/stable-id/alias refs
  * `resolveAgent` accepts; `job`, `since`, `before`, `contains`,
  * `priority`, `channel`, `topic`, `from`, `excludeFrom`, `with`, `id`,
- * `inReplyTo`, `bodyKind`, `result`, `thread`, `key` and `diverged`
+ * `inReplyTo`, `bodyKind`, `result`, `thread`, `key`, `repo` and
+ * `diverged`
  * apply the same rules the
  * `phm agents bus work mine` flags share and are validated before any
- * store read. `diverged` is the `--diverged` flag's boolean form — the
+ * store read. `repo` is the `--repo` flag's argument form — the
+ * owner/name slug every bus read's repo filter validates, normalized
+ * to the lowercase key inside the shared read. `diverged` is the `--diverged` flag's boolean form — the
  * same `busWorkJobDivergedResult` verdict `work feed --diverged`,
  * `claim list --diverged`, `claim-next --diverged` and the unified
  * inbox's reconciliation items share — narrowing the jobs and announced
@@ -72,7 +75,7 @@
  */
 import { busReadContains } from './bus-unified.js';
 import { agentChannelNameSchema } from './bus-identity.js';
-import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
+import { parseClaimKey, repoSlugSchema, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import type { BusWorkMineOptions, BusWorkMineResult } from './bus-work-mine.js';
 import { readBusWorkMineWithSeats } from './bus-work-mine-seats.js';
@@ -81,7 +84,7 @@ import { parseSince } from '../fleet/agent-messages.js';
 /** The printable-label rule `agent` and `job` share — the same bound every bus read applies. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_KEYS = new Set(['agent', 'job', 'contains', 'since', 'before', 'priority', 'channel', 'topic', 'from', 'excludeFrom', 'with', 'id', 'inReplyTo', 'bodyKind', 'result', 'thread', 'key', 'diverged', 'seats']);
+const WORK_KEYS = new Set(['agent', 'job', 'contains', 'since', 'before', 'priority', 'channel', 'topic', 'from', 'excludeFrom', 'with', 'id', 'inReplyTo', 'bodyKind', 'result', 'thread', 'key', 'repo', 'diverged', 'seats']);
 
 export interface AgentBusWorkArgs {
   /** Agent ref — handle, `agent:<handle>`, stable `agt_` id or alias — resolved through the server-side registry. */
@@ -118,6 +121,8 @@ export interface AgentBusWorkArgs {
   thread?: string;
   /** Keep only pending items provably touching this v2 claim key — the same `--key` overlap rule every bus read shares. */
   key?: string;
+  /** Keep only pending items provably scoped to this `owner/name` repo — the same `--repo` rule every bus read shares. */
+  repo?: string;
   /** Keep only the jobs and announced sections' feed jobs whose newest terminal `work.result` postdates the last status move — the `--diverged` flag's boolean form; absent or false leaves the digest unfiltered. */
   diverged?: boolean;
   /**
@@ -224,6 +229,14 @@ export function parseAgentBusWorkArgs(args: Record<string, unknown>): AgentBusWo
     if (typeof claimKey !== 'string' || parseClaimKey(claimKey) === undefined) return null;
     parsed.key = claimKey;
   }
+  const repo = args.repo;
+  if (repo !== undefined) {
+    // The owner/name slug grammar `repoSlugSchema` owns — the same rule
+    // every bus read's `repo` argument validates; the core read
+    // normalizes the lowercase key.
+    if (typeof repo !== 'string' || !repoSlugSchema.safeParse(repo).success) return null;
+    parsed.repo = repo;
+  }
   const diverged = args.diverged;
   if (diverged !== undefined) {
     if (typeof diverged !== 'boolean') return null;
@@ -268,6 +281,7 @@ export async function readAgentBusWork(
     ...(args.result === undefined ? {} : { result: args.result }),
     ...(args.thread === undefined ? {} : { thread: args.thread }),
     ...(args.key === undefined ? {} : { key: args.key }),
+    ...(args.repo === undefined ? {} : { repo: args.repo }),
     ...(args.diverged === true ? { diverged: true } : {}),
     ...(args.seats === false ? { includeSeats: false } : {}),
   });

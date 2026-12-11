@@ -38,7 +38,12 @@
  * claimKey equals the value — the claimKey is the trail item's act handle,
  * this store's analog of an envelope wire id — and `from`/`excludeFrom`
  * match the owner label through the same `agentRefAddressMatcher` rule the
- * sender filters apply everywhere else. `channel`, `topic`, `priority`,
+ * sender filters apply everywhere else. `repo` keeps only markers whose
+ * claimKey's own scope sits inside the repo — a `repo:`/`path:`/`pr:` key
+ * naming it under the shared `claimKeyRepoMatch` verdict, `queue:` keys
+ * and unparseable shapes naming no provable repo and never matching — the
+ * same scope rule `claim list --repo` applies to a claim row's key.
+ * `channel`, `topic`, `priority`,
  * `with`, `inReplyTo`, `bodyKind`, `result` and `thread` leave the section
  * whole: a trail marker is not a bus envelope and carries no wire band,
  * room, topic, exchange peer, reply citation, body kind, result outcome or
@@ -56,10 +61,10 @@
  * claims, resumes, releases or sweeps.
  */
 import { agentLabels, agentRefAddressMatcher, readAgentRegistry, resolveAgent } from './bus-identity.js';
-import { claimKeysOverlap } from './bus-v2-schema.js';
+import { claimKeyRepoMatch, claimKeysOverlap } from './bus-v2-schema.js';
 import { readTrailClaims, type TrailClaimsRead, type TrailClaimView } from '../stigmergy.js';
 import { scrubSecrets } from '../util/scrub.js';
-import type { BusWorkMineOptions } from './bus-work-mine.js';
+import { busWorkMineRepoKey, type BusWorkMineOptions } from './bus-work-mine.js';
 
 /** Expired trail markers a digest shows, freshest heartbeat first; `matched` keeps the true total inside the bounded scan. */
 const WORK_MINE_TRAIL_MAX = 20;
@@ -143,6 +148,7 @@ export function readBusWorkMineTrail(agent: string, options: BusWorkMineOptions 
     : options.contains.toLowerCase().replace(/\s+/g, ' ').trim();
   const fromMatch = options.from === undefined ? undefined : agentRefAddressMatcher(options.from, registry);
   const excludeMatch = options.excludeFrom === undefined ? undefined : agentRefAddressMatcher(options.excludeFrom, registry);
+  const repoKey = busWorkMineRepoKey(options);
 
   const matched: BusWorkMineTrailItem[] = [];
   for (const claim of result.claims) {
@@ -153,6 +159,10 @@ export function readBusWorkMineTrail(agent: string, options: BusWorkMineOptions 
     // under the shared `claimKeysOverlap` verdict — the same match
     // `phm trail list --key` applies; the marker's claimKey IS the scope.
     if (options.key !== undefined && !claimKeysOverlap(options.key, claim.claimKey)) continue;
+    // `--repo` keeps only markers whose claimKey's own scope sits inside
+    // the repo — the same `claimKeyRepoMatch` verdict `claim list --repo`
+    // applies to a claim row's key; the marker's claimKey IS the scope.
+    if (repoKey !== undefined && !claimKeyRepoMatch(claim.claimKey, repoKey)) continue;
     if (fromMatch !== undefined && !fromMatch(claim.owner)) continue;
     if (excludeMatch !== undefined && excludeMatch(claim.owner)) continue;
     if (options.since !== undefined && !(claim.leaseUntil >= options.since)) continue;

@@ -147,6 +147,27 @@ describe('busWorkMineForumFromPosts', () => {
     expect(window.status === 'ok' && window.items.map(i => i.postId)).toEqual(['p-mid']);
   });
 
+  it('empties honestly under key and repo — forum payloads carry no scope citation', () => {
+    // A forum post's payload schema defines no claim-key or repo field, so
+    // under either scope filter every item provably names no scope and the
+    // section reports an honest empty match, never a widened one.
+    const posts = [
+      commitment({ status: 'open' }, { id: 'p-open' }),
+      proposal({}, { id: 'p-prop', authorId: 'devin' }),
+    ];
+    for (const filters of [{ key: 'repo:a/b' }, { repo: 'a/b' }]) {
+      const result = busWorkMineForumFromPosts(posts, denotesDevin, filters);
+      expect(result.status).toBe('ok');
+      if (result.status !== 'ok') throw new Error('unreachable');
+      expect(result.matched).toBe(0);
+      expect(result.items).toEqual([]);
+    }
+    // Unfiltered the same posts still list — the empty verdict is the
+    // filter's, not the fixture's.
+    const all = busWorkMineForumFromPosts(posts, denotesDevin);
+    expect(all.status === 'ok' && all.matched).toBe(2);
+  });
+
   it('counts malformed pending posts as skipped and caps the listing', () => {
     const posts: ForumPost[] = [commitment({}, { id: 'p-ok' })];
     const broken = { ...commitment(), id: '', createdAt: 'not-a-date' } as ForumPost;

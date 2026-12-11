@@ -62,10 +62,10 @@
  * publish.
  */
 import { busWorkMinePeerCalls } from './bus-work-mine-peers.js';
-import { busWorkFeedJobIdsBlockedByKey, readBusWorkFeed } from './bus-work-feed-read.js';
+import { busWorkFeedJobIdsBlockedByKey, busWorkFeedJobIdsInRepo, readBusWorkFeed } from './bus-work-feed-read.js';
 import { readWorkDispatchJournal, type WorkDispatchReceipt } from '../agentnet/work-dispatch-journal.js';
 import type { WorkResultOutcome } from './bus-v2-schema.js';
-import type { BusWorkMineOptions } from './bus-work-mine.js';
+import { busWorkMineRepoKey, type BusWorkMineOptions } from './bus-work-mine.js';
 
 /** Unpublished peer work results a digest shows, newest receipt first; `matched` keeps the true total. */
 const WORK_MINE_PEER_DISPATCH_MAX = 20;
@@ -123,25 +123,32 @@ export function readBusWorkMinePeerDispatch(agent: string, options: BusWorkMineO
   if (journal.status === 'unavailable') return unavailable('peer-dispatch-journal-unavailable');
   if (journal.status === 'missing') return { status: 'ok', matched: 0, items: [], truncated: false };
 
-  // The `--key` join is lazy: the feed read fires once, on the first
-  // surviving receipt, under the same `busRoot` the journal and bus
-  // store share — the same citation join the unified inbox's
+  // The `--key`/`--repo` join is lazy: the feed read fires once, on the
+  // first surviving receipt, under the same `busRoot` the journal and
+  // bus store share — the same citation join the unified inbox's
   // peer-dispatch `jobIds` and this digest's `agentSessions` section
-  // run. A feed that cannot complete leaves `keyJobIds` empty, so every
-  // jobId stays unproven under `key` — the same "unknown stays out"
-  // rule the feed-dependent sections follow.
-  let keyJobIds: ReadonlySet<string> | undefined;
-  const keyBlocked = (jobId: string): boolean => {
-    if (options.key === undefined) return true;
-    if (keyJobIds === undefined) {
+  // run, with the repo leg decided by the same feed's `repo` field. A
+  // feed that cannot complete leaves both job-id sets empty, so every
+  // jobId stays unproven under either scope filter — the same "unknown
+  // stays out" rule the feed-dependent sections follow; both filters
+  // compose conjunctively.
+  const repoKey = busWorkMineRepoKey(options);
+  let scopeJobIds: { key?: ReadonlySet<string>; repo?: ReadonlySet<string> } | undefined;
+  const scopeBlocked = (jobId: string): boolean => {
+    if (options.key === undefined && repoKey === undefined) return true;
+    if (scopeJobIds === undefined) {
       try {
         const feed = readBusWorkFeed({ root: busRoot, now: () => nowMs });
-        keyJobIds = feed.status === 'ok'
-          ? new Set(busWorkFeedJobIdsBlockedByKey(feed.jobs, options.key))
-          : new Set();
-      } catch { keyJobIds = new Set(); }
+        scopeJobIds = feed.status === 'ok'
+          ? {
+              ...(options.key === undefined ? {} : { key: new Set(busWorkFeedJobIdsBlockedByKey(feed.jobs, options.key)) }),
+              ...(repoKey === undefined ? {} : { repo: busWorkFeedJobIdsInRepo(feed.jobs, repoKey) }),
+            }
+          : {};
+      } catch { scopeJobIds = {}; }
     }
-    return keyJobIds.has(jobId);
+    return (options.key === undefined || scopeJobIds.key?.has(jobId) === true) &&
+      (repoKey === undefined || scopeJobIds.repo?.has(jobId) === true);
   };
 
   const containsNeedle = options.contains === undefined ? undefined
@@ -173,7 +180,7 @@ export function readBusWorkMinePeerDispatch(agent: string, options: BusWorkMineO
     if (options.job !== undefined && receipt.jobId !== options.job) continue;
     if (options.id !== undefined && receipt.receiptId !== options.id) continue;
     if (options.result !== undefined && receipt.outcome !== options.result) continue;
-    if (!keyBlocked(receipt.jobId)) continue;
+    if (!scopeBlocked(receipt.jobId)) continue;
     if (containsNeedle !== undefined && containsNeedle !== '' &&
         !haystack(receipt).includes(containsNeedle)) continue;
     seen.add(receipt.receiptId);

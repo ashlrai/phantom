@@ -204,6 +204,43 @@ describe('readBusWorkMineAgentSessions', () => {
     expect(none.status).toBe('ok');
     if (none.status === 'ok') expect(none.matched).toBe(0);
   });
+
+  it('keeps only sessions whose last-turn job a feed job in the repo provably is', async () => {
+    const options = setup();
+    const dir = options.agentSessions!.dir!;
+    writeSession(dir, 'sesn_1111111111111111', sessionEvents('sesn_1111111111111111',
+      { jobId: 'RQ-REPO-1', queueStatus: 'BLOCKED', at: '2026-11-07T10:00:00.000Z' }));
+    writeSession(dir, 'sesn_2222222222222222', sessionEvents('sesn_2222222222222222',
+      { jobId: 'RQ-REPO-2', queueStatus: 'BLOCKED', at: '2026-11-07T11:00:00.000Z' }));
+    // Announce one feed job per session job at a different repo — the
+    // repo leg keeps only the session whose job the feed places in the
+    // queried owner/name.
+    expect(registerAgentIdentity({ handle: 'atlas',
+      runtime: { cli: 'claude', provider: 'claude', model: 'opus' } }, options).status).toBe('created');
+    expect((await announceWork({ from: 'atlas', jobId: 'RQ-REPO-1', title: 'Repo one job', repo: 'a/b',
+      claimKeys: ['queue:RQ-REPO-1'], id: 'post-RQ-REPO-1' }, options)).status).toBe('posted');
+    expect((await announceWork({ from: 'atlas', jobId: 'RQ-REPO-2', title: 'Repo two job', repo: 'c/d',
+      claimKeys: ['queue:RQ-REPO-2'], id: 'post-RQ-REPO-2' }, options)).status).toBe('posted');
+
+    const repod = await readBusWorkMineAgentSessions({ ...options, repo: 'a/b' });
+    expect(repod.status).toBe('ok');
+    if (repod.status === 'ok') {
+      expect(repod.matched).toBe(1);
+      expect(repod.sessions.map(s => s.id)).toEqual(['sesn_1111111111111111']);
+    }
+    // The other repo keeps the other session — the join is on the feed
+    // job's announced repo, never the session's own fields.
+    const other = await readBusWorkMineAgentSessions({ ...options, repo: 'c/d' });
+    expect(other.status).toBe('ok');
+    if (other.status === 'ok') {
+      expect(other.matched).toBe(1);
+      expect(other.sessions.map(s => s.id)).toEqual(['sesn_2222222222222222']);
+    }
+    // A repo nothing declares is an honest empty match.
+    const none = await readBusWorkMineAgentSessions({ ...options, repo: 'z/z' });
+    expect(none.status).toBe('ok');
+    if (none.status === 'ok') expect(none.matched).toBe(0);
+  });
 });
 
 describe('readBusWorkMineWithSeats agentSessions', () => {

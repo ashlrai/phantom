@@ -64,7 +64,7 @@ import { forumRoot } from '../fleet/forum/view.js';
 import { isAgentId, parseMentions } from '../fleet/forum/canon.js';
 import type { ForumPost } from '../fleet/forum/types.js';
 import { scrubSecrets } from '../util/scrub.js';
-import type { BusWorkMineForum, BusWorkMineForumItem, BusWorkMineOptions } from './bus-work-mine.js';
+import { busWorkMineRepoKey, type BusWorkMineForum, type BusWorkMineForumItem, type BusWorkMineOptions } from './bus-work-mine.js';
 
 /** Forum posts with pending work a digest shows; `matched` keeps the true total. */
 const WORK_MINE_FORUM_MAX = 50;
@@ -97,11 +97,12 @@ interface ForumSectionFilters {
   /** Stored pending-capable rows `pendingForumPosts` already counted as
    * unclassifiable — added to this shape's own malformed-row count. */
   skipped?: number;
-  /** Present under a `--key` read: no forum item kind carries a claim-key
-   * citation its payload schema defines, so every item drops — the same
-   * honest-empty rule `job` already gives proposals, review-requests and
-   * mentions. */
+  /** Present under a `--key`/`--repo` read: no forum item kind carries a
+   * claim-key or repo citation its payload schema defines, so every item
+   * drops — the same honest-empty rule `job` already gives proposals,
+   * review-requests and mentions. */
   key?: string;
+  repo?: string;
 }
 
 /** The per-item filter every forum section kind applies: a `job` filter
@@ -113,15 +114,15 @@ function forumItemListed(
   item: BusWorkMineForumItem,
   createdMs: number,
   needle: string | undefined,
-  filters: { job?: string; since?: number; before?: number; key?: string },
+  filters: { job?: string; since?: number; before?: number; key?: string; repo?: string },
 ): boolean {
-  const { job, since, before, key } = filters;
-  // A forum post's payload schema defines no claim-key field — a
+  const { job, since, before, key, repo } = filters;
+  // A forum post's payload schema defines no claim-key or repo field — a
   // commitment cites job ids, a proposal/review-request/mention cites
-  // none — so under `--key` every item provably names no overlapping
-  // scope and drops, the same honest-empty rule `job` gives the kinds
+  // none — so under `--key`/`--repo` every item provably names no scope
+  // and drops, the same honest-empty rule `job` gives the kinds
   // carrying no job citation.
-  if (key !== undefined) return false;
+  if (key !== undefined || repo !== undefined) return false;
   if (job !== undefined && !item.jobIds.includes(job)) return false;
   if (needle !== undefined && needle !== '') {
     const haystack = [item.text, item.deadline ?? ''].join(' ').toLowerCase();
@@ -149,7 +150,7 @@ function pendingForumSectionItems(
   denotes: (forumId: string) => boolean,
   filters: ForumSectionFilters = {},
 ): { items: BusWorkMineForumItem[]; skipped: number } {
-  const { job, since, before, key } = filters;
+  const { job, since, before, key, repo } = filters;
   const needle = filters.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
   const matched: BusWorkMineForumItem[] = [];
   let skipped = 0;
@@ -181,7 +182,7 @@ function pendingForumSectionItems(
         authorId: fields.authorId, decision: 'open', jobIds: [], createdAt: post.createdAt,
       };
     } else continue;
-    if (!forumItemListed(item, fields.createdMs, needle, { job, since, before, key })) continue;
+    if (!forumItemListed(item, fields.createdMs, needle, { job, since, before, key, repo })) continue;
     matched.push(item);
   }
   return { items: matched, skipped };
@@ -261,7 +262,8 @@ function forumWakeSuppressionUnfiltered(options: BusWorkMineOptions): boolean {
     options.excludeFrom === undefined && options.with === undefined &&
     options.id === undefined && options.inReplyTo === undefined &&
     options.bodyKind === undefined && options.result === undefined &&
-    options.thread === undefined && options.key === undefined;
+    options.thread === undefined && options.key === undefined &&
+    busWorkMineRepoKey(options) === undefined;
 }
 
 /**
@@ -444,7 +446,7 @@ export async function readBusWorkMineForum(agent: string, options: BusWorkMineOp
   const denotes = (forumId: string): boolean => isAgentId(forumId) && names.has(agentName(forumId).toLowerCase());
 
   const filters = { job: options.job, contains: options.contains, since: options.since, before: options.before,
-    key: options.key };
+    key: options.key, repo: busWorkMineRepoKey(options) };
   const pending = pendingForumSectionItems(cut.posts, denotes, filters);
   const requests = reviewRequestForumItems(loaded.state.posts, denotes, filters);
   const mentions = mentionForumItems(loaded.state.posts, new Set(cut.posts), denotes,

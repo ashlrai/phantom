@@ -11,7 +11,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { z } from 'zod';
 import { acquireCoordination, COORDINATION_MAX_ROWS, COORDINATION_ORIGINS, coordinationRowBlocks, listCoordination, renewCoordination, settleCoordination, type CoordinationOrigin, type CoordinationView } from './claim-store.js';
-import { CLAIM_MAX_LEASE_MS, claimKeysOverlap, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_TIERS,
+import { CLAIM_MAX_LEASE_MS, claimKeyRepoMatch, claimKeysOverlap, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_TIERS,
   workClaimBodySchema, workReleaseBodySchema,
   type Participant, type WorkDispatch, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
 import { agentChannelNameSchema, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
@@ -421,12 +421,13 @@ function busClaimRowContains(row: CoordinationView, needle: string): boolean {
  * lowercases it), or a team claim whose recorded `repo` target equals it
  * case-insensitively, the same comparison `teamHitsKey` applies between a
  * team target and a bus claim key. `queue:` keys, `board:` keys and claims
- * recording no repo name no provable repo and never match.
+ * recording no repo name no provable repo and never match. Exported for
+ * the `work mine` digest's claims section, which re-applies the same
+ * verdict to retained claim rows the shared list already filtered.
  */
-function busClaimRepoMatch(row: CoordinationView, repo: string): boolean {
-  const parsed = parseClaimKey(row.key);
-  if (parsed !== undefined && parsed.kind !== 'queue' && parsed.repo === repo) return true;
-  return row.repo !== null && row.repo.toLowerCase() === repo;
+export function busClaimRepoMatch(row: CoordinationView, repo: string): boolean {
+  return claimKeyRepoMatch(row.key, repo) ||
+    (row.repo !== null && row.repo.toLowerCase() === repo);
 }
 
 export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsListResult {
