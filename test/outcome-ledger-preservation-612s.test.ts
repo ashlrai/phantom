@@ -984,6 +984,41 @@ describe('router outcome ledger (612S preservation)', () => {
     expect(byId.get('G5')).toMatchObject({ lane: 'delta', sublane: null, ab: null, arm: null });
   });
 
+  it('reads arm= as the experiment label, never the lane, on ab=-tagged rows', () => {
+    const fold = foldRouterOutcomes([
+      // dispatchd's metric() stamps the queue line's ab=/arm= attributes
+      // as a pair on every row it writes — including the lane-less row
+      // kinds (launch_terminal, dispatch_deferred, precheck_parked,
+      // launch_failed give_up) that carry no lane/pool field. There
+      // arm= is the experiment-arm label by definition: it joins the
+      // arm field and stays out of the lane|pool|arm fallback, so a
+      // terminal stamped row can neither erase the job's recorded lane
+      // nor lose its arm attribution.
+      '{"job":"H1","event":"claim","lane":"codex","ab":"EXP-9","arm":"treatment"}',
+      '{"job":"H1","event":"launch_terminal","ab":"EXP-9","arm":"treatment","reason":"spawn-failed"}',
+      // A job whose only rows are lane-less stamps keeps lane unknown —
+      // the arm name is evidence, not a lane.
+      '{"job":"H2","event":"dispatch_deferred","ab":"EXP-9","arm":"candidate","repo":"ashlrai/phantom","reason":"active-attempt","repeatOf":"H2"}',
+      '{"job":"H2","event":"recut_admission","ab":"EXP-9","arm":"candidate","repo":"ashlrai/phantom","action":"defer"}',
+      // The give_up launch_failed row is the same lane-less shape.
+      '{"job":"H3","event":"launch_failed","ab":"EXP-9","arm":"control","reason":"spawn_error","action":"give_up","attempt":1}',
+      // A malformed ab= proves no experiment context: arm= falls back
+      // to the lane alias exactly like an untagged row.
+      '{"job":"H4","event":"launch","ab":"has space","arm":"beta"}',
+      // An ab= tag alone (no arm= on the row) leaves the standing arm
+      // record alone — the pair is stamped together but each field
+      // joins on its own evidence.
+      '{"job":"H5","event":"claim","lane":"delta","ab":"EXP-9","arm":"control"}',
+      '{"job":"H5","event":"outcome","ab":"EXP-9"}',
+    ].join('\n'));
+    const byId = new Map(fold.outcomes.map(o => [o.job_id, o]));
+    expect(byId.get('H1')).toMatchObject({ lane: 'codex', ab: 'EXP-9', arm: 'treatment' });
+    expect(byId.get('H2')).toMatchObject({ lane: null, ab: 'EXP-9', arm: 'candidate' });
+    expect(byId.get('H3')).toMatchObject({ lane: null, ab: 'EXP-9', arm: 'control' });
+    expect(byId.get('H4')).toMatchObject({ lane: 'beta', ab: null, arm: null });
+    expect(byId.get('H5')).toMatchObject({ lane: 'delta', ab: 'EXP-9', arm: 'control' });
+  });
+
   it('skips RQ-BATCH-* session rows and folds member task_outcome words', () => {
     const fold = foldRouterOutcomes([
       // Session infrastructure: launch and finish rows keyed by the bundle

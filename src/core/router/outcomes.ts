@@ -507,10 +507,13 @@ export interface RouterOutcome {
    * doubles as a lane alias in this dialect — the lane read tries
    * `lane|pool|arm` — so it joins as the experiment-arm label only on
    * rows that also record an explicit `lane` or `pool`, where it
-   * cannot have served as the lane stand-in; on rows where `arm` was
-   * the lane fallback the label stays untouched and `lane` already
-   * carries the value. All three stay null when no retained row
-   * recorded a bounded value — unknown, never "no experiment".
+   * cannot have served as the lane stand-in, or on rows carrying the
+   * `ab=` experiment tag, where dispatchd's stamped `ab=`/`arm=` pair
+   * makes it the arm label by definition and keeps it out of the lane
+   * fallback; on rows where `arm` was the lane fallback the label
+   * stays untouched and `lane` already carries the value. All three
+   * stay null when no retained row recorded a bounded value —
+   * unknown, never "no experiment".
    */
   sublane: string | null;
   ab: string | null;
@@ -2814,7 +2817,14 @@ function foldRouterOutcomesWithCiCoverage(
       publish_class: null, publish_inferred: null,
       passk: null,
     };
-    const lane = str(r, 'lane', 'pool', 'arm');
+    // `arm` doubles as a lane alias in this dialect — the lane read tries
+    // lane|pool|arm — except on rows carrying the experiment `ab=` tag:
+    // dispatchd's metric() stamps the router-queue line's ab=/arm=
+    // attributes as a pair, so there `arm` is the experiment-arm label
+    // and never the lane stand-in (the same reading the improve
+    // backlog's stamp-label fold applies). The tag decides per row.
+    const abTag = jobTag(r, 'ab');
+    const lane = abTag === null ? str(r, 'lane', 'pool', 'arm') : str(r, 'lane', 'pool');
     if (lane !== null) {
       if (r['launched'] === false) unlaunchedLanes.set(j, lane);
       else o.lane = lane;
@@ -2833,13 +2843,14 @@ function foldRouterOutcomesWithCiCoverage(
     o.base_sha = hexField(r, 'base_sha', GIT_OBJECT_ID) ?? o.base_sha;
     o.rebase_hash = hexField(r, 'rebase_hash', HEX_DIGEST) ?? o.rebase_hash;
     o.sublane = jobTag(r, 'sublane') ?? o.sublane;
-    o.ab = jobTag(r, 'ab') ?? o.ab;
-    // `arm` doubles as a lane alias in this dialect — the lane read tries
-    // lane|pool|arm — so it joins as the experiment-arm label only on rows
-    // that also record an explicit lane or pool, where it cannot have
-    // served as the lane stand-in. On rows where `arm` was the lane
-    // fallback the label stays untouched; `o.lane` already carries it.
-    if (str(r, 'lane') !== null || str(r, 'pool') !== null) {
+    o.ab = abTag ?? o.ab;
+    // `arm` joins as the experiment-arm label on rows that record an
+    // explicit lane or pool — where it cannot have served as the lane
+    // stand-in — and on rows carrying the `ab=` experiment tag, where
+    // the stamped pair makes it the arm label by definition. On rows
+    // where `arm` was the lane fallback with no experiment tag the
+    // label stays untouched; `o.lane` already carries it.
+    if (str(r, 'lane') !== null || str(r, 'pool') !== null || abTag !== null) {
       o.arm = jobTag(r, 'arm') ?? o.arm;
     }
     // The claim rows are the job's routing decisions: the newest one

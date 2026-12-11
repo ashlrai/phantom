@@ -176,8 +176,11 @@ describe('phm improve experiment observe <id>', () => {
       JSON.stringify({ event: 'task_outcome', job: 'RQ-T4', lane: 'codex', ab: ID, arm: 'control', outcome: 'done', batch: 'RQ-BATCH-9', ts: TS }),
       // unexpected arm labels under this ab surface in `other`, never folded into an arm.
       doneRow('RQ-X1', 'placebo'),
-      // `arm` without lane/pool cannot join as a label — ab still tallies under arm=null.
+      // a lane-less stamped row still joins its arm — the ab= tag proves
+      // the ab=/arm= pair, so arm is the experiment label, not a lane.
       JSON.stringify({ event: 'finish', job: 'RQ-NOLANE', ab: ID, arm: 'candidate', exit_code: 0, outcome: 'MERGED', ts: TS }),
+      // an ab= tag with no arm= on any of the job's rows tallies under arm=null.
+      JSON.stringify({ event: 'finish', job: 'RQ-NOARM', lane: 'codex', ab: ID, exit_code: 0, outcome: 'MERGED', ts: TS }),
       // other experiments' and unlabeled work never join this report's cohort.
       doneRow('RQ-OTHER', 'candidate', { ab: 'exp-other-9' }),
       JSON.stringify({ event: 'finish', job: 'RQ-NONE', lane: 'codex', outcome: 'MERGED', ts: TS }),
@@ -190,20 +193,21 @@ describe('phm improve experiment observe <id>', () => {
     expect(r.experiment.state).toBe('canary');
     expect(r.evidence.jobs_state).toBe('read');
     expect(r.evidence.jobs_truncated).toBe(false);
-    // 4 candidate + 4 control (T1,T2,T3,T4) + placebo + nolane = 10 labeled outcomes.
-    expect(r.evidence.labeled_outcomes).toBe(10);
+    // 5 candidate (C1-C4 + lane-less NOLANE) + 4 control (T1-T4) + placebo + noarm = 11 labeled outcomes.
+    expect(r.evidence.labeled_outcomes).toBe(11);
 
     const c = r.arms.candidate;
-    expect(c.jobs).toBe(4);
-    // RQ-C4 closed unmerged still completed — a terminal verdict is a completed assignment.
-    expect(c.completed).toBe(4);
+    expect(c.jobs).toBe(5);
+    // RQ-C4 closed unmerged and RQ-NOLANE's lane-less stamp still completed —
+    // a terminal verdict is a completed assignment.
+    expect(c.completed).toBe(5);
     expect(c.unfinished).toBe(0);
-    expect(c.finish_verdicts).toBe(4);
+    expect(c.finish_verdicts).toBe(5);
     expect(c.meets_min_completed).toBe(true);
-    expect(c.resolved).toBe(4);
-    expect(c.held).toBe(3);
+    expect(c.resolved).toBe(5);
+    expect(c.held).toBe(4);
     expect(c.reverted).toBe(0);
-    expect(c.merge_rate).toBe(0.75);
+    expect(c.merge_rate).toBe(0.8);
     expect(c.ci_first_pass_known).toBe(4);
     expect(c.ci_first_pass_rate).toBe(0.75);
     expect(c.cost_known).toBe(4);

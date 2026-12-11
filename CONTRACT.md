@@ -1695,11 +1695,13 @@ without the field or with a value outside the shape leaves the
 standing record, never recorded raw. `arm` doubles as a lane alias in
 this dialect — the lane read tries `lane|pool|arm` — so it joins as
 the experiment-arm label only on rows that also record an explicit
-`lane` or `pool`, where it cannot have served as the lane stand-in;
-on rows where `arm` was the lane fallback the label stays untouched
-and `lane` already carries the value. All three stay `null` when no
-retained row recorded a bounded value — unknown, never "no
-experiment". `empty_tag` joins the same bound of
+`lane` or `pool`, where it cannot have served as the lane stand-in,
+or on rows carrying the `ab=` experiment tag, where the stamped
+`ab=`/`arm=` pair makes it the arm label by definition and keeps it
+out of the lane fallback; on rows where `arm` was the lane fallback
+the label stays untouched and `lane` already carries the value. All
+three stay `null` when no retained row recorded a bounded value —
+unknown, never "no experiment". `empty_tag` joins the same bound of
 `metrics/empty-tags.jsonl`: `foldEmptyTags` collapses `job.empty-tag.v1`
 rows — the `{schema, job, lane, tag, ts?}` records the daemon's
 `empty-tag-sync` off-tick job and `phm jobs empty --record`
