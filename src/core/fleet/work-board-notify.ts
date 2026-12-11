@@ -28,6 +28,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { isSlackChannelId, isSlackTeamId, isSlackTs, parseSlackThreadRef } from '../agents/slack-network.js';
 import type { WorkBoardResult } from '../comms/work-board.js';
 import type { WorkItemEvidence, WorkItemState } from '../comms/work-item-state.js';
+import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic } from '../verse/preferences.js';
 
@@ -558,6 +559,107 @@ export function appendBoardNotifyAttempts(
     chmodSync(path, 0o600);
     return { ok: true };
   } catch { return { ok: false }; }
+}
+
+/** The read contract pending-work surfaces (the unified comms inbox)
+ * consume: a bounded newest tail of the attempt journal, validated
+ * row-by-row against the writer's contract. The improve backlog fold
+ * keeps its own 7-day recurrence read of the same file. */
+export interface BoardNotifyAttemptsRead {
+  state: 'ok' | 'missing' | 'degraded';
+  /** Validated rows, newest first. */
+  entries: BoardNotifyAttemptRow[];
+  /** The bounded tail cut older bytes — retained rows are a proven floor. */
+  truncated?: boolean;
+  /** Valid stored rows omitted solely by the projection limit. */
+  projectionOmitted?: boolean;
+  /** Damaged stored rows skipped and counted — malformed JSON or rows
+   * off the writer's contract. Absent only when no per-row count exists. */
+  skipped?: number;
+}
+
+const ATTEMPTS_TAIL_BYTES = 512 * 1024;
+const ATTEMPTS_PROJECTION_LIMIT = 4096;
+/** The non-delivered send statuses the writer can journal — 'sent' and
+ * 'duplicate' are durable receipts sent.jsonl owns and never appear. */
+const ATTEMPT_SEND_OUTCOMES: ReadonlySet<string> = new Set(['refused', 'unavailable', 'no-sender']);
+
+const attemptIsRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+const attemptNonEmpty = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && value.trim() !== '' && value.length <= max;
+const attemptBounded = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && value.length <= max;
+
+/** Structural validation of one persisted row against the contract
+ * `boardNotifyAttemptRow` writes: v:1, a parseable bounded `at`, identity
+ * fields inside the writer's caps, a postable state, the stage/outcome
+ * pairing the writer can produce ('drop' for plan rows, one of the three
+ * non-delivered send statuses for send rows) and a bounded reason.
+ * Returns null for a corrupted row so the caller counts it skipped. */
+function projectBoardNotifyAttemptRow(value: unknown): BoardNotifyAttemptRow | null {
+  if (!attemptIsRecord(value) || value['v'] !== 1) return null;
+  const at = value['at'];
+  if (typeof at !== 'string' || at.length > 64 || !Number.isFinite(Date.parse(at))) return null;
+  const itemId = value['itemId'];
+  const state = value['state'];
+  const channel = value['channel'];
+  const thread = value['thread'];
+  const stage = value['stage'];
+  const outcome = value['outcome'];
+  const reason = value['reason'];
+  if (!attemptNonEmpty(itemId, 128)) return null;
+  if (typeof state !== 'string' || !(BOARD_NOTIFY_STATES as readonly string[]).includes(state)) return null;
+  if (!attemptNonEmpty(channel, 64)) return null;
+  if (!(thread === null || attemptBounded(thread, 256))) return null;
+  if (stage !== 'plan' && stage !== 'send') return null;
+  if (typeof outcome !== 'string' || outcome.length > 32) return null;
+  if (stage === 'plan' ? outcome !== 'drop' : !ATTEMPT_SEND_OUTCOMES.has(outcome)) return null;
+  if (!attemptBounded(reason, 256)) return null;
+  return { v: 1, at, itemId, state, channel, thread, stage, outcome, reason };
+}
+
+function parseBoardNotifyAttempts(text: string, limit: number, truncated: boolean): BoardNotifyAttemptsRead {
+  const entries: BoardNotifyAttemptRow[] = [];
+  let projectionOmitted = false;
+  let skipped = 0;
+  let degraded = truncated || (text.length > 0 && !text.endsWith('\n'));
+  const lines = text.split('\n').filter((line) => line.length > 0);
+  // Validate every bounded row even when the projection limit is reached;
+  // a damaged row is skipped and counted, never silently dropped.
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try {
+      const row = projectBoardNotifyAttemptRow(JSON.parse(lines[i]!));
+      if (row === null) { degraded = true; skipped += 1; continue; }
+      if (entries.length < limit) entries.push(row);
+      else projectionOmitted = true;
+    } catch { degraded = true; skipped += 1; }
+  }
+  return {
+    state: degraded ? 'degraded' : 'ok', entries,
+    ...(truncated ? { truncated: true } : {}),
+    projectionOmitted, skipped,
+  };
+}
+
+/** Bounded newest-tail read of the attempt journal under the writer's own
+ * `boardNotifyDir` resolution — never throws, never locks or writes.
+ * 'missing' is a verified-absent journal; a tail that cut older bytes, a
+ * torn final line or any damaged row degrades the read, so retained
+ * entries are always a proven floor, never the whole journal. */
+export async function readBoardNotifyAttemptsJournal(
+  options: { runsDir?: string; limit?: number } = {},
+): Promise<BoardNotifyAttemptsRead> {
+  const limit = Math.max(1, Math.min(options.limit ?? 500, ATTEMPTS_PROJECTION_LIMIT));
+  try {
+    const tail = await readLedgerTail(
+      boardNotifyAttemptsPath(boardNotifyDir(options.runsDir)), ATTEMPTS_TAIL_BYTES);
+    if (tail.state === 'missing') return { state: 'missing', entries: [] };
+    if (tail.state !== 'read') return { state: 'degraded', entries: [] };
+    return parseBoardNotifyAttempts(tail.text, limit, tail.truncated === true);
+  } catch {
+    return { state: 'degraded', entries: [] };
+  }
 }
 
 /** Public state keys and exact delta keys, plus internal provenance markers.
