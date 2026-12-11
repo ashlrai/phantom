@@ -11174,6 +11174,54 @@ describe('orders in the unified inbox', () => {
     const byId = await read({ ...base, filter: { id: first.id } });
     expect(byId.items.filter(i => i.source === 'orders').map(i => i.id)).toEqual([first.id]);
   });
+
+  it('lists each order merge notice still owed a channel as warn order-notice-pending; a terminally recorded key never lists', async () => {
+    // orderSourceRoute parses 'slack (entry-1)' into channel slack / entryId entry-1;
+    // a merged job the ledger has not recorded is a completion notice still owed.
+    const merged = order({
+      at: '2026-11-06 08:00', source: 'slack (entry-1)', key: '11-06 08:00',
+      jobs: [job({ id: 'RQ-MERGED', state: 'merged' })],
+    });
+    const inbox = await read(seam(trace([merged])));
+    expect(inbox.sources.orders).toEqual({ state: 'healthy', pending: 1 });
+    const item = inbox.items.find(i => i.source === 'orders')!;
+    expect(item).toMatchObject({
+      kind: 'order-notice-pending', severity: 'warn', blocking: false,
+      title: 'Order notice pending delivery — slack',
+      detail: 'Merged: RQ-MERGED for your 11-06 08:00 order.',
+      since: null, expiresAt: null,
+      jobIds: ['RQ-MERGED'],
+      act: ['phm fleet order-notices --json', 'phm fleet order-state'],
+    });
+    expect(item.id).toMatch(/^orders:notice-[0-9a-f]{16}$/);
+    // A non-merged job and an unparseable order source raise no merge notice.
+    const quiet = await read(seam(trace([
+      order({ source: 'slack (entry-2)', key: 'k2', jobs: [job({ id: 'RQ-OPEN', state: 'launched' })] }),
+      order({ source: 'Slack', key: 'k3', jobs: [job({ id: 'RQ-NOROUTE', state: 'merged' })] }),
+    ])));
+    expect(quiet.sources.orders).toEqual({ state: 'healthy', pending: 0 });
+    expect(quiet.items.filter(i => i.source === 'orders')).toHaveLength(0);
+    // Once the ledger records the key sent or skipped, the notice is terminal — never pending.
+    mkdirSync(join(runsDir, 'queue'), { recursive: true });
+    writeFileSync(join(runsDir, 'queue', 'order-notices.jsonl'),
+      `${JSON.stringify({ key: 'entry-1:RQ-MERGED', status: 'sent', channel: 'slack', at: '2026-11-07T11:00:00.000Z' })}\n`, { mode: 0o600 });
+    const settled = await read(seam(trace([merged])));
+    expect(settled.sources.orders).toEqual({ state: 'healthy', pending: 0 });
+    expect(settled.items.filter(i => i.source === 'orders')).toHaveLength(0);
+  });
+
+  it('degrades the orders source when the order-notices ledger cannot be read — pending stays a floor', async () => {
+    const merged = order({
+      at: '2026-11-06 08:00', source: 'slack (entry-1)', key: '11-06 08:00',
+      jobs: [job({ id: 'RQ-MERGED', state: 'merged' })],
+    });
+    // order-notices.jsonl as a directory makes the ledger read throw (EISDIR,
+    // not ENOENT) — the pending set is then a floor, never an empty list.
+    mkdirSync(join(runsDir, 'queue', 'order-notices.jsonl'), { recursive: true });
+    const inbox = await read(seam(trace([merged])));
+    expect(inbox.sources.orders).toEqual({ state: 'degraded', pending: 1 });
+    expect(inbox.items.filter(i => i.source === 'orders')).toHaveLength(1);
+  });
 });
 
 describe('orchestration journal in the unified inbox', () => {

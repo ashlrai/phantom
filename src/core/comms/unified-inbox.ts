@@ -2197,6 +2197,7 @@ import { readTrailClaims, type TrailClaimsRead, type TrailClaimView } from '../s
 import { readJobControlLedger } from '../fleet/job-control.js';
 import { JOB_CONTROL_FILE, jobControlRecordLabel, type JobControlLedgerRow } from '../fleet/job-control-types.js';
 import { parseOrderAt, readOrderTrace, type OrderTraceV1 } from '../fleet/order-trace.js';
+import { planOrderMergeNotices, readOrderNoticeLedger, type OrderMergeNotice } from '../fleet/order-notice-plan.js';
 import { journalSchema, orchestrationJournalPath, type OrchestrationJournal } from '../fleet/orchestration-journal.js';
 import { readLedgerFile } from '../router/outcomes.js';
 import { FLEET_NEEDS_YOU_LEDGER_KINDS, FLEET_NEEDS_YOU_LEDGER_WINDOW_MS, needsYouFrom } from '../fleet/fleet-needs-you.js';
@@ -2302,7 +2303,7 @@ export const UNIFIED_INBOX_KINDS = [
   'parked-dep-waiting', 'parked-dep-stale', 'parked-group', 'queue-defect', 'stuck-fix',
   'stranded-worktree', 'stranded-branch', 'dispatch-stuck',
   'apps-recovery-retrying', 'apps-recovery-silent', 'apps-recovery-failed',
-  'trail-claim', 'job-control-request', 'order-uncovered',
+  'trail-claim', 'job-control-request', 'order-uncovered', 'order-notice-pending',
   'owner-hold', 'quarantine', 'revert', 'owner-lane-pr',
   'held-launch', 'idle-lane', 'launched-no-finish', 'finished-no-publish',
   'main-red', 'main-guardian-off', 'main-guardian-stale',
@@ -10399,6 +10400,20 @@ function uncoveredOrderItem(order: OrderTraceV1['orders'][number]): Omit<Unified
  * they never degrade this source. A throwing trace read is
  * 'unavailable' — the uncovered set unknown, never an empty list passed
  * off as fact.
+ *
+ * The same read also lists each order merge notice still owed a channel
+ * as a warn `order-notice-pending`: `planOrderMergeNotices` (the pure
+ * planner `phm fleet order-notices` runs) emits exactly the notices whose
+ * dedupe key the `queue/order-notices.jsonl` ledger has not terminally
+ * recorded, joined against the `readOrderNoticeLedger` sent/skipped set —
+ * so a merged order whose completion notice never reached its channel is
+ * pending work here instead of invisible until the next self-tick retry.
+ * `since` stays null (the ledger keeps only terminal outcomes) and the
+ * notice's job id is the `--job` citation. Blocked (held-lane) notices
+ * need the lane-targets read and stay with the fleet-held/queue-parked
+ * sources that already surface the held lane itself. An unreadable ledger
+ * degrades the source — the pending set stays a stated floor, never an
+ * empty list passed off as fact.
  */
 async function orderItems(read: NonNullable<UnifiedInboxOptions['readOrders']>,
   options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
@@ -10410,9 +10425,50 @@ async function orderItems(read: NonNullable<UnifiedInboxOptions['readOrders']>,
   const items = trace.orders
     .filter((order) => order.jobs.length === 0)
     .map(uncoveredOrderItem);
-  const degraded = trace.sources.inbox === 'degraded' || trace.sources.prompts === 'degraded';
+  // Order merge notices the order-notices step still owes a channel:
+  // `planOrderMergeNotices` emits exactly the notices whose dedupe key the
+  // `queue/order-notices.jsonl` ledger has not terminally recorded, so each
+  // is a completion delivery the owner has not provably received. The
+  // ledger read is the same store `phm fleet order-notices` consults; an
+  // unreadable ledger leaves the pending set a floor, never an empty list
+  // passed off as fact. Blocked (held-lane) notices need the lane-targets
+  // read and stay with the fleet-held/queue-parked sources that already
+  // surface the held lane itself.
+  let sent: ReadonlySet<string>;
+  let ledgerOk = true;
+  try { sent = readOrderNoticeLedger(dir); } catch { sent = new Set<string>(); ledgerOk = false; }
+  const pendingNotices = planOrderMergeNotices(trace, sent);
+  for (const notice of pendingNotices) items.push(orderNoticePendingItem(notice));
+  const degraded = trace.sources.inbox === 'degraded' || trace.sources.prompts === 'degraded' || !ledgerOk;
   const state: UnifiedInboxSourceState = degraded ? 'degraded' : 'healthy';
   return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
+/**
+ * One order merge notice the order-notices step still owes a channel —
+ * `planOrderMergeNotices` emits exactly the notices whose dedupe key the
+ * `order-notices.jsonl` ledger has not terminally recorded (`sent` or
+ * `skipped`), so each returned notice is a completion delivery the owner
+ * has not provably received. `since` stays null: the ledger records only
+ * terminal outcomes, so a pending notice carries no recorded appearance
+ * time — unknown stays unknown. The notice's own job id is the item's
+ * `--job` citation; its channel is an owner-facing notify route, not a bus
+ * group recipient, so it never joins `channels`.
+ */
+function orderNoticePendingItem(notice: OrderMergeNotice): Omit<UnifiedInboxItem, 'priority'> {
+  return {
+    id: `orders:notice-${createHash('sha256').update(notice.key).digest('hex').slice(0, 16)}`,
+    source: 'orders',
+    kind: 'order-notice-pending',
+    severity: 'warn',
+    blocking: false,
+    title: oneLine(`Order notice pending delivery — ${notice.channel}`, TITLE_MAX),
+    detail: oneLine(notice.text, DETAIL_MAX) || null,
+    since: null,
+    expiresAt: null,
+    jobIds: [notice.jobId],
+    act: ['phm fleet order-notices --json', 'phm fleet order-state'],
+  };
 }
 
 
