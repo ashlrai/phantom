@@ -21,6 +21,7 @@ import {
   SLACK_MEMBER_CAP, type SlackAudienceSnapshot,
 } from '../src/core/agents/slack-audience.js';
 import { readSlackJournal, recordSlackObservation, slackJournalPath } from '../src/core/agents/slack-journal.js';
+import { recordSlackOutbound, slackOutboundJournalPath } from '../src/core/agents/slack-outbound.js';
 import { buildSlackBridgeStatus, buildSlackMapReport } from '../src/core/agents/slack-status.js';
 import { type TeamIdentity } from '../src/core/agents/channel-policy.js';
 import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
@@ -449,6 +450,56 @@ describe('channels slack CLI', () => {
     expect(status.journal).toMatchObject({ state: 'ok', ingested: 1, ignored: 0, lastAt: '2026-11-05T11:00:00Z' });
     expect(status.ready).toBe(true);
     expect(status.next).toContain('-sec');
+  });
+
+  it('status folds the outbound journal into delivery and notice-pass tallies', async () => {
+    const { path } = tomlDir();
+    const runsDir = join(root(), 'runs');
+    recordSlackOutbound({ at: '2026-11-05T11:00:00Z', kind: 'delivery', status: 'sent', topic: 'leaders', envelopeId: 'env-1' }, { runsDir });
+    recordSlackOutbound({ at: '2026-11-05T11:01:00Z', kind: 'delivery', status: 'refused', reason: 'audience-unproved', topic: 'leaders' }, { runsDir });
+    recordSlackOutbound({ at: '2026-11-05T11:02:00Z', kind: 'delivery', status: 'uncertain', reason: 'transport-or-storage-unavailable' }, { runsDir });
+    recordSlackOutbound({ at: '2026-11-05T11:03:00Z', kind: 'delivery', status: 'duplicate' }, { runsDir });
+    recordSlackOutbound({ at: '2026-11-05T11:04:00Z', kind: 'notice-pass', status: 'completed', planned: 2, sent: 2, failed: 0, skipped: 0 }, { runsDir });
+    recordSlackOutbound({ at: '2026-11-05T11:05:00Z', kind: 'notice-pass', status: 'completed', planned: 3, sent: 1, failed: 2 }, { runsDir });
+    recordSlackOutbound({ at: '2026-11-05T11:06:00Z', kind: 'notice-pass', status: 'bindings-unavailable', reason: 'claim-bindings-unreadable' }, { runsDir });
+    recordSlackOutbound({ at: '2026-11-05T11:07:00Z', kind: 'notice-pass', status: 'dry-run', planned: 1 }, { runsDir });
+    recordSlackOutbound({ at: '2026-11-05T11:08:00Z', kind: 'notice-pass', status: 'error', reason: 'pass-threw' }, { runsDir });
+    const status = buildSlackBridgeStatus({ configPath: path, runsDir, commsPath: join(root(), 'comms.toml') });
+    expect(status.outbound.state).toBe('ok');
+    expect(status.outbound.lastAt).toBe('2026-11-05T11:08:00Z');
+    expect(status.outbound.deliveries).toEqual({ sent: 1, duplicate: 1, uncertain: 1, refused: 1 });
+    expect(status.outbound.noticePasses).toEqual({
+      completed: 2, degraded: 1, dryRun: 1,
+      boardUnavailable: 0, ledgerUnavailable: 0, bindingsUnavailable: 1,
+      prevUnavailable: 0, error: 1,
+    });
+    expect(status.outbound.skipped).toBeUndefined();
+    expect(status.outbound.projectionOmitted).toBeUndefined();
+  });
+
+  it('status reports a missing outbound journal as measured zeroes and a damaged one as degraded', async () => {
+    const { path } = tomlDir();
+    const runsDir = join(root(), 'runs');
+    const commsPath = join(root(), 'comms.toml');
+    const missing = buildSlackBridgeStatus({ configPath: path, runsDir, commsPath });
+    expect(missing.outbound).toMatchObject({
+      state: 'missing', lastAt: null,
+      deliveries: { sent: 0, duplicate: 0, uncertain: 0, refused: 0 },
+      noticePasses: {
+        completed: 0, degraded: 0, dryRun: 0, boardUnavailable: 0,
+        ledgerUnavailable: 0, bindingsUnavailable: 0, prevUnavailable: 0, error: 0,
+      },
+    });
+    expect(missing.outbound.skipped).toBeUndefined();
+    expect(missing.outbound.projectionOmitted).toBeUndefined();
+
+    recordSlackOutbound({ at: '2026-11-05T11:00:00Z', kind: 'delivery', status: 'refused', reason: 'audience-unproved' }, { runsDir });
+    writeFileSync(slackOutboundJournalPath(runsDir), `garbage\n${readFileSync(slackOutboundJournalPath(runsDir), 'utf8')}`, { mode: 0o600 });
+    const degraded = buildSlackBridgeStatus({ configPath: path, runsDir, commsPath });
+    expect(degraded.outbound.state).toBe('degraded');
+    expect(degraded.outbound.skipped).toBe(1);
+    expect(degraded.outbound.deliveries).toEqual({ sent: 0, duplicate: 0, uncertain: 0, refused: 1 });
+    expect(degraded.outbound.lastAt).toBe('2026-11-05T11:00:00Z');
   });
 
   it('map prints the tables, routes a topic and refuses unknown ones', async () => {

@@ -23,8 +23,9 @@
  * The report keeps the CLI contract verbatim: config parse state, the
  * `[slack]` section state, bridge ids, `phm_` credential reference
  * names (never values), topic-to-channel mappings, team identity
- * counts, comms confirmation, journal state with ignored-reason
- * buckets and projection coverage, reply-binding counters,
+ * counts, comms confirmation, inbound journal state with ignored-reason
+ * buckets and projection coverage, outbound journal tallies (per-status
+ * delivery outcomes and claim-notice pass halts), reply-binding counters,
  * receipt-backed work items, readiness, the always-unknown transport
  * triple and the next step — with `config.path` reduced to its
  * basename, never an absolute host path. Offline only: no socket, no

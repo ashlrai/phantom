@@ -78,6 +78,12 @@ function printStatus(status: SlackBridgeStatus): void {
     `${status.journal.skipped !== undefined ? ` skipped=${status.journal.skipped} (damaged rows skipped)` : ''}`);
   const ignoredReasons = status.journal.ignoredReasons ?? [];
   console.log(`ignored reasons: ${ignoredReasons.length === 0 ? 'none' : ignoredReasons.map((row) => `${row.reason}=${row.count}`).join(', ')}`);
+  const o = status.outbound;
+  console.log(`outbound: ${o.state} last=${cell(o.lastAt)} deliveries sent=${o.deliveries.sent} duplicate=${o.deliveries.duplicate} uncertain=${o.deliveries.uncertain} refused=${o.deliveries.refused}` +
+    `${o.skipped !== undefined ? ` skipped=${o.skipped} (damaged rows skipped)` : ''}` +
+    `${o.projectionOmitted === true ? ' projectionOmitted=true (counts cover the retained window only)' : ''}`);
+  const p = o.noticePasses;
+  console.log(`notice passes: completed=${p.completed} degraded=${p.degraded} dryRun=${p.dryRun} halted board=${p.boardUnavailable} ledger=${p.ledgerUnavailable} bindings=${p.bindingsUnavailable} prev=${p.prevUnavailable} error=${p.error}`);
   const r = status.replies;
   console.log(`replies: ${r.state} answered=${r.answered} unanswered=${r.unanswered} oldest=${cell(r.oldestUnansweredAt)} uncertain=${r.uncertainSends} unverified=${r.unverified} uncertainRequests=${r.uncertainRequests} busFailed=${r.busFailed}` +
     `${r.sendsSkipped !== undefined ? ` sendsSkipped=${r.sendsSkipped} (counts cover verified receipts only)` : ''}`);

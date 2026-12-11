@@ -27,7 +27,7 @@ async function connect(extra: Partial<FleetReaders> = {}) {
   return client;
 }
 
-const text = (r: { content?: unknown }) => (r.content as Array<{ text: string }>)[0]!.text;
+const text = (r: unknown) => (r as { content: Array<{ text: string }> }).content[0]!.text;
 
 const status: SlackBridgeStatus = {
   v: 1,
@@ -43,6 +43,11 @@ const status: SlackBridgeStatus = {
     state: 'ok', ingested: 3, ignored: 1, lastAt: '2026-01-01T00:00:00.000Z',
     ignoredReasons: [{ reason: 'unmapped-topic', count: 1, lastAt: '2026-01-01T00:00:00.000Z' }],
     ignoredReasonsOmitted: 0,
+  },
+  outbound: {
+    state: 'ok', lastAt: '2026-01-01T00:05:00.000Z',
+    deliveries: { sent: 2, duplicate: 0, uncertain: 1, refused: 0 },
+    noticePasses: { completed: 2, degraded: 0, dryRun: 1, boardUnavailable: 1, ledgerUnavailable: 0, bindingsUnavailable: 0, prevUnavailable: 0, error: 0 },
   },
   replies: {
     state: 'ok', answered: 1, unanswered: 1, oldestUnansweredAt: '2026-01-01T00:00:00.000Z',
@@ -72,6 +77,8 @@ describe('fleet_slack_status MCP tool', () => {
     const parsed = JSON.parse(text(result));
     expect(parsed.config.state).toBe('ok');
     expect(parsed.journal.ingested).toBe(3);
+    expect(parsed.outbound.deliveries.uncertain).toBe(1);
+    expect(parsed.outbound.noticePasses.boardUnavailable).toBe(1);
     expect(parsed.replies.answered).toBe(1);
     expect(parsed.work.inbox).toBe('ok');
     expect(parsed.transport.health).toBe('unknown');

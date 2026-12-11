@@ -20,6 +20,7 @@ import {
   type AgentNetworkConfig, type SlackBridgeConfig,
 } from './slack-network.js';
 import { readSlackJournal, type SlackJournalRead, type SlackObservation } from './slack-journal.js';
+import { readSlackOutboundJournal } from './slack-outbound.js';
 import { readSlackSendReceipts } from './slack-send-receipts.js';
 import { bindSlackReplies, type InboundRequest } from './slack-reply-binding.js';
 import {
@@ -67,6 +68,46 @@ export interface SlackBridgeStatus {
      * and unreadable reads.
      */
     skipped?: number;
+  };
+  /**
+   * Send-side observation journal tallies — `<runs>/slack-bridge/outbound.jsonl`,
+   * the sibling of `journal`: one metadata-only row per `deliverSlackEnvelope`
+   * outcome ('sent' | 'duplicate' | 'uncertain' | 'refused') and per
+   * claim-notice pass the run tick executed ('completed' | 'dry-run' | the four
+   * store halts | 'error'). `replies.uncertainSends` counts only send-store
+   * `attempted` receipts, so refused sends — which never reach the store — and
+   * notice passes that keep halting were invisible on this surface even though
+   * the unified inbox folds the same rows into warn items. Counts cover the
+   * journal's retained window (the 4096-row read cap always covers the ~192 KiB
+   * whole-row retention): on a degraded read they are a proven floor over
+   * verified rows — `skipped` counts the damaged rows dropped —
+   * `projectionOmitted` marks a capped read, and 'missing' is a verified-absent
+   * journal whose zero tallies are measured, never fabricated.
+   */
+  outbound: {
+    state: 'ok' | 'missing' | 'degraded';
+    /** `at` of the newest retained row; null when the journal holds no rows. */
+    lastAt: string | null;
+    /** Delivery outcome tallies — the journal's closed delivery vocabulary. */
+    deliveries: { sent: number; duplicate: number; uncertain: number; refused: number };
+    noticePasses: {
+      /** Every 'completed' pass, degraded ones included — see `degraded`. */
+      completed: number;
+      /** 'completed' rows that recorded failed notices — a subset of `completed`, the inbox's notice-pass-degraded cell. */
+      degraded: number;
+      dryRun: number;
+      /** The four store halts — passes that never ran their plan. */
+      boardUnavailable: number;
+      ledgerUnavailable: number;
+      bindingsUnavailable: number;
+      prevUnavailable: number;
+      /** Passes that threw before producing a result. */
+      error: number;
+    };
+    /** Verified count of damaged stored rows skipped — nonzero only on 'degraded'. */
+    skipped?: number;
+    /** True when the row cap dropped valid retained rows. */
+    projectionOmitted?: boolean;
   };
   /**
    * Ingested requests bound by exact Leader reply key to a `sent` receipt. An
@@ -254,6 +295,33 @@ export function buildSlackBridgeStatus(options: SlackBridgeStatusOptions = {}): 
     .map(([reason, row]) => ({ reason, count: row.count, lastAt: row.lastAt }))
     .sort((a, b) => b.count - a.count || (a.reason < b.reason ? -1 : a.reason > b.reason ? 1 : 0));
   const ignoredReasons = sortedReasons.slice(0, IGNORED_REASONS_MAX_ROWS);
+  const outboundJournal = readSlackOutboundJournal({
+    ...(options.runsDir ? { runsDir: options.runsDir } : {}), limit: 4096,
+  });
+  const deliveries = { sent: 0, duplicate: 0, uncertain: 0, refused: 0 };
+  const noticePasses = {
+    completed: 0, degraded: 0, dryRun: 0,
+    boardUnavailable: 0, ledgerUnavailable: 0, bindingsUnavailable: 0,
+    prevUnavailable: 0, error: 0,
+  };
+  for (const entry of outboundJournal.entries) {
+    if (entry.kind === 'delivery') {
+      deliveries[entry.status] += 1;
+      continue;
+    }
+    switch (entry.status) {
+      case 'completed':
+        noticePasses.completed += 1;
+        if ((entry.failed ?? 0) > 0) noticePasses.degraded += 1;
+        break;
+      case 'dry-run': noticePasses.dryRun += 1; break;
+      case 'board-unavailable': noticePasses.boardUnavailable += 1; break;
+      case 'ledger-unavailable': noticePasses.ledgerUnavailable += 1; break;
+      case 'bindings-unavailable': noticePasses.bindingsUnavailable += 1; break;
+      case 'prev-unavailable': noticePasses.prevUnavailable += 1; break;
+      case 'error': noticePasses.error += 1; break;
+    }
+  }
   const sends = readSlackSendReceipts(options.stateRoot ? { stateRoot: options.stateRoot } : {});
   const binding = bindSlackReplies({ requests, receipts: sends.receipts, now: now() });
   // Failed bus appends never reached durable ingress and cannot consume sent
@@ -303,6 +371,14 @@ export function buildSlackBridgeStatus(options: SlackBridgeStatusOptions = {}): 
       ignoredReasonsOmitted: sortedReasons.length - ignoredReasons.length,
       ...(journal.projectionOmitted === true ? { projectionOmitted: true } : {}),
       ...((journal.skipped ?? 0) > 0 ? { skipped: journal.skipped } : {}),
+    },
+    outbound: {
+      state: outboundJournal.state,
+      lastAt: outboundJournal.entries[0]?.at ?? null,
+      deliveries,
+      noticePasses,
+      ...(outboundJournal.projectionOmitted === true ? { projectionOmitted: true } : {}),
+      ...((outboundJournal.skipped ?? 0) > 0 ? { skipped: outboundJournal.skipped } : {}),
     },
     replies: {
       state: journal.state === 'degraded' || sends.state === 'degraded' ? 'degraded'

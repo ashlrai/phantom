@@ -202,6 +202,11 @@ describe('path projection', () => {
     teamIdentities: { slack: 2, total: 2 },
     comms: { confirmedByMason: true },
     journal: { state: 'ok', ingested: 3, ignored: 1, lastAt: '2026-01-01T00:00:00.000Z', ignoredReasons: [], ignoredReasonsOmitted: 0 },
+    outbound: {
+      state: 'ok', lastAt: '2026-01-01T00:05:00.000Z',
+      deliveries: { sent: 2, duplicate: 1, uncertain: 0, refused: 1 },
+      noticePasses: { completed: 3, degraded: 1, dryRun: 0, boardUnavailable: 0, ledgerUnavailable: 0, bindingsUnavailable: 0, prevUnavailable: 0, error: 0 },
+    },
     replies: {
       state: 'ok', answered: 1, unanswered: 1, oldestUnansweredAt: null,
       uncertainSends: 0, unverified: 0, uncertainRequests: 0, rejected: 0, futureDated: 0,
@@ -218,6 +223,7 @@ describe('path projection', () => {
     expect(projected.config.path).toBe('agent-network.toml');
     expect(projected.config.state).toBe('ok');
     expect(projected.journal).toEqual(status.journal);
+    expect(projected.outbound).toEqual(status.outbound);
     expect(projected.replies).toEqual(status.replies);
     expect(projected.work).toEqual(status.work);
     expect(projected.credentials).toEqual(status.credentials);

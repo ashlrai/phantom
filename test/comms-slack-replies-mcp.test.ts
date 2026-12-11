@@ -167,6 +167,11 @@ describe('replies projection', () => {
     teamIdentities: { slack: 2, total: 2 },
     comms: { confirmedByMason: true },
     journal: { state: 'ok', ingested: 3, ignored: 1, lastAt: '2026-01-01T00:00:00.000Z', ignoredReasons: [], ignoredReasonsOmitted: 0, projectionOmitted: true, skipped: 2 },
+    outbound: {
+      state: 'degraded', lastAt: '2026-01-01T00:05:00.000Z', skipped: 1,
+      deliveries: { sent: 1, duplicate: 0, uncertain: 0, refused: 2 },
+      noticePasses: { completed: 1, degraded: 0, dryRun: 0, boardUnavailable: 0, ledgerUnavailable: 0, bindingsUnavailable: 1, prevUnavailable: 0, error: 0 },
+    },
     replies: {
       state: 'degraded', answered: 1, unanswered: 2, oldestUnansweredAt: '2026-01-01T00:10:00.000Z',
       uncertainSends: 1, unverified: 3, uncertainRequests: 2, rejected: 1, futureDated: 1,
