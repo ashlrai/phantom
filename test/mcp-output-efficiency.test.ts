@@ -411,9 +411,10 @@ describe('native MCP tool inventory', () => {
     expect(agentBusFollowBytes).toBeLessThanOrEqual(9102);
     const agentBusStream = addedTools.find(tool => tool.name === 'ashlr_agent_bus_stream')!;
     const agentBusStreamBytes = Buffer.byteLength(JSON.stringify(agentBusStream)) + 1;
-    // ashlr_agent_bus_stream measures 9,837 bytes with its comma after its
-    // key claim-overlap filter joined the argument set; no headroom.
-    expect(agentBusStreamBytes).toBeLessThanOrEqual(9837);
+    // ashlr_agent_bus_stream measures 10,485 bytes with its comma after its
+    // repo scope filter joined the argument set on top of the key
+    // claim-overlap filter; no headroom.
+    expect(agentBusStreamBytes).toBeLessThanOrEqual(10485);
     const agentBusPage = addedTools.find(tool => tool.name === 'ashlr_agent_bus_page')!;
     const agentBusPageBytes = Buffer.byteLength(JSON.stringify(agentBusPage)) + 1;
     // ashlr_agent_bus_page measured 9,727 bytes with its comma after its
@@ -496,9 +497,12 @@ describe('native MCP tool inventory', () => {
     expect(agentBusChatBytes).toBeLessThanOrEqual(6182);
     const agentBusBotSeats = addedTools.find(tool => tool.name === 'ashlr_agent_bus_bot_seats')!;
     const agentBusBotSeatsBytes = Buffer.byteLength(JSON.stringify(agentBusBotSeats)) + 1;
-    // ashlr_agent_bus_bot_seats measured 3,497 bytes with its comma after
-    // its seat/key claim-overlap filter pair joined the argument set; no headroom.
-    expect(agentBusBotSeatsBytes).toBeLessThanOrEqual(3497);
+    // ashlr_agent_bus_bot_seats measures 4,634 bytes with its comma after
+    // its state/acceptsNewWork filter pair and roster description joined
+    // the argument set on top of the seat/key claim-overlap filters — the
+    // stale 3,497 ceiling predated that growth without a re-measure, so
+    // this restores the honest bound. No headroom.
+    expect(agentBusBotSeatsBytes).toBeLessThanOrEqual(4634);
     const agentBusSeatHandoffs = addedTools.find(tool => tool.name === 'ashlr_agent_bus_seat_handoffs')!;
     const agentBusSeatHandoffsBytes = Buffer.byteLength(JSON.stringify(agentBusSeatHandoffs)) + 1;
     // ashlr_agent_bus_seat_handoffs measures 5,766 bytes with its comma after

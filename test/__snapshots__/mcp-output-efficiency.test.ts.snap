@@ -6268,6 +6268,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
         "result": {
           "description": "<description>",
           "enum": [
@@ -7608,6 +7612,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "acceptsNewWork": {
+          "description": "<description>",
+          "type": "boolean",
+        },
         "key": {
           "description": "<description>",
           "type": "string",
@@ -7615,6 +7623,15 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "seat": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "state": {
+          "description": "<description>",
+          "enum": [
+            "active",
+            "draining",
+            "idle",
+          ],
           "type": "string",
         },
       },

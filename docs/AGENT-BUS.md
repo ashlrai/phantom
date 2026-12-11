@@ -5974,9 +5974,11 @@ kind and a body declaring no key never matching; the value takes the
 an invalid request, never a silently widened match, and filtered rows
 still advance checkpoints exactly like every other filter. `--repo
 <owner/name>` narrows `comms bus read|watch`, `comms bus group read`,
-`fleet job --bus` and the shared page surfaces — `fleet_bus_inbox`'s
-`repo`, `ashlr_agent_bus_page`'s and `ashlr_agent_bus_group`'s `repo`,
-and `GET /api/verse/agent-bus`'s `repo` — to envelopes whose body
+`fleet job --bus`, `fleet bus-follow`'s `--repo` and
+`ashlr_agent_bus_stream`'s `repo`, plus the shared page surfaces —
+`fleet_bus_inbox`'s `repo`, `ashlr_agent_bus_page`'s and
+`ashlr_agent_bus_group`'s `repo`, and `GET /api/verse/agent-bus`'s
+`repo` — to envelopes whose body
 provably scopes to that one repo, the same `busBodyRepoMatch` verdict
 and `busWorkFeedRepoKey` normalization every other bus read's `--repo`
 applies: a `work.post` body's own `repo` slug equal case-insensitively,
@@ -5984,7 +5986,9 @@ or any claim key the body declares repo-scoped to it (a `repo:`, `path:`
 or `pr:` key; a `queue:` key names no repo) — every other body kind and
 a body naming no repo never matching, the value taking the owner/name
 slug grammar so a malformed repo is an invalid request, never a widened
-or emptied page, and a `comms bus --checkpoint` consumer binding the raw
+or emptied read, `fleet bus-follow` filtered rows still advancing
+checkpoints exactly like every other filter, and a `comms bus
+--checkpoint` consumer binding the raw
 `--repo` value into its filter identity the same way every other filter
 binds. `fleet bus-follow` also narrows on
 the fields the inbox reads filter by: `--from` keeps envelopes sent under any
