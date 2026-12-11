@@ -185,6 +185,28 @@ describe('phm bus recent', () => {
     expect(text).toContain('Skipped 1 damaged bus record.');
   });
 
+  it('--limit bounds the shown page while matched and omitted keep the true filtered totals', () => {
+    const root = store([[T0, 'leader', 'claude', 'first'], [T0 + 1_000, 'claude', 'leader', 'second'], [T0 + 2_000, 'codex', 'claude', 'third']]);
+    // No --limit keeps the whole bounded window, the digest's standing contract.
+    expect(read(root).messages).toHaveLength(3);
+    const page = readBusRecent({ limit: '2' }, { root, now: () => NOW });
+    expect(page.ok && page.result.messages!.map(m => m.summary)).toEqual(['third', 'second']);
+    expect(page.ok && page.result.matched).toBe(3);
+    expect(page.ok && page.result.omitted).toBe(1);
+    // The page bound composes with the filters: two kept rows, one shown.
+    const filtered = readBusRecent({ to: 'claude', limit: '1' }, { root, now: () => NOW });
+    expect(filtered.ok && filtered.result.messages!.map(m => m.summary)).toEqual(['third']);
+    expect(filtered.ok && filtered.result.matched).toBe(2);
+    expect(filtered.ok && filtered.result.omitted).toBe(1);
+    // A limit outside 1..1024 or a repeated flag is a usage error, never a widened page.
+    expect(readBusRecent({ limit: '0' }, { root, now: () => NOW }))
+      .toEqual({ ok: false, error: '--limit takes 1..1024.' });
+    expect(readBusRecent({ limit: '1025' }, { root, now: () => NOW }))
+      .toEqual({ ok: false, error: '--limit takes 1..1024.' });
+    expect(readBusRecent({ limit: 'ten' }, { root, now: () => NOW }))
+      .toEqual({ ok: false, error: '--limit takes 1..1024.' });
+  });
+
   it('an unreadable bus reports matched null beside messages null — unknown, never an invented count', () => {
     const unavailable: AgentsMessages = { schema: 'agents.messages.v1', version: 1,
       generatedAt: new Date(NOW).toISOString(), since: new Date(T0).toISOString(),
