@@ -4,7 +4,9 @@
  * nothing is applied, and an unreadable or invalid status is reported as an
  * error body, never as a clean fleet. The status path and failure contract
  * are the CLI's: the same queue/status.json, classified the same way, so an
- * agent on either surface sees the same answer.
+ * agent on either surface sees the same answer — including the freshness
+ * verdict (`statusAsOf`/`statusFresh`), so a dead dispatcher's last snapshot
+ * is flagged, never hidden, on both surfaces.
  */
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -27,12 +29,12 @@ export function parseFleetTrimArgs(args: Record<string, unknown>): Record<string
 }
 
 export async function readFleetTrimTool(
-  deps: { readStatus?: FleetTrimReader } = {},
+  deps: { readStatus?: FleetTrimReader; now?: () => number } = {},
 ): Promise<FleetTrimReport | FleetTrimErrorV1> {
   // Same runs-root resolution as the CLI: ASHLR_RUNS_DIR wins, else ~/.ashlr-runs.
   const statusPath = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json');
   const result = await readQueueStatusReport(statusPath, deps.readStatus ?? (path => readFile(path, 'utf8')), status =>
-    sanitizePublicJson(trimFleet(status)) as FleetTrimReport);
+    sanitizePublicJson(trimFleet(status, (deps.now ?? Date.now)())) as FleetTrimReport);
   if (!result.ok) {
     return { schema: FLEET_TRIM_SCHEMA, readOnly: true, error: queueStatusFailureMessage(COMMAND, statusPath, result.failure) };
   }

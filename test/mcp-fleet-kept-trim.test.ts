@@ -62,7 +62,11 @@ describe('fleet_kept', () => {
   });
 });
 
+const TRIM_TICK = '2026-11-24T14:00:00.000Z';
+const TRIM_NOW = () => Date.parse('2026-11-24T14:01:00.000Z');
 const trimStatus = JSON.stringify({
+  schema: 'dispatchd.status.v1',
+  last_tick: TRIM_TICK,
   admission: { running: 4, cap: 4 },
   lanes: {
     'fake-starved': { running: 0, target: 2, queued: 3, held: false },
@@ -77,12 +81,23 @@ const trimStatus = JSON.stringify({
 
 describe('fleet_trim', () => {
   it('flags a starved lane and a wasting lane with its SLOTS suggestion', async () => {
-    const out = await readFleetTrimTool({ readStatus: async () => trimStatus });
+    const out = await readFleetTrimTool({ readStatus: async () => trimStatus, now: TRIM_NOW });
     expect(out).toMatchObject({
       schema: 'fleet.trim.v1', readOnly: true,
+      statusAsOf: TRIM_TICK, statusFresh: true,
       flagged: [{ lane: 'fake-starved', flag: 'starved' }, { lane: 'fake-waster', flag: 'wastes' }],
       suggestions: [{ lane: 'fake-waster', from: 3, to: 2, line: 'SLOTS fake-waster 3 -> 2' }],
     });
+  });
+
+  it('flags a stale snapshot as the last published state, never hidden', async () => {
+    const stale = trimStatus.replace(TRIM_TICK, '2026-11-24T13:00:00.000Z');
+    const out = await readFleetTrimTool({ readStatus: async () => stale, now: TRIM_NOW });
+    expect(out).toMatchObject({
+      schema: 'fleet.trim.v1', readOnly: true,
+      statusAsOf: '2026-11-24T13:00:00.000Z', statusFresh: false,
+    });
+    expect((out as { flagged: unknown[] }).flagged).toHaveLength(2);
   });
 
   it('returns the classified error body on invalid, unreadable or missing status', async () => {
