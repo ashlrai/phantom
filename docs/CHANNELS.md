@@ -1811,15 +1811,16 @@ work item id `--job` already matches; a verified-absent office file is
 `missing` (no assignment can exist) and an unreadable or invalid one
 `unavailable` — an open assignment it may hide stays unknown, never an
 empty office passed off as fact; deep links `phm leader status`, `phm
-leader assign`) — and the bounded comms stores' capacity walls (nine
+leader assign`) — and the bounded comms stores' capacity walls (ten
 durable stores refuse, throw or evict once they fill, and until now an
 agent polling this inbox saw a healthy feed right up until `agents bus
 send`/`post` answered 'full', every claim acquire failed, channel
 receives could not commit a dedupe receipt, peer sends refused
 'peer-store-full', context replies had nowhere to spool, the forum
 stopped accepting posts, the hop audit stopped recording, the
-statuses registry began evicting the oldest job statuses and the
-shared task board refused every write; each leg
+statuses registry began evicting the oldest job statuses, the
+shared task board refused every write and PLAN-LOG reply sends
+answered 'Reply state is full'; each leg
 reads through the same seam its
 sibling source uses — the bus inbox snapshot's post-prune live set
 reconstructs the next append's serialized size byte-exactly (expired
@@ -1851,7 +1852,14 @@ read goes permanently blind — and the shared task board's
 deliveries and receipts) — `transaction` throws 'Bus storage is
 full' past either bound while reads keep serving, so every `phm bus
 board`/`bus thread`/`bus task` write and fleet claim answers full
-until the board drains — each warn at 80% of their bound and go
+until the board drains, and the PLAN-LOG reply ledger's
+`owner-reply.json` — `sendOwnerPlanReply` answers 'Reply state is
+full' once the ledger holds `OWNER_REPLY_LEDGER_MAX_KEYS` (10,000)
+reply-id keys and the file never prunes, so 'sent' dedupe keys fill
+it permanently and every new plan- reply id stays blocked until the
+file is cleaned up by hand (an already-'sent' id still answers
+'duplicate' and a 'pending' id still blocks its resend) — each warn
+at 80% of their bound and go
 high at the wall — a proven write refusal for the refusing stores,
 a proven silent eviction for the statuses registry — `since`/`expiresAt` null since a
 capacity snapshot has
@@ -1865,7 +1873,7 @@ new threads while replies to existing ones still land, so it stays
 warn even at the cap; deep links `phm agents bus status`, `phm agents
 bus work claims`, `phm agents bus work statuses`, `phm agents bus claim list`, `phm fleet
 context-drain`, `phm agentnet peers read`, `phm channels`, `phm forum
-read`, `phm comms inbox --source store-capacity --json`) — and each
+read`, `phm owner reply --dry-run --json`, `phm comms inbox --source store-capacity --json`) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,

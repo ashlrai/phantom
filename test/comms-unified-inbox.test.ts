@@ -66,6 +66,7 @@ import type { SlackOutboundRead, SlackOutboundRow } from '../src/core/agents/sla
 import type { LeaderThreadUndeliveredItem, LeaderThreadUndeliveredRead } from '../src/core/vision/leader-thread.js';
 import type { LeaderNetworkDigestFact, LeaderNetworkRequestFact, LeaderNetworkStateRead } from '../src/core/agents/leader-network-read.js';
 import type { LeaderReplyPending, LeaderRepliesLedgerRead } from '../src/core/comms/leader-replies-ledger.js';
+import { OWNER_REPLY_LEDGER_MAX_KEYS, type OwnerReplyLedgerRead } from '../src/core/comms/owner-reply-ledger.js';
 import { planReplyId, replyTextHash } from '../src/core/fleet/mason-outbox.js';
 import type { FleetAssignment, FleetCoordinationPending, FleetMessage, FleetPendingReturn } from '../src/core/fleet/coordination.js';
 import type { ClaimDriftRow, ClaimStoreDrift } from '../src/core/fleet/claim-store-drift.js';
@@ -2822,7 +2823,7 @@ describe('owner-reply plan-send ledger in the unified inbox', () => {
   });
 
   it('reports an honest unresolved note when the plan-log read no longer holds the reply', async () => {
-    const inbox = await readReply(() => ({ status: 'ok' as const, pending: ['plan-0123456789abcdef', 'plan-ffffffffffffffff'] }));
+    const inbox = await readReply(() => ({ status: 'ok' as const, pending: ['plan-0123456789abcdef', 'plan-ffffffffffffffff'], keys: 3 }));
     expect(inbox.sources['owner-reply']).toEqual({ state: 'healthy', pending: 2 });
     const items = inbox.items.filter(i => i.source === 'owner-reply');
     expect(items).toHaveLength(2);
@@ -12488,6 +12489,30 @@ describe('readUnifiedInbox store capacity', () => {
     expect(capacityItems(down)).toHaveLength(0);
   });
 
+  it('warns on the owner-reply ledger keys — it never prunes and new plan replies refuse', async () => {
+    const ledgerOk = (keys: number): OwnerReplyLedgerRead => ({ status: 'ok', pending: [], keys });
+    // Approaching the bound warns without proving a refusal.
+    const warn = await read({ readOwnerReply: () => ledgerOk(Math.floor(OWNER_REPLY_LEDGER_MAX_KEYS * 0.8)) });
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:owner-reply');
+    expect(warnItem).toMatchObject({ source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false, since: null, expiresAt: null });
+    expect(warnItem!.detail).toContain(`${OWNER_REPLY_LEDGER_MAX_KEYS}`);
+    expect(warnItem!.act).toContain('phm owner reply --dry-run --json');
+
+    // At the bound sendOwnerPlanReply answers 'Reply state is full' — proven refuse.
+    const high = await read({ readOwnerReply: () => ledgerOk(OWNER_REPLY_LEDGER_MAX_KEYS) });
+    expect(high.items.find(i => i.id === 'store-capacity:owner-reply')).toMatchObject({ severity: 'high' });
+
+    // Under the warn floor the ledger is honestly silent — 'sent' dedupe
+    // keys still accumulate, but the bound is not yet near.
+    const silent = await read({ readOwnerReply: () => ledgerOk(Math.floor(OWNER_REPLY_LEDGER_MAX_KEYS * 0.8) - 1) });
+    expect(silent.items.filter(i => i.id === 'store-capacity:owner-reply')).toHaveLength(0);
+
+    // An unreadable ledger degrades the source like every sibling store leg.
+    const down = await read({ readOwnerReply: () => ({ status: 'unavailable' }) });
+    expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+    expect(capacityItems(down)).toHaveLength(0);
+  });
+
   it('reports unavailable when every store read fails — never an empty capacity report', async () => {
     const inbox = await read({
       scanBus: () => ({ source: 'unavailable', rows: [], skipped: 0, highWater: null }),
@@ -12499,6 +12524,7 @@ describe('readUnifiedInbox store capacity', () => {
       readForumStore: () => ({ source: 'unavailable', posts: null, threads: null, channels: null, wakes: null }),
       readBusHops: () => ({ state: 'unreadable', logBytes: null, hops: null, skippedRows: null, truncated: null }),
       readBusBoardCapacity: () => ({ source: 'unavailable' }),
+      readOwnerReply: () => ({ status: 'unavailable' }),
     });
     expect(inbox.sources['store-capacity']).toEqual({ state: 'unavailable', pending: null });
     expect(capacityItems(inbox)).toHaveLength(0);
