@@ -5,7 +5,11 @@ import { join } from 'node:path';
 import { CLOUD_SEAT_ID, CLOUD_TASK_SCHEMA_VERSION, type CloudTaskV1 } from '../src/core/cloud/types.js';
 import { DEVIN_TASK_SCHEMA_VERSION, type DevinTaskV1 } from '../src/core/devin/types.js';
 import {
-  ensureNightlyInputs, foldCloudTasks, foldDevinTasks, foldFleetJobs,
+  OUTSIDE_PR_CLOSED_SCHEMA, OUTSIDE_PR_OUTCOME_SCHEMA,
+  type OutsidePrClosedJournalRow, type OutsidePrOutcomeJournalRow,
+} from '../src/core/fleet/outside-pr-outcome-ledger.js';
+import {
+  ensureNightlyInputs, foldCloudTasks, foldDevinTasks, foldFleetJobs, foldOutsidePrOutcomes,
   type NightlyReviewInput,
 } from '../src/core/learn/retro/feed.js';
 import { runNightlyRetro } from '../src/core/learn/retro/nightly.js';
@@ -28,6 +32,13 @@ function ledgerPath(): string {
 async function writeLedger(rows: readonly Record<string, unknown>[]): Promise<void> {
   await mkdir(join(runsDir, 'metrics'), { recursive: true, mode: 0o700 });
   await writeFile(ledgerPath(), rows.map((row) => JSON.stringify(row)).join('\n') + '\n', { mode: 0o600 });
+}
+
+/** The outside-PR outcome journal the feed reads beside jobs.jsonl. */
+async function writeOutsideJournal(rows: readonly (OutsidePrOutcomeJournalRow | OutsidePrClosedJournalRow)[]): Promise<void> {
+  await mkdir(join(runsDir, 'metrics'), { recursive: true, mode: 0o700 });
+  await writeFile(join(runsDir, 'metrics', 'outside-pr-outcomes.jsonl'),
+    rows.map((row) => JSON.stringify(row)).join('\n') + '\n', { mode: 0o600 });
 }
 
 /** A minimal valid terminal fleet row; overrides win. */
@@ -65,6 +76,31 @@ function devinTask(overrides: Partial<DevinTaskV1> = {}): DevinTaskV1 {
     updatedAt: '2026-10-25T23:00:00.000Z', session: null,
     maxAcu: 10, devinMode: 'normal', pr: null, headSha: null, report: null,
     backlogItemId: null,
+    ...overrides,
+  };
+}
+
+/** A merged outside-PR journal row; overrides win. Defaults to a kept merge attributed to devin. */
+function outsideOutcome(overrides: Partial<OutsidePrOutcomeJournalRow> = {}): OutsidePrOutcomeJournalRow {
+  return {
+    v: 1, kind: OUTSIDE_PR_OUTCOME_SCHEMA, at: '2026-10-25T23:30:00.000Z',
+    repo: 'ashlrai/phantom', number: 101, title: 'community fix', author: 'ext-agent',
+    agent: 'devin', model: 'swe-2',
+    mergedAt: '2026-10-25T23:00:00.000Z', createdAt: '2026-10-25T20:00:00.000Z',
+    reviews: null, ci: null, diff: null, areas: null,
+    baseRefName: 'master', baseIsDefault: true, reverted: 'no',
+    ...overrides,
+  };
+}
+
+/** A closed-unmerged outside-PR journal row; overrides win. Defaults to a claude-attributed close. */
+function outsideClosure(overrides: Partial<OutsidePrClosedJournalRow> = {}): OutsidePrClosedJournalRow {
+  return {
+    v: 1, kind: OUTSIDE_PR_CLOSED_SCHEMA, at: '2026-10-25T23:30:00.000Z',
+    repo: 'ashlrai/phantom', number: 102, title: 'community fix', author: 'ext-agent',
+    agent: 'claude', model: null,
+    closedAt: '2026-10-25T22:00:00.000Z', createdAt: '2026-10-25T20:00:00.000Z',
+    reviews: null, ci: null, diff: null, areas: null,
     ...overrides,
   };
 }
@@ -338,6 +374,115 @@ describe('foldDevinTasks', () => {
   });
 });
 
+describe('foldOutsidePrOutcomes', () => {
+  it('emits kept merges as succeeded and reverted merges as failed under recorded arms', () => {
+    const { jobs, reviews } = foldOutsidePrOutcomes([
+      outsideOutcome({ number: 101, agent: 'devin', model: 'swe-2', reverted: 'no', baseIsDefault: true }),
+      outsideOutcome({ number: 102, agent: 'claude', model: null, reverted: 'yes' }),
+      // No recorded product: the declared model label is the fallback arm.
+      outsideOutcome({ number: 103, agent: null, model: 'gpt-5', reverted: 'no', baseIsDefault: null }),
+    ], [], NOW);
+    expect(jobs).toEqual([
+      { v: 1, id: 'outside-pr:101', repo: 'ashlrai/phantom', arm: 'agent:devin', playbook: null, status: 'succeeded', updatedAt: '2026-10-25T23:00:00.000Z' },
+      { v: 1, id: 'outside-pr:102', repo: 'ashlrai/phantom', arm: 'agent:claude', playbook: null, status: 'failed', updatedAt: '2026-10-25T23:00:00.000Z' },
+      { v: 1, id: 'outside-pr:103', repo: 'ashlrai/phantom', arm: 'model:gpt-5', playbook: null, status: 'succeeded', updatedAt: '2026-10-25T23:00:00.000Z' },
+    ]);
+    expect(reviews).toEqual([]);
+  });
+
+  it('emits nothing for merges whose standing verdict is unknown', () => {
+    const { jobs, reviews } = foldOutsidePrOutcomes([
+      outsideOutcome({ number: 101, reverted: 'unknown' }),
+      // A recorded non-default base leaves even a 'no' verdict unverifiable.
+      outsideOutcome({ number: 102, reverted: 'no', baseIsDefault: false }),
+    ], [], NOW);
+    expect(jobs).toEqual([]);
+    expect(reviews).toEqual([]);
+  });
+
+  it('resolves close-then-merge on the evidence clock and keeps closed-unmerged failed', () => {
+    const { jobs } = foldOutsidePrOutcomes(
+      [outsideOutcome({ number: 101, mergedAt: '2026-10-25T23:00:00.000Z', reverted: 'no', baseIsDefault: true })],
+      [
+        // PR 101 closed earlier, was reopened and then merged: the merge is the latest fact.
+        outsideClosure({ number: 101, closedAt: '2026-10-25T21:00:00.000Z' }),
+        outsideClosure({ number: 102, closedAt: '2026-10-25T22:00:00.000Z' }),
+      ],
+      NOW,
+    );
+    expect(jobs.map((job) => [job.id, job.status])).toEqual([
+      ['outside-pr:101', 'succeeded'],
+      ['outside-pr:102', 'failed'],
+    ]);
+  });
+
+  it('prefers the merge on an evidence-clock tie', () => {
+    const { jobs } = foldOutsidePrOutcomes(
+      [outsideOutcome({ number: 101, mergedAt: '2026-10-25T22:00:00.000Z', reverted: 'no', baseIsDefault: true })],
+      [outsideClosure({ number: 101, closedAt: '2026-10-25T22:00:00.000Z' })],
+      NOW,
+    );
+    expect(jobs.map((job) => job.status)).toEqual(['succeeded']);
+  });
+
+  it('lets an unknown-standing merge suppress an older closure rather than fall back to failed', () => {
+    const { jobs } = foldOutsidePrOutcomes(
+      [outsideOutcome({ number: 101, mergedAt: '2026-10-25T23:00:00.000Z', reverted: 'unknown' })],
+      [outsideClosure({ number: 101, closedAt: '2026-10-25T21:00:00.000Z' })],
+      NOW,
+    );
+    expect(jobs).toEqual([]);
+  });
+
+  it('emits a review-block only for recorded changes-requested verdicts alongside their job', () => {
+    const { jobs, reviews } = foldOutsidePrOutcomes([
+      outsideOutcome({ number: 101, reviews: { decision: 'CHANGES_REQUESTED', latest: 2 } }),
+      outsideOutcome({ number: 102, reviews: { decision: 'APPROVED', latest: 1 } }),
+      // A suppressed job suppresses its review too — no orphan rows.
+      outsideOutcome({ number: 103, reverted: 'unknown', reviews: { decision: 'CHANGES_REQUESTED', latest: 1 } }),
+    ], [
+      outsideClosure({ number: 104, reviews: { decision: 'CHANGES_REQUESTED', latest: 1 } }),
+    ], NOW);
+    expect(jobs.map((job) => job.id)).toEqual(['outside-pr:101', 'outside-pr:102', 'outside-pr:104']);
+    expect(reviews).toEqual([
+      {
+        v: 1, id: 'outside-pr-review:101', jobId: 'outside-pr:101', repo: 'ashlrai/phantom',
+        kind: 'review-block', updatedAt: '2026-10-25T23:00:00.000Z',
+        body: 'Recorded GitHub review verdict CHANGES_REQUESTED on ashlrai/phantom#101 with 2 standing reviews.',
+      },
+      {
+        v: 1, id: 'outside-pr-review:104', jobId: 'outside-pr:104', repo: 'ashlrai/phantom',
+        kind: 'review-block', updatedAt: '2026-10-25T22:00:00.000Z',
+        body: 'Recorded GitHub review verdict CHANGES_REQUESTED on ashlrai/phantom#104 with 1 standing review.',
+      },
+    ]);
+  });
+
+  it('skips rows without proven repo, arm, or a valid evidence stamp', () => {
+    const { jobs, reviews } = foldOutsidePrOutcomes([
+      outsideOutcome({ number: 101, repo: 'phantom' }),
+      outsideOutcome({ number: 102, agent: null, model: null }),
+      outsideOutcome({ number: 103, mergedAt: 'not-a-date' }),
+      outsideOutcome({ number: 104, mergedAt: '2026-10-27T00:00:00.000Z' }),
+    ], [
+      outsideClosure({ number: 105, closedAt: '2026-10-27T00:00:00.000Z' }),
+      outsideClosure({ number: 106, repo: 'phantom' }),
+    ], NOW);
+    expect(jobs).toEqual([]);
+    expect(reviews).toEqual([]);
+  });
+
+  it('keeps the same PR number in different repos distinct', () => {
+    const { jobs } = foldOutsidePrOutcomes([
+      outsideOutcome({ repo: 'ashlrai/phantom', number: 7 }),
+      outsideOutcome({ repo: 'ashlrai/other', number: 7, agent: 'codex' }),
+    ], [], NOW);
+    expect(jobs).toHaveLength(2);
+    expect(jobs.map((job) => job.repo).sort()).toEqual(['ashlrai/other', 'ashlrai/phantom']);
+    expect(jobs.every((job) => job.id === 'outside-pr:7')).toBe(true);
+  });
+});
+
 describe('ensureNightlyInputs', () => {
   it('writes contract jobs.jsonl from the fleet ledger and completes the nightly run', async () => {
     await writeLedger([
@@ -518,5 +663,68 @@ describe('ensureNightlyInputs', () => {
       revertedPrKeys: () => { throw new Error('revert ledger unreadable'); },
     });
     expect((await readJobsInput()).map((job) => job.status)).toEqual(['succeeded']);
+  });
+
+  it('folds outside-PR outcomes into jobs and review verdicts into review-blocks', async () => {
+    await writeLedger([fleetRow()]);
+    await writeOutsideJournal([
+      outsideOutcome({ number: 201, agent: 'devin', reviews: { decision: 'CHANGES_REQUESTED', latest: 1 } }),
+      outsideOutcome({ number: 202, agent: 'claude', model: null, reverted: 'yes' }),
+      outsideClosure({ number: 203, agent: 'codex' }),
+    ]);
+    await ensureNightlyInputs({ runsDir, nowMs: NOW, cloudTasks: () => [], devinTasks: () => [] });
+
+    const jobs = await readJobsInput();
+    expect(jobs.map((job) => [job.id, job.arm, job.status])).toEqual(expect.arrayContaining([
+      ['RQ-TEST-1', 'work', 'succeeded'],
+      ['outside-pr:201', 'agent:devin', 'succeeded'],
+      ['outside-pr:202', 'agent:claude', 'failed'],
+      ['outside-pr:203', 'agent:codex', 'failed'],
+    ]));
+    const reviews = await readReviewsInput();
+    expect(reviews).toEqual([
+      expect.objectContaining({ id: 'outside-pr-review:201', jobId: 'outside-pr:201', repo: 'ashlrai/phantom', kind: 'review-block' }),
+    ]);
+
+    const result = await runNightlyRetro(ENABLED, NOW);
+    expect(result.status).toBe('completed');
+    const state = (await readNightlyState())!;
+    // Community outcomes land in the same advisory priors and lessons as fleet work.
+    expect(state.priors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ repo: 'ashlrai/phantom', arm: 'agent:devin', successes: 1, failures: 0 }),
+      expect.objectContaining({ repo: 'ashlrai/phantom', arm: 'agent:claude', successes: 0, failures: 1 }),
+      expect.objectContaining({ repo: 'ashlrai/phantom', arm: 'agent:codex', successes: 0, failures: 1 }),
+    ]));
+    expect(state.lessons).toEqual(expect.arrayContaining([
+      expect.objectContaining({ cause: 'review', repo: 'ashlrai/phantom' }),
+    ]));
+  });
+
+  it('still writes outside review rows when the task stores cannot be read', async () => {
+    await writeLedger([fleetRow()]);
+    await writeOutsideJournal([
+      outsideOutcome({ number: 201, reviews: { decision: 'CHANGES_REQUESTED', latest: 1 } }),
+    ]);
+    await ensureNightlyInputs({
+      runsDir, nowMs: NOW,
+      cloudTasks: () => { throw new Error('store unreadable'); },
+      devinTasks: () => { throw new Error('store unreadable'); },
+    });
+    // The unreadable task stores suppress only task-derived rows; the read
+    // outside journal still proves its own evidence set.
+    expect((await readJobsInput()).map((job) => job.id).sort()).toEqual(['RQ-TEST-1', 'outside-pr:201']);
+    const reviews = await readReviewsInput();
+    expect(reviews).toEqual([
+      expect.objectContaining({ id: 'outside-pr-review:201', jobId: 'outside-pr:201' }),
+    ]);
+  });
+
+  it('contributes no outside rows when the outcome journal is absent', async () => {
+    await writeLedger([fleetRow()]);
+    await ensureNightlyInputs({ runsDir, nowMs: NOW, cloudTasks: () => [], devinTasks: () => [] });
+    expect((await readJobsInput()).map((job) => job.id)).toEqual(['RQ-TEST-1']);
+    // A missing journal is not a looked source: with no task reviews either,
+    // the empty review file still means "the task producer looked".
+    expect(await readReviewsInput()).toEqual([]);
   });
 });
