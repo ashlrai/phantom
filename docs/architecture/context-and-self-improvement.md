@@ -246,12 +246,15 @@ merged rows are unchanged is left byte-for-byte intact.
 
 The jobs half folds the tail of the fleet jobs ledger
 (`<runs>/metrics/jobs.jsonl`, bounded to the input byte cap) plus terminal
-cloud and Devin task records into `retro-input/jobs.jsonl`. Only explicit
+cloud and Devin task records and the outside-PR outcome journal
+(`<runs>/metrics/outside-pr-outcomes.jsonl`) into `retro-input/jobs.jsonl`.
+Only explicit
 terminal outcomes become jobs (MERGED counts as `succeeded`;
 FAILED/CLOSED-unmerged/reverted evidence as `failed`; CANCELLED as
 `cancelled`), a job is emitted only with a proven `owner/repo` and routing arm
 (fleet lane/pool/arm, else `model:<model>`; task lanes use `cloud:<seat>` and
-`devin:<mode>`), and rows that cannot prove attribution are skipped — unknown
+`devin:<mode>`; outside PRs use `agent:<product>` from the journal's recorded
+attribution, else `model:<model>`), and rows that cannot prove attribution are skipped — unknown
 stays unknown. A merged-then-reverted task counts as `failed`, matching the
 fleet revert rule. Fleet merges join the same standing revert set every
 other outcome consumer reads (`improve/reverted.ts revertedPrKeys` —
@@ -267,16 +270,34 @@ session bookkeeping, not lifecycle evidence: their `outcome` word
 did with the line — `failed` and kin mean it went back to `ready.tsv` — so
 the member's own publish/reconciler rows carry its real outcome.
 
-The review half produces `retro-input/review-blocks.jsonl` from the GitHub
-verdict the cloud tracker records on each task at its terminal transition
-(`reviewDecision` / `changesRequested` — never review prose). Each recorded
+Outside-PR rows resolve per `repo#number` across the journal's merged and
+closed kinds on gh's evidence clock (`mergedAt`/`closedAt`, never the sync
+receipt time): a close→reopen→merge lifecycle keeps the merge, a merged row
+maps through the journal's own standing verdict (`reverted` → `failed`,
+`kept` → `succeeded`, `unknown` → no job — an unknown merge also suppresses
+an older closure rather than falling back to `failed`), and a
+closed-unmerged row is `failed`, the same CLOSED-unmerged rule. A missing
+journal means the outside-PR sync never recorded evidence; it contributes
+no rows and does not count as a looked source. Emitted ids are
+`outside-pr:<number>` per repo, so community outcomes land in the same
+advisory priors and lessons as fleet work, honestly namespaced by the
+recorded `agent:`/`model:` arm.
+
+The review half produces `retro-input/review-blocks.jsonl` from recorded
+GitHub review verdicts: the cloud tracker's `reviewDecision` /
+`changesRequested` on each task at its terminal transition, and the
+outside-PR journal's computed `reviewDecision` per community PR (never
+review prose). Each recorded
 changes-requested verdict becomes one row whose `body` is a bounded factual
 summary of those fields, so it classifies as the `review` cause; the row's
-`jobId` is the task ID, so it joins the task's own job row. When no local
+`jobId` is the task ID — `outside-pr:<number>` for community rows — so it
+joins the contribution's own job row, and a suppressed job emits no review.
+When no local
 source recorded a review block the feed writes an empty file — the file's
 existence means the producer looked. An unreadable task store counts as
-unknown: it suppresses task-derived rows and the review file for that attempt
-rather than asserting "none", and a missing review input still keeps the run
+unknown: it suppresses task-derived rows for that attempt, while a read
+outside-PR journal still proves its own evidence set — the file is written
+when at least one source looked. A missing review input still keeps the run
 `unavailable` until a feed attempt succeeds.
 
 * `jobs.jsonl`: `v: 1`, `id`, `repo` (`owner/repo`), `arm` (a producer-assigned,
