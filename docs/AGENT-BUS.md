@@ -3987,7 +3987,8 @@ spending, and the claimed body is still untrusted data, never executed.
 
 **Status.** `phm agents bus status [--json]` is a read-only probe of the
 thirty-one dependencies every verb above touches, the owner-channel
-bridge health verdicts, the resumable agent-session census and the
+bridge health verdicts, the resumable agent-session census, the Comms
+role's store health and the
 outbound send gate every write verb passes
 through: the message store (retained/live/expired
 counts against its caps through the same tolerant inspection every sibling
@@ -4355,6 +4356,36 @@ ids, agent identities, queue job ids or error text; a verified-missing
 store reports real zeros, an uninspectable one `unavailable` with null
 counts, and like `channelHealth` the section rides only the async
 composition — the synchronous `readUnifiedBusStatus` leaves it absent —
+plus the Comms role's store health `commsAgent` — the same `commsStatus`
+read `phm comms-agent status` and `fleet_comms_agent_status` serve, run
+over the probe's `runsRoot` runs dir (`commsRunsRoot` resolving
+`options.runsRoot`, else `ASHLR_RUNS_DIR` or `~/.ashlr-runs` — the same
+runs root the unified inbox's comms sources resolve), so this probe and
+those surfaces can never disagree about whether the role's passes
+complete or its stores are sick. The unified inbox already itemizes
+pending comms mail, pending drafts and the standing-approvals send gate,
+but the run journal, the completed-send ledger and the owner-notice
+journal had no fleet-health surface — a Comms pass that stopped
+completing left pending replies piled up drafted while every bus section
+read green. `inbox`/`drafts` are the pending depths awaiting a pass and
+the owner, `sendsLogged`/`ownerNotices` the send-log and owner-notice
+ledger depths, `standingApprovals` the send gate's trust verdict
+(`accepted`, the fixed `reason` code and the config counts — never
+approval or owner handles), `lastRun` the newest completed pass's
+`at`/`lane`/`laneReason`/triage/send-outcome summary — `source`
+`'missing'` on a verified-empty journal, `'available'` carrying the
+record, `'unavailable'` when the journal cannot be read or holds no
+readable record (a pass may have run — the answer is unknown, never
+reported as never-ran) — the per-message triage `summaries` staying with
+`phm comms-agent runs` since they are mail-derived text, and `skipped`
+each tolerant store's damaged-row count, null per store when it could
+not be read; every count null when its store cannot be read — unknown
+stays unknown, never an invented zero. `'available'` means the status
+read completed with per-field nulls still marking unreadable stores,
+`'unavailable'` means the read itself could not complete — a throwing,
+non-object or malformed-field read degrades only this section — and like
+`channelHealth`/`agentSessions` it rides only the async composition —
+the synchronous `readUnifiedBusStatus` leaves it absent —
 plus the
 claim-store drift verdict the claim journal and the
 coordination table imply — the same `fleet.claim-drift.v1` read

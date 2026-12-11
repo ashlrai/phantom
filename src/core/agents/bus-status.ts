@@ -91,6 +91,7 @@ import { probeBusMirrorLagSync, type BusMirrorLagProbe } from '../fleet/bus-mirr
 import { readChannelReceipts } from '../fleet/channel-dedupe-store.js';
 import { CHANNEL_DEDUPE_WINDOW_MS } from '../fleet/channel-envelope.js';
 import { readOwnerMirrorPending } from '../comms/owner-thread.js';
+import type { CommsRunSummary, CommsStandingApprovals } from '../comms-agent/run.js';
 import type { BusWorkMineBoardOptions } from './bus-work-mine.js';
 
 export interface UnifiedBusStatusOptions {
@@ -912,6 +913,84 @@ export interface UnifiedBusStatus {
      * read (the same `errors.length + queueError` count `work mine`'s
      * agentSessions section reports); same null rule as `sessions`. */
     degraded: number | null;
+  };
+  /** Comms-agent role store health — the same `commsStatus` read `phm
+   * comms-agent status` and `fleet_comms_agent_status` serve, run over
+   * the probe's `runsRoot` runs dir (`<runsRoot>/comms-agent/` — the
+   * inbox, drafts, send-log, run-journal and owner-notice stores plus
+   * the fixed owner standing-approvals file), so this probe and those
+   * surfaces can never disagree about whether the Comms role is running
+   * or its stores are sick. The unified inbox already itemizes pending
+   * comms mail, drafts and the approvals gate, but a stalled or failed
+   * pass — the run journal's `lastRun` going stale or unreadable — had
+   * no fleet-health surface: pending work piled up drafted while every
+   * bus section read green. `inbox`/`drafts` are the pending counts
+   * `phm comms-agent status` reports (inbox messages awaiting a pass,
+   * pending drafts awaiting the owner), `sendsLogged` the completed-send
+   * ledger depth, `ownerNotices` the journaled owner-attention records,
+   * `standingApprovals` the send gate's trust verdict (accepted, fixed
+   * reason code, config counts — never approval or owner handles),
+   * `lastRun` the newest completed pass's summary — `source` 'missing'
+   * on a verified-empty journal, 'available' carrying `at`, `lane`,
+   * `laneReason`, triage counts and per-outcome send counts (the
+   * per-message `summaries` stay with `phm comms-agent runs` — mail-
+   * derived text never enters the probe), 'unavailable' when the
+   * journal cannot be read or holds no readable record — a pass may
+   * have run, the answer is unknown, never reported as never-ran — and
+   * `skipped` the damaged-row count each tolerant store dropped while
+   * the counts were read (null per store when that store could not be
+   * read, so partial coverage is named, never passed off as complete).
+   * Every count is null when its store cannot be read — unknown stays
+   * unknown, never an invented zero. Present only on the async
+   * `readUnifiedBusStatusWithChannelHealth` read the `status` verb and
+   * both bus-status MCP tools serve; the synchronous
+   * `readUnifiedBusStatus` leaves it absent rather than reporting a
+   * section it never read — the same optional-section contract
+   * `channelHealth`/`agentSessions` keep. `source` 'available' means
+   * the status read completed (per-field nulls still mark unreadable
+   * stores), 'unavailable' means the read itself could not complete —
+   * never an invented healthy report. */
+  commsAgent?: {
+    source: 'available' | 'unavailable';
+    /** Pending inbox messages awaiting a Comms pass — null when
+     * `inbox.json` cannot be read. */
+    inbox: number | null;
+    /** Pending drafts awaiting the owner — null when `drafts.jsonl`
+     * cannot be read. */
+    drafts: number | null;
+    /** Completed sends the send log retains — null when
+     * `send-log.jsonl` cannot be read. */
+    sendsLogged: number | null;
+    /** Owner-thread draft notices journaled — null when
+     * `owner-thread.jsonl` cannot be read. */
+    ownerNotices: number | null;
+    /** The standing-approvals send gate's trust verdict — `accepted`,
+     * the fixed `reason` code and the config `approvalCount`/`ownerCount`
+     * `commsStatus` reports; null when the owner file cannot be read —
+     * the verdict is unknown, never guessed. */
+    standingApprovals: CommsStandingApprovals | null;
+    /** The last pass that completed, from the run journal — 'missing'
+     * a verified-empty journal, 'available' carrying the pass summary,
+     * 'unavailable' an unreadable or recordless journal. */
+    lastRun: {
+      source: 'missing' | 'available' | 'unavailable';
+      /** The pass summary minus its per-message `summaries` — `at`,
+       * `lane`, `laneReason`, the `kept`/`archived`/`drafted` triage
+       * counts and the `sent`/`drafted`/`refused` send-outcome counts;
+       * null unless `source` is 'available'. */
+      run: Omit<CommsRunSummary, 'summaries'> | null;
+    };
+    /** Damaged rows each tolerant append-only store skipped while the
+     * counts above were read — `drafts`, `sendLog`, `runJournal` and
+     * `ownerNotices`; a nonzero count means the matching count covers
+     * verified rows only — a floor, never the complete store; null per
+     * store when it could not be read (its count is already null). */
+    skipped: {
+      drafts: number | null;
+      sendLog: number | null;
+      runJournal: number | null;
+      ownerNotices: number | null;
+    };
   };
   /** Outbound send gate behind every bus write verb — the kill-switch
    * sentinel and the comms soft-pause flag `localWriteGate` consults

@@ -1755,6 +1755,24 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
             `rescheduling=${result.agentSessions.rescheduling ?? unknown} ` +
             `degraded=${result.agentSessions.degraded ?? unknown}`}`,
         ]),
+        // The async read always sets commsAgent; the guard keeps a
+        // hand-built probe result from printing an invented verdict.
+        ...(result.commsAgent === undefined ? [] : [
+          `commsAgent ${result.commsAgent.source === 'unavailable' ? 'unavailable' :
+            `${result.commsAgent.source} inbox=${result.commsAgent.inbox ?? unknown} ` +
+            `drafts=${result.commsAgent.drafts ?? unknown} ` +
+            `sends=${result.commsAgent.sendsLogged ?? unknown} ` +
+            `notices=${result.commsAgent.ownerNotices ?? unknown} ` +
+            `lastRun=${result.commsAgent.lastRun.source}` +
+            `${result.commsAgent.lastRun.run === null ? '' : ` at=${result.commsAgent.lastRun.run.at}`}` +
+            ` approvals=${result.commsAgent.standingApprovals === null ? unknown :
+              `${result.commsAgent.standingApprovals.accepted ? 'accepted' : 'refused'}:` +
+              `${result.commsAgent.standingApprovals.reason}`}` +
+            ` skippedDrafts=${result.commsAgent.skipped.drafts ?? unknown} ` +
+            `skippedSends=${result.commsAgent.skipped.sendLog ?? unknown} ` +
+            `skippedRuns=${result.commsAgent.skipped.runJournal ?? unknown} ` +
+            `skippedNotices=${result.commsAgent.skipped.ownerNotices ?? unknown}`}`,
+        ]),
         `sendGate ${result.sendGate.state} kill=${result.sendGate.kill.state}:${result.sendGate.kill.reason} ` +
           `pause=${result.sendGate.pause.state}` +
           `${result.sendGate.pause.reason === null ? '' : `:${result.sendGate.pause.reason}`}` +
