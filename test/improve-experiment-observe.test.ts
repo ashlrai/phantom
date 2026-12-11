@@ -277,4 +277,78 @@ describe('phm improve experiment observe <id>', () => {
     expect(out).toContain(`${ID} canary loop`);
     expect(out).toContain("kind 'loop' has no per-job dispatch surface");
   });
+
+  it('reports queue_stamps coverage for stamped queue lines', async () => {
+    journalCanary();
+    const queueDir = join(runsDir, 'queue');
+    mkdirSync(queueDir, { recursive: true });
+    writeFileSync(join(queueDir, 'router-queue.md'), [
+      // stamped and still queued — pre-dispatch only.
+      '- READY RQ-PEND (P1, repo=phantom, ab=exp-observe-1 arm=candidate): pending stamped work',
+      // a different experiment's stamp never joins this report.
+      '- READY RQ-OTHER (P1, repo=phantom, ab=exp-other-9 arm=candidate): unrelated',
+      // unlabeled queue work never joins either.
+      '- READY RQ-PLAIN (P1, repo=phantom): plain work',
+      'not a router line at all',
+    ].join('\n'));
+    writeJobs([
+      JSON.stringify({ event: 'enqueue', job: 'RQ-PEND', lane: 'codex', ab: ID, arm: 'candidate', ts: TS }),
+    ]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const q = res.report.evidence.queue_stamps;
+    expect(q.queue_state).toBe('read');
+    expect(q.stamped_lines).toBe(1);
+    expect(q.stamped_jobs).toBe(1);
+    // enqueue is pre-dispatch — the stamped job has not executed, so no
+    // dispatched/labeled coverage is claimed.
+    expect(q.dispatched_jobs).toBe(0);
+    expect(q.labeled_jobs).toBe(0);
+    expect(q.unlabeled_dispatched).toBe(0);
+  });
+
+  it('counts unlabeled_dispatched when a stamped job executes without the label reaching rows', async () => {
+    journalCanary();
+    const queueDir = join(runsDir, 'queue');
+    mkdirSync(queueDir, { recursive: true });
+    writeFileSync(join(queueDir, 'router-queue.md'), [
+      '- CLAIMED RQ-GOOD (P1, repo=phantom, ab=exp-observe-1 arm=candidate): stamped good',
+      '- READY RQ-PEND (P1, repo=phantom, ab=exp-observe-1 arm=control): stamped pending',
+      '- CLAIMED RQ-BAD (P1, repo=phantom, ab=exp-observe-1 arm=candidate): stamped bad',
+    ].join('\n'));
+    writeJobs([
+      // RQ-GOOD dispatched with labels on every row.
+      JSON.stringify({ event: 'claim', job: 'RQ-GOOD', lane: 'codex', ab: ID, arm: 'candidate', ts: TS }),
+      JSON.stringify({ event: 'finish', job: 'RQ-GOOD', lane: 'codex', ab: ID, arm: 'candidate', exit_code: 0, outcome: 'MERGED', ts: TS }),
+      // RQ-BAD dispatched with NO labeled row — labels never reached the ledger.
+      JSON.stringify({ event: 'claim', job: 'RQ-BAD', lane: 'codex', ts: TS }),
+      JSON.stringify({ event: 'finish', job: 'RQ-BAD', lane: 'codex', exit_code: 0, outcome: 'MERGED', ts: TS }),
+      // RQ-PEND only pre-dispatch rows — not counted as dispatched.
+      JSON.stringify({ event: 'enqueue', job: 'RQ-PEND', lane: 'codex', ab: ID, arm: 'control', ts: TS }),
+    ]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const q = res.report.evidence.queue_stamps;
+    expect(q.queue_state).toBe('read');
+    expect(q.stamped_lines).toBe(3);
+    expect(q.stamped_jobs).toBe(3);
+    expect(q.dispatched_jobs).toBe(2);
+    expect(q.labeled_jobs).toBe(1);
+    expect(q.unlabeled_dispatched).toBe(1);
+  });
+
+  it('reports queue_stamps unknowns when the queue or jobs tail does not read', async () => {
+    journalCanary();
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const q = res.report.evidence.queue_stamps;
+    // No queue file exists under this runsDir — a designed absence, and
+    // every stamped count stays null rather than zeroed.
+    expect(q.queue_state).toBe('missing');
+    expect(q.stamped_lines).toBeNull();
+    expect(q.dispatched_jobs).toBeNull();
+  });
 });
