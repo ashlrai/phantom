@@ -175,6 +175,39 @@ describe('parseReadySessionLine', () => {
     expect(row).toEqual({ job: 'JOB3', repo: 'phantom', lane: 'devin', tier: 'fast', parked: 'dependency' });
   });
 
+  it('parses status-first READY rows instead of swallowing READY as the job id', () => {
+    const row = parseReadySessionLine('READY\tJOB-READY-1\tcodex-local\twork\trepo\tprompts/example.md');
+    expect(row).toEqual({ job: 'JOB-READY-1', repo: 'repo', lane: 'codex-local', tier: 'work', parked: null });
+  });
+
+  it('parses status-first READY rows with an empty lane cell as lane-open', () => {
+    const row = parseReadySessionLine('READY\tJOB-OPEN\t\twork\trepo\tprompts/x.md');
+    expect(row).toEqual({ job: 'JOB-OPEN', repo: 'repo', lane: null, tier: 'work', parked: null });
+  });
+
+  it('drops non-READY status-first rows: lifecycle records are not waiting sessions', () => {
+    for (const status of ['DONE', 'CLAIMED', 'RUNNING', 'QUEUED', 'WAITING']) {
+      expect(parseReadySessionLine(`${status}\tJOB-X\tcodex\twork\trepo\tp.md`)).toBeNull();
+    }
+  });
+
+  it('parses lane-open dispatcher rows (empty lane cell) with lane null', () => {
+    const row = parseReadySessionLine('JOB-DISP\trepo\t\twork\tprompts/gated.md');
+    expect(row).toEqual({ job: 'JOB-DISP', repo: 'repo', lane: null, tier: 'work', parked: null });
+  });
+
+  it('resolves the effective lane hint like the market: spec preferred_lane wins, explicit null opens', () => {
+    expect(parseReadySessionLine('JOB-DISP\trepo\tclaude\twork\tp/g.md\t{"preferred_lane":"devin"}'))
+      .toMatchObject({ lane: 'devin' });
+    expect(parseReadySessionLine('JOB-DISP\trepo\tclaude\twork\tp/g.md\t{"preferred_lane":null}'))
+      .toMatchObject({ lane: null });
+    // A lane the market cannot route is dead work, never a waiting session.
+    expect(parseReadySessionLine('JOB-DISP\trepo\tCodex-Local\twork\tp/g.md')).toBeNull();
+    expect(parseReadySessionLine('JOB-DISP\trepo\tclaude\twork\tp/g.md\tnot-json')).toBeNull();
+    // Tolerant tier check still admits 'low'; the market's stricter tier table does not apply here.
+    expect(parseReadySessionLine('JOB-DISP\trepo\tclaude\tlow\tp/g.md')).toMatchObject({ tier: 'low' });
+  });
+
   it('rejects comments, kv rows, short rows and bad fields', () => {
     for (const bad of [
       '# comment',
@@ -427,6 +460,32 @@ describe('getFleetSessions', () => {
     // ── VALUE-BLIND: no prompt paths anywhere in the projection ───────────
     const json = JSON.stringify(snap);
     for (const secret of ['/p/q1.md', '/p/p1.md', '/p/run1.md', '/p/requeue.md', '/prompt/']) {
+      expect(json).not.toContain(secret);
+    }
+  });
+
+  it('lists status-first READY and lane-open ready rows as distinct queued sessions', async () => {
+    const dir = await runsDir({
+      'queue/ready.tsv': [
+        'READY\tJOB-READY-1\tcodex-local\twork\trepo\tprompts/example.md',
+        'READY\tJOB-READY-2\tcodex-personal\twork\trepo\t/Users/example/prompts/other.md',
+        'READY\tJOB-OPEN\t\twork\trepo\tprompts/open.md',
+        'JOB-OPEN2\trepo\t\twork\tprompts/open2.md',
+        'DONE\tJOB-DONE\tcodex\twork\trepo\tp.md', // lifecycle record, not waiting supply
+        '',
+      ].join('\n'),
+    });
+    const snap = await getFleetSessions({ ...opts, runsDir: dir, runPs: noPs });
+    expect(snap.sources.ready).toBe('degraded'); // the DONE row is not a waiting record
+    expect(byJob(snap, 'JOB-READY-1')).toMatchObject({ status: 'queued', lane: 'codex-local', repo: 'repo' });
+    expect(byJob(snap, 'JOB-READY-2')).toMatchObject({ status: 'queued', lane: 'codex-personal' });
+    expect(byJob(snap, 'JOB-OPEN')).toMatchObject({ status: 'queued', lane: null });
+    expect(byJob(snap, 'JOB-OPEN2')).toMatchObject({ status: 'queued', lane: null });
+    expect(byJob(snap, 'JOB-DONE')).toBeUndefined();
+    expect(byJob(snap, 'READY')).toBeUndefined(); // READY must never surface as a job id
+    expect(snap.counts.queued).toBe(4);
+    const json = JSON.stringify(snap);
+    for (const secret of ['prompts/example.md', 'prompts/other.md', 'prompts/open.md', 'prompts/open2.md', 'p.md']) {
       expect(json).not.toContain(secret);
     }
   });
