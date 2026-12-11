@@ -73,7 +73,11 @@ export async function cmdFleetLaneTruth(args: string[], readers = defaultLaneTru
       [...lanes.map(row => `${row.lane}: ${row.verdict}`), ...entries.map(entry => `${entry.lane ?? 'fleet'}: ${checkReasons[entry.reason]}`)].join('\n'));
     return check.passed ? 0 : 1;
   } catch {
+    // --json answers with the report envelope on stdout either way — the
+    // check document under --check, an error reason without it — so a script
+    // never parses prose on stderr for the failure verdict.
     if (checking && json) console.log(JSON.stringify({ schema: 'fleet.lane-truth.v1', readOnly: true, lanes: [], check: { passed: false, entries: requested.size ? [...requested].map(lane => ({ lane, reason: 'evidence_unavailable' })) : [{ lane: null, reason: 'evidence_unavailable' }] } }));
+    else if (json) console.log(JSON.stringify({ schema: 'fleet.lane-truth.v1', readOnly: true, lanes: [], error: 'lane evidence unavailable' }));
     else console.error('fleet lane-truth: lane evidence unavailable');
     return 1;
   }

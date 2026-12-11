@@ -36,5 +36,12 @@ export async function cmdFleetLanes(args: string[], read = getFleetLaneSnapshot)
     const snapshot = await read(queueDir ? { queueDir } : {});
     console.log(args.includes('--json') ? JSON.stringify(snapshot) : formatFleetLanes(snapshot));
     return 0;
-  } catch { console.error('error: fleet lanes failed; check the queue directory'); return 1; }
+  } catch {
+    // --json still answers with the report envelope: no lanes key, an error
+    // reason, exit 1 — the same shape the unfed/lane-starve/dead-heads family
+    // uses, so a script never parses prose on stderr for the failure verdict.
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.lanes.v1', readOnly: true, error: 'lane snapshot unavailable' }));
+    console.error('error: fleet lanes failed; check the queue directory');
+    return 1;
+  }
 }

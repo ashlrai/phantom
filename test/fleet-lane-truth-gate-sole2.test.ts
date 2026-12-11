@@ -127,6 +127,10 @@ describe('fleet lane-truth incident gate', () => {
     expect(await cmdFleetLaneTruth(['--check', '--json', '--lane', lane.lane], broken)).toBe(1);
     expect(out.json().check.entries).toEqual([{ lane: lane.lane, reason: 'evidence_unavailable' }]);
     expect(out.output()).not.toContain('fake-secret-path');
+    // Plain --json answers the same typed failure on stdout, not prose-only stderr.
+    expect(await cmdFleetLaneTruth(['--json'], broken)).toBe(1);
+    expect(out.json()).toEqual({ schema: 'fleet.lane-truth.v1', readOnly: true, lanes: [], error: 'lane evidence unavailable' });
+    expect(out.output()).not.toContain('fake-secret-path');
     expect(await cmdFleetLaneTruth([], broken)).toBe(1);
     expect(out.error).toHaveBeenCalledWith('fleet lane-truth: lane evidence unavailable');
   });

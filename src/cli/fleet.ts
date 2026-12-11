@@ -1971,6 +1971,10 @@ async function cmdFleetLanes(rest: string[]): Promise<number> {
     else console.log(formatFleetLanes(snapshot));
     return 0;
   } catch {
+    // --json still answers with the report envelope: no lanes key, an error
+    // reason, exit 1 — the same shape the unfed/lane-starve/dead-heads family
+    // uses, so a script never parses prose on stderr for the failure verdict.
+    if (jsonMode) console.log(JSON.stringify({ schema: 'fleet.lanes.v1', readOnly: true, error: 'lane snapshot unavailable' }));
     process.stderr.write(red('error: ') + 'fleet lanes failed; check the queue directory\n');
     return 1;
   }

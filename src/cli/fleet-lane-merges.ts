@@ -286,17 +286,21 @@ export async function cmdFleetLaneMerges(args: string[], deps: FleetLaneMergesDe
   }
   const now = deps.now ?? Date.now;
   const nowMs = now();
-  if (!Number.isFinite(nowMs)) {
+  // --json still answers with the report envelope: no lanes key, an error
+  // reason, exit 1 — the same shape the unfed/lane-starve/dead-heads family
+  // uses, so a script never parses prose on stderr for the failure verdict.
+  const unavailable = (): number => {
+    if (json) console.log(JSON.stringify({ schema: 'fleet.lane-merges.v1', readOnly: true, error: 'metrics unavailable' }));
     console.error('fleet lane-merges: metrics unavailable');
     return 1;
-  }
+  };
+  if (!Number.isFinite(nowMs)) return unavailable();
   let ledgerRead: { text: string; truncated: boolean } | null = null;
   try {
     const read = await (deps.readJobs ?? readLaneMergesJobs)(root);
     ledgerRead = read === null ? null : jobsLedgerTail(read);
   } catch {
-    console.error('fleet lane-merges: metrics unavailable');
-    return 1;
+    return unavailable();
   }
   const text = ledgerRead?.text ?? null;
   const truncated = ledgerRead?.truncated ?? false;
