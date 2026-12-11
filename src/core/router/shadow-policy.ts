@@ -13,23 +13,39 @@ export const SHADOW_POLICY_REPORT_SCHEMA = 'route.shadow-report.v1' as const;
 export const SHADOW_POLICY_LEDGER_LIMIT = 8 * 1024 * 1024;
 export const DEFAULT_SHADOW_POLICY = 'class-failure-avoidance' as const;
 export const TUNE_WEIGHTS_SHADOW_POLICY = 'tune-weights' as const;
+export const TOKENS_PER_MERGE_SHADOW_POLICY = 'tokens-per-merge' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
 export interface ShadowLaneStats {
   lane: string; resolved: number; good: number; failures: number; unknown: number;
   failure_rate: number | null; supported: boolean; controller_quality_score: number | null;
+  /**
+   * Held merges (merged:true, not reverted) in this lane's cohort that
+   * recorded a tokens_total — the tokens-per-merge policy's evidence
+   * count. Absent on records written before the field existed.
+   */
+  token_known?: number;
+  /**
+   * Mean recorded tokens_total over those token-known held merges — the
+   * same conditioning cost_per_merged_usd applies to cost_usd (the
+   * mean runs over the merges that recorded the figure, never a
+   * partial sum over the whole cohort). Null when token_known is 0 —
+   * unknown, never zero. Absent on records written before the field
+   * existed.
+   */
+  tokens_per_merged?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -153,13 +169,22 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
     if (!cell) continue;
     const { outcome } = classifyOutcome(o);
-    if (outcome === 'good') cell.good += 1; else if (outcome === 'failure') cell.failures += 1; else cell.unknown += 1;
+    if (outcome === 'good') {
+      cell.good += 1;
+      // The tokens-per-merge evidence accumulates under the same
+      // conditioning tune.ts applies to cost_per_merged_usd: only a
+      // held merge's own recorded tokens_total counts, so a lane's
+      // figure never absorbs failed or unresolved work's spend. The
+      // >= 0 guard keeps a missing or non-finite figure out of the
+      // mean — unknown stays unknown, never a NaN pick.
+      if (o.tokens_total !== null && o.tokens_total >= 0) { cell.tokenKnown += 1; cell.tokenSum += o.tokens_total; }
+    } else if (outcome === 'failure') cell.failures += 1; else cell.unknown += 1;
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -168,6 +193,7 @@ export function evaluateShadowPolicy(
       lane, resolved, good: c.good, failures: c.failures, unknown: c.unknown,
       failure_rate: resolved > 0 ? round4(c.failures / resolved) : null,
       supported: resolved >= minSupport, controller_quality_score: qualityByLane.get(lane) ?? null,
+      token_known: c.tokenKnown, tokens_per_merged: c.tokenKnown > 0 ? round4(c.tokenSum / c.tokenKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -200,6 +226,43 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['tune_weight_preference', 'no_escalation']
         : winners.length > 1 ? ['top_weight_tie'] : ['live_weight_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === TOKENS_PER_MERGE_SHADOW_POLICY) {
+    // tokens-per-merge ranks the same eligible candidates by the mean
+    // recorded tokens_total over each lane's held merges in this
+    // (repo, work_class) cohort — the internal analogue of the
+    // metrics-ingest objective's cost side: which lane delivers a
+    // merge for the fewest recorded tokens. Evidence is the outcome
+    // fold's own finish-row usage — the consumption unit recorded
+    // across lanes — so lanes stay comparable without mixing units
+    // (cost_usd, pool_pct_used and acus never sum or average together).
+    // A lane is evidenced only when at least minSupport of its held
+    // merges recorded tokens_total; lanes below that bar stay
+    // unranked — unknown efficiency is never scored as cheap or
+    // expensive. The lowest figure wins, live keeps ties, and a
+    // disagreement means an evidenced lane strictly undercut live's
+    // recorded merge cost. 'supported' requires at least one eligible
+    // lane carrying the evidence — anything less is the same honest
+    // absence the sibling policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.token_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_token_evidence'], lane_stats: laneStats };
+    }
+    let bestTokens = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.tokens_per_merged!;
+      if (v < bestTokens) { bestTokens = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestTokens) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['tokens_per_merged_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_token_tie'] : ['live_token_best'],
       lane_stats: laneStats,
     };
   }

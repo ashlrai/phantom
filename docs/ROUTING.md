@@ -4728,3 +4728,30 @@ disagreement — a recorded weight proposal strictly outranking live's
 own weight evidence where live keeps failing — emits its own item
 naming the replay, never blending into the class-failure-avoidance
 cell on the same request shape.
+
+A third registered policy, `tokens-per-merge`, ranks the same eligible
+candidates by recorded merge cost: for each lane it averages the
+finish-row `tokens_total` over that lane's held merges (merged and not
+reverted) in the request's `(repo, work_class)` cohort — the same
+conditioning `phm router tune`'s `cost_per_merged_usd` applies to
+`cost_usd`, in tokens — the consumption unit the finish-row usage
+block records across lanes — so subscription, metered and Devin lanes
+stay comparable without mixing units (`usage_missing` finishes simply
+contribute no evidence). A lane is evidenced only when at least
+`minSupport` (3) of its held merges recorded `tokens_total`; lanes
+below that bar stay unranked — unknown efficiency is never scored as
+cheap or expensive — and the policy reports `insufficient_support`
+(`no_token_evidence`) when no eligible lane reaches the bar, never a
+guessed pick. The lowest recorded mean wins, live keeps ties, and a
+disagreement means an evidenced lane strictly undercut the live lane's
+recorded merge cost. Its evidence is the outcome fold the sync
+already reads, so `route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no separate journal —
+and `phm route shadow eval --policy tokens-per-merge` runs the same
+comparison by hand. This is the prospective matched-evidence channel
+for the efficiency objective the outcome signals already carry but
+nothing routes on: `weight-proposals` and the tune report expose the
+same per-cohort usage figures as advisory context only. Each record's
+`lane_stats` entries also carry `token_known`/`tokens_per_merged` for
+every policy, so the per-lane merge-cost evidence rides the journal
+whatever pick the record names.

@@ -399,6 +399,24 @@ describe('shadowRouteBacklogItems', () => {
     expect(item.prompt).toContain('no-change');
   });
 
+  it('emits tokens-per-merge divergence as its own item naming the policy and its mechanism', async () => {
+    const shadow = [
+      ...disagreeSeries(3, 2, { job: 'RQ-TK1', policy: 'tokens-per-merge' }),
+      ...disagreeSeries(3, 2, { job: 'RQ-TK2', policy: 'tokens-per-merge' }),
+    ];
+    const dir = await runsDir('runs-tk', shadow, outcomeRows({ 'RQ-TK1': 'fail', 'RQ-TK2': 'fail' }));
+    const items = await shadowRouteBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'route-shadow' });
+    expect(item.title).toContain('tokens-per-merge');
+    expect(item.prompt).toContain('tokens-per-merge shadow policy');
+    expect(item.prompt).toContain('tokens per merge');
+    expect(item.prompt).toContain('counterfactual');
+    expect(item.prompt).toContain('no-change');
+  });
+
   it('emits same-shape divergence of both policies as separate items with distinct stable ids', async () => {
     const shadow = [
       ...disagreeSeries(3, 2, { job: 'RQ-M1' }),

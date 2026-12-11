@@ -8,7 +8,7 @@ import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { RouterOutcome } from '../src/core/router/outcomes.js';
 import {
   buildShadowPolicyReport, evaluateShadowPolicy, recordShadowPolicyDecision, shadowRequestWorkClass,
-  tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY,
+  tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
 } from '../src/core/router/shadow-policy.js';
 import { decideRoute } from '../src/core/routing/decision.js';
@@ -55,6 +55,7 @@ const mkSources = (models: Record<string, string> = { alpha: 'gpt-6.1-sol', beta
 
 const mkOutcome = (job_id: string, lane: string, merged: boolean | null, over: Partial<RouterOutcome> = {}): RouterOutcome => ({
   job_id, lane, repo: 'phantom', work_class: 'standard', merged, reverted: false,
+  tokens_total: null,
   ...over,
 } as RouterOutcome);
 
@@ -241,6 +242,138 @@ describe('evaluateShadowPolicy tune-weights', () => {
       policy: TUNE_WEIGHTS_SHADOW_POLICY,
       weights: weights([['standard', 'alpha', 1.2]]),
     });
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy tokens-per-merge', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the tokens-per-merge ranking over the same outcome fold.
+  const POLICY = { policy: TOKENS_PER_MERGE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose held merges recorded the fewest tokens and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three held merges at 1000 tokens each.
+      mkOutcome('a1', 'alpha', true, { tokens_total: 1000 }),
+      mkOutcome('a2', 'alpha', true, { tokens_total: 1000 }),
+      mkOutcome('a3', 'alpha', true, { tokens_total: 1000 }),
+      // beta: three held merges at 400 tokens each — strictly cheaper.
+      mkOutcome('b1', 'beta', true, { tokens_total: 400 }),
+      mkOutcome('b2', 'beta', true, { tokens_total: 400 }),
+      mkOutcome('b3', 'beta', true, { tokens_total: 400 }),
+      // Failed and reverted work never enters the per-merge mean: alpha's
+      // expensive failure and beta's token-free reverted merge stay out.
+      mkOutcome('a4', 'alpha', false, { tokens_total: 999_999 }),
+      mkOutcome('b4', 'beta', true, { tokens_total: 1, reverted: true }),
+      // A held merge that recorded no tokens_total contributes coverage
+      // honesty, not a zero: alpha's mean stays over its three recorded.
+      mkOutcome('a5', 'alpha', true),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'tokens-per-merge', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['tokens_per_merged_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', good: 4, token_known: 3, tokens_per_merged: 1000 }),
+      expect.objectContaining({ lane: 'beta', good: 3, token_known: 3, tokens_per_merged: 400 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded merge cost, ties included', () => {
+    const req = mkRequest();
+    const cheap = [
+      mkOutcome('a1', 'alpha', true, { tokens_total: 300 }),
+      mkOutcome('a2', 'alpha', true, { tokens_total: 300 }),
+      mkOutcome('a3', 'alpha', true, { tokens_total: 300 }),
+      mkOutcome('b1', 'beta', true, { tokens_total: 900 }),
+      mkOutcome('b2', 'beta', true, { tokens_total: 900 }),
+      mkOutcome('b3', 'beta', true, { tokens_total: 900 }),
+    ];
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, cheap, POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_token_best'],
+    });
+    // Equal recorded means tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { tokens_total: 500 }),
+      mkOutcome('a2', 'alpha', true, { tokens_total: 500 }),
+      mkOutcome('a3', 'alpha', true, { tokens_total: 500 }),
+      mkOutcome('b1', 'beta', true, { tokens_total: 500 }),
+      mkOutcome('b2', 'beta', true, { tokens_total: 500 }),
+      mkOutcome('b3', 'beta', true, { tokens_total: 500 }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_token_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the token-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Held merges exist but no finish row recorded tokens_total — the
+    // efficiency figure is unknown, never a guessed zero-cost pick.
+    const noTokens = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noTokens).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_token_evidence'],
+    });
+    expect(noTokens.lane_stats[0]).toMatchObject({ token_known: 0, tokens_per_merged: null });
+    // Thin coverage stays unranked: beta's two token-known merges are
+    // under the support bar even though they are the cheapest recorded.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { tokens_total: 800 }),
+      mkOutcome('a2', 'alpha', true, { tokens_total: 800 }),
+      mkOutcome('a3', 'alpha', true, { tokens_total: 800 }),
+      mkOutcome('b1', 'beta', true, { tokens_total: 10 }),
+      mkOutcome('b2', 'beta', true, { tokens_total: 10 }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_token_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ token_known: 2, tokens_per_merged: 10 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { tokens_total: 700 }),
+      mkOutcome('a2', 'alpha', true, { tokens_total: 700 }),
+      mkOutcome('a3', 'alpha', true, { tokens_total: 700 }),
+      // Cheap beta merges in another repo and another work class must
+      // not leak into this request's 'standard'/'phantom' cohort.
+      mkOutcome('x1', 'beta', true, { tokens_total: 1, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { tokens_total: 1, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { tokens_total: 1, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { tokens_total: 1, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { tokens_total: 1, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { tokens_total: 1, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_token_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', token_known: 0, tokens_per_merged: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking tokens', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { tokens_total: 100 }),
+      mkOutcome('a2', 'alpha', true, { tokens_total: 100 }),
+      mkOutcome('a3', 'alpha', true, { tokens_total: 100 }),
+    ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });
 });

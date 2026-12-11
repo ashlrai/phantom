@@ -36,7 +36,13 @@
  * evidence on exactly the requests where live keeps failing — the
  * outcome-signal→weight pipeline's prospective verdict, previously
  * visible only in `phm route shadow report --policy tune-weights`, a
- * report someone had to run. A policy whose records stop accruing
+ * report someone had to run. tokens-per-merge's divergence says an
+ * eligible lane's held merges recorded strictly fewer tokens per
+ * merge than the live lane's in the same cohort — the efficiency
+ * signal the outcome fold already carries (finish-row tokens_total)
+ * finally accruing prospective matched evidence beside the
+ * failure-rate and weight proposals. A policy whose records stop
+ * accruing
  * simply forms no cells; absence is never counted as agreement.
  * shadowRouteBacklogItems carries the journal into discoverBacklog, so
  * `phm improve discover` and the scheduler's autoDiscover queue it
@@ -114,6 +120,7 @@ import {
   SHADOW_POLICY_LEDGER_LIMIT,
   SHADOW_POLICY_LEDGER_RELATIVE,
   SHADOW_POLICY_RECORD_SCHEMA,
+  TOKENS_PER_MERGE_SHADOW_POLICY,
   TUNE_WEIGHTS_SHADOW_POLICY,
 } from '../router/shadow-policy.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -414,6 +421,7 @@ export function shadowRouteCells(
 const POLICY_PHRASE: Record<ShadowPolicyName, string> = {
   [DEFAULT_SHADOW_POLICY]: 'the class-failure-avoidance shadow policy',
   [TUNE_WEIGHTS_SHADOW_POLICY]: 'the tune-weights shadow policy (the recorded `phm router tune --apply` weight proposals replayed on live requests)',
+  [TOKENS_PER_MERGE_SHADOW_POLICY]: 'the tokens-per-merge shadow policy (the lane whose held merges recorded the fewest tokens per merge, replayed on live requests)',
 };
 
 const evidenceText = (policy: ShadowPolicyName): string =>
@@ -423,6 +431,8 @@ const NO_CHANGE = 'If the window has rolled forward, the divergence was a one-of
 
 const NO_CHANGE_TUNE_WEIGHTS = 'If the window has rolled forward, a newer `phm router tune --apply` rewrote the weight journal the replay reads, the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage), the recorded proposals were retired or re-tuned so the replay premise no longer holds, or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
 
+const NO_CHANGE_TOKENS_PER_MERGE = 'If the window has rolled forward, the usage capture on the cheaper lane\'s finish rows degraded so its token evidence thinned below the support bar, the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage), a newer fold changed which outcomes count as held merges or recorded tokens, or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
+
 const pct = (part: number, whole: number): string =>
   whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : 'unknown';
 
@@ -431,6 +441,9 @@ const cellDays = (cell: ShadowRouteCell): string =>
 
 /** The investigation paragraph names the policy's own mechanism and the evidence that could make its pick wrong. */
 function investigationText(cell: ShadowRouteCell): string {
+  if (cell.policy === TOKENS_PER_MERGE_SHADOW_POLICY) {
+    return `Investigate whether live routing should prefer the cheaper-merge lane: the tokens-per-merge policy ranks each eligible lane by the mean recorded tokens_total over its held merges in the request's (repo, work_class) cohort — the same conditioning tune.ts applies to cost_per_merged_usd, in the consumption unit finish rows record across lanes — and disagrees when an evidenced lane strictly undercut the live lane's recorded merge cost. Check whether the token evidence is real (usage_source coverage on the winning lane's finish rows, a work_class cohort large enough for the mean to mean anything, cache-read heavy lanes whose tokens_total overstates fresh-input cost), whether live routing has any efficiency signal at all today (weight-proposals and the tune report carry the same per-cohort usage figures as advisory context only — nothing routes on them), or whether the cheaper lane's merges succeed for reasons outside efficiency (easier jobs self-selected into its cohort). If the matched evidence favors the shadow pick under the promotion gate the shadow report applies, propose the smallest routing change that consumes recorded per-merge token cost; if the evidence does not justify promotion, document why where the next audit reads it. ${NO_CHANGE_TOKENS_PER_MERGE}`;
+  }
   if (cell.policy === TUNE_WEIGHTS_SHADOW_POLICY) {
     return `Investigate whether the recorded weight proposals or the live scorer is wrong: the tune-weights policy replays the router.weights.v1 multipliers \`phm router tune --apply\` last wrote (src/core/router/tune.ts → metrics/router-weights.jsonl, folded by tune-weight-ledger.ts into the policy's evidence table) — a supported disagreement means a recorded proposal strictly outranked the live lane's own weight evidence on this class. Check whether the proposals' outcome evidence is stale or misjoined (work_class joins come from jobs.jsonl rows and work-market route_decision rows; lane eligibility and hysteresis may exclude evidence), whether live routing should consume the replay's verdict through the same prospective matched-evidence gate the shadow report applies, or whether the proposals should be re-tuned or retired. If the outcome evidence itself is wrong (misjoined jobs, a repo-match guard dropping rows, a work_class that never populates), fix the join; if the recorded weights genuinely disagree with live on failing picks, propose the smallest routing change the evidence supports. ${NO_CHANGE_TUNE_WEIGHTS}`;
   }
@@ -445,7 +458,9 @@ function shadowPrompt(cell: ShadowRouteCell): string {
   const tally = `On the resolved subset the live lane is failing: ${cell.failures} of ${cell.resolved} resolved disagreed picks ended reverted or closed-unmerged (${failureShare}), against ${cell.goods} that merged${unresolvedNote}. The shadow pick's own outcome is counterfactual — it was never dispatched — so the evidence shows the live router's choice failing, not that the alternative would have won;`;
   const signal = cell.policy === TUNE_WEIGHTS_SHADOW_POLICY
     ? ` what it does show is that on these requests a recorded weight proposal strictly outranked the live lane's own weight evidence while live kept failing — the prospective verdict the tune-weights replay exists to measure.`
-    : ` what it does show is that the live router keeps choosing lanes the per-(repo, work_class, lane) outcome evidence says fail, which is exactly the signal the shadow policy exists to surface.`;
+    : cell.policy === TOKENS_PER_MERGE_SHADOW_POLICY
+      ? ` what it does show is that on these requests an eligible lane's held merges recorded strictly fewer tokens per merge than the live lane's in the same cohort while live kept failing — the prospective verdict the efficiency replay exists to measure.`
+      : ` what it does show is that the live router keeps choosing lanes the per-(repo, work_class, lane) outcome evidence says fail, which is exactly the signal the shadow policy exists to surface.`;
   return [
     `Phantom's route shadow journal records recurring divergence between the live router and ${POLICY_PHRASE[cell.policy]} for ${repo}/${taskClass} (work_class ${cell.work_class ?? 'unknown'}) — ${cell.disagreements} supported disagreements inside the 7-day window ${cellDays(cell)}, where the shadow policy picked a different lane than the lane the live router actually chose and the job ran.`,
     '',

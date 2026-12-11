@@ -5,8 +5,9 @@
  * `phm route decide` journals route.shadow-request.v1 rows and the
  * daemon's route-shadow-eval-sync off-tick job
  * (src/core/router/shadow-request-sync.ts) replays every registered
- * shadow policy — class-failure-avoidance always, tune-weights whenever
- * metrics/router-weights.jsonl retains a class-scoped proposal — into
+ * shadow policy — class-failure-avoidance and tokens-per-merge always,
+ * tune-weights whenever metrics/router-weights.jsonl retains a
+ * class-scoped proposal — into
  * advisory route.shadow.v1 records on <runs>/metrics/route.shadow.jsonl
  * (recordShadowPolicyDecision, src/core/router/shadow-policy.ts). Each
  * record carries the live pick, the policy's pick, the support verdict
@@ -114,7 +115,7 @@ export const SHADOW_POLICY_EVIDENCE_MIN_PAIRS = 8;
  * live has no counterfactual verdict to evaluate.
  */
 export const SHADOW_POLICY_EVIDENCE_MIN_DISAGREED = 2;
-/** Items one call may emit; two registered policies bound the set. */
+/** Items one call may emit; the registered policies bound the set. */
 export const SHADOW_POLICY_EVIDENCE_MAX_ITEMS = 4;
 const SHADOW_POLICY_EVIDENCE_ITEM_HARD_MAX = 8;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -346,6 +347,7 @@ function crossesEvidenceBar(cell: PolicyEvidence): boolean {
 const POLICY_PHRASE: Record<ShadowPolicyName, string> = {
   'class-failure-avoidance': 'the class-failure-avoidance shadow policy',
   'tune-weights': 'the tune-weights shadow policy (the recorded `phm router tune --apply` weight proposals replayed on live requests)',
+  'tokens-per-merge': 'the tokens-per-merge shadow policy (the lane whose held merges recorded the fewest tokens per merge, replayed on live requests)',
 };
 
 const EVIDENCE = 'The evidence is <runs>/metrics/route.shadow.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR) — one advisory route.shadow.v1 record per evaluated dispatch request, appended by recordShadowPolicyDecision (src/core/router/shadow-policy.ts) as `phm route shadow eval --record` and, on real traffic, by the daemon\'s route-shadow-eval-sync off-tick job (syncRouteShadowEvaluations in src/core/router/shadow-request-sync.ts) folding the route.shadow-request.v1 rows `phm route decide` appends per sampled dispatch. buildShadowPolicyReport (`phm route shadow report --policy <name>`) folds the same journal into the off-policy IPS/SNIPS estimate and stamps promotion_gate — requires_prospective_matched_evidence: true, automatic_escalation: false, a statement of principle rather than a threshold — and its matched evidence is exactly this feed\'s resolved record↔outcome pairs: records whose job id joins a resolved outcome under the repo-match guard with both lanes recorded.';
@@ -370,7 +372,7 @@ function evidencePrompt(cell: PolicyEvidence, lowerBound: boolean, invalidRows: 
     '',
     EVIDENCE,
     '',
-    `Run \`phm route shadow report --policy ${policy} --json\` and read the verdict it computes over this same journal: off_policy.ips/snips/effective_sample_size/max_weight (the IPS/SNIPS estimate of what the shadow policy's picks would have earned against the recorded behavior), outcomes.live_good_rate versus disagreed_live_good_rate, and by_task_class for where the disagreement concentrates. If the estimate favors the shadow policy on evidence the gate accepts — enough effective sample, no dominating weight, disagreements recurring rather than one burst — propose the smallest live-routing change the evidence supports: for tune-weights that is a bounded consumer of the recorded router.weights.v1 multipliers in the routing/market decision path; for class-failure-avoidance it is wiring the failure-avoidance signal into the live scorer. If the estimate is null, degenerate or driven by a misjoined outcome source (wrong repo guard, a work_class that never populates, stale proposals), fix the join or the proposals instead — and if the evidence does not justify promotion, document why where the next audit reads it so this item stops re-asserting. ${NO_CHANGE}`,
+    `Run \`phm route shadow report --policy ${policy} --json\` and read the verdict it computes over this same journal: off_policy.ips/snips/effective_sample_size/max_weight (the IPS/SNIPS estimate of what the shadow policy's picks would have earned against the recorded behavior), outcomes.live_good_rate versus disagreed_live_good_rate, and by_task_class for where the disagreement concentrates. If the estimate favors the shadow policy on evidence the gate accepts — enough effective sample, no dominating weight, disagreements recurring rather than one burst — propose the smallest live-routing change the evidence supports: for tune-weights that is a bounded consumer of the recorded router.weights.v1 multipliers in the routing/market decision path; for class-failure-avoidance it is wiring the failure-avoidance signal into the live scorer; for tokens-per-merge it is wiring the recorded per-merge token cost into the live scorer's lane ranking. If the estimate is null, degenerate or driven by a misjoined outcome source (wrong repo guard, a work_class that never populates, stale proposals), fix the join or the proposals instead — and if the evidence does not justify promotion, document why where the next audit reads it so this item stops re-asserting. ${NO_CHANGE}`,
   ].join('\n');
 }
 
