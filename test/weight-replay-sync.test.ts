@@ -450,6 +450,54 @@ describe('syncWeightReplay', () => {
     expect(() => readFileSync(journalPath(runs))).toThrow();
   });
 
+  it('reports the computed row\'s per-source join states on the result', async () => {
+    const runs = makeTmp('weight-replay-');
+    const result = await syncWeightReplay({
+      runsDir: runs, now: () => NOW,
+      readOutcomes: async () => read({
+        eval_state: 'degraded',
+        spend_state: 'unreadable', spend_truncated: true,
+        authority_state: 'broken',
+      }),
+      readTuneWeights: async () => tuneWeights({ state: 'not-file' }),
+    });
+    expect(result.state).toBe('ok');
+    expect(result.appended).toBe(1);
+    // The result carries exactly the row's side-source evidence — the
+    // same cells the recorded router.weight-replay.v1 row reports.
+    expect(result.sources).toBeDefined();
+    expect(result.sources!['eval']).toEqual({ state: 'degraded', truncated: false });
+    expect(result.sources!['spend']).toEqual({ state: 'unreadable', truncated: true });
+    expect(result.sources!['authority']).toEqual({ state: 'broken', truncated: false });
+    expect(result.sources!['market']).toEqual({ state: 'missing', truncated: false });
+    expect(result.sources!['router_weights']).toEqual({ state: 'not-file', truncated: false });
+    // 'jobs' is the primary ledger cell — never a side source.
+    expect(Object.keys(result.sources!)).not.toContain('jobs');
+  });
+
+  it('carries sources on a blocked pass but leaves them absent when no row was built', async () => {
+    const runs = makeTmp('weight-replay-');
+    mkdirSync(join(runs, 'metrics', 'router-weight-replay.jsonl'), { recursive: true });
+    const blocked = await syncWeightReplay({
+      runsDir: runs, now: () => NOW,
+      readOutcomes: async () => read(),
+    });
+    expect(blocked.state).toBe('ledger-blocked');
+    expect(blocked.sources).toBeDefined();
+    expect(blocked.sources!['job_cost']).toEqual({ state: 'missing', truncated: false });
+
+    const unavailable = await syncWeightReplay({
+      runsDir: runs, now: () => NOW,
+      readOutcomes: async () => read({ state: 'missing', outcomes: [] }),
+    });
+    expect(unavailable.sources).toBeUndefined();
+    const failed = await syncWeightReplay({
+      runsDir: runs, now: () => NOW,
+      readOutcomes: async () => { throw new Error('ledger exploded'); },
+    });
+    expect(failed.sources).toBeUndefined();
+  });
+
   it('blocks the append when the journal cannot be read', async () => {
     const runs = makeTmp('weight-replay-');
     mkdirSync(join(runs, 'metrics', 'router-weight-replay.jsonl'), { recursive: true });

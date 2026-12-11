@@ -716,13 +716,25 @@ bounded row to `metrics/improve-weight-replay-sync.jsonl`
 (`src/core/improve/weight-replay-pass-journal.ts`) — healthy passes
 included, so the journal doubles as the pass's heartbeat — carrying
 the outcome fold's jobs-ledger read state, the replay journal's read
-state and the fold/append tallies; a dark evidence pipeline (a missing
+state, every side source's join state (the outcome fold's fourteen
+side ledgers plus the recorded tune-weights journal read — the
+`WEIGHT_REPLAY_SOURCE_NAMES` contract in
+`src/core/router/weight-replay-sources.ts`, reported on the sync
+result's `sources` exactly as the replay row's own `sources` block
+spells them) and the fold/append tallies; a dark evidence pipeline
+(a missing
 or unreadable jobs ledger, an unverifiable replay journal that blocks
-every append, an empty dataset over a readable one, a reported failure)
+every append, a present-but-broken side-ledger join — a failed revert
+or authority read lets reverted merges count as clean counterfactual
+evidence — zero dataset jobs over a readable one, a reported failure)
 now leaves recurring adverse rows (`pass-error`,
-`src-ledger-<state>`, `src-journal-<state>`, `empty-dataset`; 'missing'
-on the replay journal is a designed first-run absence and emits no
-signal) that `weight-replay-pass-backlog.ts` folds into `improve
+`src-ledger-<state>`, `src-journal-<state>`,
+`src-<source>-<state>` for the fifteen side sources, `empty-dataset`;
+'missing' on the replay journal or a side ledger is a designed
+absence — first run or a channel with no evidence yet — and emits no
+signal, a truncated tail is normal on a busy fleet, and a dark market
+join suppresses `empty-dataset` since zero jobs may be its artifact)
+that `weight-replay-pass-backlog.ts` folds into `improve
 discover` — three adverse rows across two UTC days, still seen inside
 the last day, no clean pass since — instead of looking identical to a
 healthy pass over an unchanged evidence window. There is no stall

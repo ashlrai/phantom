@@ -15,8 +15,8 @@
  * outcome-driven router tuning (docs/router/tune.md) and
  * `phm eval router --policy weights` surface as latest_replay. Until
  * weight-replay-pass-journal.ts its whole {state, ledgerState,
- * journalState, journalTruncated, datasetJobs, evidenceSha, appended,
- * duplicate} result was returned to the tick wrapper and dropped except
+ * journalState, journalTruncated, datasetJobs, evidenceSha, sources,
+ * appended, duplicate} result was returned to the tick wrapper and dropped except
  * for the ok/degraded/skipped verdict the tick ledger kept — and a
  * reported 'error' carried no failure text at all, so a dead outcome
  * fold, an unverifiable replay journal or a starved dataset fold looked
@@ -27,7 +27,12 @@
  * included, so the journal doubles as the pass's heartbeat — plus
  * 'pass-error' rows for passes that reported or threw a failure.
  * weightReplaySyncPassBacklogItems folds that journal into
- * discoverBacklog.
+ * discoverBacklog. The writer also classifies 'src-<source>-<state>'
+ * signals for the fifteen side sources the replay row reports
+ * (WEIGHT_REPLAY_SOURCE_NAMES — the outcome fold's fourteen side
+ * ledgers plus the recorded tune-weights journal read) on
+ * present-but-broken reads only: 'missing' on a side ledger is a
+ * designed absence, the learn-propose convention.
  *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. The journal is read once through readLedgerTail's
@@ -74,6 +79,11 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
+import {
+  WEIGHT_REPLAY_ADVERSE_SOURCE_STATES,
+  WEIGHT_REPLAY_SOURCE_NAMES,
+  type WeightReplaySourceName,
+} from '../router/weight-replay-sources.js';
 import { scrubSecrets } from '../util/scrub.js';
 import {
   WEIGHT_REPLAY_PASS_JOURNAL_RELATIVE,
@@ -82,8 +92,8 @@ import {
 } from './weight-replay-pass-journal.js';
 
 /** Items one call may emit; the signal space is bounded by the writer's vocabulary. */
-export const WEIGHT_REPLAY_SYNC_BACKLOG_MAX_ITEMS = 8;
-const WEIGHT_REPLAY_SYNC_ITEM_HARD_MAX = 16;
+export const WEIGHT_REPLAY_SYNC_BACKLOG_MAX_ITEMS = 12;
+const WEIGHT_REPLAY_SYNC_ITEM_HARD_MAX = 24;
 /** A signal cell emits only at this many adverse rows inside the window... */
 export const WEIGHT_REPLAY_SYNC_MIN_PASSES = 3;
 /** ...across at least this many distinct UTC days. */
@@ -115,15 +125,32 @@ const WEIGHT_REPLAY_SYNC_FUTURE_SKEW_MS = 60_000;
 
 const PASS_STATES: ReadonlySet<string> = new Set(['ok', 'degraded', 'error']);
 
-/** The two ledger cells the writer's src-<name>-<state> signals name. */
-type SourceName = 'ledger' | 'journal';
+/**
+ * The src-<name>-<state> vocabulary: 'ledger' and 'journal' are the
+ * pass's two primary source cells (the jobs-ledger read behind the
+ * dataset fold and the replay journal gating every append); the
+ * fifteen WeightReplaySourceName entries are the side sources the
+ * replay row reports — enrichment and verdict evidence behind the
+ * replayed outcomes, never the fold's fact producers.
+ */
+type SourceName = 'ledger' | 'journal' | WeightReplaySourceName;
 
-const SOURCE_NAMES: readonly SourceName[] = ['ledger', 'journal'];
+const SOURCE_NAMES: readonly SourceName[] = ['ledger', 'journal', ...WEIGHT_REPLAY_SOURCE_NAMES];
 
-/** Per-source read states the writer signals on — the vocabulary src-<name>-<state> draws from. */
+/**
+ * Per-source read states the writer signals on — the vocabulary
+ * src-<name>-<state> draws from. The two primary cells keep their own
+ * sets ('missing' is dark evidence on the ledger); every side source
+ * shares the writer's adverse-state set — 'missing' on a side ledger
+ * is a designed absence (the channel may simply have no evidence yet)
+ * and never parses as a recurring cell.
+ */
 const SOURCE_STATES: Record<SourceName, ReadonlySet<string>> = {
   ledger: new Set(['missing', 'unreadable', 'not-file', 'too-large']),
   journal: new Set(['unreadable', 'not-file']),
+  ...Object.fromEntries(
+    WEIGHT_REPLAY_SOURCE_NAMES.map((name) => [name, WEIGHT_REPLAY_ADVERSE_SOURCE_STATES]),
+  ) as Record<WeightReplaySourceName, ReadonlySet<string>>,
 };
 
 /** Human-facing names for the pass-level signal keys, used across titles and prompts. */
@@ -153,6 +180,81 @@ const SOURCE_LABELS: Record<SourceName, { path: string; role: string; short: str
     role: 'the replay journal whose bounded tail read gates every append — content-hash dedup is unverifiable without it',
     short: 'the replay journal',
   },
+  eval: {
+    path: 'eval/passk/lane-scores.json under the ASHLR home',
+    role: 'the eval.lane-scores.v1 projection behind every outcome\'s pass^k — a degraded read nulls passk evidence across the replayed outcomes',
+    short: 'the lane-scores projection',
+  },
+  spend: {
+    path: 'metrics/api-spend.jsonl under the runs dir',
+    role: 'the recorded spend ledger that fills cost_usd where the jobs-ledger cost stayed null',
+    short: 'the api-spend ledger',
+  },
+  market: {
+    path: 'metrics/work-market.jsonl under the runs dir (the outcome fold\'s market join)',
+    role: 'the work-market ledger whose route_decision rows fill market_lane, market_preferred and the market-derived work_class — a dark join drops the fallback arm dataset jobs need and suppresses the empty-dataset verdict',
+    short: 'the outcome fold\'s work-market read',
+  },
+  empty_tags: {
+    path: 'metrics/empty-tags.jsonl under the runs dir',
+    role: 'the job.empty-tag.v1 triage ledger — recorded WHY tags for jobs that finished empty',
+    short: 'the empty-tags ledger',
+  },
+  dupcheck: {
+    path: 'metrics/dupcheck.jsonl under the runs dir',
+    role: 'the pre-launch duplicate screen\'s standing decisions and already_done confirmations joined onto member outcomes',
+    short: 'the dupcheck ledger',
+  },
+  merge_events: {
+    path: 'metrics/merge-events.jsonl under the runs dir',
+    role: 'the merge-queue check-failure and standing blocker-stage journal joined through each outcome\'s PR claim',
+    short: 'the merge-events ledger',
+  },
+  red_master: {
+    path: 'metrics/red-master.jsonl under the runs dir',
+    role: 'the merge pipeline\'s red-default-branch incident journal — recorded culprit merges join as breakage evidence',
+    short: 'the red-master journal',
+  },
+  revert_ledger: {
+    path: 'improve/revert-outcomes.jsonl under the ASHLR home',
+    role: 'the fleet-reverts scan ledger — recorded reverts mark held merges reverted so the replayed merge verdicts stay honest',
+    short: 'the revert-outcomes ledger',
+  },
+  authority: {
+    path: 'authority/ledger.jsonl under the ASHLR home',
+    role: 'the authority ledger\'s verified evidence index — a broken chain leaves post-break reverts invisible to the merge tallies',
+    short: 'the authority ledger',
+  },
+  reward: {
+    path: 'metrics/reward-signals.jsonl under the ASHLR home',
+    role: 'the reward-signal substrate\'s per-job resolved-outcome rows — verdicts and cost figures the bounded jobs tail dropped',
+    short: 'the reward-signals ledger',
+  },
+  launch_cost: {
+    path: 'metrics/launch-cost.jsonl under the runs dir',
+    role: 'the fleet.launch-cost.v1 journal — recorded launch resource peaks joined by launch id',
+    short: 'the launch-cost ledger',
+  },
+  cross_review: {
+    path: 'fleet/cross-review.jsonl under the ASHLR home',
+    role: 'the cross-model review verdict journal — approve/reject evidence joined through standing PR claims',
+    short: 'the cross-review ledger',
+  },
+  review_signal: {
+    path: 'devin/review-signals.jsonl under the ASHLR home',
+    role: 'the Devin review-gate observation journal — recorded findings counts joined through standing PR claims',
+    short: 'the review-signals ledger',
+  },
+  job_cost: {
+    path: 'metrics/job-cost-model.jsonl under the runs dir',
+    role: 'the ops-side modeled cost journal — modeled value estimates, never billed spend',
+    short: 'the job-cost-model ledger',
+  },
+  router_weights: {
+    path: 'metrics/router-weights.jsonl under the runs dir (the recorded tune-weights proposal journal)',
+    role: 'the router.weights.v1 proposal table the tune_weights policy slice replays — a present-but-broken read leaves that slice null while the other policies still score',
+    short: 'the router-weights journal',
+  },
 };
 
 const SOURCE_STATE_TEXT: Record<string, string> = {
@@ -160,6 +262,8 @@ const SOURCE_STATE_TEXT: Record<string, string> = {
   unreadable: 'reports \'unreadable\' — a permission, custody or torn-environment failure',
   'not-file': 'reports \'not-file\' — a directory or other non-file sits at the ledger path',
   'too-large': 'reports \'too-large\' — the ledger exceeds the bounded read',
+  broken: 'reports \'broken\' — the authority chain failed verification past a prefix, so post-break reverts stay invisible',
+  degraded: 'reports \'degraded\' — the projection failed its contract checks, so its fields read as unknown',
 };
 
 export interface WeightReplaySyncPassItemsOptions {
@@ -352,9 +456,9 @@ export function weightReplaySyncPassCells(fold: WeightReplaySyncPassFold): Signa
 // Items
 // ---------------------------------------------------------------------------
 
-const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-weight-replay-sync.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR), written by appendWeightReplayPass / appendWeightReplayPassError in src/core/improve/weight-replay-pass-journal.ts — one {v:1, at, state, signals[], detail} row per completed pass of syncWeightReplay (src/core/router/weight-replay-sync.ts), the daemon\'s weight-replay-sync off-tick job that folds the bounded outcome projection into a router-eval.v1 dataset, replays the learned weight table, the recorded tune-weights journal table and the logged baseline through evaluateRouterPolicy, and journals the comparison as router.weight-replay.v1 rows on the self-improvement cadence — the counterfactual verdict `phm fleet router-weights` surfaces as latest_replay and outcome-driven router tuning reads. Until the journal existed the pass\'s whole result was dropped except for the tick ledger\'s ok/degraded/skipped verdict, and a reported \'error\' carried no failure text: a dark outcome fold, an unverifiable replay journal or a starved dataset fold looked identical to a healthy pass over an unchanged evidence window.';
+const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-weight-replay-sync.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR), written by appendWeightReplayPass / appendWeightReplayPassError in src/core/improve/weight-replay-pass-journal.ts — one {v:1, at, state, signals[], detail} row per completed pass of syncWeightReplay (src/core/router/weight-replay-sync.ts), the daemon\'s weight-replay-sync off-tick job that folds the bounded outcome projection into a router-eval.v1 dataset, replays the learned weight table, the recorded tune-weights journal table and the logged baseline through evaluateRouterPolicy, and journals the comparison as router.weight-replay.v1 rows on the self-improvement cadence — the counterfactual verdict `phm fleet router-weights` surfaces as latest_replay and outcome-driven router tuning reads. Until the journal existed the pass\'s whole result was dropped except for the tick ledger\'s ok/degraded/skipped verdict, and a reported \'error\' carried no failure text: a dark outcome fold, an unverifiable replay journal, a degraded side-ledger join or a starved dataset fold looked identical to a healthy pass over an unchanged evidence window. Each row\'s detail carries the pass\'s tallies plus every side source\'s reported read state (`src=eval:healthy spend:read ...`, `+T` marking a clipped tail), so a degraded join reads differently from a healthy one even before its signal recurs.';
 
-const NO_CHANGE = 'If the condition was a bounded incident the later passes recovered from (the newest retained row no longer carries the signal — this feed only emits while it does), self-improvement was turned off or the daemon stopped (the weight-replay-sync job launches only while selfImprove is armed on the off-tick cadence — deliberate silence writes no rows and is expected, not a failure), the runs dir moved ($ASHLR_RUNS_DIR resolving differently for the daemon process than for this read — a moved dir reads as a missing journal, a clean empty source), the fleet is genuinely idle (for \'empty-dataset\' verify metrics/jobs.jsonl really has no in-window outcome rows the dataset fold recognizes — a quiet fleet and a dialect drift both fold to zero, so count recognizable job ids in the retained tail directly), the missing replay journal simply has no evidence yet on this install (first run — the pass appends against the clean empty ledger, a designed absence the writer does not signal), or repairing the cause needs an owner decision (credentials, billing, a protected gate, or the host-pinned dispatcher machinery — report no-change and name the evidence).';
+const NO_CHANGE = 'If the condition was a bounded incident the later passes recovered from (the newest retained row no longer carries the signal — this feed only emits while it does), self-improvement was turned off or the daemon stopped (the weight-replay-sync job launches only while selfImprove is armed on the off-tick cadence — deliberate silence writes no rows and is expected, not a failure), the runs dir moved ($ASHLR_RUNS_DIR resolving differently for the daemon process than for this read — a moved dir reads as a missing journal, a clean empty source), the fleet is genuinely idle (for \'empty-dataset\' verify metrics/jobs.jsonl really has no in-window outcome rows the dataset fold recognizes — a quiet fleet and a dialect drift both fold to zero, so count recognizable job ids in the retained tail directly), the missing replay journal simply has no evidence yet on this install (first run — the pass appends against the clean empty ledger, a designed absence the writer does not signal), a missing side ledger simply has no evidence yet either (the eval never ran, no review was recorded, no tune proposal was ever recorded — \'missing\' on a side source is a designed absence the writer does not signal; only a present-but-broken read signals), or repairing the cause needs an owner decision (credentials, billing, a protected gate, or the host-pinned dispatcher machinery — report no-change and name the evidence).';
 
 /** Split a src- signal into its source name and read state; null for pass-level keys or foreign shapes. */
 function sourceSignalParts(signal: string): { name: SourceName; state: string } | null {
@@ -386,7 +490,9 @@ function signalTitle(signal: string): string {
     const spec = SOURCE_LABELS[parts.name];
     const stateWord = parts.state === 'missing' ? 'missing'
       : parts.state === 'unreadable' ? 'unreadable'
-      : parts.state === 'too-large' ? 'too large' : 'not a regular file';
+      : parts.state === 'too-large' ? 'too large'
+      : parts.state === 'broken' ? 'broken'
+      : parts.state === 'degraded' ? 'degraded' : 'not a regular file';
     return `Weight-replay fold keeps finding ${spec.short} ${stateWord}`.slice(0, MAX_TITLE_CHARS);
   }
   const spec = PASS_SIGNAL_LABELS[signal];
@@ -410,7 +516,7 @@ function signalPrompt(accum: SignalAccum, fold: WeightReplaySyncPassFold, repo: 
     EVIDENCE,
     '',
     coverage === '' ? '' : `Coverage: ${coverage}.`,
-    `Find why ${signalKindText(accum.signal)} keeps failing: for a 'src-ledger-*' signal reproduce the outcome fold's jobs-ledger read — check the runs dir resolution ($ASHLR_RUNS_DIR else ~/.ashlr-runs for the daemon process vs this read), the metrics/ directory, file ownership and mode (readRouterOutcomes' bounded read refuses symlinks, non-regular files and oversized ledgers — a directory at the path reports 'not-file', a permission or custody failure 'unreadable', an oversized file 'too-large'), and whether the producing fleet jobs are actually landing (count outcome rows under the resolved metrics/jobs.jsonl directly — a persistent 'missing' means either the producer never ran on this install or the runs dir resolves differently for the daemon); for 'src-journal-*' check metrics/router-weight-replay.jsonl the same way — the writer opens it 0600 O_APPEND|O_NOFOLLOW and the dedup read is a bounded tail, so 'unreadable'/'not-file' means the append gate is refusing while recorded rows sit frozen; for 'empty-dataset' count recognizable outcome rows in the retained jobs.jsonl tail and check whether the ledger's row dialect still matches what the router-eval dataset fold recognizes; for 'pass-error' find which call threw inside syncWeightReplay — the bounded error text rides the row's detail. A designed absence — a missing replay journal on first run (the pass appends against the clean empty ledger), content-hash dedup on an unchanged evidence window, self-improvement off — emits no signal and still journals its tallies. If the streak was a bounded incident that no longer reproduces, the newest retained row carries no '${accum.signal}' and this feed would not have emitted; report no-change only if the journal itself shows recovery. ${NO_CHANGE}`,
+    `Find why ${signalKindText(accum.signal)} keeps failing: for a 'src-ledger-*' signal reproduce the outcome fold's jobs-ledger read — check the runs dir resolution ($ASHLR_RUNS_DIR else ~/.ashlr-runs for the daemon process vs this read), the metrics/ directory, file ownership and mode (readRouterOutcomes' bounded read refuses symlinks, non-regular files and oversized ledgers — a directory at the path reports 'not-file', a permission or custody failure 'unreadable', an oversized file 'too-large'), and whether the producing fleet jobs are actually landing (count outcome rows under the resolved metrics/jobs.jsonl directly — a persistent 'missing' means either the producer never ran on this install or the runs dir resolves differently for the daemon); for 'src-journal-*' check metrics/router-weight-replay.jsonl the same way — the writer opens it 0600 O_APPEND|O_NOFOLLOW and the dedup read is a bounded tail, so 'unreadable'/'not-file' means the append gate is refusing while recorded rows sit frozen; for a 'src-<source>-*' side-source signal reproduce that source's read — the row's detail carries every source's reported state (\`src=eval:healthy spend:read ...\`) and the newest router.weight-replay.v1 row's own sources/truncated_sources block reports the same cells, so compare the named cell against a direct read of the ledger path in the signal's own description (the ASHLR-home ledgers resolve under ASHLR_HOME else ~/.ashlr, the runs-dir ledgers under $ASHLR_RUNS_DIR else ~/.ashlr-runs — the same resolution checks apply: symlinks, non-regular files, unstable reads and oversize all refuse; 'broken' is the authority chain's verified-prefix cutoff and 'degraded' is the lane-scores projection failing its contract, neither a tail-read state; 'router_weights' is the recorded tune-weights proposal journal whose dark read leaves the tune_weights policy slice null); for 'empty-dataset' count recognizable outcome rows in the retained jobs.jsonl tail and check whether the ledger's row dialect still matches what the router-eval dataset fold recognizes — and whether the market join read cleanly, since a dark market read suppresses this verdict rather than double-counting it; for 'pass-error' find which call threw inside syncWeightReplay — the bounded error text rides the row's detail. A designed absence — a missing replay journal on first run (the pass appends against the clean empty ledger), content-hash dedup on an unchanged evidence window, a missing side ledger with no evidence yet, self-improvement off — emits no signal and still journals its tallies. If the streak was a bounded incident that no longer reproduces, the newest retained row carries no '${accum.signal}' and this feed would not have emitted; report no-change only if the journal itself shows recovery. ${NO_CHANGE}`,
   ].filter((line) => line !== '').join('\n');
 }
 
