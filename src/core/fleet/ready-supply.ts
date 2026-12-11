@@ -28,7 +28,10 @@ export interface ReadySupplyV1 {
   generatedAt: string;
   sourceState: 'healthy' | 'missing' | 'degraded';
   rows: number;
-  /** Lane-open supply; null when the caller cannot count it. */
+  /** Lane-open supply; null when the caller cannot count it: a missing or
+   * over-bound ready.tsv, a row-bound-truncated parse, or a dropped row no
+   * market-invalid verdict explains can each hide open rows, so the count
+   * stays unknown rather than reporting a partial or fabricated zero. */
   unhinted: ReadySupplyUnhinted | null;
   dropped: number;
   lanes: ReadySupplyLane[];
@@ -79,11 +82,17 @@ export async function readReadySupply(opts: { runsDir?: string; now?: () => Date
     // Lane-open rows are real supply the market can place on any lane that
     // accepts open work; the fleet queue already counts them in `ready`.
     // Classify them by the same RQ-PHX-
-    // id rule the lane totals use — they have no lane to attribute.
+    // id rule the lane totals use — they have no lane to attribute. The count
+    // is exact only when ready.tsv read whole and the parse lost nothing it
+    // cannot explain — the same rule the lane console's open_queue_rows
+    // applies: invalid_requirements drops are proven dead work, but any other
+    // drop, a truncated parse or an unavailable source can hide open rows, so
+    // unhinted stays null — unknown, never a fabricated zero.
+    const unhintedExact = source.state === 'healthy' && !parsed.truncated && parsed.dropped === parsed.invalid;
     const unhintedPhantom = parsed.unhintedRows.filter(row => row.id.startsWith('RQ-PHX-')).length;
     return summarizeReadySupply(parsed.rows, {
       dropped: parsed.dropped,
-      unhinted: { total: parsed.unhinted, phantom: unhintedPhantom, filler: parsed.unhinted - unhintedPhantom },
+      unhinted: unhintedExact ? { total: parsed.unhinted, phantom: unhintedPhantom, filler: parsed.unhinted - unhintedPhantom } : null,
       // A truncated parse counts only a prefix — degrade like an over-bound read.
       sourceState: source.state === 'healthy' && parsed.truncated ? 'degraded' : source.state, now,
     });

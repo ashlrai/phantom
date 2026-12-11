@@ -3171,7 +3171,10 @@ least two matching records; it does not prove
 a job is still blocked. `phm fleet ready-supply` reports the same lane-open
 rows as `unhinted` (`total`, `phantom`, `filler` split by the `RQ-PHX-` id
 rule): supply the market can place on any lane that accepts open work, which the planner counts
-toward its supply floor. The plain-text command shows the same repeat counts.
+toward its supply floor. The field is `null` when the count cannot be proven —
+a missing or over-bound `ready.tsv`, a parse the row bound cut short, or a
+dropped row no market-invalid verdict explains can each hide open rows — never
+a fabricated zero; a healthy empty queue still reports a measured zero. The plain-text command shows the same repeat counts.
 Counts cover the bounded readable queue and log snapshot, before display
 limits; check `sources` for missing or degraded evidence. Unavailable health
 counts are `null`; a readable empty source counts as zero. Lane filters omit
