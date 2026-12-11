@@ -55,8 +55,17 @@ bucketed to 15 minutes. Provider session ids, titles, URLs, organizations,
 account and device references, machine names, load, memory and usage never
 enter this projection. `--principal local` keeps the detailed local view.
 
-The MCP roster selectors use `principal` or `allOwners` with the same
-projection. These are local views of existing data, not cross-owner access:
+`--provider <source>` narrows the probed session lists to one roster source
+(`phantom`, `devin-cloud`, `devin-desktop`, `codex`, `claude`, `cursor`,
+`grok`, `ollama` or `omlx`). It composes with the principal selectors: every
+source's own `ok`/`availability`/`error` health report stays whole, and the
+provider-agnostic bus mesh `members` and `claims` rollup are never narrowed —
+a member is a bus identity, not a provider session. An unknown provider name
+is a usage error, never an empty roster.
+
+The MCP roster selectors use `principal`, `allOwners` or `provider` with the
+same projection. These are local views of existing data, not cross-owner
+access:
 `checkGrant()` denies every input in M2, including well-shaped grants. There
 is no flag, environment variable or configuration switch to enable it.
 

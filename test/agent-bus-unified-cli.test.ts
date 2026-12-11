@@ -4033,7 +4033,7 @@ describe('phm agents bus (unified)', () => {
     // dispatched subcommand and the filters each read actually accepts, so an
     // agent discovering the surface here is not told a narrower command than
     // the dispatcher runs.
-    expect(help).toContain('ashlr agents roster [--principal <id>|--all-owners] [--json]');
+    expect(help).toContain('ashlr agents roster [--principal <id>|--all-owners] [--provider <source>] [--json]');
     expect(help).toMatch(/ashlr agents conversations [^\n]*--contains <text>/);
     expect(help).toMatch(/ashlr agents chat [^\n]*--after <cursor>/);
     expect(help).toMatch(/ashlr agents chat [^\n]*--limit <1-100>/);

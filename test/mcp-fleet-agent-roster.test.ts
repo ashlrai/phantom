@@ -97,9 +97,11 @@ describe('fleet_agent_roster argument parsing', () => {
     expect(parseFleetAgentRosterArgs({})).toEqual({});
     expect(parseFleetAgentRosterArgs({ allOwners: true })).toEqual({ allOwners: true });
     expect(parseFleetAgentRosterArgs({ principal: 'local' })).toEqual({ principal: 'local' });
+    expect(parseFleetAgentRosterArgs({ provider: 'claude' })).toEqual({ provider: 'claude' });
+    expect(parseFleetAgentRosterArgs({ provider: 'claude', allOwners: true })).toEqual({ provider: 'claude', allOwners: true });
     for (const bad of [
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { home: '/tmp' },
-      { provider: 'claude' }, { limit: 1 }, { extra: 1 }, { agent: 'x' }, { timeoutMs: 1 },
+      { provider: 'not-a-source' }, { provider: 7 }, { limit: 1 }, { extra: 1 }, { agent: 'x' }, { timeoutMs: 1 },
     ]) expect(parseFleetAgentRosterArgs(bad)).toBeNull();
   });
 });
@@ -185,12 +187,13 @@ describe('fleet_agent_roster MCP tool', () => {
     expect(tool?.description).toContain('collectAgentRoster');
     expect(tool?.inputSchema).toEqual({ type: 'object', properties: {
       principal: { type: 'string', pattern: '^(local|own_[a-f0-9]{32})$' }, allOwners: { type: 'boolean' },
+      provider: { type: 'string', enum: ['phantom', 'devin-cloud', 'devin-desktop', 'codex', 'claude', 'cursor', 'grok', 'ollama', 'omlx'] },
     }, additionalProperties: false });
   });
 
   it.each([
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }],
-    [{ home: '/tmp' }], [{ provider: 'claude' }], [{ limit: 5 }], [{ extra: 1 }], [{ timeoutMs: 1 }],
+    [{ home: '/tmp' }], [{ provider: 'not-a-source' }], [{ limit: 5 }], [{ extra: 1 }], [{ timeoutMs: 1 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const agentRoster = vi.fn();
     const client = await connect({ status: async () => ({}), loop: async () => ({}), agentRoster });

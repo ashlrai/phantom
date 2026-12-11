@@ -28,7 +28,7 @@
  * Every probe target, store root and clock stays server-owned. No caller path
  * is accepted; selectors grant no read, send, claim or execution authority.
  */
-import { collectAgentRoster, parseRosterViewOptions, selectAgentRoster, validateAgentRoster,
+import { collectAgentRoster, parseRosterViewOptions, scopeAgentRosterProvider, selectAgentRoster, validateAgentRoster,
   type AgentRoster, type RosterViewOptions } from '../core/fleet/agent-roster.js';
 
 /** Selectors only; every probe target and store root stays server-owned. */
@@ -36,7 +36,14 @@ export const parseFleetAgentRosterArgs = parseRosterViewOptions;
 
 /** Projection happens after the server-owned reader, including injected readers. */
 export function selectFleetAgentRoster(value: unknown, options: RosterViewOptions): unknown {
-  if (!options.allOwners && !options.principal) return value;
+  if (!options.allOwners && !options.principal) {
+    // The fleet default is the full roster — a provider selector narrows the
+    // probed session lists without imposing the local-principal view the
+    // detailed projection applies. A malformed read is returned unchanged,
+    // never a fabricated filtered view of bad data.
+    if (options.provider === undefined || validateAgentRoster(value)) return value;
+    return scopeAgentRosterProvider(value as AgentRoster, options.provider);
+  }
   if (validateAgentRoster(value)) throw new Error('Agent roster unavailable');
   return selectAgentRoster(value as AgentRoster, options);
 }

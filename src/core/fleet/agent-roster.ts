@@ -667,7 +667,7 @@ export interface RosterMember {
   state: string;
   lastActivity: string | null;
 }
-export interface RosterViewOptions { principal?: LocalPrincipal; allOwners?: boolean }
+export interface RosterViewOptions { principal?: LocalPrincipal; allOwners?: boolean; provider?: RosterSourceId }
 export interface RosterViewEntry {
   qualifiedHandle: { handle: string; owner: string } | null;
   kind: 'local' | 'external';
@@ -677,11 +677,25 @@ export interface RosterViewEntry {
 
 /** A selector is data, never identity or authority. No caller root or probe configuration is accepted. */
 export function parseRosterViewOptions(value: Record<string, unknown>): RosterViewOptions | null {
-  if (Object.keys(value).some(key => key !== 'principal' && key !== 'allOwners') ||
+  if (Object.keys(value).some(key => key !== 'principal' && key !== 'allOwners' && key !== 'provider') ||
       (value['allOwners'] !== undefined && typeof value['allOwners'] !== 'boolean') ||
       (value['principal'] !== undefined && !localPrincipalSchema.safeParse(value['principal']).success) ||
+      (value['provider'] !== undefined &&
+        (typeof value['provider'] !== 'string' || !ROSTER_SOURCES.includes(value['provider'] as RosterSourceId))) ||
       (value['allOwners'] === true && value['principal'] !== undefined)) return null;
   return value as RosterViewOptions;
+}
+
+/** Narrow the probed session lists to one provider. Bus mesh members and the
+ * claims rollup are provider-agnostic observations, never provider sessions,
+ * so they are not narrowed — every source's own ok/availability/error health
+ * report stays whole either way. */
+export function scopeAgentRosterProvider(roster: AgentRoster, provider: RosterSourceId | undefined): AgentRoster {
+  if (provider === undefined) return roster;
+  const keep = (row: RosterSession) => row.provider === provider;
+  return { ...roster,
+    sessions: roster.sessions.filter(keep),
+    sources: roster.sources.map(source => ({ ...source, sessions: source.sessions.filter(keep) })) };
 }
 
 /** Four explicit fields only. In M2 an unenrolled owner has no qualified handle; never substitute a session id. */
@@ -702,15 +716,16 @@ export function projectRosterView(rows: readonly (RosterSession | RosterMember)[
 }
 
 export function selectAgentRoster(roster: AgentRoster, options: RosterViewOptions = {}): AgentRoster | RosterViewEntry[] {
+  const scoped = scopeAgentRosterProvider(roster, options.provider);
   if (options.allOwners || ownerPrincipalSchema.safeParse(options.principal).success) {
-    const rows = [...roster.sessions, ...(roster.members ?? [])];
+    const rows = [...scoped.sessions, ...(scoped.members ?? [])];
     return projectRosterView(options.allOwners ? rows : rows.filter(row => row.principal === options.principal));
   }
   // Legacy rows are local. Unknown and foreign principals never enter the detailed local view.
   const local = (row: { principal?: LocalPrincipal | null }) => row.principal === undefined || row.principal === (roster.principal ?? 'local');
-  return { ...roster, sessions: roster.sessions.filter(local),
-    sources: roster.sources.map(source => ({ ...source, sessions: source.sessions.filter(local) })),
-    ...(roster.members ? { members: roster.members.filter(local) } : {}) };
+  return { ...scoped, sessions: scoped.sessions.filter(local),
+    sources: scoped.sources.map(source => ({ ...source, sessions: source.sessions.filter(local) })),
+    ...(scoped.members ? { members: scoped.members.filter(local) } : {}) };
 }
 
 /** `color` adds the provider brand glyph before each provider name; default off so piped output is unchanged. */
