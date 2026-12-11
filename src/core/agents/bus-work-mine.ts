@@ -1023,7 +1023,24 @@ export interface BusWorkMineJobHold {
  * `'forum-reply'` are `phm forum commitments --done` and `phm forum
  * reply`, the outcomes a pending forum commitment, review-request or
  * mention takes — an open proposal carries no `act`, since it awaits the
- * board's decision and no agent-run verb settles it. The field is
+ * board's decision and no agent-run verb settles it. The remaining
+ * pending sections name their own clearing surfaces the same way:
+ * `'context-drain'` is `phm fleet context-drain --json --apply` (the
+ * dry-run `--json` previews the same sweep) the context-reply drain a
+ * spooled reply takes — a batch verb like `org-sync-apply`, since the
+ * drain republishes every deliverable record in the spool; `'mailbox-ack'`
+ * is `phm bus ack <id> --to <to>` a pending legacy-mailbox message takes;
+ * `'board-delivery-ack'` is `phm bus thread ack <threadId> <id>` a board
+ * delivery takes; `'board-task-claim'` is `phm bus task claim <id>` a
+ * board task takes only while its observed `hold` is provably `open` —
+ * `ambiguous`, `unknown` and `held` tasks carry no `act`, since the
+ * claim path's own fences decide those and the digest cannot prove the
+ * claim lands; `'claim-drift-resolve'` is `phm fleet claim-drift
+ * --resolve`, the heal every reported drift row takes (a batch verb like
+ * `context-drain` — the resolve never takes per-row arguments); and
+ * `'peer-dispatch-apply'` is `phm agentnet peers dispatch --apply`, the
+ * publish pass an unpublished peer work-result receipt takes under the
+ * consuming callsign the item names. The field is
  * evidence, never authority: it names the surface, the item's own id
  * fields carry the argument, and the verb still runs its own gates — a
  * listed item is a candidate, not a grant.
@@ -1033,7 +1050,9 @@ export type BusWorkMineActVerb =
   | 'trail-claim' | 'session-resume'
   | 'session-handoff-plan' | 'session-handoff-failover'
   | 'seat-handoff-apply' | 'org-sync-apply'
-  | 'forum-commitment-done' | 'forum-reply';
+  | 'forum-commitment-done' | 'forum-reply'
+  | 'context-drain' | 'mailbox-ack' | 'board-delivery-ack'
+  | 'board-task-claim' | 'claim-drift-resolve' | 'peer-dispatch-apply';
 
 /** An open feed job plus its per-key hold state; a null field means unknown, never none. */
 export interface BusWorkMineJob extends BusWorkFeedJob {
@@ -1160,6 +1179,11 @@ export type BusWorkMineClaims =
 export type BusWorkMineClaimDriftItem = ClaimDriftRow & {
   /** Which side of the comparison the row came from. */
   kind: 'bus-only' | 'coordination-only' | 'owner-mismatch';
+  /** The heal surface that acts on this drift row — `'claim-drift-resolve'`
+   * (`phm fleet claim-drift --resolve`), the batch verb that releases every
+   * reported row — present on every listed item; the field names the verb,
+   * never a grant. */
+  act?: BusWorkMineActVerb;
 };
 
 /**
@@ -1380,6 +1404,15 @@ export interface BusWorkMineInboxMessage {
    * cites — the same `BusEnvelopeLookupJob` `agents bus show` resolves,
    * read once per inbox page; absent on every other body kind. */
   job?: BusEnvelopeLookupJob;
+  /** The verb surface that acts on this mail — `'claim-message'` on
+   * claimable work whose `held` is provably `false` (the same rule the
+   * `next` section applies) and `'handoff-receive'` on every worker-handoff
+   * body (receiving never consults the hold evidence, the same rule the
+   * `handoffs` section applies — the answered-pending verdict stays with
+   * that section, which alone runs the reply-citation check); absent on
+   * every other body kind and on held or unknown-coverage claimable mail,
+   * never a hint passed off as free. */
+  act?: BusWorkMineActVerb;
 }
 
 export type BusWorkMineInbox =
@@ -1412,6 +1445,11 @@ export interface BusWorkMineMailboxMessage {
   expiresAt: string;
   /** Scrubbed, single-line body summary, clipped to the digest bound. */
   summary: string;
+  /** The ack surface that clears this message — `'mailbox-ack'`
+   * (`phm bus ack <id> --to <to>`, the item's own `id`/`to` fields carry
+   * the arguments) — present on every listed message; the field names the
+   * verb, never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 export type BusWorkMineMailbox =
@@ -1435,6 +1473,11 @@ export interface BusWorkMineBoardDelivery {
   createdAt: string;
   /** Scrubbed, single-line post text, clipped to the digest bound. */
   summary: string;
+  /** The ack surface that clears this delivery — `'board-delivery-ack'`
+   * (`phm bus thread ack <threadId> <id>`, the item's own `threadId`/`id`
+   * fields carry the arguments) — present on every listed delivery; the
+   * field names the verb, never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 /** One shared task board task on a thread the agent belongs to. */
@@ -1451,6 +1494,13 @@ export interface BusWorkMineBoardTask {
   hold: BusBoardTaskHold;
   /** Live queue holder when `hold` is 'held': peer label and lease expiry only, never capability material. */
   owner: { peerId: string; leaseUntil: number } | null;
+  /** The claim surface that acts on this task — `'board-task-claim'`
+   * (`phm bus task claim <id>`) — present only while `hold` is provably
+   * `open`, so the field names the verb only where the item's own hold
+   * evidence proves the task is unclaimed; `ambiguous`, `unknown` and
+   * `held` tasks carry no `act` — the claim path's fences decide those
+   * and the digest cannot prove the claim lands. */
+  act?: BusWorkMineActVerb;
 }
 
 /**
@@ -1635,6 +1685,12 @@ export interface BusWorkMineContextReply {
   workerExitCode: number;
   /** Scrubbed one-line reply summary, clipped to the digest bound. */
   summary: string;
+  /** The republish surface that clears this record — `'context-drain'`
+   * (`phm fleet context-drain --json --apply`; the dry-run `--json`
+   * previews the same sweep) — present on every listed record; the drain
+   * is a batch verb over the spool, so the field names the surface, never
+   * a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 export type BusWorkMineContextReplies =
@@ -2913,6 +2969,17 @@ function workMineInboxItem(message: InboxMessage): BusWorkMineInboxMessage {
     // Work-feed citations keep the same live job state the inbox read
     // resolved; other bodies carry no job field at all.
     ...(message.job === undefined ? {} : { job: message.job }),
+    // The same verb-hint rules the `next`/`handoffs` sections apply: a
+    // worker-handoff body names 'handoff-receive' unconditionally
+    // (receiving never consults the hold evidence — the answered-pending
+    // verdict stays with the `handoffs` section, which alone runs the
+    // reply-citation check this read does not), and claimable work names
+    // 'claim-message' only while its hold is provably clear — held or
+    // unknown-coverage mail carries no act, never a hint passed off as
+    // free.
+    ...(isWorkerHandoffBody(message.envelope.body) ? { act: 'handoff-receive' as const }
+      : claimableKind(message.envelope.body) !== null && message.held === false
+        ? { act: 'claim-message' as const } : {}),
   };
 }
 
@@ -3009,6 +3076,7 @@ function mailboxSection(agent: string, identity: AgentIdentity | undefined,
       expiresAt: new Date(row.acceptedAt + row.envelope.ttl).toISOString(),
       summary: mineField(busBodySummary(row.envelope.body) ?? busBodyFallbackSummary(row.envelope.body),
         WORK_MINE_SUMMARY_MAX),
+      act: 'mailbox-ack',
     })) };
 }
 
@@ -3121,6 +3189,7 @@ function boardSection(agent: string, identity: AgentIdentity | undefined,
           id: delivery.id, threadId: delivery.threadId, sender: delivery.sender,
           recipient: delivery.recipient, createdAt: delivery.createdAt,
           summary: boardText(busBoardDeliveryText(delivery)),
+          act: 'board-delivery-ack' as const,
         })),
       },
       tasks: {
@@ -3128,6 +3197,10 @@ function boardSection(agent: string, identity: AgentIdentity | undefined,
         items: digest.tasks.items.map(task => ({
           id: task.id, threadId: task.threadId, itemId: task.itemId,
           title: boardText(task.content.text), claimed: task.claimed, hold: task.hold, owner: task.owner,
+          // The claim verb is named only where the queue's own hold read
+          // proves the task open; held/ambiguous/unknown tasks stay
+          // unmarked — the claim path's fences decide those.
+          ...(task.hold === 'open' ? { act: 'board-task-claim' as const } : {}),
         })),
       },
     };
@@ -3643,6 +3716,7 @@ function contextReplySections(agent: string, options: BusWorkMineOptions, nowMs:
         to: reply.to, from: reply.from, fromAgent: sender(reply.from),
         workerExitCode: candidate.workerExitCode,
         summary: mineField(busBodySummary(reply.body) ?? busBodyFallbackSummary(reply.body), WORK_MINE_SUMMARY_MAX),
+        act: 'context-drain',
       };
     }),
     truncated: candidates.length > WORK_MINE_CONTEXT_REPLIES_MAX || listing.truncated === true,
@@ -5079,14 +5153,14 @@ function claimDriftSection(agent: string, identity: AgentIdentity | undefined,
       : registry !== undefined && resolveAgent(registry, label)?.id === identityId;
   const items: BusWorkMineClaimDriftItem[] = [];
   for (const row of drift.busOnly) {
-    if (denotesAgent(row.owner)) items.push({ ...row, kind: 'bus-only' });
+    if (denotesAgent(row.owner)) items.push({ ...row, kind: 'bus-only', act: 'claim-drift-resolve' });
   }
   for (const row of drift.coordOnly) {
-    if (denotesAgent(row.owner)) items.push({ ...row, kind: 'coordination-only' });
+    if (denotesAgent(row.owner)) items.push({ ...row, kind: 'coordination-only', act: 'claim-drift-resolve' });
   }
   for (const row of drift.ownerMismatch) {
     if (denotesAgent(row.busOwner ?? row.owner) || denotesAgent(row.coordOwner ?? row.owner)) {
-      items.push({ ...row, kind: 'owner-mismatch' });
+      items.push({ ...row, kind: 'owner-mismatch', act: 'claim-drift-resolve' });
     }
   }
   // `--id` is the one provable filter a drift row carries: its `id` IS the
@@ -5521,7 +5595,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         ? ` bus-owner=${item.busOwner ?? item.owner} coord-owner=${item.coordOwner ?? 'unknown'}`
         : ` owner=${item.owner}`;
       lines.push(`  ${item.kind} id=${item.id} cursor=${item.cursor} received=${item.receivedAt}` +
-        `${owners} leaseUntil=${item.leaseUntil}`);
+        `${owners} leaseUntil=${item.leaseUntil}` +
+        `${item.act === undefined ? '' : ` act=${item.act}`}`);
     }
   }
 
@@ -5649,7 +5724,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     for (const item of contextReplies.items) {
       const from = item.fromAgent ? `agent:${item.fromAgent}` : `label ${item.from}`;
       lines.push(`  [${item.priority} reply id=${item.id} from ${from} to ${item.to}] ${item.summary} ` +
-        `prepared=${item.ts} expires=${item.expiresAt} exit=${item.workerExitCode}`);
+        `prepared=${item.ts} expires=${item.expiresAt} exit=${item.workerExitCode}` +
+        `${item.act === undefined ? '' : ` act=${item.act}`}`);
     }
   }
 
@@ -5717,7 +5793,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       const held = message.held === undefined ? '' :
         ` held=${message.held === null ? 'unknown' : message.held ? 'yes' : 'no'}${message.holder ? ` holder=${message.holder}` : ''}`;
       const job = message.job === undefined ? '' : ` ${busInboxJobMarker(message.job)}`;
-      lines.push(`  [${message.priority} ${where} id=${message.id} from ${from}${held}${job}] ${message.summary}`);
+      lines.push(`  [${message.priority} ${where} id=${message.id} from ${from}${held}${job}` +
+        `${message.act === undefined ? '' : ` act=${message.act}`}] ${message.summary}`);
     }
   }
 
@@ -5728,7 +5805,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     lines.push(`mailbox=${mailbox.matched} shown=${mailbox.messages.length}${mailbox.truncated ? '+truncated' : ''}`);
     for (const message of mailbox.messages) {
       lines.push(`  [${message.priority} legacy id=${message.id} from ${message.from} to ${message.to}] ` +
-        `${message.summary} expires=${message.expiresAt}`);
+        `${message.summary} expires=${message.expiresAt}` +
+        `${message.act === undefined ? '' : ` act=${message.act}`}`);
     }
   }
 
@@ -5751,13 +5829,15 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     }
     for (const delivery of board.deliveries.items) {
       lines.push(`  [delivery id=${delivery.id} thread=${delivery.threadId} from ${delivery.sender} ` +
-        `to ${delivery.recipient}] ${delivery.summary}`);
+        `to ${delivery.recipient}] ${delivery.summary}` +
+        `${delivery.act === undefined ? '' : ` act=${delivery.act}`}`);
     }
     for (const task of board.tasks.items) {
       const owner = task.owner === null ? '' :
         ` owner=${task.owner.peerId} until=${new Date(task.owner.leaseUntil).toISOString()}`;
       lines.push(`  [task id=${task.id} thread=${task.threadId} item=${task.itemId} hold=${task.hold}` +
-        `${task.claimed ? ' claimed' : ''}${owner}] ${task.title}`);
+        `${task.claimed ? ' claimed' : ''}${owner}] ${task.title}` +
+        `${task.act === undefined ? '' : ` act=${task.act}`}`);
     }
   }
 
@@ -5956,7 +6036,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         const reason = item.reason === undefined ? '' : ` reason=${item.reason}`;
         lines.push(`  [peer-dispatch receipt=${item.receiptId} peer=${item.peer} ` +
           `consumer=${item.consumer} job=${item.jobId} queue=${item.queueId}] ` +
-          `outcome=${item.outcome} sent=${sent} at=${item.at}${reason}`);
+          `outcome=${item.outcome} sent=${sent} at=${item.at}${reason}` +
+          `${item.act === undefined ? '' : ` act=${item.act}`}`);
       }
     }
   }

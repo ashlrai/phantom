@@ -65,7 +65,7 @@ import { busWorkMinePeerCalls } from './bus-work-mine-peers.js';
 import { busWorkFeedJobIdsBlockedByKey, busWorkFeedJobIdsInRepo, readBusWorkFeed } from './bus-work-feed-read.js';
 import { readWorkDispatchJournal, type WorkDispatchReceipt } from '../agentnet/work-dispatch-journal.js';
 import type { WorkResultOutcome } from './bus-v2-schema.js';
-import { busWorkMineRepoKey, type BusWorkMineOptions } from './bus-work-mine.js';
+import { busWorkMineRepoKey, type BusWorkMineActVerb, type BusWorkMineOptions } from './bus-work-mine.js';
 
 /** Unpublished peer work results a digest shows, newest receipt first; `matched` keeps the true total. */
 const WORK_MINE_PEER_DISPATCH_MAX = 20;
@@ -90,6 +90,11 @@ export interface BusWorkMinePeerDispatchItem {
   reason?: string;
   /** Receipt creation instant, epoch ms — when dispatch journaled the work. NOT the pending-since: the outcome's last move is unjournaled, so pending age stays unknown and no `since`/`before` filter applies. */
   at: number;
+  /** The publish surface that clears this receipt — `'peer-dispatch-apply'`
+   * (`phm agentnet peers dispatch --apply`, which only a session
+   * authenticated as the item's `consumer` callsign can run) — present on
+   * every listed item; the field names the verb, never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 export type BusWorkMinePeerDispatch =
@@ -159,6 +164,7 @@ export function readBusWorkMinePeerDispatch(agent: string, options: BusWorkMineO
     ...(receipt.sent === undefined ? {} : { sent: receipt.sent }),
     ...(receipt.reason === undefined ? {} : { reason: receipt.reason }),
     at: receipt.at,
+    act: 'peer-dispatch-apply',
   });
   // `contains` matches the same displayed id fields the human line shows —
   // every field is schema-constrained (callsigns, hex ids, outcome and
