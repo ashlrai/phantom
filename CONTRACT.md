@@ -4737,7 +4737,15 @@ declined, capsNeeded }` — present only when at least one job is fenced, so an
 `openJobs: 0` beside it names work waiting behind a fence the node does not
 satisfy while `openJobs: 0` without it reads an empty queue. The standalone
 registry always computes the count, so an absent field is a verified empty,
-never an unmeasured zero.
+never an unmeasured zero. `phm node contributor status` also carries
+`nodePool: true` only when the machine is configured into the team node
+pool — the same `hasNodePool` `node-pool/config.json` check the node
+verbs delegate on — disambiguating `localNodes`' `null`: beside it the null
+is the known pool state (nodes live on the primary's witness, this store is
+not the authority), while an absent field keeps null's unreadable-store
+unknown; the field is absent on every non-pool machine and when the pool
+module cannot load, and status text swaps the standalone `join --watch`
+compute pointer — refused on a pool Mac — for the pool verbs.
 Profile-restoring rejoin hints (`phm node status`/`list`, `phm nodes`,
 `phm node contributor status`, `phm node self-update`, the lanes refresh
 reports) print `slotsBound`, never the measured `slots`, so a transient
