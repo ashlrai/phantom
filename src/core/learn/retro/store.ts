@@ -7,6 +7,7 @@
  *   ~/.ashlr/learn/knowledge-runs.jsonl append-only injection runs (0600)
  *   ~/.ashlr/learn/retro-sweep.json     last sweep time + cursors (0600)
  *   ~/.ashlr/learn/retro-sweeps.jsonl   one outcome row per completed sweep (0600)
+ *   ~/.ashlr/learn/pruned.jsonl         one row per retention prune (0600)
  *
  * WHY async first: the Verse sidecar serves every route from one thread, so
  * the route reads and writes through fs/promises. The ONE synchronous reader,
@@ -464,12 +465,22 @@ export async function listRetros(limit = MAX_RETROS): Promise<RetroV1[]> {
   return out.slice(0, limit);
 }
 
-/** Drop the oldest retros past MAX_RETROS. Best-effort. */
+/** Drop the oldest retros past MAX_RETROS. Best-effort; drops journal to pruned.jsonl. */
 export async function pruneRetros(): Promise<number> {
   const all = await listRetros(MAX_RETROS * 2);
+  const dropped = all.slice(MAX_RETROS);
   let removed = 0;
-  for (const old of all.slice(MAX_RETROS)) {
+  for (const old of dropped) {
     await unlink(join(retrosDir(), `${old.id}.json`)).then(() => { removed += 1; }, () => undefined);
+  }
+  if (removed > 0) {
+    await recordLearnPrune('retros', dropped.map((r) => ({
+      id: r.id,
+      kind: r.endKind,
+      at: cleanPruneAt(r.endedAt),
+      repo: r.repo ?? null,
+      source: r.source,
+    })));
   }
   return removed;
 }
@@ -508,8 +519,8 @@ export function readApprovedKnowledgeSync(): KnowledgeNoteV1[] {
   }
 }
 
-function pruneNotes(notes: KnowledgeNoteV1[]): KnowledgeNoteV1[] {
-  if (notes.length <= MAX_NOTES) return notes;
+function pruneNotes(notes: KnowledgeNoteV1[]): { notes: KnowledgeNoteV1[]; dropped: KnowledgeNoteV1[] } {
+  if (notes.length <= MAX_NOTES) return { notes, dropped: [] };
   const byAge = (a: KnowledgeNoteV1, b: KnowledgeNoteV1) => a.createdAt.localeCompare(b.createdAt);
   const rejected = notes.filter((n) => n.status === 'rejected').sort(byAge);
   const drop = new Set<string>();
@@ -523,7 +534,10 @@ function pruneNotes(notes: KnowledgeNoteV1[]): KnowledgeNoteV1[] {
     if (notes.length - drop.size <= MAX_NOTES) break;
     drop.add(n.id);
   }
-  return notes.filter((n) => !drop.has(n.id));
+  return {
+    notes: notes.filter((n) => !drop.has(n.id)),
+    dropped: notes.filter((n) => drop.has(n.id)),
+  };
 }
 
 /** Read-modify-write of the knowledge file, serialized in-process. */
@@ -531,8 +545,20 @@ export function updateKnowledge<T>(mutate: (notes: KnowledgeNoteV1[]) => { notes
   return serialized(async () => {
     const current = await readKnowledge();
     const { notes, result } = mutate(current);
-    const file: KnowledgeFileV1 = { v: 1, notes: pruneNotes(notes) };
+    const pruned = pruneNotes(notes);
+    const file: KnowledgeFileV1 = { v: 1, notes: pruned.notes };
     await writePrivateJson(knowledgePath(), file, learnHome());
+    if (pruned.dropped.length > 0) {
+      await recordLearnPrune('notes', pruned.dropped.map((n) => ({
+        id: n.id,
+        kind: n.status,
+        at: cleanPruneAt(n.createdAt),
+        seen: n.seen,
+        repo: n.scope.repo ?? null,
+        source: n.source,
+        text: n.text.slice(0, PRUNED_TEXT_CHARS),
+      })));
+    }
     return result;
   });
 }
@@ -1098,5 +1124,224 @@ async function compactNightlyRetroRuns(): Promise<void> {
   }
   const lines = raw.split('\n').filter((line) => line.trim());
   const kept = lines.slice(-NIGHTLY_RETRO_KEEP_ROWS);
+  await writePrivateAtomic(file, kept.length ? `${kept.join('\n')}\n` : '').catch(() => undefined);
+}
+
+// ---------------------------------------------------------------------------
+// Retention prune journal (dropped-record evidence)
+// ---------------------------------------------------------------------------
+//
+// Both retention bounds destroy recorded learn evidence silently: pruneRetros
+// unlinks the oldest retros past MAX_RETROS and pruneNotes drops the oldest
+// REJECTED then PENDING notes past MAX_NOTES inside every updateKnowledge
+// write. Until now a prune left no trace anywhere — the dropped retro or
+// suggested lesson simply stopped existing, so a review queue or sweep
+// cadence outpacing retention looked identical to a quiet store. This journal
+// appends one learn.pruned.v1 row per prune pass that actually dropped
+// records; the self-improvement backlog folds it
+// (src/core/improve/learn-prune-backlog.ts). Rejected-note drops are the
+// designed first target and journal alongside pending drops — the fold, not
+// the writer, decides which statuses are evidence.
+
+export const LEARN_PRUNE_JOURNAL_SCHEMA = 'learn.pruned.v1' as const;
+
+/** What a prune pass dropped records from. */
+export const LEARN_PRUNE_KINDS = ['retros', 'notes'] as const;
+export type LearnPruneKind = (typeof LEARN_PRUNE_KINDS)[number];
+
+/**
+ * One dropped record's journal summary — the only surviving evidence once
+ * the store write lands. `kind` carries the record's own class: a note's
+ * status ('pending'/'rejected') or a retro's endKind. `at` is the record's
+ * own timestamp (note createdAt / retro endedAt), null when unparseable.
+ * `seen` is a pending note's re-suggestion count; `repo` the recorded repo
+ * scope; `source` the recorded provenance; `text` a capped lesson snippet —
+ * the note text is already scrubbed at enqueue and this file is private
+ * 0600, and without it the journal cannot say WHICH lesson was lost.
+ */
+export interface LearnPruneItem {
+  id: string;
+  kind: string;
+  at: string | null;
+  seen?: number;
+  repo?: string | null;
+  source?: string;
+  text?: string;
+}
+
+/** One learn.pruned.v1 journal row: one prune pass's dropped-record tally. */
+export interface LearnPruneJournalRow {
+  v: 1;
+  /** ISO timestamp of the prune pass (the writer's own clock). */
+  at: string;
+  /** Which store bound pruned: 'retros' (MAX_RETROS) or 'notes' (MAX_NOTES). */
+  kind: LearnPruneKind;
+  /** Total records dropped this pass — items is a capped sample of them. */
+  dropped: number;
+  /**
+   * 'notes' rows only: exact per-status drop counts over the full dropped
+   * set (pending + rejected === dropped). The items sample is capped, so
+   * the fold reads these — never the sample — for its tallies.
+   */
+  pending?: number;
+  rejected?: number;
+  /** Up to PRUNED_MAX_ITEMS per-record summaries, oldest first. */
+  items: LearnPruneItem[];
+}
+
+/** Newest rows kept when the journal compacts; the feed's window is far smaller. */
+const PRUNED_KEEP_ROWS = 2048;
+/** Compact once the journal passes this size (well under the kept-rows footprint). */
+const PRUNED_COMPACT_BYTES = 512 * 1024;
+/** Tail bytes a read inspects; older rows are outside every recurrence window. */
+const PRUNED_READ_BYTES = 1024 * 1024;
+const PRUNED_MAX_ROWS = 8192;
+/** Per-record summaries kept per journal row; `dropped` still counts the rest. */
+const PRUNED_MAX_ITEMS = 25;
+/** Capped lesson-snippet length inside a journaled note item. */
+const PRUNED_TEXT_CHARS = 160;
+
+export function learnPrunedPath(): string {
+  return join(learnHome(), 'pruned.jsonl');
+}
+
+function cleanPruneAt(value: unknown): string | null {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null;
+}
+
+function cleanPruneItem(raw: unknown): LearnPruneItem | null {
+  if (!isRecord(raw) || typeof raw['id'] !== 'string' || raw['id'] === '' || raw['id'].length > 80) return null;
+  if (typeof raw['kind'] !== 'string' || raw['kind'] === '' || raw['kind'].length > 80) return null;
+  const item: LearnPruneItem = { id: raw['id'], kind: raw['kind'], at: cleanPruneAt(raw['at']) };
+  if (typeof raw['seen'] === 'number' && Number.isSafeInteger(raw['seen']) && raw['seen'] >= 0) item.seen = raw['seen'];
+  if (raw['repo'] === null) item.repo = null;
+  else if (typeof raw['repo'] === 'string' && raw['repo'].length <= 200) item.repo = raw['repo'];
+  if (typeof raw['source'] === 'string' && raw['source'].length <= 80) item.source = raw['source'];
+  if (typeof raw['text'] === 'string' && raw['text'] !== '') item.text = raw['text'].slice(0, PRUNED_TEXT_CHARS);
+  return item;
+}
+
+/**
+ * Append one prune-pass row. Fire-and-forget safe: never rejects; a lost row
+ * is lost evidence, never a lost prune. The caller shapes `items` — this
+ * writer only enforces the row contract defensively (kind vocabulary, count
+ * sanity, item cap).
+ */
+export async function recordLearnPrune(
+  kind: LearnPruneKind,
+  items: readonly LearnPruneItem[],
+  at: string = new Date().toISOString(),
+): Promise<void> {
+  if (!(LEARN_PRUNE_KINDS as readonly string[]).includes(kind)) return;
+  if (!Number.isFinite(Date.parse(at))) return;
+  // Notes drops are only ever pending|rejected (approved notes are never
+  // pruned), so the row's exact tallies ARE its drop count — computed over
+  // the caller's full item list, never the capped sample.
+  const relevant = kind === 'notes' ? items.filter((i) => i.kind === 'pending' || i.kind === 'rejected') : items;
+  const clean = relevant.map(cleanPruneItem).filter((i): i is LearnPruneItem => i !== null).slice(0, PRUNED_MAX_ITEMS);
+  const pending = kind === 'notes' ? relevant.filter((i) => i.kind === 'pending').length : undefined;
+  const rejected = kind === 'notes' ? relevant.filter((i) => i.kind === 'rejected').length : undefined;
+  const dropped = kind === 'notes' ? (pending ?? 0) + (rejected ?? 0) : Math.max(clean.length, relevant.length);
+  if (dropped === 0) return;
+  const row: LearnPruneJournalRow = {
+    v: 1, at, kind, dropped, items: clean,
+    ...(pending !== undefined ? { pending, rejected: rejected ?? 0 } : {}),
+  };
+  try {
+    await ensurePrivateDir(learnHome());
+    await appendFile(learnPrunedPath(), `${JSON.stringify(row)}\n`, { encoding: 'utf8', mode: 0o600 });
+    const size = (await stat(learnPrunedPath())).size;
+    if (size > PRUNED_COMPACT_BYTES) await compactLearnPruned();
+  } catch {
+    /* a lost journal row is lost evidence, never a lost prune */
+  }
+}
+
+export interface LearnPruneJournalRead {
+  /** 'missing' = no prune journaled yet; 'degraded' = unsafe/unreadable. */
+  state: 'read' | 'missing' | 'degraded';
+  /** Validated rows in file order (oldest → newest). */
+  rows: LearnPruneJournalRow[];
+  /** The bounded tail read dropped older bytes or hit the row cap. */
+  truncated: boolean;
+  /** Lines that failed the journal contract; skipped, never folded. */
+  invalidRows: number;
+}
+
+function isPruneJournalRow(raw: unknown): raw is LearnPruneJournalRow {
+  if (!isRecord(raw) || raw['v'] !== 1) return false;
+  if (typeof raw['at'] !== 'string' || !Number.isFinite(Date.parse(raw['at']))) return false;
+  if (typeof raw['kind'] !== 'string' || !(LEARN_PRUNE_KINDS as readonly string[]).includes(raw['kind'])) return false;
+  const dropped = raw['dropped'];
+  if (typeof dropped !== 'number' || !Number.isSafeInteger(dropped) || dropped < 1) return false;
+  if (!Array.isArray(raw['items']) || raw['items'].length > PRUNED_MAX_ITEMS) return false;
+  if (raw['kind'] === 'notes') {
+    // Notes rows carry exact per-status tallies; they must account for every
+    // dropped record — a partial tally is drifted evidence, not a smaller one.
+    const pending = raw['pending'];
+    const rejected = raw['rejected'];
+    return typeof pending === 'number' && Number.isSafeInteger(pending) && pending >= 0
+      && typeof rejected === 'number' && Number.isSafeInteger(rejected) && rejected >= 0
+      && pending + rejected === dropped;
+  }
+  return raw['pending'] === undefined && raw['rejected'] === undefined;
+}
+
+/** Bounded tail read of the prune journal; malformed lines are counted, never fatal. */
+export async function readLearnPruned(): Promise<LearnPruneJournalRead> {
+  const out: LearnPruneJournalRead = { state: 'read', rows: [], truncated: false, invalidRows: 0 };
+  const file = learnPrunedPath();
+  let raw: string;
+  try {
+    const size = (await stat(file)).size;
+    if (size > PRUNED_READ_BYTES) {
+      out.truncated = true;
+      const handle = await open(file, 'r');
+      try {
+        const buf = Buffer.alloc(PRUNED_READ_BYTES);
+        const { bytesRead } = await handle.read(buf, 0, PRUNED_READ_BYTES, size - PRUNED_READ_BYTES);
+        raw = buf.subarray(0, bytesRead).toString('utf8');
+        const nl = raw.indexOf('\n');
+        if (nl >= 0) raw = raw.slice(nl + 1); // drop the partial first line
+      } finally {
+        await handle.close();
+      }
+    } else {
+      raw = await readFile(file, 'utf8');
+    }
+  } catch (error) {
+    out.state = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'degraded';
+    return out;
+  }
+  let lines = 0;
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    if (++lines > PRUNED_MAX_ROWS) { out.truncated = true; break; }
+    try {
+      const row = JSON.parse(line) as unknown;
+      if (!isPruneJournalRow(row)) { out.invalidRows += 1; continue; }
+      out.rows.push({
+        ...row,
+        kind: row.kind as LearnPruneKind,
+        items: row.items.map(cleanPruneItem).filter((i): i is LearnPruneItem => i !== null),
+      });
+    } catch {
+      out.invalidRows += 1;
+    }
+  }
+  return out;
+}
+
+/** Rewrite the prune journal as its newest PRUNED_KEEP_ROWS rows. */
+async function compactLearnPruned(): Promise<void> {
+  const file = learnPrunedPath();
+  let raw: string;
+  try {
+    raw = await readFile(file, 'utf8');
+  } catch {
+    return;
+  }
+  const lines = raw.split('\n').filter((line) => line.trim());
+  const kept = lines.slice(-PRUNED_KEEP_ROWS);
   await writePrivateAtomic(file, kept.length ? `${kept.join('\n')}\n` : '').catch(() => undefined);
 }
