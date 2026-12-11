@@ -4696,7 +4696,14 @@ stay `null`. Disagreements, insufficient support, per-`(repo, task_class,
 work_class)` summaries and off-policy IPS/SNIPS/ESS estimates (with
 unsupported rows counted separately) are reported alongside a
 `promotion_gate` requiring prospective
-matched evidence before any live routing change. When `metrics/route.shadow.jsonl`
+matched evidence before any live routing change. An unfiltered report
+(no `--policy`) blends every registered policy's records into one tally
+set — descriptive only, since the off-policy estimate mixes heterogeneous
+behavior policies — so it also carries `shadow_policies`, the same
+`route.shadow-overview.v1` object `phm route explain --json` surfaces
+under that name (`null` when the journal read is not `read`). A
+`--policy` report is already the per-policy view and carries no
+`shadow_policies` key. When `metrics/route.shadow.jsonl`
 exists, `phm route explain --json` exposes the same report as `shadow_comparison`.
 
 The journal does not depend on the manual verb alone. `phm route decide` —
