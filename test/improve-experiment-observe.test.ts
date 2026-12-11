@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdImprove } from '../src/cli/improve.js';
-import { observeExperiment, experimentMetricColumn, EXPERIMENT_OBSERVE_SCHEMA } from '../src/core/improve/experiment-observe.js';
+import { observeExperiment, experimentMetricColumn, queueStampCoverageFor, EXPERIMENT_OBSERVE_SCHEMA } from '../src/core/improve/experiment-observe.js';
 import {
   advanceExperiment,
   experimentJournalPath,
@@ -393,6 +393,75 @@ describe('phm improve experiment observe <id>', () => {
     expect(q.queue_state).toBe('missing');
     expect(q.stamped_lines).toBeNull();
     expect(q.dispatched_jobs).toBeNull();
+  });
+
+  it('queueStampCoverageFor folds every requested id over the same two reads', async () => {
+    const queueDir = join(runsDir, 'queue');
+    mkdirSync(queueDir, { recursive: true });
+    writeFileSync(join(queueDir, 'router-queue.md'), [
+      // ID: one labeled dispatch, one unlabeled dispatch, one still queued.
+      '- CLAIMED job-a (P1, repo=phantom, ab=exp-observe-1 arm=candidate): labeled',
+      '- CLAIMED job-b (P1, repo=phantom, ab=exp-observe-1 arm=control): lost',
+      '- READY job-e (P1, repo=phantom, ab=exp-observe-1 arm=candidate): pending',
+      // A second experiment: both stamped jobs dispatched and labeled.
+      '- CLAIMED job-c (P1, repo=phantom, ab=exp-other-2 arm=candidate): other',
+      '- CLAIMED job-d (P1, repo=phantom, ab=exp-other-2 arm=control): other',
+      // Unstamped work never joins any id's coverage.
+      '- READY job-f (P1, repo=phantom): plain',
+    ].join('\n'));
+    writeJobs([
+      JSON.stringify({ event: 'claim', job: 'job-a', lane: 'codex', ab: ID, arm: 'candidate', ts: TS }),
+      JSON.stringify({ event: 'finish', job: 'job-a', lane: 'codex', ab: ID, arm: 'candidate', exit_code: 0, ts: TS }),
+      // job-b executed with no row carrying ab= — the plumbing gap.
+      JSON.stringify({ event: 'claim', job: 'job-b', lane: 'codex', ts: TS }),
+      JSON.stringify({ event: 'finish', job: 'job-b', lane: 'codex', exit_code: 0, ts: TS }),
+      // job-e has only a pre-dispatch row — not counted as dispatched.
+      JSON.stringify({ event: 'enqueue', job: 'job-e', lane: 'codex', ab: ID, arm: 'candidate', ts: TS }),
+      JSON.stringify({ event: 'claim', job: 'job-c', lane: 'codex', ab: 'exp-other-2', arm: 'candidate', ts: TS }),
+      JSON.stringify({ event: 'claim', job: 'job-d', lane: 'codex', ab: 'exp-other-2', arm: 'control', ts: TS }),
+    ]);
+    const coverage = await queueStampCoverageFor({
+      experimentIds: new Set([ID, 'exp-other-2', 'exp-none-3']),
+      runsDir,
+    });
+    const mine = coverage.get(ID)!;
+    expect(mine.queue_state).toBe('read');
+    expect(mine.stamped_lines).toBe(3);
+    expect(mine.stamped_jobs).toBe(3);
+    expect(mine.dispatched_jobs).toBe(2);
+    expect(mine.labeled_jobs).toBe(1);
+    expect(mine.unlabeled_dispatched).toBe(1);
+    const other = coverage.get('exp-other-2')!;
+    expect(other.stamped_jobs).toBe(2);
+    expect(other.dispatched_jobs).toBe(2);
+    expect(other.labeled_jobs).toBe(2);
+    expect(other.unlabeled_dispatched).toBe(0);
+    // An id with no stamped lines reports the same zeros the single-id
+    // read returns — never nulls.
+    const none = coverage.get('exp-none-3')!;
+    expect(none.queue_state).toBe('read');
+    expect(none.stamped_lines).toBe(0);
+    expect(none.stamped_jobs).toBe(0);
+    expect(none.dispatched_jobs).toBe(0);
+    expect(none.unlabeled_dispatched).toBe(0);
+  });
+
+  it('queueStampCoverageFor reports degraded states identically for every id', async () => {
+    // No queue file under this runsDir — every requested id reads the
+    // same 'missing' state with null counts.
+    const coverage = await queueStampCoverageFor({
+      experimentIds: new Set([ID, 'exp-other-2']),
+      runsDir,
+    });
+    for (const id of [ID, 'exp-other-2']) {
+      const c = coverage.get(id)!;
+      expect(c.queue_state).toBe('missing');
+      expect(c.stamped_lines).toBeNull();
+      expect(c.unlabeled_dispatched).toBeNull();
+    }
+    // An empty id set reads nothing and returns an empty map.
+    const empty = await queueStampCoverageFor({ experimentIds: new Set(), runsDir });
+    expect(empty.size).toBe(0);
   });
 
   it('prints the side-ledger sources, fold diagnostics and queue stamp coverage', async () => {

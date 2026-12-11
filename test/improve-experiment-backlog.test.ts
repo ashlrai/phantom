@@ -784,6 +784,82 @@ describe('experimentBacklogItems', () => {
     expect(items.filter((i) => i.id.startsWith('improve-exp-arm-labels-'))).toHaveLength(0);
   });
 
+  it('emits the queue-stamps item when stamped work dispatched without its ab= label reaching jobs.jsonl', async () => {
+    const j = journal();
+    drive(j, 'exp-live', 'routing', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ]);
+    const runsDir = join(j.dir, 'runs');
+    const queueDir = join(runsDir, 'queue');
+    mkdirSync(queueDir, { recursive: true });
+    writeFileSync(join(queueDir, 'router-queue.md'), [
+      '- CLAIMED job-good (P1, repo=phantom, ab=exp-live arm=candidate): labeled dispatch',
+      '- CLAIMED job-bad (P1, repo=phantom, ab=exp-live arm=control): lost dispatch',
+      '- READY job-pend (P1, repo=phantom, ab=exp-live arm=candidate): still queued',
+      '- READY job-plain (P1, repo=phantom): unstamped work',
+    ].join('\n'));
+    writeJobsFile(join(runsDir, 'metrics', 'jobs.jsonl'), [
+      // job-good dispatched with the label pair on every row.
+      JSON.stringify({ event: 'claim', job: 'job-good', lane: 'codex', ab: 'exp-live', arm: 'candidate', ts: JOBS_TS }),
+      JSON.stringify({ event: 'finish', job: 'job-good', lane: 'codex', ab: 'exp-live', arm: 'candidate', exit_code: 0, outcome: 'MERGED', ts: JOBS_TS }),
+      // job-bad dispatched with NO row carrying ab= — the plumbing gap.
+      JSON.stringify({ event: 'claim', job: 'job-bad', lane: 'codex', ts: JOBS_TS }),
+      JSON.stringify({ event: 'finish', job: 'job-bad', lane: 'codex', exit_code: 0, outcome: 'MERGED', ts: JOBS_TS }),
+      // job-pend has only a pre-dispatch row — not counted as dispatched.
+      JSON.stringify({ event: 'enqueue', job: 'job-pend', lane: 'codex', ab: 'exp-live', arm: 'candidate', ts: JOBS_TS }),
+    ]);
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    const stamps = items.filter((i) => i.id.startsWith('improve-exp-queue-stamps-'));
+    expect(stamps).toHaveLength(1);
+    expect(stamps[0]!.priority).toBe(3);
+    expect(stamps[0]!.prompt).toContain('exp-live');
+    expect(stamps[0]!.prompt).toContain('1 of 2 dispatched stamped job(s)');
+    expect(stamps[0]!.prompt).toContain('unlabeled_dispatched');
+    expect(stamps[0]!.prompt).toContain('queueStampCoverageFor');
+    expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+    // The live-exposure cell still reports flowing beside it — partial
+    // label loss is invisible to its labeled-job count, which is why
+    // this cell exists.
+    const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
+    expect(live).toHaveLength(1);
+    expect(live[0]!.prompt).toContain('flowing');
+  });
+
+  it('emits no queue-stamps item when every dispatched stamped job kept its label', async () => {
+    const j = journal();
+    drive(j, 'exp-live', 'routing', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ]);
+    const runsDir = join(j.dir, 'runs');
+    const queueDir = join(runsDir, 'queue');
+    mkdirSync(queueDir, { recursive: true });
+    writeFileSync(join(queueDir, 'router-queue.md'), [
+      '- CLAIMED job-good (P1, repo=phantom, ab=exp-live arm=candidate): labeled',
+      '- CLAIMED job-bad (P1, repo=phantom, ab=exp-live arm=control): also labeled',
+    ].join('\n'));
+    writeJobsFile(join(runsDir, 'metrics', 'jobs.jsonl'), [
+      JSON.stringify({ event: 'claim', job: 'job-good', lane: 'codex', ab: 'exp-live', arm: 'candidate', ts: JOBS_TS }),
+      JSON.stringify({ event: 'claim', job: 'job-bad', lane: 'codex', ab: 'exp-live', arm: 'control', ts: JOBS_TS }),
+    ]);
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    expect(items.filter((i) => i.id.startsWith('improve-exp-queue-stamps-'))).toHaveLength(0);
+  });
+
+  it('emits no queue-stamps item when the queue file itself cannot be read', async () => {
+    const j = journal();
+    drive(j, 'exp-live', 'routing', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ]);
+    const runsDir = join(j.dir, 'runs');
+    // Stamped work in the ledger but no queue file — the join cannot
+    // prove coverage, so unknown stays unknown and nothing emits.
+    writeJobsFile(join(runsDir, 'metrics', 'jobs.jsonl'), [
+      JSON.stringify({ event: 'claim', job: 'job-good', lane: 'codex', ab: 'exp-live', arm: 'candidate', ts: JOBS_TS }),
+    ]);
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    expect(items.filter((i) => i.id.startsWith('improve-exp-queue-stamps-'))).toHaveLength(0);
+  });
+
   it('emits the unverifiable live-exposure item when the jobs ledger cannot be read', async () => {
     const j = journal();
     drive(j, 'exp-canary-live', 'routing', daysAgo(2), [

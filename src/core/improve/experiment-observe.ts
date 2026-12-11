@@ -52,7 +52,10 @@
  * each stamped job id against the retained jobs tail: stamped jobs with
  * an execution-or-terminal row but no row carrying the label are the
  * `unlabeled_dispatched` plumbing gap, reported as a count — never a
- * verdict on which side is wrong.
+ * verdict on which side is wrong. queueStampCoverageFor is the same
+ * join folded over a set of experiment ids in one queue+jobs pass —
+ * the read src/core/improve/experiment-backlog.ts's queue-stamps cell
+ * applies to every live experiment.
  *
  * Honesty rules, same as every other outcome consumer:
  *  - Read-only. This module writes nothing, journals nothing, and
@@ -331,66 +334,132 @@ const EMPTY_QUEUE_STAMPS: ExperimentQueueStampCoverage = {
 };
 
 /**
- * Read-only queue-side coverage for one experiment id. Never throws:
- * input problems come back as states and null fields.
+ * Read-only queue-side coverage for a SET of experiment ids — the
+ * multi-id form of the per-experiment read, sharing its two bounded
+ * reads (router-queue.md once, the retained jobs tail once) so a
+ * caller folding every live experiment pays one scan, not N. Every
+ * requested id gets an entry in the same ExperimentQueueStampCoverage
+ * shape: an id with no stamped lines reports the same zeros the
+ * single-id read returns, and a degraded queue or jobs read reports
+ * the same nulls — unknown stays unknown, never zeroed.
  */
-async function queueStampCoverage(opts: {
-  experimentId: string;
+export async function queueStampCoverageFor(opts: {
+  experimentIds: ReadonlySet<string>;
   runsDir?: string;
-}): Promise<ExperimentQueueStampCoverage> {
+}): Promise<ReadonlyMap<string, ExperimentQueueStampCoverage>> {
+  const coverage = new Map<string, ExperimentQueueStampCoverage>();
+  const degraded = (
+    state: ExperimentQueueStampCoverage['queue_state'],
+  ): ReadonlyMap<string, ExperimentQueueStampCoverage> => {
+    for (const id of opts.experimentIds) {
+      coverage.set(id, { ...EMPTY_QUEUE_STAMPS, queue_state: state });
+    }
+    return coverage;
+  };
+  if (opts.experimentIds.size === 0) return coverage;
   let runsDir: string;
   try {
     runsDir = resolveRouterRunsDir(opts.runsDir);
   } catch {
-    return EMPTY_QUEUE_STAMPS;
+    return degraded('error');
   }
   const queue = await readLedgerFile(join(runsDir, 'queue', 'router-queue.md'), OBSERVE_QUEUE_BYTES);
-  if (queue.state !== 'read') {
-    return { ...EMPTY_QUEUE_STAMPS, queue_state: queue.state };
-  }
-  const stamped = new Set<string>();
-  let stampedLines = 0;
+  if (queue.state !== 'read') return degraded(queue.state);
+
+  const stampedLines = new Map<string, number>();
+  const stampedJobs = new Map<string, Set<string>>();
   for (const line of queue.text.split('\n')) {
     const match = ROUTER_LINE.exec(line);
     if (!match) continue;
     const ab = QUEUE_AB_ATTR.exec(`${match[5]})`);
-    if (ab === null || ab[1] !== opts.experimentId) continue;
-    stampedLines += 1;
-    stamped.add(match[4]!);
+    if (ab === null || !opts.experimentIds.has(ab[1]!)) continue;
+    const id = ab[1]!;
+    stampedLines.set(id, (stampedLines.get(id) ?? 0) + 1);
+    const jobs = stampedJobs.get(id) ?? new Set<string>();
+    jobs.add(match[4]!);
+    stampedJobs.set(id, jobs);
   }
-  const base = {
-    queue_state: 'read' as const,
-    stamped_lines: stampedLines,
-    stamped_jobs: stamped.size,
-  };
-  if (stamped.size === 0) {
-    return { ...base, dispatched_jobs: 0, labeled_jobs: 0, unlabeled_dispatched: 0 };
+  const stampedUniverse = new Set<string>();
+  for (const jobs of stampedJobs.values()) {
+    for (const job of jobs) stampedUniverse.add(job);
+  }
+  if (stampedUniverse.size === 0) {
+    for (const id of opts.experimentIds) {
+      coverage.set(id, {
+        queue_state: 'read',
+        stamped_lines: stampedLines.get(id) ?? 0,
+        stamped_jobs: 0,
+        dispatched_jobs: 0,
+        labeled_jobs: 0,
+        unlabeled_dispatched: 0,
+      });
+    }
+    return coverage;
   }
   const jobs = await readLedgerTail(join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE));
   if (jobs.state !== 'read') {
-    return { ...base, dispatched_jobs: null, labeled_jobs: null, unlabeled_dispatched: null };
+    for (const id of opts.experimentIds) {
+      coverage.set(id, {
+        queue_state: 'read',
+        stamped_lines: stampedLines.get(id) ?? 0,
+        stamped_jobs: stampedJobs.get(id)?.size ?? 0,
+        dispatched_jobs: null,
+        labeled_jobs: null,
+        unlabeled_dispatched: null,
+      });
+    }
+    return coverage;
   }
+  // One jobs-tail pass serves every id: executed job ids plus the set of
+  // ab= values each stamped job's rows recorded (a row's ab is trimmed
+  // exactly as the single-id read compared it).
   const executed = new Set<string>();
-  const labeled = new Set<string>();
+  const labeledValues = new Map<string, Set<string>>();
   for (const line of jobs.text.split('\n')) {
     if (line.trim() === '') continue;
     const row = parseJsonObjectLine(line);
     if (row === null) continue;
     const jobId = ledgerJobId(row);
-    if (jobId === null || !stamped.has(jobId)) continue;
+    if (jobId === null || !stampedUniverse.has(jobId)) continue;
     const ab = row['ab'];
-    if (typeof ab === 'string' && ab.trim() === opts.experimentId) labeled.add(jobId);
+    if (typeof ab === 'string' && ab.trim() !== '') {
+      const values = labeledValues.get(jobId) ?? new Set<string>();
+      values.add(ab.trim());
+      labeledValues.set(jobId, values);
+    }
     const event = ledgerEventName(row);
     if (event !== null && DISPATCHED_EVENTS.has(event)) executed.add(jobId);
   }
-  const dispatched = [...executed].filter((id) => stamped.has(id));
-  const labeledDispatched = dispatched.filter((id) => labeled.has(id)).length;
-  return {
-    ...base,
-    dispatched_jobs: dispatched.length,
-    labeled_jobs: labeledDispatched,
-    unlabeled_dispatched: dispatched.length - labeledDispatched,
-  };
+  for (const id of opts.experimentIds) {
+    const stamped = stampedJobs.get(id) ?? new Set<string>();
+    const dispatched = [...executed].filter((jobId) => stamped.has(jobId));
+    const labeled = dispatched.filter((jobId) => labeledValues.get(jobId)?.has(id)).length;
+    coverage.set(id, {
+      queue_state: 'read',
+      stamped_lines: stampedLines.get(id) ?? 0,
+      stamped_jobs: stamped.size,
+      dispatched_jobs: dispatched.length,
+      labeled_jobs: labeled,
+      unlabeled_dispatched: dispatched.length - labeled,
+    });
+  }
+  return coverage;
+}
+
+/**
+ * Read-only queue-side coverage for one experiment id — the
+ * single-id view of queueStampCoverageFor, kept so the observe report's
+ * per-experiment contract is unchanged.
+ */
+async function queueStampCoverage(opts: {
+  experimentId: string;
+  runsDir?: string;
+}): Promise<ExperimentQueueStampCoverage> {
+  const coverage = await queueStampCoverageFor({
+    experimentIds: new Set([opts.experimentId]),
+    runsDir: opts.runsDir,
+  }).catch(() => null);
+  return coverage?.get(opts.experimentId) ?? EMPTY_QUEUE_STAMPS;
 }
 
 /** A recorded terminal productivity verdict — the expand floor's unit. */
