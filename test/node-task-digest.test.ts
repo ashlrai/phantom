@@ -60,7 +60,7 @@ describe('phm node task-digest', () => {
   it('wraps the digest in the standard envelope under --json', async () => {
     const lines = capture();
     expect(await cmdNodeTaskDigest(['--task-part', 'do the thing', '--json'])).toBe(0);
-    expect(lastJson(lines)).toEqual({ schemaVersion: 1, command: 'task-digest',
+    expect(lastJson(lines)).toEqual({ schemaVersion: 1, command: 'task-digest', readOnly: true,
       taskSha256: `sha256:${sha('do the thing')}` });
   });
 
@@ -79,7 +79,7 @@ describe('phm node task-digest', () => {
   it('refuses a separate-arg value that starts with -- as ambiguous, without eating --json', async () => {
     const lines = capture();
     expect(await cmdNodeTaskDigest(['--task-part', '--json'])).toBe(2);
-    expect(lastJson(lines)).toMatchObject({ command: 'task-digest', error: { code: 'usage' } });
+    expect(lastJson(lines)).toMatchObject({ command: 'task-digest', readOnly: true, error: { code: 'usage' } });
   });
 
   it('requires --task-part and refuses unknown arguments as usage', async () => {

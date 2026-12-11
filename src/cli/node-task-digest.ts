@@ -19,7 +19,9 @@ locally and never leaves this machine.`;
 export async function cmdNodeTaskDigest(args: string[]): Promise<number> {
   const json = args.includes('--json');
   const fail = (message: string, fix: string, code: string): number => {
-    if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'task-digest', error: { code, message, fix } }));
+    // task-digest only hashes the text locally — it never writes, so every
+    // envelope carries the read-only marker the node/fleet reads print.
+    if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'task-digest', readOnly: true, error: { code, message, fix } }));
     else console.error(`${message} Fix: ${fix}`);
     return 2;
   };
@@ -59,6 +61,6 @@ export async function cmdNodeTaskDigest(args: string[]): Promise<number> {
     return fail('Invalid embedded node task: the text must be non-empty UTF-8 of at most 16 KiB and carry no secret-shaped strings.',
       'Pass plain task text within those limits. Run: phm node task-digest --help', 'bad-task');
   }
-  console.log(json ? JSON.stringify({ schemaVersion: 1, command: 'task-digest', taskSha256: digest }) : digest);
+  console.log(json ? JSON.stringify({ schemaVersion: 1, command: 'task-digest', readOnly: true, taskSha256: digest }) : digest);
   return 0;
 }

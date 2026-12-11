@@ -210,8 +210,16 @@ export async function writeCapacityDoc(path: string, doc: NodeCapacityDoc): Prom
   } catch (error) { await unlink(temp).catch(() => {}); throw error; }
 }
 
+/** Verbs under this handler that never mutate state mark their JSON
+ * read-only, the same marker the node-fleet reads (status/list/plan/result)
+ * and the fleet reports print. `route` plans over caller-supplied files and
+ * writes nothing; `capacity` can persist a document through --out, so it
+ * stays unmarked even when a given call only reads. */
+const READ_ONLY_VERBS = new Set(['route']);
+
 function fail(json: boolean, command: string, message: string, exit = 2, code: 'usage' | 'error' = 'usage'): number {
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command,
+    ...(READ_ONLY_VERBS.has(command) ? { readOnly: true } : {}),
     error: { code, message, fix: code === 'usage' ? `Run: phm node ${command} --help` : 'Check the reported path or input and retry.' } }));
   else console.error(message);
   return exit;
@@ -377,7 +385,7 @@ export async function cmdNodeRoute(args: string[]): Promise<number> {
     // fresh node can answer for stays null, never a fabricated zero.
     const runnable = fleetRunnable(docs, nowMs);
     if (json) {
-      console.log(JSON.stringify({ schemaVersion: 1, command: 'route', schema: 'phantom.node-route.v1', plan, fleet_runnable: runnable,
+      console.log(JSON.stringify({ schemaVersion: 1, command: 'route', readOnly: true, schema: 'phantom.node-route.v1', plan, fleet_runnable: runnable,
         ...(ledger ? { outcomes_ledger: { state: ledger.state, truncated: ledger.truncated, authority_state: ledger.authority_state, path: ledger.path,
           providers: Object.keys(ledger.outcomes).length } } : {}) }));
     } else {
