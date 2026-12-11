@@ -64,9 +64,20 @@ describe('engine classes fail closed', () => {
 });
 
 describe('buildAutonomousEnvOverlay', () => {
-  it('creates private ephemeral homes and points every home/cache variable into the run', () => {
+  it('creates private ephemeral homes or fails closed when Windows cannot enforce mode 0700', () => {
     const { home, run } = scratch();
-    const o = buildAutonomousEnvOverlay({ engine: 'local-coder', runTmpDir: run, home, seatId: null, path: '/usr/bin:/bin' });
+    const build = () => buildAutonomousEnvOverlay({ engine: 'local-coder', runTmpDir: run, home, seatId: null, path: '/usr/bin:/bin' });
+    if (process.platform === 'win32') {
+      // mkdir's mode is unsupported on Windows; autonomous confinement also
+      // refuses it in buildSandboxLauncher. Keep the private-directory gate.
+      expect(statSync(run).mode & 0o077).not.toBe(0);
+      expect(build).toThrow(`autonomous env: runTmpDir ${run} must be mode 0700`);
+      for (const dir of ['home', 'tmp', 'xdg', 'cache']) {
+        expect(existsSync(join(run, dir)), dir).toBe(false);
+      }
+      return;
+    }
+    const o = build();
     for (const key of ['HOME', 'TMPDIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME',
       'npm_config_cache', 'YARN_CACHE_FOLDER', 'BUN_INSTALL_CACHE_DIR', 'PIP_CACHE_DIR', 'GOCACHE', 'GOMODCACHE', 'CARGO_HOME']) {
       const value = o.set[key]!;
