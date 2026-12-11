@@ -1,6 +1,7 @@
 import { open, readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { inboxChannelSlug } from './inbox-channel-slug.js';
 import { readInboxEntries } from './mason-inbox.js';
 import { readQueuedLanes } from './order-queued-lanes.js';
 
@@ -26,7 +27,28 @@ export interface OrderTraceV1 {
    * rather than an invented 0. Consumers that can still use the observed
    * orders treat this as "may be incomplete", never as "could not be read". */
   inboxTailTruncated?: true;
-  orders: Array<{ at: string; source: string; alsoChannels?: string[]; requestId?: string; key: string; jobs: OrderTraceJob[] }>;
+  orders: Array<{
+    at: string; source: string;
+    /** The `[src:]` channel slug the inbox entry recorded — present on
+     * channel-line entries, absent on legacy `## (Mason, source)` headings
+     * whose channel survives only as the display `source`. `orderChannelSet`
+     * derives that entry's slug through the writer's own `inboxChannelSlug`
+     * map, so a recorded-less order still answers channel questions. */
+    channel?: string;
+    alsoChannels?: string[];
+    requestId?: string; key: string; jobs: OrderTraceJob[];
+  }>;
+}
+
+/** Every channel slug an order was seen on: its recorded `[src:]` channel —
+ * or, on entries that predate channel lines, the slug the entry's own
+ * display `source` maps to under `inboxChannelSlug`, the same derivation the
+ * inbox writer applies when it mints a `[src:]` tag — plus each `[also:]`
+ * attribution. A prompt's channel hint or a `--channel` filter matches when
+ * its slug is in this set; an order seen on two channels stays whole under
+ * either name. */
+export function orderChannelSet(order: OrderTraceV1['orders'][number]): string[] {
+  return [...new Set([order.channel ?? inboxChannelSlug(order.source), ...(order.alsoChannels ?? [])])];
 }
 const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 export function parseOrderCitations(body: string): string[] {
@@ -141,7 +163,7 @@ export async function readOrderTrace(opts: { runsDir?: string; now?: () => numbe
     ...(inbox.tailTruncated === true ? { inboxTailTruncated: true as const } : {}),
     orders: inbox.entries.flatMap(entry => {
       const key = orderKey(entry.at);
-      return key ? [{ at: entry.at, source: entry.source, ...(entry.alsoChannels ? { alsoChannels: entry.alsoChannels } : {}), ...(entry.requestId !== undefined ? { requestId: entry.requestId } : {}), key, jobs: [] }] : [];
+      return key ? [{ at: entry.at, source: entry.source, ...(entry.channel !== undefined ? { channel: entry.channel } : {}), ...(entry.alsoChannels ? { alsoChannels: entry.alsoChannels } : {}), ...(entry.requestId !== undefined ? { requestId: entry.requestId } : {}), key, jobs: [] }] : [];
     }),
   };
   const files: Array<{ path: string; id: string; mtime: number }> = [];
@@ -236,7 +258,12 @@ export async function readOrderTrace(opts: { runsDir?: string; now?: () => numbe
       if (state === 'queued' && lane === null) lane = queued.lanes.get(file.id) ?? null;
       for (const order of result.orders) {
         if (!cached.keys.includes(order.key) || order.jobs.some(job => job.id === file.id)) continue;
-        if (cached.channel !== null && order.source.toLowerCase() !== cached.channel) continue;
+        // A channel-hinted prompt covers only orders seen on that channel —
+        // decided on the order's channel set, never the display `source`:
+        // channel-line sources carry the entry id (`slack (slack-abc…)`),
+        // so a source-string compare could never match and every hinted
+        // prompt silently failed to cover the orders it named.
+        if (cached.channel !== null && !orderChannelSet(order).includes(cached.channel)) continue;
         order.jobs.push({ id: file.id, lane, state, url: publish?.url ?? merges.get(file.id) ?? null, ...(endedEmpty !== undefined ? { endedEmptyAt: endedEmpty } : {}) });
       }
     } catch { result.sources.prompts = 'degraded'; }

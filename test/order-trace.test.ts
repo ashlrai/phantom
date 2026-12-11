@@ -89,6 +89,38 @@ it('reports degraded inbox coverage when the tail read truncates older entries',
   // never a silently complete read nor a dropped projection.
   expect(trace.orders.map(o => o.key)).toEqual(['10-31 00:13']);
 });
+it('records each order\'s channel and lets a channel-hinted prompt cover only orders seen there', async () => {
+  root = await mkdtemp(join(tmpdir(), 'order-trace-'));
+  await mkdir(join(root, 'leader'));
+  await mkdir(join(root, 'queue', 'prompts'), { recursive: true });
+  // Two channel-line orders share one minute key on different channels, a
+  // third carries an [also:] attribution, and a legacy heading order has no
+  // recorded slug — its display source still implies one.
+  await writeFile(join(root, 'leader', 'MASON-INBOX.md'),
+    '2026-10-31T04:13:00Z [src:slack id:slack-deadbeef] Slack order\n' +
+    '2026-10-31T04:13:30Z [src:desktop id:desk-cafebabe] Desktop order\n' +
+    '2026-10-31T05:13:00Z [src:slack id:slack-feedface] [also:telegram] Dual order\n' +
+    '## 2026-10-30 23:49 ET (Mason, Phantom desktop) PRIORITY P0\nLegacy desktop order\n');
+  await writeFile(join(root, 'queue', 'prompts', 'RQ-FAKE-SLACK.md'),
+    "Serves Mason's Oct 31 00:13 order on slack.");
+  await writeFile(join(root, 'queue', 'prompts', 'RQ-FAKE-LEGACY.md'),
+    "Serves Mason's Oct 30 23:49 order on desktop.");
+  await writeFile(join(root, 'queue', 'prompts', 'RQ-FAKE-DUAL.md'),
+    "Serves Mason's Oct 31 01:13 order on telegram.");
+  const trace = await readOrderTrace({ runsDir: root });
+  const byChannel = (c: string) => trace.orders.find(o => o.channel === c && o.key === '10-31 00:13');
+  const slack = byChannel('slack');
+  const desk = byChannel('desktop');
+  const dual = trace.orders.find(o => o.key === '10-31 01:13');
+  const legacy = trace.orders.find(o => o.key === '10-30 23:49');
+  expect(slack?.jobs.map(j => j.id)).toEqual(['RQ-FAKE-SLACK']);
+  expect(desk?.jobs).toEqual([]);
+  expect(dual?.channel).toBe('slack');
+  expect(dual?.alsoChannels).toEqual(['telegram']);
+  expect(dual?.jobs.map(j => j.id)).toEqual(['RQ-FAKE-DUAL']);
+  expect(legacy?.channel).toBeUndefined();
+  expect(legacy?.jobs.map(j => j.id)).toEqual(['RQ-FAKE-LEGACY']);
+});
 it('keeps all inbox entries and valid publishes alongside malformed metrics', async () => {
   await fixture();
   await writeFile(join(root, 'leader', 'MASON-INBOX.md'), Array.from({ length: 25 }, (_, i) =>
