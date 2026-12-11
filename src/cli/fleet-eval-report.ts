@@ -14,11 +14,16 @@ import {
   buildFleetEvalReport,
   formatFleetEvalReport,
   DEFAULT_EVAL_DAYS,
+  FLEET_EVAL_REPORT_SCHEMA,
   MAX_EVAL_DAYS,
   type EvalReportJobsRead,
   type FleetEvalReport,
 } from '../core/fleet/eval-report.js';
-import { buildProofOutcomeReport, formatProofOutcomeReport } from '../core/fleet/proof-outcome-join.js';
+import {
+  buildProofOutcomeReport,
+  FLEET_PROOF_OUTCOMES_SCHEMA,
+  formatProofOutcomeReport,
+} from '../core/fleet/proof-outcome-join.js';
 import { readPostMergeObservations, type PostMergeObservationReadResult } from '../core/fleet/post-merge-observations.js';
 import { readLedgerTail } from '../core/router/outcomes.js';
 import { readOutsidePrCommunitySeats, type OutsidePrCommunitySeatsRead } from '../core/router/community-seats.js';
@@ -184,7 +189,7 @@ export async function cmdFleetEvalReport(args: string[], deps: FleetEvalReportDe
     process.stderr.write(`${usage}\n`);
     return 2;
   }
-  return runEvalReport(parsed, deps, (report) =>
+  return runEvalReport(parsed, deps, FLEET_EVAL_REPORT_SCHEMA, (report) =>
     parsed.json ? `${JSON.stringify(report)}\n` : `${formatFleetEvalReport(report)}\n`);
 }
 
@@ -196,7 +201,7 @@ export async function cmdFleetProofOutcomes(args: string[], deps: FleetEvalRepor
     return 2;
   }
   const resultsDir = parsed.resultsDir ?? join(homedir(), '.ashlr-runs');
-  return runEvalReport(parsed, deps, (report) => {
+  return runEvalReport(parsed, deps, FLEET_PROOF_OUTCOMES_SCHEMA, (report) => {
     const joined = buildProofOutcomeReport(report, resultsDir);
     return parsed.json ? `${JSON.stringify(joined)}\n` : `${formatProofOutcomeReport(joined)}\n`;
   });
@@ -216,6 +221,7 @@ Missing or unreadable proof is reported as such, never guessed.
 async function runEvalReport(
   parsed: Parsed,
   deps: FleetEvalReportDeps,
+  schema: string,
   render: (report: FleetEvalReport) => string,
 ): Promise<number> {
   const jobsPath = parsed.jobs ?? join(homedir(), '.ashlr-runs', 'metrics', 'jobs.jsonl');
@@ -237,6 +243,13 @@ async function runEvalReport(
     ? (deps.observations ?? readPostMergeObservations)()
     : null;
   if (jobsText === null && prsTexts.length === 0 && !observations?.observations.length) {
+    // --json still answers with the report envelope: the same schema the
+    // success path emits, readOnly and an error reason, so a script never
+    // parses prose on stderr for the failure verdict — the contract the
+    // queue-* and lane-* report families already keep.
+    if (parsed.json) {
+      process.stdout.write(`${JSON.stringify({ schema, readOnly: true, error: 'no eval-report inputs available' })}\n`);
+    }
     process.stderr.write('error: no eval-report inputs available (jobs ledger unreadable, no --prs export, observation ledger empty)\n');
     return 1;
   }
