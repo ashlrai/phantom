@@ -62,7 +62,7 @@ export function laneClassShare(input: string | readonly unknown[], hours = 3, no
       if (row.event === 'outcome' && state === 'MERGED') group.merged.add(row.url);
     }
   }
-  return { schema: 'fleet.class-share.v1', hours, generatedAt: new Date(now).toISOString(), malformed,
+  return { schema: 'fleet.class-share.v1', readOnly: true, hours, generatedAt: new Date(now).toISOString(), malformed,
     rows: [...groups.values()].map(g => ({ ...g.result, launches: g.launches.size, tokens_total: [...g.tokens.values()].reduce((a, b) => a + b, 0), prs_opened: g.opened.size, prs_merged: g.merged.size }))
       .sort((a, b) => a.lane.localeCompare(b.lane) || a.class.localeCompare(b.class)) };
 }
