@@ -12,7 +12,12 @@ export interface LaneClassShare {
 export function classifyLaneJob(id: string): LaneJobClass {
   if (/^RQ-FIXUP(?:-|$)/.test(id) || /^FIXUP(?:-|$)/.test(id) || /^RQ-PREFLIGHT(?:-|$)/.test(id)) return 'fixup';
   if (/^RQ-PHX(?:-|$)/.test(id)) return 'phx';
-  if (/^RQ-FILL-\d+$/.test(id) || /^RQ-[A-Z]+\d+A\d{8}Q8$/.test(id)) return 'filler';
+  // The A<digits>Q8 stamp takes any digit run — a date (A20261031) or a
+  // time/sequence (A111623, A103123, A11180) — the same shape slot-yield's
+  // canonical FILLER_ID (`RQ-<letters><digits>A<digits>Q8`) matches. Kept
+  // inline rather than imported: this module stays a zero-dependency pure
+  // projection the isomorphic web-ui models can import; mirror FILLER_ID.
+  if (/^RQ-FILL-\d+$/.test(id) || /^RQ-[A-Z]+\d+A\d+Q8$/.test(id)) return 'filler';
   return 'other';
 }
 
