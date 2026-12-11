@@ -7,9 +7,11 @@
  * documented local state under the runs dir (`~/.ashlr-runs`, or
  * ASHLR_RUNS_DIR / the injected runsDir):
  *
- *   queue/ready.tsv        waiting jobs: `job repo lane tier prompt-path`,
- *                          plus PARKED-DEP[.lane] status-first and lane-column
- *                          parked dialects (restock.py / dispatchd.py).
+ *   queue/ready.tsv        waiting jobs: `job repo lane tier prompt-path`
+ *                          (empty lane = lane-open supply), plus status-first
+ *                          READY and PARKED-DEP[.lane] dialects and the
+ *                          lane-column parked dialect (restock.py /
+ *                          dispatchd.py / tolerant exports).
  *   queue/claimed.tsv      restock claim receipts `job lane tier HH:MM epoch`.
  *   queue/precheck-parked.json  precheck park state {job:{retry_at}}.
  *   queue/status.json      dispatcher snapshot (last_tick, paused).
@@ -47,6 +49,7 @@ import { scrubSecrets } from '../util/scrub.js';
 import { parsePublishResult } from './job-state.js';
 import { listLiveWorkers, type ListLiveWorkersOptions } from './runs-live-workers.js';
 import { ledgerAtMs, ledgerEventName, ledgerJobId, ledgerPrUrl } from './empty-cause.js';
+import { KNOWN_STATUSES, readySpecCell, resolveReadyMarketRow } from './unfed-market.js';
 
 // ---------------------------------------------------------------------------
 // Public types — the fleet.sessions.v1 wire shape.
@@ -307,7 +310,8 @@ function validQueuedFields(job: string, repo: string, lane: string, tier: string
 /**
  * Parse one ready.tsv line into a queued session row, or null when the row
  * is not a dispatchd launchable/parked record (comments, headers, kv rows,
- * malformed cells). The prompt-path cell is never retained.
+ * malformed cells, non-waiting lifecycle statuses). The prompt-path cell is
+ * never retained.
  */
 export function parseReadySessionLine(line: string): ReadySessionRow | null {
   const cells = line.replace(/\r$/, '').split('\t');
@@ -325,6 +329,21 @@ export function parseReadySessionLine(line: string): ReadySessionRow | null {
     return { job, repo: cleanField(repo), lane: cleanField(lane), tier: cleanField(tier), parked: leadParked };
   }
 
+  // Status-first waiting dialect: KNOWN_STATUSES first cell means the row
+  // carries a status column, never a job id — the same pre-filter
+  // countReady/readyMarketLine apply. Only READY marks waiting supply (the
+  // lane-console rule); every other status is a lifecycle record, not a
+  // queued session. Column order matches the status-first parked dialect:
+  // status job lane tier repo prompt, with an empty lane cell lane-open.
+  const status = first.trim().toUpperCase();
+  if (KNOWN_STATUSES.has(status)) {
+    if (status !== 'READY' || cells.length < 6) return null;
+    const [job, lane, tier, repo] = [cells[1]!, cells[2]!, cells[3]!, cells[4]!];
+    if (!JOB_ID.test(job) || !REPO_ID.test(repo) || !TIERS.has(tier)) return null;
+    if (lane !== '' && (!LANE_ID.test(lane) || parkedReason(lane) !== null)) return null;
+    return { job, repo: cleanField(repo), lane: lane === '' ? null : cleanField(lane), tier: cleanField(tier), parked: null };
+  }
+
   // Lane-column parked dialect: job repo PARKED-DEP[.lane] tier prompt
   const laneParked = parkedReason(cells[2]);
   if (laneParked !== null) {
@@ -334,10 +353,27 @@ export function parseReadySessionLine(line: string): ReadySessionRow | null {
     return { job, repo: cleanField(repo), lane: lane === null ? null : cleanField(lane), tier: cleanField(tier), parked: laneParked };
   }
 
-  // Normal dialect: job repo lane tier prompt
-  const [job, repo, lane, tier] = [cells[0]!, cells[1]!, cells[2]!, cells[3]!];
-  if (!validQueuedFields(job, repo, lane, tier)) return null;
-  return { job, repo: cleanField(repo), lane: cleanField(lane), tier: cleanField(tier), parked: null };
+  // Dispatcher ready row: job repo lane-hint-or-empty tier prompt
+  // [requirements]. The lane cell may be empty — lane-open supply the market
+  // launches on any capable lane — and a requirements cell's preferred_lane
+  // wins over the column exactly like work_market.requirements (explicit
+  // null is the open hint). Spec-less rows resolve the lane column directly;
+  // router-queue.md `(attrs)` envelopes are a supply-attribution input this
+  // inventory does not read. The row's own job/repo/tier cells keep this
+  // reader's tolerant checks ('low' tier rows are honest queue entries the
+  // market's tier table does not name); a spec the market would reject makes
+  // the row dead work, never a waiting session.
+  const [job, repo, tier] = [cells[0]!, cells[1]!, cells[3]!];
+  if (!JOB_ID.test(job) || !REPO_ID.test(repo) || !TIERS.has(tier)) return null;
+  let spec: Record<string, unknown> | null = null;
+  if (cells.length > 5) {
+    const cell = readySpecCell(cells[5]!);
+    if (cell === 'invalid' || cell === null) return null;
+    spec = cell;
+  }
+  const resolved = resolveReadyMarketRow(cells, spec ?? {});
+  if (resolved === null) return null;
+  return { job, repo: cleanField(repo), lane: resolved.hint === null ? null : cleanField(resolved.hint), tier: cleanField(tier), parked: null };
 }
 
 // ---------------------------------------------------------------------------
