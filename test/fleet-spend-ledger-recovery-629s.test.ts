@@ -109,6 +109,17 @@ describe('fleet spend-ledger (recovered from #5952)', () => {
       expect(r.code).toBe(2);
       expect(r.err).toContain('Usage: phm fleet spend-ledger');
     }
+    // --json usage refusals answer with the report envelope on stdout, read
+    // off raw argv so --json can sit after the flag that fails.
+    for (const args of [['--file', file, '--bogus', '--json'], ['--json'], ['--file', 'relative.jsonl', '--json'], ['--file', '--json']]) {
+      const r = await run(args);
+      expect(r.code).toBe(2);
+      expect(JSON.parse(r.out)).toEqual({
+        schema: 'fleet.spend-ledger.v1', readOnly: true,
+        error: 'Usage: phm fleet spend-ledger --file <absolute-jsonl-path> [--json]',
+      });
+      expect(r.err).toContain('Usage: phm fleet spend-ledger');
+    }
     await run(['--file', file, '--json']);
     expect(readFileSync(file, 'utf8')).toBe(before);
     expect(statSync(file).mtimeMs).toBe(mtime);

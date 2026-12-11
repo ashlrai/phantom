@@ -131,7 +131,14 @@ describe('phm fleet burn', () => {
     expect(String(log.mock.calls[0]![0]).split('\n')[0]).toBe('Claude usage is unknown: no usage reading.');
     expect(await cmdFleetBurn(['--json'], { read })).toBe(0);
     expect(JSON.parse(String(log.mock.calls[1]![0])).schema).toBe('usage.burn.v1');
+    log.mockClear();
     expect(await cmdFleetBurn(['--pool', 'codex'], { read })).toBe(2);
+    expect(log).not.toHaveBeenCalled();
+    // A --json usage refusal answers with the report envelope on stdout.
+    expect(await cmdFleetBurn(['--pool', 'codex', '--json'], { read })).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+      schema: 'usage.burn.v1', readOnly: true, error: 'Usage: phm fleet burn [--pool claude] [--json]',
+    });
     expect(await cmdFleetBurn(['--help'], { read })).toBe(0);
     log.mockRestore(); err.mockRestore();
   });

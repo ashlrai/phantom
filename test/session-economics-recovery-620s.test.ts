@@ -103,8 +103,19 @@ describe('fleet session-economics CLI (exported handler)', () => {
 
   it('exits 2 on missing or unknown arguments', async () => {
     expect(await cmdFleetSessionEconomics([])).toBe(2);
-    expect(await cmdFleetSessionEconomics(['--input', '--json'])).toBe(2);
     expect(await cmdFleetSessionEconomics(['--input', 'x.json', '--bogus'])).toBe(2);
+    expect(out()).toBe('');
+    // A --json usage refusal answers with the report envelope on stdout,
+    // read off raw argv so --json can sit after the flag that fails.
+    expect(await cmdFleetSessionEconomics(['--input', '--json'])).toBe(2);
+    expect(JSON.parse(out())).toMatchObject({ schema: 'fleet.session-economics.v1', readOnly: true });
+    log.mockClear();
+    expect(await cmdFleetSessionEconomics(['--bogus', '--json'])).toBe(2);
+    expect(JSON.parse(out())).toEqual({
+      schema: 'fleet.session-economics.v1', readOnly: true,
+      error: 'Usage: phm fleet session-economics --input <snapshot.json> [--json]',
+    });
+    expect(errOut()).toContain('Usage: phm fleet session-economics');
   });
 
   it('fails with sanitized fixed errors for malformed, invalid or oversized input, never echoing content', async () => {
