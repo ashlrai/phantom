@@ -1,7 +1,7 @@
 /** Thin argv adapter for the unified agent bus (src/core/agents/bus-unified.ts). Exit 0 ok, 1 refused, 2 usage. */
 import { isAbsolute } from 'node:path';
 import {
-  agentChannelNameSchema, agentIdentityRunsOnProvider, BUS_CLIS, createAgentChannel, joinAgentChannel, leaveAgentChannel, readAgentRegistry, registerAgentIdentity,
+  agentChannelNameSchema, agentIdentityRunsOnCli, agentIdentityRunsOnProvider, BUS_CLIS, createAgentChannel, joinAgentChannel, leaveAgentChannel, readAgentRegistry, registerAgentIdentity,
   type BusCli, type BusProvider,
 } from '../core/agents/bus-identity.js';
 import {
@@ -42,7 +42,7 @@ import { seatParticipants } from '../core/bots/seats.js';
 export const AGENTS_BUS_UNIFIED_VERBS = new Set(['id', 'dm', 'post', 'channel', 'handoff', 'wake', 'send', 'inbox', 'follow', 'wakes', 'hops', 'show', 'thread', 'adapters', 'claim', 'work', 'status', 'dead-letters']);
 
 export const AGENTS_BUS_UNIFIED_HELP = `ashlr agents bus id register [<handle>] [--cli <cli>] [--provider <p>] [--model <m>] [--alias <label>]... [--display <name>]
-ashlr agents bus id list [--provider <p>] [--frame <cli>]
+ashlr agents bus id list [--provider <p>] [--cli <cli>] [--frame <cli>]
 ashlr agents bus id show [<ref>] [--frame <cli>]
 ashlr agents bus dm --to <agent> --text <text> [--kind note|context] [--from <agent>] [--priority P0..P3] [--thread <t>] [--ref <ref>]... [--reply-to <id>] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus post --to <label> --text <text> [--kind note|context] [--from <agent>] [--priority P0..P3] [--thread <t>] [--ref <ref>]... [--reply-to <id>] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
@@ -1802,11 +1802,21 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         throw new UsageError(`--provider must be one of ${PROVIDERS.join(', ')}.`);
       }
       const provider = providerArg as BusProvider | undefined;
+      const cliArg = one('--cli');
+      if (cliArg !== undefined && !(BUS_CLIS as readonly string[]).includes(cliArg)) {
+        throw new UsageError(`--cli must be one of ${BUS_CLIS.join(', ')}.`);
+      }
+      const cli = cliArg as BusCli | undefined;
       const read = readAgentRegistry(options);
       if (read.status !== 'ok') return finish(read, '');
       const roster = await seatParticipants();
-      const identities = provider === undefined ? read.registry.identities
-        : read.registry.identities.filter(identity => agentIdentityRunsOnProvider(identity, provider));
+      // --provider narrows identities and seat participants alike (both carry
+      // a provider); --cli narrows only identities — a seat participant has
+      // no cli to match, so it stays as unfiltered context like the channels
+      // the roster always lists. Both compose conjunctively on identities.
+      const identities = read.registry.identities
+        .filter(identity => (provider === undefined || agentIdentityRunsOnProvider(identity, provider)) &&
+          (cli === undefined || agentIdentityRunsOnCli(identity, cli)));
       const participants = provider === undefined ? roster
         : roster.filter(participant => participant.provider === provider);
       const lines = [
@@ -1814,8 +1824,9 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         ...participants.map(p => `${p.participantId.padEnd(16)} ${p.provider}  seat=${p.status}`),
       ];
       const payload = { status: 'ok', identities, channels: read.registry.channels, participants,
-        ...(provider === undefined ? {} : { provider }) };
-      const shown = lines.length ? lines : [provider === undefined ? 'No identities registered.' : `No agents on provider ${provider}.`];
+        ...(provider === undefined ? {} : { provider }), ...(cli === undefined ? {} : { cli }) };
+      const filters = [provider === undefined ? '' : ` provider ${provider}`, cli === undefined ? '' : ` cli ${cli}`].join('');
+      const shown = lines.length ? lines : [filters === '' ? 'No identities registered.' : `No agents on${filters}.`];
       const framed = frame === undefined ? undefined : frameBusIdentities(frame as BusCli, shown);
       out(json ? JSON.stringify(framed === undefined ? payload : { ...payload, framed })
         : framed ?? shown.join('\n'));

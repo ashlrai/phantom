@@ -7683,6 +7683,10 @@ runs on the provider — the whole card stays, never a narrowed runtime list —
 so an identity that ran on several providers answers under each; seat
 participants match on their own `provider` field and registry channels stay
 unfiltered context),
+`agentIdentityRunsOnCli(identity, cli)` (the `phm agents bus id
+list --cli` read predicate: true when any runtime the identity recorded ran
+on the CLI — the same whole-card rule — while seat participants carry no
+cli and stay unfiltered context beside the channels),
 `agentIdentityKeys(options?)`, `agentAddressMatcher(identityOf, label)`,
 `agentRefAddressMatcher(ref, registry, identityOf?)` (the read-filter
 predicate every caller-supplied agent ref shares — `inbox`/`channel read`
