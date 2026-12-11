@@ -23,7 +23,10 @@
  * backlog, org outbox, the subagent record
  * store, the stigmergy trail store, the dispatch→bus mirror lag, channel
  * adapters, the owner-channel bridge health verdicts, the resumable
- * agent-session store's retained/rescheduling/degraded counts and the
+ * agent-session store's retained/rescheduling/degraded counts, the
+ * Comms role's store health (pending depths, ledger depths, the
+ * approvals verdict, the last completed pass and per-store damaged-row
+ * counts) and the
  * outbound send gate — had to shell out to
  * `phm agents bus status` or reach for the isolated fleet server.
  *
@@ -65,7 +68,7 @@ export interface AgentBusStatusDeps {
   /** The shared probe read — sync or async; the default is the
    * `readUnifiedBusStatusWithChannelHealth` composition `phm agents bus
    * status` serves, so this tool and the CLI report the same sections
-   * including `channelHealth` and `agentSessions`. A synchronous
+   * including `channelHealth`, `agentSessions` and `commsAgent`. A synchronous
    * `readUnifiedBusStatus`
    * substitute stays assignable: its result simply lacks the optional
    * sections, the same absent-section contract the sync read keeps. */

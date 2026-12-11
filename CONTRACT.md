@@ -9103,6 +9103,31 @@ formula; counts only, never session ids, agent identities, queue job
 ids or error text; a verified-missing store reports real zeros,
 `'unavailable'` with null counts when the census cannot inspect the
 store, a throwing or malformed census degrading only this section),
+and — on the same async composition, absent on the synchronous read —
+the Comms role's store health (`commsAgent`: the same `commsStatus`
+read `phm comms-agent status` and `fleet_comms_agent_status` serve,
+run over the probe's `runsRoot` runs dir — `commsRunsRoot` resolving
+`options.runsRoot`, else `ASHLR_RUNS_DIR` or `~/.ashlr-runs` — so the
+unified inbox's comms sources, `phm comms-agent` verbs and this probe
+can never disagree about whether the role's passes complete or its
+stores are sick; `inbox`/`drafts` the pending depths awaiting a pass
+and the owner, `sendsLogged`/`ownerNotices` the send-log and
+owner-notice ledger depths, `standingApprovals` the send gate's trust
+verdict — `accepted`, the fixed `reason` code and the config counts,
+never approval or owner handles — `lastRun` the newest completed
+pass's `at`/`lane`/`laneReason`/triage/send-outcome summary with
+`source` 'missing' on a verified-empty journal, 'available' carrying
+the record and 'unavailable' when the journal cannot be read or holds
+no readable record — a pass may have run, the answer is unknown,
+never reported as never-ran — the per-message triage `summaries`
+staying with `phm comms-agent runs` since they are mail-derived text,
+and `skipped` each tolerant store's damaged-row count, null per store
+when it could not be read; every count null when its store cannot be
+read — unknown stays unknown, never an invented zero; 'available'
+means the status read completed with per-field nulls still marking
+unreadable stores, 'unavailable' means the read itself could not
+complete — a throwing, non-object or malformed-field read degrading
+only this section),
 and — as a
 verdict over the claim journal and
 coordination table rather than another dependency — the claim-store drift
@@ -9127,22 +9152,31 @@ See [Unified bus](docs/AGENT-BUS.md#unified-bus-identities-dms-channels-handoffs
 `src/core/agents/bus-status-channels.ts`: `readUnifiedBusStatusWithChannelHealth(options?,
 deps?)` is the async composition the `agents bus status` verb and both
 bus-status MCP tools serve — the synchronous `readUnifiedBusStatus` probe
-plus the `channelHealth` and `agentSessions` sections merged on top, the
+plus the `channelHealth`, `agentSessions` and `commsAgent` sections
+merged on top, the
 health read resolved under the probe's
 `runsRoot` runs dir and `now` clock exactly as the unified inbox's
-`channel-health` source resolves them and the session census under the
+`channel-health` source resolves them, the session census under the
 probe's `agentSessions.dir` override exactly as `work mine`'s
 agentSessions section and the unified inbox agent-sessions source
-resolve theirs; the two async reads run independently so one section's
-failure degrades only its own verdict. Both sections are optional on
+resolve theirs, and the comms status read under
+`commsRunsRoot(options.runsRoot)` — the same runs root `phm
+comms-agent` verbs and the unified inbox's comms sources resolve;
+the three async reads run independently so one section's
+failure degrades only its own verdict. All three sections are optional on
 `UnifiedBusStatus`: the synchronous read leaves them absent rather than
 reporting sections it never read — the same optional-section contract
 `work mine`'s async-only reads keep — and a thrown or malformed health
 read degrades `channelHealth` to `source:'unavailable'` with
 `channels: null`, a thrown, unavailable or malformed census degrading
-`agentSessions` to `source:'unavailable'` with null counts, rather than
+`agentSessions` to `source:'unavailable'` with null counts, and a
+thrown, non-object or malformed comms status read degrading
+`commsAgent` to `source:'unavailable'` with null fields — per-field
+coercion keeping a bad count or verdict null rather than invented —
+rather than
 failing the probe, so the composition never throws either.
-`deps.channelHealth` and `deps.agentSessions` inject the two reads for
+`deps.channelHealth`, `deps.agentSessions` and `deps.commsAgent` inject
+the three reads for
 tests; production callers
 pass only `options`.
 
