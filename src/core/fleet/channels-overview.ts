@@ -24,6 +24,7 @@ import { loadConfigReadOnlyStrict } from '../config.js';
 import { readEmailDropConfig } from '../comms/email-drop-config.js';
 import { imessageAllowlist } from '../integrations/imessage.js';
 import { buildSlackBridgeStatus } from '../agents/slack-status.js';
+import { readSlackSendReceipts } from '../agents/slack-send-receipts.js';
 import { redactEmails, redactHomePaths } from '../util/scrub.js';
 import { createRemoteDeviceStore } from '../web/remote-device-store.js';
 import { RECEIVER_CHANNELS, type ReceiverChannel } from './channel-envelope.js';
@@ -87,6 +88,17 @@ export interface ChannelFacts {
    * latest. Absent means the receipt coverage was complete (or the read
    * never ran — test fixtures). */
   outboundReceiptsPartial?: true;
+  /**
+   * Slack outbound sends still unconfirmed — send-store `attempted` receipts,
+   * folded from the same `readSlackSendReceipts` read `phm channels slack
+   * status` counts as `uncertainSends` and the unified inbox `slack-sends`
+   * source itemizes, so the three surfaces can never disagree. 'unknown'
+   * when the store read degraded or could not run: skipped or structurally
+   * damaged rows leave coverage unproven, and a floor never passes as the
+   * count. Absent when the reader did not measure it (test fixtures) — the
+   * row then stays 'unknown'.
+   */
+  slackPendingOutbound?: Unknowable<number>;
   verified: { email: Unknowable<number>; mobile: Unknowable<number>; slack: Unknowable<number>; imessage: Unknowable<number> };
   emailConfig: 'ok' | 'missing' | 'invalid';
   /**
@@ -155,12 +167,13 @@ function lastOutboundAcross(facts: ChannelFacts, channel: ReceiverChannel, dedic
  * Queued outbound on the channel's `phm channels status` ledger — the same
  * `ChannelsStatus` read this overview already folds in for `received` and
  * `lastSeenAt`, so the count costs no extra IO. 'unknown' when the ledger
- * has no row for the channel (Slack is a relay channel outside
- * INBOUND_CHANNELS and keeps its unconfirmed send attempts on a different
- * ledger — `phm channels slack status`) or when the row's own pending read
- * could not prove a count; never a guessed 0.
+ * has no row for the channel or when the row's own pending read could not
+ * prove a count; never a guessed 0. Slack is a relay channel outside
+ * INBOUND_CHANNELS: its unconfirmed send attempts live on the transport
+ * send store instead, which the reader folds into `slackPendingOutbound`.
  */
 function pendingOutboundOf(facts: ChannelFacts, channel: ReceiverChannel): Unknowable<number> {
+  if (channel === 'slack') return facts.slackPendingOutbound ?? 'unknown';
   return facts.status.channels.find((r) => r.kind === channel)?.pendingOutbound ?? 'unknown';
 }
 
@@ -457,6 +470,14 @@ export function createDefaultChannelsReader(opts: DefaultChannelsReaderOptions =
     }
 
     const slackStatus = await settle(() => buildSlackBridgeStatus({ runsDir }));
+    // The send store `phm channels slack status` counts `uncertainSends`
+    // from — the same bounded read, so this row's pendingOutbound can never
+    // disagree with it. A degraded read (skipped or damaged rows) proves no
+    // count: 'unknown', never a floor passed off as the total.
+    const slackSends = await settle(() => readSlackSendReceipts({}));
+    const slackPendingOutbound: Unknowable<number> = slackSends === 'unknown' || slackSends.state === 'degraded'
+      ? 'unknown'
+      : slackSends.receipts.filter((r) => r.state === 'attempted').length;
     const imessageHandle = typeof cfg.comms?.imessageHandle === 'string' ? cfg.comms.imessageHandle : '';
     const telegramChat = typeof cfg.comms?.telegram?.chatId === 'string' ? cfg.comms.telegram.chatId : '';
     // The detailed read carries the tail coverage: a truncated or damaged
@@ -473,6 +494,7 @@ export function createDefaultChannelsReader(opts: DefaultChannelsReaderOptions =
       relay,
       outboundAt: delivered.latest,
       ...(delivered.truncated || delivered.skipped > 0 ? { outboundReceiptsPartial: true as const } : {}),
+      slackPendingOutbound,
       verified: {
         email: await settle(() => emailPairedCount(runsDir)),
         mobile: await settle(opts.mobileDevices ?? (() => createRemoteDeviceStore().list().filter((d) => d.revokedAt === null).length)),
