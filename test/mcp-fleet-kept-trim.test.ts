@@ -62,7 +62,12 @@ describe('fleet_kept', () => {
   });
 });
 
+/** Sixty seconds after TICK: inside the two-minute freshness window. */
+const TICK = '2026-12-10T12:00:00.000Z';
+const TEST_NOW = Date.parse(TICK) + 60_000;
 const trimStatus = JSON.stringify({
+  schema: 'dispatchd.status.v1',
+  last_tick: TICK,
   admission: { running: 4, cap: 4 },
   lanes: {
     'fake-starved': { running: 0, target: 2, queued: 3, held: false },
@@ -77,11 +82,13 @@ const trimStatus = JSON.stringify({
 
 describe('fleet_trim', () => {
   it('flags a starved lane and a wasting lane with its SLOTS suggestion', async () => {
-    const out = await readFleetTrimTool({ readStatus: async () => trimStatus });
+    const out = await readFleetTrimTool({ readStatus: async () => trimStatus, now: TEST_NOW });
     expect(out).toMatchObject({
       schema: 'fleet.trim.v1', readOnly: true,
       flagged: [{ lane: 'fake-starved', flag: 'starved' }, { lane: 'fake-waster', flag: 'wastes' }],
       suggestions: [{ lane: 'fake-waster', from: 3, to: 2, line: 'SLOTS fake-waster 3 -> 2' }],
+      statusAsOf: TICK,
+      statusFresh: true,
     });
   });
 
