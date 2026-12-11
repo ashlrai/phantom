@@ -27,7 +27,7 @@ describe('fleet supply readTodos git prefilter', () => {
   it('emits the same candidates in walk order, including untracked and ignored files', async () => {
     const root = gitRepo({
       '.gitignore': 'src/ignored.ts\n',
-      'src/a.ts': '// TODO(owner): Fix a thing\nconst s = "// TODO(owner): fake";\n// TODO: no owner parens never matches\n// FIXME(owner): Repair the broken edge\n',
+      'src/a.ts': '// TODO(owner): Fix a thing\nconst s = "// TODO(owner): fake";\n// TODO: no owner parens never matches\n// FIXME(owner): Repair the broken edge\n// TODO(owner)/FIXME(owner) prose naming both markers is not work\n// TODO(owner)no-separator-after-paren\n',
       'src/b.ts': 'export const x = 1;\n',
       'src/deep/c.ts': '// TODO(other): Nested marker\n',
       'src/ignored.ts': '// TODO(owner): Ignored file marker\n',
@@ -37,7 +37,9 @@ describe('fleet supply readTodos git prefilter', () => {
       // Nothing is committed: --untracked still names every file, and the
       // .gitignore'd file stays a candidate through --no-exclude-standard,
       // exactly the set the directory walk reads. The FIXME(owner) line
-      // matches the same owner-attributed convention TODO(owner) does.
+      // matches the same owner-attributed convention TODO(owner) does. The
+      // last two a.ts lines name the markers in prose — `TODO(owner)` must
+      // be followed by ':' or whitespace, so they never emit.
       expect(await readTodos(root)).toEqual([
         { title: 'Fix a thing', source: 'src/a.ts:1' },
         { title: 'Repair the broken edge', source: 'src/a.ts:4' },
