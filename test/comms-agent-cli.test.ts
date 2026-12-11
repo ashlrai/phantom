@@ -1503,6 +1503,188 @@ describe('phm comms-agent', () => {
     }
   });
 
+  it('archive lists resolved mail newest-first with its live class and excerpt', async () => {
+    const runsDir = temp();
+    const row = (id: string, extra: Record<string, unknown> = {}) => ({
+      id, transport: 'email', from: 'ada@example.com', subject: `Subj ${id}`, body: `Body ${id}.`, ...extra,
+    });
+    // Append order is resolution order: bulk filed first, the replied-to
+    // message last — the page reverses it like runs and sends do.
+    await appendArchive(runsDir, row('bulk-1', { labels: ['bulk'], receivedAt: '2026-01-01T00:00:00.000Z' }));
+    await appendArchive(runsDir, row('replied-1', { receivedAt: '2026-01-02T00:00:00.000Z' }));
+    await appendArchive(runsDir, row('bot-1', { transport: 'imessage', from: '+15550001111', subject: '', body: 'automated', labels: ['bot'] }));
+
+    const out = capture();
+    expect(await cmdCommsAgent(['archive', '--dir', runsDir, '--json'])).toBe(0);
+    const listed = JSON.parse(out.lines.at(-1) ?? '{}') as {
+      ok: boolean; schema: string; archived: number; matched: number; truncated: boolean; skipped: number;
+      messages: Array<{ id: string; transport: string; from: string; subject: string; class: string; labels: string[]; receivedAt: string | null; excerpt: string; body?: string }>;
+    };
+    out.restore();
+    expect(listed.ok).toBe(true);
+    expect(listed.schema).toBe('comms-agent.archive.v1');
+    expect(listed.archived).toBe(3);
+    expect(listed.matched).toBe(3);
+    expect(listed.truncated).toBe(false);
+    expect(listed.skipped).toBe(0);
+    expect(listed.messages.map(row => row.id)).toEqual(['bot-1', 'replied-1', 'bulk-1']);
+    const byId = new Map(listed.messages.map(row => [row.id, row]));
+    // class is the live classification the owner file yields — bulk and bot
+    // keep their label classes, a replied-to person reads 'person'.
+    expect(byId.get('bulk-1')).toMatchObject({ class: 'bulk', transport: 'email', receivedAt: '2026-01-01T00:00:00.000Z' });
+    expect(byId.get('replied-1')).toMatchObject({ class: 'person' });
+    expect(byId.get('bot-1')).toMatchObject({ class: 'bot', transport: 'imessage', receivedAt: null });
+    expect(byId.get('replied-1')!.excerpt).toBe('Body replied-1.');
+    expect(byId.get('replied-1')!.body).toBeUndefined();
+  });
+
+  it('archive filters like inbox while archived keeps the verified depth', async () => {
+    const runsDir = temp();
+    const row = (id: string, extra: Record<string, unknown> = {}) => ({
+      id, transport: 'email', from: 'ada@example.com', subject: `Subj ${id}`, body: `Body ${id}.`, ...extra,
+    });
+    await appendArchive(runsDir, row('a-1', { receivedAt: '2026-01-01T00:00:00.000Z' }));
+    await appendArchive(runsDir, row('a-2', { transport: 'imessage', from: '+15550001111', subject: 'Second', body: 'beta body', labels: ['bulk'], receivedAt: '2026-01-02T00:00:00.000Z' }));
+    await appendArchive(runsDir, row('a-3', { from: 'bob@example.com', subject: 'Third', body: 'gamma body', receivedAt: '2026-01-03T00:00:00.000Z' }));
+    // A damaged row could be resolved mail: skipped names it, never silent.
+    writeFileSync(join(runsDir, 'comms-agent', 'archive.jsonl'), '{ not json\n', { flag: 'a', mode: 0o600 });
+
+    const page = async (args: string[]): Promise<{ archived: number; matched: number; truncated: boolean; skipped: number; ids: string[] }> => {
+      const out = capture();
+      expect(await cmdCommsAgent([...args, '--dir', runsDir, '--json'])).toBe(0);
+      const parsed = JSON.parse(out.lines.at(-1) ?? '{}') as {
+        archived: number; matched: number; truncated: boolean; skipped: number; messages: Array<{ id: string }>;
+      };
+      out.restore();
+      return { archived: parsed.archived, matched: parsed.matched, truncated: parsed.truncated, skipped: parsed.skipped, ids: parsed.messages.map(row => row.id) };
+    };
+    // archived counts verified rows only — the torn line is named in
+    // skipped, never folded into the depth or the page.
+    expect(await page(['archive'])).toEqual({ archived: 3, matched: 3, truncated: false, skipped: 1, ids: ['a-3', 'a-2', 'a-1'] });
+    expect(await page(['archive', '--transport', 'imessage'])).toMatchObject({ archived: 3, matched: 1, ids: ['a-2'] });
+    expect(await page(['archive', '--class', 'bulk'])).toMatchObject({ archived: 3, matched: 1, ids: ['a-2'] });
+    expect(await page(['archive', '--from', 'bob@example.com'])).toMatchObject({ archived: 3, matched: 1, ids: ['a-3'] });
+    expect(await page(['archive', '--id', 'a-1'])).toMatchObject({ archived: 3, matched: 1, ids: ['a-1'] });
+    expect(await page(['archive', '--contains', 'GAMMA'])).toMatchObject({ archived: 3, matched: 1, ids: ['a-3'] });
+    // matched is the filtered total before the cap and truncated marks the
+    // clipped page — a --limit slice never passes off as the whole view.
+    expect(await page(['archive', '--limit', '2'])).toMatchObject({ archived: 3, matched: 3, truncated: true });
+    const clipped = await page(['archive', '--limit', '2']);
+    expect(clipped.ids).toEqual(['a-3', 'a-2']);
+    // since/before window the feeder receivedAt stamp in one [since,
+    // before) window — the same rule inbox keeps, arrival not archive time.
+    expect(await page(['archive', '--since', '2026-01-02T00:00:00.000Z'])).toMatchObject({ matched: 2, ids: ['a-3', 'a-2'] });
+    expect(await page(['archive', '--before', '2026-01-02T00:00:00.000Z'])).toMatchObject({ matched: 1, ids: ['a-1'] });
+  });
+
+  it('archive reports an absent store as empty and an unreadable one as an error', async () => {
+    const runsDir = temp();
+    const empty = capture();
+    expect(await cmdCommsAgent(['archive', '--dir', runsDir, '--json'])).toBe(0);
+    expect(JSON.parse(empty.lines.at(-1) ?? '{}')).toMatchObject({ ok: true, archived: 0, matched: 0, messages: [] });
+    empty.restore();
+
+    // A directory where the journal belongs is unreadable, not empty.
+    mkdirSync(join(runsDir, 'comms-agent', 'archive.jsonl'), { recursive: true });
+    const bad = capture();
+    expect(await cmdCommsAgent(['archive', '--dir', runsDir, '--json'])).toBe(1);
+    const parsed = JSON.parse(bad.lines.at(-1) ?? '{}') as { ok: boolean; error: string };
+    bad.restore();
+    expect(parsed.ok).toBe(false);
+  });
+
+  it('archive rejects the filters that belong to other verbs', async () => {
+    const runsDir = temp();
+    // drafts-only selectors stay off archive; --frame is inbox/drafts-only —
+    // archive is a journal read like runs and sends.
+    expect(await cmdCommsAgent(['archive', '--status', 'sent', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['archive', '--to', 'ada@example.com', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['archive', '--message-id', 'mail-1', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['archive', '--frame', 'claude', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['archive', '--file', 'x.json', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['status', '--id', 'a-1', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['runs', '--class', 'bulk', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['sends', '--from', 'ada@example.com', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['archive', '--class', 'bogus', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['archive', '--transport', 'bogus', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['archive', '--limit', '0', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['archive', '--limit', '2.5', '--dir', runsDir, '--json'])).toBe(2);
+    expect(await cmdCommsAgent(['archive', '--since', 'bogus', '--dir', runsDir, '--json'])).toBe(2);
+  });
+
+  it('ashlr_comms_agent_archive serves the same read and refuses bad filters', async () => {
+    const runsDir = temp();
+    await appendArchive(runsDir, {
+      id: 'ar-person', transport: 'email', from: 'ada@example.com', subject: 'Hi', body: 'hello there', receivedAt: '2026-01-05T00:00:00.000Z',
+    });
+    await appendArchive(runsDir, {
+      id: 'ar-bulk', transport: 'email', from: 'news@example.com', subject: 'News', body: 'read more', labels: ['bulk'], receivedAt: '2026-01-01T00:00:00.000Z',
+    });
+    await appendArchive(runsDir, {
+      id: 'ar-unstamped', transport: 'imessage', from: '+15550001111', subject: 'No stamp', body: 'unstamped',
+    });
+    // A damaged row could be resolved mail: skipped names it, never silent.
+    writeFileSync(join(runsDir, 'comms-agent', 'archive.jsonl'), '{ not json\n', { flag: 'a', mode: 0o600 });
+
+    const previous = process.env.ASHLR_RUNS_DIR;
+    process.env.ASHLR_RUNS_DIR = runsDir;
+    try {
+      const text = (result: { content: Array<{ type: string; text?: string }> }): string =>
+        result.content.map(part => part.type === 'text' ? part.text ?? '' : '').join('');
+      const all = await callNativeTool('ashlr_comms_agent_archive', {});
+      expect(all.isError).toBeUndefined();
+      const parsed = JSON.parse(text(all)) as {
+        schema: string; archived: number; matched: number; truncated: boolean; skipped: number;
+        messages: Array<{ id: string; class: string; receivedAt: string | null }>;
+      };
+      expect(parsed.schema).toBe('comms-agent.archive.v1');
+      expect(parsed.archived).toBe(3);
+      expect(parsed.matched).toBe(3);
+      expect(parsed.truncated).toBe(false);
+      expect(parsed.skipped).toBe(1);
+      // Newest first — the same page `phm comms-agent archive` prints.
+      expect(parsed.messages.map(row => row.id)).toEqual(['ar-unstamped', 'ar-bulk', 'ar-person']);
+      expect(parsed.messages.find(row => row.id === 'ar-person')!.receivedAt).toBe('2026-01-05T00:00:00.000Z');
+      expect(parsed.messages.find(row => row.id === 'ar-unstamped')!.receivedAt).toBeNull();
+
+      const bulk = await callNativeTool('ashlr_comms_agent_archive', { class: 'bulk', contains: 'news', limit: 5 });
+      expect(bulk.isError).toBeUndefined();
+      const bulkParsed = JSON.parse(text(bulk)) as { matched: number; truncated: boolean; messages: Array<{ id: string }> };
+      expect(bulkParsed.matched).toBe(1);
+      expect(bulkParsed.messages.map(row => row.id)).toEqual(['ar-bulk']);
+
+      // id re-resolves a cited message id after resolution — the read
+      // `inbox --id` cannot serve once the row leaves pending.
+      const byId = await callNativeTool('ashlr_comms_agent_archive', { id: 'ar-person' });
+      expect(byId.isError).toBeUndefined();
+      const byIdParsed = JSON.parse(text(byId)) as { archived: number; matched: number; messages: Array<{ id: string }> };
+      expect(byIdParsed.archived).toBe(3);
+      expect(byIdParsed.matched).toBe(1);
+      expect(byIdParsed.messages.map(row => row.id)).toEqual(['ar-person']);
+
+      const windowed = await callNativeTool('ashlr_comms_agent_archive', { since: '2026-01-03T00:00:00.000Z' });
+      expect(windowed.isError).toBeUndefined();
+      expect((JSON.parse(text(windowed)) as { messages: Array<{ id: string }> }).messages.map(row => row.id)).toEqual(['ar-person']);
+
+      const clipped = await callNativeTool('ashlr_comms_agent_archive', { limit: 2 });
+      expect(clipped.isError).toBeUndefined();
+      const clippedParsed = JSON.parse(text(clipped)) as { matched: number; truncated: boolean; messages: unknown[] };
+      expect(clippedParsed.matched).toBe(3);
+      expect(clippedParsed.truncated).toBe(true);
+      expect(clippedParsed.messages).toHaveLength(2);
+
+      expect((await callNativeTool('ashlr_comms_agent_archive', { class: 'bogus' })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_archive', { since: 'bogus' })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_archive', { limit: 0 })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_archive', { transport: 'bogus' })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_archive', { status: 'sent' })).isError).toBe(true);
+      expect((await callNativeTool('ashlr_comms_agent_archive', { path: '/tmp/x' })).isError).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.ASHLR_RUNS_DIR;
+      else process.env.ASHLR_RUNS_DIR = previous;
+    }
+  });
+
   it('ashlr_comms_agent_runs serves the same paged journal read and refuses bad filters', async () => {
     const runsDir = temp();
     const record = (at: string, kept: number): CommsRunRecord => ({
@@ -1636,7 +1818,7 @@ describe('phm comms-agent', () => {
     }
   });
 
-  it('exposes status, drafts, inbox, runs, sends and run as native MCP tools', async () => {
+  it('exposes status, drafts, inbox, archive, runs, sends and run as native MCP tools', async () => {
     const runsDir = temp();
     const previous = process.env.ASHLR_RUNS_DIR;
     process.env.ASHLR_RUNS_DIR = runsDir;
@@ -1649,6 +1831,8 @@ describe('phm comms-agent', () => {
       expect(drafts.isError).toBeUndefined();
       const inbox = await callNativeTool('ashlr_comms_agent_inbox', {});
       expect(inbox.isError).toBeUndefined();
+      const archive = await callNativeTool('ashlr_comms_agent_archive', {});
+      expect(archive.isError).toBeUndefined();
       const runs = await callNativeTool('ashlr_comms_agent_runs', {});
       expect(runs.isError).toBeUndefined();
       const sends = await callNativeTool('ashlr_comms_agent_sends', {});

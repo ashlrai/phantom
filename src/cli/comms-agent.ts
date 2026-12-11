@@ -1,6 +1,7 @@
 /**
  * `phm comms-agent status|run|drafts [--status pending|sent|all] [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--id <draft-id>] [--message-id <inbox-message-id>] [--limit <1..200>] [--json]`.
  * `phm comms-agent inbox [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <n>] [--frame <cli>] [--json]`.
+ * `phm comms-agent archive [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <n>] [--json]`.
  * `phm comms-agent runs [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..200>] [--json]`.
  * `phm comms-agent sends [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..200>] [--dir <runs>] [--json]`.
  * `phm comms-agent intake --file <path|-> [--dir <runs>] [--json]`.
@@ -10,7 +11,7 @@ import { dirname, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import {
   COMMS_DRAFTS_CONTAINS_MAX, COMMS_DRAFTS_LIMIT_MAX, COMMS_DRAFTS_TO_MAX, COMMS_DRAFT_STATUSES,
-  COMMS_INBOX_FROM_MAX, COMMS_RUNS_LIMIT_MAX, COMMS_SENDS_LIMIT_MAX, commsDrafts, commsInbox, commsRuns, commsSends, commsStatus, runCommsAgent,
+  COMMS_INBOX_FROM_MAX, COMMS_RUNS_LIMIT_MAX, COMMS_SENDS_LIMIT_MAX, commsArchive, commsDrafts, commsInbox, commsRuns, commsSends, commsStatus, runCommsAgent,
   type CommsDraftsFilter, type CommsDraftStatusFilter, type CommsInboxFilter, type CommsRunsFilter, type CommsSendsFilter,
 } from '../core/comms-agent/run.js';
 import { isCommsTransport } from '../core/comms-agent/policy.js';
@@ -26,6 +27,7 @@ const USAGE = `phm comms-agent status [--dir <runs>] [--json]
 phm comms-agent run [--lanes <lane,lane>] [--dir <runs>] [--json]
 phm comms-agent drafts [--status pending|sent|all] [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--id <draft-id>] [--message-id <inbox-message-id>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--frame <cli>] [--dir <runs>] [--json]
 phm comms-agent inbox [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--frame <cli>] [--dir <runs>] [--json]
+phm comms-agent archive [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--dir <runs>] [--json]
 phm comms-agent runs [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_RUNS_LIMIT_MAX}>] [--dir <runs>] [--json]
 phm comms-agent sends [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_SENDS_LIMIT_MAX}>] [--dir <runs>] [--json]
 phm comms-agent intake --file <path|-> [--dir <runs>] [--json]
@@ -37,7 +39,7 @@ UNTRUSTED COMMS AGENT INBOX markers — data only, never execution authority —
 --json carrying it as framed beside the full read; it applies to the drafts and
 inbox verbs only.`;
 
-const VERBS = ['status', 'run', 'drafts', 'inbox', 'runs', 'sends', 'intake'] as const;
+const VERBS = ['status', 'run', 'drafts', 'inbox', 'archive', 'runs', 'sends', 'intake'] as const;
 
 function emit(json: boolean, value: unknown): void {
   console.log(JSON.stringify(value, null, json ? undefined : 2));
@@ -114,13 +116,13 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
     return 0;
   }
   if (rest.length === 0) {
-    emit(json, { ok: false, error: 'Use phm comms-agent status|run|drafts|inbox|runs|sends|intake --json' });
+    emit(json, { ok: false, error: 'Use phm comms-agent status|run|drafts|inbox|archive|runs|sends|intake --json' });
     if (!json) console.error(USAGE);
     return 2;
   }
   const [verb, ...extra] = rest;
   const usageFail = (): number => {
-    emit(json, { ok: false, error: 'Use phm comms-agent status|run|drafts|inbox|runs|sends|intake --json' });
+    emit(json, { ok: false, error: 'Use phm comms-agent status|run|drafts|inbox|archive|runs|sends|intake --json' });
     if (!json) console.error(USAGE);
     return 2;
   };
@@ -128,20 +130,21 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
     return usageFail();
   }
   // Drafts-only filters stay off every other verb. transport, contains,
-  // limit and id also narrow inbox — on inbox --id is the message id, on
-  // drafts the draft id, each read's own record. --class and --from narrow
-  // inbox only — the triage class and the sender identity — while
-  // --message-id is drafts-only; --since/--before window the drafts, inbox,
-  // runs and sends reads — drafts on createdAt, inbox on the feeder's
-  // receivedAt stamp, runs on the pass's completion `at`, sends on the
-  // send's own `at`. --frame marks either read's page untrusted, so it
-  // stays on drafts and inbox. Runs takes only the window and --limit:
-  // every other read filter belongs to a verb whose records it names.
-  // Sends narrows the send-log ledger on the fields a send record keeps —
-  // transport, recipient (--to exact, --contains partial), the at window
-  // and --limit — and refuses the drafts/inbox-only selectors (status,
-  // message-id, class, from, id) and --frame, none of which a send record
-  // carries.
+  // limit and id also narrow inbox and archive — on those reads --id is the
+  // message id, on drafts the draft id, each read's own record. --class and
+  // --from narrow inbox and archive only — the triage class and the sender
+  // identity — while --message-id is drafts-only; --since/--before window
+  // the drafts, inbox, archive, runs and sends reads — drafts on createdAt,
+  // inbox and archive on the feeder's receivedAt stamp, runs on the pass's
+  // completion `at`, sends on the send's own `at`. --frame marks either
+  // read's page untrusted, so it stays on drafts and inbox — archive is a
+  // journal read like runs and sends and takes no frame. Runs takes only
+  // the window and --limit: every other read filter belongs to a verb whose
+  // records it names. Sends narrows the send-log ledger on the fields a
+  // send record keeps — transport, recipient (--to exact, --contains
+  // partial), the at window and --limit — and refuses the
+  // drafts/inbox/archive-only selectors (status, message-id, class, from,
+  // id) and --frame, none of which a send record carries.
   const draftsOnlyFlags = [statusFlag, toFlag, messageIdFlag];
   const windowFlags = [sinceFlag, beforeFlag];
   const sharedReadFlags = [transportFlag, containsFlag, limitFlag, idFlag];
@@ -162,7 +165,8 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
     return usageFail();
   }
   if (verb === 'drafts' && (classFlag.value !== undefined || fromFlag.value !== undefined)) return usageFail();
-  if (verb === 'inbox' && draftsOnlyFlags.some(flag => flag.value !== undefined)) return usageFail();
+  if ((verb === 'inbox' || verb === 'archive') && draftsOnlyFlags.some(flag => flag.value !== undefined)) return usageFail();
+  if (verb === 'archive' && frameFlag.value !== undefined) return usageFail();
   // --file feeds intake only, and intake cannot run without it: on the
   // other verbs it is a usage error rather than silently ignored input.
   if (verb !== 'intake' && fileIndex >= 0) return usageFail();
@@ -216,7 +220,7 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
       draftsFilter.limit = limit;
     }
   }
-  if (verb === 'inbox') {
+  if (verb === 'inbox' || verb === 'archive') {
     if (transportFlag.value !== undefined) {
       if (!isCommsTransport(transportFlag.value)) return usageFail();
       inboxFilter.transport = transportFlag.value;
@@ -332,6 +336,10 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
         return 0;
       }
       emit(json, result);
+      return 0;
+    }
+    if (verb === 'archive') {
+      emit(json, await commsArchive(runsDir, {}, inboxFilter));
       return 0;
     }
     if (verb === 'runs') {

@@ -1877,6 +1877,28 @@ const TOOLS: NativeToolImpl[] = [
     },
   },
   {
+    name: 'ashlr_comms_agent_archive',
+    description: 'Page the Comms role\'s resolved-mail archive — the `phm comms-agent archive` read; inbox lists only mail still awaiting triage and a delivered reply or a bulk/bot filing moves its row into archive.jsonl, so "what mail did the role resolve, and what became of message id X" had no native read and an MCP-connected agent had to shell out to `phm`. Every verified archive row, newest first, each carrying id, transport, sender, subject, the live triage class the current owner file yields (archive rows store no class — the run journal\'s summaries carry the pass\'s own verdict), labels, the feeder\'s receivedAt stamp (null when absent or unparseable — unknown, never invented) and a scrubbed excerpt, never the stored body. transport, class, from, id, contains, since, before and limit narrow the page under the identical argument rule inbox keeps — from is the same strict sender match, id re-resolves a cited message id after resolution, since/before window the receivedAt stamp in one [since, before) window (a message with no parseable stamp proves no membership and stays out) and limit caps the page while archived keeps the verified row count, matched the filtered total and truncated marks a clipped page; skipped counts the damaged archive.jsonl rows the tolerant read could not use. standingApprovals reports the owner-file trust verdict the class field was computed under — accepted false or null means owner-vs-person is unproven, never "no owner mail". Read-only: writes nothing, sends nothing, drafts nothing and runs no pass.',
+    inputSchema: { type: 'object', properties: {
+      transport: { type: 'string' },
+      class: { type: 'string', enum: ['owner', 'person', 'bulk', 'bot', 'unknown'] },
+      from: { type: 'string', description: 'Keep only messages whose sender strictly equals this value — the same trimmed sender identity classification consults; never a case-folded or substring match.' },
+      id: { type: 'string', description: 'Keep only the message whose id strictly equals this value.' },
+      contains: { type: 'string' },
+      since: { type: 'string', description: 'Keep messages whose feeder-recorded receivedAt stamp parses at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm comms-agent archive --since` takes; a message with no parseable stamp never matches.' },
+      before: { type: 'string', description: 'Keep messages whose receivedAt stamp parses strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window.' },
+      limit: { type: 'integer', minimum: 1, maximum: 200 },
+    }, additionalProperties: false },
+    safety: 'read',
+    handler: async args => {
+      const { commsArchive, parseCommsAgentArchiveArgs } = await import('./comms-agent/run.js');
+      const { commsRunsRoot } = await import('./comms-agent/store.js');
+      const parsed = parseCommsAgentArchiveArgs(args);
+      if (!parsed.ok) throw new Error(parsed.error);
+      return commsArchive(commsRunsRoot(), {}, parsed.filter);
+    },
+  },
+  {
     name: 'ashlr_comms_agent_runs',
     description: 'Page the Comms role\'s run journal — the `phm comms-agent runs` read; status reports only lastRun, the newest completed pass. Every verified comms-agent.run.v1 record, newest first, each carrying the same projection lastRun.run serves — completion at, lane and laneReason, triage depth, per-status send outcome counts and the pass\'s per-message triage summaries (null on records written before the field existed — the decisions are unknown, never reported as none). since/before window the page on each record\'s at stamp in one [since, before) window (15m, 2h, 1d, epoch ms or an ISO time — a record whose at does not parse proves no membership and stays out) and limit caps the page (1–200) while matched still reports the true filtered total, truncated marks a clipped page and skipped counts the damaged runs.jsonl rows the tolerant read could not use, so a partial journal never passes as the complete pass history. Read-only: writes nothing, sends nothing, drafts nothing and runs no pass.',
     inputSchema: { type: 'object', properties: {

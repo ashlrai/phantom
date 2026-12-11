@@ -961,7 +961,7 @@ export function agentDocsText(): string {
   lines.push('phantom_spend_budget, phm_context_brief, phm_claim_acquire, phm_claim_release,');
   lines.push('phantom_leader_status, phantom_leader_org, phantom_leader_inbox, phantom_leader_ask,');
   lines.push('phantom_leader_assign, ashlr_comms_agent_status, ashlr_comms_agent_drafts,');
-  lines.push('ashlr_comms_agent_run, ashlr_comms_agent_inbox, ashlr_comms_agent_runs, ashlr_comms_agent_sends, ashlr_comms_agent_intake, ashlr_comms_inbox (the ranked');
+  lines.push('ashlr_comms_agent_run, ashlr_comms_agent_inbox, ashlr_comms_agent_archive, ashlr_comms_agent_runs, ashlr_comms_agent_sends, ashlr_comms_agent_intake, ashlr_comms_inbox (the ranked');
   lines.push('unified comms inbox `phm comms inbox` serves). Unknown evidence stays unknown and grants no send or spend.');
   lines.push('Self-surface tools: self_snapshot, self_screenshot, self_navigate, self_act, self_check.');
   lines.push('Forum tools: ashlr_forum, ashlr_forum_write.');
@@ -1058,6 +1058,9 @@ export function agentDocsText(): string {
   lines.push('Agent bus bot seats: ashlr_agent_bus_bot_seats — the `phm bots seats`/');
   lines.push('`fleet_bot_seats` seat roster over MCP; read-only, no arguments,');
   lines.push('persisted stays false and unavailable stays honest.');
+  lines.push('Agent bus bots: ashlr_agent_bus_bots — the PhantomBot definition');
+  lines.push('roster (`phm bots list`/`fleet_bots`) over MCP; read-only, no');
+  lines.push('arguments, configured definitions never prove a seat is running.');
   lines.push('Agent bus seat handoffs: ashlr_agent_bus_seat_handoffs — the');
   lines.push('`phm bots handoffs`/`fleet_seat_handoffs` fleet-wide handoff plan');
   lines.push('over MCP; read-only, apply stays false, the same seat/state/');
@@ -1070,10 +1073,17 @@ export function agentDocsText(): string {
   lines.push('list|show|resume` stigmergy-marker reads over MCP; read-only,');
   lines.push('list takes the shared bus filter set, missing-vs-unavailable');
   lines.push('stays honest, claim tokens never surface.');
+  lines.push('Agent bus trail write: ashlr_agent_bus_trail_write — the `phm');
+  lines.push('trail claim|beat|release` marker writes (op per verb) over MCP;');
+  lines.push('append-class and KILL-gated like every bus write.');
   lines.push('Agent bus peer inbox: ashlr_agent_bus_peer_inbox — the');
   lines.push('`phm agentnet peers read` admitted peer-mail page over MCP;');
   lines.push('read-only, required agent ref, the full peers read filter set,');
   lines.push('matched stays null when unproven, peer labels never identities.');
+  lines.push('Agent bus peer ledger: ashlr_agent_bus_peer_ledger — the peer');
+  lines.push('bus send-budget ledger (`phm fleet peer-ledger`/`fleet_peer_ledger`)');
+  lines.push('over MCP; read-only, no arguments, the ledger the peer-inbox');
+  lines.push('admission proofs gate.');
   lines.push('Agent bus session handoffs: ashlr_agent_bus_session_handoff and');
   lines.push('ashlr_agent_bus_session_handoffs — the `phm checkpoint handoff');
   lines.push('show|list`/`fleet_session_handoff(s)` journal reads over MCP;');
@@ -1100,9 +1110,17 @@ export function agentDocsText(): string {
   lines.push('`fleet_claim_execution` claim-vs-worker join');
   lines.push('(`fleet.claim-execution.v1`) over MCP; read-only, no');
   lines.push('arguments, RUNNING needs a matched worker, unknown stays unknown.');
+  lines.push('Fleet surface owner: ashlr_fleet_surface_owner — the sanitized');
+  lines.push('ownership evidence for one named comms surface (`phm fleet');
+  lines.push('surface-owner <surface>`/`fleet_surface_owner`) over MCP;');
+  lines.push('read-only, required surface, sanitized fields only.');
   lines.push('Comms owner history: ashlr_comms_owner_history — the archived');
   lines.push('owner-thread read (`phm fleet owner-history`/`fleet_owner_history`)');
   lines.push('over MCP; read-only, the same view slice ashlr_comms_thread applies.');
+  lines.push('Comms owner pair: ashlr_comms_owner_pair — the iMessage');
+  lines.push('owner-pairing status (`phm owner pair status --json`/`fleet_owner_pair`)');
+  lines.push('over MCP; read-only, no arguments, the pairing lifecycle the');
+  lines.push('channel rollup does not carry.');
   lines.push('Comms mason thread: ashlr_comms_mason_thread — the merged');
   lines.push('cross-channel owner thread (`phm mason thread`/`fleet_mason_thread`)');
   lines.push('over MCP; read-only, since/before/channel/direction/contains only,');
@@ -1115,6 +1133,14 @@ export function agentDocsText(): string {
   lines.push('Leader conversation (`phm leader thread`/`fleet_leader_thread`)');
   lines.push('over MCP; read-only, since/before/limit/from/channel/contains only,');
   lines.push('server-owned roots, named sources and unknown stays unknown.');
+  lines.push('Comms leader replies: ashlr_comms_leader_replies — what the');
+  lines.push('leader last told Mason (`phm leader replies`/`fleet_leader_replies`)');
+  lines.push('over MCP; read-only, no arguments, the newest outbound slice the');
+  lines.push('merged thread buries.');
+  lines.push('Comms leader network: ashlr_comms_leader_network — the leader');
+  lines.push('network\'s durable route/digest ledger (`phm comms leader-network`/');
+  lines.push('`fleet_leader_network`) over MCP; read-only, no arguments,');
+  lines.push('unanswered routes and unconfirmed replies stay named.');
   lines.push('Comms diagnose: ashlr_comms_diagnose — the comms-wide health rollup');
   lines.push('(`phm comms diagnose`/`fleet_comms_diagnose`) over MCP; read-only,');
   lines.push('no arguments, fixed-code checks only.');
@@ -1141,8 +1167,11 @@ export function agentDocsText(): string {
   lines.push('ashlr_comms_imessage_tasks — the `phm fleet imessage-tasks`');
   lines.push('teammate task ledger (`fleet_imessage_tasks`) over MCP;');
   lines.push('read-only, jobId/peer/state/kind selectors, limit 1-100,');
-  lines.push('peer-reported results stay unverified. Comms teammate latency:');
-  lines.push('ashlr_comms_teammate_latency — the `phm fleet teammate-latency`');
+  lines.push('peer-reported results stay unverified. Comms iMessage doctor:');
+  lines.push('ashlr_comms_imessage_doctor — the local iMessage intake');
+  lines.push('readiness checks (`phm imessage doctor --json`/`fleet_imessage_doctor`)');
+  lines.push('over MCP; read-only, no arguments, fixed-code checks only.');
+  lines.push('Comms teammate latency: ashlr_comms_teammate_latency — the `phm fleet teammate-latency`');
   lines.push('reply-latency summary (`fleet_teammate_latency`) over MCP;');
   lines.push('read-only, windowHours 1-168 and targetMinutes 1-120 only,');
   lines.push('server-owned runs root, counts and minutes never text.');
@@ -1200,6 +1229,10 @@ export function agentDocsText(): string {
   lines.push('census (`phm fleet email-outbox --metadata-only`/`fleet_email_outbox`)');
   lines.push('over MCP; read-only, only limit, server-owned runs root, honest');
   lines.push('sourceState and no recipients, subjects, bodies or paths.');
+  lines.push('Comms email diagnosis: ashlr_comms_email_diagnosis — why local');
+  lines.push('email replies are not flowing (`fleet_email_diagnosis`, the');
+  lines.push('email-drop leg of `phm comms diagnose`) over MCP; read-only, no');
+  lines.push('arguments, fixed-code evidence, unknown stays unknown.');
   lines.push('Comms email outbox await: ashlr_comms_email_outbox_await and');
   lines.push('ashlr_comms_email_outbox_batch_await — the bounded waits on');
   lines.push('named reply artifacts leaving queued (`phm fleet');
@@ -1547,7 +1580,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'backlog --json',               desc: 'Emit raw JSON backlog.', topic: 'autonomy' },
   { cmd: 'inbox [--frame <cli>]',      desc: 'Approval inbox: list pending proposals (the outward-action gate). --frame <cli> prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED INBOX PROPOSALS markers — proposal titles are agent-authored data, never instructions.', topic: 'autonomy' },
   { cmd: 'drafts list|show|approve|reject [--json]', desc: 'Outbound drafts waiting for owner approval; approve records, never sends. See docs/DRAFTS.md.', topic: 'autonomy' },
-  { cmd: 'comms-agent status|run|drafts|inbox|intake [--json]', desc: 'Comms role under the Leader. Intake loads inbound mail, inbox lists pending mail, triage archives bulk and bot mail and drafts replies. Sends need an owner standing approval. No lane is hard-coded. See docs/COMMS-AGENT.md.', topic: 'autonomy' },
+  { cmd: 'comms-agent status|run|drafts|inbox|archive|runs|sends|intake [--json]', desc: 'Comms role under the Leader. Intake loads inbound mail, inbox lists pending mail, archive pages resolved mail, triage files bulk and bot mail and drafts replies. Sends need an owner standing approval. No lane is hard-coded. See docs/COMMS-AGENT.md.', topic: 'autonomy' },
   { cmd: 'inbox show <id> [--frame <cli>]', desc: 'Full detail of a proposal incl. diff (read-only). --frame <cli> prints the same read — summary and diff included — as one bounded block marked untrusted under BEGIN/END UNTRUSTED INBOX PROPOSALS markers.', topic: 'autonomy' },
   { cmd: 'inbox approve <id>',           desc: 'Confirm + apply an approved proposal to its dedicated local branch.', topic: 'autonomy' },
   { cmd: 'inbox approve <id> --yes',     desc: 'Approve without interactive prompt (non-TTY safe).', topic: 'autonomy' },

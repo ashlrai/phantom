@@ -20,7 +20,7 @@ import {
 } from './policy.js';
 import { routeCommsLane } from './route.js';
 import {
-  appendArchive, appendDraft, appendOwnerNotice, appendRunRecord, appendSendLog, listDrafts, readInbox, readOwnerApprovals, readOwnerNotices, readRunHistory, readRunJournal, readSendLog, writeInbox,
+  appendArchive, appendDraft, appendOwnerNotice, appendRunRecord, appendSendLog, listDrafts, readArchive, readInbox, readOwnerApprovals, readOwnerNotices, readRunHistory, readRunJournal, readSendLog, writeInbox,
   type ApprovalsReason, type CommsDraft, type CommsRunRecord, type OwnerApprovals,
 } from './store.js';
 import { classifyMessage, MAIL_CLASSES, triageInbox, type InboxMessage, type MailClass, type TriageSummary } from './triage.js';
@@ -745,6 +745,50 @@ function inboxExcerpt(body: string): string {
 }
 
 /**
+ * The filter verdict every message read shares — `inbox` over the pending
+ * store and `archive` over the resolved journal apply the identical rule,
+ * so a `--transport`/`--class`/`--from`/`--id`/`--contains`/window/`--limit`
+ * value can never mean something different on the two surfaces. `class`
+ * matches the live classification the caller computed, never a stored
+ * label — archive rows keep no class of their own.
+ */
+function commsInboxMessageMatcher(filter: CommsInboxFilter): (message: InboxMessage, mailClass: MailClass) => boolean {
+  const needle = commsContainsNeedle(filter.contains);
+  const from = filter.from?.trim();
+  const hasWindow = filter.since !== undefined || filter.before !== undefined;
+  return (message, mailClass) => {
+    if (filter.transport !== undefined && message.transport !== filter.transport) return false;
+    if (filter.class !== undefined && mailClass !== filter.class) return false;
+    if (from !== undefined && from !== '' && message.from.trim() !== from) return false;
+    if (filter.id !== undefined && message.id !== filter.id) return false;
+    if (needle !== undefined && !commsInboxContainsMatch(message, needle)) return false;
+    if (hasWindow) {
+      const received = message.receivedAt === undefined ? NaN : Date.parse(message.receivedAt);
+      if (!Number.isFinite(received)
+          || (filter.since !== undefined && received < filter.since)
+          || (filter.before !== undefined && received >= filter.before)) return false;
+    }
+    return true;
+  };
+}
+
+/** Project one classified message to the row every message read serves —
+ * the same scrubbed, body-free shape on `inbox` and `archive`. */
+function commsInboxMessageRow(message: InboxMessage, mailClass: MailClass): CommsInboxMessage {
+  return {
+    id: message.id,
+    transport: message.transport,
+    from: message.from,
+    subject: scrubSecrets(message.subject),
+    class: mailClass,
+    labels: (message.labels ?? []).map(label => scrubSecrets(label)),
+    receivedAt: message.receivedAt !== undefined && !Number.isNaN(Date.parse(message.receivedAt))
+      ? message.receivedAt : null,
+    excerpt: inboxExcerpt(message.body),
+  };
+}
+
+/**
  * The pending inbox read `status` only counts: every message still awaiting
  * triage, classified exactly as `run` would file it — same inbox document,
  * same owner file, same `classifyMessage`. `pending` is the store's depth
@@ -782,25 +826,10 @@ export async function commsInbox(
   const approvals = await (deps.readApprovals ?? readOwnerApprovals)().catch(() => null);
   const owners = approvals?.owners ?? [];
   const { messages } = await readInbox(runsDir);
-  const needle = commsContainsNeedle(filter.contains);
-  const from = filter.from?.trim();
-  const hasWindow = filter.since !== undefined || filter.before !== undefined;
+  const matches = commsInboxMessageMatcher(filter);
   const matched = messages
     .map(message => ({ message, mailClass: classifyMessage(message, owners) }))
-    .filter(({ message, mailClass }) => {
-      if (filter.transport !== undefined && message.transport !== filter.transport) return false;
-      if (filter.class !== undefined && mailClass !== filter.class) return false;
-      if (from !== undefined && from !== '' && message.from.trim() !== from) return false;
-      if (filter.id !== undefined && message.id !== filter.id) return false;
-      if (needle !== undefined && !commsInboxContainsMatch(message, needle)) return false;
-      if (hasWindow) {
-        const received = message.receivedAt === undefined ? NaN : Date.parse(message.receivedAt);
-        if (!Number.isFinite(received)
-            || (filter.since !== undefined && received < filter.since)
-            || (filter.before !== undefined && received >= filter.before)) return false;
-      }
-      return true;
-    });
+    .filter(({ message, mailClass }) => matches(message, mailClass));
   const page = filter.limit !== undefined && Number.isInteger(filter.limit) && filter.limit > 0
     ? matched.slice(0, filter.limit)
     : matched;
@@ -811,27 +840,103 @@ export async function commsInbox(
     matched: matched.length,
     truncated: page.length < matched.length,
     standingApprovals: approvals === null ? null : standingApprovalsVerdict(approvals),
-    messages: page.map(({ message, mailClass }) => ({
-      id: message.id,
-      transport: message.transport,
-      from: message.from,
-      subject: scrubSecrets(message.subject),
-      class: mailClass,
-      labels: (message.labels ?? []).map(label => scrubSecrets(label)),
-      receivedAt: message.receivedAt !== undefined && !Number.isNaN(Date.parse(message.receivedAt))
-        ? message.receivedAt : null,
-      excerpt: inboxExcerpt(message.body),
-    })),
+    messages: page.map(({ message, mailClass }) => commsInboxMessageRow(message, mailClass)),
+  };
+}
+
+/** The archive read's filter is the inbox read's own set — archive rows are
+ * the same inbox-message records `run` resolved into `archive.jsonl`, so
+ * transport, class, from, id, contains, the receivedAt window and limit mean
+ * exactly what they mean on `inbox`. */
+export type CommsArchiveFilter = CommsInboxFilter;
+
+export interface CommsArchiveResult {
+  ok: true;
+  schema: 'comms-agent.archive.v1';
+  /** Verified archive records — resolved mail the role filed away, before
+   * the filter. Rows, not unique ids: the journal lists what was appended. */
+  archived: number;
+  /** The true filtered total before `limit` clipped the page. */
+  matched: number;
+  truncated: boolean;
+  /** Damaged archive.jsonl rows the tolerant fold skipped while reading —
+   * the verified count, 0 on a clean or absent log, so a partial read never
+   * passes as the complete resolved-mail history. */
+  skipped: number;
+  /** The standing-approvals verdict the per-message `class` was computed
+   * under — the same contract `CommsInboxResult.standingApprovals` keeps:
+   * archive rows store no class, so `class` is the live classification the
+   * current owner file yields, and an untrusted or unreadable file degrades
+   * the owner/person split exactly as it does on `inbox`. */
+  standingApprovals: CommsStandingApprovals | null;
+  messages: CommsInboxMessage[];
+}
+
+/**
+ * The resolved-mail read `inbox` cannot serve: `archive.jsonl` is where a
+ * pass files bulk and bot mail and where every message a delivered reply
+ * answered moves — the row `inbox --id` stops resolving the moment pending
+ * depth drops it. This read pages that journal newest first (append order
+ * reversed, paralleling `runs[0]`/`sends[0]`) so an agent holding a cited
+ * message id — a run's `summaries`, a draft's `messageId`, an owner notice —
+ * re-resolves it after resolution, and "what did the role file away" is one
+ * bounded read rather than a shell-out. Each row is the same
+ * `CommsInboxMessage` projection `inbox` serves — id, transport, sender,
+ * scrubbed subject, the live triage `class`, labels, the feeder's
+ * `receivedAt` stamp (null when unproven) and a scrubbed excerpt, never the
+ * stored body — because archive rows are the same inbox-message records.
+ * `class` is the classification the current owner file yields, not a class
+ * recorded at archive time: the row keeps none, and the run journal's
+ * `summaries` carry the pass's own verdict for that. `archived` is the
+ * verified row count before the filter and `matched` the filtered total
+ * before `limit` clips the page, with `truncated` marking a clipped page —
+ * the same honest-truncation pair `commsInbox` reports. An absent archive
+ * is a verified-empty read and an unreadable or malformed one throws like
+ * every other private store read — unknown stays an error, never an empty
+ * list. `skipped` counts the damaged `archive.jsonl` rows the tolerant
+ * fold could not use, so a torn row that could be resolved mail is named
+ * rather than silently absent.
+ */
+export async function commsArchive(
+  runsDir: string,
+  deps: { readApprovals?: () => Promise<OwnerApprovals> } = {},
+  filter: CommsArchiveFilter = {},
+): Promise<CommsArchiveResult> {
+  // The owner file grounds only the owner-vs-person split, exactly as on
+  // `inbox`: an unreadable file degrades the verdict to null rather than
+  // failing the whole archive listing, and classification falls back to the
+  // empty owner set a pass would apply, marked unproven.
+  const approvals = await (deps.readApprovals ?? readOwnerApprovals)().catch(() => null);
+  const owners = approvals?.owners ?? [];
+  const store = await readArchive(runsDir);
+  const matches = commsInboxMessageMatcher(filter);
+  const matched = [...store.messages].reverse()
+    .map(message => ({ message, mailClass: classifyMessage(message, owners) }))
+    .filter(({ message, mailClass }) => matches(message, mailClass));
+  const page = filter.limit !== undefined && Number.isInteger(filter.limit) && filter.limit > 0
+    ? matched.slice(0, filter.limit)
+    : matched;
+  return {
+    ok: true,
+    schema: 'comms-agent.archive.v1',
+    archived: store.messages.length,
+    matched: matched.length,
+    truncated: page.length < matched.length,
+    skipped: store.skipped,
+    standingApprovals: approvals === null ? null : standingApprovalsVerdict(approvals),
+    messages: page.map(({ message, mailClass }) => commsInboxMessageRow(message, mailClass)),
   };
 }
 
 /**
  * The one argument rule every MCP surface applies to the comms-agent
- * `drafts`, `inbox`, `runs` and `sends` reads: `ashlr_comms_agent_drafts` /
- * `ashlr_comms_agent_inbox` / `ashlr_comms_agent_runs` /
+ * `drafts`, `inbox`, `archive`, `runs` and `sends` reads: `ashlr_comms_agent_drafts` /
+ * `ashlr_comms_agent_inbox` / `ashlr_comms_agent_archive` /
+ * `ashlr_comms_agent_runs` /
  * `ashlr_comms_agent_sends` on the native gateway and
  * `fleet_comms_agent_drafts` / `fleet_comms_agent_inbox` /
- * `fleet_comms_agent_runs` / `fleet_comms_agent_sends` on the isolated
+ * `fleet_comms_agent_archive` / `fleet_comms_agent_runs` /
+ * `fleet_comms_agent_sends` on the isolated
  * fleet server all parse caller arguments through these functions, so a
  * value one surface accepts can never mean something different — or be
  * refused — on another, and the fleet server's parse-to-null contract and
@@ -954,6 +1059,11 @@ export function parseCommsAgentInboxArgs(args: Record<string, unknown>): CommsAg
   const windowError = commsAgentWindow(args, filter);
   if (windowError !== null) return { ok: false, error: windowError };
   return { ok: true, filter };
+}
+
+/** Parse `ashlr_comms_agent_archive` / `fleet_comms_agent_archive` arguments into the `commsArchive` filter — literally the inbox rule, since archive rows are the same inbox-message records and every bound means what it means on `inbox`. */
+export function parseCommsAgentArchiveArgs(args: Record<string, unknown>): CommsAgentArgsParse<CommsArchiveFilter> {
+  return parseCommsAgentInboxArgs(args);
 }
 
 /** Largest page `runs --limit` returns — the same cap the drafts and inbox
