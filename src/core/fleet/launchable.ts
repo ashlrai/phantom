@@ -55,7 +55,7 @@ import { FILLER_ID } from './lane-starve.js';
 import { diskGateFromPublished, publishedDiskFreeGb, type RunsDiskGate } from './disk-gate.js';
 import { DRAIN_IN_FLIGHT, FIX_MAIN_IN_FLIGHT } from './ready-target-inflight.js';
 import {
-  admissionLocalGates, derivedRowCodes, LOCAL_LANES, marketContext, marketHintIsOpen, marketLaneView,
+  admissionLocalGates, bumpMarketCode, derivedRowCodes, LOCAL_LANES, marketContext, marketHintIsOpen, marketLaneView,
   parseReadyMarketRows, type ReadyMarketRow, type UnfedMarketInputs,
 } from './unfed-market.js';
 
@@ -314,12 +314,12 @@ export async function planLaunchable(
         for (const code of codes) {
           const effective = guarded && DISK_DEFER_CODES.has(code) ? 'disk_guarded' : code;
           if (effective !== code) masked = true;
-          blocked[effective] = (blocked[effective] ?? 0) + 1;
+          bumpMarketCode(blocked, effective, 1, null);
         }
         // The mark is observed evidence independent of the market replay: a
         // guarded row this lane would reject anyway still records it —
         // unless a masked verdict already counted the mark once.
-        if (guarded && !masked) blocked['disk_guarded'] = (blocked['disk_guarded'] ?? 0) + 1;
+        if (guarded && !masked) bumpMarketCode(blocked, 'disk_guarded', 1, null);
       }
       let openSupply = 0;
       for (const row of open) {

@@ -61,6 +61,28 @@ export function marketBlockedCodes(value: unknown, waitingElsewhere: number): Re
   return out;
 }
 
+/**
+ * Bump one market reason code's count in a `Record<string, number>` tally.
+ * Reason codes reach these tallies only through the `MARKET_REASON_CODE`
+ * shape — journal-supplied strings such as a `skipped_empty` verdict's
+ * `reason` or an empty-retry lane block — and that shape admits
+ * `constructor`, the one Object.prototype member spelling it reaches. A
+ * plain `{}` tally resolves the inherited constructor through `in`,
+ * `!== undefined` and `?? 0` reads, and `+ by` then concatenates a string
+ * into a field every consumer types as a number; own-property checks keep
+ * every tally numeric. A code already counted still updates past the cap
+ * while a new one respects it. `cap` bounds distinct codes where the fold
+ * sets one (MAX_MARKET_CODES); pass null where the tally is bounded by its
+ * input rows instead — the per-tick derived maps the replay builds carry
+ * no code cap.
+ */
+export const bumpMarketCode = (tally: Record<string, number>, code: string, by = 1, cap: number | null = MAX_MARKET_CODES): void => {
+  const own = Object.hasOwn(tally, code);
+  if (!own && cap !== null && Object.keys(tally).length >= cap) return;
+  const prior = own ? (tally[code] ?? 0) : 0;
+  tally[code] = prior + by;
+};
+
 /** Usable lane observations in a decoded unfed_capacity row. */
 export function unfedTickLanes(row: Record<string, unknown>): { lane: string; slots: number; blocked: Record<string, number> }[] {
   if (!isRecord(row.lanes)) return [];
