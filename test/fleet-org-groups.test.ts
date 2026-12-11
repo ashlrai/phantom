@@ -132,6 +132,26 @@ describe('phm fleet org', () => {
     expect(err).toHaveBeenCalled();
     expect(await cmdFleetOrg(['--help'], async () => tree)).toBe(0);
   });
+
+  it('answers a --json usage refusal with the report envelope on stdout', async () => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const read = async () => tree;
+    // --json can sit after the flag that fails, so the refusal reads it off
+    // raw argv; stderr keeps the usage text and exit stays 2.
+    for (const args of [['--nope', '--json'], ['--json', '--json'], ['--json', 'extra']]) {
+      out.mockClear();
+      expect(await cmdFleetOrg(args, read)).toBe(2);
+      expect(JSON.parse(String(out.mock.calls[0]![0]))).toEqual({
+        schema: 'fleet.org-groups.v1', readOnly: true, error: 'Usage: phm fleet org [--json]',
+      });
+      expect(err).toHaveBeenCalled();
+    }
+    // Without --json the refusal stays prose-only: nothing reaches stdout.
+    out.mockClear();
+    expect(await cmdFleetOrg(['--nope'], read)).toBe(2);
+    expect(out).not.toHaveBeenCalled();
+  });
 });
 
 describe('GET /api/verse/fleet/control/org-groups', () => {
