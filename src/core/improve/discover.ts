@@ -8681,7 +8681,7 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository inherits the items since the journal
   // describes this install's machinery and carries no owner/name
   // column.
-  items.push(...await selfHealCycleBacklogItems({ repo }));
+  await feed('selfHealCycleBacklogItems', () => selfHealCycleBacklogItems({ repo }));
 
   // Queued-job reassignment audit journal (<runs>/queue/reassign.log):
   // the guarded append-only audit trail reassignQueuedJobs writes —
