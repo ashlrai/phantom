@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lintRestockDocument } from '../src/core/portfolio/restock-lint.js';
 import { cmdFleetSupplyWork } from '../src/core/fleet/supply-command.js';
 import { checkoutRemoteRepos, remoteUrlsFromConfig } from '../src/core/fleet/repo-identity.js';
-import { contributorItemFlagged, isSupplyIssue, phantomCheckoutRoot, planSupply, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, supplyVettingMarks, type SupplyContributorItem, type SupplyCandidate } from '../src/core/fleet/supply.js';
+import { contributorItemFlagged, isSupplyIssue, phantomCheckoutRoot, planSupply, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readPathActivity, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, supplyVettingMarks, type SupplyContributorItem, type SupplyCandidate } from '../src/core/fleet/supply.js';
 import { readyEnvelopeSpec } from '../src/core/fleet/unfed-market.js';
 import { CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_READINESS_COMMAND } from '../src/core/drive/nodes/contributor.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
@@ -1622,6 +1622,52 @@ describe('fleet supply work', () => {
         expect(issues).toHaveLength(1);
       }
     });
+
+    it('carries the repo paths an issue body names onto the candidate as namedPaths', async () => {
+      const issues = await readIssues({
+        fetchImpl: (async () => jsonResponse(page([
+          { ...starterIssue(7), body: 'See `CONTRIBUTING.md` and `docs/CONTRIBUTE-WITH-AN-AGENT.md`, plus [the guide](docs/GUIDE.md#setup).' },
+        ]))) as unknown as typeof fetch,
+      });
+      // Qualified paths rank ahead of bare filenames: the directory-spelled
+      // pointers list first regardless of document order, then the bare name
+      // no qualified path explains — and the link target's #fragment drops.
+      expect(issues[0]).toMatchObject({
+        namedPaths: ['docs/CONTRIBUTE-WITH-AN-AGENT.md', 'docs/GUIDE.md', 'CONTRIBUTING.md'],
+      });
+    });
+
+    it('drops bare filenames a qualified path explains and rejects non-path tokens', async () => {
+      const issues = await readIssues({
+        fetchImpl: (async () => jsonResponse(page([
+          { ...starterIssue(8), body: 'Templates: `bug_report.md` lives at `.github/ISSUE_TEMPLATE/bug_report.md`; see `SECURITY.md`, `v1.2.3`, `--verbose`, `two words`, `Makefile` and `https://example.com/x`.' },
+        ]))) as unknown as typeof fetch,
+      });
+      // bug_report.md duplicates the qualified path's basename — the
+      // qualified spelling covers the file and checking the bare root path
+      // would prove nothing. The version, flag, prose, extensionless
+      // Makefile and URL tokens all fail validation, leaving the two real
+      // pointers.
+      expect(issues[0]).toMatchObject({
+        namedPaths: ['.github/ISSUE_TEMPLATE/bug_report.md', 'SECURITY.md'],
+      });
+    });
+
+    it('bounds namedPaths and omits the field when the body names no valid paths', async () => {
+      const issues = await readIssues({
+        fetchImpl: (async () => jsonResponse(page([
+          { ...starterIssue(9), body: '`a/x1.ts` `a/x2.ts` `a/x3.ts` `a/x4.ts` `a/x5.ts` `a/x6.ts`' },
+          { ...starterIssue(10), body: 'no paths here, just `prose`' },
+          starterIssue(11),
+        ]))) as unknown as typeof fetch,
+      });
+      // Six qualified paths cap at NAMED_PATHS_MAX; prose-only and absent
+      // bodies carry no field at all — never an empty list a consumer
+      // could mistake for a checked verdict.
+      expect(issues[0]).toMatchObject({ namedPaths: ['a/x1.ts', 'a/x2.ts', 'a/x3.ts', 'a/x4.ts'] });
+      expect(issues[1]).not.toHaveProperty('namedPaths');
+      expect(issues[2]).not.toHaveProperty('namedPaths');
+    });
   });
 
   describe('probeGhPresence', () => {
@@ -2057,6 +2103,103 @@ describe('fleet supply work', () => {
     });
   });
 
+  describe('readPathActivity', () => {
+    const jsonResponse = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    const failingFetch = () => vi.fn(async () => new Response('rate limited', { status: 403 }));
+    const SINCE = '2026-11-24T10:00:00Z';
+    const commitsEndpoint = (path: string) =>
+      `repos/ashlrai/phantom/commits?path=${encodeURIComponent(path)}&since=${encodeURIComponent(SINCE)}&per_page=1`;
+
+    it('reports changed when the commits page carries a row and clean when it is empty', async () => {
+      // per_page=1 makes the verdict existence, not history: one commit row
+      // is 'changed', an empty page is a verified 'clean' — real data, the
+      // same split the timeline read keeps between refs and no refs.
+      await expect(readPathActivity('CONTRIBUTING.md', SINCE, {
+        fetchImpl: (async () => jsonResponse([{ sha: 'abc123' }])) as unknown as typeof fetch,
+      })).resolves.toBe('changed');
+      await expect(readPathActivity('CONTRIBUTING.md', SINCE, {
+        fetchImpl: (async () => jsonResponse([])) as unknown as typeof fetch,
+      })).resolves.toBe('clean');
+    });
+
+    it('queries the commits endpoint with the path and since filters', async () => {
+      const urls: string[] = [];
+      await readPathActivity('docs/CONTRIBUTE-WITH-AN-AGENT.md', SINCE, {
+        fetchImpl: (async (url: unknown) => { urls.push(String(url)); return jsonResponse([]); }) as unknown as typeof fetch,
+      });
+      expect(urls).toHaveLength(1);
+      expect(urls[0]).toBe(`https://api.github.com/${commitsEndpoint('docs/CONTRIBUTE-WITH-AN-AGENT.md')}`);
+    });
+
+    it('serves the read through gh api when the anonymous read is rate-limited', async () => {
+      const ghCalls: string[] = [];
+      const res = await readPathActivity('src/core/x.ts', SINCE, {
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async (endpoint: string) => { ghCalls.push(endpoint); return JSON.stringify([{ sha: 'x' }]); },
+      });
+      expect(res).toBe('changed');
+      expect(ghCalls).toEqual([commitsEndpoint('src/core/x.ts')]);
+    });
+
+    it('never calls gh while the anonymous read keeps working', async () => {
+      const ghApi = vi.fn(async () => { throw new Error('gh must not run'); });
+      const res = await readPathActivity('CONTRIBUTING.md', SINCE, {
+        fetchImpl: (async () => jsonResponse([])) as unknown as typeof fetch,
+        ghApi,
+      });
+      expect(res).toBe('clean');
+      expect(ghApi).not.toHaveBeenCalled();
+    });
+
+    it('latches onto gh after the first anonymous failure across calls sharing the latch', async () => {
+      // The command shares one anonymousDown latch across the whole page's
+      // path checks: a refused anonymous read moves every later check onto
+      // gh instead of spending a doomed request per path.
+      const anonymousDown = { value: false };
+      const fetchImpl = vi.fn(async () => new Response('rate limited', { status: 403 }));
+      const ghApi = vi.fn(async () => JSON.stringify([]));
+      const deps = { fetchImpl: fetchImpl as unknown as typeof fetch, ghApi };
+      await expect(readPathActivity('a.ts', SINCE, deps, anonymousDown)).resolves.toBe('clean');
+      await expect(readPathActivity('b.ts', SINCE, deps, anonymousDown)).resolves.toBe('clean');
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(ghApi).toHaveBeenCalledTimes(2);
+    });
+
+    it('returns null when both transports fail — unknown stays unknown', async () => {
+      await expect(readPathActivity('CONTRIBUTING.md', SINCE, {
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => { throw new Error('gh: not logged in'); },
+      })).resolves.toBeNull();
+    });
+
+    it('returns null on a non-array commits payload from either transport', async () => {
+      await expect(readPathActivity('CONTRIBUTING.md', SINCE, {
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => JSON.stringify({ message: 'Not Found' }),
+      })).resolves.toBeNull();
+      await expect(readPathActivity('CONTRIBUTING.md', SINCE, {
+        fetchImpl: (async () => jsonResponse({ message: 'bad' })) as unknown as typeof fetch,
+        ghApi: async () => { throw new Error('unreachable'); },
+      })).resolves.toBeNull();
+    });
+
+    it('rejects unusable inputs without touching the network', async () => {
+      const fetchImpl = vi.fn();
+      const deps = { fetchImpl: fetchImpl as unknown as typeof fetch };
+      // Paths that cannot name a repo file — escapes, absolutes, URLs,
+      // whitespace, versions, flag-like tokens — and timestamps that fail
+      // the activity gate all answer null: the check could not run, never
+      // a guessed verdict and never a malformed tracker query.
+      for (const bad of ['../secret', '/etc/passwd', 'has space', 'v1.2.3', '--verbose', 'ftp://x', 'Makefile']) {
+        expect(await readPathActivity(bad, SINCE, deps)).toBeNull();
+      }
+      for (const badSince of ['not a date', '', '2026-11-24']) {
+        expect(await readPathActivity('CONTRIBUTING.md', badSince, deps)).toBeNull();
+      }
+      expect(fetchImpl).not.toHaveBeenCalled();
+    });
+  });
+
   it('rejects malformed --flag=value spellings with the work usage', async () => {
     // All of these fail validation before any source read, so no deps are needed.
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -2132,11 +2275,13 @@ describe('fleet supply work', () => {
         checkoutElsewhere?: string; checkoutRemotes?: string[]; checkoutRemoteFix?: string;
         requested: number; skip: number; emitted: number; available: number; gap: number; nextSkip?: number;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
-        items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; locked?: boolean; goodFirstIssue?: true; triageHold?: string[]; notWorkable?: string[]; authorAssociation?: string; reactionCount?: number; inFlightPrs?: number[]; claimActivity?: string; landedRefs?: number[]; unmergedRefs?: number[]; mergedRefsUnknown?: boolean }[];
+        items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; locked?: boolean; goodFirstIssue?: true; triageHold?: string[]; notWorkable?: string[]; authorAssociation?: string; reactionCount?: number; inFlightPrs?: number[]; claimActivity?: string; landedRefs?: number[]; unmergedRefs?: number[]; mergedRefsUnknown?: boolean; pathsChanged?: string[]; pathsCheckUnknown?: true }[];
         inFlight: { issue: number; prs: number[]; claimActivity?: string }[];
         mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
         unmergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
         mergedRefsUnknown: number[];
+        pathsChanged: { issue: number; paths: string[] }[];
+        pathsCheckUnknown: number[];
         flagged: { issue: number; assigned?: true; locked?: true; triageHold?: string[]; notWorkable?: string[] }[];
       } };
     };
@@ -3657,6 +3802,146 @@ describe('fleet supply work', () => {
         expect(report.inFlight).toEqual([]);
         expect(report.mergedRefs).toEqual([]);
         expect(report.mergedRefsUnknown).toEqual([]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('marks emitted items whose named paths carry post-filing commits, check-first and never demoting', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const calls: { path: string; since: string }[] = [];
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            { ...issueCandidate(8585, 'Stale starter work'), createdAt: '2026-11-24T10:00:00Z',
+              namedPaths: ['CONTRIBUTING.md', 'docs/CONTRIBUTE-WITH-AN-AGENT.md', 'CODE_OF_CONDUCT.md'] },
+            { ...issueCandidate(8582, 'Clean starter work'), createdAt: '2026-11-24T10:00:00Z',
+              namedPaths: ['docs/GUIDE.md'] },
+            issueCandidate(9000, 'No named paths work'),
+          ],
+          pathActivity: async (path: string, since: string) => {
+            calls.push({ path, since });
+            return path === 'CONTRIBUTING.md' ? 'changed' : 'clean';
+          },
+        });
+        expect(code).toBe(0);
+        // The check ran once per named path of each emitted issue item —
+        // three for #8585, one for #8582, none for the path-less #9000 —
+        // always measured from the issue's filed-at timestamp.
+        expect(calls.map(c => c.path).sort()).toEqual([
+          'CODE_OF_CONDUCT.md', 'CONTRIBUTING.md', 'docs/CONTRIBUTE-WITH-AN-AGENT.md', 'docs/GUIDE.md',
+        ]);
+        expect(calls).toHaveLength(4);
+        expect(calls.every(c => c.since === '2026-11-24T10:00:00Z')).toBe(true);
+        // Only the touched path marks: #8585 carries pathsChanged naming
+        // it, #8582's verified-clean read marks nothing, and #9000 was
+        // never checked at all.
+        const stale = report.items.find(i => i.ref === 'GitHub issue #8585');
+        expect(stale).toMatchObject({ pathsChanged: ['CONTRIBUTING.md'] });
+        expect(stale).not.toHaveProperty('pathsCheckUnknown');
+        for (const other of report.items.filter(i => i !== stale)) {
+          expect(other).not.toHaveProperty('pathsChanged');
+          expect(other).not.toHaveProperty('pathsCheckUnknown');
+        }
+        // The report-level array names the emitted issue in the same
+        // {issue, paths} shape mergedRefs keeps; the unknown list stays
+        // empty because every check completed.
+        expect(report.pathsChanged).toEqual([{ issue: 8585, paths: ['CONTRIBUTING.md'] }]);
+        expect(report.pathsCheckUnknown).toEqual([]);
+        // File churn never demotes: the marked item keeps its clean-tier
+        // position ahead of landed supply, like unmergedRefs does.
+        expect(report.items.map(i => i.ref)).toEqual([
+          'GitHub issue #8585', 'GitHub issue #8582', 'GitHub issue #9000', 'ROADMAP.md:4', 'src/core/x.ts:9',
+        ]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('marks pathsCheckUnknown when the named-path check cannot complete or lacks a filed-at timestamp', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const calls: string[] = [];
+        const { code, report } = await runContributor(['--contributor', '--json'], {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            { ...issueCandidate(8585, 'Unchecked path work'), createdAt: '2026-11-24T10:00:00Z',
+              namedPaths: ['CONTRIBUTING.md'] },
+            // Named paths but no usable filed-at timestamp: the "since"
+            // baseline cannot be measured, so the issue marks unknown
+            // without spending a commits read it could not bound.
+            { ...issueCandidate(8586, 'Undated path work'), namedPaths: ['docs/X.md'] },
+          ],
+          pathActivity: async (path: string) => { calls.push(path); return null; },
+        });
+        expect(code).toBe(0);
+        // Only the dated issue's path reached the tracker; the undated
+        // one degraded to unknown before any call.
+        expect(calls).toEqual(['CONTRIBUTING.md']);
+        const failed = report.items.find(i => i.ref === 'GitHub issue #8585');
+        const undated = report.items.find(i => i.ref === 'GitHub issue #8586');
+        expect(failed).toMatchObject({ pathsCheckUnknown: true });
+        expect(failed).not.toHaveProperty('pathsChanged');
+        expect(undated).toMatchObject({ pathsCheckUnknown: true });
+        expect(undated).not.toHaveProperty('pathsChanged');
+        // An unrun or failed check is named, never read as verified-clean:
+        // the report's pathsCheckUnknown lists both issues sorted, and no
+        // pathsChanged entry exists for either.
+        expect(report.pathsChanged).toEqual([]);
+        expect(report.pathsCheckUnknown).toEqual([8585, 8586]);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('checks named paths only on the emitted page, like the in-flight marks', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const calls: string[] = [];
+        const { code, report } = await runContributor(['--contributor', '--n', '1', '--json'], {
+          ...contributorDeps(root),
+          readRoadmap: async () => [],
+          readTodos: async () => [],
+          readIssues: async () => [
+            { ...issueCandidate(8585, 'First page work'), createdAt: '2026-11-24T10:00:00Z',
+              namedPaths: ['CONTRIBUTING.md'] },
+            { ...issueCandidate(8582, 'Second page work'), createdAt: '2026-11-24T10:00:00Z',
+              namedPaths: ['docs/GUIDE.md'] },
+          ],
+          pathActivity: async (path: string) => { calls.push(path); return 'changed'; },
+        });
+        expect(code).toBe(0);
+        expect(report.emitted).toBe(1);
+        // The page bound kept #8582 off the list, so its named path was
+        // never read — off-page supply carries no marks to report.
+        expect(calls).toEqual(['CONTRIBUTING.md']);
+        expect(report.pathsChanged).toEqual([{ issue: 8585, paths: ['CONTRIBUTING.md'] }]);
+        expect(report.items).toHaveLength(1);
+        expect(report.items[0]).toMatchObject({ pathsChanged: ['CONTRIBUTING.md'] });
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('prints the named-path marks and their unknown caveat in text mode', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '4'], {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            { ...issueCandidate(8585, 'Stale starter work'), createdAt: '2026-11-24T10:00:00Z',
+              namedPaths: ['CONTRIBUTING.md', 'docs/GUIDE.md'] },
+            { ...issueCandidate(8586, 'Unchecked path work'), createdAt: '2026-11-24T10:00:00Z',
+              namedPaths: ['src/core/x.ts'] },
+          ],
+          pathActivity: async (path: string) => path === 'CONTRIBUTING.md' ? 'changed' : path === 'src/core/x.ts' ? null : 'clean',
+        })).toBe(0);
+        const text = out.join('\n');
+        // The changed-path line names the touched files and warns the ask
+        // may already be satisfied; the unknown caveat prints under the
+        // item whose check could not complete.
+        expect(text).toContain('named paths changed since filing: CONTRIBUTING.md');
+        expect(text).toContain('verify what remains on master before starting');
+        expect(text).toContain('named-path check unknown');
+        // Only the two checked issues print path lines — the roadmap and
+        // todo items carry no named paths to mark.
+        expect(text.split('\n').filter(l => l.includes('named paths changed since filing'))).toHaveLength(1);
+        expect(text.split('\n').filter(l => l.includes('named-path check unknown'))).toHaveLength(1);
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 

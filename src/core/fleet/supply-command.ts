@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { checkoutRemoteRepos as readCheckoutRemoteRepos } from './repo-identity.js';
 import { readSource } from './runs-parked-queue.js';
-import { ISSUES_REPO, SUPPLY_REPO_URL, contributorItemFlagged, isGoodFirstIssueItem, phantomCheckoutRoot, planSupply, probeCheckoutElsewhere, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, supplyVettingMarks, vettingMarksSummary, type IssueMergedRefs, type SupplyCandidate, type SupplyContributorItem, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource, type SupplyVettingMarks } from './supply.js';
+import { ISSUES_REPO, SUPPLY_REPO_URL, candidateActivity, contributorItemFlagged, isGoodFirstIssueItem, phantomCheckoutRoot, planSupply, probeCheckoutElsewhere, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readPathActivity, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, supplyVettingMarks, vettingMarksSummary, type IssueMergedRefs, type SupplyCandidate, type SupplyContributorItem, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplyPathActivity, type SupplySource, type SupplyVettingMarks } from './supply.js';
 import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_READINESS_COMMAND } from '../drive/nodes/contributor.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
@@ -27,6 +27,16 @@ function defaultMergedRefsReader(): (issue: number) => Promise<IssueMergedRefs |
   const anonymousDown = { value: false };
   const scanDeps: SupplyIssueScanDeps = {};
   return issue => readIssueMergedRefs(issue, scanDeps, anonymousDown);
+}
+
+/** The production named-path reader: one anonymous-failure latch shared by
+ *  every path check on the page, so a refused anonymous read moves the
+ *  rest of the fan-out onto gh instead of spending a doomed request per
+ *  path — the same latch discipline defaultMergedRefsReader keeps. */
+function defaultPathActivityReader(): (path: string, since: string) => Promise<SupplyPathActivity> {
+  const anonymousDown = { value: false };
+  const scanDeps: SupplyIssueScanDeps = {};
+  return (path, since) => readPathActivity(path, since, scanDeps, anonymousDown);
 }
 
 /** Name what would let each unknown source read — on the JSON entry's `fix`
@@ -125,6 +135,8 @@ export interface SupplyWorkDeps {
   readPrRefs?: typeof readOpenPrIssueRefs;
   /** Per-issue merged-PR reference read behind both modes' landed-work verdicts: --contributor marks the emitted page's issues mergedRefs, --lane reads every open issue candidate's timeline to demote possibly-landed work behind verified-clean supply. The issue number in, the merged PRs that cross-referenced it plus whether the timeline walk finished inside its page bound, or null when the timeline cannot be read. Default: readIssueMergedRefs over the live transports, one shared anonymous-failure latch across the reads. */
   readMergedRefs?: (issue: number) => Promise<IssueMergedRefs | null>;
+  /** Per-path commit-activity read behind --contributor's pathsChanged marks: the repo path and the issue's filed-at timestamp in, 'changed' when a commit touched the path after filing, 'clean' when the read completed with none, null when it cannot be read — an absent mark is then an unrun check, never verified-clean. Default: readPathActivity over the live transports, one shared anonymous-failure latch across the reads. */
+  pathActivity?: (path: string, since: string) => Promise<SupplyPathActivity>;
   /** This machine's gh presence verdict, read only when a GitHub-backed source reports unknown: 'ok' installed, 'absent' provably not, 'unknown' the check could not complete — which keeps the generic fix rather than claiming an absence it cannot prove. Default: probeGhPresence(). */
   ghPresence?: () => SupplyGhPresence;
   /** Resolves the phantom checkout containing the working directory; null outside one. Default: phantomCheckoutRoot(process.cwd()). */
@@ -424,6 +436,73 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     }
     const flagged = [...flaggedByIssue.entries()].sort((a, b) => a[0] - b[0])
       .map(([issue, marks]) => ({ issue, ...marks }));
+    // The staleness evidence no PR reference can carry: an issue whose ask
+    // was satisfied by commits that never mentioned it stays open,
+    // unclaimed and unmarked — the open-PR scan sees no claim and the
+    // timeline walk records no reference — but the repo paths its body
+    // names still show the churn. For each emitted issue item the paths
+    // its body named (candidate.namedPaths, extracted at scan time) are
+    // checked against commits since the issue was filed: a touched path
+    // rides the item as pathsChanged — check-first evidence the ask may
+    // already be satisfied, never a demotion, since file churn is weaker
+    // evidence than a merged-PR reference — and a failed read marks
+    // pathsCheckUnknown so an absent pathsChanged never reads as
+    // verified-clean. Named paths without a usable filed-at timestamp
+    // cannot measure "since" at all, so they mark unknown without a
+    // tracker call. Only emitted items are checked — off-page supply is
+    // never listed, so its marks would be noise the same way the in-flight
+    // marks stay page-scoped. Reads run in the same small parallel
+    // batches the timeline walk uses.
+    const pathInfoByIssue = new Map<number, { paths: string[]; since?: string }>();
+    for (const candidate of supply) {
+      const issue = supplyIssueNumber(candidate.source);
+      if (issue === null || candidate.namedPaths === undefined) continue;
+      const paths = candidate.namedPaths.filter((p): p is string => typeof p === 'string');
+      if (paths.length === 0) continue;
+      pathInfoByIssue.set(issue, { paths, since: candidateActivity(candidate).createdAt });
+    }
+    const pathMarksByIssue = new Map<number, { changed: string[]; unknown: boolean }>();
+    if (pathInfoByIssue.size > 0) {
+      const readPath = deps.pathActivity ?? defaultPathActivityReader();
+      const pending: { issue: number; path: string; since: string }[] = [];
+      const unknownIssues = new Set<number>();
+      for (const item of items) {
+        const issue = supplyIssueNumber(item.ref);
+        if (issue === null) continue;
+        const info = pathInfoByIssue.get(issue);
+        if (info === undefined) continue;
+        if (info.since === undefined) { unknownIssues.add(issue); continue; }
+        for (const path of info.paths) pending.push({ issue, path, since: info.since });
+      }
+      for (const issue of unknownIssues) pathMarksByIssue.set(issue, { changed: [], unknown: true });
+      for (let i = 0; i < pending.length; i += TIMELINE_CONCURRENCY) {
+        await Promise.all(pending.slice(i, i + TIMELINE_CONCURRENCY).map(async job => {
+          const res = await readPath(job.path, job.since).catch(() => null);
+          let mark = pathMarksByIssue.get(job.issue);
+          if (mark === undefined) { mark = { changed: [], unknown: false }; pathMarksByIssue.set(job.issue, mark); }
+          if (res === 'changed') mark.changed.push(job.path);
+          else if (res === null) mark.unknown = true;
+          // 'clean' contributes nothing — a verified no-commit answer is
+          // the absence of a flag, not a mark of its own.
+        }));
+      }
+    }
+    // The report-level half of the named-path marks: pathsChanged names
+    // every emitted issue whose named paths carry post-filing commits —
+    // the same {issue, …} shape mergedRefs keeps — and pathsCheckUnknown
+    // names the emitted issues whose check could not complete, the same
+    // sorted-number shape mergedRefsUnknown keeps. Both stay page-scoped
+    // like inFlight: the check runs only on emitted items, so an
+    // off-page candidate's paths are never read and its marks would be
+    // noise.
+    const pathsChanged = [...pathMarksByIssue.entries()]
+      .flatMap(([issue, mark]) => mark.changed.length === 0 ? [] : [{
+        issue, paths: [...new Set(mark.changed)].sort(),
+      }]).sort((a, b) => a.issue - b.issue);
+    const pathsCheckUnknownSorted = [...pathMarksByIssue.entries()]
+      .filter(([, mark]) => mark.unknown)
+      .map(([issue]) => issue)
+      .sort((a, b) => a - b);
     // The per-item marks: the same vetting evidence the report-level
     // inFlight, mergedRefs and mergedRefsUnknown arrays carry keyed by
     // issue number, repeated on each emitted item so a --json consumer
@@ -447,7 +526,9 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       const landed = landedByIssue.get(issue);
       const attempted = unmergedByIssue.get(issue);
       const unknown = unknownByIssue.has(issue);
-      if (flight === undefined && landed === undefined && attempted === undefined && !unknown) return item;
+      const paths = pathMarksByIssue.get(issue);
+      const changed = paths === undefined ? [] : [...new Set(paths.changed)].sort();
+      if (flight === undefined && landed === undefined && attempted === undefined && !unknown && changed.length === 0 && paths?.unknown !== true) return item;
       return {
         ...item,
         ...(flight === undefined ? {} : {
@@ -463,6 +544,13 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
         // evidence only.
         ...(attempted === undefined ? {} : { unmergedRefs: attempted.prs }),
         ...(unknown ? { mergedRefsUnknown: true as const } : {}),
+        // The named-path staleness marks ride beside the tracker marks the
+        // same way: pathsChanged lists the named paths commits touched
+        // since filing — check-first evidence, never a demotion — and
+        // pathsCheckUnknown says the check could not complete, so an
+        // absent pathsChanged is then an unrun check, not verified-clean.
+        ...(changed.length > 0 ? { pathsChanged: changed } : {}),
+        ...(paths?.unknown === true ? { pathsCheckUnknown: true as const } : {}),
       };
     });
     // The report names the tracker every repo-relative string in it resolves
@@ -520,7 +608,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       // the offset the next page starts at, absent on the last page so an
       // empty/absent field never reads as "page again from zero".
       ...(moreAvailable ? { nextSkip: pageEnd } : {}),
-      sources, items: markedItems, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted, unmergedRefs, flagged };
+      sources, items: markedItems, inFlight, mergedRefs, mergedRefsUnknown: mergedUnknownSorted, unmergedRefs, flagged, pathsChanged, pathsCheckUnknown: pathsCheckUnknownSorted };
     if (json) { console.log(JSON.stringify(report)); return 0; }
     for (const item of markedItems) {
       console.log(`${item.ref} — ${item.title}`);
@@ -629,6 +717,23 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       if (attempted !== undefined) {
         const shown = attempted.prs.slice(0, 3);
         console.log(`  unmerged PR ${shown.map(pr => `#${pr} https://github.com/${ISSUES_REPO}/pull/${pr}`).join(', ')}${attempted.prs.length > shown.length ? ` +${attempted.prs.length - shown.length} more` : ''} referenced this issue but closed without merging${attempted.truncated === true ? ' (partial — the timeline check hit its page bound)' : ''} — a prior attempt; check whether the work landed another way or was rejected before starting`);
+      }
+      // The named-path staleness mark prints beside the other check-master
+      // caveats: commits touched the repo paths this issue's body names
+      // after it was filed, so part of the ask may already be satisfied —
+      // the evidence no PR reference can carry, since the fixing commits
+      // never mentioned the issue. It never demotes: file churn is weaker
+      // evidence than a merged-PR reference, so this stays check-first.
+      if (item.pathsChanged !== undefined && item.pathsChanged.length > 0) {
+        const shown = item.pathsChanged.slice(0, 3);
+        console.log(`  named paths changed since filing: ${shown.join(', ')}${item.pathsChanged.length > shown.length ? ` +${item.pathsChanged.length - shown.length} more` : ''} — commits touched these after the issue was filed; the ask may already be satisfied — verify what remains on master before starting`);
+      }
+      // And the check that could not run prints its own caveat the same
+      // way merged-refs unknown does: an absent paths-changed mark beside
+      // this line is an unrun check — a failed commits read or no usable
+      // filed-at timestamp — never verified-clean.
+      if (item.pathsCheckUnknown === true) {
+        console.log('  named-path check unknown: this issue\'s named-path commit check did not complete — an absent paths-changed mark is unverified, not clean; check master before starting');
       }
       // A timeline check that did not complete — unreadable, or cut off at
       // the page bound — prints its own caveat after the marks: the issue's

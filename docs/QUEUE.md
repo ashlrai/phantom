@@ -2659,6 +2659,29 @@ issue but closed without merging` line, and the contributor checks master
 and the closed PR before assuming untouched supply. Unlike `mergedRefs`
 it never demotes — nothing landed through that PR, so the item keeps its
 tier and the mark stays check-first evidence.
+The named-path half of the same staleness honesty is `pathsChanged`: the
+issue scan also extracts the repo-relative paths an issue body names —
+backtick spans and markdown link targets that validate as checkout
+paths, qualified paths ranked ahead of bare filenames and bounded so a
+path-listing body cannot fan the check out — and for each emitted item
+the command reads the commits API for commits touching those paths since
+the issue was filed. Work satisfied by commits that never mentioned the
+issue leaves no PR reference for `mergedRefs`/`unmergedRefs` to find, but
+the named files still show the churn, so the item carries `pathsChanged`
+listing the touched paths, the report's `pathsChanged` names every
+emitted issue carrying them in the same `{issue, paths}` shape, and text
+mode prints a `named paths changed since filing:` line — check-first
+evidence that never demotes, since file churn is weaker evidence than a
+merged-PR reference, and the contributor verifies what remains on master
+before starting. An issue whose named-path check cannot complete — a
+commits read failed, or the issue carried named paths but no usable
+filed-at timestamp to measure "since" against — carries
+`pathsCheckUnknown` on the item and its number under the report's
+`pathsCheckUnknown`, the same sorted-number shape `mergedRefsUnknown`
+keeps, so an absent `pathsChanged` beside it is an unrun check, never
+verified-clean. Both marks stay page-scoped like `inFlight`: only
+emitted items are checked, so an off-page candidate's paths are never
+read and its marks would be noise.
 `sources.timelines` reports that per-issue read — `ok` with the number of
 issue timelines read, `unknown` when none could be read, in which case
 `mergedRefs` and `unmergedRefs` stay empty rather than guessing no
