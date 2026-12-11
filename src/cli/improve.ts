@@ -711,8 +711,11 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
  * Queue arm stamping (src/core/improve/experiment-stamp.ts): the writer
  * activation.ts names as the remaining consumer — resolves each queued
  * task's arm for the journal's live-exposure experiments and stamps the
- * ab=/arm= labels dispatch copies onto jobs.jsonl rows. Read-only plan by
- * default; --apply rewrites router-queue.md under ready.lock.
+ * ab=/arm= labels dispatch copies onto jobs.jsonl rows, then reconciles
+ * labeled jobs' prompt files to their arm's resolved policy document
+ * (src/core/improve/experiment-policy-apply.ts — the first per-kind
+ * dispatch consumer). Read-only plan by default; --apply rewrites
+ * router-queue.md under ready.lock and the prompt files atomically.
  */
 async function experimentStampCmd(args: string[]): Promise<number> {
   const json = args.includes('--json');
@@ -747,6 +750,11 @@ async function experimentStampCmd(args: string[]): Promise<number> {
       console.log(`  ${edit.status} ${edit.jobId} -> ${edit.experimentId} arm=${edit.arm} bucket=${edit.bucket} (line ${edit.line + 1})`);
     }
     if (res.plan.edits.length > 20) console.log(`  … ${res.plan.edits.length - 20} more`);
+    if (res.policy !== null) {
+      const p = res.policy;
+      console.log(`  policy store=${p.storeState}${p.storeCorrupt > 0 ? ` corrupt=${p.storeCorrupt}` : ''} intents=${p.intents}${p.intentsTruncated ? ' (inspect cap reached)' : ''}` +
+        (apply ? ` applied=${p.applied} stripped=${p.stripped} unchanged=${p.unchanged} missing=${p.missing} errors=${p.errors}${p.writesTruncated ? ' (write cap reached; rerun to continue)' : ''}` : ''));
+    }
     console.log(apply ? `applied=${res.applied} attempts=${res.attempts}` : 'dry run — pass --apply to stamp router-queue.md');
   }
   if (res.error !== undefined) console.error(`! ${res.error}`);
