@@ -17,16 +17,38 @@ import { appendBusInbox, inspectBusInbox, listBusInboxAfter, type BusInboxInspec
 import { CHANNEL_BUS_TTL_MS } from '../src/core/fleet/channel-bus-publish.js';
 import type { BusFeedEvent, BusFeedEventKind } from '../src/core/fleet/bus-feed.js';
 import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
+import { assurePrivateStoragePath } from '../src/core/util/private-storage.js';
 
 const dirs: string[] = [];
 const dir = () => { const root = mkdtempSync(join(tmpdir(), 'bus-mirror-')); dirs.push(root); return root; };
 afterEach(() => dirs.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
-// A real bus store must create its own root. On Windows the store can only make
-// a directory private when it creates it or finds it inside the profile trust
-// anchor; a raw mkdtemp root in %TEMP% is neither, so every append read as
-// `unavailable` and nothing posted. Like production's `<ashlr home>/fleet`,
-// the first append creates this child (see private-directory-windows.test.ts).
-const busRoot = (runs: string) => join(runs, 'fleet');
+/**
+ * A real bus store root. On POSIX the first append creates `fleet/` and
+ * `fleet/bus-inbox/` itself, as production does under `<ashlr home>`, so the
+ * fixture does nothing there.
+ *
+ * On Windows every append runs the strict `inspect-existing` check on both
+ * directories, and that check requires this user as owner. An elevated CI token
+ * creates directories owned by Administrators, and the store's icacls fast
+ * path for a fresh directory sets the access list but not the owner. Left to
+ * the store, every append would answer `unavailable` and nothing post. So the
+ * fixture makes exactly those two directories private, with one
+ * `secure-created` call each. That call sets owner and access list and reads
+ * them back. It is the least work that passes the check: the batch adapter
+ * only inspects files, and the store's own repair of an existing directory
+ * stops at the anchor check, before PowerShell runs, for a root outside the
+ * profile. Asserting each result makes a refusal fail here, with its reason.
+ * The cursor's `queue/` directory has no private-storage precondition.
+ */
+function busRoot(runs: string): string {
+  const root = join(runs, 'fleet');
+  if (process.platform !== 'win32') return root;
+  for (const path of [root, join(root, 'bus-inbox')]) {
+    mkdirSync(path);
+    expect(assurePrivateStoragePath(path, 'directory', 'secure-created', { anchorPath: root }), path).toMatchObject({ ok: true });
+  }
+  return root;
+}
 
 const event = (at: string, kind: BusFeedEventKind, text: string): BusFeedEvent => ({ at, kind, text });
 const feed = (events: BusFeedEvent[]) => async () => ({ events });
@@ -97,21 +119,36 @@ describe('fleet dispatch bus mirror', () => {
       event('2026-10-31 23:52:00', 'published', 'RQ-PHX-A1 pr opened'),
       event('2026-10-31 23:53:00', 'other', 'MERGED RQ-PHX-A1'),
     ];
+    // Every real store answer in order, so a refused pass names the refusing
+    // step (an unavailable inspection or the append's own status).
+    const answers: string[] = [];
     const deps = (evs: BusFeedEvent[]) => ({
       read: feed(evs),
-      append: (envelope: BusEnvelope, o?: { now?: () => number }) => appendBusInbox(envelope, { root, now: o?.now }),
-      inspect: (o?: { now?: () => number }) => inspectBusInbox({ root, now: o?.now }),
+      append: (envelope: BusEnvelope, o?: { now?: () => number }) => {
+        const post = appendBusInbox(envelope, { root, now: o?.now });
+        answers.push(`append:${post.status}`);
+        return post;
+      },
+      inspect: (o?: { now?: () => number }) => {
+        const inspection = inspectBusInbox({ root, now: o?.now });
+        if (inspection.source === 'unavailable') answers.push('inspect:unavailable');
+        return inspection;
+      },
       cursorFile,
     });
-    expect(await mirrorDispatchToBus(deps(events))).toMatchObject({ posted: 3, skipped: 0, reason: 'ok' });
+    const first = await mirrorDispatchToBus(deps(events));
+    expect(answers).toEqual(['append:posted', 'append:posted', 'append:posted']);
+    expect(first).toMatchObject({ posted: 3, skipped: 0, reason: 'ok' });
     const cursor = JSON.parse(readFileSync(cursorFile, 'utf8')) as { at: string; key: string };
     expect(cursor).toEqual({ at: events[2]!.at, key: fleetBusEventId('other', events[2]!.at, events[2]!.text) });
     // Second run over the same rows: nothing posts and nothing is attempted again.
     const second = await mirrorDispatchToBus(deps(events));
     expect(second).toMatchObject({ scanned: 3, posted: 0, duplicate: 0, skipped: 3, reason: 'ok' });
+    expect(answers).toHaveLength(3);
     // A newer event posts alone; the cursor advances to it.
     const next = [...events, event('2026-10-31 23:54:00', 'inbox', 'new entry from mason')];
     expect(await mirrorDispatchToBus(deps(next))).toMatchObject({ posted: 1, skipped: 3, reason: 'ok' });
+    expect(answers).toEqual(['append:posted', 'append:posted', 'append:posted', 'append:posted']);
     expect(JSON.parse(readFileSync(cursorFile, 'utf8'))).toMatchObject({ at: next[3]!.at });
     const page = listBusInboxAfter(0, 50, { root });
     expect(page.status === 'ok' && page.messages.map((m) => m.envelope.from)).toEqual(['fleet', 'fleet', 'fleet', 'fleet']);
