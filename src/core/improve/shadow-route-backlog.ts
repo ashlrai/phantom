@@ -60,7 +60,15 @@
  * (cross_review approve/reject, the same tally the tune cohort
  * publishes as cross_review) finally accruing prospective matched
  * evidence beside merge rate, token cost, CI cleanliness, delivery
- * speed and the weight proposals. A policy whose records stop
+ * speed and the weight proposals. merge-latency's divergence says an
+ * eligible lane's held merges recorded a strictly lower mean ttm_s
+ * than the live lane's in the same cohort — the end-to-end
+ * delivery-latency signal the outcome fold already carries
+ * (jobs-ledger ttm_s/ttmS, the reward feed's timeToMergeMs fallback,
+ * the same opened-to-merged figure the fleet's merge-pace readers
+ * headline) finally accruing prospective matched evidence beside
+ * merge rate, token cost, CI cleanliness, run wall and the weight
+ * proposals. A policy whose records stop
  * accruing
  * simply forms no cells; absence is never counted as agreement.
  * shadowRouteBacklogItems carries the journal into discoverBacklog, so
@@ -136,6 +144,7 @@ import {
   isShadowPolicyName,
   type ShadowPolicyName,
   type ShadowWorkClass,
+  MERGE_LATENCY_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_LIMIT,
   SHADOW_POLICY_LEDGER_RELATIVE,
@@ -446,6 +455,7 @@ const POLICY_PHRASE: Record<ShadowPolicyName, string> = {
   [CI_FIRST_PASS_SHADOW_POLICY]: 'the ci-first-pass shadow policy (the lane whose recorded CI first-pass rate in the cohort is highest, replayed on live requests)',
   [WALL_TIME_PER_MERGE_SHADOW_POLICY]: 'the wall-time-per-merge shadow policy (the lane whose held merges recorded the lowest mean wall_s per merge, replayed on live requests)',
   [REVIEW_ACCEPTANCE_SHADOW_POLICY]: 'the review-acceptance shadow policy (the lane whose recorded cross-model review accept rate in the cohort is highest, replayed on live requests)',
+  [MERGE_LATENCY_SHADOW_POLICY]: 'the merge-latency shadow policy (the lane whose held merges recorded the lowest mean ttm_s per merge, replayed on live requests)',
 };
 
 const evidenceText = (policy: ShadowPolicyName): string =>
@@ -462,6 +472,8 @@ const NO_CHANGE_CI_FIRST_PASS = 'If the window has rolled forward, the CI-verdic
 const NO_CHANGE_WALL_TIME_PER_MERGE = 'If the window has rolled forward, the wall_s coverage on the faster lane\'s finish rows thinned below the support bar (a dispatcher dialect stopped stamping wall_s, or the repo\'s jobs stopped reaching finish receipts), the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage), a newer fold changed which outcomes count as held merges or recorded wall_s, or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
 
 const NO_CHANGE_REVIEW_ACCEPTANCE = 'If the window has rolled forward, the cross-review verdict coverage on the winning lane\'s outcomes thinned below the support bar (the cross-review.jsonl join stopped resolving standing claims, or the reviewer lane\'s verdicts stopped recording approve/reject outcomes), the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage), a newer fold changed which outcomes carry a cross_review verdict or which verdicts count as accept/reject, or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
+
+const NO_CHANGE_MERGE_LATENCY = 'If the window has rolled forward, the ttm_s coverage on the faster-landing lane\'s merges thinned below the support bar (the jobs ledger stopped recording ttm_s/ttmS on merge verdicts, or the reward feed\'s timeToMergeMs fallback stopped resolving), the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage), a newer fold changed which outcomes count as held merges or recorded ttm_s, or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
 
 const pct = (part: number, whole: number): string =>
   whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : 'unknown';
@@ -486,6 +498,9 @@ function investigationText(cell: ShadowRouteCell): string {
   if (cell.policy === REVIEW_ACCEPTANCE_SHADOW_POLICY) {
     return `Investigate whether live routing should prefer the higher-acceptance lane: the review-acceptance policy ranks each eligible lane by the recorded cross-model review accept rate over its cohort outcomes in the request's (repo, work_class) — approve over the approve/reject verdicts its standing pull requests carry, the same coverage rule and tally the tune cohort's cross_review reports; failed/skipped rows are recorded non-verdicts and never enter the rate — and disagrees when an evidenced lane strictly out-accepted the live lane's recorded review verdicts. Check whether the review evidence is real (cross_review coverage on the winning lane's outcomes — the cross-review.jsonl join resolving standing claims, a work_class cohort large enough for the rate to mean anything, a reviewer whose verdict vocabulary changed so approve/reject stopped recording), whether live routing has any review-quality signal at all today (weight-proposals and the tune report carry the same per-cohort cross_review tally as advisory context only — nothing routes on it), or whether the accepted lane's verdicts come from easier work self-selected into its cohort. If the matched evidence favors the shadow pick under the promotion gate the shadow report applies, propose the smallest routing change that consumes the recorded review accept rate; if the evidence does not justify promotion, document why where the next audit reads it. ${NO_CHANGE_REVIEW_ACCEPTANCE}`;
   }
+  if (cell.policy === MERGE_LATENCY_SHADOW_POLICY) {
+    return `Investigate whether live routing should prefer the faster-landing lane: the merge-latency policy ranks each eligible lane by the mean recorded ttm_s over its held merges in the request's (repo, work_class) cohort — the opened-to-merged seconds the jobs ledger's ttm_s/ttmS dialect and the reward feed's timeToMergeMs fallback record, the same held-merge conditioning tokens-per-merge and wall-time-per-merge apply — and disagrees when an evidenced lane strictly undercut the live lane's recorded merge latency. Unlike wall_s this figure also carries the queue, review and CI waits outside the lane's own run — that is the point, it measures how fast a lane's work actually lands — so check whether the latency differences are lane-attributable at all (a lane whose diffs pass CI first and draw clean reviews genuinely lands sooner; merge-queue congestion and reviewer availability are shared waits the (repo, work_class) cohort only partly controls), whether the ttm evidence is real (ttm_s coverage on the winning lane's merge verdicts — a work_class cohort large enough for the mean to mean anything, a merge-events or jobs-ledger read that stopped stamping ttm_s), whether live routing has any end-to-end delivery-speed signal at all today (weight-proposals and the tune report carry per-cohort figures as advisory context only — nothing routes on them), or whether the faster lane's merges succeed for reasons outside speed (easier jobs self-selected into its cohort). If the matched evidence favors the shadow pick under the promotion gate the shadow report applies, propose the smallest routing change that consumes the recorded per-merge latency; if the evidence does not justify promotion, document why where the next audit reads it. ${NO_CHANGE_MERGE_LATENCY}`;
+  }
   return `Investigate why live routing does not already avoid these lanes for this class: the decision path lives in src/core/routing/ (decision*.ts, catalog and admission) and src/core/router/ (outcomes.ts joins, weight-proposals.ts advisory weights, shadow-policy.ts itself). Check whether the failing lanes' outcomes reach the live scorer for this task_class — work_class joins come from jobs.jsonl rows and work-market route_decision rows, lane eligibility and hysteresis may exclude the evidence, and weight-proposals stays advisory with no apply path. If the outcome evidence itself is wrong (misjoined jobs, a repo-match guard dropping rows, a work_class that never populates), fix the join; if the live scorer genuinely ignores available failure evidence, propose the smallest routing change the evidence supports. ${NO_CHANGE}`;
 }
 
@@ -505,7 +520,9 @@ function shadowPrompt(cell: ShadowRouteCell): string {
           ? ` what it does show is that on these requests an eligible lane's held merges recorded a strictly lower mean wall_s than the live lane's in the same cohort while live kept failing — the prospective verdict the delivery-speed replay exists to measure.`
           : cell.policy === REVIEW_ACCEPTANCE_SHADOW_POLICY
             ? ` what it does show is that on these requests an eligible lane's recorded cross-model review accept rate strictly beat the live lane's in the same cohort while live kept failing — the prospective verdict the review-acceptance replay exists to measure.`
-            : ` what it does show is that the live router keeps choosing lanes the per-(repo, work_class, lane) outcome evidence says fail, which is exactly the signal the shadow policy exists to surface.`;
+            : cell.policy === MERGE_LATENCY_SHADOW_POLICY
+              ? ` what it does show is that on these requests an eligible lane's held merges recorded a strictly lower mean ttm_s than the live lane's in the same cohort while live kept failing — the prospective verdict the merge-latency replay exists to measure.`
+              : ` what it does show is that the live router keeps choosing lanes the per-(repo, work_class, lane) outcome evidence says fail, which is exactly the signal the shadow policy exists to surface.`;
   return [
     `Phantom's route shadow journal records recurring divergence between the live router and ${POLICY_PHRASE[cell.policy]} for ${repo}/${taskClass} (work_class ${cell.work_class ?? 'unknown'}) — ${cell.disagreements} supported disagreements inside the 7-day window ${cellDays(cell)}, where the shadow policy picked a different lane than the lane the live router actually chose and the job ran.`,
     '',

@@ -17,17 +17,18 @@ export const TOKENS_PER_MERGE_SHADOW_POLICY = 'tokens-per-merge' as const;
 export const CI_FIRST_PASS_SHADOW_POLICY = 'ci-first-pass' as const;
 export const WALL_TIME_PER_MERGE_SHADOW_POLICY = 'wall-time-per-merge' as const;
 export const REVIEW_ACCEPTANCE_SHADOW_POLICY = 'review-acceptance' as const;
+export const MERGE_LATENCY_SHADOW_POLICY = 'merge-latency' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -99,6 +100,25 @@ export interface ShadowLaneStats {
    * Absent on records written before the field existed.
    */
   review_accept_rate?: number | null;
+  /**
+   * Held merges (merged:true, not reverted) in this lane's cohort that
+   * recorded a ttm_s — the merge-latency policy's evidence count, under
+   * the same held-merge conditioning token_known and wall_known apply.
+   * Absent on records written before the field existed.
+   */
+  ttm_known?: number;
+  /**
+   * Mean recorded ttm_s over those ttm-known held merges — the
+   * opened-to-merged seconds the jobs-ledger ttm_s/ttmS dialect and the
+   * reward feed's timeToMergeMs fallback record, re-scoped here to held
+   * merges only so a lane's delivery-latency figure never absorbs
+   * failed or reverted work's time-to-merge. Unlike wall_s_mean this
+   * figure also carries the queue, review and CI waits outside the
+   * lane's own run — the end-to-end latency the fleet's merge-pace
+   * readers headline. Null when ttm_known is 0 — unknown, never zero.
+   * Absent on records written before the field existed.
+   */
+  ttm_s_mean?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -222,7 +242,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -245,6 +265,14 @@ export function evaluateShadowPolicy(
       // non-finite figure out of the mean — unknown stays unknown,
       // never a NaN pick.
       if (o.wall_s !== null && o.wall_s >= 0) { cell.wallKnown += 1; cell.wallSum += o.wall_s; }
+      // The merge-latency evidence accumulates under the same
+      // held-merge conditioning: only a held merge's own recorded
+      // ttm_s counts, so a lane's end-to-end delivery-latency figure
+      // never absorbs failed or reverted work's time-to-merge — a
+      // merge that did not hold is not a delivered merge. The >= 0
+      // guard keeps a missing or non-finite figure out of the mean —
+      // unknown stays unknown, never a NaN pick.
+      if (o.ttm_s !== null && o.ttm_s >= 0) { cell.ttmKnown += 1; cell.ttmSum += o.ttm_s; }
     } else if (outcome === 'failure') cell.failures += 1; else cell.unknown += 1;
     // The ci-first-pass evidence accumulates under the same coverage
     // rule the tune cohort's ci_known applies: every member outcome
@@ -281,6 +309,7 @@ export function evaluateShadowPolicy(
       ci_known: c.ciKnown, ci_first_pass_rate: c.ciKnown > 0 ? round4(c.ciPass / c.ciKnown) : null,
       wall_known: c.wallKnown, wall_s_mean: c.wallKnown > 0 ? round4(c.wallSum / c.wallKnown) : null,
       review_known: c.reviewKnown, review_accept_rate: c.reviewKnown > 0 ? round4(c.reviewApprove / c.reviewKnown) : null,
+      ttm_known: c.ttmKnown, ttm_s_mean: c.ttmKnown > 0 ? round4(c.ttmSum / c.ttmKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -470,6 +499,48 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['review_acceptance_preference', 'no_escalation']
         : winners.length > 1 ? ['top_review_tie'] : ['live_review_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === MERGE_LATENCY_SHADOW_POLICY) {
+    // merge-latency ranks the same eligible candidates by the mean
+    // recorded ttm_s over each lane's held merges in this (repo,
+    // work_class) cohort — the opened-to-merged seconds the jobs
+    // ledger's ttm_s/ttmS dialect and the reward feed's
+    // timeToMergeMs fallback already record, the end-to-end delivery
+    // latency the fleet's merge-pace, merge-graph, throughput and
+    // eval-report readers headline. Unlike wall-time-per-merge's
+    // lane-attributable run wall, this figure also carries the queue,
+    // review and CI waits outside the lane's own run — which is the
+    // point: it measures how fast a lane's work actually lands, not
+    // just how fast the run itself was. Held-merge conditioning keeps
+    // failed and reverted work's time-to-merge out of the mean, and a
+    // merge whose standing verdict recorded no ttm contributes no
+    // evidence, never a guessed zero. A lane is evidenced only when at
+    // least minSupport of its held merges recorded ttm_s; lanes below
+    // that bar stay unranked — unknown latency is never scored as fast
+    // or slow. The lowest mean wins, live keeps ties, and a
+    // disagreement means an evidenced lane strictly undercut the live
+    // lane's recorded merge latency. 'supported' requires at least one
+    // eligible lane carrying the evidence — anything less is the same
+    // honest absence the sibling policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.ttm_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_ttm_evidence'], lane_stats: laneStats };
+    }
+    let bestTtm = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.ttm_s_mean!;
+      if (v < bestTtm) { bestTtm = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestTtm) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['merge_latency_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_ttm_tie'] : ['live_ttm_best'],
       lane_stats: laneStats,
     };
   }

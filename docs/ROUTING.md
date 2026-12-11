@@ -4858,3 +4858,32 @@ outcome signals already carry but nothing routes on:
 `lane_stats` entries also carry `review_known`/`review_accept_rate`
 for every policy, so the per-lane review-verdict evidence rides the
 journal whatever pick the record names.
+
+A seventh registered policy, `merge-latency`, ranks the same eligible
+candidates by recorded end-to-end delivery latency: for each lane it
+averages the recorded `ttm_s` over that lane's held merges (merged and
+not reverted) in the request's `(repo, work_class)` cohort — the same
+held-merge conditioning `tokens-per-merge` and `wall-time-per-merge`
+apply, in the opened-to-merged seconds the jobs ledger's `ttm_s`/`ttmS`
+dialect and the reward feed's `timeToMergeMs` fallback record, the
+figure the fleet's merge-pace, merge-graph, throughput and
+eval-report readers headline. Unlike `wall_s` — the lane-attributable
+run wall — `ttm_s` also carries the queue, review and CI waits outside
+the lane's own run; that is the point of the policy, since it measures
+how fast a lane's work actually lands rather than how fast the run
+itself was, and the matched-evidence window is what weighs whether
+those waits are lane-attributable enough to route on. A lane is
+evidenced only when at least `minSupport` (3) of its held merges
+recorded `ttm_s`; lanes below that bar stay unranked — unknown latency
+is never scored as fast or slow — and the policy reports
+`insufficient_support` (`no_ttm_evidence`) when no eligible lane
+reaches the bar, never a guessed pick. The lowest recorded mean wins,
+live keeps ties, and a disagreement means an evidenced lane strictly
+undercut the live lane's recorded merge latency. Its evidence is the
+outcome fold the sync already reads, so `route-shadow-eval-sync`
+evaluates it beside `class-failure-avoidance` on every request — no
+separate journal — and `phm route shadow eval --policy merge-latency`
+runs the same comparison by hand. Each record's `lane_stats` entries
+also carry `ttm_known`/`ttm_s_mean` for every policy, so the per-lane
+merge-latency evidence rides the journal whatever pick the record
+names.
