@@ -2644,7 +2644,11 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     return usageError(json, `Invalid contributor arguments: ${detail}.`);
   }
   if (verb === undefined) {
-    if (json) console.log(JSON.stringify({ command: 'contributor', ...contributorPlan() }));
+    // The bare plan is a read-only report like status: it prints the not-yet-
+    // deployed broker plan and the readiness pointers without enrolling,
+    // joining or writing any node state, so its --json reply carries the same
+    // readOnly marker the sibling node-fleet reports use.
+    if (json) console.log(JSON.stringify({ command: 'contributor', readOnly: true, ...contributorPlan() }));
     else console.log(planText());
     return 0;
   }
@@ -3258,7 +3262,13 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const autoCapsHint = v === 'status' && capsHint === undefined
     ? contributorAutoCapsHint(providerSignIn, ghAuth, installedClis ?? [])
     : undefined;
+  // status is the contributor readiness report — a pure read of this machine's
+  // probes, local registry and checkout that enrolls, joins or writes nothing —
+  // so its --json reply carries readOnly like the sibling node-fleet reports.
+  // leave shares this envelope but mutates (it revokes the session), so the
+  // marker is status-only.
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
+    ...(v === 'status' ? { readOnly: true } : {}),
     ...(localNodesFinal === undefined ? {} : { localNodes: localNodesFinal === null ? null : [...localNodesFinal] }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
     ...(capsHint === undefined ? {} : { capsHint }),

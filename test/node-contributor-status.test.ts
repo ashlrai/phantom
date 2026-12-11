@@ -762,6 +762,27 @@ describe('phm node contributor status reads the local registry', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
+  it('marks the read-only contributor reports readOnly and leaves mutations unmarked', async () => {
+    // status and the bare plan only read this machine's probes, registry and
+    // checkout — they enroll, join or write nothing — so their --json replies
+    // carry readOnly like the sibling node-fleet reports. leave shares status's
+    // envelope but revokes the session, so the marker is status/plan-only.
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    const deps: ContributorDeps = { localNodes: async () => [], ghAuth: () => 'ok', ghScopes: () => 'unknown',
+      fork: () => 'unknown', providerSignIn: () => ({}), npmRegistry: () => 'ok',
+      githubGit: () => 'ok', githubApi: () => 'ok' };
+    try {
+      expect(await cmdNodeContributor(['status', '--json'], deps)).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ verb: 'status', readOnly: true });
+      lines.length = 0;
+      expect(await cmdNodeContributor(['leave', '--json'], deps)).toBe(0);
+      const left = JSON.parse(lines.at(-1)!);
+      expect(left.verb).toBe('leave');
+      expect(left.readOnly).toBeUndefined();
+    } finally { vi.restoreAllMocks(); }
+  });
+
   it('reports runtime — this machine\'s Node.js floor verdict — on status --json', async () => {
     // The dep seam owns the spelling; supported is nodeRuntimeSupported's
     // verdict on it — the engines floor package.json declares and `phm node
@@ -5724,7 +5745,7 @@ describe('phm node contributor status --json verdict coverage in the contributor
     // keys are contributorPlan()'s navigation fields (where the work and
     // the flow live), not readiness verdicts — the surface this check
     // pins is the verdict list the guides enumerate.
-    const envelope = new Set(['schemaVersion', 'command', 'verb', 'enrolled', 'broker', 'repo', 'repoUrl', 'plan', 'workDiscovery', 'readiness', 'nodeJoin', 'guide', 'guideUrl', 'today']);
+    const envelope = new Set(['schemaVersion', 'command', 'verb', 'enrolled', 'broker', 'repo', 'repoUrl', 'plan', 'workDiscovery', 'readiness', 'nodeJoin', 'guide', 'guideUrl', 'today', 'readOnly']);
     const verdicts = Object.keys(out).filter((key) => !envelope.has(key)).sort();
     expect(verdicts).toEqual([
       'blockers', 'capacity', 'capsHint', 'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
