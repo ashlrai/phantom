@@ -2770,7 +2770,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         : (nodeId: string) => rejoinStandaloneSession(nodeId, fleetDeps);
       return cmdNodeBeatWatch([
         '--node', String(out['nodeId']), '--session', String(out['session']),
-        ...(json ? ['--json'] : []), ...probe, '--every', String(joinWatch.everySeconds),
+        ...(json ? ['--json'] : []), ...probe, '--watch', '--every', String(joinWatch.everySeconds),
       ], { ...watchDeps, run, rejoin });
     }
     return 0;

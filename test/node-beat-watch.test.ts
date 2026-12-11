@@ -565,4 +565,14 @@ describe('phm node beat --watch', () => {
     expect(out.error).toMatchObject({ code: 'usage' });
     expect(out.error.message).toContain('takes no value');
   });
+
+  it('is reachable through the node dispatcher: a stray --every names the missing --watch, not an unknown flag', async () => {
+    for (const every of [['--every', '5'], ['--every=5']]) {
+      const lines = capture();
+      expect(await cmdNode(['beat', '--node', 'n1', '--session', '1', ...every, '--json'])).toBe(2);
+      const out = lastJson(lines);
+      expect(out.error).toMatchObject({ code: 'usage' });
+      expect(out.error.message).toContain('--watch');
+    }
+  });
 });

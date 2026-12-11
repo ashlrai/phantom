@@ -156,11 +156,14 @@ describe('phm node join --watch', () => {
     }
   });
 
-  it('keeps --every a join-parser refusal when --watch is absent', async () => {
+  it('names the missing --watch when a stray --every reaches join without it', async () => {
     const store = new MemoryStore();
     const lines = capture();
-    expect(await cmdNodeFleet('join', [...joinArgs('build', ['--every', '5', '--json'])], { store })).toBe(2);
-    expect(lastJson(lines)).toMatchObject({ command: 'join', error: { code: 'unknown-flag' } });
+    for (const every of [['--every', '5'], ['--every=5']]) {
+      expect(await cmdNodeFleet('join', [...joinArgs('build', [...every, '--json'])], { store })).toBe(2);
+      expect(lastJson(lines)).toMatchObject({ command: 'join',
+        error: { code: 'usage', message: expect.stringContaining('--watch') } });
+    }
     expect(store.state.nodes).toEqual([]);
   });
 
