@@ -123,5 +123,12 @@ export async function cmdFleetApiPools(args: string[], reader: ApiPoolReader = p
       `Total need: $${report.need_usd_per_hour ?? 'unknown'}/hour; slot target: ${report.slot_target ?? 'unknown'} (ceiling ${report.ceiling ?? 'unknown'})`,
     ].join('\n'));
     return 0;
-  } catch { console.error('error: unable to read API pool observations'); return 1; }
+  } catch {
+    // --json still answers with the report envelope: no pools key, an error
+    // reason, exit 1 — the same shape the unfed/lane-starve/dead-heads family
+    // uses, so a script never parses prose on stderr for the failure verdict.
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.api-pools.v1', readOnly: true, error: 'unable to read API pool observations' }));
+    console.error('error: unable to read API pool observations');
+    return 1;
+  }
 }

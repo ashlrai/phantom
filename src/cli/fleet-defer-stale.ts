@@ -60,6 +60,10 @@ export async function cmdFleetDeferStale(args: string[]): Promise<number> {
     else for (const row of rows) console.log(`${row.id}: ${row.dependency} ${row.state}${row.claimTime ? ` (claimed ${row.claimTime})` : ''}; deferred ${row.deferredAt}`);
     return 0;
   } catch {
+    // --json still answers with the report envelope: no rows key, an error
+    // reason, exit 1 — the same shape the unfed/lane-starve/dead-heads family
+    // uses, so a script never parses prose on stderr for the failure verdict.
+    if (args[0] === '--json') console.log(JSON.stringify({ schema: 'fleet.defer-stale.v1', readOnly: true, error: 'queue or metrics evidence unavailable' }));
     console.error('fleet defer-stale: queue or metrics evidence unavailable');
     return 1;
   }

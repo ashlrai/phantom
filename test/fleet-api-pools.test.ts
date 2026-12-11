@@ -36,11 +36,20 @@ it('handles empty and incomplete observations without inventing capacity', async
   expect(JSON.parse(output.mock.calls[0]![0]).slot_target).toBeNull();
 });
 it('rejects unreadable, malformed and absent pool data with a fixed error', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   for (const reader of [async () => { throw new Error('private'); }, async () => '{', await fixture({})]) {
     expect(await cmdFleetApiPools(['--json'], reader)).toBe(1);
+    // --json failure answers with the same typed envelope the unfed/
+    // lane-starve/dead-heads family emits, not prose alone on stderr.
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toEqual({
+      schema: 'fleet.api-pools.v1', readOnly: true, error: 'unable to read API pool observations',
+    });
   }
   expect(error.mock.calls.every(call => call[0] === 'error: unable to read API pool observations')).toBe(true);
+  log.mockClear();
+  expect(await cmdFleetApiPools([], async () => { throw new Error('private'); })).toBe(1);
+  expect(log).not.toHaveBeenCalled();
 });
 it('validates flags before reading and supports help', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {}); vi.spyOn(console, 'log').mockImplementation(() => {});
