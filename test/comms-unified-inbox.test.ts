@@ -70,6 +70,7 @@ import { planReplyId, replyTextHash } from '../src/core/fleet/mason-outbox.js';
 import type { FleetAssignment, FleetCoordinationPending, FleetMessage, FleetPendingReturn } from '../src/core/fleet/coordination.js';
 import type { ClaimDriftRow, ClaimStoreDrift } from '../src/core/fleet/claim-store-drift.js';
 import { CLAIM_NOTICE_VIEW_ROWS, type ClaimNoticeView } from '../src/core/fleet/claim-notice-view.js';
+import { CHANNEL_BUS_TTL_MS } from '../src/core/fleet/channel-bus-publish.js';
 import type { OwnerChatReceipt } from '../src/core/agents/chat-owner-receipts.js';
 import type { SessionHandoffList, SessionHandoffListEntry } from '../src/core/agents/session-handoff.js';
 import { createAgentSession, type AgentSession, type SessionInspection } from '../src/core/agents/session.js';
@@ -7330,6 +7331,11 @@ describe('readUnifiedInbox claim notices', () => {
     text: 'Claim claim-1 ASSIGNED on ashlrai/phantom; as of 2026-11-07T11:59:00.000Z',
     ...over,
   });
+  const sentRow = (over: Partial<ClaimNoticeView['sent']['recent'][number]> = {}): ClaimNoticeView['sent']['recent'][number] => ({
+    state: 'ASSIGNED', claimId: 'claim-1', repo: 'ashlrai/phantom', at: now - 60_000,
+    delivery: 'no-slack-receipt',
+    ...over,
+  });
   const readNotices = (v: ClaimNoticeView, extra: Partial<UnifiedInboxOptions> = {}) =>
     read({ readClaimNotices: async () => v, ...extra });
 
@@ -7424,6 +7430,85 @@ describe('readUnifiedInbox claim notices', () => {
       unbound: { state: 'known', total: CLAIM_NOTICE_VIEW_ROWS + 1, rows: [unboundRow()] },
     }));
     expect(pastPage.sources['claim-notices']).toEqual({ state: 'degraded', pending: 1 });
+  });
+
+  it('lists sent-ledger rows whose Slack delivery is unproven inside the receipt window', async () => {
+    const inbox = await readNotices(claimNoticesView({
+      sent: { total: 3, recent: [
+        sentRow(),
+        sentRow({ state: 'RELEASED', claimId: 'claim-2', delivery: 'unknown' }),
+        sentRow({ state: 'VERIFIED', claimId: 'claim-3', delivery: 'slack-sent' }),
+      ] },
+      delivery: { sendStore: 'ok', slackSent: 1, noReceipt: 1, unknown: 1 },
+    }));
+    expect(inbox.sources['claim-notices']).toEqual({ state: 'healthy', pending: 2 });
+    const items = inbox.items.filter(i => i.source === 'claim-notices');
+    expect(items.map(i => i.kind)).toEqual(['claim-notice-delivery-unproven', 'claim-notice-delivery-unproven']);
+
+    const missing = items[0]!;
+    expect(missing.id).toBe(`claim-notices:delivery:claim-1:ASSIGNED:ashlrai/phantom:${now - 60_000}`);
+    expect(missing).toMatchObject({
+      severity: 'warn', blocking: false,
+      title: 'Claim notice ASSIGNED has no Slack delivery receipt',
+      since: new Date(now - 60_000).toISOString(), expiresAt: null,
+    });
+    expect(missing.detail).toContain('claim-1');
+    expect(missing.detail).toContain('ashlrai/phantom');
+    expect(missing.detail).toContain('will not retry');
+    expect(missing.act).toEqual([
+      'phm fleet claim-notices --json',
+      'phm channels slack status --json',
+      'phm channels slack run --seconds 60 --json',
+    ]);
+
+    const unknown = items[1]!;
+    expect(unknown.id).toBe(`claim-notices:delivery:claim-2:RELEASED:ashlrai/phantom:${now - 60_000}`);
+    expect(unknown.severity).toBe('info');
+    expect(unknown.title).toBe('Claim notice RELEASED delivery unverifiable');
+  });
+
+  it('skips proven and receipt-expired delivery rows', async () => {
+    const inbox = await readNotices(claimNoticesView({
+      sent: { total: 3, recent: [
+        sentRow({ delivery: 'slack-sent' }),
+        sentRow({ claimId: 'claim-old', at: now - CHANNEL_BUS_TTL_MS - 1 }),
+        sentRow({ claimId: 'claim-edge', at: now - CHANNEL_BUS_TTL_MS }),
+      ] },
+      delivery: { sendStore: 'ok', slackSent: 1, noReceipt: 1, unknown: 0 },
+    }));
+    // The boundary row still lists — its receipt cannot have pruned yet.
+    expect(inbox.items.filter(i => i.source === 'claim-notices').map(i => i.id))
+      .toEqual([`claim-notices:delivery:claim-edge:ASSIGNED:ashlrai/phantom:${now - CHANNEL_BUS_TTL_MS}`]);
+    expect(inbox.sources['claim-notices']).toEqual({ state: 'healthy', pending: 1 });
+  });
+
+  it('degrades the claim-notices source on partial delivery evidence', async () => {
+    // A degraded send-store read leaves every verdict a floor.
+    const degradedStore = await readNotices(claimNoticesView({
+      sent: { total: 1, recent: [sentRow({ delivery: 'unknown' })] },
+      delivery: { sendStore: 'degraded', slackSent: 0, noReceipt: 0, unknown: 1 },
+    }));
+    expect(degradedStore.sources['claim-notices']).toEqual({ state: 'degraded', pending: 1 });
+    expect(degradedStore.items.filter(i => i.source === 'claim-notices').map(i => i.kind))
+      .toEqual(['claim-notice-delivery-unproven']);
+
+    // Rows past the shown window can hide more unproven deliveries.
+    const pastWindow = await readNotices(claimNoticesView({
+      sent: { total: CLAIM_NOTICE_VIEW_ROWS + 5, recent: [sentRow()] },
+      delivery: { sendStore: 'ok', slackSent: 0, noReceipt: 1, unknown: 0 },
+    }));
+    expect(pastWindow.sources['claim-notices']).toEqual({ state: 'degraded', pending: 1 });
+
+    // Proven delivery items still list when both plan sections are unproven.
+    const sectionsUnknown = await readNotices(claimNoticesView({
+      pendingObservation: { state: 'unknown', reason: 'board-unavailable' },
+      unbound: { state: 'unknown', total: 0, rows: [] },
+      sent: { total: 1, recent: [sentRow()] },
+      delivery: { sendStore: 'ok', slackSent: 0, noReceipt: 1, unknown: 0 },
+    }));
+    expect(sectionsUnknown.sources['claim-notices']).toEqual({ state: 'degraded', pending: 1 });
+    expect(sectionsUnknown.items.filter(i => i.source === 'claim-notices').map(i => i.kind))
+      .toEqual(['claim-notice-delivery-unproven']);
   });
 
   it('omits the claim-bind act and hashes the id when view labels cannot sit in a command', async () => {

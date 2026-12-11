@@ -2295,7 +2295,7 @@ export const UNIFIED_INBOX_KINDS = [
   'leader-reply-failed', 'leader-reply-orphaned', 'leader-reply-unclaimed',
   'coordination-message', 'coordination-assignment', 'coordination-return-unposted',
   'claim-drift-bus', 'claim-drift-coordination', 'claim-drift-owner',
-  'claim-unbound', 'claim-notice-pending',
+  'claim-unbound', 'claim-notice-pending', 'claim-notice-delivery-unproven',
   'send-gate-kill', 'send-gate-pause', 'devin-consumption-unconfirmed', 'devin-task-waiting', 'devin-task-failed', 'router-queue-job',
   'stuck-ghost', 'stuck-job',
   'channel-blocked', 'channel-degraded', 'channel-unknown',
@@ -8028,14 +8028,27 @@ const readClaimNoticesDefault = (o: { runsRoot?: string; now?: () => number }) =
  * ledgers it sent — naming the transition state and bound thread with the
  * generated (already scrubbed) notice text as detail; `since`/`expiresAt`
  * stay null since the plan exposes no per-notice clock — the pass's own
- * interval decides when it sends. The view's section knowledge gates the
- * source: a verified-absent runs root is 'missing', an unreadable sent
- * ledger 'unavailable', a board or ledger/bindings/snapshot read that
+ * interval decides when it sends. A sent-ledger row whose Slack delivery the
+ * view cannot prove also lists: the pass ledgers a notice sent the moment it
+ * appends the durable bus note, fences that dedupe key forever, and never
+ * retries — so a `no-slack-receipt` row (the send store read healthy yet no
+ * matching sent receipt) is a warn `claim-notice-delivery-unproven`, and an
+ * `unknown` row (missing/ambiguous binding or unparseable thread key) an info
+ * one, each `since` the ledger time and `expiresAt` null because no clock
+ * retries it. Only rows ledgered within `CHANNEL_BUS_TTL_MS` qualify: a sent
+ * receipt lives the envelope ttl past its drain attempt and a drain cannot
+ * precede the ledger append, so inside that window a missing receipt is
+ * proven absence rather than receipt pruning. The view's section knowledge
+ * gates the source: a verified-absent runs root is 'missing', an unreadable
+ * sent ledger 'unavailable', a board or ledger/bindings/snapshot read that
  * leaves either section unproven 'degraded' — the proven section's items
  * still list and the pending count is a stated floor — both sections
- * unproven 'unavailable', and a full view window (the pending page at its
- * row bound, or `unbound.total` past its shown rows) degrades the same
- * way since the proven set may continue past the page.
+ * unproven 'unavailable' unless proven delivery rows still list, which
+ * degrades the same way, a degraded send-store read degrades the source
+ * since every delivery verdict is then a floor, and a full view window (the
+ * pending page at its row bound, `unbound.total` past its shown rows, or
+ * `sent.total` past its shown rows while unproven deliveries list) degrades
+ * the same way since the proven set may continue past the page.
  */
 async function claimNoticeItems(
   read: NonNullable<UnifiedInboxOptions['readClaimNotices']>,
@@ -8103,14 +8116,46 @@ async function claimNoticeItems(
       });
     }
   }
+  // Sent-ledger rows whose Slack delivery is unproven. The sent ledger fences
+  // each dedupe key forever — an unproven row never retries on its own — so
+  // each one is pending work, not history. Rows older than the envelope ttl
+  // are skipped: their sent receipt may have legitimately pruned, so a
+  // missing receipt there proves nothing.
+  let unprovenDeliveries = 0;
+  for (const row of view.sent.recent) {
+    if (row.delivery === 'slack-sent' || !Number.isFinite(row.at)) continue;
+    if (nowMs - row.at > CHANNEL_BUS_TTL_MS) continue;
+    unprovenDeliveries += 1;
+    const rawId = `claim-notices:delivery:${row.claimId}:${row.state}:${row.repo ?? ''}:${row.at}`;
+    const id = rawId.length <= 200 && /^[\x21-\x7e]+$/.test(rawId) ? rawId
+      : `claim-notices:delivery:${createHash('sha256').update(`${row.claimId}\n${row.state}\n${row.repo ?? ''}\n${row.at}`, 'utf8').digest('hex').slice(0, 24)}`;
+    items.push({
+      id,
+      source: 'claim-notices',
+      kind: 'claim-notice-delivery-unproven',
+      severity: row.delivery === 'no-slack-receipt' ? 'warn' : 'info',
+      blocking: false,
+      title: oneLine(row.delivery === 'no-slack-receipt'
+        ? `Claim notice ${row.state} has no Slack delivery receipt`
+        : `Claim notice ${row.state} delivery unverifiable`, TITLE_MAX),
+      detail: oneLine(`claim ${row.claimId}${row.repo !== undefined ? ` · repo ${row.repo}` : ''} · ledgered ${plainAge(Math.max(0, nowMs - row.at))} ago · ${row.delivery === 'no-slack-receipt'
+        ? 'the send store is healthy but holds no matching sent receipt — the bus note may still be queued or the send failed, and the sent ledger will not retry it'
+        : 'the binding or send-store evidence is incomplete, so Slack delivery can be neither proven nor ruled out'}`, DETAIL_MAX) || null,
+      since: new Date(row.at).toISOString(),
+      expiresAt: null,
+      act: ['phm fleet claim-notices --json', 'phm channels slack status --json', 'phm channels slack run --seconds 60 --json'],
+    });
+  }
 
   const pendingKnown = view.pendingObservation.state === 'known';
   const unboundKnown = view.unbound.state === 'known';
   const truncated = view.pending.length >= CLAIM_NOTICE_VIEW_ROWS
-    || (unboundKnown && view.unbound.total > view.unbound.rows.length);
+    || (unboundKnown && view.unbound.total > view.unbound.rows.length)
+    || (unprovenDeliveries > 0 && view.sent.total > view.sent.recent.length);
+  const sendStoreDegraded = view.delivery.sendStore === 'degraded';
   const state: UnifiedInboxSourceState =
-    pendingKnown && unboundKnown ? (truncated ? 'degraded' : 'healthy')
-    : pendingKnown || unboundKnown ? 'degraded'
+    pendingKnown && unboundKnown ? (truncated || sendStoreDegraded ? 'degraded' : 'healthy')
+    : pendingKnown || unboundKnown || unprovenDeliveries > 0 ? 'degraded'
     : 'unavailable';
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
