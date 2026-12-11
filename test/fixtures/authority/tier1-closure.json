@@ -2061,6 +2061,7 @@
     "src/core/learn/harness-outcomes.ts",
     "src/core/learn/harness-registry.ts",
     "src/core/learn/harness-types.ts",
+    "src/core/learn/learning-report.ts",
     "src/core/learn/playbooks.ts",
     "src/core/learn/propose-sources.ts",
     "src/core/learn/propose-sync.ts",

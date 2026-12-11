@@ -803,6 +803,7 @@
 /test/improve-learn-propose-pass-backlog.test.ts @masonwyatt23
 /test/improve-learn-propose-pass-journal.test.ts @masonwyatt23
 /test/improve-learned-routing-backlog.test.ts @masonwyatt23
+/test/improve-learning.test.ts @masonwyatt23
 /test/improve-lesson-trial-backlog.test.ts @masonwyatt23
 /test/improve-lesson-trial.test.ts @masonwyatt23
 /test/improve-live-config-backlog.test.ts @masonwyatt23

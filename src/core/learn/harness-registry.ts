@@ -673,6 +673,17 @@ export function loadHarnessState(): HarnessStateV1 {
   return structuredClone(readSharedState());
 }
 
+/**
+ * Whether the stored state reads as a state this build wrote — the detail
+ * loadHarnessState() collapses into the baseline. A caller that must not
+ * mistake "unreadable" for "baseline in force" (the `improve learning`
+ * report) checks this; every other read path stays total. Never throws.
+ */
+export function harnessStoreHealth(): { ok: true } | { ok: false; reason: string } {
+  const read = readSharedStateDetailed();
+  return read.ok ? { ok: true } : { ok: false, reason: read.reason };
+}
+
 function pruneState(state: HarnessStateV1): void {
   if (state.outcomes.length > MAX_OUTCOMES) state.outcomes.splice(0, state.outcomes.length - MAX_OUTCOMES);
   if (state.hypotheses.length > MAX_HYPOTHESES) state.hypotheses.splice(0, state.hypotheses.length - MAX_HYPOTHESES);
