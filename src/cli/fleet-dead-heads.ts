@@ -36,13 +36,22 @@ export async function cmdFleetDeadHeads(args: string[]): Promise<number> {
   let root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   let cap = 4;
   let json = false;
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule fleet supply's work mode follows. The report
+  // envelope is the one the queue-read failure already emits; text mode keeps
+  // the exit-2 contract but now names the usage like every sibling report.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.dead-heads.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage);
+    return 2;
+  };
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json' && !json) json = true;
     else if (args[i] === '--root' && args[i + 1] && !args[i + 1]!.startsWith('--')) root = resolve(args[++i]!);
     else if (args[i] === '--cap' && /^[1-9]\d*$/.test(args[i + 1] ?? '')) cap = Number(args[++i]);
-    else return 2;
+    else return usageFail();
   }
-  if (!Number.isSafeInteger(cap)) return 2;
+  if (!Number.isSafeInteger(cap)) return usageFail();
   try {
     for (const dir of [root, join(root, 'queue'), join(root, 'queue/run')]) {
       if (!(await lstat(dir)).isDirectory()) throw new Error('unavailable');

@@ -1741,6 +1741,23 @@ describe('phm fleet unfed', () => {
     }
   });
 
+  it('answers --json usage refusals with the report envelope on stdout', async () => {
+    // --json can sit after the flag that fails, so the envelope must read it
+    // off raw argv — the same rule fleet supply's work mode follows.
+    for (const args of [['--json', '--window', 'abc'], ['--window', '0', '--json'], ['--json', '--nope'], ['--json', '--json']]) {
+      const bad = await run(args);
+      expect(bad.code).toBe(2);
+      expect(JSON.parse(bad.lines[0]!)).toMatchObject({ schema: 'fleet.unfed.v1', readOnly: true, error: expect.stringContaining('Usage: phm fleet unfed') });
+      expect(bad.errors).toBe(1);
+      vi.restoreAllMocks();
+    }
+    // Text mode keeps the refusal on stderr and prints nothing to stdout.
+    const text = await run(['--window', 'abc']);
+    expect(text.code).toBe(2);
+    expect(text.lines).toEqual([]);
+    expect(text.errors).toBe(1);
+  });
+
   it('exits 2 with a typed error when status.json is missing or malformed', async () => {
     const missing = await run();
     expect(missing.code).toBe(2);

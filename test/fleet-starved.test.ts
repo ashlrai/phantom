@@ -323,4 +323,27 @@ describe('ashlr fleet starved', () => {
     expect(error).toHaveBeenCalledWith(expect.stringContaining('Usage: ashlr fleet starved [--json]'));
     expect(reader).not.toHaveBeenCalled();
   });
+
+  it('answers --json usage refusals with the report envelope on stdout', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const reader = vi.fn();
+    // --json can sit after the flag that fails, so the envelope reads it off
+    // raw argv — the same rule fleet supply's work mode follows.
+    for (const args of [['--json', 'extra'], ['extra', '--json'], ['--json', '--json']]) {
+      log.mockClear();
+      expect(await cmdFleetStarved(args, reader)).toBe(2);
+      expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({
+        schema: FLEET_STARVED_SCHEMA, readOnly: true, error: expect.stringContaining('Usage: ashlr fleet starved'),
+      });
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('Usage: ashlr fleet starved [--json]'));
+    }
+    expect(reader).not.toHaveBeenCalled();
+    // Text mode keeps the refusal on stderr and prints nothing to stdout.
+    log.mockClear();
+    error.mockClear();
+    expect(await cmdFleetStarved(['extra'], reader)).toBe(2);
+    expect(log).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Usage: ashlr fleet starved [--json]'));
+  });
 });

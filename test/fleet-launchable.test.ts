@@ -600,6 +600,21 @@ describe('fleet launchable', () => {
     expect(await cmdFleetLaunchable(['--help'])).toBe(0);
     expect(FLEET_SUBCOMMAND_LOADERS.launchable).toBeTypeOf('function');
   });
+  it('answers --json usage refusals with the report envelope on stdout', async () => {
+    // --json can sit after the flag that fails, so the envelope reads it off
+    // raw argv — the same rule fleet supply's work mode follows.
+    for (const args of [['--json', 'extra'], ['extra', '--json'], ['--json', '--json']]) {
+      log.mockClear();
+      expect(await cmdFleetLaunchable(args)).toBe(2);
+      expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({
+        schema: 'fleet.launchable.v1', readOnly: true, error: expect.stringContaining('Usage: ashlr fleet launchable'),
+      });
+    }
+    // Text mode keeps the refusal on stderr and prints nothing to stdout.
+    log.mockClear();
+    expect(await cmdFleetLaunchable(['extra'])).toBe(2);
+    expect(log).not.toHaveBeenCalled();
+  });
   it('names the probed path when status.json exists but cannot be read', async () => {
     mkdirSync(join(queue, 'status.json'));
     expect(await cmdFleetLaunchable(['--json'])).toBe(2);

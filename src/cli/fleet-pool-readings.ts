@@ -29,16 +29,24 @@ function oneLine(value: string): string {
 export async function cmdFleetPoolReadings(args: string[], read: FleetPoolReadingsReader = readReadings): Promise<number> {
   let json = false;
   let pool: string | undefined;
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule fleet supply's work mode follows. The report
+  // envelope is the one the readings-read failure already emits.
+  const usageFail = (reason: string, stderrText: string): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.pool-readings.v1', readOnly: true, error: reason }));
+    console.error(stderrText);
+    return 2;
+  };
   for (const arg of args) {
     if (arg === '--help' || arg === '-h') { console.log(HELP); return 0; }
-    if (arg === '--json') { if (json) { console.error(usage); return 2; } json = true; continue; }
-    if (arg.startsWith('-')) { console.error(`error: unknown option ${oneLine(arg)}\n${usage}`); return 2; }
-    if (pool !== undefined) { console.error(`error: expected at most one pool, got ${oneLine(pool)} and ${oneLine(arg)}\n${usage}`); return 2; }
+    if (arg === '--json') { if (json) return usageFail('duplicate --json', usage); json = true; continue; }
+    if (arg.startsWith('-')) { const reason = `unknown option ${oneLine(arg)}`; return usageFail(reason, `error: ${reason}\n${usage}`); }
+    if (pool !== undefined) { const reason = `expected at most one pool, got ${oneLine(pool)} and ${oneLine(arg)}`; return usageFail(reason, `error: ${reason}\n${usage}`); }
     pool = arg;
   }
   if (pool !== undefined && !POOL_NAME_PATTERN.test(pool)) {
-    console.error(`error: pool name must be 1-40 lowercase letters, digits or hyphens\n${usage}`);
-    return 2;
+    const reason = 'pool name must be 1-40 lowercase letters, digits or hyphens';
+    return usageFail(reason, `error: ${reason}\n${usage}`);
   }
   let result: { readings: PoolReadingView[]; staleAfterSeconds: number };
   try {

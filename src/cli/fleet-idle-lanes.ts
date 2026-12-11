@@ -69,6 +69,10 @@ export async function cmdFleetIdleLanes(
   if (stuckAfterArg === 'EXIT2') {
     // Every sibling lane report names the refused shape on stderr; a silent
     // exit 2 leaves a first-run operator or agent guessing which flag broke.
+    // --json still answers with the report envelope — read off raw argv since
+    // the refusal fires before the flag scan below — so a --json consumer
+    // never parses the stderr usage text for the verdict.
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: IDLE_LANES_SCHEMA, readOnly: true, error: usage.split('\n')[0] }));
     console.error(usage);
     return 2;
   }

@@ -81,7 +81,14 @@ const COMMAND = 'phm fleet launchable';
 /** Read-only: never changes holds or launches work. */
 export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(USAGE); return 0; }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) { console.error(USAGE); return 2; }
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    // --json still answers with the report envelope — read off raw argv since
+    // the refusal can fire before a later --json token is consumed — so a
+    // --json consumer never parses the stderr usage text for the verdict.
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: SCHEMA, readOnly: true, error: USAGE.split('\n')[0] }));
+    console.error(USAGE);
+    return 2;
+  }
   const json = args.includes('--json');
   const runsDir = process.env.ASHLR_RUNS_DIR || join(homedir(), '.ashlr-runs');
   const queue = join(runsDir, 'queue');
