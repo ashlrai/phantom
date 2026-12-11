@@ -9,7 +9,8 @@ import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, BUS_
   type AgentRegistry, type BusCli } from '../core/agents/bus-identity.js';
 import { frameBusMailbox } from '../core/agents/bus-cli-adapters.js';
 import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContainsMatch, BUS_READ_CONTAINS_MAX } from '../core/agents/bus-unified.js';
-import { busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, busBodyThread, parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
+import { busBodyClaimKeyMatch, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, busBodyThread, parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
+import { busWorkFeedRepoKey } from '../core/agents/bus-work-feed-read.js';
 
 export const BUS_USAGE = `Usage: phm bus <send|inbox|ack> [--json]
   send --from <label> --to <label> --body <json> [--id <id>] [--priority P0|P1|P2|P3] [--ttl <ms>]
@@ -18,7 +19,7 @@ export const BUS_USAGE = `Usage: phm bus <send|inbox|ack> [--json]
         [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
         [--in-reply-to <id>] [--thread <t>] [--id <id>] [--kind <${BUS_PROTOCOL_KINDS.join('|')}>]
         [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claimKey>]
-        [--frame <cli>] [--matched]
+        [--repo <owner/name>] [--frame <cli>] [--matched]
   ack <id> --to <label>
 
 Local durable mailboxes under $ASHLR_HOME/bus-mailbox (default ~/.ashlr/bus-mailbox).
@@ -74,7 +75,16 @@ work.claim/work.release/work.result body's own claimKey matches, every
 other body kind and a body declaring no key never does, and the value takes
 the v2 claim-key grammar parseClaimKey owns — wider than the printable-label
 bound a path: glob needs — so a value it rejects is a usage error, never a
-widened or emptied page. --frame <cli> (claude, codex, devin,
+widened or emptied page; --repo keeps only mail whose body provably scopes
+to that owner/name repo — the same busBodyRepoMatch verdict and
+busWorkFeedRepoKey normalization agents bus inbox --repo, channel read
+--repo, wakes --repo, dead-letters --repo, work statuses --repo, claim
+list --repo, claim-next --repo, work mine --repo and the work feed's
+--repo apply: a work.post body's own repo slug equal case-insensitively,
+or any claim key the body declares repo-scoped to it (a repo:, path: or
+pr: key; a queue: key names no repo) — every other body kind and a body
+naming no repo never matching, and a value outside the repo-slug grammar
+a usage error. --frame <cli> (claude, codex, devin,
 cursor or grok) prints the same pending page as one bounded block under the
 BEGIN/END UNTRUSTED AGENT BUS MESSAGES markers every other bus read's
 --frame uses — sender and recipient labels stay unauthenticated routing
@@ -96,7 +106,7 @@ const OPTIONS: Record<string, readonly string[]> = {
   send: ['--from', '--to', '--body', '--id', '--priority', '--ttl'],
   inbox: ['--to', '--limit', '--from', '--exclude-from', '--with', '--priority', '--job', '--channel', '--topic',
     '--since', '--before', '--contains', '--in-reply-to', '--thread', '--id', '--kind', '--body-kind', '--result',
-    '--key', '--frame'],
+    '--key', '--repo', '--frame'],
   ack: ['--to'],
 };
 
@@ -143,7 +153,9 @@ function filterLabel(values: Map<string, string>, flag: string): string | undefi
  * `work.result` outcome vocabulary the work feed's `--result` filter
  * validates — and the `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict
  * `--key` applies, the same claim-key overlap match every other bus read's
- * `key` filter shares. All flags AND together.
+ * `key` filter shares — and the `busBodyRepoMatch`/`busWorkFeedRepoKey`
+ * verdict `--repo` applies, the same repo-scope match every other bus
+ * read's `repo` filter shares. All flags AND together.
  */
 function inboxMatch(values: Map<string, string>, to: string): ((message: BusMailboxPendingMessage) => boolean) | undefined {
   const from = filterLabel(values, '--from');
@@ -198,9 +210,16 @@ function inboxMatch(values: Map<string, string>, to: string): ((message: BusMail
   if (key !== undefined && parseClaimKey(key) === undefined) {
     throw new UsageError('--key must be a v2 claim key (repo:, path:, queue: or pr:).');
   }
+  // --repo takes the same owner/name slug grammar every other bus read's
+  // --repo applies: a bad slug is a usage error here, never a widened read.
+  const repoRaw = values.get('--repo');
+  const repo = repoRaw === undefined ? undefined : busWorkFeedRepoKey(repoRaw);
+  if (repoRaw !== undefined && repo === undefined) {
+    throw new UsageError('--repo must be an owner/name repo slug.');
+  }
   if (from === undefined && excludeFrom === undefined && withPeer === undefined && job === undefined && thread === undefined &&
     inReplyTo === undefined && id === undefined && bodyKind === undefined && kind === undefined && result === undefined &&
-    key === undefined &&
+    key === undefined && repo === undefined &&
     priority === undefined && topic === undefined &&
     channelPrefix === undefined && sinceMs === undefined && beforeMs === undefined && containsNeedle === undefined) return undefined;
   // The registry read runs only when a sender or exchange filter needs it; an unreadable
@@ -244,7 +263,8 @@ function inboxMatch(values: Map<string, string>, to: string): ((message: BusMail
       (id === undefined || envelope.id === id) &&
       (bodyKind === undefined || busBodyKind(envelope.body) === bodyKind) &&
       (result === undefined || busBodyResultOutcome(envelope.body) === result) &&
-      (key === undefined || busBodyClaimKeyMatch(envelope.body, key));
+      (key === undefined || busBodyClaimKeyMatch(envelope.body, key)) &&
+      (repo === undefined || busBodyRepoMatch(envelope.body, repo));
   };
 }
 

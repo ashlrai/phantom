@@ -110,6 +110,7 @@ describe('ashlr_agent_bus_thread registration', () => {
         bodyKind: { type: 'string' },
         result: { enum: ['reserved', 'admitted', 'complete', 'failed'] },
         key: { type: 'string' },
+        repo: { type: 'string' },
         since: { type: 'string' },
         before: { type: 'string' },
         contains: { type: 'string' },
@@ -153,6 +154,10 @@ describe('ashlr_agent_bus_thread argument gates', () => {
       // legal while a key outside repo:/path:/queue:/pr: is refused.
       { id: 'm-1', key: 'bogus' }, { id: 'm-1', key: '' }, { id: 'm-1', key: 5 },
       { id: 'm-1', key: null }, { id: 'm-1', key: 'repo:' }, { id: 'm-1', key: 'path:only-one-part' },
+      // `repo` takes the owner/name slug grammar repoSlugSchema owns —
+      // mixed case legal, a missing slash or stray character refused.
+      { id: 'm-1', repo: 'bogus' }, { id: 'm-1', repo: '' }, { id: 'm-1', repo: 5 },
+      { id: 'm-1', repo: null }, { id: 'm-1', repo: 'has space' }, { id: 'm-1', repo: 'a/b/c' },
       // `with` pairs the addressed agent into the exchange — with no `to`
       // there is no anchor, the same refusal validBusThreadFilters applies.
       { id: 'm-1', with: 'agent:c' }, { id: 'm-1', with: null },
@@ -260,6 +265,7 @@ describe('ashlr_agent_bus_thread read', () => {
     // A work.post declares claimKeys; the work.result above declares its
     // own claimKey — the two shapes busBodyClaimKeys reads.
     post('m-post', { inReplyTo: 'm-root', kind: 'work.post', text: 'scoped work',
+      repo: 'AshlrAI/Phantom',
       claimKeys: ['repo:ashlrai/phantom', 'path:ashlrai/phantom:src/core/**', 'queue:rq-dvl'] },
       'agent:nova', 'agent:worker-a', () => 3_200);
 
@@ -339,6 +345,21 @@ describe('ashlr_agent_bus_thread read', () => {
     expect(byKeyMiss['rootFound']).toBe(true);
     expect(byKeyMiss['total']).toBe(7);
     expect(ids(byKeyMiss)).toEqual([]);
+
+    // `repo` is the repo-scope filter every bus read shares:
+    // busBodyRepoMatch/busWorkFeedRepoKey decides each member — the
+    // work.post's own mixed-case repo field and its repo:/path:
+    // claimKeys keep it; the work.result's queue: key and every
+    // repo-less body never match.
+    const byRepoSlug = payload(await callNativeTool(NAME, { id: 'm-root', repo: 'ashlrai/phantom' }));
+    expect(ids(byRepoSlug)).toEqual(['m-post']);
+    // Mixed case normalizes to the same lowercase key.
+    const byRepoMixed = payload(await callNativeTool(NAME, { id: 'm-root', repo: 'AshlrAI/Phantom' }));
+    expect(ids(byRepoMixed)).toEqual(['m-post']);
+    const byRepoMiss = payload(await callNativeTool(NAME, { id: 'm-root', repo: 'other/repo' }));
+    expect(byRepoMiss['rootFound']).toBe(true);
+    expect(byRepoMiss['total']).toBe(7);
+    expect(ids(byRepoMiss)).toEqual([]);
   });
 
   it('reports skipped for a damaged retained row without failing the chain', async () => {

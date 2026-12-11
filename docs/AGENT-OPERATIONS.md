@@ -480,7 +480,15 @@ body's `claimKeys` entry or a `work.claim`/`work.release`/`work.result`
 body's own `claimKey` matches, every other body kind and a body declaring
 no key never does, and the value takes the `parseClaimKey` grammar — wider
 than the printable-label bound a `path:` glob needs — so a value it
-rejects is a usage error, never a widened or emptied page. `hasMore`
+rejects is a usage error, never a widened or emptied page. `--repo` keeps
+only mail whose body provably scopes to that owner/name repo — the same
+`busBodyRepoMatch` verdict under `busWorkFeedRepoKey` normalization every
+other bus read's `--repo` applies: a `work.post` body's own `repo` slug
+equal case-insensitively, or any claim key the body declares repo-scoped
+to it (a `repo:`, `path:` or `pr:` key; a `queue:` key names no repo)
+stays, every other body kind and a body naming no repo never matches, and
+a value outside the repo-slug grammar is a usage error, never a widened or
+emptied page. `hasMore`
 reports truncation of
 the filtered set. `--matched` adds `matched`, the true pending total across
 the whole filtered set — the same count `agents bus inbox --matched` and
