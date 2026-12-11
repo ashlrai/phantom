@@ -738,13 +738,22 @@ pass also journals one bounded row to
 (`src/core/improve/tune-weights-pass-journal.ts`) — healthy passes
 included, so the journal doubles as the pass's heartbeat — carrying
 the outcome fold's jobs-ledger read state, the weights journal's read
-state and the cohort/proposal/append tallies; a dark evidence pipeline
+state, every side source's join state (the outcome fold's fourteen
+side ledgers plus tune's own work-market and route-shadow reads — the
+`TUNE_WEIGHTS_SOURCE_NAMES` contract in
+`src/core/router/tune-weight-sources.ts`) and the
+cohort/proposal/append tallies; a dark evidence pipeline
 (a missing or unreadable jobs ledger, an unverifiable weights journal
-that blocks every append, zero cohorts over a readable one, a reported
+that blocks every append, a present-but-broken side-ledger join — a
+failed revert or authority read lets reverted merges count as held —
+zero cohorts over a readable one, a reported
 failure) now leaves recurring adverse rows (`pass-error`,
-`src-ledger-<state>`, `src-journal-<state>`, `empty-cohorts`; 'missing'
-on the weights journal is a designed first-run absence and emits no
-signal) that `tune-weights-pass-backlog.ts` folds into `improve
+`src-ledger-<state>`, `src-journal-<state>`, `src-<source>-<state>`
+for the sixteen side sources, `empty-cohorts`; 'missing'
+on the weights journal or a side ledger is a designed absence —
+first run or a channel with no evidence yet — and emits no
+signal, a truncated tail is normal on a busy fleet) that
+`tune-weights-pass-backlog.ts` folds into `improve
 discover` — three adverse rows across two UTC days, still seen inside
 the last day, no clean pass since — instead of looking identical to a
 healthy pass over an unchanged evidence window. There is no stall

@@ -2322,6 +2322,7 @@
     "src/core/router/shadow-policy.ts",
     "src/core/router/shadow-request-sync.ts",
     "src/core/router/tune-weight-ledger.ts",
+    "src/core/router/tune-weight-sources.ts",
     "src/core/router/tune-weights-sync.ts",
     "src/core/router/tune.ts",
     "src/core/router/typed-decisions.ts",

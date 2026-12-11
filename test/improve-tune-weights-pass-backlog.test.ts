@@ -226,6 +226,27 @@ describe('tuneWeightsSyncPassBacklogItems', () => {
     expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
   });
 
+  it('emits a labeled item for a recurring side-source signal', async () => {
+    await writeJournal([
+      ...signalSeries('src-revertLedger-unreadable', { rows: 3, days: 2 }).map((r) => journalRow({
+        at: iso(r.atMs), state: r.state, signals: r.signals, detail: r.detail ?? undefined,
+      })),
+      journalRow({ at: iso(NOW_MS - HOUR), state: 'ok', signals: [], detail: 'state=ok ledger=read journal=read cohorts=12 weightsProposed=5' }),
+    ]);
+    const items = await tuneWeightsSyncPassBacklogItems(base());
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(item.id).toMatch(/^tune-weights-sync-[0-9a-f]{16}$/);
+    expect(item.title).toContain('revert-outcomes ledger');
+    expect(item.title).toContain('unreadable');
+    expect(item.area).toBe('router-weights');
+    expect(item.priority).toBe(3);
+    expect(item.prompt).toContain('src-revertLedger-unreadable');
+    expect(item.prompt).toContain('improve/revert-outcomes.jsonl');
+    expect(item.prompt).toContain('src-<source>-*');
+    expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+  });
+
   it('emits pass-error and empty-cohorts items from their own signals', async () => {
     await writeJournal([
       ...signalSeries('pass-error', { rows: 3, days: 2 }).map((r) => journalRow({
