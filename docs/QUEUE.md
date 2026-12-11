@@ -2472,7 +2472,10 @@ ranking once when an emitted line in the leading tier carries the mark —
 a starter that only reached the landed or flagged tiers still counts
 under `promoted` but never leads, so it makes no first-place claim — and
 the JSON report counts the starter lines under `promoted` (zero when
-every marked candidate was already queued or deduped away). Checkout-local suggestions
+every marked candidate was already queued or deduped away) and the
+leading-tier starters under `promotedLeading` — the count behind the
+text notice's first-place claim, which `promoted` alone cannot express
+since READY lines carry no per-line starter mark. Checkout-local suggestions
 (ROADMAP items, TODO comments) stay unclassified
 and keep their `file:line` source as the path evidence: their privacy
 depends on which checkout they were read from.

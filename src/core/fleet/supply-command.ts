@@ -983,7 +983,11 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   // tier, `promoted` counts the starter lines the page produced — zero
   // when every marked candidate was already queued or deduped away — and
   // `promotedLeading` counts only the leading tier's, the count the
-  // "suggested first" text notice may claim.
+  // "suggested first" text notice may claim. The JSON report carries both:
+  // `lines` are READY queue rows with no per-line starter mark, so
+  // `promoted` alone cannot tell a page led by starter work from one whose
+  // marked candidates all emitted from the landed or flagged tiers — the
+  // same first-place verdict the text notice gates on.
   const planned = queue === null ? { lines: [] as string[], promoted: 0, promotedLeading: 0 } : planSupply(supply, queue, lane, n);
   const lines = planned.lines;
   // `checkoutElsewhere` rides only when cwd sits outside every phantom
@@ -991,7 +995,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   // hint --contributor's report carries, naming where the unknown
   // checkout-local sources could have been read from.
   const report = { schema: 'fleet.supply-work.v1', readOnly: true, requested: n, emitted: lines.length, gap: n - lines.length,
-    promoted: planned.promoted,
+    promoted: planned.promoted, promotedLeading: planned.promotedLeading,
     ...(checkoutElsewhere === null ? {} : { checkoutElsewhere }), sources, lines, inFlight: inFlightList,
     mergedRefs, mergedRefsUnknown, unmergedRefs, flagged };
   if (json) console.log(JSON.stringify(report));
