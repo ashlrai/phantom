@@ -129,7 +129,7 @@ describe('readCommsChannels deps seam', () => {
     channels: [{
       channel: 'email', label: 'Email', state: 'connected', reason: null,
       lastInboundAt: '2026-12-04T11:00:00.000Z', lastOutboundAt: 'unknown',
-      messages24h: 3, verifiedSenders: 2, address: '***@example.com', next: null,
+      messages24h: 3, verifiedSenders: 2, pendingOutbound: 1, address: '***@example.com', next: null,
     }],
     ...over,
   });

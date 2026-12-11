@@ -51,6 +51,7 @@ function connectedFacts(): ChannelFacts {
     channels: [
       statusRow('email', { credential: 'file', paired: true, lastSeenAt: inboxAt(2) }),
       statusRow('telegram', { credential: 'environment', paired: true, lastSeenAt: inboxAt(1) }),
+      statusRow('imessage', { pendingOutbound: 2 }),
       statusRow('mobile'), statusRow('desktop', { lastSeenAt: inboxAt(30) }), statusRow('page'), statusRow('cli'),
     ],
   };
@@ -98,6 +99,11 @@ describe('buildChannelsOverview', () => {
     expect(by['slack']).toMatchObject({ messages24h: 2, verifiedSenders: 3, lastInboundAt: hoursAgo(1), lastOutboundAt: hoursAgo(0.5) });
     expect(by['imessage']).toMatchObject({ messages24h: 1, verifiedSenders: 1, lastOutboundAt: hoursAgo(3) });
     expect(by['mobile']).toMatchObject({ verifiedSenders: 1, address: null });
+    // Queued outbound joins the same status-rollup read: iMessage's relay row
+    // picks up its status row's count, the pull channels report their measured 0.
+    expect(by['imessage']!.pendingOutbound).toBe(2);
+    expect(by['telegram']!.pendingOutbound).toBe(0);
+    expect(by['slack']!.pendingOutbound).toBeNull();
   });
 
   it('keeps a stable wire shape: the same keys on every row', () => {
@@ -105,7 +111,7 @@ describe('buildChannelsOverview', () => {
     expect(Object.keys(view).sort()).toEqual(['at', 'channels', 'counts', 'schema', 'version']);
     for (const row of view.channels) {
       expect(Object.keys(row).sort()).toEqual([
-        'address', 'channel', 'label', 'lastInboundAt', 'lastOutboundAt', 'messages24h', 'next', 'reason', 'state', 'verifiedSenders',
+        'address', 'channel', 'label', 'lastInboundAt', 'lastOutboundAt', 'messages24h', 'next', 'pendingOutbound', 'reason', 'state', 'verifiedSenders',
       ]);
     }
   });
@@ -357,6 +363,25 @@ describe('buildChannelsOverview', () => {
     expect(bareBy['slack']!.lastOutboundAt).toBe('unknown');
     expect(bareBy['imessage']!.lastOutboundAt).toBe(hoursAgo(3));
   });
+
+  it('carries the status rollup queued-outbound count, keeping unknown and unmeasured honest', () => {
+    const facts = connectedFacts();
+    facts.status.channels.find((r) => r.kind === 'telegram')!.pendingOutbound = 3;
+    facts.status.channels.find((r) => r.kind === 'email')!.pendingOutbound = 'unknown';
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    expect(by['telegram']!.pendingOutbound).toBe(3);
+    expect(by['email']!.pendingOutbound).toBe('unknown');
+    // iMessage's relay row reads the same status-row count the rollup measures.
+    expect(by['imessage']!.pendingOutbound).toBe(2);
+    // The pull channels keep their measured zero; Slack keeps no
+    // queued-outbound store at all — null, never a guessed 0.
+    expect(by['cli']!.pendingOutbound).toBe(0);
+    expect(by['slack']!.pendingOutbound).toBeNull();
+    // A kind with no status row at all reports null the same way.
+    facts.status.channels = facts.status.channels.filter((r) => r.kind !== 'cli');
+    const bareBy = byChannel(buildChannelsOverview(facts).channels);
+    expect(bareBy['cli']!.pendingOutbound).toBeNull();
+  });
 });
 
 describe('phm channels (overview CLI)', () => {
@@ -378,8 +403,8 @@ describe('phm channels (overview CLI)', () => {
     const out: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { out.push(String(line)); });
     expect(await cmdChannelsOverview([], async () => facts)).toBe(0);
-    expect(out[0]).toMatch(/^channel\s+state\s+last in\s+last out\s+24h\s+verified\s+address$/);
-    expect(out[1]).toMatch(/^iMessage\s+failing\s+4h ago\s+3h ago\s+1\s+1\s+\*+4567$/);
+    expect(out[0]).toMatch(/^channel\s+state\s+last in\s+last out\s+pending\s+24h\s+verified\s+address$/);
+    expect(out[1]).toMatch(/^iMessage\s+failing\s+4h ago\s+3h ago\s+2\s+1\s+1\s+\*+4567$/);
     expect(out.join('\n')).toContain('iMessage next: a text is waiting for a reply');
     expect(out.join('\n')).not.toContain('15551234567');
   });

@@ -11,7 +11,7 @@ const NOW = new Date('2026-11-18T12:00:00.000Z');
 const AT = NOW.toISOString();
 
 const row = (channel: ChannelOverviewRow['channel'], label: string, state: ChannelOverviewRow['state'], over: Partial<ChannelOverviewRow> = {}): ChannelOverviewRow => ({
-  channel, label, state, reason: null, lastInboundAt: null, lastOutboundAt: null, messages24h: 0, verifiedSenders: null, address: null, next: null, ...over,
+  channel, label, state, reason: null, lastInboundAt: null, lastOutboundAt: null, messages24h: 0, verifiedSenders: null, pendingOutbound: 0, address: null, next: null, ...over,
 });
 const channels: ChannelsOverview = {
   schema: 'phantom.channels.v1', version: 1, at: '2026-11-18T11:59:00.000Z', counts: { connected: 1, 'not-set-up': 1, failing: 1, unknown: 1 },
