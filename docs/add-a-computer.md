@@ -107,7 +107,10 @@ short prefixes and custom names never appear. A `phm-<version>` stamp in
 a requested spelling the advertisement does not carry is reported under
 `replacedVersionCaps` in `--json` and named in text, the same adjusted-input
 honesty as the fields above; a stamp matching the running build, or any
-request when the build's version cannot be named, earns no field. `phm node status` and
+request when the build's version cannot be named, earns no field. Any
+advertised `pack:*` cap — which claims an automated runner only the pool's
+`phm node worker` has — is reported under `packCaps` in `--json` and named
+in text with its manual-work consequence. `phm node status` and
 `phm node list` re-run the same file-presence check on every read and tag the
 node's line `unverified-caps=<cap>` for any advertised agent CLI still missing
 a binary — a cap installed (or removed) after the join reads correctly, and
@@ -467,7 +470,11 @@ node works the printed task itself and answers with `complete --result`, so
 `--requires` names only the lane capabilities the work needs — do not add
 `pack:*` entries: a `pack:<name>` capability advertises an automated runner,
 which only the SSH pool's `phm node worker` has (see
-[NODE-ROUTER.md](NODE-ROUTER.md#capabilities-come-from-a-local-probe)).
+[NODE-ROUTER.md](NODE-ROUTER.md#capabilities-come-from-a-local-probe)). If a
+`--caps` join advertises `pack:*` names anyway, the reply reports them under
+`packCaps` in `--json` and names the consequence in text — the join stands
+(capability names are open), but pack jobs then arrive for a hand-run
+pull/complete rather than an automated runner.
 
 ```sh
 TASK='Summarize README.md in one sentence.'
