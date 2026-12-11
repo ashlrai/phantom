@@ -7,7 +7,8 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, evaluateShadowPolicy, recordShadowPolicyDecision, shadowRequestWorkClass,
+  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, evaluateShadowPolicy, recordShadowPolicyDecision,
+  REVIEW_ACCEPTANCE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
 } from '../src/core/router/shadow-policy.js';
@@ -653,6 +654,163 @@ describe('evaluateShadowPolicy wall-time-per-merge', () => {
       mkOutcome('a1', 'alpha', true, { wall_s: 100 }),
       mkOutcome('a2', 'alpha', true, { wall_s: 100 }),
       mkOutcome('a3', 'alpha', true, { wall_s: 100 }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy review-acceptance', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the review-acceptance ranking over the same outcome fold.
+  const POLICY = { policy: REVIEW_ACCEPTANCE_SHADOW_POLICY } as const;
+  const review = (outcome: 'approve' | 'reject' | 'failed' | 'skipped') =>
+    ({ outcome, at: '2024-01-01T00:00:00.000Z', reasons: [] });
+
+  it('picks the eligible lane with the highest recorded review accept rate and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): two approves and one reject across three judged
+      // outcomes — a resolved failure's verdict counts the same as a
+      // held merge's.
+      mkOutcome('a1', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('a2', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('a3', 'alpha', false, { cross_review: review('reject') }),
+      // failed/skipped are recorded non-verdicts — the reviewer could not
+      // run or the change escalated before a model was asked — and never
+      // enter the rate or the evidence count.
+      mkOutcome('a4', 'alpha', true, { cross_review: review('failed') }),
+      mkOutcome('a5', 'alpha', true, { cross_review: review('skipped') }),
+      // An outcome with no joined review contributes nothing either.
+      mkOutcome('a6', 'alpha', true),
+      // beta: three approves — strictly higher accept rate.
+      mkOutcome('b1', 'beta', true, { cross_review: review('approve') }),
+      mkOutcome('b2', 'beta', false, { cross_review: review('approve') }),
+      mkOutcome('b3', 'beta', true, { cross_review: review('approve') }),
+      // Review verdicts in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort.
+      mkOutcome('x1', 'beta', true, { cross_review: review('reject'), repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { cross_review: review('reject'), repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { cross_review: review('reject'), repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { cross_review: review('reject'), work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { cross_review: review('reject'), work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { cross_review: review('reject'), work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'review-acceptance', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['review_acceptance_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', review_known: 3, review_accept_rate: 0.6667 }),
+      expect.objectContaining({ lane: 'beta', review_known: 3, review_accept_rate: 1 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the highest recorded accept rate, ties included', () => {
+    const req = mkRequest();
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('a2', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('a3', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('b1', 'beta', true, { cross_review: review('reject') }),
+      mkOutcome('b2', 'beta', true, { cross_review: review('reject') }),
+      mkOutcome('b3', 'beta', true, { cross_review: review('reject') }),
+    ], POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_review_best'],
+    });
+    // Equal recorded rates tie at the top: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('a2', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('a3', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('b1', 'beta', true, { cross_review: review('approve') }),
+      mkOutcome('b2', 'beta', true, { cross_review: review('approve') }),
+      mkOutcome('b3', 'beta', true, { cross_review: review('approve') }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_review_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the review-verdict bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none joined a review verdict — the accept rate
+    // is unknown, never a guessed pick.
+    const noReviews = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noReviews).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_review_evidence'],
+    });
+    expect(noReviews.lane_stats[0]).toMatchObject({ review_known: 0, review_accept_rate: null });
+    // Non-verdict rows alone are the same absence: failed/skipped
+    // reviews are recorded infrastructure outcomes, not judgments.
+    const nonVerdicts = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { cross_review: review('failed') }),
+      mkOutcome('a2', 'alpha', true, { cross_review: review('skipped') }),
+      mkOutcome('a3', 'alpha', true, { cross_review: review('failed') }),
+      mkOutcome('b1', 'beta', true, { cross_review: review('failed') }),
+      mkOutcome('b2', 'beta', true, { cross_review: review('skipped') }),
+      mkOutcome('b3', 'beta', true, { cross_review: review('failed') }),
+    ], POLICY);
+    expect(nonVerdicts).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_review_evidence'],
+    });
+    // Thin coverage stays unranked: beta's two judged outcomes are
+    // under the support bar even though both approved.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('a2', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('a3', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('b1', 'beta', true, { cross_review: review('approve') }),
+      mkOutcome('b2', 'beta', true, { cross_review: review('approve') }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_review_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ review_known: 2, review_accept_rate: 1 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { cross_review: review('reject') }),
+      mkOutcome('a2', 'alpha', true, { cross_review: review('reject') }),
+      mkOutcome('a3', 'alpha', true, { cross_review: review('reject') }),
+      // Perfect beta verdicts in another repo and another work class
+      // must not leak into this request's 'standard'/'phantom' cohort.
+      mkOutcome('x1', 'beta', true, { cross_review: review('approve'), repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { cross_review: review('approve'), repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { cross_review: review('approve'), repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { cross_review: review('approve'), work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { cross_review: review('approve'), work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { cross_review: review('approve'), work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_review_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', review_known: 0, review_accept_rate: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking review verdicts', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('a2', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('a3', 'alpha', true, { cross_review: review('approve') }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });

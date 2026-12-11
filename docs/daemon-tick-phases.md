@@ -811,9 +811,9 @@ records (`dispatched:false`) the shadow report, `phm route explain`'s
 backlogs read
 (`src/core/router/shadow-request-sync.ts`). Every registered policy the
 run's evidence supports evaluates each request —
-`class-failure-avoidance`, `tokens-per-merge`, `ci-first-pass` and
-`wall-time-per-merge` always
-(all four rank on
+`class-failure-avoidance`, `tokens-per-merge`, `ci-first-pass`,
+`wall-time-per-merge` and `review-acceptance` always
+(all five rank on
 the outcome fold the run already reads), `tune-weights` whenever the
 `router.weights.v1` journal retains a class-scoped proposal — capped per
 run, abortable, and deferred rather than guessed when the evidence reads

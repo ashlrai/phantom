@@ -4825,3 +4825,36 @@ expose the same per-cohort `mean_wall_s` as advisory context only.
 Each record's `lane_stats` entries also carry `wall_known`/
 `wall_s_mean` for every policy, so the per-lane merge-wall evidence
 rides the journal whatever pick the record names.
+
+A sixth registered policy, `review-acceptance`, ranks the same
+eligible candidates by recorded review acceptance: for each lane it
+computes the approve rate over the approve/reject cross-model review
+verdicts its cohort outcomes carry in the request's `(repo,
+work_class)` — every member outcome whose standing pull request
+carries a recorded verdict, held merges, resolved failures and
+in-flight claims alike, the same coverage rule and tally the tune
+cohort's `cross_review` block and `weight-proposals`' group evidence
+already publish as advisory context. The producer's `failed` and
+`skipped` rows are recorded non-verdicts — the reviewer could not
+run, or the change escalated before a model was asked — and never
+enter the rate: review infrastructure gaps are not rejections, and a
+lane is never penalized for a reviewer that could not run. A lane is
+evidenced only when at least `minSupport` (3) of its cohort outcomes
+carry a recorded approve/reject verdict; lanes below that bar stay
+unranked — unknown review behavior is never scored as accepted or
+rejected — and the policy reports `insufficient_support`
+(`no_review_evidence`) when no eligible lane reaches the bar, never a
+guessed pick. The highest recorded rate wins, live keeps ties, and a
+disagreement means an evidenced lane strictly out-accepted the live
+lane's recorded review verdicts. Its evidence is the outcome fold
+the sync already reads, so `route-shadow-eval-sync` evaluates it
+beside `class-failure-avoidance` on every request — no separate
+journal — and `phm route shadow eval --policy review-acceptance`
+runs the same comparison by hand. This is the prospective
+matched-evidence channel for the review-quality objective the
+outcome signals already carry but nothing routes on:
+`weight-proposals` and the tune report expose the same per-cohort
+`cross_review` tally as advisory context only. Each record's
+`lane_stats` entries also carry `review_known`/`review_accept_rate`
+for every policy, so the per-lane review-verdict evidence rides the
+journal whatever pick the record names.
