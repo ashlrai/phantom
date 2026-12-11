@@ -4,6 +4,10 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runAgentsCli } from '../src/cli/agents-bus-contract.js';
 import { runAgentsBusUnified } from '../src/cli/agents-bus-unified.js';
+import { AGENTS_CHAT_USAGE } from '../src/cli/agents-chat.js';
+import { AGENTS_MESSAGES_USAGE } from '../src/cli/agents-messages.js';
+import { AGENTS_CONVERSATIONS_USAGE } from '../src/cli/agents-conversations.js';
+import { AGENT_COMMANDS } from '../src/cli/help.js';
 import * as seats from '../src/core/bots/seats.js';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
 import { enqueueBusWake } from '../src/core/fleet/bus-wake-queue.js';
@@ -4034,23 +4038,31 @@ describe('phm agents bus (unified)', () => {
     // agent discovering the surface here is not told a narrower command than
     // the dispatcher runs.
     expect(help).toContain('ashlr agents roster [--principal <id>|--all-owners] [--json]');
-    expect(help).toMatch(/ashlr agents conversations [^\n]*--contains <text>/);
-    expect(help).toMatch(/ashlr agents chat [^\n]*--after <cursor>/);
-    expect(help).toMatch(/ashlr agents chat [^\n]*--limit <1-100>/);
     // The reference must carry the whole filter set each delegated read
     // accepts — a flag the dispatcher runs but the help omits is a read an
-    // agent never discovers.
-    for (const flag of ['--topic <topic>', '--priority <P0|P1|P2|P3>', '--frame <cli>']) {
-      expect(help).toMatch(new RegExp(`ashlr agents chat [^\\n]*${flag.replace(/[|<>]/g, '\\$&')}`));
+    // agent never discovers, and one it lists but the read rejects is a lie.
+    // Compare each umbrella usage line's --flag vocabulary against the usage
+    // line the delegated command itself prints, so the two can never drift.
+    const flagsOf = (usage: string): string[] =>
+      [...new Set(usage.match(/--[a-z][a-z0-9-]*/g) ?? [])].sort();
+    const lineOf = (prefix: string): string => {
+      const line = help.split('\n').find(l => l.startsWith(prefix));
+      expect(line, `agents help is missing the ${prefix} line`).toBeDefined();
+      return line!;
+    };
+    const delegated: ReadonlyArray<readonly [string, string]> = [
+      ['ashlr agents chat ', AGENTS_CHAT_USAGE],
+      ['ashlr agents messages ', AGENTS_MESSAGES_USAGE],
+      ['ashlr agents conversations ', AGENTS_CONVERSATIONS_USAGE],
+    ];
+    for (const [prefix, canonical] of delegated) {
+      expect(flagsOf(lineOf(prefix)), `${prefix} usage drifted from its own --help`).toEqual(flagsOf(canonical.split('\n')[0]!));
     }
-    for (const flag of ['--topic <topic>', '--id <id>', '--result <reserved|admitted|complete|failed>']) {
-      expect(help).toMatch(new RegExp(`ashlr agents messages [^\\n]*${flag.replace(/[|<>]/g, '\\$&')}`));
-    }
-    for (const flag of ['--with <name>', '--in-reply-to <id>', '--id <envelope-id>', '--channel <name>',
-      '--topic <topic>', '--priority <P0|P1|P2|P3>', '--from <name>', '--exclude-from <name>', '--to <name>', '--thread <label>',
-      '--body-kind <kind>', '--result <reserved|admitted|complete|failed>', '--kind <ask|reply|handoff|status|blocker>']) {
-      expect(help).toMatch(new RegExp(`ashlr agents conversations [^\\n]*${flag.replace(/[|<>]/g, '\\$&')}`));
-    }
+    // The `ashlr docs --agent` registry entry for conversations is the other
+    // surface an agent reads the read through — it names the same flag set.
+    const registry = AGENT_COMMANDS.find(c => c.usage.includes('agents conversations'));
+    expect(registry).toBeDefined();
+    expect(flagsOf(registry!.usage)).toEqual(flagsOf(AGENTS_CONVERSATIONS_USAGE.split('\n')[0]!));
   });
 
   it('hops reads the recorded send tail with filters and honest bounds', async () => {

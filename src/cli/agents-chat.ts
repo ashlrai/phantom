@@ -3,10 +3,10 @@ import { formatAgentChatText, readAgentChat, type ChatQuery, type ChatResult } f
 import { frameAgentChat, getBusCliAdapter, type BusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
-const HELP = 'phm agents chat list|read <outcome:id|run:id> --channel <channel> [--topic <topic>] [--after <cursor>] [--limit <1-100>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--frame <cli>] [--json]';
+export const AGENTS_CHAT_USAGE = 'phm agents chat list|read <outcome:id|run:id> --channel <channel> [--topic <topic>] [--after <cursor>] [--limit <1-100>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--frame <cli>] [--json]';
 export function runAgentsChat(args: string[], out = console.log, err = console.error,
   read: (query: ChatQuery) => ChatResult = readAgentChat): number {
-  if (args.some(arg => arg === '--help' || arg === '-h')) { out(HELP); return 0; }
+  if (args.some(arg => arg === '--help' || arg === '-h')) { out(AGENTS_CHAT_USAGE); return 0; }
   const [verb, ...rest] = args;
   const query: ChatQuery = { channel: '' };
   if (verb === 'read') query.thread = rest.shift();
@@ -41,11 +41,11 @@ export function runAgentsChat(args: string[], out = console.log, err = console.e
       query[arg === '--after' ? 'after' : 'limit'] = Number(value);
     } else invalid = true;
   }
-  if (invalid || !query.channel || (verb === 'read' && !query.thread)) { err(HELP); return 2; }
+  if (invalid || !query.channel || (verb === 'read' && !query.thread)) { err(AGENTS_CHAT_USAGE); return 2; }
   let adapter: BusCliAdapter | undefined;
   if (frame !== undefined) {
     adapter = getBusCliAdapter(frame);
-    if (adapter === undefined) { err(HELP); return 2; }
+    if (adapter === undefined) { err(AGENTS_CHAT_USAGE); return 2; }
   }
   const result = read(query);
   if (adapter !== undefined) {
