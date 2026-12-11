@@ -33,6 +33,17 @@
  * cost_usd_mean, wall_s_mean — each with its own coverage count) and
  * writes the expand/contain event itself.
  *
+ * Queue-side coverage: `labeled_outcomes` counts only ledger rows that
+ * already carry the ab= label, so a zero there is ambiguous — either the
+ * stamped cohort has not dispatched yet, or dispatch committed rows that
+ * never picked the label up (a dispatcher predating the attribute copy,
+ * or attrs stripped between queue and metric). evidence.queue_stamps
+ * reads router-queue.md for lines still carrying `ab=<id>` and joins
+ * each stamped job id against the retained jobs tail: stamped jobs with
+ * an execution-or-terminal row but no row carrying the label are the
+ * `unlabeled_dispatched` plumbing gap, reported as a count — never a
+ * verdict on which side is wrong.
+ *
  * Honesty rules, same as every other outcome consumer:
  *  - Read-only. This module writes nothing, journals nothing, and
  *    touches no ledger — it folds evidence already recorded.
@@ -48,15 +59,24 @@
  *    same floor `expand` enforces — so an under-powered canary reads
  *    false rather than implying readiness.
  */
+import { join } from 'node:path';
+
 import {
   foldExperimentArms,
   type ExperimentArmTally,
 } from '../router/experiment-arms.js';
 import {
+  parseJsonObjectLine,
+  readLedgerFile,
+  readLedgerTail,
   readRouterOutcomes,
+  resolveRouterRunsDir,
+  ROUTER_OUTCOME_LEDGER_RELATIVE,
   type RouterOutcome,
   type RouterOutcomeRead,
 } from '../router/outcomes.js';
+import { ledgerEventName, ledgerJobId } from '../fleet/empty-cause.js';
+import { ROUTER_LINE } from '../queue/supersede.js';
 import {
   authorizedCandidatePermille,
   experimentJournalPath,
@@ -180,6 +200,13 @@ export interface ExperimentObserveReport {
     };
     /** Outcomes in the window stamped `ab=<id>` — this experiment's measured cohort. */
     labeled_outcomes: number;
+    /**
+     * Queue-side stamp coverage for this experiment: router-queue.md
+     * lines still carrying `ab=<id>` joined against the retained jobs
+     * tail. Null fields mean the corresponding read did not land —
+     * unknown stays unknown, never zeroed.
+     */
+    queue_stamps: ExperimentQueueStampCoverage;
   };
   /**
    * Per-arm tallies over the labeled cohort; null when the jobs ledger
@@ -208,6 +235,116 @@ export type ExperimentObserveResult =
       journalPath: string;
       journalState: ExperimentJournalRead['state'];
     };
+
+/** Queue-side stamp coverage — see the module header's queue-coverage note. */
+export interface ExperimentQueueStampCoverage {
+  /** Health of the router-queue.md read; only 'read' carries stamped counts. */
+  queue_state: 'read' | 'missing' | 'unreadable' | 'not-file' | 'too-large' | 'error';
+  /** Queue lines currently carrying `ab=<id>` in any status — a snapshot, not history. */
+  stamped_lines: number | null;
+  /** Distinct job ids those lines name. */
+  stamped_jobs: number | null;
+  /** Stamped jobs the retained jobs tail shows dispatched or resolved. */
+  dispatched_jobs: number | null;
+  /** Of dispatched_jobs, jobs with at least one ledger row carrying `ab=<id>`. */
+  labeled_jobs: number | null;
+  /** dispatched_jobs - labeled_jobs: stamped work whose labels never reached the ledger. */
+  unlabeled_dispatched: number | null;
+}
+
+/** router-queue.md bound — the same healthy-queue bound experiment-stamp applies. */
+const OBSERVE_QUEUE_BYTES = 32 * 1024 * 1024;
+/** dispatchd's own loose ab= read on attrs+')' — the shape experiment-stamp applies. */
+const QUEUE_AB_ATTR = /\bab=(\S+?)[),\s]/;
+/**
+ * jobs.jsonl events meaning dispatch committed or resolved — mirrors
+ * experiment-stamp.ts's EXECUTED_EVENTS so this fold sees the same
+ * pre-dispatch boundary the stamp writer does.
+ */
+const DISPATCHED_EVENTS: ReadonlySet<string> = new Set([
+  'claim',
+  'launch',
+  'batch_claim',
+  'launch_failed',
+  'launch_terminal',
+  'finish',
+  'task_outcome',
+  'outcome',
+  'publish',
+  'claude_recovery',
+]);
+
+const EMPTY_QUEUE_STAMPS: ExperimentQueueStampCoverage = {
+  queue_state: 'error',
+  stamped_lines: null,
+  stamped_jobs: null,
+  dispatched_jobs: null,
+  labeled_jobs: null,
+  unlabeled_dispatched: null,
+};
+
+/**
+ * Read-only queue-side coverage for one experiment id. Never throws:
+ * input problems come back as states and null fields.
+ */
+async function queueStampCoverage(opts: {
+  experimentId: string;
+  runsDir?: string;
+}): Promise<ExperimentQueueStampCoverage> {
+  let runsDir: string;
+  try {
+    runsDir = resolveRouterRunsDir(opts.runsDir);
+  } catch {
+    return EMPTY_QUEUE_STAMPS;
+  }
+  const queue = await readLedgerFile(join(runsDir, 'queue', 'router-queue.md'), OBSERVE_QUEUE_BYTES);
+  if (queue.state !== 'read') {
+    return { ...EMPTY_QUEUE_STAMPS, queue_state: queue.state };
+  }
+  const stamped = new Set<string>();
+  let stampedLines = 0;
+  for (const line of queue.text.split('\n')) {
+    const match = ROUTER_LINE.exec(line);
+    if (!match) continue;
+    const ab = QUEUE_AB_ATTR.exec(`${match[5]})`);
+    if (ab === null || ab[1] !== opts.experimentId) continue;
+    stampedLines += 1;
+    stamped.add(match[4]!);
+  }
+  const base = {
+    queue_state: 'read' as const,
+    stamped_lines: stampedLines,
+    stamped_jobs: stamped.size,
+  };
+  if (stamped.size === 0) {
+    return { ...base, dispatched_jobs: 0, labeled_jobs: 0, unlabeled_dispatched: 0 };
+  }
+  const jobs = await readLedgerTail(join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE));
+  if (jobs.state !== 'read') {
+    return { ...base, dispatched_jobs: null, labeled_jobs: null, unlabeled_dispatched: null };
+  }
+  const executed = new Set<string>();
+  const labeled = new Set<string>();
+  for (const line of jobs.text.split('\n')) {
+    if (line.trim() === '') continue;
+    const row = parseJsonObjectLine(line);
+    if (row === null) continue;
+    const jobId = ledgerJobId(row);
+    if (jobId === null || !stamped.has(jobId)) continue;
+    const ab = row['ab'];
+    if (typeof ab === 'string' && ab.trim() === opts.experimentId) labeled.add(jobId);
+    const event = ledgerEventName(row);
+    if (event !== null && DISPATCHED_EVENTS.has(event)) executed.add(jobId);
+  }
+  const dispatched = [...executed].filter((id) => stamped.has(id));
+  const labeledDispatched = dispatched.filter((id) => labeled.has(id)).length;
+  return {
+    ...base,
+    dispatched_jobs: dispatched.length,
+    labeled_jobs: labeledDispatched,
+    unlabeled_dispatched: dispatched.length - labeledDispatched,
+  };
+}
 
 /** A recorded terminal productivity verdict — the expand floor's unit. */
 function hasTerminalVerdict(o: RouterOutcome): boolean {
@@ -285,6 +422,7 @@ export async function observeExperiment(opts: {
 
   const read = await readRouterOutcomes({ runsDir: opts.runsDir });
   const labeled = read.state === 'read' ? read.outcomes.filter((o) => o.ab === opts.id) : [];
+  const queueStamps = await queueStampCoverage({ experimentId: opts.id, runsDir: opts.runsDir }).catch(() => EMPTY_QUEUE_STAMPS);
 
   let arms: ExperimentObserveReport['arms'] = null;
   if (read.state === 'read') {
@@ -338,6 +476,7 @@ export async function observeExperiment(opts: {
         reward_truncated: read.reward_truncated,
       },
       labeled_outcomes: labeled.length,
+      queue_stamps: queueStamps,
     },
     arms,
   };
