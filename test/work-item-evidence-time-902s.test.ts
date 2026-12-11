@@ -9,7 +9,7 @@ const historical = '2020-01-01T00:00:00.000Z';
 const base: WorkItemEvidence = { id: 'fixture', receivedAt: historical, owner: 'worker', claimReceipt: 'claim' };
 const blocker = (at: string) => ({ dependency: 'fixture dependency', source: 'blocker ledger', at });
 const verified = (at: string) => ({ tests: 'passed', source: 'test receipt', at });
-const result = (state: string, asOf: string, source: string) => ({ state, asOf, source, missing: [] });
+const result = (state: string, asOf: string, source: string) => ({ state, owner: 'worker', asOf, source, missing: [] });
 
 describe('work item evidence at the observation time', () => {
   it('falls from tomorrow verification to a valid blocker', () => {

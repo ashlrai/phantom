@@ -25,5 +25,14 @@ never from message text; with no record it says RECEIVED, no owner yet. The
 settled inbox scan skips damaged retained rows and counts them in
 `records.inboxSkipped` (absent when the store was unreadable), so a partial
 read is never reported as complete coverage. A repeat
-request in the same Slack thread resolves to the first request's id, so replies
-stay in one thread per work item. The `text` field is what to post: `STATE (as of HH:MM UTC, source: <file or route>)` and one line of evidence. `phm work state <id> [--json]` is the same read, the fleet MCP `fleet_work_state` tool serves the identical projection to agents on the isolated fleet server, and the native `phm mcp` gateway serves it as `ashlr_comms_work_state` — one shared `readReplyState` adapter (`src/core/comms/work-state-mcp.ts`) behind both surfaces, so an MCP-connected agent never shells out to `phm` for the contracted pre-reply read.
+request in the same Slack thread resolves to the first request's id — the
+same channel thread and the same two participant identities, each named
+under any of its registered labels — so replies
+stay in one thread per work item. Reply evidence correlates the same way:
+a reply routed recipient -> sender counts when its `to` names the request's
+sender and its `from` names the request's recipient under any label of
+either registered identity — or, for a `group:<channel>:<topic>` address, a
+member of that channel — the same identity-resolution rule the answered
+handoff check applies; an unreadable registry keeps literal-label matching,
+so unknown identity state never widens which replies count, and routing
+labels still correlate rather than authenticate. The `text` field is what to post: `STATE (as of HH:MM UTC, source: <file or route>)` and one line of evidence. `phm work state <id> [--json]` is the same read, the fleet MCP `fleet_work_state` tool serves the identical projection to agents on the isolated fleet server, and the native `phm mcp` gateway serves it as `ashlr_comms_work_state` — one shared `readReplyState` adapter (`src/core/comms/work-state-mcp.ts`) behind both surfaces, so an MCP-connected agent never shells out to `phm` for the contracted pre-reply read.

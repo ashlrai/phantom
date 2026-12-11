@@ -8,7 +8,8 @@ const id = 'fake-request';
 const request: BusInboxReceipt = { cursor: 10, receivedAt: now - 1000,
   envelope: { id, from: 'fake-peer', to: 'fake-lane', priority: 'P1', ttl: 10_000_000, body: {} } };
 const reply = (cursor: number, body: Record<string, unknown>, receivedAt = now - 1000 + cursor): BusInboxReceipt => ({
-  cursor, receivedAt, envelope: { ...request.envelope, id: `fake-reply-${cursor}`, body: { inReplyTo: id, ...body } },
+  cursor, receivedAt, envelope: { ...request.envelope, from: request.envelope.to, to: request.envelope.from,
+    id: `fake-reply-${cursor}`, body: { inReplyTo: id, ...body } },
 });
 const verified = (cursor: number) => reply(cursor, { verified: { tests: 'passed' } });
 const blocked = (cursor: number) => reply(cursor, { blocked: { dependency: 'fake-dependency' } });
@@ -19,7 +20,8 @@ function assertResult(rows: BusInboxReceipt[], state: 'VERIFIED' | 'BLOCKED', ac
   for (const order of [rows, [...rows].reverse()]) {
     const { evidence } = deriveBusWorkItemEvidence(id, order, [claim], now);
     expect(classifyWorkItem(evidence, new Date(now).toISOString())).toEqual({
-      state, source: `bus-reply:${active.envelope.id}`, asOf: new Date(active.receivedAt).toISOString(), missing: [],
+      state, owner: 'fake-owner', source: `bus-reply:${active.envelope.id}`,
+      asOf: new Date(active.receivedAt).toISOString(), missing: [],
     });
     expect(evidence[state === 'VERIFIED' ? 'blocker' : 'verified']).toBeUndefined();
     expect(evidence).toMatchObject({ owner: 'fake-owner', claimReceipt: `bus-claim:${id}:10:${request.receivedAt}`,

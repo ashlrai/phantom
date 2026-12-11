@@ -13,7 +13,9 @@
 import { scanBusInbox, type BusInboxReceipt } from '../fleet/bus-inbox.js';
 import { inspectBusWorkClaims, type BusWorkClaimView } from '../fleet/bus-work-claims.js';
 import { isGroupPresenceBody } from '../fleet/bus-group.js';
+import { busReplyAnswersRequest, handoffAnswerScope, type HandoffAnswerScope } from '../fleet/handoff-body.js';
 import { listCoordination } from '../agents/claim-store.js';
+import { readAgentRegistry } from '../agents/bus-identity.js';
 import { RUNNING_FRESH_MS, type WorkItemEvidence } from './work-item-state.js';
 
 export interface BusWorkItemSources {
@@ -204,10 +206,14 @@ export interface BusWorkItemDerived {
 
 /** Pure derivation of one item's evidence from an already-read inbox scan
  * and one claims inspection: the request receipt, its newest valid structured
- * result, and the claim bound to the exact receipt coordinates. */
+ * result, and the claim bound to the exact receipt coordinates. `answerScope`
+ * is the identity scope reply correlation resolves participant labels
+ * through — the same `handoffAnswerScope` binding every other bus read's
+ * recipient -> sender rule applies; undefined keeps literal-label matching,
+ * so an unreadable registry narrows the check rather than widening it. */
 export function deriveBusWorkItemEvidence(
   id: string, receipts: BusInboxReceipt[], claims: BusWorkClaimView[], now: number,
-  authority?: BusClaimAuthority,
+  authority?: BusClaimAuthority, answerScope?: HandoffAnswerScope,
 ): BusWorkItemDerived {
   const evidence: WorkItemEvidence = { id };
   const request = receipts.find(row => row.envelope.id === id);
@@ -216,7 +222,11 @@ export function deriveBusWorkItemEvidence(
     if (!request || row.cursor <= request.cursor || row.cursor <= resultCursor
       || row.receivedAt < request.receivedAt) continue;
     // Routing labels correlate replies; they do not authenticate participants.
-    if (row.envelope.from !== request.envelope.to || row.envelope.to !== request.envelope.from) continue;
+    // The pair resolves through the shared identity scope — a reply under
+    // any label of either identity, or from a member of a group-addressed
+    // room, answers the request exactly as the handoff/awaiting surfaces
+    // already credit it.
+    if (!busReplyAnswersRequest(request.envelope, row.envelope, answerScope)) continue;
     if (!sameBusReplyThread(request.envelope, row.envelope)) continue;
     if (isGroupPresenceBody(row.envelope.body)) continue;
     // Match the classifier's private five-minute future-skew boundary; it has
@@ -249,12 +259,28 @@ export interface BusWorkItemReaders {
   inbox: typeof readBusInboxEvidence;
   claims: typeof inspectBusWorkClaims;
   coordination: typeof readBusClaimAuthority;
+  /** The identity scope reply correlation resolves through, bound from the
+   * agent registry beside the bus store under the same root; undefined —
+   * unreadable or absent — keeps literal-label matching. Optional so custom
+   * reader seams keep the literal-label read they were written against. */
+  answerScope?: (root: string) => HandoffAnswerScope | undefined;
 }
 
-/** One observation per call; the three stores are not an atomic transaction. */
+/** Bind the agent registry the reply-correlation rule resolves labels
+ * through: the registry sits beside the bus store under the same root, and
+ * an unreadable or absent registry binds undefined (or an empty registry's
+ * literal-equivalent scope) so unknown identity state never widens which
+ * replies count as the request's answer. */
+function readBusReplyAnswerScope(root: string): HandoffAnswerScope | undefined {
+  const read = readAgentRegistry({ root });
+  return read.status === 'ok' ? handoffAnswerScope(read.registry) : undefined;
+}
+
+/** One observation per call; the stores are not an atomic transaction. */
 export function collectBusWorkItemEvidenceBatch(
   ids: readonly string[], opts: { root: string; now: number },
-  readers: BusWorkItemReaders = { inbox: readBusInboxEvidence, claims: inspectBusWorkClaims, coordination: readBusClaimAuthority },
+  readers: BusWorkItemReaders = { inbox: readBusInboxEvidence, claims: inspectBusWorkClaims,
+    coordination: readBusClaimAuthority, answerScope: readBusReplyAnswerScope },
 ): BusWorkItemEvidenceResult[] {
   const now = Number.isSafeInteger(opts.now) && opts.now >= 0 ? opts.now : 0;
   let read: BusInboxEvidenceRead = { status: 'unavailable', receipts: [] };
@@ -268,8 +294,10 @@ export function collectBusWorkItemEvidenceBatch(
   } catch { /* stays unavailable */ }
   let authority: BusClaimAuthority = { source: 'unavailable', liveSourceIds: null };
   try { authority = readers.coordination(opts.root, now); } catch { /* stays unavailable */ }
+  let answerScope: HandoffAnswerScope | undefined;
+  try { answerScope = readers.answerScope?.(opts.root); } catch { /* stays undefined: literal labels */ }
   return ids.map(id => {
-    const derived = deriveBusWorkItemEvidence(id, read.receipts, claims, now, authority);
+    const derived = deriveBusWorkItemEvidence(id, read.receipts, claims, now, authority, answerScope);
     return { evidence: derived.evidence, sources: {
       inbox: read.status === 'ok' ? derived.inbox : 'unavailable',
       ...(read.status === 'ok' && read.skipped !== undefined ? { inboxSkipped: read.skipped } : {}),
