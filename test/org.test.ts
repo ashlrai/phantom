@@ -516,7 +516,7 @@ describe('cmdOrg', () => {
       // consumer must not dead-end on nulls with no way to get an org.toml.
       const guidance = `No org file at ${orgToml}. org.toml holds org ids and lane shares only, never credentials: get a copy from your org leader, or start a new org with phm org init --member <id> --machine <id>.`;
       expect(JSON.parse(log.mock.lastCall![0])).toEqual({
-        schema: 'org.plan.v1', state: 'not-configured', generatedAt: null, leader: null,
+        schema: 'org.plan.v1', readOnly: true, state: 'not-configured', generatedAt: null, leader: null,
         budgets: null, roles: null, assignments: null, unassigned: null, held: null, joinsDir: null,
         file: orgToml, message: guidance,
       });
@@ -549,8 +549,11 @@ describe('cmdOrg', () => {
       for (const args of [['join', '--member', 'm', '--machine', 'x', '--json'],
         ['show', '--json']] as const) {
         expect(await cmdOrg([...args])).toBe(1);
+        // show is a read-only report so its refusal carries readOnly; join
+        // mutates, so the same not-configured envelope omits the marker.
         expect(JSON.parse(log.mock.lastCall![0])).toEqual({ schema: 'org.error.v1',
-          command: args[0], error: { code: 'not-configured', message: guidance, file: orgToml } });
+          command: args[0], ...(args[0] === 'show' ? { readOnly: true } : {}),
+          error: { code: 'not-configured', message: guidance, file: orgToml } });
       }
       // --file names the override actually probed, the same path plan reports.
       const override = join(home, 'elsewhere', 'org.toml');
@@ -584,12 +587,20 @@ describe('cmdOrg', () => {
     const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
     const out: string[] = []; vi.spyOn(console, 'log').mockImplementation((s) => { out.push(String(s)); });
     expect(await cmdOrg(['show', '--file', 'docs/examples/org.toml', '--json'])).toBe(0);
-    expect(JSON.parse(out.pop()!).schema).toBe('org.show.v1');
+    const shown = JSON.parse(out.pop()!);
+    expect(shown.schema).toBe('org.show.v1');
+    // show and plan only read org.toml and the joins directory, so their
+    // --json reports carry readOnly like the node-fleet read verbs; join
+    // writes a join record and omits the marker.
+    expect(shown.readOnly).toBe(true);
     expect(await cmdOrg(['join', '--file', 'docs/examples/org.toml', '--member', 'mason-scofield', '--machine', 'sco-mac', '--lane', 'codex-personal=20', '--json'])).toBe(0);
-    expect(JSON.parse(out.pop()!).record.lanes).toEqual([{ lane: 'codex-personal', share: 20 }]);
+    const joined = JSON.parse(out.pop()!);
+    expect(joined.record.lanes).toEqual([{ lane: 'codex-personal', share: 20 }]);
+    expect(joined.readOnly).toBeUndefined();
     expect(await cmdOrg(['plan', '--file', 'docs/examples/org.toml', '--json'])).toBe(0);
     const plan = JSON.parse(out.pop()!);
     expect(plan.schema).toBe('org.plan.v1');
+    expect(plan.readOnly).toBe(true);
     expect(plan.budgets.map((b: any) => b.member)).toEqual(['mason-scofield']);
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdOrg(['bogus'])).toBe(2);

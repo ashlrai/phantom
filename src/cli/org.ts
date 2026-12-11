@@ -114,11 +114,20 @@ function noLeftovers(args: string[]): void {
   if (args.length) throw new OrgError(`Unexpected argument${args.length === 1 ? '' : 's'} ${args.map((a) => `'${a}'`).join(' ')}. Run: phm org --help`);
 }
 
+/** The team-org verbs that only read org.toml and the joins directory — show
+ * and plan mutate nothing (init, join and leave do), so their --json replies
+ * carry `readOnly: true` on the success and error envelopes, the same marker
+ * the sibling node-fleet and fleet lane reports use, so a --json consumer
+ * tells a report from an actionable reply without keeping a verb table. The
+ * bare `phm org` live tree is a different fleet.org.v1 projection, not one of
+ * these point-in-time reports. */
+const ORG_READ_ONLY: ReadonlySet<string> = new Set(['show', 'plan']);
+
 /** Argument-shape failures: exit 2. Under --json the caller gets the parseable
  * envelope on stdout; text mode keeps the full usage on stderr. */
 function orgUsage(json: boolean, command: string, message = 'Invalid org arguments'): number {
   if (json) {
-    console.log(JSON.stringify({ schema: 'org.error.v1', command, error: { code: 'usage', message: `${message}. Run: phm org --help` } }));
+    console.log(JSON.stringify({ schema: 'org.error.v1', command, ...(ORG_READ_ONLY.has(command) ? { readOnly: true } : {}), error: { code: 'usage', message: `${message}. Run: phm org --help` } }));
     return 2;
   }
   console.error(ORG_USAGE);
@@ -140,6 +149,7 @@ function orgFailure(json: boolean, command: string, err: unknown, file?: string)
   const notConfigured = err instanceof OrgNotConfiguredError;
   if (json) {
     console.log(JSON.stringify({ schema: 'org.error.v1', command,
+      ...(ORG_READ_ONLY.has(command) ? { readOnly: true } : {}),
       error: { code: notConfigured ? 'not-configured' : err instanceof OrgError ? 'rejected' : 'error',
         message, ...(notConfigured && file !== undefined ? { file } : {}) } }));
     return 1;
@@ -357,7 +367,7 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       }
       lines.push(`Opt-in counts join records held on this machine (${joinsDir()}); each machine sees only its own joins directory.`);
       for (const d of drift) lines.push(joinDriftLine(d));
-      return print({ schema: 'org.show.v1', file, org, joins, joinDrift: drift, joinsDir: joinsDir() }, lines.join('\n'));
+      return print({ schema: 'org.show.v1', readOnly: true, file, org, joins, joinDrift: drift, joinsDir: joinsDir() }, lines.join('\n'));
     }
     if (sub === 'join') {
       const member = one(rest, '--member'), machine = one(rest, '--machine');
@@ -523,7 +533,7 @@ export async function cmdOrg(argv: string[]): Promise<number> {
     });
     // The plan covers only the join records this machine holds; a member's
     // machine sees a partial org, so say which records counted.
-    return print({ ...plan, joinDrift: drift, joinsDir: joinsDir() }, [`Plan for ${plan.leader}: ${plan.assignments.length} assigned, ${plan.unassigned.length} unassigned, ${plan.held.length} lanes held`,
+    return print({ readOnly: true, ...plan, joinDrift: drift, joinsDir: joinsDir() }, [`Plan for ${plan.leader}: ${plan.assignments.length} assigned, ${plan.unassigned.length} unassigned, ${plan.held.length} lanes held`,
       ...queueNote,
       // The budgets are the quota-window basis every assignment drew on: JSON
       // carries them per lane, but text mode showed only the outcome, so a
@@ -545,7 +555,7 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       // comes from and how to start a new org — instead of a bare skip notice.
       // --json carries it too: a parsing consumer never sees the text line, so
       // `message` holds the same remediation `error.message` gives join/show.
-      return print({ schema: 'org.plan.v1', state: 'not-configured', generatedAt: null, leader: null,
+      return print({ schema: 'org.plan.v1', readOnly: true, state: 'not-configured', generatedAt: null, leader: null,
         budgets: null, roles: null, assignments: null, unassigned: null, held: null, joinsDir: null,
         file: file ?? orgFile(), message: err.message },
       `Team org not configured; planning skipped. ${err.message}`);

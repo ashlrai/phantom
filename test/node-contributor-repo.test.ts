@@ -91,7 +91,7 @@ describe('contributor CLI surfaces the repository', () => {
     expect(log).toHaveBeenCalledTimes(1);
     const plan = JSON.parse(log.mock.calls[0]![0] as string);
     expect(plan).toMatchObject({
-      command: 'contributor', repo: 'ashlrai/phantom',
+      command: 'contributor', readOnly: true, repo: 'ashlrai/phantom',
       repoUrl: 'https://github.com/ashlrai/phantom',
       broker: { specUrl: 'https://github.com/ashlrai/phantom/blob/master/docs/strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md' },
     });
@@ -122,7 +122,7 @@ describe('contributor CLI surfaces the repository', () => {
       { localNodes, ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok' })).toBe(0);
     const out = JSON.parse(log.mock.calls[0]![0] as string);
     expect(out).toMatchObject({
-      verb: 'status', enrolled: false, repo: 'ashlrai/phantom',
+      verb: 'status', readOnly: true, enrolled: false, repo: 'ashlrai/phantom',
       repoUrl: 'https://github.com/ashlrai/phantom', localNodes: [],
     });
     expect(out.today[0].url).toContain('https://github.com/ashlrai/phantom/blob/master/');
