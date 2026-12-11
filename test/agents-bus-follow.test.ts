@@ -418,4 +418,33 @@ describe('agents bus follow CLI', () => {
         '--root', options.root!])).code).toBe(2);
     }
   });
+
+  it('applies --repo body scope inside the watch', async () => {
+    const options = cliSetup();
+    register(options, 'atlas', 'nova');
+    const post = (id: string, body: unknown) =>
+      expect(appendBusInbox({ id, from: 'atlas', to: 'agent:nova', priority: 'P3', ttl: 10 ** 15, body },
+        { root: options.root! }).status).toBe('posted');
+    post('r-post', { kind: 'work.post', jobId: 'RQ-R-1', title: 't', repo: 'o/n', claimKeys: ['repo:o/n'] });
+    post('r-res', { kind: 'work.result', jobId: 'RQ-R-1', claimKey: 'repo:o/n', queueId: 'q', receiptId: 'r', outcome: 'complete' });
+    post('r-queue', { kind: 'work.result', jobId: 'RQ-R-2', claimKey: 'queue:RQ-R-2', queueId: 'q', receiptId: 'r', outcome: 'complete' });
+    post('r-other', { kind: 'work.post', jobId: 'RQ-R-3', title: 't', repo: 'other/repo', claimKeys: ['repo:other/repo'] });
+    post('r-note', { kind: 'note', text: 'plain' });
+    const watch = async (repo: string) => {
+      const { code, out } = await cli(['follow', 'nova', '--json', '--duration-ms', '250', '--interval-ms', '100',
+        '--repo', repo, '--root', options.root!]);
+      expect(code).toBe(0);
+      return out.join('\n').trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+        .filter((record: { type: string }) => record.type === 'message')
+        .map((record: { envelope: { id: string } }) => record.envelope.id).sort();
+    };
+    expect(await watch('o/n')).toEqual(['r-post', 'r-res']);
+    expect(await watch('O/N')).toEqual(['r-post', 'r-res']);
+    expect(await watch('absent/repo')).toEqual([]);
+    // --repo takes the owner/name slug grammar; anything else is a usage error.
+    for (const bad of ['bogus', 'has space', 'a/b/c', 'o/']) {
+      expect((await cli(['follow', 'nova', '--json', '--duration-ms', '100', '--repo', bad,
+        '--root', options.root!])).code).toBe(2);
+    }
+  });
 });

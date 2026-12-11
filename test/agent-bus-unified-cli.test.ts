@@ -484,6 +484,37 @@ describe('phm agents bus (unified)', () => {
     expect(await run(['wakes', '--all', '--topic', 'deploy:extra'])).toMatchObject({ code: 1, json: { status: 'invalid' } });
   });
 
+  it('filters the inbox by --repo body scope', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+    const post = (id: string, body: unknown, to = 'agent:nova') =>
+      expect(appendBusInbox({ id, from: 'agent:atlas', to, priority: 'P2', ttl: 60_000, body }, { root }).status)
+        .toBe('posted');
+    // A work.post naming the repo on its own slug — matched case-insensitively.
+    post('rb-post', { kind: 'work.post', jobId: 'RQ-R-1', title: 't', repo: 'O/N', claimKeys: ['repo:o/n'] });
+    // A work.result whose own claimKey is repo-scoped to the same repo.
+    post('rb-res', { kind: 'work.result', jobId: 'RQ-R-1', claimKey: 'repo:o/n',
+      queueId: 'q', receiptId: 'r', outcome: 'complete' });
+    // A work.result whose claimKey is queue-scoped names no repo — never matches.
+    post('rb-queue', { kind: 'work.result', jobId: 'RQ-R-2', claimKey: 'queue:RQ-R-2',
+      queueId: 'q', receiptId: 'r', outcome: 'complete' });
+    // A work.post naming a different repo, a note, and mail to another agent.
+    post('rb-other', { kind: 'work.post', jobId: 'RQ-R-3', title: 't', repo: 'other/repo', claimKeys: ['repo:other/repo'] });
+    post('rb-note', { kind: 'note', text: 'plain' });
+    post('rb-theirs', { kind: 'work.post', jobId: 'RQ-R-4', title: 't', repo: 'o/n' }, 'agent:atlas');
+
+    const ids = (json: { messages: Array<{ envelope: { id: string } }> }) => json.messages.map(m => m.envelope.id).sort();
+    expect(ids((await run(['inbox', 'nova', '--repo', 'o/n'])).json)).toEqual(['rb-post', 'rb-res']);
+    // The owner/name slug is case-insensitive on input as well as on the body.
+    expect(ids((await run(['inbox', 'nova', '--repo', 'O/N'])).json)).toEqual(['rb-post', 'rb-res']);
+    // A repo nothing scopes to is an honest empty page, never an error.
+    expect(ids((await run(['inbox', 'nova', '--repo', 'absent/repo'])).json)).toEqual([]);
+    // --repo takes the owner/name slug grammar; anything else is a usage error.
+    for (const bad of ['bogus', 'has space', 'a/b/c', 'o/']) {
+      expect(await run(['inbox', 'nova', '--repo', bad])).toMatchObject({ code: 2 });
+    }
+  });
+
   it('filters wakes by the resolved referent thread label and reply citation', async () => {
     expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
     expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
