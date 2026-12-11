@@ -433,6 +433,56 @@ describe('channel reads', () => {
     expect(counted.matched).toBe(2);
     expect(counted.messages.map(m => m.envelope.id)).toEqual(['key-post', 'key-result']);
   });
+
+  it('keeps only posts whose body provably scopes to the repo filter', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova');
+    createAgentChannel({ name: 'release', createdBy: 'atlas', members: ['nova'] }, options);
+    createAgentChannel({ name: 'other', createdBy: 'atlas' }, options);
+    const rows: Array<[string, unknown, string?]> = [
+      // The post's own repo slug matches case-insensitively.
+      ['repo-post', { kind: 'work.post', jobId: 'RQ-R-1', title: 't', repo: 'Acme/Widgets',
+        claimKeys: ['repo:acme/widgets'] }],
+      // A declared repo-scoped claim key matches even when the post's own
+      // repo slug names another repo.
+      ['repo-claimkey', { kind: 'work.post', jobId: 'RQ-R-2', title: 't', repo: 'acme/other',
+        claimKeys: ['path:acme/widgets:src/**'] }],
+      ['repo-result', { kind: 'work.result', jobId: 'RQ-R-1', claimKey: 'pr:acme/widgets#12',
+        queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId: 'r', outcome: 'failed' }],
+      // A queue: key names no repo and never matches.
+      ['repo-queue', { kind: 'work.claim', op: 'acquire', claimKey: 'queue:deploy', owner: 'alice', leaseMs: 60_000 }],
+      // Every other body kind names no repo and never matches.
+      ['repo-note', { kind: 'note', thread: 't-1', text: 'no repo' }],
+      ['repo-status', { kind: 'work.status', jobId: 'RQ-R-1', status: 'open' }],
+      // The same repo-scoped post addressed to another room never enters this transcript.
+      ['repo-elsewhere', { kind: 'work.post', jobId: 'RQ-R-3', title: 't', repo: 'acme/widgets',
+        claimKeys: ['repo:acme/widgets'] }, 'group:other:general'],
+    ];
+    for (const [id, body, to] of rows) {
+      expect(appendBusInbox({ id, from: 'agent:atlas', to: to ?? 'group:release:general',
+        priority: 'P2', ttl: 60_000, body }, options).status).toBe('posted');
+    }
+
+    const ids = (page: ReturnType<typeof readAgentChannel>) =>
+      page.status === 'ok' ? page.messages.map(m => m.envelope.id) : page.status;
+    // The post's own repo slug, a declared repo:/path:/pr: key and a result's
+    // own claimKey all match; a queue: key and repo-less bodies never do.
+    expect(ids(readAgentChannel('release', { repo: 'acme/widgets' }, options)))
+      .toEqual(['repo-post', 'repo-claimkey', 'repo-result']);
+    // The query normalizes case the same way the feed's --repo does.
+    expect(ids(readAgentChannel('release', { repo: 'ACME/WIDGETS' }, options)))
+      .toEqual(['repo-post', 'repo-claimkey', 'repo-result']);
+    expect(ids(readAgentChannel('release', { repo: 'acme/other' }, options))).toEqual(['repo-claimkey']);
+    expect(ids(readAgentChannel('release', { repo: 'acme/missing' }, options))).toEqual([]);
+    // A malformed repo is an invalid page, never a silent empty transcript.
+    expect(readAgentChannel('release', { repo: 'not a repo' }, options)).toMatchObject({ status: 'invalid' });
+    expect(readAgentChannel('release', { repo: '' }, options)).toMatchObject({ status: 'invalid' });
+    // The filter composes with matched: the whole-store count honors it too.
+    const counted = readAgentChannel('release', { repo: 'acme/widgets', matched: true }, options);
+    if (counted.status !== 'ok') throw new Error(`unexpected ${counted.status}`);
+    expect(counted.matched).toBe(3);
+    expect(counted.messages.map(m => m.envelope.id)).toEqual(['repo-post', 'repo-claimkey', 'repo-result']);
+  });
 });
 
 describe('channel presence', () => {

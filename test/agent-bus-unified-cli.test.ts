@@ -650,6 +650,48 @@ describe('phm agents bus (unified)', () => {
     }
   });
 
+  it('filters the channel transcript by --repo body scope', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['channel', 'create', 'release', '--from', 'atlas'])).json).toMatchObject({ status: 'created' });
+    const post = (id: string, body: unknown, to = 'group:release:general') =>
+      expect(appendBusInbox({ id, from: 'agent:atlas', to, priority: 'P2', ttl: 60_000, body }, { root }).status)
+        .toBe('posted');
+    // A work.post naming the repo on its own slug — matched case-insensitively.
+    post('crb-post', { kind: 'work.post', jobId: 'RQ-R-1', title: 't', repo: 'O/N', claimKeys: ['repo:o/n'] });
+    // A declared repo-scoped claim key matches even when the post's own
+    // repo slug names another repo.
+    post('crb-claimkey', { kind: 'work.post', jobId: 'RQ-R-2', title: 't', repo: 'other/repo',
+      claimKeys: ['path:o/n:src/**'] });
+    // A work.result whose own claimKey is repo-scoped to the same repo.
+    post('crb-res', { kind: 'work.result', jobId: 'RQ-R-1', claimKey: 'pr:o/n#7',
+      queueId: 'q', receiptId: 'r', outcome: 'complete' });
+    // A work.claim whose claimKey is queue-scoped names no repo — never matches.
+    post('crb-queue', { kind: 'work.claim', op: 'acquire', claimKey: 'queue:RQ-R-2', owner: 'alice', leaseMs: 60_000 });
+    // A note, a work.post naming a different repo, and the same repo post on
+    // another channel's address.
+    post('crb-note', { kind: 'note', text: 'plain' });
+    post('crb-other', { kind: 'work.post', jobId: 'RQ-R-3', title: 't', repo: 'other/repo', claimKeys: ['repo:other/repo'] });
+    post('crb-elsewhere', { kind: 'work.post', jobId: 'RQ-R-4', title: 't', repo: 'o/n' }, 'group:alerts:general');
+
+    const ids = (json: { messages: Array<{ envelope: { id: string } }> }) => json.messages.map(m => m.envelope.id);
+    expect(ids((await run(['channel', 'read', 'release', '--repo', 'o/n'])).json))
+      .toEqual(['crb-post', 'crb-claimkey', 'crb-res']);
+    // The owner/name slug is case-insensitive on input as well as on the body.
+    expect(ids((await run(['channel', 'read', 'release', '--repo', 'O/N'])).json))
+      .toEqual(['crb-post', 'crb-claimkey', 'crb-res']);
+    expect(ids((await run(['channel', 'read', 'release', '--repo', 'other/repo'])).json))
+      .toEqual(['crb-claimkey', 'crb-other']);
+    // A repo nothing scopes to is an honest empty page, never an error.
+    expect(ids((await run(['channel', 'read', 'release', '--repo', 'absent/repo'])).json)).toEqual([]);
+    // The filter composes with the page filters and the whole-store count.
+    const counted = await run(['channel', 'read', 'release', '--repo', 'o/n', '--matched']);
+    expect(counted.json).toMatchObject({ status: 'ok', matched: 3 });
+    // --repo takes the owner/name slug grammar; anything else is a usage error.
+    for (const bad of ['bogus', 'has space', 'a/b/c', 'o/']) {
+      expect(await run(['channel', 'read', 'release', '--repo', bad])).toMatchObject({ code: 2 });
+    }
+  });
+
   it('reports skipped damaged rows on inbox, channel read and show', async () => {
     await run(['id', 'register', 'atlas']);
     await run(['id', 'register', 'nova']);
