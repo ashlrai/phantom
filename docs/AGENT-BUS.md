@@ -1303,7 +1303,7 @@ dropping to a stdio stream or reaching for the isolated fleet server.
 `phm agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>]
 [--from <agent>] [--exclude-from <agent>] [--to <ref>] [--with <agent>] [--priority P0..P3]
 [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>]
-[--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--referent <resolved|unresolved>]` lists wake
+[--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--repo <owner/name>] [--referent <resolved|unresolved>]` lists wake
 [--from <agent>] [--exclude-from <agent>] [--to <ref>] [--priority P0..P3]
 [--channel <name>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>]
 [--result <reserved|admitted|complete|failed>]` lists wake
@@ -1500,7 +1500,33 @@ closed the same way when a resolved holder hint needs the statuses
 join — `matched` counts the proven matches on the resolved page,
 the value takes the v2 claim-key grammar `parseClaimKey` owns (a
 malformed key is a usage error here and an `invalid` result inside
-the core read), and it composes with every other filter. `--referent`
+the core read), and it composes with every other filter. `--repo`
+keeps only the hints whose resolved referent provably scopes to one
+`owner/name` repo — the same `busBodyRepoMatch` verdict and
+`busWorkFeedRepoKey` normalization `inbox --repo`, `channel read
+--repo`, `work feed --repo`, `work statuses --repo`, `claim list
+--repo`, `claim-next --repo`, `work mine --repo` and `dead-letters
+--repo` apply: an ordinary `bus.send` hint matches when the live
+message it points at provably scopes to the repo — a `work.post`
+body's own `repo` slug equal case-insensitively, or any claim key
+the body declares repo-scoped to it (a `repo:`/`path:`/`pr:` key; a
+`queue:`/`board:`/`team:` key or malformed value names no repo and
+never matches) — and a resolved claim-holder `wh-…` hint matches
+when the job its citing `work.status` names records that repo in
+the durable statuses registry, the same `repo` `work statuses
+--repo` reads, joined once per page only when the page holds a
+resolved holder hint — so "which wake hints concern this repo" is
+one filtered read on a per-agent read or under `--all`. Bodies and
+registry rows naming no repo never match; an `unresolved`/`unknown`
+holder or message names no provable scope and never matches; the
+verdict needs the resolved referent like every other
+resolved-referent filter — an unreadable bus store answers
+`unavailable`, and an unreadable coordination store fails the read
+closed the same way when a resolved holder hint needs the statuses
+join — `matched` counts the proven matches on the resolved page,
+a value outside the `owner/name` slug grammar is a usage error here
+and an `invalid` result inside the core read, and it composes with
+every other filter. `--referent`
 keeps only the hints whose own resolution
 verdict equals the given state — the same verdict the row's `message`
 and `claimHolder` annotations report — so "which hints still point at
@@ -1540,7 +1566,7 @@ cannot be read. Triage no longer costs one `agents bus show` per hint.
 same read off one shared implementation, with
 the same dimensions as arguments — `agent` optional (omitted, the
 fleet-wide `--all` read under `scope: 'fleet'`), `since`/`job`/`from`/
-`excludeFrom`/`to`/`with`/`channel`/`topic`/`priority`/`contains`/`thread`/`inReplyTo`/`bodyKind`/`result`/`key`/`referent`/`id` the same filters — under the identical
+`excludeFrom`/`to`/`with`/`channel`/`topic`/`priority`/`contains`/`thread`/`inReplyTo`/`bodyKind`/`result`/`key`/`repo`/`referent`/`id` the same filters — under the identical
 `readAgentWakes`/`readAllWakes` validation, so an MCP-connected agent reads its wake
 hints, claim-holder citations and resolved referents — or the whole
 fleet's pending hints in one call — without shelling out

@@ -8144,6 +8144,22 @@ an unreadable bus store answering `unavailable` and an unreadable
 coordination store failing the read closed the same way when a
 resolved holder hint needs the statuses join, and a value
 `parseClaimKey` rejects answering `invalid`;
+`filter.repo` keeps only hints whose resolved referent provably scopes
+to one `owner/name` repo — the same `busBodyRepoMatch` verdict and
+`busWorkFeedRepoKey` normalization every bus read's `--repo` applies:
+an ordinary `bus.send` hint matches when the live message it points at
+provably scopes to the repo (a `work.post` body's own `repo` slug equal
+case-insensitively, or any claim key the body declares repo-scoped to
+it), and a resolved claim-holder `wh-…` hint matches when the job its
+citing `work.status` names records that repo in the durable statuses
+registry — the same `row.repo` `work statuses --repo` reads, joined
+once per page only when the page holds a resolved holder hint — with
+`unresolved`/`unknown` holders and messages and bodies or rows naming
+no repo never matching, `matched` counting the proven matches on the
+resolved page, an unreadable bus store answering `unavailable` and an
+unreadable coordination store failing the read closed the same way
+when a resolved holder hint needs the statuses join, and a value
+outside the `owner/name` slug grammar answering `invalid`;
 `filter.referent` keeps only hints whose own resolution verdict equals
 the given state — the same verdict the row's `message` and `claimHolder`
 annotations report — a `bus.send` hint's verdict its `message` status
@@ -8177,7 +8193,7 @@ each row's own `to` naming its addressee; the ok page carries
 `scope:'fleet'`, `wakes`, `matched`, `truncated` and `skipped` under the
 same queue-tail semantics `readAgentWakes` documents — `skipped` the
 verified damaged-row count inside the observed window — and the same
-`job`/`from`/`excludeFrom`/`to`/`with`/`channel`/`topic`/`contains`/`priority`/`before`/`thread`/`inReplyTo`/`bodyKind`/`result`/`key`/`referent`/`id` filter set validates
+`job`/`from`/`excludeFrom`/`to`/`with`/`channel`/`topic`/`contains`/`priority`/`before`/`thread`/`inReplyTo`/`bodyKind`/`result`/`key`/`repo`/`referent`/`id` filter set validates
 and resolves referents identically — sender matchers resolve through
 the registry with exact-label fallback, `with` names no addressee on
 the fleet read so the agent side of the pair can never be proven and
