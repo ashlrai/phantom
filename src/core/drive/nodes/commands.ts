@@ -717,7 +717,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // fenced read: a pool witness's jobs claim through the pool worker,
       // not `phm node pull`. Best-effort — the join already landed, so a
       // failed snapshot keeps the bare answer rather than fail the enroll.
-      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[] } | undefined;
+      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[]; capsLanePlan?: string[] } | undefined;
       try {
         const state = nodes.snapshot();
         if (state.pool === undefined) {
@@ -725,7 +725,8 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
           if (rec !== undefined) {
             const f = fencedJobsForNode(state, rec);
             if (f.jobs > 0) fenced = { jobs: f.jobs, caps: f.caps, auth: f.auth, declined: f.declined,
-              ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}) };
+              ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}),
+              ...(f.capsLanePlan !== undefined && f.capsLanePlan.length ? { capsLanePlan: f.capsLanePlan } : {}) };
           }
         }
       } catch { /* the join already landed; the fence read is an annotation */ }
@@ -803,7 +804,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // and each field stays off the reply while zero, the same
       // only-when-it-says-something rule the admission fields follow.
       let open: number | undefined;
-      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[] } | undefined;
+      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[]; capsLanePlan?: string[] } | undefined;
       try {
         const state = nodes.snapshot();
         if (state.pool === undefined) {
@@ -813,7 +814,8 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
             if (count > 0) open = count;
             const f = fencedJobsForNode(state, rec);
             if (f.jobs > 0) fenced = { jobs: f.jobs, caps: f.caps, auth: f.auth, declined: f.declined,
-              ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}) };
+              ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}),
+              ...(f.capsLanePlan !== undefined && f.capsLanePlan.length ? { capsLanePlan: f.capsLanePlan } : {}) };
           }
         }
       } catch { /* the beat already landed; the work count is an annotation */ }
@@ -928,6 +930,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         const open = scoped.filter(blockers => blockers.length === 0).length;
         const fencedBy = { caps: 0, auth: 0, declined: 0 };
         const capsNeeded = new Set<string>();
+        const capsLanePlan = new Set<string>();
         let fenced = 0;
         for (const blockers of scoped) {
           if (blockers.length === 0) continue;
@@ -937,7 +940,10 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
             if (kind === 'caps') {
               fencedBy.caps++;
               if (b.startsWith('caps:')) {
-                for (const cap of b.slice(5).split(',')) if (!isVersionCap(cap) && !isLocalModelCap(cap)) capsNeeded.add(cap);
+                for (const cap of b.slice(5).split(',')) {
+                  if (isLocalModelCap(cap)) capsLanePlan.add(cap);
+                  else if (!isVersionCap(cap)) capsNeeded.add(cap);
+                }
               }
             } else if (kind === 'auth') fencedBy.auth++;
             else if (kind === 'declined') fencedBy.declined++;
@@ -973,7 +979,8 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
           ...(open > 0 ? { open } : {}),
           ...(fenced > 0 ? { fenced: { jobs: fenced, caps: fencedBy.caps, auth: fencedBy.auth,
             declined: fencedBy.declined,
-            ...(capsNeeded.size ? { capsNeeded: [...capsNeeded].sort() } : {}) } } : {}),
+            ...(capsNeeded.size ? { capsNeeded: [...capsNeeded].sort() } : {}),
+            ...(capsLanePlan.size ? { capsLanePlan: [...capsLanePlan].sort() } : {}) } } : {}),
           ...(heldClaims.length ? { heldClaims } : {}) };
       }
       const { claim, job } = pulled;

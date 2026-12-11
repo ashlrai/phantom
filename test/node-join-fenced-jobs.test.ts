@@ -132,6 +132,41 @@ describe('standalone join fenced', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
+  it('names a plan-owned local-model cap on capsLanePlan, never in capsNeeded', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      // j1 requires 'omlx', a lane-plan cap no --caps list can advertise: the
+      // fence counts under caps but capsNeeded stays absent, and capsLanePlan
+      // names the cap `phm node lanes` would serve instead.
+      seed(store, [['j1', 'acme', 'omlx']]);
+      const code = await cmdNodeFleet('join',
+        ['--node', 'laptop', '--owner', 'acme', '--caps', 'build', '--json'],
+        { store, phmVersion: () => '9.9.9' });
+      expect(code).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out.fenced).toEqual({ jobs: 1, caps: 1, auth: 0, declined: 0, capsLanePlan: ['omlx'] });
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('prints the plan-owned lane cap and its `phm node lanes` fix in text mode', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      seed(store, [['j1', 'acme', 'omlx']]);
+      const code = await cmdNodeFleet('join',
+        ['--node', 'laptop', '--owner', 'acme', '--caps', 'build'],
+        { store, phmVersion: () => '9.9.9' });
+      expect(code).toBe(0);
+      const text = lines.at(-1)!;
+      expect(text).toContain('1 scoped job cannot run here');
+      expect(text).toContain('omlx');
+      expect(text).toContain('phm node lanes');
+      // The lane-plan cap never joins the --caps re-join union.
+      expect(text).not.toContain('--caps build,omlx');
+    } finally { vi.restoreAllMocks(); }
+  });
+
   it('does not count fenced jobs in an owner scope the node did not join', async () => {
     const lines = capture();
     try {

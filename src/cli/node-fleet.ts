@@ -727,19 +727,26 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // capSpellSuggestions prints: caps are join-time state, so adding them
     // takes leave + join with the unioned set. Absent while zero, matching
     // pull/beat; --json carries the same object.
-    const fenced = out['fenced'] as { jobs?: unknown; caps?: unknown; auth?: unknown; declined?: unknown; capsNeeded?: unknown } | undefined;
+    const fenced = out['fenced'] as { jobs?: unknown; caps?: unknown; auth?: unknown; declined?: unknown; capsNeeded?: unknown; capsLanePlan?: unknown } | undefined;
     const fJobs = typeof fenced?.jobs === 'number' ? fenced.jobs : 0;
     if (fJobs > 0) {
       const fCaps = typeof fenced?.caps === 'number' ? fenced.caps : 0;
       const fAuth = typeof fenced?.auth === 'number' ? fenced.auth : 0;
       const fDeclined = typeof fenced?.declined === 'number' ? fenced.declined : 0;
       const fNeeded = Array.isArray(fenced?.capsNeeded) ? fenced.capsNeeded.filter((c): c is string => typeof c === 'string') : [];
+      // capsLanePlan names the local-model caps capsNeeded excludes — the
+      // lane plan owns them, so they never join the --caps re-join union
+      // below; the fix is `phm node lanes`, named on its own line.
+      const fLanePlan = Array.isArray(fenced?.capsLanePlan) ? fenced.capsLanePlan.filter((c): c is string => typeof c === 'string') : [];
       const kinds = [
         fCaps > 0 ? `${fCaps} need${fCaps === 1 ? 's' : ''} caps this node does not advertise${fNeeded.length ? ` (${fNeeded.join(', ')})` : ''}` : null,
         fAuth > 0 ? `${fAuth} need${fAuth === 1 ? 's' : ''} gh auth this node has not proven ok` : null,
         fDeclined > 0 ? `${fDeclined} ${fDeclined === 1 ? 'was' : 'were'} declined by this session` : null,
       ].filter((c): c is string => c !== null);
       lines.push(`${fJobs} scoped job${fJobs === 1 ? '' : 's'} cannot run here${kinds.length ? ` — ${kinds.join('; ')}` : ''}.`);
+      if (fLanePlan.length > 0) {
+        lines.push(`Local-model lane caps ${fLanePlan.join(', ')} are plan-owned — \`phm node lanes\` names the re-join that advertises them; a \`--caps\` paste cannot.`);
+      }
       if (fNeeded.length > 0) {
         const all = [...new Set([...caps, ...fNeeded])].sort();
         // The re-join keeps this join's whole profile — owners, the unioned
@@ -1072,7 +1079,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // exclude, named by fence kind and the caps a --caps rejoin could add —
     // so a keep-alive pass reads a fenced queue apart from an empty one
     // instead of waiting on work a rejoin or a gh login would unblock.
-    const fb = out['fenced'] as { jobs?: unknown; caps?: unknown; auth?: unknown; declined?: unknown; capsNeeded?: unknown } | undefined;
+    const fb = out['fenced'] as { jobs?: unknown; caps?: unknown; auth?: unknown; declined?: unknown; capsNeeded?: unknown; capsLanePlan?: unknown } | undefined;
     const fbJobs = typeof fb?.jobs === 'number' && fb.jobs > 0 ? fb.jobs : 0;
     const fbKinds = fbJobs === 0 ? [] : [
       typeof fb?.caps === 'number' && fb.caps > 0 ? 'caps' : null,
@@ -1080,8 +1087,11 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       typeof fb?.declined === 'number' && fb.declined > 0 ? 'declined' : null,
     ].filter((c): c is string => c !== null);
     const fbNeeded = Array.isArray(fb?.capsNeeded) ? fb.capsNeeded.filter((c): c is string => typeof c === 'string') : [];
+    // capsLanePlan names the local-model caps capsNeeded excludes — the lane
+    // plan owns them, so the fix is `phm node lanes`, not a --caps rejoin.
+    const fbLanePlan = Array.isArray(fb?.capsLanePlan) ? fb.capsLanePlan.filter((c): c is string => typeof c === 'string') : [];
     const fenced = fbJobs === 0 ? ''
-      : `; ${fbJobs} job${fbJobs === 1 ? '' : 's'} fenced${fbKinds.length ? ` (${fbKinds.join(', ')})` : ''}${fbNeeded.length ? ` — needs ${fbNeeded.join(',')}` : ''}`;
+      : `; ${fbJobs} job${fbJobs === 1 ? '' : 's'} fenced${fbKinds.length ? ` (${fbKinds.join(', ')})` : ''}${fbNeeded.length ? ` — needs ${fbNeeded.join(',')}` : ''}${fbLanePlan.length ? `; local-model caps ${fbLanePlan.join(',')} — \`phm node lanes\`` : ''}`;
     return `Heartbeat recorded for ${String(out['nodeId'])}${out['leader'] === true ? ' (leader)' : ''}${auth}${admission}${work}${fenced}.`;
   }
   if (verb === 'plan') {
@@ -1120,7 +1130,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     const nodes = out['nodes'] as { nodeId: string; live: boolean; routingLive?: boolean; session?: number; usage: number | null; auth: string; caps: string[]; lanes?: string[];
       slots?: number; slotsBound?: number; capacity?: { held?: string | null }; openJobs?: number;
       routerSlots?: { running: number; reserved: number; hostRunning: number; hostReserved: number };
-      fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[] } }[];
+      fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[]; capsLanePlan?: string[] } }[];
     const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true; secrets?: string[]; enqueuedAt?: number; requires?: string[]; pack?: string }[];
     const asOf = out['asOf'];
     const scope = (out['owners'] as string[]).join(',');
@@ -1284,7 +1294,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // the fence kinds and the caps a --caps rejoin could advertise, the same
     // breakdown pull's fenced block carries; absent (never zero) on a pool
     // witness, matching openJobs.
-    const fencedFor = (n: { fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[] } }): string => {
+    const fencedFor = (n: { fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[]; capsLanePlan?: string[] } }): string => {
       const f = n.fenced;
       if (f === undefined || f.jobs === 0) return '';
       const kinds = [
@@ -1293,7 +1303,10 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         f.declined > 0 ? 'declined' : null,
       ].filter((c): c is string => c !== null);
       const needed = f.capsNeeded !== undefined && f.capsNeeded.length > 0 ? ` needs ${f.capsNeeded.join(',')}` : '';
-      return ` — fenced=${f.jobs}${kinds.length ? ` (${kinds.join(', ')})` : ''}${needed}`;
+      // capsLanePlan names the local-model caps capsNeeded excludes — the
+      // lane plan owns them, so the fix is `phm node lanes`, not --caps.
+      const lanePlan = f.capsLanePlan !== undefined && f.capsLanePlan.length > 0 ? `; local-model caps ${f.capsLanePlan.join(',')} — \`phm node lanes\`` : '';
+      return ` — fenced=${f.jobs}${kinds.length ? ` (${kinds.join(', ')})` : ''}${needed}${lanePlan}`;
     };
     // usage is the self-reported heartbeat load in permille (0 idle, 1000
     // saturated). The node line reads it as a percent of saturation — the
@@ -1536,15 +1549,19 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       // `open` gives fit work: the count, the fence kinds hitting it, and the
       // caps a --caps rejoin could advertise — "no job" must never read as an
       // empty queue while work waits on a lane this node does not have.
-      const fenced = out['fenced'] as { jobs?: unknown; caps?: unknown; auth?: unknown; declined?: unknown; capsNeeded?: unknown } | undefined;
+      const fenced = out['fenced'] as { jobs?: unknown; caps?: unknown; auth?: unknown; declined?: unknown; capsNeeded?: unknown; capsLanePlan?: unknown } | undefined;
       const fJobs = typeof fenced?.jobs === 'number' ? fenced.jobs : 0;
       const fCaps = typeof fenced?.caps === 'number' ? fenced.caps : 0;
       const fAuth = typeof fenced?.auth === 'number' ? fenced.auth : 0;
       const fDeclined = typeof fenced?.declined === 'number' ? fenced.declined : 0;
       const fNeeded = Array.isArray(fenced?.capsNeeded) ? fenced.capsNeeded.filter((c): c is string => typeof c === 'string') : [];
+      // capsLanePlan names the local-model caps capsNeeded excludes — the
+      // lane plan owns them, so the fix is `phm node lanes`, not --caps.
+      const fLanePlan = Array.isArray(fenced?.capsLanePlan) ? fenced.capsLanePlan.filter((c): c is string => typeof c === 'string') : [];
       const fencedWhy = fJobs > 0 ? [
         `${fJobs} scoped job${fJobs === 1 ? '' : 's'} cannot run here`,
         fCaps > 0 ? `${fCaps} need${fCaps === 1 ? 's' : ''} caps this node does not advertise${fNeeded.length ? ` (${fNeeded.join(', ')})` : ''}` : null,
+        fLanePlan.length > 0 ? `local-model lane caps ${fLanePlan.join(', ')} the plan owns — \`phm node lanes\`` : null,
         fAuth > 0 ? `${fAuth} need${fAuth === 1 ? 's' : ''} gh auth this node has not proven ok` : null,
         fDeclined > 0 ? `${fDeclined} ${fDeclined === 1 ? 'was' : 'were'} declined by this session` : null,
       ].filter((c): c is string => c !== null).join('; ') : null;

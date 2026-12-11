@@ -563,8 +563,9 @@ separate `status`. On the standalone registry the reply can also carry `open`,
 the count of routable jobs in the node's owner scopes that fit its caps, auth
 and decline fences — the same `open` an empty `phm node pull` reports, so a
 keep-alive pass learns work is waiting without a separate `plan` — and `fenced`,
-open's complement in the same `{ jobs, caps, auth, declined, capsNeeded }`
-shape an empty `pull` reports (`capsNeeded` omitted while empty), so a fenced
+open's complement in the same `{ jobs, caps, auth, declined, capsNeeded,
+capsLanePlan? }` shape an empty `pull` reports (`capsNeeded`/`capsLanePlan`
+omitted only while non-empty), so a fenced
 queue reads apart from an empty one; both stay absent while zero and never
 appear on a pool witness, whose jobs claim through the pool worker rather than
 `phm node pull`.
@@ -712,7 +713,10 @@ fences exclude: `jobs` counts them once, `caps`/`auth`/`declined` count the
 jobs each fence kind rejects — a job can sit under several — and `capsNeeded`
 names the sorted union of required caps those jobs carry that a `--caps`
 rejoin could advertise, never a join-managed cap — `phm-<version>` build
-marker or `omlx` lane cap) and `heldClaims`
+marker or `omlx` lane cap; `capsLanePlan`, emitted only when non-empty,
+names that `omlx` lane-cap half so a fence whose `capsNeeded` is empty still
+says which caps a `phm node lanes` re-derivation would serve) and
+`heldClaims`
 (the jobs this session already
 holds — claims still actionable under the leader epoch, so a claim fenced by
 a leader change never lists even while its own lease lives, since renew,
@@ -1308,8 +1312,9 @@ No public broker is deployed, so the command is a plan, not a service:
   still holds live, the same actionable-claim count `phm node status` reports
   as `routerSlots.running`, so work in flight reads apart from the `openJobs`
   still waiting — `fenced` carries the fenced complement beside `openJobs`
-  (the same `{ jobs, caps, auth, declined, capsNeeded }` breakdown an empty
-  `pull` reports, present only when at least one job waits behind a cap,
+  (the same `{ jobs, caps, auth, declined, capsNeeded, capsLanePlan? }`
+  breakdown an empty `pull` reports, present only when at least one job waits
+  behind a cap,
   auth or decline fence, so `openJobs: 0` beside it names a fenced queue
   while `openJobs: 0` without it reads an empty queue) — and `usage`,
   `slots`, `slotsBound`, `held` and `auth` appear

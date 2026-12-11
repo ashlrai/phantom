@@ -274,7 +274,7 @@ export interface ContributorLocalNode {
    *  verified empty, never unmeasured. `openJobs: 0` beside this field names
    *  work waiting behind a fence the node does not satisfy; `openJobs: 0`
    *  without it reads an empty queue. */
-  fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] };
+  fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsLanePlan?: string[] };
   /** Jobs this node is actively working: live claims the router's own
    *  actionable-claim rule still honors — unexpired, under the live leader
    *  epoch, on a live session of this node — the same count `phm node

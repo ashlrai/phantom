@@ -98,8 +98,12 @@ export interface NodeRow {
    * breakdown `phm node status`'s per-node `fenced` and an empty `pull`
    * report, joined to the machine row. "unknown" under the same coverage
    * rule `openJobs` follows: where the registry cannot see the machine's
-   * jobs or no live session exists to evaluate fences against. */
-  fencedJobs: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] } | Unknown;
+   * jobs or no live session exists to evaluate fences against.
+   * `capsLanePlan` names the local-model half `capsNeeded` excludes: the
+   * sorted union of required local-model caps the lane plan owns, so a
+   * fenced count with an empty `capsNeeded` still says which caps a
+   * `phm node lanes` re-derivation — not a `--caps` paste — would serve. */
+  fencedJobs: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsLanePlan?: string[] } | Unknown;
   freeSlots: number | Unknown;
   /** Every live session on this computer joined without a `--slots` bound and
    * no measured beat has written one since — the standalone registry's
@@ -426,6 +430,7 @@ function buildNodesView(
       let open = 0, fenced = 0;
       const fencedBy = { caps: 0, auth: 0, declined: 0 };
       const capsNeeded = new Set<string>();
+      const capsLanePlan = new Set<string>();
       for (const job of state.jobs) {
         const owner = job.owner;
         if (owner === undefined || !routable(job, nowMs)) continue;
@@ -448,14 +453,18 @@ function buildNodesView(
           if (kind === 'caps') {
             fencedBy.caps++;
             if (b.startsWith('caps:')) {
-              for (const cap of b.slice(5).split(',')) if (!isVersionCap(cap) && !isLocalModelCap(cap)) capsNeeded.add(cap);
+              for (const cap of b.slice(5).split(',')) {
+                if (isLocalModelCap(cap)) capsLanePlan.add(cap);
+                else if (!isVersionCap(cap)) capsNeeded.add(cap);
+              }
             }
           } else if (kind === 'auth') fencedBy.auth++;
           else if (kind === 'declined') fencedBy.declined++;
         }
       }
       return { open, fenced: { jobs: fenced, caps: fencedBy.caps, auth: fencedBy.auth,
-        declined: fencedBy.declined, capsNeeded: [...capsNeeded].sort() } };
+        declined: fencedBy.declined, capsNeeded: [...capsNeeded].sort(),
+        ...(capsLanePlan.size ? { capsLanePlan: [...capsLanePlan].sort() } : {}) } };
     })();
     const openJobs = jobCounts === null ? UNKNOWN : jobCounts.open;
     const fencedJobs = jobCounts === null ? UNKNOWN : jobCounts.fenced;

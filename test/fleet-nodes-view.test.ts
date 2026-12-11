@@ -244,9 +244,10 @@ describe('readNodesView', () => {
     )));
     // Both jobs fence node-a on caps; capsNeeded names only gemini — omlx is
     // join-managed lane-plan state no --caps rejoin can honestly advertise,
-    // the same rule the version-report cap follows.
+    // the same rule the version-report cap follows. capsLanePlan names the
+    // plan-owned half so the fence never reads unexplained.
     expect(view.nodes.find(row => row.name === 'node-a')).toMatchObject({
-      fencedJobs: { jobs: 2, caps: 2, auth: 0, declined: 0, capsNeeded: ['gemini'] },
+      fencedJobs: { jobs: 2, caps: 2, auth: 0, declined: 0, capsNeeded: ['gemini'], capsLanePlan: ['omlx'] },
     });
   });
 

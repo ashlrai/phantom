@@ -398,9 +398,9 @@ command that takes the next one. Jobs in an owner the node did not join, or
 whose required caps it does not advertise, never count; an empty scope
 leaves the field absent. The complement rides the same reply as `fenced` —
 the scoped jobs this advertisement cannot take, in the `{ jobs, caps, auth,
-declined, capsNeeded }` shape an empty `pull` reports — so a join into a
-scope already holding work the caps do not cover names the fence kinds and
-the caps a `--caps` re-join could advertise, with the leave-then-rejoin
+declined, capsNeeded, capsLanePlan? }` shape an empty `pull` reports — so a
+join into a scope already holding work the caps do not cover names the fence
+kinds and the caps a `--caps` re-join could advertise, with the leave-then-rejoin
 command that adds them, instead of reading like an empty queue. Run the
 whole loop here — enqueue, plan, pull:
 
@@ -603,9 +603,10 @@ live or expired, sorted by node id; each carries `nodeId`, `owners`,
 (routable jobs waiting for the node) and `running` (its live claims), and
 — present only when the read has something to say — `fenced` (the fenced
 complement of `openJobs` — the same `{ jobs, caps, auth, declined,
-capsNeeded }` breakdown an empty `pull` reports, present only when at
-least one job waits behind a cap, auth or decline fence, so `openJobs: 0`
-beside it names a fenced queue while `openJobs: 0` without it reads an
+capsNeeded, capsLanePlan? }` breakdown an empty `pull` reports, present only
+when at least one job waits behind a cap, auth or decline fence, so
+`openJobs: 0` beside it names a fenced queue while `openJobs: 0` without it
+reads an
 empty queue), `usage` (the live
 load the node last self-reported on a heartbeat, in permille 0-1000 — the
 same `usage` `phm node status`/`list` report and the router's placement

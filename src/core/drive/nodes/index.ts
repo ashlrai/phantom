@@ -171,7 +171,7 @@ export interface NodeView {
    * breakdown an empty `pull` reports. Standalone registries only, the
    * same rule `openJobs` follows — absent on a pool witness and whenever
    * `openJobs` is. */
-  fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] };
+  fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsLanePlan?: string[] };
 }
 
 export interface Pulled {
