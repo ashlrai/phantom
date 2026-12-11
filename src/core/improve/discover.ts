@@ -1261,6 +1261,22 @@
  *     are stated as lower bounds, and items emit only for the fleet's
  *     own repository since the market view describes this install's
  *     lanes;
+ *   - the work market's per-lane view calibration: the same
+ *     route_decision ranking_inputs, scored against realized outcomes
+ *     — every RouterOutcome's market_view carries the newest decision's
+ *     yield_rate/empty_rate for the lane that ran the job, and
+ *     foldMarketViewCalibration pairs each recorded estimate with that
+ *     job's held-merge/empty verdict into per-lane Brier and signed
+ *     mean-gap tallies (marketViewCalibrationBacklogItems below). The
+ *     pooled dose-response fold bands all lanes together and cannot
+ *     see a lane whose estimate is systematically biased, so a lane
+ *     the market keeps ranking on a wrong signal never became work.
+ *     A signal emits only at the scored-pair floor and the absolute
+ *     gap bar — bias wide enough to reorder choose()'s eligible-lane
+ *     sort, not sampling noise — degraded market/revert/authority
+ *     joins are named as coverage, truncated outcome tails are stated
+ *     as lower bounds, and items emit only for the fleet's own
+ *     repository since the market view describes this install's lanes;
  *   - the live fleet-config audit journal's recurring per-key churn and
  *     off-contract rows: the {v, at, op, key, from, to, by, reason}
  *     fleet.config.audit.v1 rows `phm fleet config set|unset` appends to
@@ -4584,6 +4600,7 @@ import { landedCloseBacklogItems } from './landed-close-backlog.js';
 import { supersededCloseBacklogItems } from './superseded-close-backlog.js';
 import { marketPostureBacklogItems } from './market-posture-backlog.js';
 import { marketRankingBacklogItems } from './market-ranking-backlog.js';
+import { marketViewCalibrationBacklogItems } from './market-view-calibration-backlog.js';
 import { liveConfigBacklogItems } from './live-config-backlog.js';
 import { leaderRepliesBacklogItems } from './leader-replies-backlog.js';
 import { imessageAckSendsBacklogItems } from './imessage-ack-sends-backlog.js';
@@ -5862,6 +5879,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // since the market view describes this install's dispatcher and
   // lanes.
   await feed('marketRankingBacklogItems', () => marketRankingBacklogItems({ repo }));
+
+  // Per-lane market-view calibration: the same route_decision
+  // ranking_inputs the ranking feed reads level-wise, scored against
+  // realized outcomes — every RouterOutcome's market_view carries the
+  // newest decision's yield_rate/empty_rate for the lane that ran the
+  // job, and foldMarketViewCalibration pairs each recorded estimate
+  // with that job's held-merge/empty verdict (Brier + signed mean
+  // gap). The pooled dose-response fold bands all lanes together and
+  // cannot see a lane whose estimate is systematically biased; a lane
+  // emits here only at the scored-pair floor and the absolute gap bar
+  // — estimate bias wide enough to reorder choose()'s eligible-lane
+  // sort, not sampling noise. Same bounded outcome-window read as the
+  // sibling jobs-ledger feeds; degraded market/revert/authority joins
+  // are named as coverage, and only the fleet's own repository
+  // inherits the items since the market view describes this install's
+  // lanes.
+  await feed('marketViewCalibrationBacklogItems', () => marketViewCalibrationBacklogItems({ repo }));
 
   // Pre-launch dupcheck gate precision: the queue.dupcheck-event.v1
   // ledger's recurring missed duplicates — let-through jobs that still
