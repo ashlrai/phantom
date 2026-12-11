@@ -240,6 +240,13 @@ describe('M142 — durable candidate run observation', () => {
   });
 
   it('refuses a reused completed attempt id without changing its state or output', async () => {
+    const phaseStart = performance.now();
+    const markPhase = (phase: string): void => {
+      // Fixed labels and test-relative time only. Write each boundary directly
+      // to CI stderr before more native work can block Vitest's console queue.
+      writeFileSync(2, `[test-ci-progress] best-of-n-reused-attempt phase=${phase} elapsedMs=${Math.round(performance.now() - phaseStart)}\n`);
+    };
+    markPhase('start');
     // attemptId acquires an execution lease before the stream claim. Its
     // mkdir/chmod does not protect a Windows DACL, so prepare a fresh private
     // root before the lease can create it and the stream must inspect it.
@@ -259,13 +266,17 @@ describe('M142 — durable candidate run observation', () => {
         runOutputPersistence: { enabled: true },
       },
     } as never;
+    markPhase('before-first-import');
     const firstModule = await import('../src/core/run/best-of-n.js?first-attempt=' + randomUUID());
+    markPhase('after-first-import');
     const first = await firstModule.runBestOfN(makeItem(), cfg, { n: 1, attemptId });
+    markPhase('after-first-execution');
     expect(first.candidates[0]?.error).toBeUndefined();
     expect(first.candidates[0]).toMatchObject({ runId, providerDispatchAttempted: true });
     expect(firstRunner).toHaveBeenCalledOnce();
 
     const { loadRun } = await import('../src/core/run/orchestrator.js');
+    markPhase('after-first-orchestrator-import');
     expect(loadRun(runId)).toMatchObject({ id: runId, status: 'done', result: 'safe terminal result' });
     const beforeState = JSON.stringify(loadRun(runId));
     const statePath = join(stateRoot, 'runs', `${runId}.json`);
@@ -275,14 +286,18 @@ describe('M142 — durable candidate run observation', () => {
     // refuses to create a missing stream and preserves its secured custody.
     writeFileSync(streamPath, '{"kind":"log","text":"original candidate output"}\n', { flag: 'r+' });
     const beforeStream = readFileSync(streamPath);
+    markPhase('after-stream-seed');
     expect(beforeStream.toString('utf8')).toContain('original candidate output');
 
     vi.resetModules();
     const replayRunner = vi.fn();
     mockSandboxedEngine(replayRunner);
     vi.doMock('../src/core/fleet/manager.js', () => ({ judgeProposal: vi.fn() }));
+    markPhase('before-replay-import');
     const replayModule = await import('../src/core/run/best-of-n.js?reused-attempt=' + randomUUID());
+    markPhase('after-replay-import');
     const replay = await replayModule.runBestOfN(makeItem(), cfg, { n: 1, attemptId });
+    markPhase('after-replay-execution');
 
     expect(replayRunner).not.toHaveBeenCalled();
     expect(replay.candidates[0]).toMatchObject({
@@ -294,6 +309,7 @@ describe('M142 — durable candidate run observation', () => {
     expect(JSON.stringify(freshOrchestrator.loadRun(runId))).toBe(beforeState);
     expect(readFileSync(statePath)).toEqual(beforeStateBytes);
     expect(readFileSync(streamPath)).toEqual(beforeStream);
+    markPhase('after-retention-assertions');
   });
 
   it('refuses a pre-existing orphan stream byte-for-byte without creating RunState', async () => {
