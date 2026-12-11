@@ -73,6 +73,7 @@ describe('ashlr_agent_bus_work registration', () => {
         result: { enum: ['reserved', 'admitted', 'complete', 'failed'] },
         diverged: { type: 'boolean' },
         seats: { type: 'boolean' },
+        repo: { type: 'string' },
       },
     });
   });
@@ -109,6 +110,8 @@ describe('ashlr_agent_bus_work argument gates', () => {
     expect((await callNativeTool(NAME, { agent: 'worker-a', contains: 42 })).isError).toBe(true);
     expect((await callNativeTool(NAME, { agent: 'worker-a', key: 'bogus' })).isError).toBe(true);
     expect((await callNativeTool(NAME, { agent: 'worker-a', key: 'repo:a/b' })).isError).not.toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', repo: 'bad repo' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', repo: 'a/b' })).isError).not.toBe(true);
     expect((await callNativeTool(NAME, { agent: 'worker-a', diverged: 'yes' })).isError).toBe(true);
     expect((await callNativeTool(NAME, { agent: 'worker-a', diverged: 1 })).isError).toBe(true);
     expect((await callNativeTool(NAME, { agent: 'worker-a', diverged: true })).isError).not.toBe(true);
@@ -171,6 +174,14 @@ describe('ashlr_agent_bus_work digest', () => {
     expect(keyed['status']).toBe('ok');
     expect(keyed['key']).toBe('repo:a/b');
     expect((keyed['next'] as { matched: number }).matched).toBe(0);
+
+    // `repo` applies the shared owner/name rule and echoes the normalized
+    // key — claimable work bodies declare no repo, so the pending-work
+    // sections come back honestly empty under it too.
+    const repod = payload(await callNativeTool(NAME, { agent: 'worker-a', repo: 'A/B' }));
+    expect(repod['status']).toBe('ok');
+    expect(repod['repo']).toBe('a/b');
+    expect((repod['next'] as { matched: number }).matched).toBe(0);
   });
 
   it('serves the diverged verdict on feed-job items and narrows under diverged:true', async () => {

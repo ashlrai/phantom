@@ -80,7 +80,7 @@ ashlr agents bus work statuses [--job <id>] [--owner <agent>] [--exclude-owner <
 ashlr agents bus work claims [--state <${BUS_WORK_CLAIM_STATES.join('|')}>] [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>] [--job <id>] [--key <claimKey>] [--body-kind <kind>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_CLAIMS_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work claim --job <id> --lease-ms <1..3600000> [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]
 ashlr agents bus work claim-next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--job <id>] [--key <claimKey>] [--repo <owner/name>] [--provider <p>] [--priority P0..P3] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--with <peer>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]
-ashlr agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--thread <t>] [--key <claimKey>] [--diverged] [--no-seats] [--frame <cli>]
+ashlr agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--thread <t>] [--key <claimKey>] [--repo <owner/name>] [--diverged] [--no-seats] [--frame <cli>]
 ashlr agents bus work next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--id <envelope-id>] [--in-reply-to <id>] [--body-kind <kind>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--wait-ms <1..300000>] [--frame <cli>]
 ashlr agents bus status [--frame <cli>]
 Common: [--root <abs>] [--json]. <agent> is a handle, agent:<handle>, agt_ id or alias;
@@ -1125,7 +1125,43 @@ identities —
 and
 seats carry no exchange endpoint pair and stay unfiltered; a peer
 nothing on the bus carries is an honest empty match and every count
-stays the filtered total. --diverged on work mine keeps only the feed
+stays the filtered total. --repo on work mine keeps only the pending
+items provably scoped to one owner/name repo — the same
+busWorkFeedRepoKey normalization and lowercase comparison work feed
+--repo, work statuses --repo, claim list --repo and claim-next --repo
+apply, a value outside the slug grammar a usage error here and an
+'invalid-repo' result inside the core read — so "what is pending for me
+in this repo" is one filtered digest instead of a page through another
+repo's mail: claims keep rows busClaimRepoMatch proves in-repo (a
+repo:/path:/pr: key's parsed repo or a recorded team repo target) or
+whose resolved leased message's body provably scopes to it — a
+work.post body's own repo or a declared repo-scoped claim key under
+busBodyRepoMatch, a claim naming neither never listing — jobs and
+announced keep feed jobs whose repo equals the key, statuses keeps
+registry rows whose repo equals it, inbox forwards the value to its own
+repo filter, mailbox, next/handoffs, deadLetters, contextReplies and
+peers decide on each envelope's own body (claimable work and
+worker-handoff bodies declare no repo, so next/handoffs come back
+honestly empty the same way they do under --key), sessions forwards it
+to listSessionHandoffs' repo, workBoard forwards it to the board read's
+own repo filter inside its bounded window, coordination keeps proposals
+whose recorded repo equals the key while ledger messages and returns
+carry no repo field and come back honestly empty, seats keeps
+bus-claim refs whose claim key repo-matches (node-job refs name a job
+id, never a repo), trail keeps expired markers whose claimKey
+repo-matches, agentSessions and peerDispatch keep records whose cited
+job names a feed job the repo provably scopes — the same lazy
+busWorkFeedJobIdsInRepo join --key runs over the digest's one shared
+feed read — wakes keeps hints whose resolved referent provably scopes
+to the repo, and forum, subagents, orgOutbox and board come back
+honestly empty the same way they do under --key — a board delivery's
+underlying envelope and a forum payload's fields expose no repo the
+digest can prove; channels, sendGate, the three thread sections and
+claimDrift stay
+unfiltered — the shared conversations and drift reads expose no
+repo-scoped filter a row's repo scope could be proven through — and
+every count stays the filtered total, the result echoes repo in JSON
+and the human header prints it. --diverged on work mine keeps only the feed
 jobs whose newest retained work.result citation reports a terminal
 outcome (complete/failed) newer than the job's last status move while
 the job still reads open — the same busWorkJobDivergedResult verdict
@@ -2433,6 +2469,14 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const resultOutcome = resultArg();
       const thread = one('--thread');
       const key = keyArg();
+      // --repo takes the same owner/name slug grammar work feed's --repo
+      // applies: a bad slug is a usage error here and an 'invalid-repo'
+      // result inside the core read.
+      const repoRaw = one('--repo');
+      const repo = repoRaw === undefined ? undefined : busWorkFeedRepoKey(repoRaw);
+      if (repoRaw !== undefined && repo === undefined) {
+        throw new UsageError('--repo must be an owner/name repo slug.');
+      }
       const frame = one('--frame');
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const result = await readBusWorkMineWithSeats(agent,
@@ -2452,6 +2496,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           ...(resultOutcome === undefined ? {} : { result: resultOutcome }),
           ...(thread === undefined ? {} : { thread }),
           ...(key === undefined ? {} : { key }),
+          ...(repo === undefined ? {} : { repo }),
           ...(p.bools.has('--diverged') ? { diverged: true } : {}),
           ...(p.bools.has('--no-seats') ? { includeSeats: false } : {}) });
       if (result.status !== 'ok') {

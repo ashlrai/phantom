@@ -35,8 +35,8 @@ import { scrubSecrets } from '../util/scrub.js';
 import { localWriteGate } from './send-gate.js';
 import { coordinationRowBlocks, listCoordination } from './claim-store.js';
 import { claimHolderWakeId, recordWorkStatusCoordination, signalWorkClaimHolders, WORK_TERMINAL_STATUSES } from './bus-work-status-effects.js';
-import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyClaimKeyMatch, busBodyClaimKeys, busBodyKind, busBodyResultOutcome, busBodyThread, claimKeysOverlap, contextBodySchema,
-  noteBodySchema, parseClaimKey, wakeBodySchema, workPostBodySchema, workStatusBodySchema,
+import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyClaimKeyMatch, busBodyClaimKeys, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, busBodyThread, claimKeysOverlap, contextBodySchema,
+  noteBodySchema, parseClaimKey, repoSlugSchema, wakeBodySchema, workPostBodySchema, workStatusBodySchema,
   type Participant, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
 import { busWorkJobDivergedResult, readBusWorkFeed, runtimeProvider, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { busDeadLetterBodySummary } from './bus-dead-letter.js';
@@ -1317,7 +1317,18 @@ export function busBodyInReplyToMatch(body: unknown, inReplyTo: string): boolean
  * `--key` join; the value takes the v2 claim-key grammar `parseClaimKey`
  * owns (wider than the printable-label bound — a `path:` glob may run to
  * 256 chars and carry spaces), and a malformed key is `invalid`, never an
- * error or a silently widened match.
+ * error or a silently widened match. `repo` keeps only mail whose body
+ * provably scopes to that one `owner/name` repo — the same
+ * `busWorkFeedRepoKey` normalization and comparison the work feed's
+ * `--repo` filter and `busClaimRepoMatch` apply, read through
+ * `busBodyRepoMatch`: a `work.post` body's own `repo` slug equal
+ * case-insensitively, or any claim key the body declares repo-scoped to
+ * it (`repo:`/`path:`/`pr:` — `queue:` keys name no repo and never match).
+ * Notes, contexts, statuses, wake requests, handoffs and claimable work
+ * bodies name no repo and never match, so "which of my pending mail
+ * concerns this repo" is one filtered read — the addressed-inbox
+ * counterpart of `work feed --repo` — and a value outside the owner/name
+ * slug grammar is `invalid`, never an error or a silently widened match.
  * `with` narrows the page to the two-way exchange the addressed agent and
  * one peer name — the same pairwise rule `phm messages --with` and
  * `agents conversations --with` apply. Every inbox row is already
@@ -1351,7 +1362,7 @@ export function busBodyInReplyToMatch(body: unknown, inReplyTo: string): boolean
 export function readAgentInbox(ref: string, page: { after?: number; limit?: number; thread?: string; from?: string;
     excludeFrom?: string; with?: string; matched?: boolean; priority?: BusPriority; kind?: InboxKind; job?: string; since?: number;
     before?: number; channel?: string; topic?: string; contains?: string; inReplyTo?: string; id?: string; bodyKind?: string;
-    result?: WorkResultOutcome; key?: string } = {},
+    result?: WorkResultOutcome; key?: string; repo?: string } = {},
   options: UnifiedBusOptions = {}): InboxPage {
   const after = page.after ?? 0, limit = page.limit ?? 50, thread = page.thread, priority = page.priority;
   const countMatched = page.matched === true;
@@ -1359,6 +1370,8 @@ export function readAgentInbox(ref: string, page: { after?: number; limit?: numb
   const inReplyTo = page.inReplyTo, idFilter = page.id, bodyKindFilter = page.bodyKind, resultOutcome = page.result;
   const keyFilter = page.key;
   const topicFilter = page.topic;
+  const repoFilter = page.repo === undefined ? undefined :
+    repoSlugSchema.safeParse(page.repo).success ? page.repo.toLowerCase() : null;
   if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > BUS_INBOX_MAX_READ) {
     return { status: 'invalid', reason: 'after must be >= 0 and limit 1-100.' };
   }
@@ -1399,6 +1412,9 @@ export function readAgentInbox(ref: string, page: { after?: number; limit?: numb
   }
   if (keyFilter !== undefined && (typeof keyFilter !== 'string' || parseClaimKey(keyFilter) === undefined)) {
     return { status: 'invalid', reason: 'Invalid key.' };
+  }
+  if (repoFilter === null) {
+    return { status: 'invalid', reason: 'Invalid repo.' };
   }
   if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) {
     return { status: 'invalid', reason: 'Invalid since.' };
@@ -1507,6 +1523,7 @@ export function readAgentInbox(ref: string, page: { after?: number; limit?: numb
       (bodyKindFilter === undefined || busBodyKind(envelope.body) === bodyKindFilter) &&
       (resultOutcome === undefined || busBodyResultOutcome(envelope.body) === resultOutcome) &&
       (keyFilter === undefined || busBodyClaimKeyMatch(envelope.body, keyFilter)) &&
+      (repoFilter === undefined || busBodyRepoMatch(envelope.body, repoFilter)) &&
       (containsNeedle === undefined || busReadContainsMatch(envelope.body, containsNeedle)) ? kind : null;
     if (matchedKind !== null && envelope.origin_bridge === 'agent-chat-owner') {
       try { ownerReceipts ??= readOwnerChatReceipts(ownerChatRoot(options.root)); }

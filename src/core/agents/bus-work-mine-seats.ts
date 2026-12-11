@@ -42,7 +42,7 @@
  * reporting a section it never read.
  */
 import { agentLabels, readAgentRegistry, resolveAgent } from './bus-identity.js';
-import { claimKeysOverlap } from './bus-v2-schema.js';
+import { claimKeyRepoMatch, claimKeysOverlap } from './bus-v2-schema.js';
 import { readBusWorkMineAgentSessions } from './bus-work-mine-agent-sessions.js';
 import { readBusWorkMineForum } from './bus-work-mine-forum.js';
 import { readBusWorkMinePeerDispatch } from './bus-work-mine-peer-dispatch.js';
@@ -50,7 +50,7 @@ import { readBusWorkMinePeers } from './bus-work-mine-peers.js';
 import { readBusWorkMineTrail } from './bus-work-mine-trail.js';
 import { planSeatHandoffs, readSeatHandoffNotices, seatHandoffFeedCitation, seatHandoffRecordMatch,
   type SeatHandoffNoticesRead, type SeatHandoffsPlan, type SeatOptions } from '../bots/seats.js';
-import { readBusWorkMine, type BusWorkMineOptions, type BusWorkMineResult, type BusWorkMineSeat,
+import { busWorkMineRepoKey, readBusWorkMine, type BusWorkMineOptions, type BusWorkMineResult, type BusWorkMineSeat,
   type BusWorkMineSeatNotice, type BusWorkMineSeatNotices, type BusWorkMineSeats } from './bus-work-mine.js';
 
 /** Seats with pending handoffs a digest shows; `matched` keeps the true total. */
@@ -76,7 +76,10 @@ const WORK_MINE_SEATS_MAX = 20;
  * whose work ref overlaps the value under the shared `claimKeysOverlap`
  * verdict — the ref IS the claim key the seat holds — while `node-job`
  * refs are job ids, never claim keys, and never match, the same "unknown
- * stays out" rule every other section's key filter follows.
+ * stays out" rule every other section's key filter follows. `repo`
+ * applies the same ref rule under `claimKeyRepoMatch`: only a `bus-claim`
+ * record's ref can prove a repo scope (`repo:`/`path:`/`pr:` keys naming
+ * it), a `node-job` ref names a job id and never matches.
  */
 export function busWorkMineSeatsFromPlan(
   plan: SeatHandoffsPlan,
@@ -85,13 +88,14 @@ export function busWorkMineSeatsFromPlan(
   contains?: string,
   blockedJobIds?: (claimKey: string) => readonly string[],
   key?: string,
+  repo?: string,
 ): BusWorkMineSeats {
   const needle = contains?.toLowerCase().replace(/\s+/g, ' ').trim();
   const matched: BusWorkMineSeat[] = [];
   for (const entry of plan.seats) {
     if (!entry.eligible || entry.handoffs.length === 0 || !denotes(entry)) continue;
     const handoffs = entry.handoffs.filter(h => seatHandoffRecordMatch(h, job, needle, blockedJobIds) &&
-      seatHandoffKeyMatch(h, key));
+      seatHandoffKeyMatch(h, key) && seatHandoffRepoMatch(h, repo));
     if (handoffs.length === 0) continue;
     matched.push({ seatId: entry.seatId, participantId: entry.participantId, state: entry.state,
       handoffs: handoffs.map(h => ({ handoffId: h.handoffId, work: { kind: h.work.kind, ref: h.work.ref },
@@ -109,6 +113,16 @@ export function busWorkMineSeatsFromPlan(
 function seatHandoffKeyMatch(handoff: { work: { kind: string; ref: string } }, key: string | undefined): boolean {
   return key === undefined ||
     (handoff.work.kind === 'bus-claim' && claimKeysOverlap(key, handoff.work.ref));
+}
+
+/** A seat-handoff record's `--repo` verdict: only a `bus-claim` record's
+ * work ref IS a claim key whose own scope `claimKeyRepoMatch` can place
+ * inside the repo — a `node-job` ref is a job id and names no repo, so
+ * it never matches, the same "unknown stays out" rule the key filter
+ * follows. */
+function seatHandoffRepoMatch(handoff: { work: { kind: string; ref: string } }, repo: string | undefined): boolean {
+  return repo === undefined ||
+    (handoff.work.kind === 'bus-claim' && claimKeyRepoMatch(handoff.work.ref, repo));
 }
 
 /**
@@ -139,7 +153,7 @@ export function busWorkMineSeatNoticesFromRead(
   read: SeatHandoffNoticesRead,
   plan: SeatHandoffsPlan | undefined,
   denotes: (seat: { seatId: string; participantId: string }) => boolean,
-  filters: { job?: string; contains?: string; sinceMs?: number; beforeMs?: number; id?: string; key?: string } = {},
+  filters: { job?: string; contains?: string; sinceMs?: number; beforeMs?: number; id?: string; key?: string; repo?: string } = {},
   blockedJobIds?: (claimKey: string) => readonly string[],
 ): BusWorkMineSeatNotices {
   if (read.status === 'unavailable') return { status: 'unavailable' };
@@ -154,6 +168,7 @@ export function busWorkMineSeatNoticesFromRead(
     if (!denotes({ seatId: record.seatId, participantId: entry?.participantId ?? '' })) return;
     if (!seatHandoffRecordMatch(record, filters.job, needle, blockedJobIds)) return;
     if (!seatHandoffKeyMatch(record, filters.key)) return;
+    if (!seatHandoffRepoMatch(record, filters.repo)) return;
     if (filters.id !== undefined && record.handoffId !== filters.id) return;
     const ms = record.createdAt === null ? null : Date.parse(record.createdAt);
     if (filters.sinceMs !== undefined && (ms === null || ms < filters.sinceMs)) return;
@@ -228,12 +243,13 @@ export async function readBusWorkMineSeats(agent: string, options: BusWorkMineOp
     : seatHandoffFeedCitation({ root: options.root, now: () => nowMs });
   const notices = busWorkMineSeatNoticesFromRead(noticesRead, plan, denotes,
     { job: options.job, contains: options.contains, sinceMs: options.since,
-      beforeMs: options.before, id: options.id, key: options.key }, blockedJobIds);
+      beforeMs: options.before, id: options.id, key: options.key,
+      repo: busWorkMineRepoKey(options) }, blockedJobIds);
   if (plan === undefined) {
     return { status: 'unavailable', reason: 'seat-handoff-plan-unreadable', notices };
   }
   const seats = busWorkMineSeatsFromPlan(plan, denotes, options.job, options.contains, blockedJobIds,
-    options.key);
+    options.key, busWorkMineRepoKey(options));
   if (seats.status !== 'ok') return seats;
   return { ...seats, notices };
 }

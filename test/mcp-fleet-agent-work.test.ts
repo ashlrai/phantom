@@ -196,6 +196,19 @@ describe('fleet_agent_work argument parsing', () => {
     }
   });
 
+  it('maps the shared repo filter onto the read options verbatim', () => {
+    // The parser validates the owner/name slug grammar and passes the
+    // value through — the core read owns the busWorkFeedRepoKey
+    // normalization and lowercase comparison, so casing survives parsing.
+    for (const repo of ['a/b', 'A/B', 'owner.name/re-po_1.x']) {
+      expect(parseFleetAgentWorkArgs({ agent: 'a', repo }))
+        .toEqual({ agent: 'a', repo });
+    }
+    for (const repo of ['bad repo', 'no-slash', 'a/b/c', '', 'a/', '/b', 5, null, true]) {
+      expect(parseFleetAgentWorkArgs({ agent: 'a', repo })).toBeNull();
+    }
+  });
+
   it('accepts the seats section toggle as a strict boolean', () => {
     expect(parseFleetAgentWorkArgs({ agent: 'a', seats: true })).toEqual({ agent: 'a', seats: true });
     expect(parseFleetAgentWorkArgs({ agent: 'a', seats: false })).toEqual({ agent: 'a', seats: false });
@@ -245,6 +258,8 @@ describe('fleet_agent_work argument parsing', () => {
       { agent: 'a', result: 'released' }, { agent: 'a', result: 'FAILED' }, { agent: 'a', result: '' },
       { agent: 'a', result: 5 }, { agent: 'a', result: null },
       { agent: 'a', thread: 'has space' }, { agent: 'a', thread: '' }, { agent: 'a', thread: 5 },
+      { agent: 'a', repo: 'bad repo' }, { agent: 'a', repo: 'no-slash' }, { agent: 'a', repo: '' },
+      { agent: 'a', repo: 5 }, { agent: 'a', repo: null },
       { agent: 'a', limit: 10 }, { agent: 'a', after: 0 }, { agent: 'a', matched: true },
     ]) expect(parseFleetAgentWorkArgs(bad)).toBeNull();
   });
@@ -267,6 +282,16 @@ describe('fleet_agent_work reader', () => {
     expect(seen).toEqual([['planner', { job: 'RQ-9', since: 1800000000000, before: 1900000000000,
       contains: 'parser fix', priority: 'P1', channel: 'eng', topic: 'general' }]]);
     expect(result).toBe(canned);
+  });
+
+  it('forwards the repo filter to the shared read untouched', async () => {
+    const seen: BusWorkMineOptions[] = [];
+    const mine = async (_agent: string, options: BusWorkMineOptions): Promise<BusWorkMineResult> => {
+      seen.push(options);
+      return digest();
+    };
+    await readFleetAgentWork(parseFleetAgentWorkArgs({ agent: 'planner', repo: 'A/B' })!, { mine });
+    expect(seen).toEqual([{ repo: 'A/B' }]);
   });
 
   it('passes an unfiltered read with no option keys at all', async () => {
@@ -355,6 +380,7 @@ describe('fleet_agent_work MCP tool', () => {
       .toMatchObject({ type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] });
     expect(tool?.inputSchema.properties?.['thread'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['repo']).toMatchObject({ type: 'string' });
     expect(tool?.inputSchema.properties?.['seats']).toMatchObject({ type: 'boolean' });
   });
 

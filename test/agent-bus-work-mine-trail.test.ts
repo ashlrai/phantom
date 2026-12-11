@@ -159,6 +159,39 @@ describe('readBusWorkMineTrail', () => {
       .toEqual([`path:${REPO}:src/a.ts`, `pr:${REPO}#123`]);
   });
 
+  it('keeps only markers whose claimKey scopes to the repo', () => {
+    const { options, trailDir } = trailSetup();
+    register(options, 'atlas');
+    // repo:/path:/pr: keys naming REPO all sit inside it; a queue: key and
+    // a key naming another repo can never prove the scope.
+    writeMarker(trailDir, { claimKey: `repo:${REPO}`, owner: 'atlas', leaseUntil: T0 - 1_000, heartbeatAt: T0 - 1_000 });
+    writeMarker(trailDir, { claimKey: `path:${REPO}:src/a.ts`, owner: 'atlas', leaseUntil: T0 - 2_000, heartbeatAt: T0 - 2_000 });
+    writeMarker(trailDir, { claimKey: `pr:${REPO}#123`, owner: 'nova', leaseUntil: T0 - 3_000, heartbeatAt: T0 - 3_000 });
+    writeMarker(trailDir, { claimKey: 'queue:job-9', owner: 'atlas', leaseUntil: T0 - 4_000, heartbeatAt: T0 - 4_000 });
+    writeMarker(trailDir, { claimKey: 'repo:other/project', owner: 'atlas', leaseUntil: T0 - 5_000, heartbeatAt: T0 - 5_000 });
+
+    const all = readBusWorkMineTrail('atlas', options);
+    expect(all.status === 'ok' && all.matched).toBe(5);
+
+    const repod = readBusWorkMineTrail('atlas', { ...options, repo: REPO });
+    expect(repod.status).toBe('ok');
+    if (repod.status !== 'ok') throw new Error('unreachable');
+    expect(repod.matched).toBe(3);
+    expect(repod.items.map(item => item.claimKey).sort()).toEqual(
+      [`path:${REPO}:src/a.ts`, `pr:${REPO}#123`, `repo:${REPO}`].sort());
+
+    // The repo comparison is case-insensitive like every sibling --repo.
+    const upper = readBusWorkMineTrail('atlas', { ...options, repo: REPO.toUpperCase() });
+    expect(upper.status === 'ok' && upper.matched).toBe(3);
+
+    // A repo nothing names — and the other repo's own marker under this
+    // query — is an honest empty match.
+    const other = readBusWorkMineTrail('atlas', { ...options, repo: 'other/project' });
+    expect(other.status === 'ok' && other.items.map(item => item.claimKey)).toEqual(['repo:other/project']);
+    const none = readBusWorkMineTrail('atlas', { ...options, repo: 'z/z' });
+    expect(none.status === 'ok' && none.matched).toBe(0);
+  });
+
   it('reports a missing store as source=missing and counts a corrupt marker as unreadable', () => {
     const options = setup();
     register(options, 'atlas');

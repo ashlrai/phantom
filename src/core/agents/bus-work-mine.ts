@@ -71,14 +71,14 @@ import { coordinationRowBlocks, listCoordination, type WorkStatusView } from './
 import { existsSync, lstatSync } from 'node:fs';
 import { hostname, homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
-import { busClaimJobRef, listBusClaims, type BusClaimsListClaim, type BusClaimsOwnerMatch } from './bus-claims.js';
+import { busClaimJobRef, busClaimRepoMatch, listBusClaims, type BusClaimsListClaim, type BusClaimsOwnerMatch } from './bus-claims.js';
 import { agentChannelNameSchema, agentLabels, agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentIdentity, type AgentRegistry } from './bus-identity.js';
-import { busBodyClaimKeyMatch, busBodyClaimKeys, busBodyKind, busBodyResultOutcome, busBodyThread,
-  claimKeysOverlap, parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
+import { busBodyClaimKeyMatch, busBodyClaimKeys, busBodyKind, busBodyRepo, busBodyRepoMatch, busBodyResultOutcome, busBodyThread,
+  claimKeyRepoMatch, claimKeysOverlap, parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
 import type { AgentMessageKind } from '../fleet/agent-messages.js';
 import { conversationScope, readAgentConversations, waitingRequest, type AgentConversations, type Conversation, type ConversationScope } from '../fleet/agent-conversations.js';
 import { plainAge } from '../fleet/agent-conversation-model.js';
-import { BUS_FEED_OPEN_STATUSES, busWorkDivergedResult, busWorkFeedClaimOverlapIndex, busWorkFeedHoldIndex, busWorkFeedJobCitesEnvelope, busWorkFeedJobHold, busWorkFeedJobSearchText, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher,
+import { BUS_FEED_OPEN_STATUSES, busWorkDivergedResult, busWorkFeedClaimOverlapIndex, busWorkFeedHoldIndex, busWorkFeedJobCitesEnvelope, busWorkFeedJobHold, busWorkFeedJobSearchText, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
   busWorkJobDivergedResult, busWorkJobDispatch, busWorkJobResultSuffix, busWorkResultCitationIndex, readBusWorkFeed, type BusWorkFeedHold, type BusWorkFeedHoldCoverage, type BusWorkFeedJob,
   type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import type { WorkFeedResultCitation } from './bus-work-feed.js';
@@ -869,6 +869,67 @@ export interface BusWorkMineOptions {
    * section's count stays the filtered total, never the unfiltered
    * one. */
   key?: string;
+  /** Keep only pending items provably scoped to the one `owner/name`
+   * repo `repo` names — the same `busWorkFeedRepoKey` normalization and
+   * lowercase comparison every bus read's `--repo` applies (`work feed`,
+   * `work statuses`, `claim list`, `claim-next`, `work mine`'s sibling
+   * sections), so "what pending work concerns this repo" is one filtered
+   * digest instead of a page through another repo's mail. The value
+   * takes the owner/name slug grammar — normalized to the lowercase key
+   * once — and a value it rejects is an `invalid-repo` result, never a
+   * silent empty digest. `claims` keep a row `busClaimRepoMatch` proves
+   * in-repo — its own `repo:`/`path:`/`pr:` key's parsed repo or its
+   * recorded team `repo` target — or whose resolved leased message's
+   * body provably scopes to the repo (`busBodyRepoMatch`: a `work.post`
+   * body's own `repo`, or a declared repo-scoped claim key), a row
+   * naming neither never listing; `jobs`/`announced` keep feed jobs
+   * whose `repo` equals the key; `statuses` keeps registry rows whose
+   * `repo` equals it; `inbox` forwards the value to `readAgentInbox`'s
+   * `repo`; `mailbox`, `next`/`handoffs`, `deadLetters`,
+   * `contextReplies` and `peers` decide on each envelope's own body
+   * through `busBodyRepoMatch` — claimable work and worker-handoff
+   * bodies declare no repo, so `next`/`handoffs` come back honestly
+   * empty the same way they do under `key`/`result`/`thread`;
+   * `deadLetters` reads the ORIGINAL retained body the same join
+   * `--key` applies; `sessions` forwards the value to
+   * `listSessionHandoffs`' `repo` (checkpoints recorded for the repo,
+   * compared case-insensitively); `workBoard` forwards it to
+   * `listWorkBoard`'s `repo` inside the board read's own bounded
+   * window; `coordination` keeps proposals whose recorded `repo`
+   * equals the key while ledger messages and RESULT returns carry no
+   * repo field and come back honestly empty — the same
+   * "positive filters require the field on the row" rule
+   * `projectCoordinationInbox`'s `repo` applies; `seats` keeps pending
+   * handoff records and notice-debt rows whose `bus-claim` work ref
+   * repo-matches (`node-job` refs name a job id, never a repo, and
+   * never match); `trail` keeps expired markers whose `claimKey`
+   * repo-matches — the `phm trail list` repo verdict; `agentSessions`
+   * and `peerDispatch` keep records whose cited job names a feed job
+   * the repo provably scopes — the same lazy `busWorkFeedJobIdsInRepo`
+   * join the `key` filter runs over the digest's one shared feed read,
+   * a feed that cannot complete leaving every record unproven;
+   * `wakes` keeps hints whose resolved referent provably scopes to the
+   * repo — a `bus.send` hint through its live message's body, a
+   * resolved claim-holder `wh-…` hint through the `repo` its citing
+   * status row names in the durable statuses registry — while an
+   * unresolved/unknown referent names no provable scope and never
+   * lists; `forum` posts carry no repo field their payload schema
+   * proves, so the section comes back honestly empty the same way it
+   * does under `job`/`key`; `subagents` and `orgOutbox` records provably
+   * name no repo the digest can read, so they come back honestly empty
+   * the same way; `board`, `channels`, `sendGate` and `busMirror` stay
+   * unfiltered like they do under every per-item filter — a board
+   * delivery's underlying envelope is not exposed to the digest and the
+   * verdict sections are fleet context, not per-item records — and the
+   * three thread sections (`threads`, `awaiting`, `blocked`),
+   * `claimDrift` and `coordination`'s unfiltered message/return rows
+   * stay unfiltered or honestly empty the same way: the shared
+   * `readAgentConversations` and `readClaimStoreDrift` reads expose no
+   * repo-scoped filter a thread's or drift row's repo scope could be
+   * proven through, so those sections keep their whole page rather
+   * than pass an unproven slice off as repo-scoped. Every section's
+   * count stays the filtered total, never the unfiltered one. */
+  repo?: string;
   /** Keep only the feed jobs whose newest retained `work.result`
    * citation diverges from the job's last status move — the same
    * `busWorkJobDivergedResult` verdict `work feed --diverged`,
@@ -901,6 +962,18 @@ export interface BusWorkMineOptions {
   diverged?: boolean;
   /** Injectable clock, frozen once so every section reads the same instant. */
   now?: () => number;
+}
+
+/**
+ * The normalized lowercase `owner/name` key `options.repo` names, or
+ * `undefined` when the filter is absent or fails the slug grammar — the
+ * same `busWorkFeedRepoKey` normalization `work feed --repo`,
+ * `work statuses --repo` and `claim list --repo` apply, so every section
+ * of the digest compares one spelling. Exported for the async section
+ * modules (`bus-work-mine-*.ts`) that share this read's options object.
+ */
+export function busWorkMineRepoKey(options: Pick<BusWorkMineOptions, 'repo'>): string | undefined {
+  return options.repo === undefined ? undefined : busWorkFeedRepoKey(options.repo);
 }
 
 /** How completely the coordination holds behind the feed are known. */
@@ -996,6 +1069,13 @@ export type BusWorkMineClaimMessage =
        * the set a `--key` claims filter matches against. Absent when the
        * body declares none. */
       claimKeys?: string[];
+      /** The leased body's own `work.post` `repo` slug verbatim — the same
+       * kind-scoped `busBodyRepo` field every bus read's `--repo` matches
+       * alongside the body's declared claim keys; absent when the body is
+       * not a `work.post` or carries no repo, so it never proves a repo
+       * scope on its own — claim-scoped bodies name their repo through
+       * `claimKeys` instead. */
+      repo?: string;
       /** Journal pin state: `true` when a claims-journal row backs this exact
        * receipt triple, `false` when the journal read cleanly but holds no row
        * for this claim (coordination/journal drift — resolved by bare id),
@@ -2211,6 +2291,8 @@ export type BusWorkMineResult =
       with?: string;
       /** The claim-key filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
       key?: string;
+      /** The repo filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
+      repo?: string;
       /** The divergence filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
       diverged?: true;
       claims: BusWorkMineClaims; claimDrift: BusWorkMineClaimDrift;
@@ -2411,7 +2493,7 @@ function jobsSection(feed: BusWorkFeedReadResult, agent: string, root: string | 
   jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number, channelPrefix?: string,
   from?: string, excludeFrom?: string, envelopeId?: string, bodyKind?: string,
   resultOutcome?: WorkResultOutcome, topic?: string, withPeer?: string,
-  priority?: BusPriority, key?: string, diverged?: boolean): BusWorkMineJobs {
+  priority?: BusPriority, key?: string, diverged?: boolean, repo?: string): BusWorkMineJobs {
   if (feed.status === 'refused') return { status: 'refused', reason: feed.reason, receipts: feed.receipts,
     skipped: feed.skipped,
     ...(feed.receipt === undefined ? {} : { receipt: feed.receipt }) };
@@ -2451,6 +2533,10 @@ function jobsSection(feed: BusWorkFeedReadResult, agent: string, root: string | 
       (resultOutcome === undefined || busWorkFeedJobCitesResultOutcome(job, resultOutcome)) &&
       (priority === undefined || job.priority === priority) &&
       (key === undefined || job.claimKeys.some(declared => claimKeysOverlap(key, declared))) &&
+      // `--repo` keeps only jobs whose announced repo equals the
+      // normalized key — the same `job.repo.toLowerCase() === repo`
+      // comparison the feed's own `--repo` filter applies.
+      (repo === undefined || job.repo.toLowerCase() === repo) &&
       // `--diverged` keeps only the jobs whose newest terminal `work.result`
       // postdates the last status move — the same verdict the item marker
       // reports, so the filter never hides a job the marker would not flag.
@@ -2497,7 +2583,7 @@ function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: stri
   jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number, channelPrefix?: string,
   from?: string, excludeFrom?: string, envelopeId?: string, bodyKind?: string,
   resultOutcome?: WorkResultOutcome, topic?: string, withPeer?: string,
-  priority?: BusPriority, key?: string, diverged?: boolean): BusWorkMineAnnounced {
+  priority?: BusPriority, key?: string, diverged?: boolean, repo?: string): BusWorkMineAnnounced {
   if (feed.status === 'refused') return { status: 'refused', reason: feed.reason, receipts: feed.receipts,
     skipped: feed.skipped,
     ...(feed.receipt === undefined ? {} : { receipt: feed.receipt }) };
@@ -2534,6 +2620,10 @@ function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: stri
       (resultOutcome === undefined || busWorkFeedJobCitesResultOutcome(job, resultOutcome)) &&
       (priority === undefined || job.priority === priority) &&
       (key === undefined || job.claimKeys.some(declared => claimKeysOverlap(key, declared))) &&
+      // `--repo` keeps only the agent's own announcements whose repo
+      // equals the normalized key — the same `job.repo.toLowerCase()`
+      // comparison the feed's `--repo` filter applies.
+      (repo === undefined || job.repo.toLowerCase() === repo) &&
       // `--diverged` keeps only the announcements whose newest terminal
       // `work.result` postdates the last status move — the same verdict
       // the item marker reports, and the section where the announcer
@@ -2618,6 +2708,7 @@ function statusesSection(agent: string, options: BusWorkMineOptions,
   // the same identity-label contract, never widened on unknown state.
   const fromOwner = options.from === undefined ? undefined : busWorkFeedOwnerMatcher(options.from, { root: options.root });
   const excludeOwner = options.excludeFrom === undefined ? undefined : busWorkFeedOwnerMatcher(options.excludeFrom, { root: options.root });
+  const repoKey = busWorkMineRepoKey(options);
   // Job ids the live feed still projects — those rows stay under `announced`.
   // A non-ok feed cannot prove coverage, so nothing is excluded then.
   const feedJobIds = feed.status === 'ok' ? new Set(feed.jobs.map(job => job.id)) : undefined;
@@ -2634,6 +2725,10 @@ function statusesSection(agent: string, options: BusWorkMineOptions,
       (fromOwner === undefined || fromOwner(row.owner)) &&
       (excludeOwner === undefined || !excludeOwner(row.owner)) &&
       (options.key === undefined || row.claimKeys.some(declared => claimKeysOverlap(options.key!, declared))) &&
+      // `--repo` keeps only registry rows whose recorded repo equals the
+      // normalized key — the same `row.repo.toLowerCase()` comparison the
+      // standalone `work statuses --repo` filter applies.
+      (repoKey === undefined || row.repo.toLowerCase() === repoKey) &&
       (options.result === undefined || citationFor(row.jobId)?.outcome === options.result) &&
       (options.diverged !== true || busWorkDivergedResult(citationFor(row.jobId), row.status, row.updatedAt)))
     .sort((a, b) => b.updatedAt - a.updatedAt || (a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0));
@@ -2699,6 +2794,7 @@ function workMineInboxFilters(options: BusWorkMineOptions, contains?: string) {
     ...(options.thread === undefined ? {} : { thread: options.thread }),
     ...(options.with === undefined ? {} : { with: options.with }),
     ...(options.key === undefined ? {} : { key: options.key }),
+    ...(options.repo === undefined ? {} : { repo: options.repo }),
     ...(contains === undefined ? {} : { contains }),
   };
 }
@@ -2774,12 +2870,13 @@ function mailboxSection(agent: string, identity: AgentIdentity | undefined,
   // `from` matching the peer — the same identity-label rule every bus
   // `--with`/`--from` read applies, never widened on unknown state.
   const withPeer = options.with === undefined ? undefined : agentRefAddressMatcher(options.with, registry);
+  const repoKey = busWorkMineRepoKey(options);
   const match = job === undefined && contains === undefined && since === undefined && before === undefined &&
       priority === undefined && channelPrefix === undefined && options.topic === undefined &&
       fromMatch === undefined && excludeFromMatch === undefined && withPeer === undefined &&
       options.id === undefined && options.inReplyTo === undefined && options.bodyKind === undefined &&
       options.result === undefined && options.thread === undefined &&
-      options.key === undefined ? undefined
+      options.key === undefined && repoKey === undefined ? undefined
     : (message: BusMailboxPendingMessage) =>
       (job === undefined || busBodyJobMatch(message.envelope.body, job)) &&
       (since === undefined || message.acceptedAt >= since) &&
@@ -2794,6 +2891,7 @@ function mailboxSection(agent: string, identity: AgentIdentity | undefined,
       (options.inReplyTo === undefined || busBodyInReplyToMatch(message.envelope.body, options.inReplyTo)) &&
       (options.bodyKind === undefined || busBodyKind(message.envelope.body) === options.bodyKind) &&
       (options.key === undefined || busBodyClaimKeyMatch(message.envelope.body, options.key)) &&
+      (repoKey === undefined || busBodyRepoMatch(message.envelope.body, repoKey)) &&
       (options.result === undefined || busBodyResultOutcome(message.envelope.body) === options.result) &&
       (options.thread === undefined || busBodyThread(message.envelope.body) === options.thread) &&
       (contains === undefined || busReadContainsMatch(message.envelope.body, contains));
@@ -2865,11 +2963,11 @@ function boardSection(agent: string, identity: AgentIdentity | undefined,
   const queueRoot = options.board?.queueRoot ?? paths.queueRoot;
   const fleet = new SharedStore(queueRoot, options.board?.leaseMs ?? shared?.leaseMs);
   // A board delivery's stored text is canonical envelope JSON the digest
-  // never parses for claim keys and a task records no claim-key field —
-  // under `--key` no item can prove an overlapping scope, so the section
+  // never parses for claim keys or repos and a task records neither field
+  // — under `--key`/`--repo` no item can prove a scope, so the section
   // reports the same honestly-empty digest a missing board does, with the
   // claim index's own read state preserved.
-  if (options.key !== undefined) {
+  if (options.key !== undefined || busWorkMineRepoKey(options) !== undefined) {
     const index = fleet.readClaimIndex();
     return { status: 'ok', peers: [], claims: index.readable ? 'readable' : 'unreadable',
       threads: [], deliveries: { matched: 0, items: [], truncated: false },
@@ -3072,6 +3170,7 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
   const withExchange = (to: string, from: string) =>
     withPeer !== undefined &&
     ((agentAddress(to) && withPeer(from)) || (withPeer(to) && agentAddress(from)));
+  const repoKey = busWorkMineRepoKey(options);
   const nextCandidates: NextCandidate[] = [];
   const handoffCandidates: HandoffCandidate[] = [];
   const deadLetterCandidates: DeadLetterCandidate[] = [];
@@ -3182,6 +3281,12 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
     // none under `busBodyClaimKeys`, so both sections come back honestly
     // empty under `--key`, the same rule `result`/`thread` already apply.
     if (options.key !== undefined && !busBodyClaimKeyMatch(envelope.body, options.key)) continue;
+    // A repo filter keeps only envelopes whose body provably scopes to
+    // the repo — a `work.post` body's own `repo` or a declared
+    // repo-scoped claim key under `busBodyRepoMatch`. Claimable work and
+    // worker-handoff bodies carry neither, so both sections come back
+    // honestly empty under `--repo` the same way.
+    if (repoKey !== undefined && !busBodyRepoMatch(envelope.body, repoKey)) continue;
     const kind = claimableKind(envelope.body);
     if (kind !== null) {
       nextCandidates.push({
@@ -3301,6 +3406,10 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
     // `dead-letters --key` applies: a dropped payload or a keyless body
     // can never match, so unknown stays out.
     if (options.key !== undefined && !busBodyClaimKeyMatch(candidate.originalBody, options.key)) return false;
+    // The repo verdict reads the same ORIGINAL retained body — a dropped
+    // payload or a body naming no repo can never match, so unknown stays
+    // out.
+    if (repoKey !== undefined && !busBodyRepoMatch(candidate.originalBody, repoKey)) return false;
     if (contains !== undefined && !candidate.containsText.includes(contains)) return false;
     if (options.since !== undefined && candidate.receivedAt < options.since) return false;
     if (options.before !== undefined && candidate.receivedAt >= options.before) return false;
@@ -3385,6 +3494,7 @@ function contextReplySections(agent: string, options: BusWorkMineOptions, nowMs:
     ((agentAddress(to) && withPeer(from)) || (withPeer(to) && agentAddress(from)));
   const channelPrefix = options.channel === undefined ? undefined : `group:${options.channel}:`;
   const topic = options.topic;
+  const repoKey = busWorkMineRepoKey(options);
   const sender = (from: string): string | null =>
     registry === undefined ? null : resolveAgent(registry, from)?.handle ?? null;
   const candidates: { priority: BusPriority; preparedAt: number; workerExitCode: number;
@@ -3414,6 +3524,7 @@ function contextReplySections(agent: string, options: BusWorkMineOptions, nowMs:
     if (options.result !== undefined && busBodyResultOutcome(reply.body) !== options.result) continue;
     if (options.thread !== undefined && busBodyThread(reply.body) !== options.thread) continue;
     if (options.key !== undefined && !busBodyClaimKeyMatch(reply.body, options.key)) continue;
+    if (repoKey !== undefined && !busBodyRepoMatch(reply.body, repoKey)) continue;
     candidates.push({ priority: reply.priority, preparedAt: record.preparedAt,
       workerExitCode: record.workerExit.exitCode, reply });
   }
@@ -3514,6 +3625,11 @@ function resolveClaimMessage(id: string, owner: string, journal: BusWorkClaimVie
   // so a `--key` claims filter keys on the same evidence the inbox filter
   // does.
   const claimKeys = busBodyClaimKeys(body);
+  // The body's own `work.post` repo slug, read verbatim through the same
+  // kind-scoped `busBodyRepo` own-field match every bus read's `--repo`
+  // applies — null when the body is not a `work.post` or carries none, so
+  // it never proves a repo scope on its own.
+  const repo = busBodyRepo(body);
   // The body's own `inReplyTo` citation, read verbatim like every other
   // bus read's `--in-reply-to` match — own property only, never the
   // `replyTo` alias.
@@ -3547,6 +3663,7 @@ function resolveClaimMessage(id: string, owner: string, journal: BusWorkClaimVie
     ...(jobId === undefined ? {} : { job: jobAnnotationFromFeed(feed, jobId) }),
     ...(jobIds.length === 0 ? {} : { jobIds }),
     ...(claimKeys.length === 0 ? {} : { claimKeys }),
+    ...(repo === null ? {} : { repo }),
     pinned };
 }
 
@@ -4017,6 +4134,13 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   if (options.key !== undefined && parseClaimKey(options.key) === undefined) {
     return { status: 'invalid', reason: 'invalid-key' };
   }
+  // The same owner/name slug grammar every bus read's `--repo` validates —
+  // `busWorkFeedRepoKey` owns the rule, so a malformed value is
+  // `invalid-repo`, never a silent empty digest.
+  const repoKey = options.repo === undefined ? undefined : busWorkFeedRepoKey(options.repo);
+  if (options.repo !== undefined && repoKey === undefined) {
+    return { status: 'invalid', reason: 'invalid-repo' };
+  }
   const sinceMs = options.since;
   const beforeMs = options.before;
   const channelPrefix = options.channel === undefined ? undefined : `group:${options.channel}:`;
@@ -4037,10 +4161,10 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   const feed = readBusWorkFeed({ root: options.root, now: () => nowMs, claims: true });
   const jobs = jobsSection(feed, agent, options.root, options.job, contains, sinceMs, beforeMs, channelPrefix,
     options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with,
-    options.priority, options.key, options.diverged);
+    options.priority, options.key, options.diverged, repoKey);
   const announced = announcedSection(feed, agent, options.root, options.job, contains, sinceMs, beforeMs, channelPrefix,
     options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with,
-    options.priority, options.key, options.diverged);
+    options.priority, options.key, options.diverged, repoKey);
   // The digest's one tolerant bus scan backs the statuses section's
   // result/divergence citation join, the pending-work sections and claim-
   // message resolution: damaged retained rows are skipped and counted as
@@ -4281,6 +4405,23 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
         (claim.message?.status === 'resolved' &&
           claim.message.claimKeys?.some(declared => claimKeysOverlap(options.key!, declared)) === true));
     }
+    if (repoKey !== undefined) {
+      // A claim lists under a repo filter when its own scope provably sits
+      // inside the repo — `busClaimRepoMatch`, the same verdict
+      // `claim list --repo` applies to the coordination row's key and
+      // recorded team target — or when its resolved leased message's body
+      // provably scopes to it: the message's own `work.post` repo or a
+      // declared repo-scoped claim key, the same `busBodyRepoMatch`
+      // evidence the inbox `--repo` filter reads. A claim with neither —
+      // a `queue:`/`board:`-shaped key naming no repo, an unresolvable or
+      // unreadable lease — names no provable scope and never lists, the
+      // same "unknown stays out" rule the band and room filters apply.
+      claims.claims = claims.claims.filter(claim =>
+        busClaimRepoMatch(claim, repoKey) ||
+        (claim.message?.status === 'resolved' &&
+          ((claim.message.repo !== undefined && claim.message.repo.toLowerCase() === repoKey) ||
+            claim.message.claimKeys?.some(declared => claimKeyRepoMatch(declared, repoKey)) === true)));
+    }
     // Soonest lease expiry first: a held claim is committed work the agent
     // must renew or settle before the lease lapses and the scope frees for
     // another claimant, so the claim nearest that boundary is the one
@@ -4308,30 +4449,32 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
       ...(options.thread === undefined ? {} : { thread: options.thread }),
       ...(options.with === undefined ? {} : { with: options.with }),
       ...(beforeMs === undefined ? {} : { before: beforeMs }) });
-  // `--key` post-filters the annotated page the way `agents bus wakes
-  // --key` filters inside its own read: a `bus.send` hint matches when
-  // the live message it points at declares an overlapping key (joined
-  // on the hint's own id — the triggering envelope's wire id — through
-  // the digest's one bus scan, last receipt winning like the wakes
-  // read's own byId join), and a resolved claim-holder `wh-…` hint
-  // matches when the job its citing status names declares one in the
-  // durable statuses registry — the same `claimKeys` `work statuses
-  // --key` reads, joined once per page. Annotations the read already
-  // resolved carry the verdicts: `claimHolder` undefined means the row
-  // is no claim-holder hint, `message` undefined means it is no
-  // `bus.send` hint, and 'unresolved'/'unknown' either way names no
-  // provable scope and never matches — while an unreadable bus store
-  // (every referent 'unknown') or an unreadable coordination store
-  // (resolved holders needing the statuses join) degrades the section
-  // rather than passing an unproven empty page off as fact, the same
-  // fail-closed rule the wakes read applies.
-  let keyWakes: AgentWakeRow[] | undefined;
-  let wakesKeyFailure: string | undefined;
-  if (options.key !== undefined && page.status === 'ok' && page.wakes.length > 0) {
+  // `--key`/`--repo` post-filter the annotated page the way `agents bus
+  // wakes --key` filters inside its own read: a `bus.send` hint matches
+  // when the live message it points at declares an overlapping key or
+  // provably scopes to the repo (joined on the hint's own id — the
+  // triggering envelope's wire id — through the digest's one bus scan,
+  // last receipt winning like the wakes read's own byId join), and a
+  // resolved claim-holder `wh-…` hint matches when the job its citing
+  // status names carries the evidence — an overlapping `claimKeys`
+  // entry or the row's own `repo` in the durable statuses registry, the
+  // same fields `work statuses --key`/`--repo` read, joined once per
+  // page. Annotations the read already resolved carry the verdicts:
+  // `claimHolder` undefined means the row is no claim-holder hint,
+  // `message` undefined means it is no `bus.send` hint, and
+  // 'unresolved'/'unknown' either way names no provable scope and never
+  // matches — while an unreadable bus store (every referent 'unknown')
+  // or an unreadable coordination store (resolved holders needing the
+  // statuses join) degrades the section rather than passing an
+  // unproven empty page off as fact, the same fail-closed rule the
+  // wakes read applies. Both filters compose conjunctively: a hint must
+  // satisfy every applied scope filter to list.
+  let filteredWakes: AgentWakeRow[] | undefined;
+  let wakesFilterFailure: string | undefined;
+  if ((options.key !== undefined || repoKey !== undefined) && page.status === 'ok' && page.wakes.length > 0) {
     if (busScan.source === 'unavailable') {
-      wakesKeyFailure = 'bus-store-unreadable';
+      wakesFilterFailure = 'bus-store-unreadable';
     } else {
-      const key = options.key;
       const byId = new Map<string, BusInboxReceipt>();
       if (busScan.source === 'available') {
         for (const receipt of busScan.rows) byId.set(receipt.envelope.id, receipt);
@@ -4342,43 +4485,52 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
         if (typeof holder === 'object') holderJobIds.add(holder.jobId);
       }
       let claimKeyJobs: ReadonlySet<string> | undefined;
+      let repoJobs: ReadonlySet<string> | undefined;
       if (holderJobIds.size > 0) {
         const listed = listCoordination(options.root, nowMs);
         if (listed.source === 'unavailable') {
-          wakesKeyFailure = 'coordination-store-unreadable';
+          wakesFilterFailure = 'coordination-store-unreadable';
         } else {
-          claimKeyJobs = new Set(listed.statuses
+          claimKeyJobs = options.key === undefined ? undefined : new Set(listed.statuses
             .filter(row => holderJobIds.has(row.jobId) &&
-              row.claimKeys.some(declared => claimKeysOverlap(key, declared)))
+              row.claimKeys.some(declared => claimKeysOverlap(options.key!, declared)))
+            .map(row => row.jobId));
+          repoJobs = repoKey === undefined ? undefined : new Set(listed.statuses
+            .filter(row => holderJobIds.has(row.jobId) && row.repo.toLowerCase() === repoKey)
             .map(row => row.jobId));
         }
       }
-      if (wakesKeyFailure === undefined) {
-        keyWakes = page.wakes.filter(row => {
+      if (wakesFilterFailure === undefined) {
+        filteredWakes = page.wakes.filter(row => {
           const holder = row.claimHolder;
-          if (typeof holder === 'object') return claimKeyJobs?.has(holder.jobId) === true;
+          if (typeof holder === 'object') {
+            return (options.key === undefined || claimKeyJobs?.has(holder.jobId) === true) &&
+              (repoKey === undefined || repoJobs?.has(holder.jobId) === true);
+          }
           if (holder !== undefined) return false;
           if (row.message === undefined) return false;
           const receipt = byId.get(row.id);
-          return receipt !== undefined && busBodyClaimKeyMatch(receipt.envelope.body, key);
+          if (receipt === undefined) return false;
+          return (options.key === undefined || busBodyClaimKeyMatch(receipt.envelope.body, options.key)) &&
+            (repoKey === undefined || busBodyRepoMatch(receipt.envelope.body, repoKey));
         });
       }
     }
   }
   const wakes: BusWorkMineWakes = page.status === 'ok'
-    ? wakesKeyFailure !== undefined
-      ? { status: 'unavailable', reason: wakesKeyFailure }
-      : keyWakes === undefined
+    ? wakesFilterFailure !== undefined
+      ? { status: 'unavailable', reason: wakesFilterFailure }
+      : filteredWakes === undefined
       ? { status: 'ok' as const, agent: page.agent, scope: page.scope,
           matched: page.matched,
           truncated: page.truncated || page.matched > WORK_MINE_WAKES_MAX,
           ...(page.skipped === undefined ? {} : { skipped: page.skipped }),
           wakes: page.wakes.slice(-WORK_MINE_WAKES_MAX) }
       : { status: 'ok' as const, agent: page.agent, scope: page.scope,
-          matched: keyWakes.length,
-          truncated: page.truncated || keyWakes.length > WORK_MINE_WAKES_MAX,
+          matched: filteredWakes.length,
+          truncated: page.truncated || filteredWakes.length > WORK_MINE_WAKES_MAX,
           ...(page.skipped === undefined ? {} : { skipped: page.skipped }),
-          wakes: keyWakes.slice(-WORK_MINE_WAKES_MAX) }
+          wakes: filteredWakes.slice(-WORK_MINE_WAKES_MAX) }
     : { status: page.status, reason: page.reason };
 
   const inbox = inboxSection(agent, options, nowMs, contains);
@@ -4459,6 +4611,10 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     ...(options.thread === undefined ? {} : { thread: options.thread }),
     ...(options.with === undefined ? {} : { with: options.with }),
     ...(options.key === undefined ? {} : { key: options.key }),
+    // The echo reports the normalized key the filter actually applied —
+    // `busWorkFeedRepoKey`'s lowercase owner/name — never the raw argument
+    // casing a caller passed.
+    ...(repoKey === undefined ? {} : { repo: repoKey }),
     ...(options.diverged === true ? { diverged: true as const } : {}),
     claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies,
     threads, awaiting, blocked, wakes, inbox, mailbox, board,
@@ -4587,10 +4743,11 @@ function orgOutboxSection(options: BusWorkMineOptions, contains: string | undefi
     // An org.membership event carries no job citation the digest could
     // prove, so a `--job` read empties the section rather than listing
     // deliveries unrelated to the named job — the same rule the
-    // coordination section's job-less records follow. A claim-key read
-    // empties it the same way: the event records a membership edit, never
-    // a claim scope.
-    if (options.job !== undefined || options.key !== undefined) return false;
+    // coordination section's job-less records follow. A claim-key or
+    // repo read empties it the same way: the event records a membership
+    // edit, never a claim scope or a repo.
+    if (options.job !== undefined || options.key !== undefined ||
+        busWorkMineRepoKey(options) !== undefined) return false;
     if (options.id !== undefined && event.id !== options.id) return false;
     const at = Date.parse(event.at);
     if (sinceMs !== undefined && at < sinceMs) return false;
@@ -4625,10 +4782,12 @@ function sessionHandoffSearchText(entry: SessionHandoffListEntry): string {
  * `phm checkpoint handoff list`, `fleet_session_handoffs` and the bus
  * status probe serve, so checkpointed work pending resume or failover
  * lists beside feed jobs and seat handoffs instead of behind a third
- * command. `job`/`since`/`before` delegate to the shared read's own
- * filter — the job id matches on the journal filename and record, the
- * time window bounds the latest revision's `at` as `[since, before)`,
- * the same rule the list grammar applies — while `contains` matches the
+ * command. `job`/`repo`/`since`/`before` delegate to the shared read's
+ * own filter — the job id matches on the journal filename and record,
+ * the repo on the checkpoint's recorded `repo` compared
+ * case-insensitively, the time window bounds the latest revision's `at`
+ * as `[since, before)`, the same rule the list grammar applies — while
+ * `contains` matches the
  * section's scrubbed descriptive text. Every other filter leaves the
  * section whole: a checkpoint record carries no envelope, band, room,
  * sender, body kind, result or thread label the digest could prove, the
@@ -4648,6 +4807,7 @@ function sessionsSection(options: BusWorkMineOptions, contains: string | undefin
       state: 'open',
       ...(options.job === undefined ? {} : { job: options.job }),
       ...(options.key === undefined ? {} : { key: options.key }),
+      ...(options.repo === undefined ? {} : { repo: options.repo }),
       ...(sinceMs === undefined ? {} : { since: sinceMs }),
       ...(beforeMs === undefined ? {} : { before: beforeMs }),
     });
@@ -4692,10 +4852,11 @@ function subagentSearchText(record: SubagentStoreRecord): string {
  * beside feed jobs and session checkpoints instead of behind
  * `phm subagent list --parent`. The slice is fleet-wide like `sessions` —
  * `parent_id` is a session-or-job label with no provable bus-identity join,
- * so no per-agent narrowing is honest. `job` never matches: a record
- * carries no job citation (`parent_id` is a session label, the same rule
- * the inbox source documents), so the section reports an honest empty
- * match under it while still reporting the store's real `source`.
+ * so no per-agent narrowing is honest. `job`, `key` and `repo` never match:
+ * a record carries no job citation (`parent_id` is a session label), no
+ * claim scope and no repo field the digest could prove, so the section
+ * reports an honest empty match under each while still reporting the
+ * store's real `source`.
  * `contains` matches the row's scrubbed rendered fields and
  * `since`/`before` bound `created_at` as `[since, before)`; every other
  * filter leaves the section whole — a record carries no envelope, band,
@@ -4711,10 +4872,12 @@ function subagentsSection(options: BusWorkMineOptions, contains: string | undefi
   const source = read.state === 'missing' ? 'missing' as const : 'available' as const;
   const unsettled = read.records.filter(record => SUBAGENT_UNSETTLED_STATES.has(record.state));
   const filtered = unsettled.filter(record => {
-    // A subagent plan record carries no claim-key citation — like `job`,
-    // a `--key` read empties the section rather than listing plans
-    // unrelated to the named scope.
-    if (options.job !== undefined || options.key !== undefined) return false;
+    // A subagent plan record carries no job citation, claim scope or repo
+    // field the digest could prove — like `job`/`key`, a `--repo` read
+    // empties the section rather than listing plans unrelated to the
+    // named scope.
+    if (options.job !== undefined || options.key !== undefined ||
+        busWorkMineRepoKey(options) !== undefined) return false;
     if (contains !== undefined && !subagentSearchText(record).includes(contains)) return false;
     if (sinceMs !== undefined || beforeMs !== undefined) {
       const at = Date.parse(record.created_at);
@@ -4854,7 +5017,13 @@ function coordinationSearchText(value: string): string {
  * agent's label set and the peer value verbatim — either direction —
  * under the same never-registry-resolved rule, while proposals record
  * no sender and come back honestly empty, the same class rule `from`
- * already applies. Every other
+ * already applies. `repo` keeps only proposals whose recorded `repo`
+ * equals the normalized key — the same case-insensitive comparison
+ * `projectCoordinationInbox`'s `repo` and `phm fleet coordination
+ * inbox --repo` apply — while ledger messages and RESULT return intents
+ * record no repo field and come back honestly empty, the same "positive
+ * filters require the field on the row" rule that read documents. Every
+ * other
  * filter leaves the section whole: a ledger record carries no envelope,
  * band, room, wire id, body citation, body kind, result or thread label
  * the digest could prove, the same "unknown stays unfiltered" rule
@@ -4900,6 +5069,7 @@ function coordinationSection(agent: string, identity: AgentIdentity | undefined,
   const withPeer = options.with;
   const exchange = (from: string, to: string) =>
     (labels.has(from) && to === withPeer) || (from === withPeer && labels.has(to));
+  const repoKey = busWorkMineRepoKey(options);
   const windowed = (at: number): boolean =>
     (sinceMs === undefined || at >= sinceMs) && (beforeMs === undefined || at < beforeMs);
   const from = options.from;
@@ -4921,6 +5091,10 @@ function coordinationSection(agent: string, identity: AgentIdentity | undefined,
   const containsItem = (haystack: string): boolean =>
     needle === undefined || coordinationSearchText(haystack).includes(needle);
   const messages = pending.messages
+    // A ledger message records no repo field — under `--repo` the class
+    // comes back honestly empty, the same rule `projectCoordinationInbox`
+    // applies to its message leg.
+    .filter(() => repoKey === undefined)
     .filter(message => message.to === 'all' || labels.has(message.to))
     .filter(message => from === undefined || message.from === from)
     .filter(message => excludeFrom === undefined || message.from !== excludeFrom)
@@ -4931,6 +5105,10 @@ function coordinationSection(agent: string, identity: AgentIdentity | undefined,
     .filter(item => containsItem(item.body));
   const proposals = pending.proposals
     .filter(proposal => labels.has(proposal.to))
+    // A proposal's recorded `repo` is the one repo field the ledger
+    // keeps — the same case-insensitive comparison
+    // `projectCoordinationInbox`'s `repo` applies.
+    .filter(proposal => repoKey === undefined || proposal.repo.toLowerCase() === repoKey)
     .filter(() => from === undefined)
     // A proposal records no sender, so no `with` exchange can ever be
     // proven for one — the class comes back honestly empty under the
@@ -4945,6 +5123,9 @@ function coordinationSection(agent: string, identity: AgentIdentity | undefined,
     }))
     .filter(item => containsItem(`${item.repo} ${item.task}`));
   const returns = pending.returns
+    // A RESULT return intent records no repo field — under `--repo` the
+    // class comes back honestly empty like `messages`.
+    .filter(() => repoKey === undefined)
     .filter(ret => labels.has(ret.agent))
     .filter(ret => from === undefined || ret.agent === from)
     .filter(ret => excludeFrom === undefined || ret.agent !== excludeFrom)
@@ -5004,7 +5185,11 @@ function workBoardContainsText(item: WorkBoardItem): string {
  * item naming no provable `to` never lists; `from`/`excludeFrom` match
  * the request's `from` label with an unprovable `from` never listing;
  * `id` keeps the request whose envelope id equals the value; `with`
- * keeps the exchange the agent and one peer name; and `priority`/
+ * keeps the exchange the agent and one peer name; `repo` keeps requests
+ * whose body provably scopes to the repo — forwarded to the board
+ * read's own `repo` filter inside its bounded window, the same
+ * `busBodyRepoMatch` verdict every other section applies; and
+ * `priority`/
  * `bodyKind`/`result` keep requests whose envelope reports that band,
  * body discriminator or `work.result` outcome — the same own-field
  * rules `phm fleet work-board --priority`/`--body-kind`/`--result`
@@ -5048,6 +5233,7 @@ function workBoardSection(agent: string, identity: AgentIdentity | undefined,
       ...(options.bodyKind === undefined ? {} : { bodyKind: options.bodyKind }),
       ...(options.result === undefined ? {} : { result: options.result }),
       ...(options.key === undefined ? {} : { key: options.key }),
+      ...(options.repo === undefined ? {} : { repo: options.repo }),
       ...(options.with === undefined ? {} : { to: agent, with: options.with }) });
   } catch { return unavailable; }
   if (board.inbox !== 'ok') return unavailable;
@@ -5178,6 +5364,7 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     (result.thread === undefined ? '' : ` thread=${result.thread}`) +
     (result.with === undefined ? '' : ` with=${result.with}`) +
     (result.key === undefined ? '' : ` key=${result.key}`) +
+    (result.repo === undefined ? '' : ` repo=${result.repo}`) +
     (result.diverged === true ? ' diverged' : ''));
 
   const claims = result.claims;
