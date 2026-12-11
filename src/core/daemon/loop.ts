@@ -5937,8 +5937,11 @@ export async function tick(
       // the completedPerArm evidence expand requires. Jobs partition
       // deterministically across concurrent live experiments; lines
       // already labeled or already dispatched are never touched. The
-      // journal is chain-verified first: unverifiable exposure stamps
-      // nothing. Best-effort; launchOffTickJob keeps it single-flight.
+      // same pass then applies the prompt-kind consumer: labeled
+      // READY/CLAIMED lines resolve their arm's policyDigest and declared
+      // prompt fragments land on queue/prompts/<job>.md. The journal is
+      // chain-verified first: unverifiable exposure stamps nothing.
+      // Best-effort; launchOffTickJob keeps it single-flight.
       launchOffTickJob('experiment-stamp', async signal => {
         const { syncExperimentStamps } = await import('../improve/experiment-stamp.js');
         const result = await syncExperimentStamps({ signal, apply: true });
@@ -5949,8 +5952,9 @@ export async function tick(
         if (signal.aborted) return skipTickPhase('experiment-stamp: aborted');
         if (result.error !== undefined) throw new Error(`experiment-stamp: ${result.error}`);
         const degraded = ['corrupt', 'unreadable', 'not-file', 'too-large', 'error'];
-        if (degraded.includes(result.journalState) || degraded.includes(result.queueState) || degraded.includes(result.jobsState)) {
-          throw new Error(`experiment-stamp: journal=${result.journalState} queue=${result.queueState} jobs=${result.jobsState}`);
+        const storeDegraded = ['unreadable', 'not-file', 'too-large', 'error'].includes(result.promptPolicy.storeState);
+        if (degraded.includes(result.journalState) || degraded.includes(result.queueState) || degraded.includes(result.jobsState) || storeDegraded) {
+          throw new Error(`experiment-stamp: journal=${result.journalState} queue=${result.queueState} jobs=${result.jobsState}${storeDegraded ? ` policyStore=${result.promptPolicy.storeState}` : ''}`);
         }
         if (result.journalState === 'missing' || result.queueState === 'missing') {
           return skipTickPhase(`experiment-stamp: ${result.journalState === 'missing' ? 'journal' : 'queue'} missing`);
