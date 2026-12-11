@@ -53,7 +53,9 @@ export async function cmdFleetQueueShape(args: string[]): Promise<number> {
   const report = queueShape(
     parsed.rows,
     targets.lanes.map(row => ({ lane: row.lane, target: row.target, held: row.held })),
-    { ...(factor === undefined ? {} : { overDeepFactor: factor }), ...(parsed.truncated ? { sourceState: 'degraded' as const } : {}), now: Date.now() },
+    // A truncated parse or an unexplained drop may hide supply — the lane
+    // depths would understate the queue, so the report marks itself degraded.
+    { ...(factor === undefined ? {} : { overDeepFactor: factor }), ...(parsed.truncated || parsed.dropped !== parsed.invalid ? { sourceState: 'degraded' as const } : {}), now: Date.now() },
     parsed.unhintedRows,
   );
   if (json) { console.log(JSON.stringify(report)); return 0; }

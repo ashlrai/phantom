@@ -123,6 +123,25 @@ describe('ready supply', () => {
     expect((await readReadySupply({ runsDir: dir, now })).sourceState).toBe('degraded');
   });
 
+  it('degrades on a drop no dialect could read but not on market-invalid dead work', async () => {
+    const dir = await fixture();
+    // A row the work market itself rejects is explained dead work: the lane
+    // counts stay exact, so the source stays healthy.
+    await writeFile(join(dir, 'queue', 'ready.tsv'), [
+      'RQ-OK\tphantom\tdevin\twork\t/abs/ok.md',
+      'RQ-DEAD\tphantom\tdevin\twork\t/abs/dead.md\t{"preferred_lane":"CLAUDE!"}',
+    ].join('\n'));
+    expect((await readReadySupply({ runsDir: dir, now })).sourceState).toBe('healthy');
+    // A row neither dialect can read may hide supply: the counts are a prefix.
+    await writeFile(join(dir, 'queue', 'ready.tsv'), [
+      'RQ-OK\tphantom\tdevin\twork\t/abs/ok.md',
+      'READY\tRQ-BAD\tbad pool!\twork\tphantom\tcorrupted lane cell',
+    ].join('\n'));
+    const result = await readReadySupply({ runsDir: dir, now });
+    expect(result.sourceState).toBe('degraded');
+    expect(result.dropped).toBe(1);
+  });
+
   it('reports missing and degraded sources without throwing', async () => {
     const dir = await fixture();
     expect((await readReadySupply({ runsDir: dir, now })).sourceState).toBe('missing');

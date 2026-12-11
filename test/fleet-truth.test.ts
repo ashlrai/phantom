@@ -220,6 +220,19 @@ describe('getFleetTruth', () => {
     expect(truth.blocked).toBe(1);
   });
 
+  it('reports queued and blocked unknown when ready.tsv drops a row no dialect could read', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'fleet-truth-runs-'));
+    mkdirSync(join(root, 'queue'));
+    writeFileSync(join(root, 'queue', 'ready.tsv'),
+      'READY\tclaude\tphantom\twork\tP0\tone\n' +
+      'READY\tRQ-BAD\tbad pool!\twork\tphantom\tcorrupted lane cell\n');
+    const truth = await getFleetTruth(ET_MIDNIGHT, { nowMs: NOW, gh: async () => response([]), ledgerMerges: () => [], runsDir: root });
+    // The unexplained drop may hide a queued or held row, so both totals
+    // stay unknown rather than report the parsed prefix as exact.
+    expect(truth.queued).toBeNull();
+    expect(truth.blocked).toBeNull();
+  });
+
   it('falls back to live job pids when admission.json is stale', async () => {
     const root = mkdtempSync(join(tmpdir(), 'fleet-truth-runs-'));
     mkdirSync(join(root, 'queue'));

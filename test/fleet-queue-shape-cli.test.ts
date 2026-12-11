@@ -108,6 +108,19 @@ it('answers --json with the report shape when ready.tsv is missing or unreadable
   expect(err).toHaveBeenCalledWith('queue: unreadable (ready.tsv)');
 });
 
+it('marks the report degraded when ready.tsv drops a row no dialect could read', async () => {
+  await writeFile(join(queueDir, 'ready.tsv'), [
+    ready('j-1', 'devin', 'example/side-repo'),
+    'READY\tbad\tbad pool!\twork\texample/phantom\tcorrupted lane cell',
+  ].join('\n'));
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  expect(await cmdFleetQueueShape(['--queue-dir', queueDir, '--json'])).toBe(0);
+  const report = JSON.parse(String(log.mock.calls.at(-1)![0]));
+  // The unexplained drop may hide supply in any lane, so the lane depths are
+  // a prefix — the report says degraded rather than call them exact.
+  expect(report.sourceState).toBe('degraded');
+});
+
 it('keeps working when slots.json is absent or corrupt; basenames only', async () => {
   await writeFile(join(queueDir, 'ready.tsv'), ready('j-1', 'devin', 'example/side-repo'));
   const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
