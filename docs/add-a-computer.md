@@ -640,7 +640,14 @@ on — so a `localNodes: null` beside it reads as the known pool state,
 nodes living on the primary's witness, rather than the unreadable-store
 unknown an absent field keeps; absent on every non-pool machine, and text
 mode then names the pool compute path in place of the standalone
-`join --watch` offer that is refused there), `installedClis`, `capsHint` (the `--caps` value that keeps this machine's
+`join --watch` offer that is refused there), `localNodesStore` (the store's
+own failure reason — `corrupt`, `unsafe`, `capacity`, `invalid` or
+`unreadable` — present only when the real registry read threw on a
+non-pool machine, so the one `localNodes: null` that is a broken
+`~/.ashlr/nodes` store every `phm node` verb refuses on is named rather
+than reading as the pool witness's known null or a healthy read; absent on
+a never-joined machine, a pool Mac and a healthy store, and text mode then
+prints the reason and the repair the fleet verbs name), `installedClis`, `capsHint` (the `--caps` value that keeps this machine's
 current advertisement while adding the `installedClis` — the joined
 nodes' advertised lanes minus the plan-owned local-model caps the join
 re-derives, or the lanes a bare join auto-detects when the registry

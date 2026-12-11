@@ -476,14 +476,31 @@ function withUnverifiedCaps(
   });
 }
 
+/** Why the local node registry could not be read — the classification
+ *  `phm node contributor status` reports as `localNodesStore` so a broken
+ *  ~/.ashlr/nodes store is named instead of reading as the same silent null
+ *  a pool witness produces. Kept to the store's own operator-facing
+ *  messages; anything else is 'unreadable', never a guessed cause. */
+type LocalNodesStoreReason = 'corrupt' | 'unsafe' | 'capacity' | 'invalid' | 'unreadable';
+
+function localNodesStoreReason(error: unknown): LocalNodesStoreReason {
+  const message = error instanceof Error ? error.message : '';
+  if (message === 'Drive nodes state file is corrupt') return 'corrupt';
+  if (message === 'Drive nodes state capacity exceeded') return 'capacity';
+  if (message === 'Invalid drive nodes state') return 'invalid';
+  if (/^(?:Unsafe drive nodes state|Private storage must be|Cannot create filesystem root)/.test(message)) return 'unsafe';
+  return 'unreadable';
+}
+
 /** status and leave's real read: the node records this machine holds in the standalone
  *  registry — the compute it already contributes through the path that works
  *  today. Mirrors `phm node lanes`' registry check: a pool Mac's nodes live on
  *  the primary's witness (null — this store is not their authority), a missing
  *  nodes.json is a positive "never joined" (`[]`, and the existsSync guard
  *  keeps the probe from creating the store since every transaction writes it
- *  back), and any read failure degrades to null — unknown stays unknown. */
-async function readLocalNodes(binaryDeps: ProviderBinaryDeps = {}): Promise<readonly ContributorLocalNode[] | null> {
+ *  back), and any read failure degrades to null — unknown stays unknown, with
+ *  the store's own reason carried on `storeReason` so status can name it. */
+async function readLocalNodes(binaryDeps: ProviderBinaryDeps = {}): Promise<{ nodes: readonly ContributorLocalNode[] | null; storeReason?: LocalNodesStoreReason }> {
   try {
     const [{ hasNodePool }, { DriveNodes, LocalNodesStore }, { ashlrHome },
       { canonicalPath, privateDirectory }, { join }, { existsSync },
@@ -491,14 +508,20 @@ async function readLocalNodes(binaryDeps: ProviderBinaryDeps = {}): Promise<read
       import('./node-pool.js'), import('../core/drive/nodes/index.js'), import('../core/cloud/store.js'),
       import('../core/universe/artifacts.js'), import('node:path'), import('node:fs'),
       import('../core/drive/nodes/provider-binary.js')]);
-    if (hasNodePool()) return null;
-    if (!existsSync(join(ashlrHome(), 'nodes', 'nodes.json'))) return [];
+    // A pool-configured Mac's nodes live on the primary's witness: nodePool
+    // already reports that known state, so the null carries no storeReason.
+    if (hasNodePool()) return { nodes: null };
+    if (!existsSync(join(ashlrHome(), 'nodes', 'nodes.json'))) return { nodes: [] };
     const store = new LocalNodesStore(privateDirectory(canonicalPath(join(ashlrHome(), 'nodes'))));
     const state = new DriveNodes(store).snapshot();
     // A pool witness store's nodes are remote workers, not this machine's joins.
-    if (state.pool !== undefined) return null;
-    return withUnverifiedCaps(contributorLocalNodes(state), binaryDeps, unverifiedCliCaps);
-  } catch { return null; }
+    if (state.pool !== undefined) return { nodes: null };
+    return { nodes: withUnverifiedCaps(contributorLocalNodes(state), binaryDeps, unverifiedCliCaps) };
+  } catch (error) {
+    // The read failed — name the store's own reason so status can report the
+    // broken registry the fleet verbs would refuse on, not a silent null.
+    return { nodes: null, storeReason: localNodesStoreReason(error) };
+  }
 }
 
 /** status's provider sign-in read: the same exit-code-only probe a bare
@@ -2060,6 +2083,27 @@ function nodePoolLine(configured: boolean): string {
   return ' This machine is configured into the team node pool — its nodes live on the primary\'s witness, not this store, so localNodes stays unreported (docs/NODES.md).';
 }
 
+/** status's broken-store clause: the one localNodes null that is a failed
+ *  read rather than the known pool-witness answer. Every `phm node` verb
+ *  refuses on the same store, so the clause names the reason and the repair
+ *  the fleet verbs print — a silent null would leave a contributor whose
+ *  registry is damaged reading "no nodes" with no signal the compute path is
+ *  down. Absent on a healthy read, a never-joined machine and a pool Mac —
+ *  the same "check never ran / known state" silence every optional clause
+ *  keeps. */
+function localNodesStoreLine(reason: LocalNodesStoreReason | undefined): string {
+  if (reason === undefined) return '';
+  const detail = reason === 'corrupt' ? 'nodes.json is damaged'
+    : reason === 'capacity' ? 'nodes.json is over the 16 MiB bound'
+    : reason === 'invalid' ? 'nodes.json holds an invalid state'
+    : reason === 'unsafe' ? 'the nodes directory fails its privacy checks'
+    : 'the store could not be read';
+  const fix = reason === 'unsafe'
+    ? '~/.ashlr/nodes must be a private (0700) directory you own with no symlinks'
+    : 'inspect ~/.ashlr/nodes/nodes.json — if it cannot be repaired, move it aside and rejoin (the store never resets its records on its own)';
+  return ` This machine's local node registry could not be read (${detail}) — every \`phm node\` verb fails until it is repaired: ${fix}.`;
+}
+
 /** status's installed-CLI clause: the community agent CLIs on this machine
  *  that `phm node join --caps` could advertise — the read-only counterpart
  *  to the join reply's installedClis, so a contributor previews what compute
@@ -2774,7 +2818,14 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // probes still run inline in the same order, and the gated probes
   // (ghFork, ghScopes, the checkout-repo chain, phm) stay lazy — they
   // invoke only when their gate resolves. join and leave start nothing.
-  const localNodesP = v === 'status' || v === 'leave' ? Promise.resolve((deps.localNodes ?? (() => readLocalNodes(deps.cliBinaryDeps ?? {})))()) : undefined;
+  // deps.localNodes is the nodes-only seam: an injected answer owns the whole
+  // registry read, so it carries no storeReason — the broken-store verdict is
+  // the real read's to report, never a guess layered over a stub.
+  const localNodesReadP = v === 'status' || v === 'leave'
+    ? Promise.resolve(deps.localNodes !== undefined
+        ? deps.localNodes().then((nodes): { nodes: readonly ContributorLocalNode[] | null; storeReason?: LocalNodesStoreReason } => ({ nodes }))
+        : readLocalNodes(deps.cliBinaryDeps ?? {}))
+    : undefined;
   // status's pool read: hasNodePool is the same existsSync check
   // node-fleet delegates on — a pool-configured Mac keeps its nodes on the
   // primary's witness, so localNodes' null there is a known state (this
@@ -2811,7 +2862,13 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
         };
       })()
     : undefined;
-  const localNodes = localNodesP === undefined ? undefined : await localNodesP;
+  const localNodesRead = localNodesReadP === undefined ? undefined : await localNodesReadP;
+  const localNodes = localNodesRead?.nodes;
+  // The store's own failure reason, set only when the real read could not open
+  // ~/.ashlr/nodes on a non-pool machine — the one null that is a broken
+  // registry rather than the known pool-witness answer. Status reports it;
+  // leave ignores it (revocation, not this machine's compute readiness).
+  const localNodesStore = v === 'status' ? localNodesRead?.storeReason : undefined;
   const nodePool = nodePoolP === undefined ? undefined : await nodePoolP;
   const installedClis = v === 'status'
     ? (deps.installedClis ?? (() => installedAgentClis(deps.cliBinaryDeps ?? {})))()
@@ -3327,6 +3384,13 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     // for "no pool", so absence is a verified negative, never an unmeasured
     // one, and a failed pool-module load reports nothing rather than guess.
     ...(nodePool === true ? { nodePool: true } : {}),
+    // localNodesStore names the one localNodes null that is a failed read —
+    // the store's own reason — where nodePool's true already names the pool
+    // case and an absent field on a healthy read needs no verdict. Emitted
+    // only on the confirmed failure: a missing store reads [] and a pool
+    // witness reads the known null, so the field's presence is always a real
+    // broken registry, never an unmeasured one.
+    ...(localNodesStore === undefined ? {} : { localNodesStore }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
     ...(capsHint === undefined ? {} : { capsHint }),
     ...(autoCapsHint === undefined ? {} : { autoCapsHint }),
@@ -3380,7 +3444,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     const { omlxEndpointFix } = await import('../core/drive/nodes/local-model-caps.js');
     console.log([
     'No contributor enrollment: the public broker is not deployed (enrolled:false).',
-    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), nodePoolLine(nodePool === true), installedClisLine(installedClis, capsHint, autoCapsHint, (localNodesFinal?.length ?? 0) > 0), localLaneLine(laneReply, omlxEndpointFix),
+    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), nodePoolLine(nodePool === true), localNodesStoreLine(localNodesStore), installedClisLine(installedClis, capsHint, autoCapsHint, (localNodesFinal?.length ?? 0) > 0), localLaneLine(laneReply, omlxEndpointFix),
     gitLine(git ?? 'unknown', gitVersion), gitIdentityLine(gitIdentity ?? 'unknown'), gitSigningLine(gitSigning ?? 'unknown'),
     npmLine(npm), pnpmLine(pnpm, pnpmVersion), npmRegistryLine(npmRegistry),
     githubGitLine(githubGit), githubApiLine(githubApi), ghAuthLine(ghAuth ?? 'unknown'), ghScopesLine(ghScopes),
