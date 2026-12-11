@@ -920,6 +920,108 @@ describe('readBusWorkMine', () => {
     expect(text).toContain('statuses=unknown');
   });
 
+  it('joins retained work.result citations into the statuses section under --result/--diverged', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova');
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    registerAgentIdentity({ handle: 'nova', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+
+    await announce(options, 'atlas', 'RQ-U-1', ['queue:RQ-U-1']);
+    await announce(options, 'atlas', 'RQ-U-2', ['queue:RQ-U-2']);
+    await announce(options, 'atlas', 'RQ-U-3', ['queue:RQ-U-3']);
+    await announce(options, 'atlas', 'RQ-U-4', ['queue:RQ-U-4']);
+    options.clock.now += 1_000;
+    for (const [jobId, status, id] of [
+      ['RQ-U-1', 'running', 'ws-u1'],
+      ['RQ-U-2', 'queued', 'ws-u2'],
+      ['RQ-U-3', 'blocked', 'ws-u3'],
+      ['RQ-U-4', 'running', 'ws-u4'],
+    ] as const) {
+      expect(await updateWorkStatus({ from: 'atlas', jobId, status, id }, options))
+        .toMatchObject({ status: 'posted' });
+    }
+
+    // Roll past the work TTL: the feed forgets every job and only the
+    // durable registry rows remain — the slice this section exists for.
+    options.clock.now += 8 * 24 * 60 * 60 * 1000;
+
+    // Peers' work.result citations land after the roll — fresh retained
+    // receipts newer than every registry row's status move. RQ-U-X never
+    // had a registry row, so its citation must never fabricate one.
+    const postResult = (id: string, jobId: string, outcome: string) => {
+      const envelope: BusEnvelope = { id, from: 'agent:nova', to: 'leaders', priority: 'P2', ttl: 120_000,
+        body: { kind: 'work.result', jobId, claimKey: `queue:${jobId}`,
+          queueId: 'peer-work-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+          receiptId: 'pw-ffffffffffffffffffffffffffffffff',
+          outcome } };
+      expect(appendBusInbox(envelope, { root: options.root, now: options.now }).status).toBe('posted');
+    };
+    postResult('res-u1', 'RQ-U-1', 'complete');
+    postResult('res-u2', 'RQ-U-2', 'admitted');
+    postResult('res-u3', 'RQ-U-3', 'failed');
+    postResult('res-ux', 'RQ-U-X', 'complete');
+
+    // Without a result/diverged filter the citation join stays lazy: the
+    // section lists every owned non-terminal row whole, unannotated.
+    const whole = readBusWorkMine('atlas', options);
+    expect(whole.status).toBe('ok');
+    if (whole.status !== 'ok' || whole.statuses.status !== 'ok') throw new Error('unreachable');
+    expect(whole.statuses.matched).toBe(4);
+    expect(whole.statuses.results).toBeUndefined();
+    expect(whole.statuses.items.every(item => item.result === undefined && item.diverged === undefined))
+      .toBe(true);
+    expect(whole.statuses.items.some(item => item.jobId === 'RQ-U-X')).toBe(false);
+
+    // --result keeps the registry rows whose newest retained citation
+    // reports the outcome — the same join `work statuses --result` runs.
+    const completed = readBusWorkMine('atlas', { ...options, result: 'complete' });
+    expect(completed.status).toBe('ok');
+    if (completed.status !== 'ok' || completed.statuses.status !== 'ok') throw new Error('unreachable');
+    expect(completed.statuses).toMatchObject({ matched: 1, truncated: false,
+      results: { source: 'available', skipped: 0 } });
+    expect(completed.statuses.items).toHaveLength(1);
+    expect(completed.statuses.items[0]).toMatchObject({ jobId: 'RQ-U-1', status: 'running',
+      result: { id: 'res-u1', from: 'agent:nova', outcome: 'complete' }, diverged: true });
+
+    const admitted = readBusWorkMine('atlas', { ...options, result: 'admitted' });
+    expect(admitted.status).toBe('ok');
+    if (admitted.status !== 'ok' || admitted.statuses.status !== 'ok') throw new Error('unreachable');
+    expect(admitted.statuses.matched).toBe(1);
+    expect(admitted.statuses.items[0]).toMatchObject({ jobId: 'RQ-U-2', status: 'queued',
+      result: { id: 'res-u2', outcome: 'admitted' } });
+    // An in-flight outcome never diverges: the row keeps its citation but
+    // carries no marker.
+    expect(admitted.statuses.items[0]!.diverged).toBeUndefined();
+
+    // --diverged keeps the rows whose newest terminal citation is newer
+    // than the status move while the row still reads non-terminal —
+    // complete and failed both qualify; admitted and the citation-less
+    // row do not.
+    const diverged = readBusWorkMine('atlas', { ...options, diverged: true });
+    expect(diverged.status).toBe('ok');
+    if (diverged.status !== 'ok' || diverged.statuses.status !== 'ok') throw new Error('unreachable');
+    expect(diverged.diverged).toBe(true);
+    expect(diverged.statuses.matched).toBe(2);
+    expect(diverged.statuses.items.map(item => item.jobId).sort()).toEqual(['RQ-U-1', 'RQ-U-3']);
+    expect(diverged.statuses.items.every(item => item.diverged === true)).toBe(true);
+    expect(diverged.statuses.items.find(item => item.jobId === 'RQ-U-3'))
+      .toMatchObject({ status: 'blocked', result: { id: 'res-u3', outcome: 'failed' } });
+
+    // The human lines render the join like the standalone registry read:
+    // the section header names the citation coverage and each row prints
+    // the result suffix and divergence marker.
+    const text = formatBusWorkMine(diverged);
+    expect(text[0]).toContain(' diverged');
+    const section = text.find(line => line.startsWith('statuses='));
+    expect(section).toContain('results=available');
+    const u1 = text.find(line => line.includes('RQ-U-1 running') && line.includes('heldkeys='));
+    expect(u1).toContain('result=complete');
+    expect(u1).toContain(' diverged');
+    const u3 = text.find(line => line.includes('RQ-U-3 blocked') && line.includes('heldkeys='));
+    expect(u3).toContain('result=failed');
+    expect(u3).toContain(' diverged');
+  });
+
   it('lists addressed mail with claim handles and resumes the page without loss', async () => {
     const options = setup();
     register(options, 'atlas', 'nova');

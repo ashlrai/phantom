@@ -1,5 +1,5 @@
 /** Read the bounded local work feed. Labels grant no execution authority. */
-import { scanBusInbox } from '../fleet/bus-inbox.js';
+import { scanBusInbox, type BusInboxReceipt } from '../fleet/bus-inbox.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import type { BusPriority } from '../fleet/bus-envelope.js';
 import { coordinationRowBlocks, listCoordination, type CoordinationOrigin, type CoordinationView } from './claim-store.js';
@@ -7,7 +7,7 @@ import { projectBusWorkFeed, type WorkFeedOwnerKeyFor, type WorkFeedProviderFor,
   type WorkFeedResult, type WorkFeedResultCitation } from './bus-work-feed.js';
 import { agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentIdentity } from './bus-identity.js';
 import { scrubSecrets } from '../util/scrub.js';
-import { claimKeysOverlap, parseClaimKey, repoSlugSchema } from './bus-v2-schema.js';
+import { claimKeysOverlap, parseClaimKey, repoSlugSchema, workResultBodySchema } from './bus-v2-schema.js';
 import type { Participant, WorkDispatch, WorkJob, WorkResultOutcome } from './bus-v2-schema.js';
 
 /** One live coordination lease blocking a job's declared claim key. */
@@ -133,6 +133,43 @@ export function busWorkDivergedResult(
 ): boolean {
   return result !== undefined && BUS_FEED_RESULT_TERMINAL.has(result.outcome) &&
     !BUS_FEED_TERMINAL_STATUSES.has(status as WorkJob['status']) && result.receivedAt > updatedAt;
+}
+
+/**
+ * The newest retained `work.result` citation per job id, indexed from a
+ * cursor-ordered `scanBusInbox` read — the same citation
+ * `projectBusWorkFeed` records on a feed job's `result` field, rebuilt
+ * here so a surface holding durable per-job records the feed no longer
+ * projects — the coordination `statuses` registry rows
+ * `agents bus work statuses` and `work mine`'s statuses section list —
+ * can ask the outcome and divergence questions of jobs whose own
+ * post/status receipts already rolled off. Unlike the feed projection,
+ * which ignores a result citing no announced job, this index records
+ * every schema-valid `work.result` body: an orphan result is exactly the
+ * evidence a feed-forgotten registry row needs. Only schema-valid
+ * `work.result` bodies index; anything else — a malformed body, another
+ * kind — is ignored exactly like the feed's projection ignores it. Rows
+ * arrive cursor-ordered and the newest cursor wins, matching the feed's
+ * own cursor-not-clock rule; the guard keeps the largest cursor seen so
+ * an out-of-order row can never displace a newer citation.
+ */
+export function busWorkResultCitationIndex(rows: readonly BusInboxReceipt[]): Map<string, WorkFeedResultCitation> {
+  const citations = new Map<string, { cursor: number; citation: WorkFeedResultCitation }>();
+  for (const row of rows) {
+    const body: unknown = row.envelope.body;
+    if (body === null || typeof body !== 'object' || Array.isArray(body) ||
+        (body as { kind?: unknown }).kind !== 'work.result') continue;
+    const parsed = workResultBodySchema.safeParse(body);
+    if (!parsed.success) continue;
+    const outcome: WorkResultOutcome = parsed.data.outcome;
+    const previous = citations.get(parsed.data.jobId);
+    if (previous !== undefined && previous.cursor >= row.cursor) continue;
+    citations.set(parsed.data.jobId, { cursor: row.cursor, citation: {
+      id: row.envelope.id, from: row.envelope.from, outcome,
+      ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
+      receivedAt: row.receivedAt } });
+  }
+  return new Map([...citations].map(([jobId, entry]) => [jobId, entry.citation]));
 }
 
 /**

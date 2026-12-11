@@ -6224,7 +6224,7 @@ answering "what did I post and where does it stand" — including the
 `running`/`idle`/`blocked`/`failed` states only the announcer may move and
 the open `queued`/`rescheduled` rows a worker can still claim through
 `claim acquire --key`, which needs no feed job. It reports
-`{status:'ok', source, matched, items, truncated}` or
+`{status:'ok', source, matched, items, truncated, results?}` or
 `{status:'unavailable'}`: `source` is the coordination read's own state —
 `missing` a verified-empty registry, `unavailable` collapsing the section to
 unknown, never an empty list — and a row whose job the feed still shows
@@ -6244,14 +6244,32 @@ coordination read is 'available', which lists every claim row), so `held`/
 sections' tri-state, and `holders` lists the shown live holds as
 `BusWorkMineJobHold` entries capped at `WORK_MINE_STATUS_HOLDERS_MAX` per
 row with `holdersTruncated` marking a cut — never fencing tokens or lease
-source ids. The registry row carries no title, priority, recipient,
-deadline or envelope citation, so none is invented. `--job` keeps one
+source ids. `--result`/`--diverged` join the same retained
+`work.result` citations `agents bus work statuses --result`/`--diverged`
+answers from — the exported `busWorkResultCitationIndex` over the
+digest's own tolerant `scanBusInbox` snapshot, the newest schema-valid
+result per job id including orphans the feed projection would ignore —
+lazily, only when either filter is given: an unreadable bus scan reports
+the section `unavailable` (the filtered question is unproven, never
+silently ignored), a verified-missing store leaves an honest empty match,
+and the ok variant's `results` field carries the join's coverage
+(`{source, skipped}` — the same qualifier the standalone read reports, so
+a partial scan's verdicts stay a proven floor). `--result` keeps rows
+whose newest citation reports that `WORK_RESULT_OUTCOMES` member and
+`--diverged` keeps rows whose newest terminal citation is newer than the
+row's last status move while the row still reads non-terminal — the
+shared `busWorkDivergedResult` verdict. Shown rows then annotate `result`
+(the `WorkFeedResultCitation`) and `diverged: true` exactly like the
+registry read's rows; an unfiltered read runs no join and annotates
+nothing. The registry row itself carries no title, priority, recipient or
+deadline, so none is invented — the citation is joined evidence, never a
+stored field. `--job` keeps one
 exact job id, `--contains` searches the same fields `work statuses
 --contains` does (job id, owner, provider, repo, status, claim keys),
 `--since`/`--before` bound `updatedAt`, and `--from`/`--exclude-from`
 apply the announced section's announcer-as-sender owner rule; every other
 filter leaves the section whole — the row carries no priority, recipient,
-wire-body citation, body kind, result or thread label the digest could
+wire-body citation, body kind or thread label the digest could
 prove (the same "unknown stays unfiltered" rule `claimDrift` and
 `channels` follow).
 `next` lists the
