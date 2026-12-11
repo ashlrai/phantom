@@ -25,13 +25,21 @@
  * tally reports). Jobs still in flight — or whose verdict rows aged out
  * of the retained tail — stay `unfinished`, never guessed complete.
  *
- * What this report deliberately does NOT compute: `observedDelta`. The
- * record's `metric.name` is a free-text declaration with no registry
- * mapping it to a measured column, so inventing a delta would fabricate
- * evidence. The report echoes the declared metric verbatim; the caller
- * picks the measured column (merge_rate, ci_first_pass_rate,
- * cost_usd_mean, wall_s_mean — each with its own coverage count) and
- * writes the expand/contain event itself.
+ * `observedDelta` stays the caller's to declare — the journaled
+ * expand/contain transition re-validates whatever value is written —
+ * but the arithmetic is no longer manual. The report's `observed`
+ * block carries the candidate − control delta of every measured column
+ * (merge_rate, ci_first_pass_rate, cost_usd_mean, wall_s_mean — each
+ * null when either arm recorded no coverage for it) and, when the
+ * record's free-text `metric.name` canonicalizes onto exactly one of
+ * those column names, that column's delta as `observed.observedDelta`.
+ * Canonicalization is spelling-only — case and separator folding
+ * ('merge-rate', 'merge_rate' and 'Merge Rate' all bind merge_rate)
+ * — so a descriptive name like 'durable-completions-per-assignment'
+ * binds nothing and reports null, never a guessed delta. For a bound
+ * name whose column either arm left unmeasured the delta is likewise
+ * null: unknown stays unknown, and the caller still picks the measured
+ * column semantically when the name resolves to none.
  *
  * Honesty rules, same as every other outcome consumer:
  *  - Read-only. This module writes nothing, journals nothing, and
@@ -118,6 +126,83 @@ export interface ExperimentArmEvidence {
   wall_s_mean: number | null;
 }
 
+/**
+ * The measured arm columns an observedDelta can be computed over —
+ * the same field names ExperimentArmEvidence reports. A record's
+ * free-text metric.name binds to one of these only through
+ * spelling canonicalization (bindObservedColumn); anything else is
+ * unmapped and stays unknown.
+ */
+export const EXPERIMENT_OBSERVED_COLUMNS = [
+  'merge_rate',
+  'ci_first_pass_rate',
+  'cost_usd_mean',
+  'wall_s_mean',
+] as const;
+export type ExperimentObservedColumn = (typeof EXPERIMENT_OBSERVED_COLUMNS)[number];
+
+/** Candidate − control per measured column; each null when either arm recorded no coverage for it. */
+export interface ExperimentObservedDeltas {
+  merge_rate: number | null;
+  ci_first_pass_rate: number | null;
+  cost_usd_mean: number | null;
+  wall_s_mean: number | null;
+}
+
+const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;
+
+/**
+ * Spelling-only canonicalization of a declared metric name: lowercase,
+ * every run of non-alphanumerics folded to a single underscore, edge
+ * underscores stripped. 'merge-rate', 'merge_rate', 'Merge Rate' and
+ * 'merge.rate' all canonicalize to 'merge_rate'; a descriptive name
+ * like 'durable-completions-per-assignment' canonicalizes to itself
+ * and binds nothing.
+ */
+function canonicalMetricName(name: string): string {
+  return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+}
+
+/** The measured column a declared metric name binds to, or null when it names none. */
+function bindObservedColumn(name: string): ExperimentObservedColumn | null {
+  const canonical = canonicalMetricName(name);
+  return (EXPERIMENT_OBSERVED_COLUMNS as readonly string[]).includes(canonical)
+    ? (canonical as ExperimentObservedColumn)
+    : null;
+}
+
+function columnDelta(candidate: number | null, control: number | null): number | null {
+  return candidate === null || control === null ? null : round6(candidate - control);
+}
+
+/**
+ * The observed block: every measured column's candidate − control
+ * delta over the labeled cohort, the column the declared metric name
+ * bound to, and that column's delta as the observedDelta an
+ * expand/contain event may cite. Deltas are null — never zeroed —
+ * when the jobs ledger did not read or either arm left the column
+ * unmeasured.
+ */
+function observedBlock(
+  metricName: string,
+  arms: ExperimentObserveReport['arms'],
+): ExperimentObserveReport['observed'] {
+  const metric_column = bindObservedColumn(metricName);
+  const columns: ExperimentObservedDeltas = arms === null
+    ? { merge_rate: null, ci_first_pass_rate: null, cost_usd_mean: null, wall_s_mean: null }
+    : {
+        merge_rate: columnDelta(arms.candidate.merge_rate, arms.control.merge_rate),
+        ci_first_pass_rate: columnDelta(arms.candidate.ci_first_pass_rate, arms.control.ci_first_pass_rate),
+        cost_usd_mean: columnDelta(arms.candidate.cost_usd_mean, arms.control.cost_usd_mean),
+        wall_s_mean: columnDelta(arms.candidate.wall_s_mean, arms.control.wall_s_mean),
+      };
+  return {
+    metric_column,
+    observedDelta: metric_column === null ? null : columns[metric_column],
+    columns,
+  };
+}
+
 export interface ExperimentObserveReport {
   schema: typeof EXPERIMENT_OBSERVE_SCHEMA;
   experiment: {
@@ -184,6 +269,26 @@ export interface ExperimentObserveReport {
     control: ExperimentArmEvidence;
     other: ExperimentArmTally[];
   } | null;
+  /**
+   * The observedDelta evidence an expand/contain event cites, computed
+   * candidate − control over the same labeled cohort: `columns` carries
+   * every measured column's delta (each null when either arm recorded
+   * no coverage for it — and all null when the jobs ledger did not
+   * read), `metric_column` is the column the record's declared
+   * metric.name bound to through spelling canonicalization (null when
+   * the free-text name names no measured column), and `observedDelta`
+   * is that bound column's delta — null unless the name resolved AND
+   * both arms measured it. Sign convention is candidate minus control
+   * in the column's own units; the record's direction and
+   * predictedDelta interpret it, and the journaled transition
+   * re-validates the declared bound. This is arithmetic over the arm
+   * tallies, never a fabricated effect.
+   */
+  observed: {
+    metric_column: ExperimentObservedColumn | null;
+    observedDelta: number | null;
+    columns: ExperimentObservedDeltas;
+  };
 }
 
 export type ExperimentObserveResult =
@@ -330,6 +435,7 @@ export async function observeExperiment(opts: {
       labeled_outcomes: labeled.length,
     },
     arms,
+    observed: observedBlock(record.metric.name, arms),
   };
   return { state: 'read', ...base, report };
 }

@@ -1197,7 +1197,7 @@ function armProgressAssessments(
         '',
         EVIDENCE,
         '',
-        `What remains before expand is not measurement: the event also needs observedDelta — which no fold computes, because the record's metric.name is a free-text declaration with no registry mapping it to a measured column (experiment-observe.ts echoes the metric verbatim for exactly this reason) — plus zero recorded guardrail breaches and the guarded advanceExperiment 'expand' call itself. For each listed experiment run 'phm improve experiment observe <id>' for the full per-arm merge/CI/cost/wall tallies, pick the measured column the declared metric names, and advance or contain through the journaled transitions — never hand-set the pointer. ${NO_CHANGE}`,
+        `What remains before expand is the declared outcome plus the guarded call: the event needs observedDelta — 'phm improve experiment observe <id>' now reports it in the observed block, the candidate − control delta of every measured column plus observedDelta for whichever column the declared metric.name binds to through spelling canonicalization (an unmapped free-text name or an unmeasured column reports unknown, never a guessed delta — bind the metric to the column it declares and cite that value) — plus zero recorded guardrail breaches and the guarded advanceExperiment 'expand' call itself. For each listed experiment run 'phm improve experiment observe <id>', take the observed block's delta for the column the declared metric measures (or pick it from the per-column deltas when the name binds nothing), and advance or contain through the journaled transitions — never hand-set the pointer. ${NO_CHANGE}`,
       ].join('\n'),
     });
   }
