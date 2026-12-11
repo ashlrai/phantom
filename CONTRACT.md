@@ -6259,7 +6259,7 @@ the stores never proved. `jobs` reports the open feed jobs
 (`BUS_FEED_OPEN_STATUSES`, at least one claim key, newest 50 of `open`) as
 `BusWorkMineJob` (`BusWorkFeedJob` — so it carries the feed's `postId`/`statusId`
 envelope citations and any `work.result` report — plus `addressed`, `announced`, `freeKeys`,
-`heldKeys`, `claimable`, `holders`): `addressed` marks announcements that are pending
+`heldKeys`, `claimable`, `holders`, `claim`): `addressed` marks announcements that are pending
 work for the agent under the same rule the feed `--to` filter and the
 next/handoffs sections share — `busWorkFeedPendingToMatcher`: any label of
 the resolved identity or a `group:<channel>:<topic>` address of a registry
@@ -6272,7 +6272,11 @@ through the identity-label contract `busWorkFeedOwnerMatcher` applies;
 claims join, and `claimable` is `true` only on a provably free key, `false`
 only when every declared key is provably held, `null` when coverage is
 `truncated` or `unknown` — `busWorkMineJobAnnotation(job, held, coverage,
-addressed, announced?, holds?)` is the exported pure rule. `holders` lists
+addressed, announced?, holds?)` is the exported pure rule. `claim` is the
+`BusWorkMineClaimVerb` naming the surface that acts on a provably claimable
+job — `'claim-work'` (`agents bus work claim --job`/`work claim-next`) —
+present only when `claimable` is provably `true`, absent on held or
+unknown-coverage jobs: evidence only, never a grant. `holders` lists
 the shown live holds on the job's declared keys — each `{claimKey, owner,
 leaseUntil, origin}` (`BusWorkMineJobHold`) projected from the feed's
 claims join, so the digest names who blocks each key and until when without
@@ -6396,7 +6400,10 @@ single-lined and clipped like the inbox section, and tri-state `held`:
 rule the unified inbox applies) or a live coordination row blocking
 `queue:<envelope id>` provably covers it, `false` when provably free,
 `null` when hold coverage is unknown — the `holder` label rides along only
-when `held` is `true`. The ok section reports
+when `held` is `true`, and `claim` carries `'claim-message'` — the
+`agents bus claim message acquire --id` verb `work next` wraps atomically —
+only when `held` is provably `false`, so the field names the verb only where
+the item's own hold evidence proves the lease can land. The ok section reports
 `{status:'ok', holds, matched, items, truncated, skipped}` — `skipped` the
 verified count of damaged retained rows the shared `scanBusInbox` snapshot
 dropped, 0 on a clean or verified-missing store, never fatal the way the
@@ -6434,7 +6441,10 @@ agent's own labels), the
 body's `taskId`, `priority`, `ts`, `expiresAt`, raw `from`, resolved
 `fromAgent`, the same scrubbed single-line `summary`, and the same tri-state
 `held`/`holder`: a taken claim or coordination hold is reported as evidence,
-never a gate, because receiving a handoff checks no claims. Section-level
+never a gate, because receiving a handoff checks no claims — so `claim`
+carries `'handoff-receive'` on every listed item, naming the
+`fleet handoff-receive --id --to` surface (the field names the verb, never
+a grant). Section-level
 `holds` follows the same `complete`/`unknown` rule as `next`, the ok
 section carries the same `skipped` count, and a failed scan reports the
 same `unavailable`/`retryable`/`invalid` status on all three sections.

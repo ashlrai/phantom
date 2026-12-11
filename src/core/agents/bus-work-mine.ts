@@ -999,6 +999,23 @@ export interface BusWorkMineJobHold {
   origin: BusWorkFeedHold['origin'];
 }
 
+/**
+ * The claim/receive verb surface that acts on one pending-work item, named
+ * so a digest reader never has to guess which of the bus's claim verbs a
+ * listed item takes: `'claim-message'` is the message-id lease
+ * (`agents bus claim message acquire --id <id>`, the verb `agents bus work
+ * next` wraps atomically) a claimable `work`/`task` envelope takes;
+ * `'claim-work'` is the feed-job claim (`agents bus work claim --job <id>`
+ * or the atomic `agents bus work claim-next`) an open claimable feed job
+ * takes; `'handoff-receive'` is the worker-handoff receipt
+ * (`ashlr fleet handoff-receive --id <id> --to <to>`) every live handoff
+ * envelope takes. The field is evidence, never authority: it names the
+ * surface, the item's own id fields carry the argument, and the claim or
+ * receive still runs its own gates — a listed item is a candidate, not a
+ * grant.
+ */
+export type BusWorkMineClaimVerb = 'claim-message' | 'claim-work' | 'handoff-receive';
+
 /** An open feed job plus its per-key hold state; a null field means unknown, never none. */
 export interface BusWorkMineJob extends BusWorkFeedJob {
   /** True when the announcement is pending work addressed to this agent — the `work feed --to` rule: any label of its identity or a member `group:<channel>:<topic>` address, minus its own posts; false keeps exact-label misses honest. */
@@ -1011,6 +1028,12 @@ export interface BusWorkMineJob extends BusWorkFeedJob {
   heldKeys: string[] | null;
   /** true: a declared key is provably free; false: every declared key is provably held; null: coverage incomplete. */
   claimable: boolean | null;
+  /** The claim surface that acts on this job — `'claim-work'` (`agents bus
+   * work claim --job`/`claim-next`) — present only when `claimable` is
+   * provably true, so the field names the verb only where the item's own
+   * hold evidence proves the action applies; absent on held, unknown or
+   * non-open jobs, never a hint passed off as claimable. */
+  claim?: BusWorkMineClaimVerb;
   /** The shown live holds on this job's declared keys — who holds each blocked
    * key and until when, so "is this a live worker or a stale lease" answers
    * inside the digest instead of a `claim list --jobs` read. Null when hold
@@ -1453,6 +1476,13 @@ export interface BusWorkMineNextItem {
   held: boolean | null;
   /** Owner label of the blocking claim when held and known; null otherwise. */
   holder: string | null;
+  /** The claim surface that acts on this envelope — `'claim-message'`
+   * (`agents bus claim message acquire --id <id>`, the verb `agents bus
+   * work next` wraps atomically) — present only when `held` is provably
+   * false, so the field names the verb only where the item's own hold
+   * evidence proves the lease can land; absent on held or unknown-coverage
+   * envelopes, never a hint passed off as free. */
+  claim?: BusWorkMineClaimVerb;
 }
 
 export type BusWorkMineNext =
@@ -1495,6 +1525,11 @@ export interface BusWorkMineHandoff {
   held: boolean | null;
   /** Owner label of the blocking claim when held and known; null otherwise. */
   holder: string | null;
+  /** The receive surface that acts on this handoff — `'handoff-receive'`
+   * (`ashlr fleet handoff-receive --id <id> --to <to>`) — present on every
+   * live handoff the section lists, since receiving never consults the hold
+   * evidence `held` reports; the field names the verb, never a grant. */
+  claim?: BusWorkMineClaimVerb;
 }
 
 export type BusWorkMineHandoffs =
@@ -2414,7 +2449,9 @@ export function busWorkMineJobAnnotation(
   job: BusWorkFeedJob, held: ReadonlySet<string> | undefined, coverage: BusWorkMineHoldCoverage,
   addressed: boolean, announced = false, holds?: readonly BusWorkFeedHold[],
 ): BusWorkMineJob {
-  return { ...job, addressed, announced, ...busWorkFeedJobHold(job, held, coverage),
+  const hold = busWorkFeedJobHold(job, held, coverage);
+  return { ...job, addressed, announced, ...hold,
+    ...(hold.claimable === true ? { claim: 'claim-work' as const } : {}),
     holders: busWorkMineHolders(holds, coverage),
     ...(busWorkJobDivergedResult(job) === undefined ? {} : { diverged: true as const }) };
 }
@@ -3360,6 +3397,7 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
         expiresAt: new Date(candidate.expiresAt).toISOString(),
         kind: candidate.kind, from: candidate.from, fromAgent: candidate.fromAgent,
         summary: candidate.summary, held, holder,
+        ...(held === false ? { claim: 'claim-message' as const } : {}),
       };
     }),
     truncated: nextCandidates.length > WORK_MINE_NEXT_MAX,
@@ -3378,6 +3416,7 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
         expiresAt: new Date(candidate.expiresAt).toISOString(),
         from: candidate.from, fromAgent: candidate.fromAgent,
         summary: candidate.summary, held, holder,
+        claim: 'handoff-receive' as const,
       };
     }),
     truncated: openHandoffs.length > WORK_MINE_HANDOFFS_MAX,
@@ -5441,7 +5480,7 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       const claimable = job.claimable === null ? 'unknown' : job.claimable ? 'yes' : 'no';
       lines.push(`  ${job.id} ${job.status}${title === '' ? '' : ` "${title}"`}` +
         `${detail === '' ? '' : ` detail="${detail}"`} ` +
-        `claimable=${claimable} addressed=${job.addressed} announced=${job.announced} owner=${job.owner} repo=${job.repo}` +
+        `claimable=${claimable}${job.claim === undefined ? '' : ` claim=${job.claim}`} addressed=${job.addressed} announced=${job.announced} owner=${job.owner} repo=${job.repo}` +
         `${job.priority === undefined ? '' : ` priority=${job.priority}`}${busWorkJobDispatch(job.dispatch)} ` +
         `free=${keys(job.freeKeys)} held=${keys(job.heldKeys)} holders=${mineHolders(job.holders)} post=${job.postId}` +
         `${job.statusId === null ? '' : ` status=${job.statusId}`}${busWorkJobResultSuffix(job)}` +
@@ -5508,7 +5547,7 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       const held = item.held === null ? 'unknown' : item.held ? 'yes' : 'no';
       const holder = item.holder === null ? '' : ` holder=${item.holder}`;
       lines.push(`  [${item.priority} ${item.kind} id=${item.id} from ${from} to ${item.to}] ${item.summary} ` +
-        `held=${held}${holder} expires=${item.expiresAt}`);
+        `held=${held}${holder}${item.claim === undefined ? '' : ` claim=${item.claim}`} expires=${item.expiresAt}`);
     }
   }
 
@@ -5523,7 +5562,7 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       const held = item.held === null ? 'unknown' : item.held ? 'yes' : 'no';
       const holder = item.holder === null ? '' : ` holder=${item.holder}`;
       lines.push(`  [${item.priority} handoff id=${item.id} task=${item.taskId} from ${from} to ${item.to}] ${item.summary} ` +
-        `held=${held}${holder} expires=${item.expiresAt}`);
+        `held=${held}${holder}${item.claim === undefined ? '' : ` claim=${item.claim}`} expires=${item.expiresAt}`);
     }
   }
 

@@ -2528,7 +2528,10 @@ unfiltered" rule `channels` follows. The open work-feed jobs (`queued`/`reschedu
 key; newest 50 shown, `open` keeps the true total) annotated per declared key —
 `freeKeys`/`heldKeys` plus a tri-state
 `claimable` that is `null` whenever hold coverage is `truncated` or `unknown`,
-never a guess — and `holders`, the shown live holds on the job's declared keys
+never a guess — a job whose `claimable` is provably `true` also carries
+`claim:'claim-work'`, naming the `work claim --job`/`work claim-next`
+surface that acts on it (absent on held or unknown-coverage jobs, evidence
+only, never a grant) — and `holders`, the shown live holds on the job's declared keys
 each naming its `claimKey`, owner label, lease expiry and claim class, so the
 digest answers "who blocks this key and until when" inside the same read
 instead of a `claim list --jobs` join (`null` under `unknown` coverage, the
@@ -2541,7 +2544,10 @@ scan dropped — 0 on a clean or verified-missing store, never fatal the way
 the strict paged walk it replaced failed the whole section on one bad
 row), each carrying its hold state against the message-claim journal and
 the coordination table — `held` is tri-state, `null` whenever either store is
-unreadable, never a guess — the worker-handoff envelopes addressed to it that
+unreadable, never a guess — and a `claim:'claim-message'` field naming
+`claim message acquire --id` (the verb `work next` wraps atomically) only
+when `held` is provably `false`, so the field names the verb only where the
+item's own hold evidence proves the lease can land — the worker-handoff envelopes addressed to it that
 `fleet handoff-receive`/`handoff-reply` would accept, found in the same
 shared scan and claim order (the first 20 shown, `matched` the true total,
 the same `skipped` count;
@@ -2557,7 +2563,10 @@ thread answered),
 each carrying the envelope `id` those verbs take as `--id`, the raw `to`
 routing label they take as `--to` (a channel-addressed handoff matches only
 its literal `group:<channel>:<topic>` label), the body's
-`taskId`, sender and the same tri-state hold evidence — the transport
+`taskId`, sender and the same tri-state hold evidence — plus
+`claim:'handoff-receive'` on every listed item, naming the
+`fleet handoff-receive --id --to` surface (receiving never consults the
+hold evidence, so the field names the verb, never a grant) — the transport
 dead-letter reports whose ORIGINAL mail named the agent on either side:
 mail the bus
 router proved undeliverable (`exhausted`, `expired` or `no-route`), kept
