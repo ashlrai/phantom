@@ -17,9 +17,14 @@
  * which handles, aliases and runtimes, and which seat participants
  * answer alongside them" — without shelling out to `phm`.
  *
- * Takes no arguments — every store root stays server-owned and any
- * argument is refused — because the shared servers have no per-caller
- * scope the roster could narrow to. `identities` reports each
+ * `provider` is the only argument, optional — one PROVIDERS member
+ * under the same `phm agents bus id list --provider` rule: it keeps
+ * only the identities whose recorded runtimes include that provider
+ * and the seat participants reporting it, while registry channels stay
+ * whole context either way, and `provider` echoes the applied filter
+ * on ok. Every store root stays server-owned — the shared servers have
+ * no per-caller scope the roster could narrow to — and every other key
+ * is refused before either store is read. `identities` reports each
  * registered identity's stable `agt_` id, handle, display name, aliases,
  * runtimes and creation time; `channels` the registry channel names,
  * creators, creation times and member handles; `participants` the
@@ -37,20 +42,39 @@
  * routing name and the labels it answers to — never authentication,
  * presence or authority.
  */
-import { readAgentRegistry, type AgentChannel, type AgentIdentity } from './bus-identity.js';
+import {
+  agentIdentityRunsOnProvider, readAgentRegistry,
+  type AgentChannel, type AgentIdentity, type BusProvider,
+} from './bus-identity.js';
 import { seatParticipants } from '../bots/seats.js';
-import type { Participant } from './bus-v2-schema.js';
+import { PROVIDERS, type Participant } from './bus-v2-schema.js';
 
-/** The roster takes no arguments — every store root stays server-owned. */
-export type AgentBusIdentitiesArgs = Record<string, never>;
+const IDENTITIES_KEYS = new Set(['provider']);
+
+export interface AgentBusIdentitiesArgs {
+  /**
+   * Optional provider narrowing — the `phm agents bus id list
+   * --provider` parity: keeps only the identities whose recorded
+   * runtimes include this provider and the seat participants reporting
+   * it; registry channels stay whole context either way.
+   */
+  provider?: BusProvider;
+}
 
 /**
  * Runtime argument validation: low-level SDK servers never check the
- * tools/list schema, so the server re-validates on every call. Any key —
- * caller roots, filters, limits — is refused before either store is read.
+ * tools/list schema, so the server re-validates on every call. `provider`
+ * is the only key — one PROVIDERS member under the same
+ * `providerSchema` rule `id list --provider` applies — and unknown
+ * keys, caller roots, wrong types and non-member providers are all
+ * refused before either store is read.
  */
 export function parseAgentBusIdentitiesArgs(args: Record<string, unknown>): AgentBusIdentitiesArgs | null {
-  return Object.keys(args).length === 0 ? {} : null;
+  if (Object.keys(args).some(key => !IDENTITIES_KEYS.has(key))) return null;
+  const provider = args.provider;
+  if (provider === undefined) return {};
+  if (typeof provider !== 'string' || !(PROVIDERS as readonly string[]).includes(provider)) return null;
+  return { provider: provider as BusProvider };
 }
 
 export interface AgentBusIdentitiesDeps {
@@ -68,6 +92,8 @@ export interface AgentBusIdentitiesResult {
   reason?: string;
   /** Registry provenance on ok: `missing` is a verified-empty registry, `available` a read store. */
   source?: 'missing' | 'available';
+  /** The applied provider filter on ok — the same echo `id list --provider` reports. */
+  provider?: BusProvider;
   /** Registered identities in registry order — id, handle, displayName, aliases, runtimes, createdAt. */
   identities?: AgentIdentity[];
   /** Registry channels in registry order — name, members, createdBy, createdAt. */
@@ -81,7 +107,11 @@ export interface AgentBusIdentitiesResult {
  * `seatParticipants` join `phm agents bus id list` runs, so registry
  * parsing, invariant checks, the verified-empty `missing` verdict and
  * the seat participant projection can never diverge between the CLI,
- * the fleet tool and this one. An unreadable registry answers
+ * the fleet tool and this one. `provider` applies the identical
+ * `agentIdentityRunsOnProvider`/`participant.provider` narrowing
+ * `id list --provider` runs — an identity with no runtimes on that
+ * provider stays out, unknown never widens the read, and channels stay
+ * whole context — and echoes back on ok. An unreadable registry answers
  * `unavailable` with its own reason — the same verdict the CLI read
  * reports — and a throwing seat-participant read answers `unavailable`
  * rather than an empty participant list passed off as fact. Every
@@ -89,6 +119,7 @@ export interface AgentBusIdentitiesResult {
  * Routing labels are data, never authenticated identity.
  */
 export async function readAgentBusIdentities(
+  args: AgentBusIdentitiesArgs,
   deps: AgentBusIdentitiesDeps = {},
 ): Promise<AgentBusIdentitiesResult> {
   const base = {
@@ -105,11 +136,17 @@ export async function readAgentBusIdentities(
   } catch {
     return { ...base, status: 'unavailable', reason: 'Bot seat participant roster is unreadable.' };
   }
+  const provider = args.provider;
+  const identities = provider === undefined ? read.registry.identities
+    : read.registry.identities.filter(identity => agentIdentityRunsOnProvider(identity, provider));
+  const roster = provider === undefined ? participants
+    : participants.filter(participant => participant.provider === provider);
   return {
     ...base, status: 'ok', source: read.source,
-    identities: read.registry.identities.map(identity => structuredClone(identity)),
+    ...(provider === undefined ? {} : { provider }),
+    identities: identities.map(identity => structuredClone(identity)),
     channels: read.registry.channels.map(channel => structuredClone(channel)),
-    participants: participants.map(participant => structuredClone(participant)),
+    participants: roster.map(participant => structuredClone(participant)),
   };
 }
 
@@ -124,5 +161,5 @@ export async function readAgentBusIdentities(
 export async function handleAgentBusIdentitiesTool(args: Record<string, unknown>): Promise<unknown> {
   const parsed = parseAgentBusIdentitiesArgs(args);
   if (parsed === null) return { error: 'invalid' };
-  return readAgentBusIdentities();
+  return readAgentBusIdentities(parsed);
 }
