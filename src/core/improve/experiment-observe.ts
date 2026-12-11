@@ -28,10 +28,17 @@
  * What this report deliberately does NOT compute: `observedDelta`. The
  * record's `metric.name` is a free-text declaration with no registry
  * mapping it to a measured column, so inventing a delta would fabricate
- * evidence. The report echoes the declared metric verbatim; the caller
- * picks the measured column (merge_rate, ci_first_pass_rate,
- * cost_usd_mean, wall_s_mean — each with its own coverage count) and
- * writes the expand/contain event itself.
+ * evidence. The report echoes the declared metric verbatim and — since
+ * the expand event's observedDelta is candidate-minus-control over a
+ * measured column — reports every measured column's own candidate-minus-
+ * control difference under `arms.deltas`, each with the column's
+ * evidence denominator per arm and null unless BOTH arms recorded the
+ * column. Which column the declared metric names (or whether the delta
+ * comes from a measurement the jobs ledger does not carry at all) stays
+ * the caller's judgment, exactly as before; the report removes only the
+ * hand arithmetic, never the semantic choice. windowComplete and
+ * guardrailBreaches stay caller-supplied for the same reason — no fold
+ * can decide them.
  *
  * Queue-side coverage: `labeled_outcomes` counts only ledger rows that
  * already carry the ab= label, so a zero there is ambiguous — either the
@@ -139,6 +146,25 @@ export interface ExperimentArmEvidence {
   wall_s_mean: number | null;
 }
 
+/**
+ * One measured arm-tally column's candidate-minus-control difference —
+ * the arithmetic half of an expand event's observedDelta. `candidate_n`
+ * /`control_n` are the column's own evidence denominator on each arm
+ * (resolved for merge_rate, the column's *_known count for the rest), so
+ * a reader can weigh the delta by its coverage without re-deriving it.
+ * `delta` is candidate - control in the column's own units, rounded to
+ * the arm tally's six decimals, and stays null unless BOTH arms
+ * recorded the column — an unmeasured side is unknown, never zeroed.
+ */
+export interface ExperimentArmDelta {
+  column: 'merge_rate' | 'ci_first_pass_rate' | 'cost_usd_mean' | 'wall_s_mean';
+  candidate: number | null;
+  control: number | null;
+  delta: number | null;
+  candidate_n: number;
+  control_n: number;
+}
+
 export interface ExperimentObserveReport {
   schema: typeof EXPERIMENT_OBSERVE_SCHEMA;
   experiment: {
@@ -214,11 +240,16 @@ export interface ExperimentObserveReport {
    * `other` lists cells under this ab whose arm label is neither
    * 'candidate' nor 'control' (including a missing arm label) —
    * unexpected exposure surfaced honestly, never folded into an arm.
+   * `deltas` is the candidate-minus-control difference per measured
+   * column over those same two arms — see ExperimentArmDelta; it is
+   * evidence for the expand event's observedDelta, never the event's
+   * value itself (the metric-name→column choice stays with the caller).
    */
   arms: {
     candidate: ExperimentArmEvidence;
     control: ExperimentArmEvidence;
     other: ExperimentArmTally[];
+    deltas: ExperimentArmDelta[];
   } | null;
 }
 
@@ -386,6 +417,38 @@ function armEvidence(
   };
 }
 
+const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;
+
+/**
+ * Candidate-minus-control over each measured arm-tally column. The
+ * column's own denominator rides along per arm (resolved for
+ * merge_rate — its rate divides held by resolved — and the column's
+ * *_known count for the rate/mean columns) so the delta's coverage is
+ * visible without re-reading the tallies. A column either arm never
+ * recorded yields delta null — the expand event's inconclusive guard
+ * then applies exactly as it would to a hand-computed null.
+ */
+function armDeltas(candidate: ExperimentArmEvidence, control: ExperimentArmEvidence): ExperimentArmDelta[] {
+  const spec: { column: ExperimentArmDelta['column']; value: (a: ExperimentArmEvidence) => number | null; n: (a: ExperimentArmEvidence) => number }[] = [
+    { column: 'merge_rate', value: (a) => a.merge_rate, n: (a) => a.resolved },
+    { column: 'ci_first_pass_rate', value: (a) => a.ci_first_pass_rate, n: (a) => a.ci_first_pass_known },
+    { column: 'cost_usd_mean', value: (a) => a.cost_usd_mean, n: (a) => a.cost_known },
+    { column: 'wall_s_mean', value: (a) => a.wall_s_mean, n: (a) => a.wall_known },
+  ];
+  return spec.map(({ column, value, n }) => {
+    const c = value(candidate);
+    const t = value(control);
+    return {
+      column,
+      candidate: c,
+      control: t,
+      delta: c === null || t === null ? null : round6(c - t),
+      candidate_n: n(candidate),
+      control_n: n(control),
+    };
+  });
+}
+
 /**
  * Read-only arm-outcome observation for one journaled experiment.
  * Resolves the record on an intact chain exactly like
@@ -428,10 +491,13 @@ export async function observeExperiment(opts: {
   if (read.state === 'read') {
     const cells = foldExperimentArms(labeled);
     const cellFor = (arm: string) => cells.find((c) => c.arm === arm);
+    const candidate = armEvidence('candidate', labeled, cellFor('candidate'), record.allocation.minCompletedPerArm);
+    const control = armEvidence('control', labeled, cellFor('control'), record.allocation.minCompletedPerArm);
     arms = {
-      candidate: armEvidence('candidate', labeled, cellFor('candidate'), record.allocation.minCompletedPerArm),
-      control: armEvidence('control', labeled, cellFor('control'), record.allocation.minCompletedPerArm),
+      candidate,
+      control,
       other: cells.filter((c) => c.arm !== 'candidate' && c.arm !== 'control'),
+      deltas: armDeltas(candidate, control),
     };
   }
 
