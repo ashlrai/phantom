@@ -192,7 +192,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     'handoff-receive', 'handoff-reply', 'health-age', 'heartbeat', 'held', 'hostload',
     'ideation-status', 'idle-lanes', 'imessage-acks', 'imessage-path', 'imessage-tasks', 'inbox-acks', 'intent', 'intent-evidence', 'intent-sweep',
     'intent-import', 'intent-read', 'intent-summary', 'kept-worktrees', 'lane-hold', 'lane-idle', 'lane-reward', 'lane-share',
-    'lane-starve', 'lane-supply', 'lane-target', 'lane-truth', 'launch-stall-why', 'launchable', 'leader-facts', 'leader-health', 'load',
+    'lane-stall', 'lane-starve', 'lane-supply', 'lane-target', 'lane-truth', 'launch-stall-why', 'launchable', 'leader-facts', 'leader-health', 'load',
     'login-health', 'machine', 'main-health', 'main-red-age', 'main-repair-time', 'map', 'mason-digest', 'memory',
     'job', 'merge-identity', 'merge-latency', 'merge-queue-age', 'merge-recover', 'merge-retry', 'message-graph', 'messages', 'metrics',
     'mission', 'needs', 'needs-answer', 'needs-resolve', 'orchestrate', 'order-state', 'orders', 'org', 'org-board', 'org-sync',
