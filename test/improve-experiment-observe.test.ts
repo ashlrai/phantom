@@ -60,8 +60,8 @@ const RECEIPT = {
 const SHADOW_OK = { windowComplete: true, guardrailBreaches: 0, observedDelta: 0.02 };
 
 /** Journal the fixture experiment to 'canary' — live exposure, candidatePermille 50. */
-function journalCanary(): void {
-  const base = record();
+function journalCanary(over: Record<string, unknown> = {}): void {
+  const base = record(over);
   expect(registerExperiment(experimentJournalPath(), base).ok).toBe(true);
   expect(advanceExperiment(experimentJournalPath(), ID, BIND).ok).toBe(true);
   expect(advanceExperiment(experimentJournalPath(), ID, { type: 'record-eval', receipt: RECEIPT }).ok).toBe(true);
@@ -150,6 +150,7 @@ describe('observeExperiment journal handling', () => {
     expect(res.report.experiment.id).toBe(ID);
     expect(res.report.experiment.state).toBe('canary');
     expect(res.report.experiment.candidatePermille).toBe(50);
+    expect(res.report.experiment.jobSurface).toBe(true);
     const journaled = experimentStates(readExperimentJournal(experimentJournalPath())).get(ID);
     expect(journaled).toBeDefined();
     expect(res.report.experiment.digest).toBe(experimentRecordDigest(journaled!));
@@ -229,6 +230,19 @@ describe('phm improve experiment observe <id>', () => {
     expect(noArm.ab).toBe(ID);
   });
 
+  it('reports jobSurface:false for a kind with no per-job dispatch surface', async () => {
+    // A 'skill' experiment in live exposure authorizes candidatePermille but
+    // the stamp writer never allocates its labels — the report must say so
+    // rather than let a zero labeled cohort read as starvation.
+    journalCanary({ kind: 'skill' });
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    expect(res.report.experiment.kind).toBe('skill');
+    expect(res.report.experiment.jobSurface).toBe(false);
+    expect(res.report.experiment.candidatePermille).toBe(50);
+  });
+
   it('meets_min_completed stays false while an arm is under the record floor', async () => {
     journalCanary();
     writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
@@ -250,5 +264,13 @@ describe('phm improve experiment observe <id>', () => {
     expect(out).toContain('candidate: jobs=1 completed=1');
     expect(out).toContain('control: jobs=1 completed=1');
     expect(out).toContain('meets_floor=false');
+  });
+
+  it('prints the no-per-job-surface note for a kind the stamp writer never allocates', async () => {
+    journalCanary({ kind: 'loop' });
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
+    const out = logs.join('\n');
+    expect(out).toContain(`${ID} canary loop`);
+    expect(out).toContain("kind 'loop' has no per-job dispatch surface");
   });
 });

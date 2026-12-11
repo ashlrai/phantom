@@ -814,8 +814,11 @@ describe('experimentBacklogItems', () => {
     drive(j, 'exp-expanded-out', 'loop', daysAgo(4), [
       bindEval(daysAgo(4)), recordEval(daysAgo(4, 1)), openCanary(daysAgo(4, 2)), expand(daysAgo(4, 3)), close(daysAgo(2)),
     ]);
-    // A still-live canary alongside them keeps the cell lit.
-    drive(j, 'exp-canary-in', 'skill', daysAgo(1), [
+    // A still-live canary alongside them keeps the cell lit. The kind must
+    // have a per-job dispatch surface (routing/prompt) for the stamped-work
+    // evidence to apply — a skill/loop live experiment reports through the
+    // no-job-surface cell instead (covered separately below).
+    drive(j, 'exp-canary-in', 'prompt', daysAgo(1), [
       bindEval(daysAgo(1)), recordEval(daysAgo(1, 1)), openCanary(daysAgo(1, 2)),
     ]);
     const read = readExperimentJournal(j.journalPath);
@@ -834,6 +837,55 @@ describe('experimentBacklogItems', () => {
     expect(liveItems[0]!.prompt).not.toContain('exp-canary-out');
     expect(liveItems[0]!.prompt).not.toContain('exp-expanded-out');
     expect(liveItems[0]!.prompt).not.toContain('exp-canary-out');
+  });
+
+  it('emits the no-job-surface item for live kinds the stamp channel cannot measure', async () => {
+    const j = journal();
+    drive(j, 'exp-skill-live', 'skill', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ]);
+    drive(j, 'exp-loop-live', 'loop', daysAgo(3), [
+      bindEval(daysAgo(3)), recordEval(daysAgo(3, 1)), openCanary(daysAgo(3, 2)), expand(daysAgo(3, 3)),
+    ]);
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, JSON.stringify({ job: 'job-x', event: 'claim' }) + '\n');
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    // No measurable (per-job) live experiment remains, so the stamped-work
+    // cell stays silent — a zero labeled cohort is structural here, not a
+    // starving channel.
+    expect(items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'))).toHaveLength(0);
+    const noSurface = items.filter((i) => i.id.startsWith('improve-exp-no-job-surface-'));
+    expect(noSurface).toHaveLength(1);
+    expect(noSurface[0]!.priority).toBe(3);
+    expect(noSurface[0]!.title).toContain('no per-job dispatch surface');
+    expect(noSurface[0]!.prompt).toContain('exp-skill-live');
+    expect(noSurface[0]!.prompt).toContain('exp-loop-live');
+    expect(noSurface[0]!.prompt).toContain('EXPERIMENT_PER_JOB_KINDS');
+    expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+  });
+
+  it('keeps the starving channel and no-job-surface cells distinct for mixed live kinds', async () => {
+    const j = journal();
+    drive(j, 'exp-prompt-starve', 'prompt', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ]);
+    drive(j, 'exp-skill-live', 'skill', daysAgo(1), [
+      bindEval(daysAgo(1)), recordEval(daysAgo(1, 1)), openCanary(daysAgo(1, 2)),
+    ]);
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, JSON.stringify({ job: 'job-x', event: 'claim' }) + '\n');
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    // The per-job prompt experiment starves honestly; the skill experiment
+    // is reported by its own cell, never folded into the starving verdict.
+    const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
+    expect(live).toHaveLength(1);
+    expect(live[0]!.title).toContain('no stamped jobs');
+    expect(live[0]!.prompt).toContain('exp-prompt-starve');
+    expect(live[0]!.prompt).not.toContain('exp-skill-live');
+    const noSurface = items.filter((i) => i.id.startsWith('improve-exp-no-job-surface-'));
+    expect(noSurface).toHaveLength(1);
+    expect(noSurface[0]!.prompt).toContain('exp-skill-live');
+    expect(noSurface[0]!.prompt).not.toContain('exp-prompt-starve');
   });
 
   it('emits nothing for a missing journal and only for the fleet repository', async () => {

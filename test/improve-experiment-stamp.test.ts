@@ -83,10 +83,10 @@ const CANARY_OK = {
 };
 
 /** Journal one experiment to 'canary' (or 'expanded') and return its verified record. */
-function journalLive(state: 'canary' | 'expanded', id = ID): { dir: string; journalPath: string } {
+function journalLive(state: 'canary' | 'expanded', id = ID, over: Record<string, unknown> = {}): { dir: string; journalPath: string } {
   const dir = tmp();
   const journalPath = experimentJournalPath(dir);
-  const base = record({ id });
+  const base = record({ id, ...over });
   expect(registerExperiment(journalPath, base).ok).toBe(true);
   expect(advanceExperiment(journalPath, id, BIND).ok).toBe(true);
   expect(advanceExperiment(journalPath, id, { type: 'record-eval', receipt: RECEIPT }).ok).toBe(true);
@@ -97,18 +97,20 @@ function journalLive(state: 'canary' | 'expanded', id = ID): { dir: string; jour
   return { dir, journalPath };
 }
 
-function canaryRecord(id = ID): ExperimentRecord {
+function canaryRecord(id = ID, kind: ExperimentRecord['kind'] = 'routing'): ExperimentRecord {
   return record({
     id,
+    kind,
     state: 'canary',
     eval: EVAL_BOUND,
     allocation: { candidatePermille: 50, holdoutPermille: 100, minCompletedPerArm: 40, canaryPermille: 50, expandedPermille: 900 },
   });
 }
 
-function expandedRecord(id = ID): ExperimentRecord {
+function expandedRecord(id = ID, kind: ExperimentRecord['kind'] = 'routing'): ExperimentRecord {
   return record({
     id,
+    kind,
     state: 'expanded',
     eval: EVAL_BOUND,
     allocation: { candidatePermille: 900, holdoutPermille: 100, minCompletedPerArm: 40, canaryPermille: 50, expandedPermille: 900 },
@@ -230,6 +232,44 @@ describe('planExperimentStamps', () => {
     expect(capped.counts.stamped).toBe(EXPERIMENT_STAMP_EDIT_MAX);
     expect(capped.editsTruncated).toBe(true);
   });
+
+  it('never allocates jobs to kinds without a per-job dispatch surface', () => {
+    // 'skill' and 'loop' policy is not a property of one dispatched job —
+    // stamping their labels would fold identical-behavior arms into the
+    // per-arm outcome tallies expand reads.
+    const skill = canaryRecord(ID2, 'skill');
+    const loop = expandedRecord('exp-loop-1', 'loop');
+    const plan = planExperimentStamps({ experiments: [skill, loop], queueText: QUEUE });
+    expect(plan.counts.stamped).toBe(0);
+    expect(plan.edits).toEqual([]);
+    expect(plan.noJobSurfaceExperiments).toBe(2);
+    expect(plan.experiments.map((e) => e.jobSurface)).toEqual([false, false]);
+  });
+
+  it('partitions only across per-job kinds and reports the rest', () => {
+    const routing = canaryRecord(ID);               // per-job
+    const prompt = expandedRecord(ID2, 'prompt');   // per-job
+    const skill = canaryRecord('exp-skill-1', 'skill');
+    const jobs = Array.from({ length: 30 }, (_, i) => `- READY RQ-MIX-${i} (P1, repo=phantom): work ${i}`);
+    const queueText = jobs.join('\n');
+    const plan = planExperimentStamps({ experiments: [routing, prompt, skill], queueText });
+    expect(plan.noJobSurfaceExperiments).toBe(1);
+    expect(plan.experiments.find((e) => e.id === 'exp-skill-1')!.jobSurface).toBe(false);
+    expect(plan.experiments.find((e) => e.id === ID)!.jobSurface).toBe(true);
+    // Every stamped job lands on a per-job experiment — never the skill one,
+    // and the cohort partition is over the two per-job records only.
+    expect(plan.edits).toHaveLength(30);
+    const ids = new Set(plan.edits.map((e) => e.experimentId));
+    expect(ids).toEqual(new Set([ID, ID2]));
+    for (const edit of plan.edits) {
+      expect(edit.experimentId).not.toBe('exp-skill-1');
+      const record = edit.experimentId === ID ? routing : prompt;
+      const decision = experimentArmForTask(record, edit.jobId);
+      expect(decision.ok).toBe(true);
+      if (!decision.ok || !decision.labels) continue;
+      expect(edit.arm).toBe(decision.arm);
+    }
+  });
 });
 
 describe('liveExperimentRecords', () => {
@@ -317,6 +357,30 @@ describe('syncExperimentStamps', () => {
     expect(idle.plan).toBeNull();
     expect(idle.queueState).toBe('not-read');
     expect(idle.jobsState).toBe('not-read');
+  });
+
+  it('reports a live no-job-surface experiment without stamping it, even under --apply', async () => {
+    // A 'skill' experiment in live exposure stays journaled but its kind has
+    // no per-job dispatch surface, so the pass allocates it no queue lines.
+    const { journalPath } = journalLive('canary', ID, { kind: 'skill' });
+    const dir = tmp();
+    const queueDir = join(dir, 'queue');
+    mkdirSync(queueDir, { recursive: true });
+    const queuePath = join(queueDir, 'router-queue.md');
+    writeFileSync(queuePath, QUEUE);
+    const jobsDir = join(dir, 'metrics');
+    mkdirSync(jobsDir, { recursive: true });
+    const jobsPath = join(jobsDir, 'jobs.jsonl');
+    writeFileSync(jobsPath, '');
+
+    const res = await syncExperimentStamps({ journalPath, queuePath, jobsPath, apply: true });
+    expect(res.liveExperiments).toBe(1);
+    expect(res.plan).not.toBeNull();
+    expect(res.plan!.noJobSurfaceExperiments).toBe(1);
+    expect(res.plan!.experiments[0]!.jobSurface).toBe(false);
+    expect(res.plan!.counts.stamped).toBe(0);
+    expect(res.applied).toBe(false);
+    expect(readFileSync(queuePath, 'utf8')).toBe(QUEUE);
   });
 });
 

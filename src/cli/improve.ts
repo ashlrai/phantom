@@ -712,6 +712,7 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
   }
   const e = r.experiment;
   console.log(`${e.id} ${e.state} ${e.kind} permille=${e.candidatePermille} digest=${e.digest.slice(0, 12)} rows=${e.journalRows}`);
+  if (!e.jobSurface) console.log(`  note: kind '${e.kind}' has no per-job dispatch surface — ab=/arm= labels are never stamped, so arm tallies stay empty by construction`);
   console.log(`  metric=${e.metric.name} ${e.metric.direction} predictedDelta=${e.metric.predictedDelta} floor=${e.allocation.minCompletedPerArm}/arm`);
   console.log(`  evidence jobs=${r.evidence.jobs_state}${r.evidence.jobs_truncated ? ' (truncated)' : ''} outcomes=${r.evidence.outcomes} labeled=${r.evidence.labeled_outcomes}`);
   if (r.arms === null) {
@@ -763,8 +764,8 @@ async function experimentStampCmd(args: string[]): Promise<number> {
     else console.log(`queue=${res.queueState} — nothing to stamp`);
   } else {
     const c = res.plan.counts;
-    console.log(`  candidates=${c.candidates} stamped=${c.stamped} alreadyLabeled=${c.alreadyLabeled} executed=${c.executed} running=${c.running}${res.plan.editsTruncated ? ' (edit cap reached; rerun to continue)' : ''}`);
-    for (const e of res.plan.experiments) console.log(`  live ${e.id} ${e.state} ${e.kind} candidatePermille=${e.candidatePermille}`);
+    console.log(`  candidates=${c.candidates} stamped=${c.stamped} alreadyLabeled=${c.alreadyLabeled} executed=${c.executed} running=${c.running}${res.plan.noJobSurfaceExperiments > 0 ? ` noSurface=${res.plan.noJobSurfaceExperiments}` : ''}${res.plan.editsTruncated ? ' (edit cap reached; rerun to continue)' : ''}`);
+    for (const e of res.plan.experiments) console.log(`  live ${e.id} ${e.state} ${e.kind} candidatePermille=${e.candidatePermille}${e.jobSurface ? '' : ' (no per-job surface — not stamped)'}`);
     for (const edit of res.plan.edits.slice(0, 20)) {
       console.log(`  ${edit.status} ${edit.jobId} -> ${edit.experimentId} arm=${edit.arm} bucket=${edit.bucket} (line ${edit.line + 1})`);
     }
