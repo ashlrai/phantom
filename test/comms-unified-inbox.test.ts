@@ -12588,6 +12588,49 @@ describe('readUnifiedInbox store capacity', () => {
     expect(capacityItems(down)).toHaveLength(0);
   });
 
+  it('warns as the leader-reply ledger nears its byte bound and goes high only past it — readClaimed fails closed on a strictly-larger file', async () => {
+    // 900KB of the 1MiB bound: inside the warn band, the dedupe read still folds.
+    const warn = await read({ readLeaderRepliesLedgerSize: () => ({ source: 'available', bytes: 900_000 }) });
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:leader-replies');
+    expect(warnItem).toMatchObject({
+      source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false,
+      since: null, expiresAt: null,
+    });
+    expect(warnItem!.detail).toContain('1048576');
+    expect(warnItem!.act).toContain('phm imessage replies --json');
+    expect(warn.sources['store-capacity']).toEqual({ state: 'healthy', pending: 1 });
+
+    // Past the bound the wall is proven: stat.size > maxBytes truncates the
+    // writer's own read, so every live replies pass already answers 'error'.
+    const high = await read({ readLeaderRepliesLedgerSize: () => ({ source: 'available', bytes: 1_100_000 }) });
+    const highItem = high.items.find(i => i.id === 'store-capacity:leader-replies');
+    expect(highItem).toMatchObject({ severity: 'high' });
+    expect(highItem!.detail).toContain('ledger unreadable');
+    expect(high.sources['store-capacity']).toEqual({ state: 'healthy', pending: 1 });
+
+    // Exactly at the bound the read still fits — truncated is strictly-greater
+    // so sends keep working — but the file sits inside the warn band like every
+    // sibling store at its own bound: warn, never high.
+    const atBound = await read({ readLeaderRepliesLedgerSize: () => ({ source: 'available', bytes: 1_048_576 }) });
+    const atBoundItem = atBound.items.find(i => i.id === 'store-capacity:leader-replies');
+    expect(atBoundItem).toMatchObject({ severity: 'warn' });
+
+    // Below the warn floor the ledger stays silent — a small journal is healthy.
+    const small = await read({ readLeaderRepliesLedgerSize: () => ({ source: 'available', bytes: 800_000 }) });
+    expect(small.items.filter(i => i.id === 'store-capacity:leader-replies')).toHaveLength(0);
+
+    // A verified-absent ledger — no reply was ever recorded — stays silent;
+    // with every sibling store absent too the source reports 'missing'.
+    const silent = await read({ readLeaderRepliesLedgerSize: () => ({ source: 'missing' }) });
+    expect(silent.items.filter(i => i.id === 'store-capacity:leader-replies')).toHaveLength(0);
+    expect(silent.sources['store-capacity']).toEqual({ state: 'missing', pending: 0 });
+
+    // An unstat-able path degrades the source like every sibling store leg.
+    const down = await read({ readLeaderRepliesLedgerSize: () => ({ source: 'unavailable' }) });
+    expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+    expect(capacityItems(down)).toHaveLength(0);
+  });
+
   it('reports unavailable when every store read fails — never an empty capacity report', async () => {
     const inbox = await read({
       scanBus: () => ({ source: 'unavailable', rows: [], skipped: 0, highWater: null }),
@@ -12601,6 +12644,7 @@ describe('readUnifiedInbox store capacity', () => {
       readBusBoardCapacity: () => ({ source: 'unavailable' }),
       readOwnerReply: () => ({ status: 'unavailable' }),
       readAgentRegistry: () => ({ status: 'unavailable', reason: 'registry boom' }),
+      readLeaderRepliesLedgerSize: () => ({ source: 'unavailable' }),
     });
     expect(inbox.sources['store-capacity']).toEqual({ state: 'unavailable', pending: null });
     expect(capacityItems(inbox)).toHaveLength(0);

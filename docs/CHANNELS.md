@@ -1813,7 +1813,7 @@ work item id `--job` already matches; a verified-absent office file is
 `missing` (no assignment can exist) and an unreadable or invalid one
 `unavailable` — an open assignment it may hide stays unknown, never an
 empty office passed off as fact; deep links `phm leader status`, `phm
-leader assign`) — and the bounded comms stores' capacity walls (ten
+leader assign`) — and the bounded comms stores' capacity walls (twelve
 durable stores refuse, throw or evict once they fill, and until now an
 agent polling this inbox saw a healthy feed right up until `agents bus
 send`/`post` answered 'full', every claim acquire failed, channel
@@ -1821,8 +1821,10 @@ receives could not commit a dedupe receipt, peer sends refused
 'peer-store-full', context replies had nowhere to spool, the forum
 stopped accepting posts, the hop audit stopped recording, the
 statuses registry began evicting the oldest job statuses, the
-shared task board refused every write and PLAN-LOG reply sends
-answered 'Reply state is full'; each leg
+shared task board refused every write, PLAN-LOG reply sends
+answered 'Reply state is full', identity or channel registration
+answered 'full' and leader replies to Mason stopped sending
+outright; each leg
 reads through the same seam its
 sibling source uses — the bus inbox snapshot's post-prune live set
 reconstructs the next append's serialized size byte-exactly (expired
@@ -1873,7 +1875,15 @@ serializes past `AGENT_REGISTRY_MAX_BYTES` (256 KiB) answers 'full'
 identities, channels, aliases and runtimes only accumulate (the
 per-record caps — `CHANNEL_MAX_MEMBERS` members per channel,
 `AGENT_MAX_ALIASES` aliases per identity — refuse joins and new
-aliases on those records alone) — each warn
+aliases on those records alone), and the leader-reply send ledger's
+`<imessageStateDir>/leader-sent.jsonl` — `sendLeaderReplies`'s
+`readClaimed` reads the first `LEDGER_MAX_BYTES` (1 MiB) via
+`readPrivateFileCapped` and throws 'ledger unreadable' once the
+append-only journal passes it, so every `phm imessage replies` pass
+returns state 'error' and no leader reply to Mason is ever
+attempted again — the journal never rotates, so only a manual
+truncate or rotate reopens it (the leg measures the same on-disk
+byte size the writer's bound check reads) — each warn
 at 80% of their bound and go
 high at the wall — a proven write refusal for the refusing stores,
 a proven silent eviction for the statuses registry — `since`/`expiresAt` null since a

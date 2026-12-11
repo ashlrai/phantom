@@ -2152,7 +2152,7 @@ import { teammateReplyGapFromInbox, type TeammateReplyGap } from './teammate-rep
 import { imessageStateDir } from '../integrations/imessage.js';
 import { readLeaderThreadUndelivered, type LeaderThreadUndeliveredRead } from '../vision/leader-thread.js';
 import { readLeaderNetworkState, type LeaderNetworkStateRead } from '../agents/leader-network-read.js';
-import { readLeaderRepliesLedger, type LeaderRepliesLedgerRead } from './leader-replies-ledger.js';
+import { LEADER_REPLIES_LEDGER_FILE, readLeaderRepliesLedger, type LeaderRepliesLedgerRead } from './leader-replies-ledger.js';
 import { replyTime } from '../fleet/mason-outbox.js';
 import { readFleetCoordinationPending, readFleetBoard, type FleetCoordinationPending } from '../fleet/coordination.js';
 import { CLAIM_NOTICE_VIEW_ROWS, readClaimNoticeView, type ClaimNoticeView } from '../fleet/claim-notice-view.js';
@@ -2246,6 +2246,15 @@ const ORCHESTRATION_CAPACITY_WARN = 1600;
  * 80% of the store's own write bound — the same early-warning share the
  * orchestration journal's capacity item applies. */
 const STORE_CAPACITY_WARN_SHARE = 0.8;
+/** The leader-reply send ledger's whole-file read bound —
+ * `readPrivateFileCapped`'s cap inside `sendLeaderReplies`' `readClaimed`,
+ * which throws 'ledger unreadable' once
+ * `<imessageStateDir>/leader-sent.jsonl` passes it. Duplicated rather than
+ * imported from the send module — the same convention
+ * `leader-replies-ledger.ts` and `improve/leader-replies-backlog.ts` keep —
+ * so the writer stays out of this read's import closure; if the writer's
+ * bound moves, move this with it. */
+const LEADER_REPLIES_LEDGER_MAX_BYTES = 1024 * 1024;
 
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
@@ -3035,6 +3044,12 @@ export interface UnifiedInboxOptions {
    * consult, so the store-capacity leg and the registry's own reads can
    * never disagree about the store. */
   readAgentRegistry?: (options: { root?: string }) => RegistryRead;
+  /** Leader-reply ledger size seam; default stats
+   * `<imessageStateDir(runsDir)>/leader-sent.jsonl` — the same append-only
+   * journal `readLeaderReplies` folds and `sendLeaderReplies`' `readClaimed`
+   * bounds at `LEADER_REPLIES_LEDGER_MAX_BYTES`, so the store-capacity leg
+   * and the sender's own dedupe read can never disagree about the store. */
+  readLeaderRepliesLedgerSize?: (options: { runsDir?: string }) => LeaderRepliesLedgerSizeRead;
   /** Owner-chat seam; default reads `<busRoot>/owner-chat-receipts/receipts.json`
    * through `readOwnerChatReceipts` — the same ledger `agents bus chat`,
    * `agents bus inbox` and `work mine`'s inbox section consult for
@@ -10644,9 +10659,36 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
     options.busRoot === undefined ? undefined : join(options.busRoot, 'bus', 'hops.jsonl'));
 }
 
+/** The leader-reply ledger's size read for the store-capacity leg:
+ * 'missing' a verified-absent `leader-sent.jsonl` (no reply was ever
+ * recorded), 'available' the file's on-disk byte size — the same
+ * `stat.size` `readPrivateFileCapped` reports and `readClaimed`'s
+ * `truncated` verdict derives from — 'unavailable' a path that cannot be
+ * stat'ed as a regular non-link file. */
+export type LeaderRepliesLedgerSizeRead =
+  | { source: 'missing' }
+  | { source: 'available'; bytes: number }
+  | { source: 'unavailable' };
+
+/** Default leader-reply ledger size seam: `lstatSync` over
+ * `<imessageStateDir(runsDir)>/leader-sent.jsonl` — the same file
+ * `readLeaderReplies` folds and `sendLeaderReplies`' `readClaimed` bounds,
+ * so this leg and the sender's own dedupe read can never disagree about
+ * the store. A symlink or non-regular file reports 'unavailable' — the
+ * strict reader refuses it the same way. */
+function readLeaderRepliesLedgerSizeSource(options: { runsDir?: string }): LeaderRepliesLedgerSizeRead {
+  try {
+    const stat = lstatSync(join(imessageStateDir(options.runsDir), LEADER_REPLIES_LEDGER_FILE));
+    if (!stat.isFile() || stat.isSymbolicLink()) return { source: 'unavailable' };
+    return { source: 'available', bytes: stat.size };
+  } catch (error) {
+    return { source: (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'missing' : 'unavailable' };
+  }
+}
+
 /**
  * Bounded comms-store capacity — the write walls every bus and channel verb
- * hits and no other surface itemizes. Eleven durable stores refuse, throw or
+ * hits and no other surface itemizes. Twelve durable stores refuse, throw or
  * evict once they fill, and until now an agent polling this inbox saw a
  * healthy feed right up until `agents bus send`/`post` answered 'full',
  * every claim acquire failed, channel receives could not commit a dedupe
@@ -10655,7 +10697,8 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
  * stopped recording, the statuses registry began evicting the oldest job
  * statuses, the shared task board stopped taking threads, deliveries
  * and task claims, PLAN-LOG reply sends answered 'Reply state is
- * full', and identity or channel registration answered 'full':
+ * full', identity or channel registration answered 'full', and leader
+ * replies to Mason stopped sending outright:
  *
  * - the bus inbox snapshot (`bus-inbox/messages.json`): `appendBusInbox`
  *   prunes TTL-expired rows, serializes the live set and answers 'full'
@@ -10737,7 +10780,15 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
  *   identities, channels, aliases and runtimes only accumulate (the
  *   per-record caps — `CHANNEL_MAX_MEMBERS` members per channel,
  *   `AGENT_MAX_ALIASES` aliases per identity — refuse joins and new
- *   aliases on those records alone and are named here, not itemized).
+ *   aliases on those records alone and are named here, not itemized);
+ * - the leader-reply send ledger (`<imessageStateDir>/leader-sent.jsonl`):
+ *   `sendLeaderReplies`' `readClaimed` reads the FIRST
+ *   `LEADER_REPLIES_LEDGER_MAX_BYTES` via `readPrivateFileCapped` and
+ *   throws 'ledger unreadable' once the append-only journal passes it —
+ *   the pass returns state 'error' and NO leader reply to Mason is ever
+ *   attempted again, with no rotation and no other surface naming the
+ *   wall. `bytes` is the same on-disk size the writer's bound check
+ *   measures;
  *
  * Each leg reads through the same seams its sibling source uses, so this
  * source and `agents bus status`, `work mine`, the forum/read surfaces and
@@ -11098,7 +11149,36 @@ function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInbo
     }
   }
 
-  const state: UnifiedInboxSourceState = failed === 11 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 11 ? 'missing' : 'healthy';
+  // Leader-reply send ledger: the append-only {at, hash, status} journal
+  // `sendLeaderReplies` appends on every live pass — 'pending' before the
+  // transport call, then 'sent'/'failed' — whose `readClaimed` dedupe read
+  // takes the FIRST LEADER_REPLIES_LEDGER_MAX_BYTES via
+  // readPrivateFileCapped and throws 'ledger unreadable' once the file
+  // passes it (`truncated` is `stat.size > maxBytes`, so the wall is a
+  // strictly-larger file). The pass then returns state 'error' before any
+  // append and no leader reply to Mason is ever attempted again; the
+  // journal never rotates, so only a manual truncate or rotate reopens
+  // it — and until now no surface itemized the wall (the leader-replies
+  // source only degrades on the same oversize tail read). `bytes` is the
+  // same on-disk size the writer's bound check measures; 'missing' is a
+  // verified-absent ledger — no reply was ever recorded — and
+  // 'unavailable' a path that cannot be stat'ed as a regular file.
+  let leaderReplies: LeaderRepliesLedgerSizeRead;
+  try { leaderReplies = (options.readLeaderRepliesLedgerSize ?? readLeaderRepliesLedgerSizeSource)({ runsDir }); }
+  catch { leaderReplies = { source: 'unavailable' }; }
+  if (leaderReplies.source === 'unavailable') failed += 1;
+  else if (leaderReplies.source === 'missing') absent += 1;
+  else if (leaderReplies.bytes > LEADER_REPLIES_LEDGER_MAX_BYTES) {
+    push('leader-replies', 'high', 'Leader-reply ledger full — reply sends fail closed',
+      `${leaderReplies.bytes} bytes pass the ${LEADER_REPLIES_LEDGER_MAX_BYTES}-byte read bound — readClaimed throws 'ledger unreadable', every phm imessage replies pass returns state 'error' and no leader reply to Mason is attempted again; the append-only journal never rotates, so only a manual truncate or rotate reopens it`,
+      ['phm imessage replies --json', 'phm comms inbox --source store-capacity --json']);
+  } else if (leaderReplies.bytes >= warnFloor(LEADER_REPLIES_LEDGER_MAX_BYTES)) {
+    push('leader-replies', 'warn', 'Leader-reply ledger nearing capacity',
+      `${leaderReplies.bytes} of ${LEADER_REPLIES_LEDGER_MAX_BYTES} ledger bytes — readClaimed fails closed once the append-only journal passes the bound and every leader reply send then answers state 'error' until the file is rotated by hand`,
+      ['phm imessage replies --json', 'phm comms inbox --source store-capacity --json']);
+  }
+
+  const state: UnifiedInboxSourceState = failed === 12 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 12 ? 'missing' : 'healthy';
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 
