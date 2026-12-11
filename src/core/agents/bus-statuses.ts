@@ -18,15 +18,26 @@
  * coordination holds the same store read already carries — the
  * `work feed --claims` answer applied to the registry rows the feed no
  * longer projects, so a feed-forgotten job's declared scope still shows
- * who holds it and whether any key stays provably free.
+ * who holds it and whether any key stays provably free. With `result` or
+ * `diverged` it additionally joins the retained `work.result` citations
+ * the feed projects — one `scanBusInbox` read over the same root — so
+ * the durable registry answers "which feed-forgotten jobs reported an
+ * outcome" (`result`) and "which reported a terminal outcome but were
+ * never reconciled into a status" (`diverged`, the same
+ * `busWorkDivergedResult` verdict every sibling bus read shares) even
+ * after the job's own post and status receipts have rolled off; the
+ * `results` coverage field keeps a partial retained scan honest.
  */
 import { COORDINATION_STATUS_MAX_ROWS, listCoordination, type WorkStatusView } from './claim-store.js';
 import { readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { busReadContains, busReadContainsMatch } from './bus-unified.js';
 import { busWorkFeedClaimOverlapIndex, busWorkFeedHoldIndex, busWorkFeedJobHold, busWorkFeedRepoKey,
-  BUS_FEED_OPEN_STATUSES, BUS_WORK_HOLDS_MAX,
+  busWorkDivergedResult, BUS_FEED_OPEN_STATUSES, BUS_WORK_HOLDS_MAX,
   type BusWorkFeedClaims, type BusWorkFeedHold, type BusWorkFeedHoldCoverage } from './bus-work-feed-read.js';
-import { claimKeysOverlap, parseClaimKey, providerSchema, WORK_STATUSES, type WorkJob } from './bus-v2-schema.js';
+import type { WorkFeedResultCitation } from './bus-work-feed.js';
+import { scanBusInbox, type BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { claimKeysOverlap, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES,
+  workResultBodySchema, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
 
 export interface BusWorkStatusesOptions {
   /** Coordination store root; defaults to the shared fleet root. */
@@ -174,6 +185,38 @@ export interface BusWorkStatusesOptions {
    * applies. Implies the claims join for the same reason `--open` does.
    */
   claimable?: true;
+  /**
+   * When set, keep only rows whose newest retained `work.result` citation
+   * carries this `WORK_RESULT_OUTCOMES` member — the same outcome match
+   * `work feed --result` applies to a feed job's `result` citation,
+   * extended to the durable registry: a feed-forgotten job's dispatch can
+   * still have reported an outcome the retained store proves. The match
+   * reads each job's newest result in cursor order — the same citation
+   * the feed records — never live holds, so it implies the retained-
+   * envelope citation join (one `scanBusInbox` read beside the
+   * coordination store) exactly like `--claims` implies the holds join.
+   * A row with no retained result citation never matches: unknown stays
+   * out of a positive filter, never counted as any outcome. The value is
+   * a `WORK_RESULT_OUTCOMES` member; anything else answers `invalid`.
+   */
+  result?: string;
+  /**
+   * When true, keep only rows whose newest retained `work.result`
+   * citation reports a terminal outcome (`complete`/`failed`) NEWER than
+   * the row's last recorded status move while the row still reads
+   * non-terminal — the same `busWorkDivergedResult` verdict `work feed
+   * --diverged`, `claim list --diverged`, `claim-next --diverged`,
+   * `work mine`'s jobs/announced markers and the unified inbox's
+   * reconciliation items share, applied to the registry rows the feed no
+   * longer projects: the dispatch already answered and only the
+   * announcer can post the `work.status` that reconciles it. Implies the
+   * same citation join `result` does. The verdict is evidence only — it
+   * moves no status and grants no authority — and under partial retained
+   * coverage (`results.skipped > 0`) a skipped row could have held a
+   * newer report, so the answer is a proven floor the count qualifies,
+   * the same convention every sibling bus read keeps.
+   */
+  diverged?: true;
 }
 
 /** The statuses registry's own row bound — a page can cover the whole table. */
@@ -201,6 +244,18 @@ export interface BusWorkStatusRow extends WorkStatusView {
   heldKeys?: string[] | null;
   /** Present only on open-status rows when the read joined claims: true — a declared key is provably free; false — every declared key is provably held; null — coverage cannot prove either way. */
   claimable?: boolean | null;
+  /** Present only when the read joined retained `work.result` citations and the job has one: the newest result report in cursor order — the same citation a feed job's `result` carries. */
+  result?: WorkFeedResultCitation;
+  /** Present only when the read joined retained `work.result` citations and the `busWorkDivergedResult` verdict holds: the newest terminal result is newer than the row's last status move while the row still reads non-terminal — the `work feed --diverged` marker applied to the durable registry. */
+  diverged?: true;
+}
+
+/** The retained-envelope citation join's coverage report — present only when `result`/`diverged` was given. */
+export interface BusWorkStatusesResults {
+  /** `missing` is a verified-empty retained store, `available` rows were scanned; `unavailable` never reaches an ok result since the filtered question cannot be proven. */
+  source: 'missing' | 'available';
+  /** Damaged retained rows the citation scan skipped — a skipped row could have held a newer report, so every result/divergence verdict is a proven floor the count qualifies. */
+  skipped: number;
 }
 
 export type BusWorkStatusesResult =
@@ -210,6 +265,8 @@ export type BusWorkStatusesResult =
       holder?: BusWorkStatusesOwnerMatch;
       /** Present only when the read joined claims: the live coordination holds blocking listed rows' declared claim keys — `source` is the same store state the statuses report (`missing` verified-empty, `available` rows listed; `unavailable` never reaches an ok result since statuses share the store), `truncated` marks the `BUS_WORK_HOLDS_MAX` cut. */
       claims?: BusWorkFeedClaims;
+      /** Present only when `result`/`diverged` was given: the retained-envelope citation join's coverage — `source` and the damaged-row `skipped` count, so a partial scan is never passed off as complete. */
+      results?: BusWorkStatusesResults;
       /** Rows the filters kept before a `limit` page — present only when `limit` was given. */
       matched?: number;
       /** Matched rows beyond the shown page — present only when `limit` was given. */
@@ -228,6 +285,37 @@ function busWorkStatusRowContains(row: WorkStatusView, needle: string): boolean 
     busReadContainsMatch(row.repo, needle) ||
     busReadContainsMatch(row.status, needle) ||
     row.claimKeys.some(key => busReadContainsMatch(key, needle));
+}
+
+/**
+ * The newest retained `work.result` citation per job id, indexed from a
+ * cursor-ordered `scanBusInbox` read — the same citation
+ * `projectBusWorkFeed` records on a feed job's `result` field, rebuilt
+ * here so the durable registry can ask the divergence and outcome
+ * questions of jobs the feed no longer projects. Only schema-valid
+ * `work.result` bodies index; anything else — a malformed body, another
+ * kind — is ignored exactly like the feed's projection ignores it. Rows
+ * arrive cursor-ordered and the newest cursor wins, matching the feed's
+ * own cursor-not-clock rule; the guard keeps the largest cursor seen so
+ * an out-of-order row can never displace a newer citation.
+ */
+function busWorkResultCitationIndex(rows: readonly BusInboxReceipt[]): Map<string, WorkFeedResultCitation> {
+  const citations = new Map<string, { cursor: number; citation: WorkFeedResultCitation }>();
+  for (const row of rows) {
+    const body: unknown = row.envelope.body;
+    if (body === null || typeof body !== 'object' || Array.isArray(body) ||
+        (body as { kind?: unknown }).kind !== 'work.result') continue;
+    const parsed = workResultBodySchema.safeParse(body);
+    if (!parsed.success) continue;
+    const outcome: WorkResultOutcome = parsed.data.outcome;
+    const previous = citations.get(parsed.data.jobId);
+    if (previous !== undefined && previous.cursor >= row.cursor) continue;
+    citations.set(parsed.data.jobId, { cursor: row.cursor, citation: {
+      id: row.envelope.id, from: row.envelope.from, outcome,
+      ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
+      receivedAt: row.receivedAt } });
+  }
+  return new Map([...citations].map(([jobId, entry]) => [jobId, entry.citation]));
 }
 
 export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWorkStatusesResult {
@@ -257,6 +345,10 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
   if (before !== undefined && (!Number.isSafeInteger(before) || before < 0)) return { status: 'invalid', asOf };
   const limit = options.limit;
   if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > BUS_WORK_STATUSES_LIMIT_MAX)) {
+    return { status: 'invalid', asOf };
+  }
+  const resultOutcome = options.result;
+  if (resultOutcome !== undefined && !(WORK_RESULT_OUTCOMES as readonly string[]).includes(resultOutcome)) {
     return { status: 'invalid', asOf };
   }
   const listed = listCoordination(options.root, now);
@@ -384,6 +476,36 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
       (options.claimable !== true || row.claimable === true) &&
       (holderJobs === undefined || holderJobs.has(row.jobId)));
   }
+  // `result`/`diverged` join the retained `work.result` citations the feed
+  // projects — one `scanBusInbox` read over the same root — so the durable
+  // registry answers the outcome questions for jobs whose post/status
+  // receipts already rolled off feed retention. `unavailable` means the
+  // citation scan could not complete: the filtered question is unproven,
+  // so the whole read reports unavailable rather than a statuses list
+  // that silently ignored the filter — the same honesty `claim list
+  // --diverged` keeps when its feed read cannot complete. `missing` is a
+  // verified-empty retained store: no row can carry a citation, so the
+  // filters honestly match nothing. The join annotates every surviving
+  // row with its newest citation and divergence verdict before the
+  // filters apply, so `matched`/`omitted` count them like every other
+  // filter, and `results.skipped` qualifies a partial scan the same way
+  // `claims.truncated` qualifies a partial hold set.
+  let results: BusWorkStatusesResults | undefined;
+  if (resultOutcome !== undefined || options.diverged === true) {
+    const scan = scanBusInbox({ root: options.root, now: () => now });
+    if (scan.source === 'unavailable') return { status: 'unavailable', asOf };
+    const citations = busWorkResultCitationIndex(scan.rows);
+    results = { source: scan.source, skipped: scan.skipped };
+    annotated = annotated.map(row => {
+      const citation = citations.get(row.jobId);
+      const diverged = busWorkDivergedResult(citation, row.status, row.updatedAt);
+      return { ...row,
+        ...(citation === undefined ? {} : { result: citation }),
+        ...(diverged ? { diverged: true as const } : {}) };
+    }).filter(row =>
+      (resultOutcome === undefined || row.result?.outcome === resultOutcome) &&
+      (options.diverged !== true || row.diverged === true));
+  }
   // The page bound applies last, over the fully filtered list, so `matched`/
   // `omitted` count exactly what the other filters kept — the same
   // honest-truncation pair `claim list --limit` reports.
@@ -398,6 +520,7 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
     { ...claims, holds: claims.holds.filter(hold => shown.has(hold.jobId)) };
   return { status: 'ok', source: listed.source, statuses: page.statuses, asOf,
     ...(resultClaims === undefined ? {} : { claims: resultClaims }),
+    ...(results === undefined ? {} : { results }),
     ...(page.matched === undefined ? {} : { matched: page.matched, omitted: page.omitted }),
     ...(ownerMatch === undefined ? {} : { owner: ownerMatch }),
     ...(excludeOwnerMatch === undefined ? {} : { excludeOwner: excludeOwnerMatch }),

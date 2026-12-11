@@ -1991,7 +1991,8 @@ invalid clock still answers `unavailable`, never an invented feed.
 `phm agents bus work statuses [--job <id>] [--owner <agent>]
 [--exclude-owner <agent>] [--holder <agent>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>]
 [--provider <p>] [--repo <owner/name>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
-[--contains <text>] [--claims] [--open] [--claimable] [--limit <1-512>] [--frame <cli>]` reads the durable
+[--contains <text>] [--claims] [--open] [--claimable]
+[--result <reserved|admitted|complete|failed>] [--diverged] [--limit <1-512>] [--frame <cli>]` reads the durable
 per-job status registry back — the coordination `statuses` table every
 accepted `work.status` post writes through `setWorkStatus`, one row per
 job id holding the last recorded status, announcer owner, provider, repo
@@ -2056,14 +2057,41 @@ only `queued`/`rescheduled` rows still declaring claim scope and
 same candidate rules `work feed --open`/`--claimable` apply, both implying
 the claims join so the coverage verdict is real — so "which durable-status
 jobs are still open for a worker / provably claimable" is one filtered
-read. `source` stays
+read. `--result` keeps only rows whose newest retained `work.result`
+citation carries that one `WORK_RESULT_OUTCOMES` outcome and `--diverged`
+keeps only rows whose newest retained terminal (`complete`/`failed`)
+result citation postdates the row's last recorded status move while the
+row still reads non-terminal — the same outcome match `work feed
+--result` and the same `busWorkDivergedResult` verdict `work feed
+--diverged`, `claim list --diverged`, `claim-next --diverged`, `work
+mine`'s jobs/announced markers and the unified inbox's reconciliation
+items share, applied to the registry rows the feed no longer projects,
+so "which feed-forgotten jobs reported an outcome" and "which reported
+one but were never reconciled into a status" are each one filtered read
+on the durable registry even after the job's own post and status
+receipts have rolled off. Both imply the retained-citation join — one
+`tolerant scanBusInbox` read over the same root, cursor-ordered so the
+newest report wins even when receipt clocks move backwards — annotate
+each surviving row with its newest `result` citation (the same
+`{id, from, outcome, reason?, receivedAt}` evidence a feed job carries)
+and `diverged` marker, and report `results:{source,skipped}` coverage:
+`missing` is a verified-empty retained store (the filters honestly
+match nothing), `skipped` counts damaged retained rows the tolerant
+scan dropped so a partial scan never passes as complete, and an
+`unavailable` citation scan answers `unavailable` for the whole read —
+the filtered question is unprovable, never a silently unfiltered page.
+A row with no retained result citation never matches `--result`, and a
+non-terminal outcome (`reserved`/`admitted`) never diverges — unknown
+stays out of a positive filter. The verdict is evidence only: it moves
+no status and grants no authority — only the announcer's next
+`work.status` reconciles the row. `source` stays
 honest —
 `missing` is a verified-empty table, `unavailable` means statuses are
 unknown, never an invented empty registry. `fleet_work_statuses` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_statuses` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkStatuses` projection
 off one shared parser — `job`/`owner`/`excludeOwner`/`holder`/`status`/`provider`/
-`repo`/`key`/`since`/`before`/`contains`/`claims`/`open`/`claimable`/`limit` the same filters under
+`repo`/`key`/`since`/`before`/`contains`/`claims`/`open`/`claimable`/`result`/`diverged`/`limit` the same filters under
 the same
 validation — so an MCP-connected agent answers "what status did job X
 last report" on either surface after the feed's retained envelopes roll

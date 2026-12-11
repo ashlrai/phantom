@@ -30,6 +30,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { callNativeTool, listNativeTools, nativeToolSafety } from '../src/core/mcp-native.js';
 import { acquireCoordination, setWorkStatus } from '../src/core/agents/claim-store.js';
 import { registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
+import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
+import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
+import type { WorkResultOutcome } from '../src/core/agents/bus-v2-schema.js';
 
 const NAME = 'ashlr_agent_bus_work_statuses';
 const NOW = 1_800_000_000_000;
@@ -61,14 +64,29 @@ function record(jobId: string, over: Partial<Parameters<typeof setWorkStatus>[0]
   expect(res.status).toBe('acquired');
 }
 
+let resultSeq = 0;
+/** Append one retained `work.result` receipt at a controlled receivedAt into the server-owned fleet root. */
+function workResult(jobId: string, outcome: WorkResultOutcome, receivedAt: number): void {
+  const envelope: BusEnvelope = {
+    id: `result-${++resultSeq}`, from: 'agent:worker', to: 'leaders', priority: 'P2', ttl: 600_000,
+    body: { kind: 'work.result', jobId, claimKey: `queue:${jobId}`,
+      queueId: 'peer-work-0123456789abcdef0123456789abcdef',
+      receiptId: 'pw-0123456789abcdef0123456789abcdef', outcome },
+  };
+  expect(appendBusInbox(envelope, { root: fleetRoot, now: () => receivedAt }).status).toBe('posted');
+}
+
 interface StatusesPage {
   status?: string;
   source: string;
   statuses: { jobId: string; owner: string; provider: string; repo: string;
     claimKeys: string[]; status: string; updatedAt: number;
-    freeKeys?: string[] | null; heldKeys?: string[] | null; claimable?: boolean | null }[];
+    freeKeys?: string[] | null; heldKeys?: string[] | null; claimable?: boolean | null;
+    result?: { id: string; from: string; outcome: string; reason?: string; receivedAt: number };
+    diverged?: true }[];
   claims?: { source: string; holds: { jobId: string; claimKey: string; owner: string;
     leaseUntil: number; origin: string; sourceId: string }[]; truncated: boolean };
+  results?: { source: string; skipped: number };
   matched?: number;
   omitted?: number;
   owner?: { ref: string; identity: string | null; registry: string };
@@ -109,7 +127,8 @@ describe('ashlr_agent_bus_work_statuses registration', () => {
         status: { type: 'string' }, provider: { type: 'string' }, repo: { type: 'string' },
         key: { type: 'string' },
         since: { type: 'string' }, before: { type: 'string' },
-        contains: { type: 'string' }, claims: { type: 'boolean' }, limit: { type: 'integer' },
+        contains: { type: 'string' }, claims: { type: 'boolean' },
+        result: { type: 'string' }, diverged: { type: 'boolean' }, limit: { type: 'integer' },
       },
     });
   });
@@ -130,6 +149,8 @@ describe('ashlr_agent_bus_work_statuses argument gates', () => {
       { before: 5 }, { before: 'bogus' }, { before: null }, { before: '' },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 }, { contains: null },
       { claims: 'yes' }, { claims: 1 }, { claims: 0 }, { claims: null }, { claims: {} },
+      { result: 'bogus' }, { result: 'COMPLETE' }, { result: 5 }, { result: null }, { result: {} },
+      { diverged: 'yes' }, { diverged: 1 }, { diverged: 0 }, { diverged: null }, { diverged: {} },
       { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 513 },
     ];
     for (const args of bad) {
@@ -306,6 +327,29 @@ describe('ashlr_agent_bus_work_statuses read', () => {
     expect((await read({ holder: 'nobody' })).statuses).toEqual([]);
     expect((await read({ holder: 'fake-holder', status: 'done' })).statuses.map(row => row.jobId))
       .toEqual(['RQ-DONE']);
+  });
+
+  it('joins retained work.result citations under result/diverged like the CLI read', async () => {
+    record('RQ-DIVERGED', { status: 'running', updatedAt: NOW - 50_000 });
+    workResult('RQ-DIVERGED', 'complete', NOW - 10_000);
+    record('RQ-DONE', { status: 'done', updatedAt: NOW - 50_000 });
+    workResult('RQ-DONE', 'failed', NOW - 10_000);
+    record('RQ-SILENT', { status: 'running', updatedAt: NOW - 50_000 });
+
+    const diverged = await read({ diverged: true });
+    expect(diverged.statuses.map(row => row.jobId)).toEqual(['RQ-DIVERGED']);
+    expect(diverged.statuses[0]).toMatchObject({ diverged: true,
+      result: { outcome: 'complete', receivedAt: NOW - 10_000, from: 'agent:worker' } });
+    expect(diverged['results']).toMatchObject({ source: 'available', skipped: 0 });
+
+    const failed = await read({ result: 'failed' });
+    expect(failed.statuses.map(row => row.jobId)).toEqual(['RQ-DONE']);
+    expect(failed.statuses[0]).toMatchObject({ result: { outcome: 'failed' } });
+    expect(failed.statuses[0]).not.toHaveProperty('diverged');
+    // A well-formed outcome nothing reported is an honest empty page.
+    expect((await read({ result: 'admitted' })).statuses).toEqual([]);
+    // The filters compose with the rest of the grammar.
+    expect((await read({ diverged: true, status: 'done' })).statuses).toEqual([]);
   });
 
   it('keeps unavailable honest — a damaged registry never reads as an empty list', async () => {

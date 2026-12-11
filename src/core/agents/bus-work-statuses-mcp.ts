@@ -23,7 +23,19 @@
  * job's declared scope still answers who holds it and whether any key
  * stays provably free: the result then carries `claims:{source,holds,
  * truncated}` and open-status rows report the feed's `freeKeys`/
- * `heldKeys`/`claimable` per-key coverage.
+ * `heldKeys`/`claimable` per-key coverage. `result` and `diverged`
+ * extend the same join idea to the retained `work.result` citations the
+ * feed projects: `result` keeps rows whose newest retained result
+ * citation carries that one WORK_RESULT_OUTCOMES outcome and
+ * `diverged` keeps rows whose newest retained terminal result
+ * postdates the last status move while the row still reads
+ * non-terminal — the `busWorkDivergedResult` verdict the feed, claim
+ * list, claim-next, work mine and the unified inbox share — so "which
+ * feed-forgotten jobs reported an outcome but were never reconciled"
+ * is one filtered read on the durable registry; both imply the
+ * retained-citation join, annotate each surviving row with its newest
+ * citation and divergence verdict, and report `results:{source,skipped}`
+ * coverage.
  *
  * Served twice off this one implementation: `fleet_work_statuses` on the
  * isolated phantom-fleet server (through the `src/mcp/fleet-work-statuses.ts`
@@ -66,7 +78,7 @@ import {
 import { BUS_READ_CONTAINS_MAX } from './bus-unified.js';
 import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { parseSince } from '../fleet/agent-messages.js';
-import { parseClaimKey, providerSchema, WORK_STATUSES } from './bus-v2-schema.js';
+import { parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES } from './bus-v2-schema.js';
 
 /** The claim store's own owner-label bound — printable ASCII, 1–256 chars. */
 const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
@@ -74,7 +86,7 @@ const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 /** The printable routing-label bound feed job ids share — 1–128 chars. */
 const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_STATUSES_KEYS = new Set(['job', 'owner', 'excludeOwner', 'holder', 'status', 'provider', 'repo', 'key', 'since', 'before', 'contains', 'claims', 'open', 'claimable', 'limit']);
+const WORK_STATUSES_KEYS = new Set(['job', 'owner', 'excludeOwner', 'holder', 'status', 'provider', 'repo', 'key', 'since', 'before', 'contains', 'claims', 'open', 'claimable', 'result', 'diverged', 'limit']);
 
 export interface AgentBusWorkStatusesArgs {
   /** Keep only the row recorded for this exact job id. */
@@ -105,6 +117,10 @@ export interface AgentBusWorkStatusesArgs {
   open?: boolean;
   /** Keep only rows whose `claimable` verdict is provably true — the same `work statuses --claimable`/`work feed --claimable` rule; implies the claims join. */
   claimable?: boolean;
+  /** Keep only rows whose newest retained `work.result` citation carries this `WORK_RESULT_OUTCOMES` member — the same `work statuses --result`/`work feed --result` outcome match on the durable registry; implies the retained-citation join and reports `results` coverage. */
+  result?: string;
+  /** Keep only rows whose newest retained terminal `work.result` citation postdates the last status move while the row still reads non-terminal — the same `work statuses --diverged`/`work feed --diverged` reconciliation verdict on the durable registry; implies the retained-citation join and reports `results` coverage. */
+  diverged?: boolean;
   /** Keep only the first rows of the filtered order — newest `updatedAt` first — and report `matched`/`omitted`; the same page bound `work statuses --limit` applies. */
   limit?: number;
 }
@@ -207,6 +223,16 @@ export function parseAgentBusWorkStatusesArgs(args: Record<string, unknown>): Ag
     if (typeof claimable !== 'boolean') return null;
     if (claimable) parsed.claimable = true;
   }
+  const result = args.result;
+  if (result !== undefined) {
+    if (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
+    parsed.result = result;
+  }
+  const diverged = args.diverged;
+  if (diverged !== undefined) {
+    if (typeof diverged !== 'boolean') return null;
+    if (diverged) parsed.diverged = true;
+  }
   const limit = args.limit;
   if (limit !== undefined) {
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > BUS_WORK_STATUSES_LIMIT_MAX) return null;
@@ -262,6 +288,8 @@ export async function readAgentBusWorkStatuses(
     ...(args.claims === undefined ? {} : { claims: args.claims }),
     ...(args.open === true ? { open: true as const } : {}),
     ...(args.claimable === true ? { claimable: true as const } : {}),
+    ...(args.result === undefined ? {} : { result: args.result }),
+    ...(args.diverged === true ? { diverged: true as const } : {}),
     ...(args.limit === undefined ? {} : { limit: args.limit }),
   });
   return {
