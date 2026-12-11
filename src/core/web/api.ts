@@ -2515,8 +2515,36 @@ export async function handleApi(
     // class; POST /api/needs-you/resolve {dryRun?} resolves auto items only and
     // is gated like every dispatch mutation.
     if (path === '/api/needs-you' && method === 'GET') {
-      const { listNeedsYou, readNeedsYouAudit } = await import('../needs-you/index.js');
-      sendJson(res, 200, { ...listNeedsYou(), audit: readNeedsYouAudit().slice(-50) });
+      const { listNeedsYou, NEEDS_YOU_LIMIT_MAX, needsYouContains, readNeedsYouAudit } = await import('../needs-you/index.js');
+      // Optional item filters mirror `phm needs-you`'s list flags and compose
+      // conjunctively; counts still report the unfiltered open totals. No
+      // params means the unfiltered read, byte-identical to before.
+      const params = new URL(req.url ?? '', 'http://localhost').searchParams;
+      const cls = params.get('class');
+      const contains = params.get('contains');
+      const id = params.get('id');
+      const limitRaw = params.get('limit');
+      let filter: import('../needs-you/index.js').NeedsYouListFilter | undefined;
+      if (cls !== null || contains !== null || id !== null || limitRaw !== null) {
+        filter = {};
+        if (cls === 'hard_limit' || cls === 'auto') filter.cls = cls;
+        else if (cls !== null) { sendJson(res, 400, { error: "class must be hard_limit or auto" }); return true; }
+        if (contains !== null) {
+          const needle = needsYouContains(contains);
+          if (needle === null || needle === undefined) { sendJson(res, 400, { error: 'contains must be non-empty text of at most 512 characters' }); return true; }
+          filter.contains = needle;
+        }
+        if (id !== null) {
+          if (id.trim() === '' || id.length > 128) { sendJson(res, 400, { error: 'id must be a non-empty label of at most 128 characters' }); return true; }
+          filter.id = id;
+        }
+        if (limitRaw !== null) {
+          const n = /^\d+$/.test(limitRaw) ? Number(limitRaw) : NaN;
+          if (!(n >= 1 && n <= NEEDS_YOU_LIMIT_MAX)) { sendJson(res, 400, { error: `limit must be an integer from 1 to ${NEEDS_YOU_LIMIT_MAX}` }); return true; }
+          filter.limit = n;
+        }
+      }
+      sendJson(res, 200, { ...listNeedsYou({}, filter), audit: readNeedsYouAudit().slice(-50) });
       return true;
     }
     if (path === '/api/needs-you/resolve' && method === 'POST') {
