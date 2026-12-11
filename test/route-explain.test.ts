@@ -39,6 +39,23 @@ it('explains bounded posture evidence, falls back to routing inputs, and keeps i
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+it('answers --help and -h with usage and exit 0 while bare or unknown verbs still refuse', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    for (const args of [['--help'], ['-h'], ['seats', '--help'], ['shadow', 'eval', '-h'], ['explain', '--help']]) {
+      expect(await cmdRoute(args), args.join(' ')).toBe(0);
+    }
+    expect(log.mock.calls.at(-1)![0]).toContain('Usage: phm route explain');
+    expect(error).not.toHaveBeenCalled();
+    log.mockClear();
+    for (const args of [[], ['bogus'], ['explain', '--bogus']]) {
+      expect(await cmdRoute(args), args.join(' ') || '(bare)').toBe(2);
+    }
+    expect(error.mock.calls.at(-1)![0]).toContain('Usage: phm route explain');
+  } finally { log.mockRestore(); error.mockRestore(); }
+});
+
 it('explains a job mode and its spending evidence through the real JSON CLI without model calls', async () => {
   const root = await mkdtemp(join(tmpdir(), 'mode-explain-'));
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
