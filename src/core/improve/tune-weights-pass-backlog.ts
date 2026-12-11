@@ -14,12 +14,13 @@
  * live route decide requests, so recorded proposals accrue the
  * prospective matched evidence a learned-weight promotion gate
  * requires. Until tune-weights-pass-journal.ts its whole {state,
- * ledgerState, journalState, cohorts, weightsProposed, appended,
- * deduplicated} result was returned to the tick wrapper and dropped
- * except for the ok/degraded/skipped verdict the tick ledger kept —
- * and the sync's catch discarded its error text, so a dark outcome
- * fold, an unverifiable weights journal blocking every append, or a
- * starved cohort fold looked identical to a healthy pass over an
+ * ledgerState, journalState, sources, cohorts, weightsProposed,
+ * appended, deduplicated} result was returned to the tick wrapper and
+ * dropped except for the ok/degraded/skipped verdict the tick ledger
+ * kept — and the sync's catch discarded its error text, so a dark
+ * outcome fold, an unverifiable weights journal blocking every
+ * append, a degraded side-ledger join inflating the merge evidence,
+ * or a starved cohort fold looked identical to a healthy pass over an
  * unchanged evidence window.
  * appendTuneWeightsPass now writes one bounded {v:1, at, state,
  * signals[], detail} row per completed pass to
@@ -80,10 +81,15 @@ import {
   TUNE_WEIGHTS_PASS_MAX_DETAIL_CHARS,
   TUNE_WEIGHTS_PASS_MAX_SIGNALS,
 } from './tune-weights-pass-journal.js';
+import {
+  TUNE_WEIGHTS_ADVERSE_SOURCE_STATES,
+  TUNE_WEIGHTS_SOURCE_NAMES,
+  type TuneWeightsSourceName,
+} from '../router/tune-weight-sources.js';
 
-/** Items one call may emit; the signal space is bounded by the writer's vocabulary. */
-export const TUNE_WEIGHTS_SYNC_BACKLOG_MAX_ITEMS = 8;
-const TUNE_WEIGHTS_SYNC_ITEM_HARD_MAX = 16;
+/** Items one call may emit; the signal space is bounded by the writer's vocabulary (two primary cells, sixteen side sources, pass-level keys). */
+export const TUNE_WEIGHTS_SYNC_BACKLOG_MAX_ITEMS = 12;
+const TUNE_WEIGHTS_SYNC_ITEM_HARD_MAX = 24;
 /** A signal cell emits only at this many adverse rows inside the window... */
 export const TUNE_WEIGHTS_SYNC_MIN_PASSES = 3;
 /** ...across at least this many distinct UTC days. */
@@ -115,15 +121,32 @@ const TUNE_WEIGHTS_SYNC_FUTURE_SKEW_MS = 60_000;
 
 const PASS_STATES: ReadonlySet<string> = new Set(['ok', 'degraded', 'error']);
 
-/** The two ledger cells the writer's src-<name>-<state> signals name. */
-type SourceName = 'ledger' | 'journal';
+/**
+ * The src-<name>-<state> vocabulary: 'ledger' and 'journal' are the
+ * pass's two primary source cells (the jobs-ledger read behind the
+ * cohorts and the weights journal gating every append); the sixteen
+ * TuneWeightsSourceName entries are the side sources the fold joins —
+ * enrichment and verdict evidence behind the cohort tallies, never
+ * the fold's fact producers.
+ */
+type SourceName = 'ledger' | 'journal' | TuneWeightsSourceName;
 
-const SOURCE_NAMES: readonly SourceName[] = ['ledger', 'journal'];
+const SOURCE_NAMES: readonly SourceName[] = ['ledger', 'journal', ...TUNE_WEIGHTS_SOURCE_NAMES];
 
-/** Per-source read states the writer signals on — the vocabulary src-<name>-<state> draws from. */
+/**
+ * Per-source read states the writer signals on — the vocabulary
+ * src-<name>-<state> draws from. The two primary cells keep their own
+ * sets ('missing' is dark evidence there); every side source shares
+ * the writer's adverse-state set — 'missing' on a side ledger is a
+ * designed absence (the channel may simply have no evidence yet) and
+ * never parses as a recurring cell.
+ */
 const SOURCE_STATES: Record<SourceName, ReadonlySet<string>> = {
   ledger: new Set(['missing', 'unreadable', 'not-file', 'too-large']),
   journal: new Set(['unreadable', 'not-file', 'too-large']),
+  ...Object.fromEntries(
+    TUNE_WEIGHTS_SOURCE_NAMES.map((name) => [name, TUNE_WEIGHTS_ADVERSE_SOURCE_STATES]),
+  ) as Record<TuneWeightsSourceName, ReadonlySet<string>>,
 };
 
 /** Human-facing names for the pass-level signal keys, used across titles and prompts. */
@@ -140,7 +163,9 @@ const PASS_SIGNAL_LABELS: Record<string, { label: string; title: string }> = {
 
 /**
  * Per-source descriptions for src-<name>-<state> signals: the ledger's
- * path, what evidence it carries, and its short name for titles.
+ * path, what evidence it carries, and its short name for titles. The
+ * sixteen side sources mirror TUNE_WEIGHTS_SOURCE_NAMES — the outcome
+ * fold's evidence block first, then tune's own market/shadow reads.
  */
 const SOURCE_LABELS: Record<SourceName, { path: string; role: string; short: string }> = {
   ledger: {
@@ -153,6 +178,86 @@ const SOURCE_LABELS: Record<SourceName, { path: string; role: string; short: str
     role: 'the proposal journal whose dedup read gates every append — an unreadable or non-file journal makes recorded proposal keys unverifiable, so nothing records while the write boundary is broken',
     short: 'the weights journal',
   },
+  eval: {
+    path: 'eval/passk/lane-scores.json under the ASHLR home',
+    role: 'the eval.lane-scores.v1 projection behind every outcome\'s pass^k — a degraded read nulls passk evidence across all cohorts',
+    short: 'the lane-scores projection',
+  },
+  spend: {
+    path: 'metrics/api-spend.jsonl under the runs dir',
+    role: 'the recorded spend ledger that fills cost_usd where the jobs-ledger cost stayed null',
+    short: 'the api-spend ledger',
+  },
+  market: {
+    path: 'metrics/work-market.jsonl under the runs dir (the outcome fold\'s market join)',
+    role: 'the work-market ledger whose route_decision rows fill market-derived work_class and the per-outcome market verdict fields',
+    short: 'the outcome fold\'s work-market read',
+  },
+  emptyTags: {
+    path: 'metrics/empty-tags.jsonl under the runs dir',
+    role: 'the job.empty-tag.v1 triage ledger — recorded WHY tags for jobs that finished empty',
+    short: 'the empty-tags ledger',
+  },
+  dupcheck: {
+    path: 'metrics/dupcheck.jsonl under the runs dir',
+    role: 'the pre-launch duplicate screen\'s standing decisions and already_done confirmations joined onto member outcomes',
+    short: 'the dupcheck ledger',
+  },
+  mergeEvents: {
+    path: 'metrics/merge-events.jsonl under the runs dir',
+    role: 'the merge-queue check-failure and standing blocker-stage journal joined through each outcome\'s PR claim',
+    short: 'the merge-events ledger',
+  },
+  redMaster: {
+    path: 'metrics/red-master.jsonl under the runs dir',
+    role: 'the merge pipeline\'s red-default-branch incident journal — recorded culprit merges join as breakage evidence',
+    short: 'the red-master journal',
+  },
+  revertLedger: {
+    path: 'improve/revert-outcomes.jsonl under the ASHLR home',
+    role: 'the fleet-reverts scan ledger — recorded reverts mark held merges reverted so merge rates stay honest',
+    short: 'the revert-outcomes ledger',
+  },
+  authority: {
+    path: 'authority/ledger.jsonl under the ASHLR home',
+    role: 'the authority ledger\'s verified evidence index — a broken chain leaves post-break reverts invisible to the merge tallies',
+    short: 'the authority ledger',
+  },
+  reward: {
+    path: 'metrics/reward-signals.jsonl under the ASHLR home',
+    role: 'the reward-signal substrate\'s per-job resolved-outcome rows — verdicts and cost figures the bounded jobs tail dropped',
+    short: 'the reward-signals ledger',
+  },
+  launchCost: {
+    path: 'metrics/launch-cost.jsonl under the runs dir',
+    role: 'the fleet.launch-cost.v1 journal — recorded launch resource peaks joined by launch id',
+    short: 'the launch-cost ledger',
+  },
+  crossReview: {
+    path: 'fleet/cross-review.jsonl under the ASHLR home',
+    role: 'the cross-model review verdict journal — approve/reject evidence joined through standing PR claims',
+    short: 'the cross-review ledger',
+  },
+  reviewSignal: {
+    path: 'devin/review-signals.jsonl under the ASHLR home',
+    role: 'the Devin review-gate observation journal — recorded findings counts joined through standing PR claims',
+    short: 'the review-signals ledger',
+  },
+  jobCost: {
+    path: 'metrics/job-cost-model.jsonl under the runs dir',
+    role: 'the ops-side modeled cost journal — modeled value estimates, never billed spend',
+    short: 'the job-cost-model ledger',
+  },
+  workMarket: {
+    path: 'metrics/work-market.jsonl under the runs dir (tune\'s own bounded-tail read)',
+    role: 'the route_decision attribution fallback the cohort build joins when jobs rows carry no work_class — a dark read can starve cohorts the jobs ledger could have attributed',
+    short: 'tune\'s work-market read',
+  },
+  routeShadow: {
+    path: 'metrics/route.shadow.jsonl under the runs dir',
+    role: 'the route.shadow.v1 advisory evaluations behind each cohort\'s shadow block — recorded shadow_lane picks vs live answers',
+    short: 'the route-shadow ledger',
+  },
 };
 
 const SOURCE_STATE_TEXT: Record<string, string> = {
@@ -160,6 +265,8 @@ const SOURCE_STATE_TEXT: Record<string, string> = {
   unreadable: 'reports \'unreadable\' — a permission, custody or torn-environment failure',
   'not-file': 'reports \'not-file\' — a directory or other non-file sits at the ledger path',
   'too-large': 'reports \'too-large\' — the ledger exceeds the bounded read',
+  broken: 'reports \'broken\' — the authority chain failed verification past a prefix, so post-break reverts stay invisible',
+  degraded: 'reports \'degraded\' — the projection failed its contract checks, so its fields read as unknown',
 };
 
 export interface TuneWeightsSyncPassItemsOptions {
@@ -352,9 +459,9 @@ export function tuneWeightsSyncPassCells(fold: TuneWeightsSyncPassFold): SignalA
 // Items
 // ---------------------------------------------------------------------------
 
-const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-tune-weights-sync.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR), written by appendTuneWeightsPass / appendTuneWeightsPassError in src/core/improve/tune-weights-pass-journal.ts — one {v:1, at, state, signals[], detail} row per completed pass of syncTuneWeights (src/core/router/tune-weights-sync.ts), the daemon\'s tune-weights-sync off-tick job that runs the same tuneRouterWeights fold `phm router tune --apply` performs by hand over the bounded outcome, work-market and route-shadow reads and appends the deduplicated router.weights.v1 proposals to metrics/router-weights.jsonl — the journal the route-shadow-eval-sync\'s tune-weights shadow policy replays against live route decide requests, accruing the prospective matched evidence a learned-weight promotion gate requires — on the self-improvement cadence. Until the journal existed the pass\'s whole result was dropped except for the tick ledger\'s ok/degraded/skipped verdict: a dark outcome fold, an unverifiable weights journal or a starved cohort fold looked identical to a healthy pass over an unchanged evidence window.';
+const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-tune-weights-sync.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR), written by appendTuneWeightsPass / appendTuneWeightsPassError in src/core/improve/tune-weights-pass-journal.ts — one {v:1, at, state, signals[], detail} row per completed pass of syncTuneWeights (src/core/router/tune-weights-sync.ts), the daemon\'s tune-weights-sync off-tick job that runs the same tuneRouterWeights fold `phm router tune --apply` performs by hand over the bounded outcome, work-market and route-shadow reads and appends the deduplicated router.weights.v1 proposals to metrics/router-weights.jsonl — the journal the route-shadow-eval-sync\'s tune-weights shadow policy replays against live route decide requests, accruing the prospective matched evidence a learned-weight promotion gate requires — on the self-improvement cadence. Until the journal existed the pass\'s whole result was dropped except for the tick ledger\'s ok/degraded/skipped verdict: a dark outcome fold, an unverifiable weights journal, a degraded side-ledger join or a starved cohort fold looked identical to a healthy pass over an unchanged evidence window. Each row\'s detail carries the pass\'s tallies plus every side source\'s reported read state (`src=eval:healthy spend:read ...`, `+T` marking a clipped tail), so a degraded join reads differently from a healthy one even before its signal recurs.';
 
-const NO_CHANGE = 'If the condition was a bounded incident the later passes recovered from (the newest retained row no longer carries the signal — this feed only emits while it does), self-improvement was turned off or the daemon stopped (the tune-weights-sync job launches only while selfImprove is armed on the off-tick cadence — deliberate silence writes no rows and is expected, not a failure), the runs dir moved ($ASHLR_RUNS_DIR resolving differently for the daemon process than for this read — a moved dir reads as a missing journal, a clean empty source), the fleet is genuinely idle (for \'empty-cohorts\' verify metrics/jobs.jsonl really has no in-window outcome rows carrying an attributable lane and work class — a quiet fleet and a dialect drift both fold to zero cohorts, so count recognizable cohort-bearing outcomes in the retained tail directly; refused cohorts below min_sample still count as cohorts, so sparse-but-real traffic does not trip this cell), the missing weights journal simply has no evidence yet on this install (first run — the pass appends against the clean empty ledger, a designed absence the writer does not signal), or repairing the cause needs an owner decision (credentials, billing, a protected gate, or the host-pinned dispatcher machinery — report no-change and name the evidence).';
+const NO_CHANGE = 'If the condition was a bounded incident the later passes recovered from (the newest retained row no longer carries the signal — this feed only emits while it does), self-improvement was turned off or the daemon stopped (the tune-weights-sync job launches only while selfImprove is armed on the off-tick cadence — deliberate silence writes no rows and is expected, not a failure), the runs dir moved ($ASHLR_RUNS_DIR resolving differently for the daemon process than for this read — a moved dir reads as a missing journal, a clean empty source), the fleet is genuinely idle (for \'empty-cohorts\' verify metrics/jobs.jsonl really has no in-window outcome rows carrying an attributable lane and work class — a quiet fleet and a dialect drift both fold to zero cohorts, so count recognizable cohort-bearing outcomes in the retained tail directly; refused cohorts below min_sample still count as cohorts, so sparse-but-real traffic does not trip this cell), the missing weights journal simply has no evidence yet on this install (first run — the pass appends against the clean empty ledger, a designed absence the writer does not signal), a missing side ledger simply has no evidence yet either (the eval never ran, no review was recorded, the reaper never fired — \'missing\' on a side source is a designed absence the writer does not signal; only a present-but-broken read signals), or repairing the cause needs an owner decision (credentials, billing, a protected gate, or the host-pinned dispatcher machinery — report no-change and name the evidence).';
 
 /** Split a src- signal into its source name and read state; null for pass-level keys or foreign shapes. */
 function sourceSignalParts(signal: string): { name: SourceName; state: string } | null {
@@ -386,7 +493,9 @@ function signalTitle(signal: string): string {
     const spec = SOURCE_LABELS[parts.name];
     const stateWord = parts.state === 'missing' ? 'missing'
       : parts.state === 'unreadable' ? 'unreadable'
-      : parts.state === 'too-large' ? 'too large' : 'not a regular file';
+      : parts.state === 'too-large' ? 'too large'
+      : parts.state === 'broken' ? 'broken'
+      : parts.state === 'degraded' ? 'degraded' : 'not a regular file';
     return `Tune-weights fold keeps finding ${spec.short} ${stateWord}`.slice(0, MAX_TITLE_CHARS);
   }
   const spec = PASS_SIGNAL_LABELS[signal];
@@ -410,7 +519,7 @@ function signalPrompt(accum: SignalAccum, fold: TuneWeightsSyncPassFold, repo: s
     EVIDENCE,
     '',
     coverage === '' ? '' : `Coverage: ${coverage}.`,
-    `Find why ${signalKindText(accum.signal)} keeps failing: for a 'src-ledger-*' signal reproduce the outcome fold's jobs-ledger read — check the runs dir resolution ($ASHLR_RUNS_DIR else ~/.ashlr-runs for the daemon process vs this read), the metrics/ directory, file ownership and mode (readRouterOutcomes' bounded read refuses symlinks, non-regular files and oversized ledgers — a directory at the path reports 'not-file', a permission or custody failure 'unreadable', an oversized file 'too-large'), and whether the producing fleet jobs are actually landing (count outcome rows under the resolved metrics/jobs.jsonl directly — a persistent 'missing' means either the producer never ran on this install or the runs dir resolves differently for the daemon); for 'src-journal-*' check metrics/router-weights.jsonl the same way — the dedup read is a bounded tail and the writer opens it 0600 O_APPEND|O_NOFOLLOW, so 'unreadable'/'not-file'/'too-large' means the append gate is refusing while computed proposals go unrecorded; for 'empty-cohorts' count recognizable cohort-bearing outcome rows in the retained jobs.jsonl tail — outcomes need an attributable lane and a work class (recorded or market-derived) to form a cohort, so verify metrics/work-market.jsonl route_decision rows still carry work_class and chosen_lane the fold can join; for 'pass-error' find which call threw inside syncTuneWeights — the bounded error text rides the row's detail. A designed absence — a missing weights journal on first run (the pass appends against the clean empty ledger), an unchanged evidence window's dedup hit (appended:0 with deduplicated tallies is the mechanism working), cohorts refused on sparse evidence (below min_sample resolved outcomes or a zero pool merge rate still count as cohorts), self-improvement off — emits no signal and still journals its tallies. If the streak was a bounded incident that no longer reproduces, the newest retained row carries no '${accum.signal}' and this feed would not have emitted; report no-change only if the journal itself shows recovery. ${NO_CHANGE}`,
+    `Find why ${signalKindText(accum.signal)} keeps failing: for a 'src-ledger-*' signal reproduce the outcome fold's jobs-ledger read — check the runs dir resolution ($ASHLR_RUNS_DIR else ~/.ashlr-runs for the daemon process vs this read), the metrics/ directory, file ownership and mode (readRouterOutcomes' bounded read refuses symlinks, non-regular files and oversized ledgers — a directory at the path reports 'not-file', a permission or custody failure 'unreadable', an oversized file 'too-large'), and whether the producing fleet jobs are actually landing (count outcome rows under the resolved metrics/jobs.jsonl directly — a persistent 'missing' means either the producer never ran on this install or the runs dir resolves differently for the daemon); for 'src-journal-*' check metrics/router-weights.jsonl the same way — the dedup read is a bounded tail and the writer opens it 0600 O_APPEND|O_NOFOLLOW, so 'unreadable'/'not-file'/'too-large' means the append gate is refusing while computed proposals go unrecorded; for a 'src-<source>-*' side-source signal reproduce that source's read — the row's detail carries every source's reported state (\`src=eval:healthy spend:read ...\`) and \`phm router tune --json\` prints the same inputs.evidence block, so compare the named cell against a direct read of the ledger path in the signal's own description (the ASHLR-home ledgers resolve under ASHLR_HOME else ~/.ashlr, the runs-dir ledgers under $ASHLR_RUNS_DIR else ~/.ashlr-runs — the same resolution checks apply: symlinks, non-regular files, unstable reads and oversize all refuse; 'broken' is the authority chain's verified-prefix cutoff and 'degraded' is the lane-scores projection failing its contract, neither a tail-read state); for 'empty-cohorts' count recognizable cohort-bearing outcome rows in the retained jobs.jsonl tail — outcomes need an attributable lane and a work class (recorded or market-derived) to form a cohort, so verify metrics/work-market.jsonl route_decision rows still carry work_class and chosen_lane the fold can join; for 'pass-error' find which call threw inside syncTuneWeights — the bounded error text rides the row's detail. A designed absence — a missing weights journal on first run (the pass appends against the clean empty ledger), a missing side ledger with no evidence yet (the eval never ran, no review recorded, the reaper never fired), an unchanged evidence window's dedup hit (appended:0 with deduplicated tallies is the mechanism working), cohorts refused on sparse evidence (below min_sample resolved outcomes or a zero pool merge rate still count as cohorts), self-improvement off — emits no signal and still journals its tallies. If the streak was a bounded incident that no longer reproduces, the newest retained row carries no '${accum.signal}' and this feed would not have emitted; report no-change only if the journal itself shows recovery. ${NO_CHANGE}`,
   ].filter((line) => line !== '').join('\n');
 }
 

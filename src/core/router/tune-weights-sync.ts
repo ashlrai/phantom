@@ -28,7 +28,13 @@
  *     projected down to the tallies this pass reports. Nothing is
  *     synthesized: cohorts below min_sample resolved outcomes are
  *     refused inside the fold, never guessed, and unknown evidence
- *     stays null.
+ *     stays null. The fold's whole join health rides along too: every
+ *     side ledger the outcome fold and tune's own market/shadow reads
+ *     joined reports its read state, so a degraded join (a broken
+ *     revert or authority read inflating held merges, an unreadable
+ *     market ledger dropping cohort attribution) can never pass for a
+ *     healthy fold — the same per-source contract the sibling
+ *     learn-propose pass journals.
  *   - THE JOURNAL GATES THE WRITE. An unreadable, non-file or oversized
  *     router-weights.jsonl cannot prove which proposal keys are already
  *     recorded, so this pass computes the proposals but does not append
@@ -61,11 +67,23 @@ import {
   ROUTER_WEIGHTS_LEDGER_LIMIT,
   ROUTER_WEIGHTS_RELATIVE,
 } from './weights-journal.js';
+import type {
+  TuneWeightsSourceName,
+  TuneWeightsSourceRead,
+} from './tune-weight-sources.js';
 
 /** The fold's own tallies — everything the pass needs from the tune report. */
 export interface TuneWeightsFold {
   /** inputs.outcomes.state — the jobs-ledger read behind the cohorts. */
   outcomesState: LedgerReadState;
+  /**
+   * Per-side-source join states the fold reported — which of the
+   * outcome fold's fourteen side ledgers and tune's own work-market /
+   * route-shadow reads actually reached the cohorts this pass, with
+   * each bounded tail's truncation flag. Absent keys mean the fold
+   * never reported them: unknown stays unknown, never a guessed 'read'.
+   */
+  sources?: Partial<Record<TuneWeightsSourceName, TuneWeightsSourceRead>>;
   /** Cohort count the fold emitted (proposed and refused alike). */
   cohorts: number;
   /** router.weights.v1 proposal rows the fold emitted. */
@@ -86,8 +104,27 @@ async function defaultTuneFold(opts: { runsDir: string; apply: boolean; now?: Da
     apply: opts.apply,
     ...(opts.now !== undefined ? { now: opts.now } : {}),
   });
+  const evidence = report.inputs.evidence;
   return {
     outcomesState: report.inputs.outcomes.state,
+    sources: {
+      eval: { state: evidence.eval, truncated: false },
+      spend: { state: evidence.spend.state, truncated: evidence.spend.truncated },
+      market: { state: evidence.market.state, truncated: evidence.market.truncated },
+      emptyTags: { state: evidence.empty_tags.state, truncated: evidence.empty_tags.truncated },
+      dupcheck: { state: evidence.dupcheck.state, truncated: evidence.dupcheck.truncated },
+      mergeEvents: { state: evidence.merge_events.state, truncated: evidence.merge_events.truncated },
+      redMaster: { state: evidence.red_master.state, truncated: evidence.red_master.truncated },
+      revertLedger: { state: evidence.revert_ledger, truncated: false },
+      authority: { state: evidence.authority, truncated: false },
+      reward: { state: evidence.reward.state, truncated: evidence.reward.truncated },
+      launchCost: { state: evidence.launch_cost.state, truncated: evidence.launch_cost.truncated },
+      crossReview: { state: evidence.cross_review.state, truncated: evidence.cross_review.truncated },
+      reviewSignal: { state: evidence.review_signal.state, truncated: evidence.review_signal.truncated },
+      jobCost: { state: evidence.job_cost.state, truncated: evidence.job_cost.truncated },
+      workMarket: { state: report.inputs.work_market.state, truncated: report.inputs.work_market.truncated },
+      routeShadow: { state: report.inputs.route_shadow.state, truncated: report.inputs.route_shadow.truncated },
+    },
     cohorts: report.cohorts.length,
     weightsProposed: report.weights.length,
     applied: report.applied === null ? null : {
@@ -125,6 +162,13 @@ export interface TuneWeightsSyncResult {
   ledgerState: LedgerReadState | 'not-read';
   /** Weights-journal gate read state; 'not-read' when the pass aborted before it. */
   journalState: LedgerReadState | 'not-read';
+  /**
+   * Per-side-source join states the fold reported (TuneWeightsFold.sources)
+   * — which evidence actually reached the cohorts this pass. Absent when
+   * the pass never reached a reporting fold: unknown stays unknown, never
+   * a guessed all-read map.
+   */
+  sources?: Partial<Record<TuneWeightsSourceName, TuneWeightsSourceRead>>;
   /** Cohort count on the computed fold; null when none was built. */
   cohorts: number | null;
   /** router.weights.v1 proposal rows the fold emitted; null when none was built. */
@@ -197,6 +241,7 @@ export async function syncTuneWeights(opts: TuneWeightsSyncOptions = {}): Promis
     const tallies = {
       ledgerState: folded.outcomesState,
       journalState: journal.state,
+      sources: folded.sources,
       cohorts: folded.cohorts,
       weightsProposed: folded.weightsProposed,
       appended,
