@@ -117,6 +117,7 @@ describe('ashlr_agent_bus_stream registration', () => {
         groupTopic: { type: 'string' },
         job: { type: 'string' },
         key: { type: 'string' },
+        repo: { type: 'string' },
         priority: { enum: ['P0', 'P1', 'P2', 'P3'] },
         thread: { type: 'string' },
         since: { type: 'string' },
@@ -167,7 +168,7 @@ describe('parseAgentBusStreamArgs', () => {
   it('maps every raw-stream filter onto the BusFollowRequest fields', () => {
     const parsed = parseAgentBusStreamArgs({
       durationMs: 2_000, after: 3, intervalMs: 100,
-      to: 'agent:planner', channel: 'ops', groupTopic: 'general', job: 'RQ-9', key: 'repo:org/repo',
+      to: 'agent:planner', channel: 'ops', groupTopic: 'general', job: 'RQ-9', key: 'repo:org/repo', repo: 'org/repo',
       from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P1', thread: 't-1',
       since: '1800000000000', before: '1700000000000',
@@ -176,7 +177,7 @@ describe('parseAgentBusStreamArgs', () => {
     });
     expect(parsed).toMatchObject({
       after: 3, durationMs: 2_000, intervalMs: 100,
-      to: 'agent:planner', channel: 'ops', groupTopic: 'general', job: 'RQ-9', key: 'repo:org/repo',
+      to: 'agent:planner', channel: 'ops', groupTopic: 'general', job: 'RQ-9', key: 'repo:org/repo', repo: 'org/repo',
       from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P1', thread: 't-1',
       since: 1800000000000, before: 1700000000000,
@@ -222,6 +223,8 @@ describe('parseAgentBusStreamArgs', () => {
       { durationMs: 1, to: 'has space' }, { durationMs: 1, from: '' }, { durationMs: 1, excludeFrom: 5 },
       { durationMs: 1, with: 'has space', to: 'agent:a' }, { durationMs: 1, job: 'has space' },
       { durationMs: 1, key: 'bogus' }, { durationMs: 1, key: 'repo:bad' }, { durationMs: 1, key: '' }, { durationMs: 1, key: 5 },
+      { durationMs: 1, repo: 'bogus' }, { durationMs: 1, repo: 'has space' }, { durationMs: 1, repo: 'org/repo/extra' },
+      { durationMs: 1, repo: '' }, { durationMs: 1, repo: 5 },
       { durationMs: 1, thread: 'has space' }, { durationMs: 1, thread: '' },
       { durationMs: 1, priority: 'P9' }, { durationMs: 1, result: 'bogus' },
       { durationMs: 1, channel: 'Bad Channel!' }, { durationMs: 1, groupTopic: 'Bad!' },
@@ -274,7 +277,7 @@ describe('readAgentBusStream', () => {
     };
     await readAgentBusStream(parseAgentBusStreamArgs({
       durationMs: 1_000,
-      to: 'agent:planner', channel: 'ops', groupTopic: 'general', job: 'RQ-1', key: 'repo:org/repo',
+      to: 'agent:planner', channel: 'ops', groupTopic: 'general', job: 'RQ-1', key: 'repo:org/repo', repo: 'org/repo',
       from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P0', thread: 't-9', since: '1800000000000', before: '1700000000000',
       contains: 'Parser Fix', id: 'm-9', inReplyTo: 'm-0',
@@ -282,7 +285,7 @@ describe('readAgentBusStream', () => {
     })!, { follow });
     expect(seenRequest).toMatchObject({
       durationMs: 1_000,
-      to: 'agent:planner', channel: 'ops', groupTopic: 'general', job: 'RQ-1', key: 'repo:org/repo',
+      to: 'agent:planner', channel: 'ops', groupTopic: 'general', job: 'RQ-1', key: 'repo:org/repo', repo: 'org/repo',
       from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P0', thread: 't-9', since: 1800000000000, before: 1700000000000,
       contains: 'parser fix', id: 'm-9', inReplyTo: 'm-0',
@@ -439,6 +442,7 @@ describe('ashlr_agent_bus_stream read', () => {
     post('m-proto', { to: 'fleet.deploy', body: { protocol: { version: 1, kind: 'task', topic: 'fleet.deploy' }, text: 'ship it' } });
     post('m-claim', { body: { kind: 'work.post', jobId: 'job-claim', title: 'x', claimKeys: ['repo:org/repo'] } });
     post('m-other-claim', { body: { kind: 'work.post', jobId: 'job-other', title: 'y', claimKeys: ['repo:other/repo'] } });
+    post('m-own-repo', { body: { kind: 'work.post', jobId: 'job-own', title: 'z', repo: 'Org/Repo' } });
 
     const byResult = payload(await callNativeTool(NAME, { durationMs: 200, result: 'failed' }));
     const resultRecords = byResult['records'] as { envelope: { id: string } }[];
@@ -463,6 +467,14 @@ describe('ashlr_agent_bus_stream read', () => {
     const byKey = payload(await callNativeTool(NAME, { durationMs: 200, key: 'repo:org/repo' }));
     const keyRecords = byKey['records'] as { envelope: { id: string } }[];
     expect(keyRecords.map(record => record.envelope.id)).toEqual(['m-claim']);
+
+    // `repo` keeps bodies that provably scope to the owner/name slug — the
+    // claim-keyed post and the post naming the repo on its own field, whose
+    // slug matches case-insensitively; the other-repo post and every
+    // repo-less body stay out.
+    const byRepo = payload(await callNativeTool(NAME, { durationMs: 200, repo: 'org/repo' }));
+    const repoRecords = byRepo['records'] as { envelope: { id: string } }[];
+    expect(repoRecords.map(record => record.envelope.id)).toEqual(['m-claim', 'm-own-repo']);
   });
 
   it('narrows to one addressed pending set under --to without requiring registration', async () => {

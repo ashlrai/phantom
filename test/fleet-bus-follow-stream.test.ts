@@ -1129,6 +1129,75 @@ it('rejects invalid --key values on the CLI before touching the store', async ()
   expect(existsSync(join(root, 'bus-inbox'))).toBe(false);
 });
 
+it('delivers only envelopes whose body provably scopes to --repo', async () => {
+  post('post-own', 'worker-a', { body: { kind: 'work.post', jobId: 'RQ-R1', title: 'x', repo: 'Org/Repo' } });
+  post('post-claim', 'worker-a', { body: { kind: 'work.post', jobId: 'RQ-R2', title: 'x', claimKeys: ['repo:org/repo', 'queue:q1', 'pr:org/repo#7'] } });
+  post('result-path', 'worker-a', { body: { kind: 'work.result', jobId: 'RQ-R1', claimKey: 'path:org/repo:src/**', outcome: 'complete' } });
+  post('result-queue', 'worker-a', { body: { kind: 'work.result', jobId: 'RQ-R1', claimKey: 'queue:q1', outcome: 'failed' } });
+  post('post-other', 'worker-a', { body: { kind: 'work.post', jobId: 'RQ-R3', title: 'y', repo: 'other/repo' } });
+  post('note', 'worker-a', { body: { kind: 'note', text: 'x' } });
+  for (const [repo, expected] of [
+    // A work.post body's own repo slug matches case-insensitively, and any
+    // declared repo:/path:/pr: claim key scopes the body to the repo — a
+    // queue: key names no repo and never matches, and a body naming no
+    // repo stays out.
+    ['org/repo', ['post-own', 'post-claim', 'result-path']],
+    ['Org/Repo', ['post-own', 'post-claim', 'result-path']],
+    ['other/repo', ['post-other']],
+    // A well-formed repo nothing scopes to is an honest empty match.
+    ['org/absent', []],
+  ] as const) {
+    const { records, pending, expire } = follow({ repo });
+    expire();
+    const result = await pending;
+    expect(result.status).toBe('expired');
+    expect(messages(records).map(row => row.envelope.id)).toEqual([...expected]);
+    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 6, skipped: 0 });
+  }
+});
+
+it('rejects a malformed --repo as an invalid request before touching the store', async () => {
+  const list = vi.fn(listBusInboxAfter);
+  for (const repo of ['bogus', 'has space', 'org', 'org/repo/extra', 'org/re po', '', 'x'.repeat(300)]) {
+    const { records, pending } = follow({ repo }, { list });
+    const result = await pending;
+    expect(result.status).toBe('invalid');
+    expect(messages(records)).toEqual([]);
+  }
+  expect(list).not.toHaveBeenCalled();
+});
+
+it('filters the CLI stream by --repo', async () => {
+  post('noise');
+  post('hit', 'worker-a', { body: { kind: 'work.post', jobId: 'RQ-R-CLI', title: 'x', repo: 'org/repo' } });
+  post('miss', 'worker-a', { body: { kind: 'work.post', jobId: 'RQ-R-CLI', title: 'x', repo: 'other/repo' } });
+  const emitted: string[] = [];
+  const code = await cmdFleetBusFollow(['--after', '0', '--duration-ms', '250', '--interval-ms', '100',
+    '--repo', 'org/repo', '--root', root, '--json'],
+    { emit: (json: string) => { emitted.push(json); } });
+  expect(code).toBe(0);
+  const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
+  expect(messages(rows).map(row => row.envelope.id)).toEqual(['hit']);
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
+});
+
+it('rejects invalid --repo values on the CLI before touching the store', async () => {
+  const emitted: string[] = [], list = vi.fn(listBusInboxAfter);
+  const emit = (json: string) => { emitted.push(json); };
+  for (const args of [
+    ['--after', '0', '--duration-ms', '100', '--repo', 'bogus', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--repo=', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--repo', 'has space', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--repo', 'org/repo/extra', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--repo', 'org/repo', '--repo', 'other/repo', '--root', root, '--json'],
+  ]) {
+    expect(await cmdFleetBusFollow(args, { emit, list })).toBe(2);
+    expect(JSON.parse(emitted.at(-1)!)).toEqual({ status: 'invalid' });
+  }
+  expect(list).not.toHaveBeenCalled();
+  expect(existsSync(join(root, 'bus-inbox'))).toBe(false);
+});
+
 it('composes --id, --in-reply-to, --kind and --topic with the other filters', async () => {
   post('noise', 'worker-a', { body: { kind: 'note' } });
   post('hit', 'fleet.deploy', { body: {

@@ -8693,6 +8693,15 @@ body's `claimKeys` entry or a `work.claim`/`work.release`/`work.result`
 body's own `claimKey`, a `repo:` query also matching declared `path:`
 keys in that repo, every other body kind and a body declaring no key
 never matching, and a value `parseClaimKey` rejects an invalid request —
+`repo`, the `busBodyRepoMatch` verdict under `busWorkFeedRepoKey`
+normalization every other bus read's `repo` filter shares (`comms bus
+read|watch --repo`, `fleet bus-follow --repo`, `fleet_bus_inbox`'s
+`repo`, `ashlr_agent_bus_page`'s `repo`, `agents bus inbox --repo`, the
+work feed's `--repo`): a `work.post` body's own `repo` slug equal
+case-insensitively or any claim key the body declares repo-scoped to it
+(a `repo:`, `path:` or `pr:` key; a `queue:` key names no repo), every
+other body kind and a body naming no repo never matching, and a value
+outside the owner/name slug grammar an invalid request —
 and
 `channel`, the raw `group:<channel>:` `to`-prefix the unaddressed bus reads
 share (`comms bus read|watch --channel`, `fleet bus-follow --channel`,
