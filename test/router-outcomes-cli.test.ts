@@ -194,7 +194,7 @@ describe('phm router outcomes', () => {
     expect(lines[0]).toBe('router outcomes state=read eval=missing spend=missing market=missing empty_tags=missing dupcheck=missing merge_events=missing red_master=missing revert_ledger=missing authority=missing reward=missing launch_cost=missing cross_review=missing review_signal=missing job_cost=missing jobs=2 shown=2 truncated=false malformed=3 unattached=1 ambiguous_urls=2 session_rows=4');
     expect(lines[1]).toBe(`ledger ${report.path}`);
     // One lane cell (A's recorded 'alpha') renders between the model and tier rows.
-    expect(lines[3]).toBe('lane=alpha jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=unknown wall_s_mean=unknown empty=unknown');
+    expect(lines[3]).toBe('lane=alpha jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=unknown wall_s_mean=unknown ttm_s_mean=unknown empty=unknown mq_known=0');
     // One repo cell (A's recorded 'ashlrai/phantom') renders between the tier and outcome rows.
     expect(lines[5]).toBe('repo=ashlrai/phantom jobs=1 resolved=0 held=0 reverted=0 merge_rate=unknown ci_first_pass=1 (1 known) cost_usd_mean=unknown wall_s_mean=unknown empty=unknown');
     // One class cell (B's recorded 'docs') renders after the repo lines.

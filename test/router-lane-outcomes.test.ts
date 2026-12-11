@@ -142,6 +142,50 @@ describe('foldLaneOutcomes', () => {
     expect(epsilon).toMatchObject({ empty_known: 1, empty: 0, empty_rate: 0 });
   });
 
+  it('tallies recorded merge latency and merge-queue friction per lane over their own coverage', () => {
+    const mq = (over: Partial<NonNullable<RouterOutcome['merge_queue']>> = {}): NonNullable<RouterOutcome['merge_queue']> => ({
+      events: 3, blocked_reasons: [], conflicts: 0, check_failures: 0,
+      required_check_failures: 0, checks_passed: 0, check_observations: 0,
+      retries: 0, retry_failures: 0, recuts: 0, auto_merge: null,
+      ...over,
+    });
+    const lanes = foldLaneOutcomes([
+      // alpha: two ttm-known merges (1000 + 2000 → mean 1500) and two
+      // merge-observed PRs — one clean-passed, one that recorded a
+      // block, a required check failure, a conflict, a retry and a recut.
+      outcome('A', { lane: 'alpha', merged: true, ttm_s: 1000, merge_queue: mq({ checks_passed: 2 }) }),
+      outcome('B', { lane: 'alpha', merged: true, ttm_s: 2000, merge_queue: mq({ blocked_reasons: ['required_checks', 'conflict'], check_failures: 2, required_check_failures: 1, conflicts: 1, retries: 1, recuts: 1 }) }),
+      // alpha: a third outcome with no ttm and no merge-queue evidence.
+      outcome('C', { lane: 'alpha', merged: false, ttm_s: null, merge_queue: null }),
+      // beta: merge-observed but no ttm recorded.
+      outcome('D', { lane: 'beta', merged: true, ttm_s: null, merge_queue: mq({ blocked_reasons: ['review'] }) }),
+    ]);
+    const alpha = lanes.find((l) => l.lane === 'alpha')!;
+    expect(alpha).toMatchObject({
+      jobs: 3, ttm_known: 2, ttm_s_mean: 1500,
+      mq_known: 2, mq_blocked: 1, mq_check_failures: 1, mq_required_check_failures: 1,
+      mq_checks_passed: 1, mq_conflicts: 1, mq_retries: 1, mq_recuts: 1,
+    });
+    const beta = lanes.find((l) => l.lane === 'beta')!;
+    expect(beta).toMatchObject({
+      jobs: 1, ttm_known: 0, ttm_s_mean: null,
+      mq_known: 1, mq_blocked: 1, mq_check_failures: 0, mq_required_check_failures: 0,
+      mq_checks_passed: 0, mq_conflicts: 0, mq_retries: 0, mq_recuts: 0,
+    });
+  });
+
+  it('keeps ttm_s_mean and the mq_* tallies at their honest empty coverage when nothing recorded them', () => {
+    const lanes = foldLaneOutcomes([
+      outcome('A', { lane: 'gamma', ttm_s: null, merge_queue: null }),
+      outcome('B', { lane: 'gamma' }),
+    ]);
+    expect(lanes[0]).toMatchObject({
+      ttm_known: 0, ttm_s_mean: null,
+      mq_known: 0, mq_blocked: 0, mq_check_failures: 0, mq_required_check_failures: 0,
+      mq_checks_passed: 0, mq_conflicts: 0, mq_retries: 0, mq_recuts: 0,
+    });
+  });
+
   it('orders cells by jobs then lane deterministically', () => {
     const lanes = foldLaneOutcomes([
       outcome('A', { lane: 'mid' }),
@@ -196,8 +240,8 @@ describe('router outcomes lanes block', () => {
     // (lane, model) block's lines do, so the two prefixes stay distinct.
     const laneLines = lines.filter((l) => l.startsWith('lane=') && !l.includes(' model='));
     expect(laneLines).toEqual([
-      'lane=alpha jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=0.5 (2 known) cost_usd_mean=1.75 wall_s_mean=450 empty=0.5 (2 known)',
-      'lane=beta jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 empty=unknown',
+      'lane=alpha jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=0.5 (2 known) cost_usd_mean=1.75 wall_s_mean=450 ttm_s_mean=unknown empty=0.5 (2 known) mq_known=0',
+      'lane=beta jobs=1 resolved=1 held=1 reverted=0 merge_rate=1 ci_first_pass=1 (1 known) cost_usd_mean=1.5 wall_s_mean=600 ttm_s_mean=unknown empty=unknown mq_known=0',
     ]);
     // Lane lines precede the per-job outcome rows and follow the model
     // lines; the tier/repo/class and later blocks render between them

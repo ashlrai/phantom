@@ -33,6 +33,34 @@
  * burn sessions finishing empty while the market keeps routing them
  * work?
  *
+ * The merge-pipeline half of that question had no per-lane answer.
+ * The per-job `merge_queue` record and `ttm_s` already ride every
+ * outcome — the merge-events ledger's blocked reasons, check
+ * failures, conflicts, retries and recuts on the job's standing PR,
+ * and the recorded opened-to-merged seconds — but every consumer
+ * pooled them away from the lane: the `models` block splits by
+ * (lane, model) so a lane's merge latency hides inside whichever
+ * model ran, the merge_queue_reasons and merge_signals blocks tally
+ * each signal across every lane at once, and the weight fold's
+ * (work_class, lane) proposal groups carry the same counts inside
+ * per-class evidence a lane-level reader cannot pool. foldLaneOutcomes
+ * now carries the lane's own merge-pipeline verdict beside its
+ * outcome-quality tallies: `ttm_s_mean` is the mean recorded
+ * opened-to-merged seconds over the lane's ttm-known outcomes — how
+ * fast the lane's work actually lands, queue and review waits
+ * included, not just how fast the run itself was — and the `mq_*`
+ * tallies count, over the lane's merge_queue-known outcomes, how many
+ * standing PRs recorded each queue signal: a formal block, a failed
+ * or merge-blocking check observation, the all-required-green
+ * `checks_passed` boundary, a merge conflict, a merge-retry request
+ * or a recut request. Together they answer the question merge_rate
+ * alone cannot: a lane whose merges land fast and whose PRs traverse
+ * the queue clean is a different bet than a lane whose merges land
+ * slowly or whose every PR fights a conflict, a red check or a recut
+ * before it lands — the per-lane queue-friction calibration the
+ * per-(work_class, lane) proposal evidence cannot show pooled across
+ * classes.
+ *
  * foldLaneOutcomes is that rollup: one tally per recorded lane over
  * the caller's outcome set — the retained jobs-ledger window `phm
  * router outcomes` reports. It is read-only analysis of evidence
@@ -62,6 +90,19 @@
  *    recorded verdict) — the lane-relevant waste signal merge_rate
  *    cannot see, since a job that finishes empty never reaches a
  *    merge verdict at all.
+ *  - Merge latency and queue friction carry their own coverage too.
+ *    `ttm_s_mean` divides by `ttm_known` — outcomes whose standing
+ *    merge verdict recorded a `ttm_s`, the same fill-only evidence
+ *    the weight fold's per-group `ttm_s_mean` reads — and stays null
+ *    when none recorded one, never a zeroed figure. The `mq_*` counts
+ *    are member counts over `mq_known` — outcomes whose standing PR
+ *    carried any merge-events observation (`merge_queue` non-null) —
+ *    so a lane whose retained window recorded no queue evidence
+ *    reports `mq_known` 0 and every `mq_*` count 0: no coverage is
+ *    unknown, never zero friction. Each `mq_*` count is outcomes, not events —
+ *    one PR's whole retained queue record contributes once per signal
+ *    kind it carries, the same member-count convention the tune and
+ *    weight-proposal folds apply, so cells overlap by design.
  *  - Deterministic order: cells sort by jobs descending, then lane,
  *    so a refresh re-derives the same list.
  */
@@ -108,6 +149,26 @@ export interface LaneOutcomeTally {
   empty: number;
   /** empty / empty_known; null when no finish verdict was recorded. */
   empty_rate: number | null;
+  /** Of those, outcomes whose standing merge verdict recorded a `ttm_s` — the opened-to-merged seconds the weight fold's per-group `ttm_s_mean` reads. */
+  ttm_known: number;
+  /** Mean recorded ttm_s over ttm_known; null when none recorded. */
+  ttm_s_mean: number | null;
+  /** Of those, outcomes whose standing PR carried any merge-events observation (`merge_queue` non-null) — the queue-friction coverage denominator. */
+  mq_known: number;
+  /** Of mq_known, outcomes whose PR recorded at least one `blocked` reason. */
+  mq_blocked: number;
+  /** Of mq_known, outcomes whose PR recorded at least one failed check observation. */
+  mq_check_failures: number;
+  /** Of mq_known, outcomes whose PR recorded a merge-blocking (`required: true`) check failure. */
+  mq_required_check_failures: number;
+  /** Of mq_known, outcomes whose PR recorded the `checks_passed` all-required-green boundary verdict. */
+  mq_checks_passed: number;
+  /** Of mq_known, outcomes whose PR recorded at least one merge conflict. */
+  mq_conflicts: number;
+  /** Of mq_known, outcomes whose PR recorded at least one merge-retry request. */
+  mq_retries: number;
+  /** Of mq_known, outcomes whose PR recorded at least one recut request. */
+  mq_recuts: number;
 }
 
 interface LaneCell {
@@ -124,6 +185,16 @@ interface LaneCell {
   wallSum: number;
   emptyKnown: number;
   empty: number;
+  ttmKnown: number;
+  ttmSum: number;
+  mqKnown: number;
+  mqBlocked: number;
+  mqCheckFailures: number;
+  mqRequiredCheckFailures: number;
+  mqChecksPassed: number;
+  mqConflicts: number;
+  mqRetries: number;
+  mqRecuts: number;
 }
 
 /**
@@ -139,6 +210,9 @@ export function foldLaneOutcomes(outcomes: readonly RouterOutcome[]): LaneOutcom
       lane: o.lane, jobs: 0, resolved: 0, held: 0, reverted: 0,
       ciKnown: 0, ciPass: 0, costKnown: 0, costSum: 0, wallKnown: 0, wallSum: 0,
       emptyKnown: 0, empty: 0,
+      ttmKnown: 0, ttmSum: 0,
+      mqKnown: 0, mqBlocked: 0, mqCheckFailures: 0, mqRequiredCheckFailures: 0,
+      mqChecksPassed: 0, mqConflicts: 0, mqRetries: 0, mqRecuts: 0,
     };
     cell.jobs += 1;
     if (o.merged !== null) {
@@ -152,6 +226,17 @@ export function foldLaneOutcomes(outcomes: readonly RouterOutcome[]): LaneOutcom
     if (o.cost_usd !== null) { cell.costKnown += 1; cell.costSum += o.cost_usd; }
     if (o.wall_s !== null) { cell.wallKnown += 1; cell.wallSum += o.wall_s; }
     if (o.empty !== null) { cell.emptyKnown += 1; if (o.empty) cell.empty += 1; }
+    if (o.ttm_s !== null) { cell.ttmKnown += 1; cell.ttmSum += o.ttm_s; }
+    if (o.merge_queue !== null) {
+      cell.mqKnown += 1;
+      if (o.merge_queue.blocked_reasons.length > 0) cell.mqBlocked += 1;
+      if (o.merge_queue.check_failures > 0) cell.mqCheckFailures += 1;
+      if (o.merge_queue.required_check_failures > 0) cell.mqRequiredCheckFailures += 1;
+      if (o.merge_queue.checks_passed > 0) cell.mqChecksPassed += 1;
+      if (o.merge_queue.conflicts > 0) cell.mqConflicts += 1;
+      if (o.merge_queue.retries > 0) cell.mqRetries += 1;
+      if (o.merge_queue.recuts > 0) cell.mqRecuts += 1;
+    }
     cells.set(o.lane, cell);
   }
   return [...cells.values()]
@@ -173,5 +258,15 @@ export function foldLaneOutcomes(outcomes: readonly RouterOutcome[]): LaneOutcom
       empty_known: c.emptyKnown,
       empty: c.empty,
       empty_rate: c.emptyKnown === 0 ? null : round6(c.empty / c.emptyKnown),
+      ttm_known: c.ttmKnown,
+      ttm_s_mean: c.ttmKnown === 0 ? null : round6(c.ttmSum / c.ttmKnown),
+      mq_known: c.mqKnown,
+      mq_blocked: c.mqBlocked,
+      mq_check_failures: c.mqCheckFailures,
+      mq_required_check_failures: c.mqRequiredCheckFailures,
+      mq_checks_passed: c.mqChecksPassed,
+      mq_conflicts: c.mqConflicts,
+      mq_retries: c.mqRetries,
+      mq_recuts: c.mqRecuts,
     }));
 }
