@@ -2137,6 +2137,47 @@ describe('fleet supply work', () => {
     } finally { log.mockRestore(); }
   });
 
+  it('answers --json usage failures with the typed command envelope', async () => {
+    // `phm fleet supply --contributor --json` is the first command an outside
+    // contributor's agent runs; a malformed flag must still answer a parseable
+    // verdict on stdout — the same {schemaVersion, command, readOnly,
+    // error:{code,message,fix}} envelope the node, org and fleet-usage verbs
+    // print — never prose on stderr alone. The --json token is read off raw
+    // argv, so a bad value BEFORE it (`--n abc --json`) still answers typed:
+    // the parse loop has not consumed the flag yet when validation fails.
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const [args, needle] of [
+        [['--contributor', '--lane', 'codex', '--json'], 'takes no --lane'],
+        [['--contributor', '--n', 'abc', '--json'], 'phm fleet supply'],
+        [['--n', 'abc', '--lane', 'build', '--json'], 'phm fleet supply'],
+        [['--contributor', '--skip', 'x', '--json'], 'phm fleet supply'],
+        [['--lane', 'build', '--skip', '2', '--json'], '--skip'],
+        [['--lane', '9bad', '--n', '5', '--json'], 'lane id'],
+        [['--lane', 'build', '--n', '500', '--json'], 'phm fleet supply'],
+        [['--contributor', '--bogus', '--json'], 'phm fleet supply'],
+        [['--json', '--json'], 'phm fleet supply'],
+      ] as const) {
+        log.mockClear(); err.mockClear();
+        expect(await cmdFleetSupplyWork([...args])).toBe(2);
+        const out = JSON.parse(log.mock.calls[0]![0]);
+        expect(out).toMatchObject({ schemaVersion: 1, command: 'supply', readOnly: true,
+          error: { code: 'usage', fix: 'Run: phm fleet supply --help' } });
+        expect(out.error.message).toContain(needle);
+        // Under --json the refusal is the envelope alone — no prose on stderr.
+        expect(err).not.toHaveBeenCalled();
+      }
+      // Text mode is unchanged: the same refusals still print the usage (and
+      // its flag-conflict note) on stderr and nothing on stdout.
+      log.mockClear(); err.mockClear();
+      expect(await cmdFleetSupplyWork(['--contributor', '--lane', 'codex'])).toBe(2);
+      expect(log).not.toHaveBeenCalled();
+      expect(err.mock.calls[0]![0]).toContain('takes no --lane');
+      expect(err.mock.calls[0]![0]).toContain('phm fleet supply --lane <lane>');
+    } finally { log.mockRestore(); err.mockRestore(); }
+  });
+
   describe('contributor mode', () => {
     // The fixture guidance matches readIssues' real template so the emitted
     // item carries exactly what production attaches.

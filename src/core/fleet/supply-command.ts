@@ -186,6 +186,25 @@ async function gatherSupplyCandidates(deps: SupplyWorkDeps): Promise<{ sources: 
   return { sources, candidates, checkout, checkoutElsewhere };
 }
 
+/** --json answers every usage failure with the standard command envelope on
+ *  stdout — the same {schemaVersion, command, error:{code,message,fix}}
+ *  shape the node, org, fleet-usage and capacity verbs print — so a --json
+ *  consumer never parses prose on stderr for the failure verdict. This
+ *  command is the work-discovery surface an outside contributor's agent
+ *  runs first, so a malformed flag must still answer typed. `message` is
+ *  the same refusal text stderr prints — the usage plus any flag-conflict
+ *  note — the fleet-usage/capacity precedent of carrying the usage in
+ *  `message`, with `fix` naming the --help that prints it; text mode and
+ *  every exit code are unchanged. The command is read-only in every mode,
+ *  so the envelope carries the same readOnly marker the success reports
+ *  do. */
+function supplyUsageFail(json: boolean, message: string): number {
+  if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'supply', readOnly: true,
+    error: { code: 'usage', message, fix: 'Run: phm fleet supply --help' } }));
+  else console.error(message);
+  return 2;
+}
+
 export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = {}): Promise<number> {
   // --help/-h print usage and exit 0 wherever they appear — the same help
   // contract every other verb keeps (`phm node contributor status --help`,
@@ -199,6 +218,12 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   // error in the loop below.
   if (args.includes('--help') || args.includes('-h')) { console.log(usage); return 0; }
   let lane = '', n = 0, json = false, contributor = false, laneSeen = false, skip = -1;
+  // The --json request is read off raw argv, not the loop's `json`: a bad
+  // --n/--skip value or an unknown flag fails validation before a later
+  // --json token is ever consumed, and the usage envelope must still answer
+  // for the caller that asked for JSON. On the success path the two reads
+  // agree — a second bare --json is itself a usage error.
+  const jsonAsked = args.includes('--json');
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     // --flag=value spells the same flag as --flag value — the form the node,
@@ -213,7 +238,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     else if (name === '--lane' && !laneSeen) { laneSeen = true; lane = inline ?? args[++i] ?? ''; }
     else if (name === '--n' && !n) {
       const raw = inline ?? args[i + 1];
-      if (raw === undefined || !/^[1-9]\d{0,2}$/.test(raw)) { console.error(usage); return 2; }
+      if (raw === undefined || !/^[1-9]\d{0,2}$/.test(raw)) return supplyUsageFail(jsonAsked, usage);
       n = Number(raw);
       if (inline === undefined) i++;
     }
@@ -224,11 +249,11 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       // explicit first page; the six-digit bound keeps the offset an
       // index, never a page number or a byte count.
       const raw = inline ?? args[i + 1];
-      if (raw === undefined || !/^(0|[1-9]\d{0,5})$/.test(raw)) { console.error(usage); return 2; }
+      if (raw === undefined || !/^(0|[1-9]\d{0,5})$/.test(raw)) return supplyUsageFail(jsonAsked, usage);
       skip = Number(raw);
       if (inline === undefined) i++;
     }
-    else { console.error(usage); return 2; }
+    else return supplyUsageFail(jsonAsked, usage);
   }
   if (contributor) {
     // --contributor lists work for an outside contributor: there is no fleet
@@ -236,10 +261,9 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // than silently ignored. --n is optional here (it bounds the lane mode's
     // emitted lines); absent means the default page.
     if (laneSeen) {
-      console.error(`${usage}\n--contributor lists open work for an outside contributor; it takes no --lane.`);
-      return 2;
+      return supplyUsageFail(jsonAsked, `${usage}\n--contributor lists open work for an outside contributor; it takes no --lane.`);
     }
-    if (n > 100) { console.error(usage); return 2; }
+    if (n > 100) return supplyUsageFail(jsonAsked, usage);
     const limit = n === 0 ? CONTRIBUTOR_DEFAULT_N : n;
     // --skip offsets the same ranked page --n bounds: the first page is the
     // default (skip 0), and a later --skip reads the next window of the
@@ -799,18 +823,16 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   // into, so a skip there is refused rather than silently ignored — the
   // same fail-loud contract --contributor applies to --lane.
   if (skip !== -1) {
-    console.error(`${usage}\n--skip pages the --contributor work list; it takes no meaning without --contributor.`);
-    return 2;
+    return supplyUsageFail(jsonAsked, `${usage}\n--skip pages the --contributor work list; it takes no meaning without --contributor.`);
   }
   // The lane id is the work market's: a leading letter, then letters, digits
   // and hyphens. Embedded digits are fine — planSupply emits those as
   // preferred_lane= because the queue's pool= tag cannot carry them; a leading
   // digit is no lane id at all and is refused here.
   if (!/^[a-z][a-z0-9-]{0,39}$/.test(lane)) {
-    console.error(`--lane must be a lane id (leading letter, then letters, digits and hyphens): ${usage}`);
-    return 2;
+    return supplyUsageFail(jsonAsked, `--lane must be a lane id (leading letter, then letters, digits and hyphens): ${usage}`);
   }
-  if (n < 1 || n > 100) { console.error(usage); return 2; }
+  if (n < 1 || n > 100) return supplyUsageFail(jsonAsked, usage);
   const queuePath = join(deps.runsDir ?? defaultRunsDir(), 'queue', 'router-queue.md');
   // Three independent reads run together: the candidate scans, the open-PR
   // closing-reference scan and the queue file dedupe reads.
