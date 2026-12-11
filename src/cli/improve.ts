@@ -11,6 +11,7 @@
  *   lessons  [--json]                                        lessons trial: cloud runs with lessons vs the holdout without them
  *   nightly  [--json] [--limit <1-200>]                      read-only report of the nightly self-improvement state
  *   experiment <verb> [args] [--json]                        runtime-policy experiment journal (improve.experiment.v1)
+ *   proposal-prs [--repo <dir>] [--limit <n>] [--json]       opened proposal PRs' live states and per-kind tallies
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -31,7 +32,8 @@ const USAGE = `Usage:
   phm improve promote <id> --repo <dir> [--queue-merge] [--json]
   phm improve lessons [--json]
   phm improve nightly [--json] [--limit <1-200>]
-  phm improve experiment <status|plan|register|advance|activate|assign|observe|stamp|policy> [args] [--json]`;
+  phm improve experiment <status|plan|register|advance|activate|assign|observe|stamp|policy> [args] [--json]
+  phm improve proposal-prs [--repo <dir>] [--limit <n>] [--json]`;
 
 export async function cmdImprove(argv: string[]): Promise<number> {
   const args = [...argv];
@@ -48,6 +50,7 @@ export async function cmdImprove(argv: string[]): Promise<number> {
     case 'lessons': return lessons(args.includes('--json'));
     case 'nightly': return nightly(args.slice(1));
     case 'experiment': return experiment(args.slice(1));
+    case 'proposal-prs': return proposalPrs(args, val);
     default: console.error(USAGE); return 2;
   }
 }
@@ -869,4 +872,41 @@ async function experimentPolicyCmd(args: string[]): Promise<number> {
     default:
       return experimentUsageError(sub ? `unknown experiment policy verb: ${sub}` : 'Usage: phm improve experiment policy put|list|get|resolve ...');
   }
+}
+
+async function proposalPrs(args: string[], val: (n: string) => string | undefined): Promise<number> {
+  const bad = rejectUnknownOptions(args.slice(1), { flags: ['--json'], values: ['--repo', '--limit'] });
+  if (bad) { console.error(bad.message); console.error(USAGE); return 2; }
+  const limitArg = val('--limit');
+  let limit: number | undefined;
+  if (limitArg !== undefined) {
+    limit = Number(limitArg);
+    if (!Number.isInteger(limit) || limit < 0) { console.error('--limit must be a non-negative integer'); return 2; }
+  }
+  const { buildProposalPrReport } = await import('../core/improve/proposal-pr-report.js');
+  const repo = val('--repo');
+  const report = buildProposalPrReport({
+    ...(repo ? { repoDir: repo } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  });
+  if (args.includes('--json')) { console.log(JSON.stringify(report, null, 2)); return report.journal === 'unreadable' ? 1 : 0; }
+  if (report.journal === 'missing') {
+    console.log('No opened proposal PRs recorded — the journal is missing (propose --open-pr has never run here).');
+    return 0;
+  }
+  if (report.journal === 'unreadable') {
+    console.error('! proposal PR journal is unreadable — recorded PRs and their states are unknown');
+    return 1;
+  }
+  console.log(`proposal PRs — ${report.proposals} recorded, ${report.resolution.resolved} state(s) resolved live (limit ${report.resolution.limit})`);
+  for (const row of report.rows) {
+    const title = row.title ? `  ${row.title.length > 60 ? `${row.title.slice(0, 57)}...` : row.title}` : '';
+    console.log(`  ${row.state.padEnd(11)} ${(row.kind ?? 'unclassified').padEnd(22)} ${row.proposalId} ${row.url}${title}`);
+  }
+  const t = report.tallies;
+  console.log(`tallies: open ${t.open} · merged ${t.merged} · closed ${t.closed} · unknown ${t.unknown} · unresolved ${t.unresolved}`);
+  for (const k of report.byKind) {
+    console.log(`  ${k.kind.padEnd(24)} total ${k.total} — open ${k.open}, merged ${k.merged}, closed ${k.closed}, unknown ${k.unknown}, unresolved ${k.unresolved}`);
+  }
+  return 0;
 }

@@ -881,6 +881,7 @@
 /test/improve-proposal-cost.test.ts @masonwyatt23
 /test/improve-proposal-funnel-backlog.test.ts @masonwyatt23
 /test/improve-proposal-outcome-backlog.test.ts @masonwyatt23
+/test/improve-proposal-prs.test.ts @masonwyatt23
 /test/improve-publish-drip-backlog.test.ts @masonwyatt23
 /test/improve-pulse-sync-backlog.test.ts @masonwyatt23
 /test/improve-queue-gate-backlog.test.ts @masonwyatt23
