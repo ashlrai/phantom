@@ -17,7 +17,10 @@
  * (src/core/router/outcomes.ts `readRouterOutcomes`) down to the rows
  * stamped `ab=<id>`, reuses the established per-(ab, arm) tally
  * vocabulary (src/core/router/experiment-arms.ts `foldExperimentArms`)
- * for the merge/CI/cost/wall columns, and adds the completion count the
+ * for the merge/CI/cost/wall columns plus the advisory review evidence
+ * the same fold carries — the standing PR's newest recorded
+ * cross-model verdict (`cross_review`) and Devin review-gate
+ * observation (`review_load`) — and adds the completion count the
  * expand floor is denominated in: an outcome counts `completed` when a
  * terminal productivity verdict was recorded for it — a finish row's
  * `exit_code`, a batch member's `task_outcome` word, or the standing
@@ -94,9 +97,11 @@ export const EXPERIMENT_OBSERVE_SCHEMA = 'improve.experiment-observe.v1';
 
 /**
  * One declared arm's measured evidence. The completion fields are this
- * module's addition over the arm tally; the merge/CI/cost/wall fields
- * are foldExperimentArms' own columns verbatim — same denominators,
- * same null-when-unrecorded rules.
+ * module's addition over the arm tally; the merge/CI/cost/wall and
+ * review fields are foldExperimentArms' own columns verbatim — same
+ * denominators, same null-when-unrecorded rules. The review columns are
+ * advisory context like the weight fold's: they describe the review the
+ * arm's PRs drew, never the arm's merit on their own.
  */
 export interface ExperimentArmEvidence {
   /** Outcomes in the retained window stamped `ab=<id> arm=<arm>`. */
@@ -137,6 +142,14 @@ export interface ExperimentArmEvidence {
   wall_known: number;
   /** Mean recorded wall_s over wall_known; null when none recorded. */
   wall_s_mean: number | null;
+  /** Of those, outcomes carrying a joined cross_review verdict. */
+  cross_review_known: number;
+  /** Newest recorded cross-review verdict counts across those outcomes; null when none recorded. */
+  cross_review: { approve: number; reject: number; failed: number; skipped: number } | null;
+  /** Of those, outcomes carrying a joined review_load observation. */
+  review_load_known: number;
+  /** Newest recorded Devin review-gate observation tallies; null when none recorded. */
+  review_load: { triggered: number; refused: number; findings_mean: number | null } | null;
 }
 
 export interface ExperimentObserveReport {
@@ -383,6 +396,10 @@ function armEvidence(
     cost_usd_mean: cell?.cost_usd_mean ?? null,
     wall_known: cell?.wall_known ?? 0,
     wall_s_mean: cell?.wall_s_mean ?? null,
+    cross_review_known: cell?.cross_review_known ?? 0,
+    cross_review: cell?.cross_review ?? null,
+    review_load_known: cell?.review_load_known ?? 0,
+    review_load: cell?.review_load ?? null,
   };
 }
 

@@ -700,9 +700,10 @@ async function experimentAssignCmd(args: string[]): Promise<number> {
  * Per-experiment arm-outcome evidence (src/core/improve/experiment-observe.ts):
  * folds the jobs-ledger outcome window down to the rows stamped ab=<id>
  * and reports each declared arm's completed count against the record's
- * minCompletedPerArm floor plus the standing merge/CI/cost/wall tallies —
- * the completedPerArm/observedDelta evidence an expand event needs.
- * Read-only; writes nothing.
+ * minCompletedPerArm floor plus the standing merge/CI/cost/wall tallies
+ * and the advisory cross-model review verdict mix and Devin review-gate
+ * load the same outcomes carry — the completedPerArm/observedDelta
+ * evidence an expand event needs. Read-only; writes nothing.
  */
 async function experimentObserveCmd(args: string[]): Promise<number> {
   const json = args.includes('--json');
@@ -733,7 +734,18 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
   } else {
     for (const arm of ['candidate', 'control'] as const) {
       const a = r.arms[arm];
-      console.log(`  ${arm}: jobs=${a.jobs} completed=${a.completed} unfinished=${a.unfinished} meets_floor=${a.meets_min_completed} resolved=${a.resolved} held=${a.held} reverted=${a.reverted} merge_rate=${a.merge_rate ?? 'unknown'} ci=${a.ci_first_pass_rate ?? 'unknown'} cost_mean=${a.cost_usd_mean ?? 'unknown'} wall_mean=${a.wall_s_mean ?? 'unknown'}`);
+      // The review columns render the same compact vocabulary the
+      // router outcomes arms block and fleet router-weights evidence
+      // suffix apply: verdict/gate-state tallies with their coverage,
+      // 'unknown' when no member recorded the join.
+      const xr = a.cross_review === null ? 'unknown'
+        : `${a.cross_review.approve + a.cross_review.reject + a.cross_review.failed + a.cross_review.skipped}(${a.cross_review_known})` +
+          `(approve:${a.cross_review.approve},reject:${a.cross_review.reject},failed:${a.cross_review.failed},skipped:${a.cross_review.skipped})`;
+      const rl = a.review_load === null ? 'unknown'
+        : `${a.review_load_known}` +
+          `(triggered:${a.review_load.triggered},refused:${a.review_load.refused}` +
+          (a.review_load.findings_mean !== null ? `,findings:${a.review_load.findings_mean}` : '') + ')';
+      console.log(`  ${arm}: jobs=${a.jobs} completed=${a.completed} unfinished=${a.unfinished} meets_floor=${a.meets_min_completed} resolved=${a.resolved} held=${a.held} reverted=${a.reverted} merge_rate=${a.merge_rate ?? 'unknown'} ci=${a.ci_first_pass_rate ?? 'unknown'} cost_mean=${a.cost_usd_mean ?? 'unknown'} wall_mean=${a.wall_s_mean ?? 'unknown'} cross_review=${xr} review_load=${rl}`);
     }
     for (const c of r.arms.other) {
       console.log(`  other arm=${c.arm ?? 'null'}: jobs=${c.jobs} resolved=${c.resolved}`);

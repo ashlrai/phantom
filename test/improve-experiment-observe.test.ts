@@ -234,6 +234,76 @@ describe('phm improve experiment observe <id>', () => {
     expect(noArm.ab).toBe(ID);
   });
 
+  it('folds the joined review evidence into per-arm advisory columns', async () => {
+    journalCanary();
+    const ashlar = join(root, '.ashlr');
+    mkdirSync(join(ashlar, 'fleet'), { recursive: true });
+    mkdirSync(join(ashlar, 'devin'), { recursive: true });
+    // Each job claims exactly one PR so the standing-claim join resolves;
+    // the review rows name the same owner/repo#n keys at or before the
+    // recorded merge stamps.
+    writeJobs([
+      JSON.stringify({ job: 'RQ-C1', event: 'claim', lane: 'codex', repo: 'phantom', pr_url: 'https://github.com/ashlrai/phantom/pull/42', ab: ID, arm: 'candidate', ts: '2026-11-01T00:00:00Z' }),
+      JSON.stringify({ job: 'RQ-C1', lane: 'codex', phase: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/42', ab: ID, arm: 'candidate', ts: '2026-11-01T01:00:00Z', mergedAt: '2026-11-01T02:00:00Z', exit_code: 0, wall_s: 100, cost_usd: 0.25, ci_first_pass: true }),
+      JSON.stringify({ job: 'RQ-T1', event: 'claim', lane: 'codex', repo: 'phantom', pr_url: 'https://github.com/ashlrai/phantom/pull/43', ab: ID, arm: 'control', ts: '2026-11-01T00:10:00Z' }),
+      JSON.stringify({ job: 'RQ-T1', lane: 'codex', phase: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/43', ab: ID, arm: 'control', ts: '2026-11-01T01:10:00Z', mergedAt: '2026-11-01T02:10:00Z', exit_code: 0, wall_s: 200, cost_usd: 0.5, ci_first_pass: false }),
+      // A third candidate job whose PR drew no review rows — its arm's
+      // review coverage stays honest about the missing joins.
+      JSON.stringify({ job: 'RQ-C2', event: 'claim', lane: 'codex', repo: 'phantom', pr_url: 'https://github.com/ashlrai/phantom/pull/44', ab: ID, arm: 'candidate', ts: '2026-11-01T00:20:00Z' }),
+      JSON.stringify({ job: 'RQ-C2', lane: 'codex', phase: 'MERGED', pr_url: 'https://github.com/ashlrai/phantom/pull/44', ab: ID, arm: 'candidate', ts: '2026-11-01T01:20:00Z', mergedAt: '2026-11-01T02:20:00Z', exit_code: 0, wall_s: 150, cost_usd: 0.3, ci_first_pass: true }),
+    ]);
+    const head = 'a'.repeat(40);
+    writeFileSync(join(ashlar, 'fleet', 'cross-review.jsonl'), [
+      JSON.stringify({
+        schemaVersion: 1, kind: 'review', at: '2026-11-01T00:30:00Z',
+        repo: 'ashlrai/phantom', pr: 42, prUrl: 'https://github.com/ashlrai/phantom/pull/42',
+        reviewedHeadSha: head, diffSha256: 'b'.repeat(64),
+        producerPool: 'mac-a', producerFamily: 'openai',
+        reviewerPool: 'mac-b', reviewerFamily: 'claude',
+        outcome: 'approve', reasons: ['correct-and-scoped'], failure: null, skippedFor: [],
+      }),
+      JSON.stringify({
+        schemaVersion: 1, kind: 'review', at: '2026-11-01T00:40:00Z',
+        repo: 'ashlrai/phantom', pr: 43, prUrl: 'https://github.com/ashlrai/phantom/pull/43',
+        reviewedHeadSha: head, diffSha256: 'b'.repeat(64),
+        producerPool: 'mac-a', producerFamily: 'openai',
+        reviewerPool: 'mac-b', reviewerFamily: 'claude',
+        outcome: 'reject', reasons: ['missing-tests'], failure: null, skippedFor: [],
+      }),
+    ].join('\n'));
+    writeFileSync(join(ashlar, 'devin', 'review-signals.jsonl'), [
+      JSON.stringify({
+        v: 1, at: '2026-11-01T00:35:00Z', repo: 'ashlrai/phantom', number: 42,
+        headSha: head, key: `ashlrai/phantom#42@${head}`, state: 'triggered',
+        findingsCount: 4, findingsSampled: 2,
+        engine: 'devin', model: null, family: null, seatId: null,
+      }),
+      JSON.stringify({
+        v: 1, at: '2026-11-01T00:45:00Z', repo: 'ashlrai/phantom', number: 43,
+        headSha: head, key: `ashlrai/phantom#43@${head}`, state: 'refused',
+        findingsCount: null, findingsSampled: 0,
+        engine: 'devin', model: null, family: null, seatId: null,
+      }),
+    ].join('\n'));
+
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const c = res.report.arms!.candidate;
+    expect(c.jobs).toBe(2);
+    // One of two candidate PRs drew a recorded verdict — coverage is 1,
+    // never implied across the unreviewed PR.
+    expect(c.cross_review_known).toBe(1);
+    expect(c.cross_review).toEqual({ approve: 1, reject: 0, failed: 0, skipped: 0 });
+    expect(c.review_load_known).toBe(1);
+    expect(c.review_load).toEqual({ triggered: 1, refused: 0, findings_mean: 4 });
+    const t = res.report.arms!.control;
+    expect(t.cross_review_known).toBe(1);
+    expect(t.cross_review).toEqual({ approve: 0, reject: 1, failed: 0, skipped: 0 });
+    expect(t.review_load_known).toBe(1);
+    expect(t.review_load).toEqual({ triggered: 0, refused: 1, findings_mean: null });
+  });
+
   it('reports jobSurface:false for a kind with no per-job dispatch surface', async () => {
     // A 'skill' experiment in live exposure authorizes candidatePermille but
     // the stamp writer never allocates its labels — the report must say so

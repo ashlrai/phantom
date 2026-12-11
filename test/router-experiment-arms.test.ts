@@ -145,6 +145,68 @@ describe('foldExperimentArms', () => {
     expect(arms).toHaveLength(EXPERIMENT_ARMS_MAX_CELLS);
     expect(arms[0]).toMatchObject({ ab: 'EXP-big', arm: 'arm-big', jobs: 2 });
   });
+
+  it('reports null review blocks when no member recorded the joins', () => {
+    const arms = foldExperimentArms([
+      outcome('A', { ab: 'EXP-1', arm: 'control' }),
+      outcome('B', { ab: 'EXP-1', arm: 'control', cross_review: null, review_load: null }),
+    ]);
+    expect(arms).toHaveLength(1);
+    expect(arms[0]).toMatchObject({
+      cross_review_known: 0, cross_review: null,
+      review_load_known: 0, review_load: null,
+    });
+  });
+
+  it('tallies the advisory cross-review verdict mix per arm', () => {
+    const arms = foldExperimentArms([
+      outcome('A', { ab: 'EXP-1', arm: 'candidate',
+        cross_review: { outcome: 'approve', at: '2026-11-21T00:00:00Z', reasons: null } }),
+      outcome('B', { ab: 'EXP-1', arm: 'candidate',
+        cross_review: { outcome: 'reject', at: '2026-11-21T00:10:00Z', reasons: ['findings'] } }),
+      outcome('C', { ab: 'EXP-1', arm: 'control',
+        cross_review: { outcome: 'failed', at: null, reasons: null } }),
+      outcome('D', { ab: 'EXP-1', arm: 'control',
+        cross_review: { outcome: 'skipped', at: '2026-11-21T00:20:00Z', reasons: null } }),
+      // No recorded verdict joins no tally.
+      outcome('E', { ab: 'EXP-1', arm: 'control', cross_review: null }),
+    ]);
+    const candidate = arms.find((a) => a.arm === 'candidate')!;
+    expect(candidate).toMatchObject({
+      jobs: 2, cross_review_known: 2,
+      cross_review: { approve: 1, reject: 1, failed: 0, skipped: 0 },
+    });
+    const control = arms.find((a) => a.arm === 'control')!;
+    expect(control).toMatchObject({
+      jobs: 3, cross_review_known: 2,
+      cross_review: { approve: 0, reject: 0, failed: 1, skipped: 1 },
+    });
+  });
+
+  it('tallies the advisory review-gate load per arm with findings coverage', () => {
+    const arms = foldExperimentArms([
+      outcome('A', { ab: 'EXP-1', arm: 'candidate',
+        review_load: { state: 'triggered', findings: 4, sampled: 2, at: '2026-11-21T00:05:00Z' } }),
+      outcome('B', { ab: 'EXP-1', arm: 'candidate',
+        review_load: { state: 'triggered', findings: 2, sampled: 1, at: '2026-11-21T00:15:00Z' } }),
+      outcome('C', { ab: 'EXP-1', arm: 'candidate',
+        review_load: { state: 'refused', findings: null, sampled: 0, at: '2026-11-21T00:25:00Z' } }),
+      outcome('D', { ab: 'EXP-1', arm: 'control',
+        review_load: { state: 'triggered', findings: null, sampled: 0, at: '2026-11-21T00:35:00Z' } }),
+    ]);
+    const candidate = arms.find((a) => a.arm === 'candidate')!;
+    expect(candidate).toMatchObject({
+      review_load_known: 3,
+      review_load: { triggered: 2, refused: 1, findings_mean: 3 },
+    });
+    const control = arms.find((a) => a.arm === 'control')!;
+    // A triggered observation whose findings fetch failed records the
+    // gate state but no count — findings_mean stays null, never zero.
+    expect(control).toMatchObject({
+      review_load_known: 1,
+      review_load: { triggered: 1, refused: 0, findings_mean: null },
+    });
+  });
 });
 
 describe('router outcomes arms block', () => {
@@ -175,13 +237,31 @@ describe('router outcomes arms block', () => {
     const lines = routerOutcomeLines(report);
     const armLines = lines.filter((l) => l.startsWith('ab='));
     expect(armLines).toEqual([
-      'ab=EXP-1 arm=control jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=0.5 (2 known) cost_usd_mean=1.75 wall_s_mean=450',
+      'ab=EXP-1 arm=control jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=0.5 (2 known) cost_usd_mean=1.75 wall_s_mean=450 cross_review=unknown review_load=unknown',
     ]);
     // Arm, model, lane, tier, wall-time, cost and token-mix lines precede the per-job outcome rows (header, ledger, arms, models, lanes, tiers, merge_signals, wall_times, costs, token_mix, outcomes).
     expect(lines[2]).toBe(armLines[0]);
     expect(lines[9]).toContain('merged=');
     // Arm summary lines are the only lines starting with 'ab=' (outcome rows lead with the job id).
     expect(lines.filter((l) => l.startsWith('ab='))).toHaveLength(1);
+  });
+
+  it('renders the review columns on the arm line when members recorded them', () => {
+    const report = buildRouterOutcomesReport(read({
+      outcomes: [
+        outcome('A', { ab: 'EXP-1', arm: 'control',
+          cross_review: { outcome: 'approve', at: '2026-11-21T00:00:00Z', reasons: null },
+          review_load: { state: 'triggered', findings: 4, sampled: 2, at: '2026-11-21T00:05:00Z' } }),
+        outcome('B', { ab: 'EXP-1', arm: 'control',
+          cross_review: { outcome: 'reject', at: '2026-11-21T00:10:00Z', reasons: ['findings'] },
+          review_load: { state: 'refused', findings: null, sampled: 0, at: '2026-11-21T00:15:00Z' } }),
+      ],
+    }), 100);
+    const armLines = routerOutcomeLines(report).filter((l) => l.startsWith('ab='));
+    expect(armLines).toEqual([
+      'ab=EXP-1 arm=control jobs=2 resolved=2 held=2 reverted=0 merge_rate=1 ci_first_pass=1 (2 known) cost_usd_mean=1.5 wall_s_mean=600 ' +
+      'cross_review=2(2)(approve:1,reject:1,failed:0,skipped:0) review_load=2(triggered:1,refused:1,findings:4)',
+    ]);
   });
 
   it('stays empty when no retained outcome carried an experiment label', () => {
