@@ -3,7 +3,8 @@ import { groupAddressTopicOf, isGroupPresenceBody } from './bus-group.js';
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry } from '../agents/bus-identity.js';
 import { AGENT_MESSAGE_KINDS, classify, parseSince, type AgentMessageKind } from './agent-messages.js';
 import { busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
-import { busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, busBodyThread, parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { busBodyClaimKeyMatch, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, busBodyThread, parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { busWorkFeedRepoKey } from '../agents/bus-work-feed-read.js';
 import { BUS_PRIORITIES, type BusPriority } from './bus-envelope.js';
 
 export interface FleetEdgeEndpoint { address: string; provider: string | null }
@@ -137,6 +138,16 @@ export interface FleetEdgeSlice {
    * the other row-level filters, so "which agents exchange traffic under
    * this claim scope" is one filtered read of the whole link projection. */
   key?: string;
+  /** Keep only receipts whose body provably scopes to this one repo — the
+   * normalized lowercase `owner/name` key `busWorkFeedRepoKey` returns, the
+   * same `busBodyRepoMatch` verdict and normalization every other bus
+   * read's `--repo` applies: a `work.post` body's own `repo` slug equal
+   * case-insensitively, or any claim key the body declares repo-scoped to
+   * it (`repo:`/`path:`/`pr:` — a `queue:` key names no repo), every other
+   * body kind and a body naming no repo never matching, so "which agents
+   * exchange traffic about this repo" is one filtered read of the whole
+   * link projection. */
+  repo?: string;
 }
 
 export interface FleetEdgesOptions extends BusInboxOptions {
@@ -190,7 +201,7 @@ export interface FleetEdgesOptions extends BusInboxOptions {
   topic?: string;
   /**
    * The shared row-slice fields (`--since`/`--before`/`--priority`/`--kind`/
-   * `--job`/`--thread`/`--body-kind`/`--result`/`--key`/`--contains`) flattened onto
+   * `--job`/`--thread`/`--body-kind`/`--result`/`--key`/`--repo`/`--contains`) flattened onto
    * the options — each narrows the
    * receipt set before aggregation under the same rule its bus-read sibling
    * applies, composing conjunctively with `windowMinutes`, `from`/`to` and
@@ -206,6 +217,7 @@ export interface FleetEdgesOptions extends BusInboxOptions {
   bodyKind?: string;
   result?: WorkResultOutcome;
   key?: string;
+  repo?: string;
 }
 
 /** The transport dead-letter sink (docs/AGENT-BUS.md "Dead letters"): the
@@ -296,6 +308,7 @@ export function projectFleetEdgesAggregate(rows: BusInboxReceipt[], now = Date.n
       (slice.bodyKind === undefined || busBodyKind(envelope.body) === slice.bodyKind) &&
       (slice.result === undefined || busBodyResultOutcome(envelope.body) === slice.result) &&
       (slice.key === undefined || busBodyClaimKeyMatch(envelope.body, slice.key)) &&
+      (slice.repo === undefined || busBodyRepoMatch(envelope.body, slice.repo)) &&
       (containsNeedle === undefined || containsNeedle === '' || busReadContainsMatch(envelope.body, containsNeedle)));
   }
   const edges = new Map<string, FleetEdge>();
@@ -352,9 +365,9 @@ function fleetEdgeAddressFilter(options: FleetEdgesOptions): FleetEdgeAddressFil
  * `phm fleet edges` flags and the `fleet_agent_edges` MCP arguments carry:
  * the window, the endpoint and room narrows, and the shared row-slice
  * vocabulary (`since`/`before`/`priority`/`kind`/`job`/`thread`/`bodyKind`/
- * `result`/`key`/`contains`) every other bus read applies before its projection. */
+ * `result`/`key`/`repo`/`contains`) every other bus read applies before its projection. */
 export const FLEET_EDGES_QUERY_PARAMS = ['windowMinutes', 'from', 'to', 'with', 'excludeFrom', 'channel', 'topic',
-  'since', 'before', 'priority', 'kind', 'job', 'contains', 'thread', 'bodyKind', 'result', 'key'] as const;
+  'since', 'before', 'priority', 'kind', 'job', 'contains', 'thread', 'bodyKind', 'result', 'key', 'repo'] as const;
 
 /** String-valued query input — one entry per `FLEET_EDGES_QUERY_PARAMS` key. */
 export interface FleetEdgesQueryInput {
@@ -376,6 +389,7 @@ export interface FleetEdgesQueryInput {
   bodyKind?: string;
   result?: string;
   key?: string;
+  repo?: string;
 }
 
 export type FleetEdgesQuery =
@@ -401,7 +415,10 @@ const EDGE_QUERY_LABEL = /^[\x21-\x7e]{1,128}(?![\s\S])/;
  * label and `contains` the bounded needle `busReadContains` normalizes, and
  * `key` takes the v2 claim-key grammar `parseClaimKey` owns — wider than the
  * printable-label bound, since a `path:` glob may run to 256 chars and carry
- * spaces. A malformed value is a usage error, never a silently empty edge list.
+ * spaces — and `repo` takes the owner/name slug grammar
+ * `busWorkFeedRepoKey` normalizes, the same rule every other bus read's
+ * repo filter validates. A malformed value is a usage error, never a
+ * silently empty edge list.
  */
 export function parseFleetEdgesQuery(input: FleetEdgesQueryInput, now = Date.now()): FleetEdgesQuery {
   const options: FleetEdgesOptions = {};
@@ -486,6 +503,17 @@ export function parseFleetEdgesQuery(input: FleetEdgesQueryInput, now = Date.now
     }
     options.key = input.key;
   }
+  if (input.repo !== undefined) {
+    // The same owner/name slug grammar every other bus read's repo filter
+    // validates — `busWorkFeedRepoKey` owns the normalization and stores
+    // the lowercase key `busBodyRepoMatch` compares under; a value outside
+    // the slug grammar is a usage error, never a silently widened match.
+    const repo = busWorkFeedRepoKey(input.repo);
+    if (repo === undefined) {
+      return { ok: false, error: 'repo takes an owner/name repo slug.' };
+    }
+    options.repo = repo;
+  }
   if (input.contains !== undefined) {
     const needle = busReadContains(input.contains);
     if (needle === null) {
@@ -520,7 +548,7 @@ export function readFleetEdges(options: FleetEdgesOptions = {}): FleetEdges {
     options.since === undefined && options.before === undefined && options.priority === undefined &&
     options.kind === undefined && options.job === undefined && options.contains === undefined &&
     options.thread === undefined && options.bodyKind === undefined && options.result === undefined &&
-    options.key === undefined ? undefined
+    options.key === undefined && options.repo === undefined ? undefined
       : { ...(options.since === undefined ? {} : { since: options.since }),
           ...(options.before === undefined ? {} : { before: options.before }),
           ...(options.priority === undefined ? {} : { priority: options.priority }),
@@ -530,7 +558,8 @@ export function readFleetEdges(options: FleetEdgesOptions = {}): FleetEdges {
           ...(options.thread === undefined ? {} : { thread: options.thread }),
           ...(options.bodyKind === undefined ? {} : { bodyKind: options.bodyKind }),
           ...(options.result === undefined ? {} : { result: options.result }),
-          ...(options.key === undefined ? {} : { key: options.key }) };
+          ...(options.key === undefined ? {} : { key: options.key }),
+          ...(options.repo === undefined ? {} : { repo: options.repo }) };
   const { edges, messages } = projectFleetEdgesAggregate(scan.rows, now, options.windowMinutes, addressFilter, roomFilter, slice);
   return { schema: 'fleet.edges.v1', source: 'available', edges, messages, skipped: scan.skipped };
 }
