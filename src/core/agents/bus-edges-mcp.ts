@@ -57,7 +57,9 @@
  * `WORK_RESULT_OUTCOMES` code `busBodyResultOutcome` reports,
  * `key` the v2 claim key `parseClaimKey` owns — wider than the
  * printable-label bound the label keys share, since a `path:` glob may
- * run to 256 chars and carry spaces — and
+ * run to 256 chars and carry spaces — `repo` the `owner/name` slug
+ * `busWorkFeedRepoKey` validates and normalizes to the lowercase key
+ * `busBodyRepoMatch` compares — and
  * `contains` the bounded case-insensitive summary needle. The
  * filters compose with each
  * other and with the window — every one narrows the receipt set
@@ -85,13 +87,14 @@ import { agentChannelNameSchema } from './bus-identity.js';
 import { AGENT_MESSAGE_KINDS, parseSince, type AgentMessageKind } from '../fleet/agent-messages.js';
 import { busReadContains } from './bus-unified.js';
 import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
+import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 
 /** The printable routing-label rule every bus read's `--from`/`--to` filter validates. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const EDGE_KEYS = new Set(['windowMinutes', 'from', 'to', 'with', 'excludeFrom', 'channel', 'topic',
-  'since', 'before', 'priority', 'kind', 'job', 'contains', 'thread', 'bodyKind', 'result', 'key']);
+  'since', 'before', 'priority', 'kind', 'job', 'contains', 'thread', 'bodyKind', 'result', 'key', 'repo']);
 
 /**
  * The parsed arguments are the projection's own option subset — the MCP
@@ -197,6 +200,18 @@ export function parseAgentBusEdgesArgs(args: Record<string, unknown>): AgentBusE
   if (key !== undefined) {
     if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
     options.key = key;
+  }
+  const repo = args.repo;
+  if (repo !== undefined) {
+    // `repo` takes the same owner/name slug grammar the work feed's repo
+    // filter validates through `busWorkFeedRepoKey`, normalized to the
+    // lowercase key `busBodyRepoMatch` compares — a malformed value is
+    // refused, never a silently widened or emptied read, the same verdict
+    // `parseFleetEdgesQuery` and every other bus read's repo filter apply.
+    if (typeof repo !== 'string') return null;
+    const normalized = busWorkFeedRepoKey(repo);
+    if (normalized === undefined) return null;
+    options.repo = normalized;
   }
   const contains = busReadContains(args.contains);
   if (contains === null) return null;
