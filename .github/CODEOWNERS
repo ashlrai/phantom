@@ -1672,6 +1672,7 @@
 /test/review-take-head-recheck-377s.test.ts @masonwyatt23
 /test/reward-signal.test.ts @masonwyatt23
 /test/role-completion.test.ts @masonwyatt23
+/test/role-lease-store.test.ts @masonwyatt23
 /test/role-slots-leader-agnostic.test.ts @masonwyatt23
 /test/route-decision.test.ts @masonwyatt23
 /test/route-fallback.test.ts @masonwyatt23

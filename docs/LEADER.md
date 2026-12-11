@@ -27,6 +27,31 @@ blocks rivals; once heartbeats lapse past the TTL any eligible agent may claim
 it. The epoch is a fencing token, so a late former holder fails its next
 heartbeat. Callers persist the lease and supply the clock.
 
+`src/core/routing/role-lease-store.ts` is that caller: it persists the three
+slot leases as one document at `~/.ashlr/routing/role-leases.json` (atomic
+private writes, store-locked read-modify-write) and assembles the live
+`resolveRole` inputs — the Verse capacity snapshot, the budget policy and the
+cached learned-outcome seat evidence. `phm role` exposes the lifecycle:
+
+```sh
+phm role status [--json]                                  # vacant/live/expired per slot
+phm role decide <role> --agent <id> --seat <seatId> [--json]
+phm role claim <role> --agent <id> --seat <seatId> [--ttl-ms <n>] [--json]
+phm role heartbeat <role> --agent <id> --epoch <n> [--json]
+phm role release <role> --agent <id> --epoch <n> [--json]
+```
+
+`decide` resolves the slot through the shared seat router and prints the
+`decideLeadership` action (renew, yield, claim, follow or stand-by); `claim`
+persists a transition only when the decision allows it — a live holder's
+renewal, a vacant claim, or an expired takeover — and refuses `follow`,
+`yield` and `stand-by`. `heartbeat` and `release` are the holder's own
+epoch-fenced transitions: a stale epoch or a different agent id answers
+`lost`/refused. `--agent` defaults to `$PHM_AGENT_ID`/`$ASHLR_AGENT_ID` and is
+otherwise self-asserted — the lease coordinates who acts as the slot on this
+install and authenticates nobody. A missing or unreadable capacity snapshot
+yields zero candidates, so every slot honestly stands by.
+
 ## Release-backed articles (successor candidate)
 
 The opt-in `release-articles` maintenance lane follows Phantom's latest stable
