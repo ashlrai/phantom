@@ -677,9 +677,17 @@ labeled lines are never touched, and concurrent live experiments share
 the single label slot through a deterministic per-job partition. The
 journal is verified before anything is planned, so corrupt or absent
 exposure stamps nothing; queue rewrites go through the dispatcher's
-`ready.lock` plus a whole-file before-snapshot check. It is best-effort,
-never throws, and writes only `queue/router-queue.md` under the runs
-dir; `phm improve experiment stamp [--apply] [--json]` runs the same
+`ready.lock` plus a whole-file before-snapshot check. The same pass is
+also the first per-kind policy consumer: for `kind: "prompt"`
+experiments it resolves each labeled job's arm `policyDigest` through
+the `improve.policy-document.v1` store and reconciles the job's
+`queue/prompts/<id>.md` to carry the resolved fragment as one marked
+section (`src/core/improve/experiment-policy-apply.ts`), so the two
+arms run different prompt policy instead of identical bytes;
+routing, skill and loop kinds still have no dispatch surface. It is
+best-effort, never throws, and writes `queue/router-queue.md` plus the
+labeled jobs' prompt files under the runs dir;
+`phm improve experiment stamp [--apply] [--json]` runs the same
 pass by hand.
 A `weight-replay-sync` off-tick job on the same `selfImprove` cadence
 folds the same bounded outcome projection `phm eval dataset` uses into a

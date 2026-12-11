@@ -41,6 +41,21 @@
  * membership is sticky, and a task's arm under its experiment never
  * flips (activation.ts's prefix-stability rule).
  *
+ * Policy application (experiment-policy-apply.ts): labels alone leave
+ * both arms running identical policy, so this pass also reconciles the
+ * labeled jobs' prompt files — for every READY/CLAIMED line whose
+ * ab=/arm= pair names a live prompt-kind experiment, the arm's
+ * policyDigest is resolved through the verified policy-document store
+ * and the job's queue/prompts/<id>.md is made to carry (or not carry)
+ * the resolved fragment as one marked section. That is the first
+ * per-kind dispatch consumer the strategy's "active policy" pointer
+ * awaits; routing/skill/loop kinds still have no dispatch surface and
+ * plan no intents. Application is sticky like the label: only live
+ * exposure is reconciled, an allocated section is never recalled when
+ * the experiment leaves canary/expanded, and an arm whose digest does
+ * not resolve runs the incumbent prompt — the same fail-closed rule
+ * the store's own readers apply.
+ *
  * Honesty rules, same as activation.ts and the journal writers:
  *  - The journal is read through readExperimentJournal's verified chain;
  *    'missing' means no live exposure and a corrupt/unreadable/oversized
@@ -72,12 +87,26 @@ import { ROUTER_LINE } from '../queue/supersede.js';
 import { experimentArmForTask } from './activation.js';
 import { foldLiveExposureExperiments } from './experiment-backlog.js';
 import {
+  armPoliciesForRecords,
+  planPolicyApply,
+  reconcilePolicyPrompts,
+  type ArmPolicyMap,
+  type ExperimentPolicyIntent,
+  type PolicyApplyCounts,
+  type PolicyReconcileSummary,
+} from './experiment-policy-apply.js';
+import {
   experimentJournalPath,
+  experimentStateDir,
   experimentStates,
   readExperimentJournal,
   type ExperimentJournalRead,
   type ExperimentRecord,
 } from './experiments.js';
+import {
+  readPolicyDocumentStore,
+  type PolicyDocumentStoreRead,
+} from './policy-documents.js';
 
 export const EXPERIMENT_STAMP_SCHEMA = 'improve.experiment-stamp.v1';
 export const EXPERIMENT_STAMP_PLAN_SCHEMA = 'improve.experiment-stamp-plan.v1';
@@ -158,6 +187,14 @@ export interface ExperimentStampCounts {
   noArm: number;
 }
 
+/** The policy-application half of a stamp plan: desired prompt sections for labeled lines (see experiment-policy-apply.ts). */
+export interface ExperimentStampPolicyPlan {
+  intents: ExperimentPolicyIntent[];
+  counts: PolicyApplyCounts;
+  /** True when eligible labeled lines remained past the inspect cap. */
+  truncated: boolean;
+}
+
 export interface ExperimentStampPlan {
   schema: typeof EXPERIMENT_STAMP_PLAN_SCHEMA;
   /** Live-exposure experiments in cohort-slot order (foldLiveExposureExperiments seniority). */
@@ -171,18 +208,28 @@ export interface ExperimentStampPlan {
   edits: ExperimentStampEdit[];
   /** True when eligible lines remained past EXPERIMENT_STAMP_EDIT_MAX. */
   editsTruncated: boolean;
+  /**
+   * Desired prompt-policy sections over the POST-STAMP queue text —
+   * lines this plan labels count as labeled for application. Null when
+   * the caller supplied no arm policies (store unverifiable or the
+   * planner ran without the policy option).
+   */
+  policy: ExperimentStampPolicyPlan | null;
 }
 
 /**
  * Pure stamp plan over one queue text. `experiments` must be the live
  * records in slot order (see liveExperimentRecords); `executedJobIds`
  * is the set of job ids the jobs tail proves dispatched or resolved.
+ * `policy.armPolicies` (see armPoliciesForRecords) adds the
+ * prompt-application intents computed over the post-stamp text.
  * Deterministic: same inputs, same edits.
  */
 export function planExperimentStamps(opts: {
   experiments: readonly ExperimentRecord[];
   queueText: string;
   executedJobIds?: ReadonlySet<string>;
+  policy?: { armPolicies: ArmPolicyMap };
 }): ExperimentStampPlan {
   const experiments = [...opts.experiments];
   const executed = opts.executedJobIds ?? new Set<string>();
@@ -226,6 +273,20 @@ export function planExperimentStamps(opts: {
       editsTruncated = true;
     }
   }
+  // Policy intents run over the post-stamp text so lines this plan
+  // labels count as labeled for application — the same text apply would
+  // write, computed the same way.
+  let policy: ExperimentStampPolicyPlan | null = null;
+  if (opts.policy !== undefined) {
+    const effective = [...lines];
+    for (const edit of edits) effective[edit.line] = edit.after;
+    const planned = planPolicyApply({
+      queueText: effective.join('\n'),
+      experiments,
+      armPolicies: opts.policy.armPolicies,
+    });
+    policy = { intents: planned.intents, counts: planned.counts, truncated: planned.truncated };
+  }
   return {
     schema: EXPERIMENT_STAMP_PLAN_SCHEMA,
     experiments: experiments.map((r) => ({
@@ -234,6 +295,7 @@ export function planExperimentStamps(opts: {
     counts,
     edits,
     editsTruncated,
+    policy,
   };
 }
 
@@ -247,16 +309,40 @@ export function liveExperimentRecords(read: ExperimentJournalRead): ExperimentRe
 }
 
 export interface ExperimentStampOptions {
-  /** Fleet runs dir (defaultRunsDir()); queue/metrics paths derive from it. */
+  /** Fleet runs dir (defaultRunsDir()); queue/metrics/prompts paths derive from it. */
   runsDir?: string;
   /** Test/diagnostic overrides; production resolves them from runsDir. */
   queuePath?: string;
   journalPath?: string;
   jobsPath?: string;
-  /** Write the stamped queue; default is a read-only plan. */
+  /** Policy-document store dir (default experimentStateDir()); tests inject a fixture. */
+  stateDir?: string;
+  /** Write the stamped queue and reconciled prompt files; default is a read-only plan. */
   apply?: boolean;
   maxAttempts?: number;
   signal?: AbortSignal;
+}
+
+/** What the policy-application half of a pass did (or would do, on a dry run). */
+export interface ExperimentStampPolicyResult {
+  /** Health of the policy-document store the arm digests resolved against. */
+  storeState: PolicyDocumentStoreRead['state'];
+  /** Corrupt store lines tolerated at read (verified rows still resolve). */
+  storeCorrupt: number;
+  /** Desired prompt sections planned this pass (0 when the store was unverifiable). */
+  intents: number;
+  intentsTruncated: boolean;
+  /** File outcomes from reconcilePolicyPrompts; all zero on a dry run or unverifiable store. */
+  inspected: number;
+  applied: number;
+  stripped: number;
+  unchanged: number;
+  missing: number;
+  tooLarge: number;
+  notFile: number;
+  errors: number;
+  deferred: number;
+  writesTruncated: boolean;
 }
 
 export interface ExperimentStampResult {
@@ -275,6 +361,8 @@ export interface ExperimentStampResult {
   /** The jobs tail hit its byte bound — executed-set coverage is a lower bound. */
   jobsTruncated: boolean;
   plan: ExperimentStampPlan | null;
+  /** Prompt-policy application outcome; null when no live exposure existed to reconcile. */
+  policy: ExperimentStampPolicyResult | null;
   /** Set when the pass could not run to a plan (unreadable inputs, apply failure). */
   error?: string;
 }
@@ -285,7 +373,7 @@ function stampBase(
   queuePath: string,
   jobsPath: string,
   liveExperiments: number,
-): Omit<ExperimentStampResult, 'applied' | 'attempts' | 'plan'> {
+): Omit<ExperimentStampResult, 'applied' | 'attempts' | 'plan' | 'policy'> {
   return {
     schema: EXPERIMENT_STAMP_SCHEMA,
     journalState: journal.state,
@@ -300,25 +388,39 @@ function stampBase(
 }
 
 /**
- * One stamp pass: verify the journal, fold live exposure, then — per
- * attempt — read the queue and jobs tail, plan, and (with apply) rewrite
- * the queue under ready.lock. Never throws for input problems; they come
- * back as states. A moved queue retries up to maxAttempts.
+ * One stamp pass: verify the journal, fold live exposure, resolve the
+ * live records' arm policy digests against the document store, then —
+ * per attempt — read the queue and jobs tail, plan, and (with apply)
+ * rewrite the queue under ready.lock and reconcile the labeled jobs'
+ * prompt files to their arm's resolved policy (see
+ * experiment-policy-apply.ts). Never throws for input problems; they
+ * come back as states. A moved queue retries up to maxAttempts.
  */
 export async function syncExperimentStamps(opts: ExperimentStampOptions = {}): Promise<ExperimentStampResult> {
   const runsDir = opts.runsDir ?? defaultRunsDir();
   const journalPath = opts.journalPath ?? experimentJournalPath();
   const queuePath = opts.queuePath ?? join(runsDir, 'queue', 'router-queue.md');
   const jobsPath = opts.jobsPath ?? join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE);
+  const promptsDir = join(runsDir, 'queue', 'prompts');
   const journal = readExperimentJournal(journalPath);
   const live = liveExperimentRecords(journal);
   const base = stampBase(journal, journalPath, queuePath, jobsPath, live.length);
   if (live.length === 0) {
-    return { ...base, applied: false, attempts: 0, plan: null };
+    return { ...base, applied: false, attempts: 0, plan: null, policy: null };
   }
+
+  // Resolve arm policy digests once per pass against the verified
+  // document store. An unverifiable store ('unreadable', 'not-file',
+  // 'too-large') plans no intents and touches no prompt; 'missing' is
+  // the honest-empty store — every digest resolves missing and stale
+  // sections strip.
+  const store = readPolicyDocumentStore({ dir: opts.stateDir ?? experimentStateDir() });
+  const storeUsable = store.state === 'read' || store.state === 'missing';
+  const armPolicies: ArmPolicyMap = storeUsable ? armPoliciesForRecords(live, store) : new Map();
 
   const maxAttempts = Math.max(1, Math.floor(opts.maxAttempts ?? EXPERIMENT_STAMP_MAX_ATTEMPTS));
   let lastPlan: ExperimentStampPlan | null = null;
+  let policyResult: ExperimentStampPolicyResult | null = null;
   let queueState: ExperimentStampResult['queueState'] = 'error';
   let jobsState: ExperimentStampResult['jobsState'] = 'error';
   let jobsTruncated = false;
@@ -361,9 +463,23 @@ export async function syncExperimentStamps(opts: ExperimentStampOptions = {}): P
       }
     }
 
-    const plan = planExperimentStamps({ experiments: live, queueText: queue.text, executedJobIds });
+    const plan = planExperimentStamps({
+      experiments: live,
+      queueText: queue.text,
+      executedJobIds,
+      ...(storeUsable ? { policy: { armPolicies } } : {}),
+    });
     lastPlan = plan;
-    if (!opts.apply || plan.counts.stamped === 0) break;
+    const policyThis: ExperimentStampPolicyResult = {
+      storeState: store.state,
+      storeCorrupt: store.corrupt,
+      intents: plan.policy?.intents.length ?? 0,
+      intentsTruncated: plan.policy?.truncated ?? false,
+      inspected: 0, applied: 0, stripped: 0, unchanged: 0, missing: 0,
+      tooLarge: 0, notFile: 0, errors: 0, deferred: 0, writesTruncated: false,
+    };
+    policyResult = policyThis;
+    if (!opts.apply) break;
 
     // Apply the plan's edits onto the same snapshot, then swap under the
     // dispatcher's lock. replaceQueueText throws when the file moved —
@@ -371,15 +487,37 @@ export async function syncExperimentStamps(opts: ExperimentStampOptions = {}): P
     const lines = queue.text.split('\n');
     for (const edit of plan.edits) lines[edit.line] = edit.after;
     const after = lines.join('\n');
-    if (after === queue.text) break;
-    try {
-      replaceQueueText(queuePath, queue.text, after);
-      applied = true;
-      break;
-    } catch {
-      if (attempt + 1 >= maxAttempts) failure = 'queue-changed';
-      continue;
+    if (after !== queue.text) {
+      try {
+        replaceQueueText(queuePath, queue.text, after);
+        applied = true;
+      } catch {
+        if (attempt + 1 >= maxAttempts) failure = 'queue-changed';
+        continue;
+      }
     }
+    // Queue labels are settled — reconcile every labeled dispatchable
+    // line's prompt file to its arm's resolved policy, newly stamped and
+    // previously labeled alike. Per-file atomic writes; a reconcile
+    // problem reports outcomes, never fails the pass.
+    if (plan.policy !== null && plan.policy.intents.length > 0) {
+      const summary: PolicyReconcileSummary = reconcilePolicyPrompts({
+        intents: plan.policy.intents,
+        promptsDir,
+        signal: opts.signal,
+      });
+      policyThis.inspected = summary.inspected;
+      policyThis.applied = summary.applied;
+      policyThis.stripped = summary.stripped;
+      policyThis.unchanged = summary.unchanged;
+      policyThis.missing = summary.missing;
+      policyThis.tooLarge = summary.tooLarge;
+      policyThis.notFile = summary.notFile;
+      policyThis.errors = summary.errors;
+      policyThis.deferred = summary.deferred;
+      policyThis.writesTruncated = summary.writesTruncated;
+    }
+    break;
   }
 
   return {
@@ -390,6 +528,7 @@ export async function syncExperimentStamps(opts: ExperimentStampOptions = {}): P
     jobsState,
     jobsTruncated,
     plan: lastPlan,
+    policy: policyResult,
     ...(failure !== undefined ? { error: failure } : {}),
   };
 }

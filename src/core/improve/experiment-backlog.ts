@@ -62,21 +62,24 @@
  *    exposure with no stamped jobs means the stamp→dispatch channel
  *    is starving (the pass not running, an empty queue, dispatch
  *    beating the stamp, or an idle fleet's honest starvation);
- *    exposure whose arms ARE stamped but reach no policy consumer —
- *    nothing resolves the record's policyDigest or the verified
- *    pointer into behavior a job runs, so both arms execute
- *    identical policy and completedPerArm measures task-mix noise —
- *    is the track's remaining gap; and a ledger that cannot be read
- *    leaves the whole question unverifiable. An authorization whose
- *    measurement channel is dry or whose arms cannot differ is
- *    already the adverse condition — no recurrence bar applies.
- *    Once arms are stamped the cell also resolves each live
- *    experiment's candidate policyDigest against the sibling
- *    improve.policy-document.v1 store (policy-documents.jsonl,
- *    read through readPolicyDocumentStore): a digest no stored
- *    document resolves means the exposure authorizes policy content
- *    the canonical store cannot name — the earlier gap — while a
- *    fully 'stored' resolution isolates the consumer as the only
+ *    exposure whose arms ARE stamped is then checked per experiment:
+ *    prompt-kind arms differ when their policyDigests resolve to
+ *    different applied fragments through the policy-document store
+ *    (experiment-policy-apply.ts is the dispatch consumer), while
+ *    routing/skill/loop kinds still have no consumer and a prompt
+ *    experiment whose digests resolve identically still measures
+ *    task-mix noise — either way completedPerArm is not a policy
+ *    effect; and a ledger that cannot be read leaves the whole
+ *    question unverifiable. An authorization whose measurement
+ *    channel is dry or whose arms cannot differ is already the
+ *    adverse condition — no recurrence bar applies.
+ *    The same pass also resolves each live experiment's candidate
+ *    policyDigest against the sibling improve.policy-document.v1
+ *    store (policy-documents.jsonl, read through
+ *    readPolicyDocumentStore): a digest no stored document resolves
+ *    means the exposure authorizes policy content the canonical
+ *    store cannot name — the earlier gap, reported as its own item —
+ *    while a fully 'stored' resolution isolates application as the
  *    remaining break, and an unreadable store leaves resolution
  *    'unknown' rather than guessed. The same ledger read also checks
  *    arm-label integrity: every row carrying a live experiment's
@@ -161,6 +164,7 @@ import {
   type ExperimentKind,
   type ExperimentState,
 } from './experiments.js';
+import { promptPolicyFragment } from './experiment-policy-apply.js';
 import {
   readPolicyDocumentStore,
   type PolicyDocumentStoreRead,
@@ -237,6 +241,8 @@ export interface ExperimentBacklogItemsOptions {
   pointerPath?: string;
   /** Jobs-ledger override (default: <runsDir>/metrics/jobs.jsonl — $ASHLR_RUNS_DIR or ~/.ashlr-runs). */
   jobsPath?: string;
+  /** Policy-document store dir override (default: the journal's own directory — policy-documents.jsonl sits beside experiments.jsonl). */
+  stateDir?: string;
   /** Most items one call emits (default EXPERIMENT_BACKLOG_MAX_ITEMS, hard-capped). */
   limit?: number;
   /** Clock anchoring the window and stall bound (default: now). */
@@ -413,10 +419,12 @@ export interface ExperimentLiveExposure {
   kind: ExperimentKind;
   /** authorizedCandidatePermille — the live candidate share the record grants. */
   permille: number;
-  /** The candidate arm's policyDigest — the sha256 the exposure authorizes a document for. */
+  /** candidate.policyDigest — the digest the candidate arm's policy resolves through; the sha256 the exposure authorizes a document for. */
   candidatePolicyDigest: string;
   /** Last journal transition time in ms; NaN when the row's stamp does not parse. */
   lastMs: number;
+  /** base.policyDigest — the digest the control arm's policy resolves through. */
+  basePolicyDigest: string;
 }
 
 /**
@@ -446,6 +454,7 @@ export function foldLiveExposureExperiments(
       permille: authorizedCandidatePermille(row.record),
       candidatePolicyDigest: row.record.candidate.policyDigest,
       lastMs: Date.parse(row.at),
+      basePolicyDigest: row.record.base.policyDigest,
     });
   }
   out.sort((a, b) =>
@@ -814,25 +823,62 @@ interface LiveExposureAssessment {
 }
 
 /**
+ * Whether a live experiment's two arms can run different behavior —
+ * the question the flowing cell asks now that allocation and the
+ * prompt-kind consumer both exist. Only 'prompt' experiments have a
+ * dispatch consumer (experiment-policy-apply.ts reconciles each
+ * labeled job's queue/prompts/<id>.md to its arm's resolved fragment);
+ * routing, skill and loop kinds still have none, so their arms
+ * always execute identical policy. For prompt kind the arms differ
+ * exactly when the two policyDigests resolve to different effective
+ * fragments — 'stored' with non-empty text — through the verified
+ * store; an unresolvable, wrong-kind, invalid-content or empty
+ * fragment is the incumbent prompt, so two arms resolving to the
+ * same effective fragment (including both to none) still measure
+ * task-mix noise. An unverifiable store means the consumer itself
+ * plans nothing, so nothing can differ.
+ */
+function armDifferPredicate(store: PolicyDocumentStoreRead): (e: ExperimentLiveExposure) => boolean {
+  const usable = store.state === 'read' || store.state === 'missing';
+  const byDigest = usable ? new Map(store.entries.map((en) => [en.digest, en.document])) : null;
+  const effective = (digest: string): string | null => {
+    const doc = byDigest?.get(digest);
+    if (doc === undefined) return null;
+    const frag = promptPolicyFragment(doc);
+    return frag.ok && frag.fragment !== '' ? frag.fragment : null;
+  };
+  return (e) => {
+    if (e.kind !== 'prompt' || byDigest === null) return false;
+    return effective(e.basePolicyDigest) !== effective(e.candidatePolicyDigest);
+  };
+}
+
+/**
  * The live-exposure cell, assessed against the jobs ledger's retained
- * tail and the policy-document store's arm-digest resolution. The arm
- * allocator exists (experiment-stamp.ts, daemon-wired), so the question
- * is no longer whether exposure is allocated in principle but whether
- * stamped work reaches recorded jobs — and, once it does, whether the
- * policy the arms differ on even exists as a stored document and then
- * reaches job behavior. Three honest cases: 'starving' (the ledger
- * reads but some live experiment shows zero stamped jobs), 'flowing'
- * (every live experiment has stamped jobs — measurement works; the
- * remaining gap is a missing policy document upstream or a missing
- * application consumer downstream) and 'unverifiable' (the ledger
- * itself could not be read).
+ * tail, the policy-document store's arm-digest resolution and the
+ * per-experiment arm-differ check. The arm allocator exists
+ * (experiment-stamp.ts, daemon-wired), so the question is no longer
+ * whether exposure is allocated in principle but whether stamped work
+ * reaches recorded jobs — and, once it does, whether the policy the
+ * arms differ on exists as a stored document and then reaches job
+ * behavior through a dispatch consumer. The cases: 'starving' (the
+ * ledger reads but some live experiment shows zero stamped jobs), a
+ * missing-document item (every live experiment is stamped but some
+ * candidate policyDigest resolves no stored document — the exposure
+ * authorizes policy content the canonical store cannot name),
+ * 'flowing' (every live experiment has stamped jobs and stored
+ * candidate digests — the item then reports only the experiments
+ * whose arms still cannot differ, and returns null when every live
+ * experiment's arms resolve to different applied policy) and
+ * 'unverifiable' (the ledger itself could not be read).
  */
 function liveExposureAssessment(
   live: readonly ExperimentLiveExposure[],
   pointer: ActivePolicyPointer | null,
   stamp: LiveExposureStampRead,
   docs: LiveExposurePolicyDocs,
-): LiveExposureAssessment {
+  policyStore: PolicyDocumentStoreRead,
+): LiveExposureAssessment | null {
   const stampedCount = (e: ExperimentLiveExposure): number =>
     stamp.evidence?.jobsByExperiment.get(e.id)?.size ?? 0;
   const listed = live.slice(0, 8).map((e) => {
@@ -908,28 +954,43 @@ function liveExposureAssessment(
           '',
           EVIDENCE,
           '',
-          `The gap is upstream of the application consumer for the missing-digest experiments. A policyDigest is the sha256 of the canonical improve.policy-document.v1 document the record pins (src/core/improve/policy-documents.ts): 'phm improve experiment policy resolve <id>' reports each arm's resolution and 'policy put <doc.json>' publishes content under its digest. Missing candidate digests: ${listedIds(missingDocs.map((e) => e.id))}.${storedCount > 0 ? ` The other ${storedCount} experiment(s) resolve 'stored' — their remaining gap is the consumer described below.` : ''} For each missing digest either recover the canonical document the registration pinned and publish it — the digest resolves only if the content hashes identically — or, if the candidate policy is unrecoverable, the exposure is permanently vacuous: contain or close the experiment through the guarded transitions so authorized work stops measuring nothing.`,
+          `The gap is upstream of the application consumer for the missing-digest experiments. A policyDigest is the sha256 of the canonical improve.policy-document.v1 document the record pins (src/core/improve/policy-documents.ts): 'phm improve experiment policy resolve <id>' reports each arm's resolution and 'policy put <doc.json>' publishes content under its digest. Missing candidate digests: ${listedIds(missingDocs.map((e) => e.id))}.${storedCount > 0 ? ` The other ${storedCount} experiment(s) resolve 'stored' — whether their arms can still differ is the per-experiment check the flowing cell applies.` : ''} For each missing digest either recover the canonical document the registration pinned and publish it — the digest resolves only if the content hashes identically — or, if the candidate policy is unrecoverable, the exposure is permanently vacuous: contain or close the experiment through the guarded transitions so authorized work stops measuring nothing.`,
           '',
-          `Even for stored digests the application gap stands: nothing in dispatch yet turns a resolved document into job behavior — readActivePolicy and the digest fields reach only the journal writers' own verification, the read-only 'phm improve experiment status' view and this feed; dispatchPromptVariant routes prompt arms through its own promotions registry (src/core/eval/prompt-dispatch.ts), the router weights pipeline tallies ab/arm labels as evidence (src/core/router/weight-proposals.ts, src/core/router/experiment-arms.ts) but never blends a candidate policy per arm — so both arms run identical policy and completedPerArm measures task-mix noise rather than a policy effect; an expanded experiment's observedDelta can never be a real delta, and expand's evidence bar is met by coincidence, not measurement.`,
+          `Even for stored digests the application question is now per experiment, not per track: experiment-policy-apply.ts (run inside the daemon's experiment-stamp pass) resolves each labeled job's arm policyDigest through this store and reconciles the job's queue/prompts/<id>.md to carry the resolved fragment — the prompt-kind dispatch consumer — while routing, skill and loop kinds still have no consumer, and a prompt experiment whose two digests resolve to the same effective fragment still measures task-mix noise rather than a policy effect; an expanded experiment's observedDelta can never be a real delta, and expand's evidence bar is met by coincidence, not measurement.`,
           '',
-          `Verify the claim still holds before changing anything: search src/ and contrib/ for readers of readActivePolicy, active-policy.json, candidatePolicyDigest, policy-documents.jsonl or the ab=/arm= dispatch labels outside src/core/improve/, src/core/router/experiment-arms.ts, src/core/router/weight-proposals.ts and src/cli/improve.ts — a dispatch, routing, prompt, skill-card or loop-parameter path that now applies the verified pointer's or record's candidate digest per arm means the policy is live and this item is stale; documents published since (phm improve experiment policy list) that now resolve the missing digests mean the store half is done — report no-change and name which half remains. Otherwise the work is publishing the missing policy documents and/or the per-kind application consumer the strategy's "active policy" pointer awaits — or, if the exposure was granted ahead of it and vacuous measurement is not worth its queue share, contain or close the experiments through the guarded transitions. ${NO_CHANGE}`,
+          `Verify the claim still holds before changing anything: for each listed experiment run 'phm improve experiment policy resolve <id>' — arms that now resolve to different stored prompt fragments mean the policy is live and this item is stale for that experiment; documents published since (phm improve experiment policy list) that now resolve the missing digests mean the store half is done — report no-change and name which half remains. Otherwise the work is publishing the missing policy documents and/or the remaining per-kind application consumers the strategy's "active policy" pointer awaits (routing, skill and loop — prompt already has experiment-policy-apply.ts) — or, if the exposure was granted ahead of it and vacuous measurement is not worth its queue share, contain or close the experiments through the guarded transitions. ${NO_CHANGE}`,
         ].join('\n'),
       };
     }
 
+    // Application: stamped arms only differ when a dispatch consumer
+    // resolves each arm's policyDigest into the behavior the job runs.
+    // experiment-policy-apply.ts does that for 'prompt' kind; the
+    // other kinds still have no consumer, and a prompt experiment
+    // whose digests resolve to the same effective fragment measures
+    // noise either way. When every live experiment's arms can differ,
+    // the cell has nothing to report.
+    const differ = armDifferPredicate(policyStore);
+    const unapplied = live.filter((e) => !differ(e));
+    if (unapplied.length === 0) return null;
+    const appliedCount = live.length - unapplied.length;
+    const unappliedIds = unapplied.map((e) => e.id);
+    const kindNote = unapplied.every((e) => e.kind === 'prompt')
+      ? 'every one is prompt-kind, so the gap is resolution, not a missing consumer'
+      : `${unapplied.filter((e) => e.kind !== 'prompt').length} have a kind with no dispatch consumer yet`;
     return {
       priority: 3,
-      title: `Runtime-policy experiment arms are stamped but no consumer applies the candidate policy (${live.length} experiment(s))`,
+      title: `Runtime-policy experiment arms are stamped but ${unapplied.length} of ${live.length} cannot differ — no applied policy gap remains for the rest`,
       prompt: [
-        `Phantom's improve.experiment.v1 runtime-policy track holds ${live.length} experiment(s) in live exposure and the retained jobs ledger shows stamped ab=/arm= work for every one — arm assignment and per-arm outcome measurement are flowing — but no consumer applies the candidate policy the arms are meant to differ on.`,
+        `Phantom's improve.experiment.v1 runtime-policy track holds ${live.length} experiment(s) in live exposure and the retained jobs ledger shows stamped ab=/arm= work for every one — arm assignment and per-arm outcome measurement are flowing. ${appliedCount > 0 ? `${appliedCount} experiment(s) resolve to different applied arm policy through the prompt-kind consumer; ` : ''}${unapplied.length} still cannot differ: ${listedIds(unappliedIds)}.`,
         '',
         `${exposureLine} ${stampNote} ${docNote}`,
         '',
         EVIDENCE,
         '',
-        `The remaining gap is application${docs.store === 'read' ? ' — every live candidate policyDigest resolves to a stored improve.policy-document.v1 document, so the referent the digests name exists' : ''}. The stamp only labels: the record's candidate/base policyDigest and the verified active-policy pointer still reach no behavior a job runs — readActivePolicy and the digest fields reach only the journal writers' own verification, the read-only 'phm improve experiment status' view and this feed; dispatchPromptVariant routes prompt arms through its own promotions registry (src/core/eval/prompt-dispatch.ts), the router weights pipeline tallies ab/arm labels as evidence (src/core/router/weight-proposals.ts, src/core/router/experiment-arms.ts) but never blends a candidate policy per arm. The improve.policy-document.v1 store (src/core/improve/policy-documents.ts, 'phm improve experiment policy put|list|get|resolve') maps a policyDigest to canonical document content under $ASHLR_HOME/improve/policy-documents.jsonl — the referent the digests always lacked — but nothing in dispatch resolves an arm's digest through it, so both arms still run identical policy and completedPerArm measures task-mix noise rather than a policy effect — an expanded experiment's observedDelta can never be a real delta, and expand's evidence bar is met by coincidence, not measurement.`,
+        `The remaining gap is application, not allocation — and it is now per experiment, not per track. experiment-policy-apply.ts (run inside the daemon's experiment-stamp pass) resolves each labeled job's arm policyDigest through the improve.policy-document.v1 store and reconciles the job's queue/prompts/<id>.md to carry the resolved fragment as a marked section — the first per-kind dispatch consumer. ${kindNote}. For a prompt-kind experiment whose arms still cannot differ the cause is resolution: one or both policyDigests is absent from $ASHLR_HOME/improve/policy-documents.jsonl, resolves to a non-prompt or malformed document, or both arms resolve to the same effective fragment — 'phm improve experiment policy resolve <id>' reports each arm's state. For routing, skill and loop kinds no dispatch consumer exists yet — that is the strategy's remaining per-kind application work.${docs.store === 'read' ? ' — every live candidate policyDigest resolves to a stored improve.policy-document.v1 document, so the referent the digests name exists' : ''} The verified active-policy pointer also still reaches no behavior a job runs: readActivePolicy's digest fields reach only the journal writers' verification, the read-only status view and this feed.`,
         '',
-        `Verify the claim still holds before changing anything: search src/ and contrib/ for readers of readActivePolicy, active-policy.json, candidatePolicyDigest, policy-documents.jsonl or the ab=/arm= dispatch labels outside src/core/improve/, src/core/router/experiment-arms.ts, src/core/router/weight-proposals.ts and src/cli/improve.ts — a dispatch, routing, prompt, skill-card or loop-parameter path that now applies the verified pointer's or record's candidate digest per arm means the policy is live and this item is stale; report no-change and name the consumer. Otherwise the work is the per-kind application consumer the strategy's "active policy" pointer awaits — or, if the exposure was granted ahead of it and vacuous measurement is not worth its queue share, contain or close the experiment through the guarded transitions so authorized work stops pretending to differ. ${NO_CHANGE}`,
+        `Verify the claim still holds before changing anything: for each listed experiment run 'phm improve experiment policy resolve <id>' — arms that now resolve to different stored prompt fragments mean the policy is live and this item is stale for that experiment; report no-change and name the evidence. Otherwise the work is the per-kind application consumer the strategy's "active policy" pointer awaits — a routing/skill/loop dispatch surface, or publishing the missing policy documents for a prompt experiment whose digests resolve 'missing' — or, if the exposure was granted ahead of it and vacuous measurement is not worth its queue share, contain or close the experiment through the guarded transitions so authorized work stops pretending to differ. ${NO_CHANGE}`,
       ].join('\n'),
     };
   }
@@ -1128,27 +1189,30 @@ export async function experimentBacklogItems(opts: ExperimentBacklogItemsOptions
         ...(opts.jobsPath !== undefined ? { jobsPath: opts.jobsPath } : {}),
         liveIds: new Set(live.map((e) => e.id)),
       });
-      // The policy-document store sits beside the journal by contract
-      // (policy-documents.jsonl in the same state dir), so the journal
-      // path's own directory locates it under every override.
-      const docs = foldLiveExposurePolicyDocs(
-        live,
-        readPolicyDocumentStore({ dir: dirname(journalPath) }),
-      );
+      // One bounded store read feeds both checks: the candidate-digest
+      // resolution (missing documents are the earlier gap) and the
+      // per-experiment arm-differ predicate the consumer check folds.
+      // opts.stateDir overrides the journal-relative default so tests
+      // can point the store beside a fixture journal or apart from it.
+      const storeRead = readPolicyDocumentStore({ dir: opts.stateDir ?? dirname(journalPath) });
+      const docs = foldLiveExposurePolicyDocs(live, storeRead);
       const assessment = liveExposureAssessment(
         live,
         pointer.state === 'read' ? pointer.pointer : null,
         stamp,
         docs,
+        storeRead,
       );
-      liveItems.push({
-        id: fixedItemId('live-exposure', repo),
-        title: assessment.title.slice(0, MAX_TITLE_CHARS),
-        prompt: assessment.prompt,
-        area: 'improve-experiment',
-        priority: assessment.priority,
-        ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
-      });
+      if (assessment !== null) {
+        liveItems.push({
+          id: fixedItemId('live-exposure', repo),
+          title: assessment.title.slice(0, MAX_TITLE_CHARS),
+          prompt: assessment.prompt,
+          area: 'improve-experiment',
+          priority: assessment.priority,
+          ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+        });
+      }
       // Arm-label integrity rides the same ledger read: a live
       // experiment's ab=-labeled rows must carry the closed
       // candidate|control vocabulary or the cohort evidence beneath

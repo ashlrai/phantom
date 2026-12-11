@@ -22,6 +22,7 @@ import {
   foldStalledExperiments,
 } from '../src/core/improve/experiment-backlog.js';
 import {
+  POLICY_DOCUMENT_SCHEMA,
   putPolicyDocument,
   readPolicyDocumentStore,
 } from '../src/core/improve/policy-documents.js';
@@ -325,7 +326,7 @@ describe('foldExperimentStampLabels', () => {
 describe('foldLiveExposurePolicyDocs', () => {
   const liveAt = (id: string, digest: string) => [{
     id, state: 'canary' as const, kind: 'routing' as const, permille: 50,
-    candidatePolicyDigest: digest, lastMs: NOW_MS,
+    candidatePolicyDigest: digest, lastMs: NOW_MS, basePolicyDigest: D('9'),
   }];
 
   it('resolves stored and missing candidate digests against a read store', () => {
@@ -529,7 +530,8 @@ describe('experimentBacklogItems', () => {
     expect(live[0]!.prompt).toContain('900‰');
     expect(live[0]!.prompt).toContain('active-policy pointer names exp-good');
     expect(live[0]!.prompt).toContain('2 stamped job(s)');
-    expect(live[0]!.prompt).toContain('no consumer applies the candidate policy');
+    // Routing kind has no dispatch consumer — its arms cannot differ.
+    expect(live[0]!.prompt).toContain('cannot differ');
     expect(live[0]!.prompt).toContain('measurement are flowing');
     // The stored candidate digest isolates the consumer as the only gap.
     expect(live[0]!.prompt).toContain('1 live candidate policyDigest(s) resolve \'stored\', 0 \'missing\'');
@@ -603,10 +605,72 @@ describe('experimentBacklogItems', () => {
     const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
     expect(live).toHaveLength(1);
     expect(live[0]!.priority).toBe(3);
-    expect(live[0]!.title).toContain('no consumer applies the candidate policy');
+    expect(live[0]!.title).toContain('cannot differ');
     expect(live[0]!.prompt).not.toContain('no stored document');
     expect(live[0]!.prompt).toContain("store returned 'not-file'");
     expect(live[0]!.prompt).toContain('resolve is unknown');
+  });
+
+  it('stays silent when every stamped live experiment resolves to different applied arm policy', async () => {
+    const j = journal();
+    // A prompt-kind experiment whose two arm digests name different stored
+    // prompt documents — the consumer applies a different fragment per arm.
+    const stateDir = mkdtempSync(join(home, 'store-'));
+    const put = (fragment: string, revision: string): string => {
+      const r = putPolicyDocument({
+        schema: POLICY_DOCUMENT_SCHEMA, kind: 'prompt', surface: 'prompt.dispatch.v1',
+        revision, content: { fragment },
+      }, { dir: stateDir });
+      expect(r.ok).toBe(true);
+      return r.ok ? r.digest : '';
+    };
+    const baseDigest = put('BASE POLICY FRAGMENT', 'rev-1');
+    const candDigest = put('CANDIDATE POLICY FRAGMENT', 'rev-2');
+    const rec = record('exp-prompt-live', 'prompt') as Record<string, unknown>;
+    rec['base'] = { headSha: H('a'), policyDigest: baseDigest };
+    rec['candidate'] = { headSha: H('b'), policyDigest: candDigest, author: 'candidate-writer' };
+    expect(registerExperiment(j.journalPath, rec, { now: () => daysAgo(2) }).ok).toBe(true);
+    for (const s of [bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2))]) {
+      expect(advanceExperiment(j.journalPath, 'exp-prompt-live', s.event, { now: () => s.at }).ok).toBe(true);
+    }
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, [
+      JSON.stringify({ job: 'job-p1', event: 'claim', ab: 'exp-prompt-live', arm: 'candidate' }),
+      JSON.stringify({ job: 'job-p2', event: 'claim', ab: 'exp-prompt-live', arm: 'control' }),
+      '',
+    ].join('\n'));
+    const items = await experimentBacklogItems({
+      repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, stateDir, now: NOW,
+    });
+    expect(items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'))).toHaveLength(0);
+  });
+
+  it('still reports a prompt-kind live experiment whose arm digests resolve missing', async () => {
+    const j = journal();
+    drive(j, 'exp-prompt-dry', 'prompt', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ]);
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, [
+      JSON.stringify({ job: 'job-p1', event: 'claim', ab: 'exp-prompt-dry', arm: 'candidate' }),
+      JSON.stringify({ job: 'job-p2', event: 'claim', ab: 'exp-prompt-dry', arm: 'control' }),
+      '',
+    ].join('\n'));
+    // No stateDir override: the journal's own directory holds no store —
+    // 'missing' resolves the candidate digest to no stored document,
+    // which the earlier missing-document cell claims before the
+    // cannot-differ check ever runs.
+    const items = await experimentBacklogItems({
+      repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW,
+    });
+    const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
+    expect(live).toHaveLength(1);
+    expect(live[0]!.title).toContain('no stored document');
+    expect(live[0]!.prompt).toContain('exp-prompt-dry');
+    expect(live[0]!.prompt).toContain('resolve \'missing\'');
+    expect(live[0]!.prompt).toContain('policy put');
+    expect(live[0]!.prompt).toContain('permanently vacuous');
+    expect(live[0]!.prompt).toContain('policy resolve');
   });
 
   it('emits the starving live-exposure item when the ledger reads but shows no stamped jobs', async () => {
