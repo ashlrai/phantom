@@ -157,6 +157,19 @@ export interface SupplyCandidate {
    * bound kept off the list.
    */
   unmergedRefs?: readonly number[];
+  /**
+   * The repo-relative paths the issue body names — backtick-quoted spans and
+   * markdown link targets that validate as checkout paths, normalized
+   * (a trailing `:line` or `#fragment` a docs pointer carries is dropped),
+   * deduplicated in document order and bounded. Only the issue scan sets
+   * it; checkout-local sources carry no tracker body. The field never
+   * reaches an emitted item directly: the --contributor command reads it
+   * to stamp `pathsChanged`/`pathsCheckUnknown` on the items it checks —
+   * the staleness evidence no PR reference can carry, since work
+   * satisfied by commits that never mentioned the issue leaves it open,
+   * unclaimed and unmarked while the named files still show the churn.
+   */
+  namedPaths?: string[];
 }
 export type SupplySource = {
   status: 'ok' | 'unknown';
@@ -607,7 +620,7 @@ function activityCount(value: unknown): number | undefined {
 
 /** The freshness triple an issue item carries — filed-at, last-touched and
  *  comment count — with each field present only when it passed validation. */
-interface SupplyActivity {
+export interface SupplyActivity {
   createdAt?: string;
   updatedAt?: string;
   commentCount?: number;
@@ -631,8 +644,11 @@ function issueActivity(issue: unknown): SupplyActivity {
 
 /** The candidate's activity triple re-validated for the emitted item:
  *  SupplyCandidate is an internal contract, but a hand-built candidate can
- *  still carry a malformed value — the item emits only what passes. */
-function candidateActivity(candidate: SupplyCandidate): SupplyActivity {
+ *  still carry a malformed value — the item emits only what passes. The
+ *  --contributor command reuses it for the named-path check's `since`
+ *  baseline, so a malformed filed-at timestamp degrades to the same
+ *  unknown mark rather than reaching the commits endpoint. */
+export function candidateActivity(candidate: SupplyCandidate): SupplyActivity {
   const createdAt = activityTimestamp(candidate.createdAt);
   const updatedAt = activityTimestamp(candidate.updatedAt);
   const comments = activityCount(candidate.commentCount);
@@ -741,6 +757,94 @@ function boundExcerpt(value: unknown): string | undefined {
 function issueExcerpt(issue: unknown): string | undefined {
   if (issue === null || typeof issue !== 'object' || Array.isArray(issue)) return undefined;
   return boundExcerpt((issue as Record<string, unknown>)['body']);
+}
+
+/** The most repo paths one issue's namedPaths carries — the Context and
+ *  Pointers sections of a well-formed issue name a handful of files, and
+ *  bounding the list keeps a path-listing body from turning the per-item
+ *  commit check into an unbounded fan-out. */
+const NAMED_PATHS_MAX = 4;
+/** The longest token the path validator accepts — a repo-relative file
+ *  path past this is prose or a paste artifact, not a pointer. */
+const NAMED_PATH_MAX_LENGTH = 200;
+/** Characters a repo-relative path segment can carry in this repository's
+ *  conventions: word characters plus the `.`, `/`, `@`, `~`, `+` and `-`
+ *  real paths use (scoped names like `@scope/pkg`, tilde branches aside).
+ *  Whitespace, `:`, `#`, `?`, `%` and friends never appear, so URLs,
+ *  `file:line` suffixes before normalization and flag-like tokens all
+ *  fail the class outright. */
+const REPO_PATH_CHARS = /^[A-Za-z0-9_@~.+/-]+$/;
+/** A token that ends in a dotted extension (`CONTRIBUTING.md`,
+ *  `src/core/x.ts`) or names a directory depth (`docs/guide`) reads as a
+ *  path; a bare word (`Makefile`, `TODO`) does not — precision over
+ *  recall, since a missed path only loses a hint while a wrong one spends
+ *  a commits read. */
+const REPO_PATH_SHAPE = /(?:\/[^/]+|\.[A-Za-z0-9]{1,10})$/;
+/** Pure version strings (`v3.30.71`, `1.2.3`) satisfy the extension shape
+ *  but name a release, not a file — excluded before the shape check. */
+const VERSION_TOKEN = /^v?\d+(?:\.\d+)+$/;
+
+/** One candidate path token reduced to its canonical repo-relative
+ *  spelling, or undefined when it is not one. Strips the decorations issue
+ *  text puts on pointers — a trailing `#fragment`, a trailing `:line` —
+ *  then a leading `./`, and rejects anything the commits endpoint could
+ *  not address as a repository path: empty or overlong tokens, characters
+ *  outside REPO_PATH_CHARS, absolute or parent-escaping spellings
+ *  (`/x`, `../x`, `a/../b`), trailing slashes, and tokens with no file
+ *  shape. The result always re-validates identically, so the command can
+ *  re-run it on stored candidates without drift. */
+function repoPathToken(raw: string): string | undefined {
+  let token = raw.trim().replace(/#.*$/, '').replace(/:\d+$/, '').trim();
+  if (token.startsWith('./')) token = token.slice(2);
+  if (token === '' || token.length > NAMED_PATH_MAX_LENGTH) return undefined;
+  if (!REPO_PATH_CHARS.test(token) || VERSION_TOKEN.test(token)) return undefined;
+  if (token.startsWith('/') || token.endsWith('/') || token.startsWith('-')) return undefined;
+  const segments = token.split('/');
+  if (segments.some(segment => segment === '' || segment === '.' || segment === '..')) return undefined;
+  if (!REPO_PATH_SHAPE.test(token)) return undefined;
+  return token;
+}
+
+/** The backtick spans and markdown link targets an issue body carries, in
+ *  document order — the two spellings issue authors use to mark a token as
+ *  a literal path or destination rather than prose. A single alternation
+ *  keeps interleaved spans in reading order; each captured candidate runs
+ *  through repoPathToken, which rejects URLs, anchors, flags and prose. */
+const BODY_PATH_TOKEN = /`([^`\n]+)`|\]\(\s*([^)\s]+)/g;
+
+/** The repo-relative paths an issue body names, deduplicated and bounded
+ *  to NAMED_PATHS_MAX — the pointers the --contributor named-path commit
+ *  check measures churn against. Only string bodies scan; anything else
+ *  yields none, and tokens that fail repoPathToken are dropped rather
+ *  than guessed at.
+ *
+ *  Two token classes qualify, and they do not rank equally: a path with a
+ *  directory (`docs/CONTRIBUTE-WITH-AN-AGENT.md`,
+ *  `.github/ISSUE_TEMPLATE/config.yml`) unambiguously names one file,
+ *  while a bare filename (`CONTRIBUTING.md`, `bug_report.md`) may name a
+ *  root file or merely abbreviate a nested one the body also spells out
+ *  — issue #8581 writes `bug_report.md` for
+ *  `.github/ISSUE_TEMPLATE/bug_report.md`. Qualified paths therefore list
+ *  first, and a bare token duplicating a qualified path's basename is
+ *  dropped: the qualified spelling already covers the file, and checking
+ *  the bare root spelling would spend a commits read proving a path that
+ *  is not there. What remains — qualified paths, then the bare names no
+ *  qualified path explains — keeps document order inside each class and
+ *  caps at NAMED_PATHS_MAX, so a path-listing body cannot turn the
+ *  per-item check into an unbounded fan-out. */
+function issueNamedPaths(issue: unknown): string[] {
+  if (issue === null || typeof issue !== 'object' || Array.isArray(issue)) return [];
+  const body = (issue as Record<string, unknown>)['body'];
+  if (typeof body !== 'string' || body === '') return [];
+  const qualified = new Set<string>();
+  const bare = new Set<string>();
+  for (const match of body.matchAll(BODY_PATH_TOKEN)) {
+    const token = repoPathToken(match[1] ?? match[2] ?? '');
+    if (token === undefined) continue;
+    (token.includes('/') ? qualified : bare).add(token);
+  }
+  const qualifiedBasenames = new Set([...qualified].map(path => path.slice(path.lastIndexOf('/') + 1)));
+  return [...qualified, ...[...bare].filter(name => !qualifiedBasenames.has(name))].slice(0, NAMED_PATHS_MAX);
 }
 
 /** The public tracker every supply scan reads; issue and pull URLs share it. */
@@ -931,6 +1035,24 @@ export interface SupplyContributorItem {
    *  reference or did not complete — unknown stays unknown, never a guessed
    *  empty verdict. Checkout-local items never carry it. */
   unmergedRefs?: number[];
+  /** Issue items only: the repo-relative paths the issue body named that
+   *  have commits on the default branch after the issue was filed — the
+   *  staleness evidence no PR reference can carry: work satisfied by
+   *  commits that never mentioned the issue leaves it open, unclaimed and
+   *  unmarked, but the named files still show the churn. Sorted; present
+   *  only when the per-path commit check completed and found at least
+   *  one — an absent field is "no flagged path", never proof the ask
+   *  still stands. The mark never demotes: file churn is weaker evidence
+   *  than a merged-PR reference, so it is check-first evidence only.
+   *  Checkout-local items never carry it. */
+  pathsChanged?: string[];
+  /** Issue items only: true when this item's named-path commit check
+   *  could not complete — a commits read failed, or the issue carried
+   *  named paths but no usable filed-at timestamp to measure "since"
+   *  against — so an absent `pathsChanged` beside this mark is an unrun
+   *  check, never verified-clean. The same unknown-stays-unknown contract
+   *  `mergedRefsUnknown` keeps. Checkout-local items never carry it. */
+  pathsCheckUnknown?: true;
 }
 
 /** readIssues' source spelling; the captured number builds the issue URL. */
@@ -1449,6 +1571,7 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
         const authorAssociation = issueAuthorAssociation(issue);
         const reactionCount = issueReactionCount(issue);
         const excerpt = issueExcerpt(issue);
+        const namedPaths = issueNamedPaths(issue);
         results.push({
           title: issue.title,
           source: `GitHub issue #${issue.number}`,
@@ -1461,6 +1584,10 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
           // surfaces so the work can be judged without fetching the issue
           // page first — absent when the body is empty or unreadable.
           ...(excerpt === undefined ? {} : { excerpt }),
+          // And the repo paths its body names: the pointers the
+          // --contributor named-path commit check measures churn against —
+          // absent when the body names none that validate as paths.
+          ...(namedPaths.length > 0 ? { namedPaths } : {}),
           // The row's activity triple rides the same way: filed-at,
           // last-touched and comment count, each only when it validated —
           // the freshness signal the contributor item surfaces.
@@ -1740,4 +1867,70 @@ export async function readIssueMergedRefs(
     refs: [...found].sort((a, b) => a - b), truncated: true,
     ...(attempted.size === 0 ? {} : { unmerged: [...attempted].sort((a, b) => a - b) }),
   };
+}
+
+/** What one named-path commit read reports: 'changed' when the default
+ *  branch carries at least one commit touching the path after `since`,
+ *  'clean' when the read completed and found none — a verified-empty
+ *  answer, real data — and null when the read cannot complete, the same
+ *  unknown-stays-unknown contract readIssueMergedRefs keeps. */
+export type SupplyPathActivity = 'changed' | 'clean' | null;
+
+/**
+ * One commits-list page for `path` since `since`, through the same two
+ * transports the other GitHub reads share: anonymous REST first, `gh api`
+ * once anonymous is down — the endpoint is core API like the timeline
+ * read, metering against the ordinary rate budget rather than search's.
+ * `per_page=1` is enough: the verdict is existence, not history, so the
+ * page carries a single commit row at most. A non-array body is not a
+ * commits response at all and fails the same strictness issuePage applies.
+ */
+async function commitsActivityPage(path: string, since: string, deps: SupplyIssueScanDeps, anonymousDown: { value: boolean }): Promise<'changed' | 'clean'> {
+  const q = `path=${encodeURIComponent(path)}&since=${encodeURIComponent(since)}&per_page=1`;
+  const endpoint = `repos/${ISSUES_REPO}/commits`;
+  if (!anonymousDown.value) {
+    try {
+      const fetchImpl = deps.fetchImpl ?? fetch;
+      const response = await fetchImpl(`https://api.github.com/${endpoint}?${q}`, {
+        headers: { 'User-Agent': 'phantom-fleet-supply', Accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) throw new Error('GitHub commits unavailable');
+      const data: unknown = await response.json();
+      if (!Array.isArray(data)) throw new Error('Invalid commits response');
+      return data.length > 0 ? 'changed' : 'clean';
+    } catch {
+      anonymousDown.value = true;
+    }
+  }
+  const ghApi = deps.ghApi ?? ghApiDefault;
+  const data: unknown = JSON.parse(await ghApi(`${endpoint}?${q}`));
+  if (!Array.isArray(data)) throw new Error('Invalid commits response');
+  return data.length > 0 ? 'changed' : 'clean';
+}
+
+/**
+ * Whether the repository's default branch has commits touching `path`
+ * after `since` — the named-path half of the contributor supply staleness
+ * evidence. Both inputs re-validate here rather than trusting the
+ * caller: `path` runs back through repoPathToken (a stored candidate or a
+ * hand-built one can carry anything) and `since` through the same
+ * activityTimestamp gate the activity triple uses, so a malformed input
+ * answers null — the check could not run — instead of querying the
+ * tracker with garbage. Any transport or parse failure propagates to the
+ * caller's catch as null: an unreadable commits page is unknown, never a
+ * guessed "clean".
+ */
+export async function readPathActivity(
+  path: string,
+  since: string,
+  deps: SupplyIssueScanDeps = {},
+  anonymousDown: { value: boolean } = { value: false },
+): Promise<SupplyPathActivity> {
+  const token = repoPathToken(path);
+  const filed = activityTimestamp(since);
+  if (token === undefined || filed === undefined) return null;
+  try {
+    return await commitsActivityPage(token, filed, deps, anonymousDown);
+  } catch { return null; }
 }

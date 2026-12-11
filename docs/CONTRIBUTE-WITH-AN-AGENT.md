@@ -190,15 +190,32 @@ list: a completed attempt that landed nothing through that PR, so the
 work either arrived another way or the approach was rejected — check
 `master` and the closed PR before assuming untouched supply. Unlike
 `mergedRefs` it never reorders the list, since nothing landed through
-that PR. In `--json` each emitted issue item carries these vetting marks
+that PR. An item whose body names repo paths that commits have touched
+since the issue was filed is marked `pathsChanged`: the scan extracts
+the repo-relative paths the issue's pointers name, and the report lists
+the touched ones — work satisfied by commits that never mentioned the
+issue leaves no PR reference for `mergedRefs` or `unmergedRefs` to find,
+but the named files still show the churn. Like `unmergedRefs` it never
+reorders the list — file churn is weaker evidence than a merged-PR
+reference — so verify what remains on `master` before starting, and if
+the acceptance criteria are already satisfied, comment on the issue
+instead of redoing the work. An item whose named-path check cannot
+complete — a commits read failed, or the issue named paths but carried
+no usable filed-at timestamp — is named under `pathsCheckUnknown`: for
+those, no `pathsChanged` mark means unverified, not clean. In `--json`
+each emitted issue item carries these vetting marks
 itself — `inFlightPrs` (with `claimActivity`) for an open-PR claim,
 `landedRefs` for merged references, `unmergedRefs` for closed-unmerged
 references, `mergedRefsUnknown` when the
-landed-work check did not complete — so a consumer need not join the
-report's `inFlight`, `mergedRefs`, `unmergedRefs` and
-`mergedRefsUnknown` arrays by
-parsing each item's `ref`; those arrays still cover every checked
-candidate, including issues the page bound kept off the list. A source
+landed-work check did not complete, `pathsChanged` for named paths
+commits touched since filing and `pathsCheckUnknown` when that check did
+not complete — so a consumer need not join the
+report's `inFlight`, `mergedRefs`, `unmergedRefs`,
+`mergedRefsUnknown`, `pathsChanged` and `pathsCheckUnknown` arrays by
+parsing each item's `ref`; the tracker-check arrays still cover every
+checked candidate, including issues the page bound kept off the list,
+while the named-path arrays cover the emitted page only — the path
+check runs on listed items alone. A source
 that cannot be read reports `unknown` — never zero —
 with a `fix` naming what would let it read; for the GitHub scans that is
 `gh auth login`, naming an install of gh first when this machine has none
