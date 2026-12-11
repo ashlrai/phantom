@@ -141,6 +141,8 @@ describe('ashlr_agent_bus_channel argument gates', () => {
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },
       { key: 'not a claim key' }, { key: '' }, { key: 'repo:' }, { key: 'path:acme/widgets:../escape' },
       { key: 5 }, { key: null }, { key: true },
+      { repo: 'not a repo' }, { repo: '' }, { repo: 'has space' }, { repo: 'acme' },
+      { repo: 5 }, { repo: null }, { repo: true },
     ]) {
       const result = await callNativeTool(NAME, { channel: 'ops', ...args });
       expect(result.isError, JSON.stringify(args)).toBe(true);
@@ -287,6 +289,46 @@ describe('ashlr_agent_bus_channel read', () => {
     // The filter composes with matched: the whole-store count honors it too.
     const counted = payload(await callNativeTool(NAME, { channel: 'ops', key: 'repo:acme/widgets', matched: true }));
     expect(counted['matched']).toBe(2);
+    expect(counted['omitted']).toBe(0);
+  });
+
+  it('keeps only posts whose body provably scopes to repo', async () => {
+    seedRegistry();
+    await post({ from: 'atlas', channel: 'ops', text: 'plain note', id: 'repo-note' });
+    const rows: Array<[string, unknown, string?]> = [
+      ['repo-post', { kind: 'work.post', jobId: 'RQ-R-1', title: 't', repo: 'Acme/Widgets',
+        claimKeys: ['repo:acme/widgets'] }],
+      // A declared repo-scoped claim key matches even when the post's own
+      // repo slug names another repo.
+      ['repo-claimkey', { kind: 'work.post', jobId: 'RQ-R-2', title: 't', repo: 'acme/other',
+        claimKeys: ['path:acme/widgets:src/**'] }],
+      ['repo-result', { kind: 'work.result', jobId: 'RQ-R-1', claimKey: 'pr:acme/widgets#12',
+        queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId: 'r', outcome: 'failed' }],
+      // A queue: key names no repo and never matches.
+      ['repo-queue', { kind: 'work.claim', op: 'acquire', claimKey: 'queue:deploy', owner: 'alice', leaseMs: 60_000 }],
+      // The same repo-scoped post on another channel's address never enters this transcript.
+      ['repo-elsewhere', { kind: 'work.post', jobId: 'RQ-R-3', title: 't', repo: 'acme/widgets',
+        claimKeys: ['repo:acme/widgets'] }, 'group:alerts:general'],
+    ];
+    for (const [id, body, to] of rows) {
+      expect(appendBusInbox({ id, from: 'agent:atlas', to: to ?? 'group:ops:general',
+        priority: 'P2', ttl: 60_000, body }, { root: fleetRoot }).status).toBe('posted');
+    }
+
+    // The post's own repo slug, a declared repo:/path:/pr: key and a
+    // result's own claimKey all match; a queue: key and repo-less bodies
+    // never do — the same busBodyRepoMatch verdict inbox --repo applies.
+    expect(ids(payload(await callNativeTool(NAME, { channel: 'ops', repo: 'acme/widgets' }))))
+      .toEqual(['repo-post', 'repo-claimkey', 'repo-result']);
+    // The query normalizes case the same way the feed's --repo does.
+    expect(ids(payload(await callNativeTool(NAME, { channel: 'ops', repo: 'ACME/WIDGETS' }))))
+      .toEqual(['repo-post', 'repo-claimkey', 'repo-result']);
+    expect(ids(payload(await callNativeTool(NAME, { channel: 'ops', repo: 'acme/other' }))))
+      .toEqual(['repo-claimkey']);
+    expect(ids(payload(await callNativeTool(NAME, { channel: 'ops', repo: 'acme/missing' })))).toEqual([]);
+    // The filter composes with matched: the whole-store count honors it too.
+    const counted = payload(await callNativeTool(NAME, { channel: 'ops', repo: 'acme/widgets', matched: true }));
+    expect(counted['matched']).toBe(3);
     expect(counted['omitted']).toBe(0);
   });
 

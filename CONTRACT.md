@@ -8190,7 +8190,7 @@ handles in join order — all of them, or only those one resolved identity
 belongs to; `source` is `missing` for a verified-empty registry or
 `available`, `agent` the resolved handle or null, and an unknown ref or
 unreadable registry answers `unknown-agent`/`unavailable`, never an empty
-list), `readAgentChannel(name, {topic, from, excludeFrom, with, thread, priority, job, matched, since, before, contains, inReplyTo, id, bodyKind, result, key, after, limit}, options?)`
+list), `readAgentChannel(name, {topic, from, excludeFrom, with, thread, priority, job, matched, since, before, contains, inReplyTo, id, bodyKind, result, key, repo, after, limit}, options?)`
 (one oldest-first page of a registry channel's live posts addressed to
 `group:<name>:*` — or one topic — with `group.presence` heartbeats
 excluded; `from` filters by sender through identity-label matching,
@@ -8249,7 +8249,15 @@ verbatim through `busBodyClaimKeys` under the same
 `work claim-next --key`, `claim list --key`, `phm comms inbox --key` and
 `fleet_bus_inbox`/`fleet_bus_group`'s `key` apply — a body declaring no
 key never matching and a malformed value an `invalid` page, never a
-silent empty transcript;
+silent empty transcript; `repo` keeps only posts whose body provably
+scopes to that one `owner/name` repo — a `work.post` body's own `repo`
+slug equal case-insensitively, or any claim key the body declares
+repo-scoped to it (`repo:`/`path:`/`pr:` keys; `queue:` keys name no
+repo and never match) — the same `busBodyRepoMatch` verdict and
+`busWorkFeedRepoKey` normalization `readAgentInbox`'s `repo` and the
+work feed's `--repo` apply, every other body kind naming no repo and
+never matching, and a value outside the owner/name grammar an `invalid`
+page;
 `matched: true` scans the whole retained store and returns `matched`, the
 count of every filter-matched post, while `messages` still caps at
 `limit` and `omitted` reports the matched posts beyond the shown page —

@@ -38,7 +38,7 @@ import { claimHolderWakeId, recordWorkStatusCoordination, signalWorkClaimHolders
 import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyClaimKeyMatch, busBodyClaimKeys, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, busBodyThread, claimKeysOverlap, contextBodySchema,
   noteBodySchema, parseClaimKey, repoSlugSchema, wakeBodySchema, workPostBodySchema, workStatusBodySchema,
   type Participant, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
-import { busWorkJobDivergedResult, readBusWorkFeed, runtimeProvider, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
+import { busWorkFeedRepoKey, busWorkJobDivergedResult, readBusWorkFeed, runtimeProvider, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { busDeadLetterBodySummary } from './bus-dead-letter.js';
 import {
   AGENT_ADDRESS_PREFIX, agentChannelNameSchema, agentLabels, agentRefAddressMatcher, findAgentChannel, readAgentRegistry,
@@ -2633,6 +2633,20 @@ export interface ChannelReadOptions {
    * page.
    */
   key?: string;
+  /**
+   * Repo filter: only posts whose body provably scopes to this one
+   * `owner/name` repo — the same `busBodyRepoMatch` verdict `agents bus
+   * inbox --repo` applies, under the same `busWorkFeedRepoKey`
+   * normalization: a `work.post` body's own `repo` slug equal
+   * case-insensitively, or any claim key the body declares repo-scoped to
+   * it (`repo:`/`path:`/`pr:` — `queue:` keys name no repo and never
+   * match). Every other body kind names no repo and never matches, so
+   * "which room posts concern this repo" is one filtered transcript
+   * read — the channel counterpart of `inbox --repo` and
+   * `work feed --repo`. A value outside the owner/name grammar is an
+   * `invalid` result, never a silently widened match.
+   */
+  repo?: string;
   after?: number;
   limit?: number;
 }
@@ -2709,6 +2723,15 @@ export type ChannelReadPage =
  * `work.release` body's own `released`/`completed` outcome included) and
  * a `work.result` carrying no outcome never matches: "which room posts
  * are failed result receipts" is one filtered read of the transcript.
+ * `key` keeps only posts whose body declares a claim key overlapping it —
+ * the same `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict the other
+ * bus reads' `--key` filters apply — and `repo` keeps only posts whose
+ * body provably scopes to that one `owner/name` repo — the same
+ * `busBodyRepoMatch` verdict `inbox --repo` and `work feed --repo`
+ * apply: a `work.post` body's own `repo` slug equal case-insensitively,
+ * or any claim key the body declares repo-scoped to it (`repo:`/`path:`/
+ * `pr:`; `queue:` keys name no repo and never match), so "which room
+ * posts concern this repo" is one filtered transcript read.
  * `nextCursor`
  * covers every scanned row, so callers persist it only after handling the
  * page; `page.matched` asks for the true pending total the way
@@ -2727,6 +2750,7 @@ export function readAgentChannel(name: string, page: ChannelReadOptions = {}, op
   const after = page.after ?? 0, limit = page.limit ?? 50, thread = page.thread, priority = page.priority, job = page.job;
   const countMatched = page.matched === true, since = page.since, before = page.before, inReplyTo = page.inReplyTo;
   const idFilter = page.id, bodyKindFilter = page.bodyKind, resultOutcome = page.result;
+  const repoFilter = page.repo === undefined ? undefined : busWorkFeedRepoKey(page.repo);
   if (typeof name !== 'string' || !agentChannelNameSchema.safeParse(name).success) {
     return { status: 'invalid', reason: 'Invalid channel name.' };
   }
@@ -2756,6 +2780,9 @@ export function readAgentChannel(name: string, page: ChannelReadOptions = {}, op
   }
   if (page.key !== undefined && (typeof page.key !== 'string' || parseClaimKey(page.key) === undefined)) {
     return { status: 'invalid', reason: 'Invalid claim key.' };
+  }
+  if (page.repo !== undefined && repoFilter === undefined) {
+    return { status: 'invalid', reason: 'Invalid repo.' };
   }
   if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) {
     return { status: 'invalid', reason: 'Invalid since.' };
@@ -2859,6 +2886,7 @@ export function readAgentChannel(name: string, page: ChannelReadOptions = {}, op
       (bodyKindFilter === undefined || busBodyKind(body) === bodyKindFilter) &&
       (resultOutcome === undefined || busBodyResultOutcome(body) === resultOutcome) &&
       (page.key === undefined || busBodyClaimKeyMatch(body, page.key)) &&
+      (repoFilter === undefined || busBodyRepoMatch(body, repoFilter)) &&
       (containsNeedle === undefined || busReadContainsMatch(body, containsNeedle));
     if (accepted) {
       matched += 1;

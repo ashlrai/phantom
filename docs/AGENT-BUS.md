@@ -744,6 +744,7 @@ never posts, joins, leaves or renames a channel.
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
 [--in-reply-to <id>] [--id <id>] [--body-kind <kind>]
 [--result <reserved|admitted|complete|failed>] [--key <claimKey>]
+[--repo <owner/name>]
 [--matched]
 [--after <cursor>] [--limit <n>] [--frame <cli>]` pages the room's posts
 oldest-first — every live envelope addressed to `group:<name>:*` (or one
@@ -830,7 +831,17 @@ and every other bus read's `key` filter apply — a body declaring no key never
 matching, and a value `parseClaimKey` rejects a usage error on the CLI
 and an `invalid` page through the core and MCP reads, never a silent
 empty transcript — so "which room posts declare claim scope colliding
-with mine" is one filtered read. `--matched` reports `matched`, the
+with mine" is one filtered read. `--repo` keeps only posts whose body
+provably scopes to that one `owner/name` repo — a `work.post` body's own
+`repo` slug equal case-insensitively, or any claim key the body declares
+repo-scoped to it (a `repo:`, `path:` or `pr:` key; a `queue:` key names
+no repo and never matches) — the same `busBodyRepoMatch` verdict and
+`busWorkFeedRepoKey` normalization `inbox --repo`, `follow --repo`,
+`work feed --repo` and every other repo-scoped bus read apply, so "which
+room posts concern this repo" is one filtered transcript read; bodies
+naming no repo never match, and a value outside the owner/name slug
+grammar is a usage error on the CLI and an `invalid` page through the
+core and MCP reads. `--matched` reports `matched`, the
 true pending total — every post the same filters accept across the whole
 retained store — while `messages` still caps at `--limit`; because that
 read scans to the store's end, `nextCursor` then resumes at the newest
@@ -853,7 +864,7 @@ never passes as complete. `fleet_bus_channel` (the isolated fleet MCP tool) serv
 same read with the same dimensions as arguments — `channel` required,
 every channel-read filter as its MCP counterpart (`topic`, `from`,
 `excludeFrom`, `thread`, `priority`, `job`, `since`, `before`, `contains`,
-`inReplyTo`, `id`, `bodyKind`, `result`, `key`) and
+`inReplyTo`, `id`, `bodyKind`, `result`, `key`, `repo`) and
 `matched` as a JSON boolean — under the identical `readAgentChannel`
 validation, so an MCP-connected agent reads a room's transcript, its
 presence-free posts, sender handles and live hold/job annotations without
