@@ -4604,10 +4604,16 @@ the learned weight table these proposals imply, the recorded
 `router.weights.v1` tune-weights journal table (the newest multipliers
 `readTuneWeightTable` folds for the tune-weights shadow policy, rescaled
 `0.5 * weight` into the eval table's `[0, 1]` space so multiplier `1.0`
-sits at the neutral `0.5`), the `strict-pool` builtin policy (the
+sits at the neutral `0.5`), and the complete builtin policy suite —
+`logged` (the recorded-choice baseline), `strict-pool` (the
 counterfactual "always honor the queue-assigned pool" verdict — it
 differs from `logged` exactly on the jobs the live router overrode the
-pool hint for) and the `logged` baseline policy through the
+pool hint for), `cheapest` (the counterfactual cost-greedy verdict —
+whether the evidence-based tables beat trivial catalog-cost minimization
+on the same fold) and `hold-all` (the harness's negative control: every
+decision holds, so its slice records the reroutes with null metrics — a
+nonzero observed count there would mean the eval harness's change
+detection broke) — through the
 eval harness, and appends one `router.weight-replay.v1` row to
 `<runs>/metrics/router-weight-replay.jsonl`.
 Each row records the dataset fold (job count, outcome mix, content sha),

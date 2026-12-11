@@ -274,6 +274,8 @@ function replayLine(row: WeightReplayRow): string {
   const l = row.policies.logged;
   const t = row.policies.tune_weights;
   const sp = row.policies.strict_pool;
+  const ch = row.policies.cheapest;
+  const ha = row.policies.hold_all;
   const coverage = `changed=${w.coverage.changed} unobserved=${w.coverage.unobserved} observed=${w.coverage.observed} held=${w.coverage.held} pending=${w.coverage.pending}`;
   // The strict-pool builtin slice: always replayed on new rows, absent
   // on rows written before the field existed — 'none' there, never a
@@ -281,6 +283,14 @@ function replayLine(row: WeightReplayRow): string {
   const strictSeg = sp === null || sp === undefined
     ? 'strict_pool none'
     : `strict_pool mergeRate=${num(sp.mergeRate.value)}(n=${sp.mergeRate.n}) cost/merge=${num(sp.costPerMergedPrUsd.value)}`;
+  // The cheapest and hold-all builtin slices: same always-replayed /
+  // absent-on-older-rows rule as strict_pool.
+  const cheapestSeg = ch === null || ch === undefined
+    ? 'cheapest none'
+    : `cheapest mergeRate=${num(ch.mergeRate.value)}(n=${ch.mergeRate.n}) cost/merge=${num(ch.costPerMergedPrUsd.value)}`;
+  const holdAllSeg = ha === null || ha === undefined
+    ? 'hold_all none'
+    : `hold_all mergeRate=${num(ha.mergeRate.value)}(n=${ha.mergeRate.n})`;
   // The recorded tune-weights journal slice: metrics when the journal
   // read, the journal state when it did not — never a fabricated verdict.
   const tuneJournal = row.tune_weights?.journal.state ?? 'unknown';
@@ -292,7 +302,7 @@ function replayLine(row: WeightReplayRow): string {
     `weight_table=${row.proposals.weight_table.length} — ` +
     `weights mergeRate=${num(w.mergeRate.value)}(n=${w.mergeRate.n}) cost/merge=${num(w.costPerMergedPrUsd.value)} ` +
     `vs logged mergeRate=${num(l.mergeRate.value)}(n=${l.mergeRate.n}) cost/merge=${num(l.costPerMergedPrUsd.value)}; ` +
-    `${strictSeg}; ${tuneSeg}; ${coverage}; in-sample evidence_sha=${row.evidence_sha.slice(0, 12)} (weights fit the same window they were computed from — an upper bound, not held-out proof)`;
+    `${strictSeg}; ${cheapestSeg}; ${holdAllSeg}; ${tuneSeg}; ${coverage}; in-sample evidence_sha=${row.evidence_sha.slice(0, 12)} (weights fit the same window they were computed from — an upper bound, not held-out proof)`;
 }
 
 /** Text coverage lines for the replay journal's read state; silent on a clean read with a row. */

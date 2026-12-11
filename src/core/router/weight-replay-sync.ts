@@ -10,8 +10,9 @@
  * but only when a human runs both by hand, and the verdict leaves no
  * record. This module closes that gap on the self-improvement cadence:
  * it folds the same bounded outcome read into a router-eval.v1 dataset,
- * replays the learned weight table, the recorded tune-weights table, the
- * `strict-pool` builtin policy and the `logged` baseline policy through
+ * replays the learned weight table, the recorded tune-weights table and
+ * the complete builtin policy suite — `logged`, `strict-pool`,
+ * `cheapest` and `hold-all` — through
  * evaluateRouterPolicy, and appends
  * one `router.weight-replay.v1` row to
  * `<runs>/metrics/router-weight-replay.jsonl`. `phm fleet router-weights`
@@ -203,6 +204,31 @@ export interface WeightReplayRow {
      * fabricated slice.
      */
     strict_pool: WeightReplayPolicySlice | null;
+    /**
+     * The `cheapest` builtin policy replayed through the same harness —
+     * the counterfactual "always pick the cheapest advertised catalog
+     * cost" verdict. Its slice answers whether the evidence-based
+     * weight tables beat trivial cost-greed on the same fold: a learned
+     * table that cannot beat `cheapest` on costPerMergedPrUsd while
+     * matching mergeRate is not earning its complexity. Rows written
+     * before this field existed lack the key entirely;
+     * parseWeightReplayRow accepts both — the field reads undefined on
+     * those rows, never a fabricated slice.
+     */
+    cheapest: WeightReplayPolicySlice | null;
+    /**
+     * The `hold-all` builtin policy replayed through the same harness —
+     * the harness's designed negative control: every decision holds, so
+     * the slice's coverage shows the reroutes and its metric reports
+     * stay null (nothing is ever observed). Its permanent presence is
+     * the integrity tripwire: a hold-all slice that ever reports a
+     * nonzero observed count means the eval harness's change detection
+     * broke, and the journaled row is where that shows. Rows written
+     * before this field existed lack the key entirely;
+     * parseWeightReplayRow accepts both — the field reads undefined on
+     * those rows, never a fabricated slice.
+     */
+    hold_all: WeightReplayPolicySlice | null;
   };
   /** The router-weights.jsonl read behind policies.tune_weights. */
   tune_weights: TuneWeightReplayBlock;
@@ -316,6 +342,11 @@ export function buildWeightReplayRow(
   // queue-assigned pool hint on every job — so its slice is always
   // computed, never null.
   const strictPoolReport = evaluateRouterPolicy(dataset, builtinRouterPolicy('strict-pool')!);
+  // The remaining builtin policies need no journal input either: the
+  // cost-greedy counterfactual and the hold-all negative control replay
+  // on every row beside it.
+  const cheapestReport = evaluateRouterPolicy(dataset, builtinRouterPolicy('cheapest')!);
+  const holdAllReport = evaluateRouterPolicy(dataset, builtinRouterPolicy('hold-all')!);
 
   const sources: Record<string, string> = {
     jobs: read.state,
@@ -366,6 +397,8 @@ export function buildWeightReplayRow(
     logged: slimPolicy('logged', loggedReport),
     tune_weights: tuneWeightsReport === null ? null : slimPolicy('tune-weights', tuneWeightsReport),
     strict_pool: slimPolicy('strict-pool', strictPoolReport),
+    cheapest: slimPolicy('cheapest', cheapestReport),
+    hold_all: slimPolicy('hold-all', holdAllReport),
     tune_weight_table: tuneTableEntries,
     tune_weights_journal: {
       state: tuneWeights.state,
@@ -402,6 +435,8 @@ export function buildWeightReplayRow(
       logged: slimPolicy('logged', loggedReport),
       tune_weights: tuneWeightsReport === null ? null : slimPolicy('tune-weights', tuneWeightsReport),
       strict_pool: slimPolicy('strict-pool', strictPoolReport),
+      cheapest: slimPolicy('cheapest', cheapestReport),
+      hold_all: slimPolicy('hold-all', holdAllReport),
     },
     tune_weights: {
       journal: { state: tuneWeights.state, truncated: tuneWeights.truncated },
@@ -464,6 +499,13 @@ export function parseWeightReplayRow(value: unknown): WeightReplayRow | null {
   // key, new rows always carry a policy slice.
   const strictSlice = policies['strict_pool'];
   if (strictSlice !== undefined && strictSlice !== null && !isPolicySlice(strictSlice)) return null;
+  // Same tolerance for the cheapest and hold-all slices: rows written
+  // before either field existed lack the key; new rows always carry a
+  // policy slice.
+  const cheapestSlice = policies['cheapest'];
+  if (cheapestSlice !== undefined && cheapestSlice !== null && !isPolicySlice(cheapestSlice)) return null;
+  const holdAllSlice = policies['hold_all'];
+  if (holdAllSlice !== undefined && holdAllSlice !== null && !isPolicySlice(holdAllSlice)) return null;
   // The tune-journal block is evidence detail the validator reads
   // tolerantly — absent or null stays absent, a present non-record is drift.
   const tuneBlock = row['tune_weights'];
@@ -571,8 +613,9 @@ function syncResult(
 
 /**
  * Replay the learned weight table, the recorded tune-weights journal
- * table and the logged baseline over the live outcome fold and journal
- * the comparison. Runs inside the daemon's weight-replay-sync off-tick
+ * table and the complete builtin policy suite over the live outcome
+ * fold, then journal the comparison. Runs inside the daemon's
+ * weight-replay-sync off-tick
  * job on the self-improvement cadence; safe to call any time. Never
  * throws: source problems come back as state.
  */

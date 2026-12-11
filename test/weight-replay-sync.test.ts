@@ -160,6 +160,20 @@ describe('buildWeightReplayRow', () => {
     expect(row.policies.strict_pool).not.toBeNull();
     expect(row.policies.strict_pool!.name).toBe('strict-pool');
     expect(row.policies.strict_pool!.coverage.jobs).toBe(27);
+    // The remaining builtin policies replay on every row too: cheapest is
+    // the cost-greedy counterfactual, hold-all the negative control whose
+    // every decision holds (changed but never observed).
+    expect(row.policies.cheapest).not.toBeNull();
+    expect(row.policies.cheapest!.name).toBe('cheapest');
+    expect(row.policies.cheapest!.coverage.jobs).toBe(27);
+    expect(row.policies.hold_all).not.toBeNull();
+    expect(row.policies.hold_all!.name).toBe('hold-all');
+    expect(row.policies.hold_all!.coverage.jobs).toBe(27);
+    // The negative control observes nothing: every reroute is 'unobserved'
+    // on a live fold (no counterfactual arms), so its metric reports stay
+    // null — unknown, never a fabricated zero.
+    expect(row.policies.hold_all!.mergeRate.value).toBeNull();
+    expect(row.policies.hold_all!.mergeRate.n).toBe(0);
     expect(row.bootstrap.resamples).toBeGreaterThan(0);
     // Source states are recorded, truncated flags empty on a clean read.
     expect(row.sources['jobs']).toBe('read');
@@ -300,6 +314,30 @@ describe('parseWeightReplayRow / scanWeightReplayTail', () => {
     const badSlice = JSON.parse(JSON.stringify(row)) as Record<string, unknown>;
     (badSlice['policies'] as Record<string, unknown>)['strict_pool'] = { name: 'strict-pool' };
     expect(parseWeightReplayRow(badSlice)).toBeNull();
+  });
+
+  it('accepts pre-cheapest/hold-all rows and rejects drifted fields', () => {
+    const row = buildWeightReplayRow(read(), NOW, tuneWeights());
+    const wire = JSON.parse(JSON.stringify(row)) as Record<string, unknown>;
+    // Rows written before either builtin slice existed lack the keys —
+    // still valid evidence for dedup.
+    const preBuiltinPolicies = { ...(wire['policies'] as Record<string, unknown>) };
+    delete preBuiltinPolicies['cheapest'];
+    delete preBuiltinPolicies['hold_all'];
+    const preBuiltin: Record<string, unknown> = { ...wire, policies: preBuiltinPolicies };
+    expect(parseWeightReplayRow(preBuiltin)).not.toBeNull();
+    // Explicit null stays valid too.
+    const nullSlice = JSON.parse(JSON.stringify(row)) as Record<string, unknown>;
+    (nullSlice['policies'] as Record<string, unknown>)['cheapest'] = null;
+    (nullSlice['policies'] as Record<string, unknown>)['hold_all'] = null;
+    expect(parseWeightReplayRow(nullSlice)).not.toBeNull();
+    // Drifted shapes are rejected, never partially trusted.
+    const badCheapest = JSON.parse(JSON.stringify(row)) as Record<string, unknown>;
+    (badCheapest['policies'] as Record<string, unknown>)['cheapest'] = { name: 'cheapest' };
+    expect(parseWeightReplayRow(badCheapest)).toBeNull();
+    const badHoldAll = JSON.parse(JSON.stringify(row)) as Record<string, unknown>;
+    (badHoldAll['policies'] as Record<string, unknown>)['hold_all'] = 'corrupt';
+    expect(parseWeightReplayRow(badHoldAll)).toBeNull();
   });
 
   it('returns the newest valid row and counts newer garbage', () => {
@@ -578,6 +616,9 @@ describe('phm fleet router-weights replay surface', () => {
       const text = logged.join('\n');
       expect(text).toContain('replay 2026-11-20T12:00:00.000Z:');
       expect(text).toContain('weights mergeRate=');
+      expect(text).toContain('strict_pool mergeRate=');
+      expect(text).toContain('cheapest mergeRate=');
+      expect(text).toContain('hold_all mergeRate=');
       expect(text).toContain('tune_weights none (journal=not-read table=0)');
       expect(text).toContain('in-sample evidence_sha=');
 
