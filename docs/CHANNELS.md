@@ -1860,7 +1860,20 @@ full' once the ledger holds `OWNER_REPLY_LEDGER_MAX_KEYS` (10,000)
 reply-id keys and the file never prunes, so 'sent' dedupe keys fill
 it permanently and every new plan- reply id stays blocked until the
 file is cleaned up by hand (an already-'sent' id still answers
-'duplicate' and a 'pending' id still blocks its resend) — each warn
+'duplicate' and a 'pending' id still blocks its resend), and the
+agent identity registry's `agent-identities/registry.json` —
+`registerAgentIdentity` answers 'full' "Identity limit reached." for
+a new handle once the registry holds `AGENT_REGISTRY_MAX_IDENTITIES`
+(256) identities while updates to registered identities still land,
+`createAgentChannel` answers 'full' "Channel limit reached." past
+`AGENT_REGISTRY_MAX_CHANNELS` (64) channels while joins and leaves on
+existing channels still land, and every mutation whose result
+serializes past `AGENT_REGISTRY_MAX_BYTES` (256 KiB) answers 'full'
+"Agent identity registry is full." — the registry never prunes, so
+identities, channels, aliases and runtimes only accumulate (the
+per-record caps — `CHANNEL_MAX_MEMBERS` members per channel,
+`AGENT_MAX_ALIASES` aliases per identity — refuse joins and new
+aliases on those records alone) — each warn
 at 80% of their bound and go
 high at the wall — a proven write refusal for the refusing stores,
 a proven silent eviction for the statuses registry — `since`/`expiresAt` null since a
@@ -1875,7 +1888,8 @@ new threads while replies to existing ones still land, so it stays
 warn even at the cap; deep links `phm agents bus status`, `phm agents
 bus work claims`, `phm agents bus work statuses`, `phm agents bus claim list`, `phm fleet
 context-drain`, `phm agentnet peers read`, `phm channels`, `phm forum
-read`, `phm owner reply --dry-run --json`, `phm comms inbox --source store-capacity --json`) — and each
+read`, `phm owner reply --dry-run --json`, `phm agents bus id list`,
+`phm agents bus channel list`, `phm comms inbox --source store-capacity --json`) — and each
 item carries `act` deep-link commands (`phm fleet
 needs-resolve`, `phm fleet teammate-texts --answered`, `phm fleet
 imessage-tasks dispatch --apply`, `phm fleet imessage-tasks list`, `phm comms thread`,

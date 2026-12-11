@@ -49,7 +49,7 @@ import { CHANNEL_RECEIPT_LIMIT, type ChannelReceipt, type ChannelReceiptsRead } 
 import { savePendingContextReply } from '../src/core/fleet/context-reply-spool.js';
 import { SPOOL_MAX_RECORDS, type ContextReplySpoolListing } from '../src/core/fleet/context-reply-spool-read.js';
 import type { PeerLedgerReport } from '../src/core/agentnet/peer-ledger.js';
-import { createAgentChannel, registerAgentIdentity } from '../src/core/agents/bus-identity.js';
+import { AGENT_REGISTRY_MAX_BYTES, AGENT_REGISTRY_MAX_CHANNELS, AGENT_REGISTRY_MAX_IDENTITIES, AGENT_REGISTRY_VERSION, createAgentChannel, registerAgentIdentity, type AgentChannel, type AgentIdentity, type RegistryRead } from '../src/core/agents/bus-identity.js';
 import { createBusMailbox, type BusMailboxPendingMessage } from '../src/core/fleet/bus-mailbox.js';
 import { BusBoard, BUS_BOARD_MAX_BYTES, BUS_BOARD_MAX_RECORDS, type BusBoardCapacityRead, type BusBoardPendingPeers, type BusBoardPendingTask, type BusBoardTaskHold } from '../src/core/fleet/bus-board.js';
 import type { BusBoardDelivery } from '../src/core/fleet/bus-delivery.js';
@@ -12513,6 +12513,81 @@ describe('readUnifiedInbox store capacity', () => {
     expect(capacityItems(down)).toHaveLength(0);
   });
 
+  it('warns on the agent identity registry — identity count, channel count and serialized bytes each prove their write wall', async () => {
+    const agentIdent = (i: number, over: Partial<AgentIdentity> = {}): AgentIdentity => ({
+      id: `agt_${i.toString(16).padStart(20, '0')}`, handle: `agent-${i}`, displayName: `Agent ${i}`,
+      aliases: [], runtimes: [], createdAt: now, ...over,
+    });
+    const agentChan = (i: number): AgentChannel => ({ name: `chan-${i}`, members: [], createdBy: 'agent-0', createdAt: now });
+    const registryOk = (identities: AgentIdentity[], channels: AgentChannel[] = []): Extract<RegistryRead, { status: 'ok' }> =>
+      ({ status: 'ok', source: 'available', registry: { version: AGENT_REGISTRY_VERSION, identities, channels } });
+    // Schema-max fields keep the byte fixture honest: every value stays
+    // inside the registry's own zod bounds, so a real registry could
+    // serialize this large before the count bounds ever warn.
+    const fatIdent = (i: number): AgentIdentity => agentIdent(i, {
+      displayName: 'x'.repeat(128),
+      aliases: Array.from({ length: 16 }, (_, j) => `alias-${i}-${j}`.padEnd(120, 'z')),
+      runtimes: Array.from({ length: 16 }, (_, j) => ({ cli: 'devin' as const, provider: 'devin' as const, model: `model-${j}`.padEnd(64, 'm'), lastSeenAt: now })),
+    });
+    const sizedRegistry = (count: number): { read: RegistryRead; bytes: number } => {
+      const read = registryOk(Array.from({ length: count }, (_, i) => fatIdent(i)));
+      return { read, bytes: Buffer.byteLength(JSON.stringify(read.registry)) };
+    };
+
+    // Approaching the identity bound warns without proving a refusal.
+    const warnIds = await read({ readAgentRegistry: () => registryOk(
+      Array.from({ length: Math.floor(AGENT_REGISTRY_MAX_IDENTITIES * 0.8) }, (_, i) => agentIdent(i))) });
+    const warnItem = warnIds.items.find(i => i.id === 'store-capacity:agent-identities');
+    expect(warnItem).toMatchObject({ source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false, since: null, expiresAt: null });
+    expect(warnItem!.detail).toContain(`${AGENT_REGISTRY_MAX_IDENTITIES}`);
+    expect(warnItem!.act).toContain('phm agents bus id list --json');
+
+    // At the bound registerAgentIdentity answers 'full' for new handles — proven refuse.
+    const highIds = await read({ readAgentRegistry: () => registryOk(
+      Array.from({ length: AGENT_REGISTRY_MAX_IDENTITIES }, (_, i) => agentIdent(i))) });
+    expect(highIds.items.find(i => i.id === 'store-capacity:agent-identities')).toMatchObject({ severity: 'high' });
+
+    // Approaching the channel bound warns; at it createAgentChannel answers 'full'.
+    const warnChans = await read({ readAgentRegistry: () => registryOk([], 
+      Array.from({ length: Math.floor(AGENT_REGISTRY_MAX_CHANNELS * 0.8) }, (_, i) => agentChan(i))) });
+    const warnChanItem = warnChans.items.find(i => i.id === 'store-capacity:agent-channels');
+    expect(warnChanItem).toMatchObject({ severity: 'warn' });
+    expect(warnChanItem!.detail).toContain(`${AGENT_REGISTRY_MAX_CHANNELS}`);
+    expect(warnChanItem!.act).toContain('phm agents bus channel list --json');
+
+    const highChans = await read({ readAgentRegistry: () => registryOk([],
+      Array.from({ length: AGENT_REGISTRY_MAX_CHANNELS }, (_, i) => agentChan(i))) });
+    expect(highChans.items.find(i => i.id === 'store-capacity:agent-channels')).toMatchObject({ severity: 'high' });
+
+    // The serialized bound is the same Buffer.byteLength(JSON.stringify)
+    // measure the write path's check applies — under it the count legs
+    // stay silent, so only the byte item lists.
+    const warnBytes = sizedRegistry(55);
+    expect(warnBytes.bytes).toBeGreaterThanOrEqual(Math.floor(AGENT_REGISTRY_MAX_BYTES * 0.8));
+    expect(warnBytes.bytes).toBeLessThan(AGENT_REGISTRY_MAX_BYTES);
+    const warnByte = await read({ readAgentRegistry: () => warnBytes.read });
+    const warnByteItem = warnByte.items.find(i => i.id === 'store-capacity:agent-registry');
+    expect(warnByteItem).toMatchObject({ severity: 'warn' });
+    expect(warnByteItem!.detail).toContain(`${AGENT_REGISTRY_MAX_BYTES}`);
+    expect(warnByte.items.filter(i => i.id.startsWith('store-capacity:agent-') && i.id !== 'store-capacity:agent-registry')).toHaveLength(0);
+
+    const highBytes = sizedRegistry(70);
+    expect(highBytes.bytes).toBeGreaterThanOrEqual(AGENT_REGISTRY_MAX_BYTES);
+    const highByte = await read({ readAgentRegistry: () => highBytes.read });
+    expect(highByte.items.find(i => i.id === 'store-capacity:agent-registry')).toMatchObject({ severity: 'high' });
+
+    // Under every warn floor the registry is honestly silent — and every
+    // sibling leg reads verified-absent here, so no capacity item lists.
+    const silent = await read({ readAgentRegistry: () => registryOk([agentIdent(0)], [agentChan(0)]) });
+    expect(silent.items.filter(i => i.id.startsWith('store-capacity:agent-'))).toHaveLength(0);
+    expect(silent.sources['store-capacity']).toEqual({ state: 'healthy', pending: 0 });
+
+    // An unreadable registry degrades the source like every sibling store leg.
+    const down = await read({ readAgentRegistry: () => ({ status: 'unavailable', reason: 'registry boom' }) });
+    expect(down.sources['store-capacity']).toEqual({ state: 'degraded', pending: 0 });
+    expect(capacityItems(down)).toHaveLength(0);
+  });
+
   it('reports unavailable when every store read fails — never an empty capacity report', async () => {
     const inbox = await read({
       scanBus: () => ({ source: 'unavailable', rows: [], skipped: 0, highWater: null }),
@@ -12525,6 +12600,7 @@ describe('readUnifiedInbox store capacity', () => {
       readBusHops: () => ({ state: 'unreadable', logBytes: null, hops: null, skippedRows: null, truncated: null }),
       readBusBoardCapacity: () => ({ source: 'unavailable' }),
       readOwnerReply: () => ({ status: 'unavailable' }),
+      readAgentRegistry: () => ({ status: 'unavailable', reason: 'registry boom' }),
     });
     expect(inbox.sources['store-capacity']).toEqual({ state: 'unavailable', pending: null });
     expect(capacityItems(inbox)).toHaveLength(0);

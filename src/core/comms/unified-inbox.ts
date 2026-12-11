@@ -2097,7 +2097,7 @@ import { defaultContextReplySpoolDir, listContextReplySpool, SPOOL_MAX_RECORDS, 
 import { BUS_PROTOCOL_KEY, isClaimableWork, type BusPriority } from '../fleet/bus-envelope.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import { busReplyCitations, handoffAnswerScope, isWorkerHandoffBody, workerHandoffAnswered, type BusReplyCitation, type HandoffAnswerScope } from '../fleet/handoff-body.js';
-import { agentChannelNameSchema, readAgentRegistry, resolveAgent } from '../agents/bus-identity.js';
+import { AGENT_REGISTRY_MAX_BYTES, AGENT_REGISTRY_MAX_CHANNELS, AGENT_REGISTRY_MAX_IDENTITIES, agentChannelNameSchema, readAgentRegistry, resolveAgent, type RegistryRead } from '../agents/bus-identity.js';
 import { ownerChatRoot, ownerReceiptDir, readOwnerChatReceipts, type OwnerChatReceipt } from '../agents/chat-owner-receipts.js';
 import { inspectBusWorkClaims, CLAIM_MAX_ROWS, type BusWorkClaimsInspection } from '../fleet/bus-work-claims.js';
 import { readBusMirrorLag, type BusMirrorLagRead } from '../fleet/bus-mirror-dispatch.js';
@@ -3029,6 +3029,12 @@ export interface UnifiedInboxOptions {
    * board probe and `phm bus board` writes enforce, so the store-capacity
    * leg and every sibling board read can never disagree about the store. */
   readBusBoardCapacity?: (options: { busRoot?: string }) => BusBoardCapacityRead;
+  /** Agent-identity-registry seam; default reads `readAgentRegistry` — the
+   * same `<busRoot>/agent-identities/registry.json` store `agents bus id`,
+   * `agents bus channel` membership and every routing-label resolution
+   * consult, so the store-capacity leg and the registry's own reads can
+   * never disagree about the store. */
+  readAgentRegistry?: (options: { root?: string }) => RegistryRead;
   /** Owner-chat seam; default reads `<busRoot>/owner-chat-receipts/receipts.json`
    * through `readOwnerChatReceipts` — the same ledger `agents bus chat`,
    * `agents bus inbox` and `work mine`'s inbox section consult for
@@ -10640,7 +10646,7 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
 
 /**
  * Bounded comms-store capacity — the write walls every bus and channel verb
- * hits and no other surface itemizes. Ten durable stores refuse, throw or
+ * hits and no other surface itemizes. Eleven durable stores refuse, throw or
  * evict once they fill, and until now an agent polling this inbox saw a
  * healthy feed right up until `agents bus send`/`post` answered 'full',
  * every claim acquire failed, channel receives could not commit a dedupe
@@ -10648,8 +10654,8 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
  * nowhere to spool, the forum stopped accepting posts, the hop audit
  * stopped recording, the statuses registry began evicting the oldest job
  * statuses, the shared task board stopped taking threads, deliveries
- * and task claims, and PLAN-LOG reply sends answered 'Reply state is
- * full':
+ * and task claims, PLAN-LOG reply sends answered 'Reply state is
+ * full', and identity or channel registration answered 'full':
  *
  * - the bus inbox snapshot (`bus-inbox/messages.json`): `appendBusInbox`
  *   prunes TTL-expired rows, serializes the live set and answers 'full'
@@ -10718,7 +10724,20 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
  *   file never prunes — 'sent' dedupe keys accumulate forever — so at the
  *   bound every new plan- reply id stays blocked until the file is
  *   cleaned up by hand, while an already-'sent' id still answers
- *   'duplicate' and a 'pending' id still blocks its resend.
+ *   'duplicate' and a 'pending' id still blocks its resend;
+ * - the agent identity registry (`<busRoot>/agent-identities/registry.json`):
+ *   `registerAgentIdentity` answers 'full' "Identity limit reached." for a
+ *   new handle once the registry holds `AGENT_REGISTRY_MAX_IDENTITIES`
+ *   (256) identities — updates to registered identities still land —
+ *   `createAgentChannel` answers 'full' "Channel limit reached." past
+ *   `AGENT_REGISTRY_MAX_CHANNELS` (64) channels while joins and leaves on
+ *   existing channels still land, and every mutation whose result
+ *   serializes past `AGENT_REGISTRY_MAX_BYTES` (256 KiB) answers 'full'
+ *   "Agent identity registry is full." — the registry never prunes, so
+ *   identities, channels, aliases and runtimes only accumulate (the
+ *   per-record caps — `CHANNEL_MAX_MEMBERS` members per channel,
+ *   `AGENT_MAX_ALIASES` aliases per identity — refuse joins and new
+ *   aliases on those records alone and are named here, not itemized).
  *
  * Each leg reads through the same seams its sibling source uses, so this
  * source and `agents bus status`, `work mine`, the forum/read surfaces and
@@ -11023,7 +11042,63 @@ function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInbo
     }
   }
 
-  const state: UnifiedInboxSourceState = failed === 10 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 10 ? 'missing' : 'healthy';
+  // Agent identity registry: registerAgentIdentity refuses 'full' "Identity
+  // limit reached." for a new handle once the registry holds
+  // AGENT_REGISTRY_MAX_IDENTITIES identities (updates to registered
+  // identities still land), createAgentChannel refuses 'full' "Channel
+  // limit reached." past AGENT_REGISTRY_MAX_CHANNELS channels, and every
+  // mutation whose result serializes past AGENT_REGISTRY_MAX_BYTES answers
+  // 'full' "Agent identity registry is full." — the registry never prunes,
+  // so identities, channels, aliases and runtimes only accumulate.
+  // Per-record caps (CHANNEL_MAX_MEMBERS members per channel,
+  // AGENT_MAX_ALIASES aliases per identity) refuse joins and new aliases on
+  // those records alone; this leg itemizes the store-level bounds they
+  // feed. `identities`/`channels` are the parsed arrays' lengths and
+  // `bytes` the same Buffer.byteLength(JSON.stringify(registry)) measure
+  // the write path's bound check applies to the zod-canonical
+  // serialization; 'missing' is a verified-absent registry — no identity
+  // ever registered — and 'unavailable' a file that cannot be read,
+  // parsed or validated.
+  let agentRegistry: RegistryRead;
+  try { agentRegistry = (options.readAgentRegistry ?? readAgentRegistry)({ root: options.busRoot }); }
+  catch { agentRegistry = { status: 'unavailable', reason: 'unreadable' }; }
+  if (agentRegistry.status === 'unavailable') failed += 1;
+  else if (agentRegistry.source === 'missing') absent += 1;
+  else {
+    const registry = agentRegistry.registry;
+    const identities = registry.identities.length;
+    const channels = registry.channels.length;
+    const bytes = Buffer.byteLength(JSON.stringify(registry));
+    if (identities >= AGENT_REGISTRY_MAX_IDENTITIES) {
+      push('agent-identities', 'high', 'Agent identity registry full — new identities refuse',
+        `${identities} identities reach the ${AGENT_REGISTRY_MAX_IDENTITIES}-identity bound — registerAgentIdentity answers 'full' "Identity limit reached." for every new handle while updates to registered identities still land; the registry never prunes`,
+        ['phm agents bus id list --json', 'phm comms inbox --source store-capacity --json']);
+    } else if (identities >= warnFloor(AGENT_REGISTRY_MAX_IDENTITIES)) {
+      push('agent-identities', 'warn', 'Agent identity registry nearing capacity',
+        `${identities} identities of ${AGENT_REGISTRY_MAX_IDENTITIES} — registerAgentIdentity answers 'full' for new handles at the bound while updates to registered identities still land; the registry never prunes`,
+        ['phm agents bus id list --json', 'phm comms inbox --source store-capacity --json']);
+    }
+    if (channels >= AGENT_REGISTRY_MAX_CHANNELS) {
+      push('agent-channels', 'high', 'Agent channel registry full — new channels refuse',
+        `${channels} channels reach the ${AGENT_REGISTRY_MAX_CHANNELS}-channel bound — createAgentChannel answers 'full' "Channel limit reached." for every new channel while joins and leaves on existing channels still land; the registry never prunes`,
+        ['phm agents bus channel list --json', 'phm comms inbox --source store-capacity --json']);
+    } else if (channels >= warnFloor(AGENT_REGISTRY_MAX_CHANNELS)) {
+      push('agent-channels', 'warn', 'Agent channel registry nearing capacity',
+        `${channels} channels of ${AGENT_REGISTRY_MAX_CHANNELS} — createAgentChannel answers 'full' for new channels at the bound while joins and leaves on existing channels still land; the registry never prunes`,
+        ['phm agents bus channel list --json', 'phm comms inbox --source store-capacity --json']);
+    }
+    if (bytes >= AGENT_REGISTRY_MAX_BYTES) {
+      push('agent-registry', 'high', 'Agent identity registry at byte capacity — growing mutations refuse',
+        `the registry serializes to ${bytes} bytes, at the ${AGENT_REGISTRY_MAX_BYTES}-byte bound — every mutation whose result serializes larger answers 'full' "Agent identity registry is full." while one that shrinks or leaves it unchanged still writes; the registry never prunes`,
+        ['phm agents bus id list --json', 'phm agents bus channel list --json']);
+    } else if (bytes >= warnFloor(AGENT_REGISTRY_MAX_BYTES)) {
+      push('agent-registry', 'warn', 'Agent identity registry nearing byte capacity',
+        `the registry serializes to ${bytes} of ${AGENT_REGISTRY_MAX_BYTES} bytes — mutate() answers 'full' "Agent identity registry is full." once a mutation's result passes the bound; the registry never prunes`,
+        ['phm agents bus id list --json', 'phm agents bus channel list --json']);
+    }
+  }
+
+  const state: UnifiedInboxSourceState = failed === 11 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 11 ? 'missing' : 'healthy';
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 
