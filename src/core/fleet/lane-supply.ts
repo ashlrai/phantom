@@ -61,6 +61,8 @@ export interface LaneSupplyAutofill {
 
 export interface LaneSupplyReport {
   schema: typeof LANE_SUPPLY_SCHEMA;
+  /** The report only reads the lane console snapshot and the self-tick record — it writes nothing, the marker the sibling fleet read reports set on their --json envelopes. */
+  readOnly: true;
   generatedAt: string;
   lanes: LaneSupplyLane[];
   /** The idle-with-usage-left alarm lanes, most free slots first. */
@@ -150,6 +152,7 @@ export function buildLaneSupply(snapshot: FleetLaneSnapshot, selfTickRecord: str
   const idle = lanes.filter(l => l.verdict === 'idle-with-usage-left').sort((a, b) => (b.freeSlots ?? 0) - (a.freeSlots ?? 0));
   return {
     schema: LANE_SUPPLY_SCHEMA,
+    readOnly: true,
     generatedAt: new Date(nowMs).toISOString(),
     lanes,
     idle: idle.map(l => l.lane),
