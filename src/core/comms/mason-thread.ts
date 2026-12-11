@@ -27,6 +27,8 @@ import { scrubSecrets } from '../util/scrub.js';
 const TEXT_MAX = 500;
 /** Channel token the thread's `channel` filter accepts: the same lowercase label grammar every inbox `[src:]`/`[also:]` tag and owner channel satisfies, so a channel that can appear in the data can always be asked for. */
 export const MASON_THREAD_CHANNEL = /^[a-z0-9._-]{1,32}$/;
+/** Job-id token the thread's `job` filter accepts: the same bounded printable-token grammar `agents bus … --job` applies — order-trace ids are `RQ-…` filename stems, but the filter matches the item's printed `job_ids` exactly, so a well-formed id that links nothing honestly reads empty rather than erroring. */
+export const MASON_THREAD_JOB = /^[\x21-\x7e]{1,128}$/;
 /** Least to most settled; the thread shows the furthest one any source proves. */
 const RANK: readonly WorkItemState[] = ['RECEIVED', 'ASSIGNED', 'RUNNING', 'BLOCKED', 'VERIFIED'];
 
@@ -56,6 +58,15 @@ export interface MasonThreadOptions {
    * read applies. Bounded by `OWNER_THREAD_CONTAINS_MAX`.
    */
   contains?: string;
+  /**
+   * Keep only items whose order-trace job links name this job id — decided
+   * on the merged item's own `job_ids` set, the same citation list the row
+   * prints, so an item carrying no linked jobs never matches and the filter
+   * can never claim a job the thread does not show. Exact case-sensitive
+   * match on the recorded id; validated by callers against
+   * `MASON_THREAD_JOB`.
+   */
+  job?: string;
   now: number;
   /** Seam for tests; default reads the real order trace. */
   trace?: (runsDir: string, now: number) => Promise<OrderTraceV1>;
@@ -202,6 +213,7 @@ export async function readMasonThread(opts: MasonThreadOptions): Promise<MasonTh
   const slice = items.filter(item =>
     (opts.channel === undefined || item.channel === opts.channel || item.also_on.includes(opts.channel)) &&
     (dir === undefined || item.dir === dir) &&
+    (opts.job === undefined || item.job_ids.includes(opts.job)) &&
     (needle === undefined || needle === '' || item.text.toLowerCase().replace(/\s+/g, ' ').includes(needle)));
   return { schema: MASON_THREAD_SCHEMA, as_of: nowIso, since: new Date(opts.sinceMs).toISOString(),
     ...(opts.beforeMs === undefined ? {} : { before: new Date(opts.beforeMs).toISOString() }), items: slice, gaps };
