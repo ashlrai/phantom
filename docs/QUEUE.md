@@ -2104,7 +2104,10 @@ reports zero free slots even when lane occupancy or the configured target is
 unknown. The missing lane measurements stay null. Without usable fleet admission
 evidence, the starvation view uses lane-local headroom.
 `phm fleet lane-supply` and the Fleet lane-supply API use the same free-slot
-measurement for their idle alarms. A confirmed fleet stop clears the alarm,
+measurement for their idle alarms. The report carries `readOnly: true` beside
+`fleet.lane-supply.v1` — the marker the sibling fleet read reports set on
+their `--json` envelopes, since it only reads the lane console snapshot and
+the self-tick record and writes nothing. A confirmed fleet stop clears the alarm,
 and limited shared capacity bounds the reported free slots. The lane's target
 and running count remain visible separately.
 An idle alarm also requires a known zero lane-open READY count. If shared

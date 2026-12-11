@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cmdFleetLaneSupply } from '../src/cli/fleet-lane-supply.js';
+import type { LaneSupplyReport } from '../src/core/fleet/lane-supply.js';
 import { readLaneSupply } from '../src/core/fleet/lane-supply-read.js';
 
 afterEach(() => vi.restoreAllMocks());
@@ -48,15 +49,15 @@ describe('phm fleet lane-supply', () => {
 
   it('prints JSON and exits 1 while a lane is idle with usage left', async () => {
     const out = capture();
-    const report = { schema: 'fleet.lane-supply.v1', generatedAt: 'x', lanes: [], idle: ['claude'], alarm: 'claude idle: 6 free slots, 68% left',
-      planner: { state: 'unknown', lastPassAt: null, ageSeconds: null }, autofill: { state: 'unknown', items: null, note: null } } as const;
+    const report: LaneSupplyReport = { schema: 'fleet.lane-supply.v1', readOnly: true, generatedAt: 'x', lanes: [], idle: ['claude'], alarm: 'claude idle: 6 free slots, 68% left',
+      planner: { state: 'unknown', lastPassAt: null, ageSeconds: null }, autofill: { state: 'unknown', items: null, note: null } };
     expect(await cmdFleetLaneSupply(['--json'], async () => ({ ...report, idle: [...report.idle] }))).toBe(1);
-    expect(JSON.parse(out[0]!).alarm).toBe('claude idle: 6 free slots, 68% left');
+    expect(JSON.parse(out[0]!)).toMatchObject({ readOnly: true, alarm: 'claude idle: 6 free slots, 68% left' });
   });
 
   it('exits 0 when nothing is idle, 2 on bad arguments, and prints help without reading', async () => {
     const out = capture();
-    const read = vi.fn(async () => ({ schema: 'fleet.lane-supply.v1', generatedAt: 'x', lanes: [], idle: [], alarm: null,
+    const read = vi.fn(async () => ({ schema: 'fleet.lane-supply.v1', readOnly: true, generatedAt: 'x', lanes: [], idle: [], alarm: null,
       planner: { state: 'unknown', lastPassAt: null, ageSeconds: null }, autofill: { state: 'unknown', items: null, note: null } }) as never);
     expect(await cmdFleetLaneSupply([], read)).toBe(0);
     expect(out[0]).toContain('no lanes reported');

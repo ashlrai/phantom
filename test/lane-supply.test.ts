@@ -31,6 +31,12 @@ describe('lane supply verdicts', () => {
     if (freeSlots === 0) expect(report.lanes[0]?.text).toBe('claude: no launch slots available');
   });
 
+  it('marks the report readOnly like the sibling fleet read envelopes', () => {
+    const report = buildLaneSupply(snapshot([lane('claude')]), null, NOW);
+    expect(report.readOnly).toBe(true);
+    expect(asLaneSupplyReport(report)?.readOnly).toBe(true);
+  });
+
   it('raises the alarm for a lane with free slots, nothing queued and usage left', () => {
     const report = buildLaneSupply(snapshot([lane('claude', { liveJobs: 2, slotTarget: 8, credit: credit(68) })]), null, NOW);
     expect(report.lanes[0]).toMatchObject({ verdict: 'idle-with-usage-left', freeSlots: 6, usedPct: 32, leftPct: 68, hoursToReset: 48 });
