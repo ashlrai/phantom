@@ -33,6 +33,7 @@ import {
 } from '../src/core/foundry/provenance.js';
 import { canonicalFilesystemPathIdentity } from '../src/core/sandbox/policy.js';
 import { deriveCandidateAttemptIdentity } from '../src/core/fleet/attempt-identity.js';
+import { assurePrivateStoragePath } from '../src/core/util/private-storage.js';
 
 // ---------------------------------------------------------------------------
 // Shared fixtures
@@ -41,7 +42,13 @@ import { deriveCandidateAttemptIdentity } from '../src/core/fleet/attempt-identi
 const MOCK_REPO = '/tmp/fake-repo';
 const mockPersistedProposals = new Map<string, import('../src/core/types.js').Proposal>();
 const originalHome = process.env.HOME;
+const originalAshlrHome = process.env.ASHLR_HOME;
 let testHome: string;
+
+function restoreEnv(key: 'HOME' | 'ASHLR_HOME', value: string | undefined): void {
+  if (value === undefined) delete process.env[key];
+  else process.env[key] = value;
+}
 
 /**
  * Transform the unmocked part of the best-of-n graph (best-of-n, the run
@@ -56,7 +63,9 @@ let testHome: string;
 beforeAll(async () => {
   const warmHome = mkdtempSync(join(tmpdir(), 'ashlr-best-of-n-m142-warm-'));
   const previousHome = process.env.HOME;
+  const previousAshlrHome = process.env.ASHLR_HOME;
   process.env.HOME = warmHome;
+  process.env.ASHLR_HOME = join(warmHome, '.ashlr');
   try {
     await Promise.all([
       import('../src/core/run/best-of-n.js'),
@@ -65,8 +74,8 @@ beforeAll(async () => {
     ]);
   } finally {
     vi.resetModules();
-    if (previousHome === undefined) delete process.env.HOME;
-    else process.env.HOME = previousHome;
+    restoreEnv('HOME', previousHome);
+    restoreEnv('ASHLR_HOME', previousAshlrHome);
     rmSync(warmHome, { recursive: true, force: true });
   }
 }, 60_000);
@@ -74,6 +83,7 @@ beforeAll(async () => {
 beforeEach(() => {
   testHome = mkdtempSync(join(tmpdir(), 'ashlr-best-of-n-m142-'));
   process.env.HOME = testHome;
+  process.env.ASHLR_HOME = join(testHome, '.ashlr');
   mockPersistedProposals.clear();
 });
 
@@ -195,6 +205,15 @@ describe('M142 — durable candidate run observation', () => {
     const runId = deriveCandidateAttemptIdentity(attemptId, 0);
     const existing = terminalCandidateState(runId);
     existing.result = 'existing owner result';
+    // Seed the prior owner the way production does: the state root is a
+    // freshly secured exact-private directory. saveRun's own mkdir only
+    // chmods, which installs no protected DACL on Windows, so letting it
+    // create the root made the stream claim refuse the pre-existing,
+    // non-private root as a stream collision before the state check ran.
+    const stateRoot = join(testHome, '.ashlr');
+    mkdirSync(stateRoot, { mode: 0o700 });
+    const secured = assurePrivateStoragePath(stateRoot, 'directory', 'secure-created', { anchorPath: testHome });
+    expect(secured, secured.reason).toMatchObject({ ok: true });
     const { saveRun, loadRun } = await import('../src/core/run/orchestrator.js');
     saveRun(existing);
 
@@ -295,8 +314,8 @@ describe('M142 — durable candidate run observation', () => {
 
 afterEach(() => {
   vi.resetModules();
-  if (originalHome === undefined) delete process.env.HOME;
-  else process.env.HOME = originalHome;
+  restoreEnv('HOME', originalHome);
+  restoreEnv('ASHLR_HOME', originalAshlrHome);
   rmSync(testHome, { recursive: true, force: true });
 });
 
