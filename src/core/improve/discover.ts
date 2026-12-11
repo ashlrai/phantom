@@ -4758,6 +4758,7 @@ import { shadowPolicyEvidenceBacklogItems } from './shadow-policy-evidence-backl
 import { routeShadowEvalSyncPassBacklogItems } from './route-shadow-eval-pass-backlog.js';
 import { postMergeStabilityPassBacklogItems } from './post-merge-stability-pass-backlog.js';
 import { outcomeWatcherPassBacklogItems } from './outcome-watcher-pass-backlog.js';
+import { counterfactualReplayPassBacklogItems } from './counterfactual-replay-pass-backlog.js';
 import { routeJournalBacklogItems } from './route-journal-backlog.js';
 import { laneCapacityBacklogItems } from './lane-capacity-backlog.js';
 import { diskGuardBacklogItems } from './disk-guard-backlog.js';
@@ -10057,6 +10058,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // own repository since the machinery is this install's daemon
   // (outcomeWatcherPassBacklogItems below).
   await feed('outcomeWatcherPassBacklogItems', () => outcomeWatcherPassBacklogItems({ repo }));
+
+  // Counterfactual judge-replay pass journal: the foundry.counterfactual-
+  // gated runCounterfactualReplay pass inside producer-maintenance ancillary
+  // (src/core/daemon/loop.ts) now journals one {v:1, at, state, signals[],
+  // detail} row per completed replay to metrics/improve-counterfactual-
+  // replay.jsonl — healthy passes included, so the journal doubles as the
+  // pass's heartbeat. Until the journal the whole CounterfactualReport was
+  // awaited and dropped: a replay that ran but measured nothing, or threw
+  // before reporting, left no pass-level trace while the persisted
+  // calibration report only reaches discover on a successful write.
+  // counterfactualReplayPassBacklogItems folds recurring 'no-replay' and
+  // 'pass-error' signals into items; a missing journal reads as empty
+  // while an unreadable one emits the degraded-source item alone, and items
+  // emit only for the fleet's own repository since the machinery is this
+  // install's daemon (counterfactualReplayPassBacklogItems below).
+  await feed('counterfactualReplayPassBacklogItems', () => counterfactualReplayPassBacklogItems({ repo }));
 
   // Owner spend-budget audit journal: the {at, provider, period, fromUsd,
   // toUsd, by:'owner'} rows setSpendBudget appends to

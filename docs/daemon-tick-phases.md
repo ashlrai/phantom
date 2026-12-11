@@ -921,6 +921,32 @@ maintenance tick — and no stall item, since the stage's gates (the
 outcomeWatcher flag, the maintenance cadence, the metered and shared
 ancillary budgets, a stopped daemon) are designed silences the fold cannot
 see.
+
+The same ancillary maintenance's counterfactual-replay stage
+(`foundry.counterfactual`-gated) runs `runCounterfactualReplay` — the
+fleet's judge-drift measurement that re-judges judged proposals carrying a
+realized outcome with the current frontier judge and persists a
+secret-scrubbed `CounterfactualReport` to `~/.ashlr/fleet/calibration.json`,
+on roughly a every-twentieth-tick cadence with a pending-flag retry after an
+interrupted pass. Every completed replay also journals one bounded row to
+`metrics/improve-counterfactual-replay.jsonl`
+(`src/core/improve/counterfactual-replay-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying the
+report's measured tallies (replayed/agreements/disagreements plus the
+per-engine and per-source cell counts) and, on an empty run, the
+`no-replay` signal (replayed=0 with explanatory notes); a pass that throws
+before reporting journals `pass-error` via `appendCounterfactualReplayPassError`.
+Until the journal the whole report was awaited and dropped, so a replay that
+ran but measured nothing — or threw — left no pass-level trace while the
+persisted report only reaches `improve discover` on a successful write.
+Recurring adverse rows fold into `improve discover` through
+`counterfactual-replay-pass-backlog.ts` at the sibling feeds' recurring bars
+with a 24-hour recency bound and no stall item, since the stage's gates (the
+counterfactual flag, the maintenance cadence, the metered and shared ancillary
+budgets, a stopped daemon) are designed silences the fold cannot see; the
+persisted report's own degraded kappa/source cells stay owned by
+`counterfactual-calibration-backlog.ts`, which this feed deliberately does
+not re-item.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;

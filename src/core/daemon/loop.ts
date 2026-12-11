@@ -6125,7 +6125,33 @@ export async function tick(
       ) {
         await budget.run('counterfactual-replay', async (controls) => {
           state.counterfactualReplayPending = false;
-          try { await runCounterfactualReplay(liveCfg, controls); } catch (err) { noteAncillaryFailure('counterfactual-replay', err); console.warn('[ashlr] daemon:tick runCounterfactualReplay failed:', (err as Error)?.message ?? err); }
+          try {
+            const report = await runCounterfactualReplay(liveCfg, controls);
+            // Journal every completed replay — healthy passes included, so
+            // the journal doubles as the pass's heartbeat. Until now the
+            // whole CounterfactualReport was awaited and dropped: a replay
+            // that ran but measured nothing, or threw before reporting,
+            // left no pass-level trace while the persisted calibration
+            // report only reaches discover on a successful write.
+            // Best-effort: a journal problem must never surface as a pass
+            // failure.
+            try {
+              const { appendCounterfactualReplayPass } = await import('../improve/counterfactual-replay-pass-journal.js');
+              appendCounterfactualReplayPass(report);
+            } catch { /* pass journal is observability only */ }
+          } catch (err) {
+            noteAncillaryFailure('counterfactual-replay', err);
+            console.warn('[ashlr] daemon:tick runCounterfactualReplay failed:', (err as Error)?.message ?? err);
+            // A pass that threw before runCounterfactualReplay could report
+            // still heartbeats the journal as 'pass-error' — the replay
+            // returns a report on every completed run, so reaching this
+            // catch means the pass never measured anything. Best-effort like
+            // the success-path append.
+            try {
+              const { appendCounterfactualReplayPassError } = await import('../improve/counterfactual-replay-pass-journal.js');
+              appendCounterfactualReplayPassError(err instanceof Error ? err.message : String(err));
+            } catch { /* pass journal is observability only */ }
+          }
         });
       }
 

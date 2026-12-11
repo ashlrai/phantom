@@ -189,6 +189,7 @@ export const PASS_JOURNAL_CADENCE_EXCLUDED: Readonly<Record<string, string>> = {
   'improve-ci-baseline.jsonl': 'on-demand `phm ci baseline` CLI pass — no scheduled cadence to go stale against',
   'improve-ci-rerun.jsonl': 'interval-gated resident-tick job on offTickMaintenance — outside the selfImprove+20 block',
   'improve-cloud-refresh.jsonl': 'cloud scheduler\'s 10-minute delivery-tracker refresh — cloud-refresh-backlog owns its stall fold',
+  'improve-counterfactual-replay.jsonl': 'extra foundry.counterfactual feature gate plus the producer-maintenance ancillary cadence — designed silence while the flag is off, outside the selfImprove+20 block; counterfactual-replay-pass-backlog owns its signal fold',
   'improve-discovery.jsonl': 'owned by the dedicated discovery-cadence feed (discovery-cadence-backlog.ts)',
   'improve-eval-prs-export.jsonl': 'interval-gated resident-tick job on offTickMaintenance — outside the selfImprove+20 block',
   'improve-invent.jsonl': 'invent runs on its own maintenance phase — outside the shared off-tick block',
