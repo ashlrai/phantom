@@ -956,6 +956,19 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       const stamp = caps.find(isVersionCap) ?? 'unreported';
       lines.push(`The phm-<version> cap reports the build this node runs — join advertised ${stamp} and did not carry --caps ${replacedVersions.join(', ')}.`);
     }
+    // The lane plan owns the omlx-* caps the way join owns the version stamp:
+    // a --caps tier the plan does not produce is not carried, and the reply
+    // names what the plan did advertise so the dropped spelling reads as a
+    // plan verdict, not a lost flag. `phm node lanes` shows the plan and its
+    // backoff reason — the same pointer the localLanes lines already give.
+    // The advertised local set is the localLanes 'advertised' caps — the
+    // plan's own — or none when the plan produced no local caps.
+    const replacedLocal = out['replacedLocalModelCaps'] as string[] | undefined;
+    if (replacedLocal !== undefined && replacedLocal.length > 0) {
+      const advertisedLocal = lanes?.state === 'advertised' && Array.isArray(lanes.caps)
+        ? lanes.caps.filter((c): c is string => typeof c === 'string') : [];
+      lines.push(`Local-model caps come from this machine's lane plan, not --caps — join advertised ${advertisedLocal.join(', ') || 'none'} and did not carry --caps ${replacedLocal.join(', ')}. \`phm node lanes\` shows the plan.`);
+    }
     // The join names the other owner scopes this store already knows, minus
     // the ones this node joined: a mistyped --owner is otherwise silent until
     // a later status on the empty scope corrects it, and jobs under the other
@@ -1666,12 +1679,18 @@ async function standaloneNodesStore(deps: NodeFleetDeps): Promise<NodesStore> {
  * spelling the advertisement does not carry is reported rather than silently
  * dropped — the same adjusted-input honesty `dropped`, `unverifiedCaps` and
  * `capSuggestions` give. Empty when the build version is unknown (requested
- * caps pass through untouched) or every requested stamp matches the build's. */
+ * caps pass through untouched) or every requested stamp matches the build's.
+ * `replacedLocalModelCaps` is the same report for the omlx-* spellings: the
+ * lane plan owns those caps the way join owns the version stamp, so a
+ * requested local cap the plan does not produce is named rather than
+ * advertised — empty when the plan could not run (requested caps pass
+ * through untouched, the same unknown-as-typed rule the version cap uses). */
 async function standaloneJoinCaps(requested: readonly string[], deps: NodeFleetDeps,
   laneProbe?: LocalLaneProbe | null): Promise<{ caps: string[]; laneError: string | null; laneInit: string | null; laneReport: LocalLaneJoinReport | null;
-    replacedVersionCaps: string[] }> {
+    replacedVersionCaps: string[]; replacedLocalModelCaps: string[] }> {
   const [{ localPhmVersion, versionCap, versionFromCaps }, { probeLocalLanePlan, localLaneInitCommand, localLaneJoinReport }] = await Promise.all([
     import('../core/drive/nodes/phm-version.js'), import('../core/drive/nodes/local-model-caps.js')]);
+  const { isLocalModelCap } = await import('../core/local-runtime/omlx/models.js');
   const reported = versionCap((deps.phmVersion ?? localPhmVersion)());
   const caps = reported === null ? [...requested]
     : [...requested.filter(c => versionFromCaps([c]) === null), reported];
@@ -1686,11 +1705,26 @@ async function standaloneJoinCaps(requested: readonly string[], deps: NodeFleetD
   // "the operator's spelling is not what the node advertises".
   const replacedVersionCaps = reported === null ? []
     : [...new Set(requested.filter(c => versionFromCaps([c]) !== null && c !== reported))].sort();
-  return { caps: localCaps.length ? [...new Set([...caps, ...localCaps])] : caps,
+  // Local-model caps are plan-owned the same way the version stamp is: an
+  // omlx-* name only means "this machine's lane plan picked this tier", and
+  // the plan is the authority that measured RAM class, headroom and catalog
+  // fit. An explicit --caps omlx-frontier on a machine whose plan tops out
+  // at omlx-work would otherwise advertise a tier no `omlx serve` can fill —
+  // jobs requiring it would route here and fail — so a plan that ran
+  // replaces the requested local caps with its own set, exactly like the
+  // version stamp. A plan that could not run (probe null) is the same
+  // unknown the version cap treats as pass-through: the requested caps stay
+  // as typed. `replacedLocalModelCaps` names the requested spellings the
+  // plan did not produce — a spelling the plan does carry survives through
+  // the union below and is not reported, the `c !== reported` rule again.
+  const planOwned = probe === null ? caps : caps.filter(c => !isLocalModelCap(c));
+  const replacedLocalModelCaps = probe === null ? []
+    : [...new Set(caps.filter(c => isLocalModelCap(c) && !localCaps.includes(c)))].sort();
+  return { caps: localCaps.length ? [...new Set([...planOwned, ...localCaps])] : planOwned,
     laneError: probe?.configError ?? null,
     laneInit: probe === null ? null : localLaneInitCommand(probe),
     laneReport: localLaneJoinReport(probe),
-    replacedVersionCaps };
+    replacedVersionCaps, replacedLocalModelCaps };
 }
 
 /** The watch keep-alive's session-expired recovery on the standalone registry:
@@ -1723,13 +1757,21 @@ export async function rejoinStandaloneSession(nodeId: string, deps: NodeFleetDep
     const advertised = localLaneCaps(prior.caps);
     const keep = laneProbe === null || localLaneNodeState(advertised, laneProbe.plan) === 'transient'
       ? advertised : [];
+    // `keep` rides forward as the record's own advertisement, so it must not
+    // reach standaloneJoinCaps as a requested cap: a probe that ran strips
+    // requested omlx-* spellings as plan-owned and would drop exactly the
+    // transient set this rejoin exists to preserve. Passing only the
+    // non-local profile and unioning `keep` into the result keeps the
+    // transient advertisement verbatim while every other local cap still
+    // re-derives from the plan.
     const { caps } = await standaloneJoinCaps(
-      [...(prior.caps ?? []).filter(c => !isLocalModelCap(c)), ...keep], deps, laneProbe);
+      (prior.caps ?? []).filter(c => !isLocalModelCap(c)), deps, laneProbe);
+    const rejoinedCaps = keep.length === 0 ? caps : [...new Set([...caps, ...keep])];
     // auth rides the rejoin like owners/caps/slots: rejoin replaces the whole
     // record, so dropping it would reset a reported gh verdict to unreported —
     // gh jobs fenced 'auth' — until a --probe-auth beat lands, and forever when
     // the beater never probes (a plain `beat --watch` does not invent auth).
-    return nodes.rejoin(nodeId, { owners: prior.owners, caps,
+    return nodes.rejoin(nodeId, { owners: prior.owners, caps: rejoinedCaps,
       ...(prior.slots === undefined ? {} : { slots: prior.slots }),
       ...(prior.auth === undefined ? {} : { auth: prior.auth }) });
   } catch { return null; }
@@ -2008,6 +2050,11 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // replacedVersionCaps rather than silently dropped — the same
     // adjusted-input honesty dropped/unverifiedCaps/capSuggestions give.
     let joinReplacedVersionCaps: string[] | undefined;
+    // The omlx-* spellings --caps carried that the lane plan did not
+    // produce, kept for the reply under the same rule: the plan owns those
+    // caps, so a requested tier it cannot serve is named under
+    // replacedLocalModelCaps rather than advertised as verified capacity.
+    let joinReplacedLocalModelCaps: string[] | undefined;
     if (verb === 'join') {
       // Join is the first command every new node runs, so an unsupported
       // runtime is refused here — before the hostname default, the sign-in
@@ -2096,6 +2143,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       localLaneInit = advertised.laneInit;
       localLaneReport = advertised.laneReport;
       joinReplacedVersionCaps = advertised.replacedVersionCaps.length > 0 ? advertised.replacedVersionCaps : undefined;
+      joinReplacedLocalModelCaps = advertised.replacedLocalModelCaps.length > 0 ? advertised.replacedLocalModelCaps : undefined;
       flags.set('--caps', advertised.caps.join(','));
       // --caps is final here, so the gh verdict the reply reports can be paid
       // once and stamped on the node record by the join itself: an `ok` routes
@@ -2359,6 +2407,13 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         // explicit --caps can carry one (a bare join's detected lanes never
         // do), which is also why this rides the same gate.
         if (joinReplacedVersionCaps !== undefined) out['replacedVersionCaps'] = joinReplacedVersionCaps;
+        // The lane plan owns the omlx-* caps the same way: standaloneJoinCaps
+        // swaps every requested local cap the plan does not produce for the
+        // plan's own set, so a tier this machine cannot serve is named here
+        // rather than advertised — the same adjusted-input honesty, under
+        // the same explicit --caps gate (a bare join's caps are
+        // machine-detected and never carry an omlx spelling).
+        if (joinReplacedLocalModelCaps !== undefined) out['replacedLocalModelCaps'] = joinReplacedLocalModelCaps;
       }
       // A pack:* cap advertises an automated runner for that pack — the claim
       // a pool worker's `packs` probe earns — and this reply only prints on

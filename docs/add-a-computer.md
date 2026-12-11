@@ -124,7 +124,13 @@ row plus a `cap-suggest=` text clause. A `phm-<version>` stamp in
 a requested spelling the advertisement does not carry is reported under
 `replacedVersionCaps` in `--json` and named in text, the same adjusted-input
 honesty as the fields above; a stamp matching the running build, or any
-request when the build's version cannot be named, earns no field. Any
+request when the build's version cannot be named, earns no field. An
+`omlx-*` cap in `--caps` is lane-plan-managed the same way — the join
+advertises the plan's own local-model set, never a tier the plan did not
+pick — so a requested local cap the plan does not produce is reported under
+`replacedLocalModelCaps` in `--json` and named in text with the `phm node
+lanes` pointer; a requested spelling the plan does produce survives through
+the union, and a plan that cannot run leaves the request untouched. Any
 advertised `pack:*` cap — which claims an automated runner only the pool's
 `phm node worker` has — is reported under `packCaps` in `--json` and named
 in text with its manual-work consequence. `phm node status` and
@@ -242,7 +248,10 @@ installed and `omlx serve` runs when the same read's `cli` verdict proves
 the binary absent (`--json` carries `cli` beside `endpoint` only on `down`,
 the one verdict whose fix it refines). `phm node
 join` advertises the resulting `omlx` caps automatically — the same merge a
-pool join or worker performs. Before the file exists, a bare join names the
+pool join or worker performs, and the plan's set outright: an `omlx-*`
+spelling in `--caps` cannot pin a tier the plan did not pick — the join
+replaces it with the plan's caps and reports the dropped names under
+`replacedLocalModelCaps` (above). Before the file exists, a bare join names the
 enable command itself — `localLaneInit` under `--json`, a plain-words line in
 text mode — since local-model lanes are the compute path no sign-in probe or
 `--caps` entry can name; the hint appears only when `--init` is the actual
