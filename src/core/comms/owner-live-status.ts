@@ -10,6 +10,7 @@ import { OWNER_SECRET_HANDLES, adapterStatus, busIdentity, type OwnerSecretChann
 import type { OwnerChannel } from './leader-mailbox.js';
 import type { OwnerPairStatusV1 } from './owner-pair.js';
 import type { OwnerReplyLedgerRead } from './owner-reply-ledger.js';
+import { ownerLiveReplyReceiptCovers, type OwnerLiveReplyLedgerRead } from './owner-live-reply-ledger.js';
 
 export const PHONE_CHANNELS = ['telegram', 'email', 'imessage', 'slack'] as const satisfies readonly OwnerChannel[];
 export type PhoneChannel = typeof PHONE_CHANNELS[number];
@@ -67,6 +68,78 @@ export interface OwnerLiveStatusV1 {
    *  sends the owner-reply ledger still records. Absent means the caller did
    *  not consult the ledger — never "no pending". */
   reply?: OwnerLiveReplyStatus;
+  /** The phone-push leg, when the caller read it: the hourly newest-leader-reply
+   *  dedupe/delivery ledger (`owner-live-reply.json`). Absent means the caller
+   *  did not consult it — never "no pending". */
+  phoneReply?: OwnerLivePhoneReplyStatus;
+}
+
+/**
+ * The phone-push ledger's coverage as the status read reports it — the
+ * `<runsDir>/leader/owner-live-reply.json` state `sendLeaderReplyToPhone`
+ * writes each hourly tick: reply-text hashes plus the per-channel delivery
+ * receipts that prove a send or duplicate landed. `state` mirrors the
+ * ledger read's own verdict: 'missing' a verified-absent file (no reply
+ * was ever recorded, so a real empty coverage), 'ok' a readable validated
+ * ledger, 'unavailable' a file that exists but cannot be read, parsed or
+ * validated — a pending delivery it may hide stays unknown, never an
+ * empty ledger passed off as fact. `delivered`/`pending` cover the newest
+ * tracked reply hash against the channels currently on: a channel counts
+ * delivered when its name or its destination fingerprint sits in the
+ * hash's receipts — the send path's own pending rule — so `pending` names
+ * exactly the on-channels the next tick still owes a confirmed send.
+ * Hashes, destination fingerprints, owner ids and reply text never leave
+ * the read: channel names and counts only. All fields are null unless
+ * `state` is 'ok'; on 'missing' the empty lists and 0 tracked are proven,
+ * on 'unavailable' they are unknown rather than invented.
+ */
+export interface OwnerLivePhoneReplyStatus {
+  state: 'missing' | 'ok' | 'unavailable';
+  /** Epoch ms of the last confirmed channel send; null unless 'ok' recorded one. */
+  lastSentAt: number | null;
+  /** Reply hashes the dedupe ledger still tracks; null unless 'ok'. */
+  tracked: number | null;
+  /** Clock-recovery marker epoch ms when the ledger recorded one; otherwise null. */
+  recoveryAt: number | null;
+  /** On-channels holding a confirmed receipt for the newest tracked reply; null unless 'ok'. Empty when the ledger tracks no reply yet. */
+  delivered: PhoneChannel[] | null;
+  /** On-channels still owed a confirmed receipt for the newest tracked reply; null unless 'ok'. */
+  pending: PhoneChannel[] | null;
+}
+
+/** Shape the phone-push ledger read into the status field — the same
+ * missing/ok/unavailable verdict `readOwnerLiveReplyLedger` returns, with
+ * the newest tracked hash's per-on-channel coverage joined through the
+ * send path's own receipt rule. */
+export function ownerLivePhoneReplyStatus(
+  read: OwnerLiveReplyLedgerRead,
+  settings: OwnerThreadSettings,
+  onChannels: readonly PhoneChannel[],
+): OwnerLivePhoneReplyStatus {
+  if (read.status === 'unavailable') {
+    return { state: 'unavailable', lastSentAt: null, tracked: null, recoveryAt: null, delivered: null, pending: null };
+  }
+  if (read.status === 'missing') {
+    return { state: 'missing', lastSentAt: null, tracked: 0, recoveryAt: null, delivered: [], pending: [] };
+  }
+  const state = read.state;
+  const newest = state.hashes[state.hashes.length - 1];
+  const receipts = newest === undefined ? [] : (state.delivered[newest] ?? []);
+  const delivered: PhoneChannel[] = [];
+  const pending: PhoneChannel[] = [];
+  if (newest !== undefined) {
+    for (const channel of onChannels) {
+      (ownerLiveReplyReceiptCovers(receipts, channel, settings.owners[channel]) ? delivered : pending).push(channel);
+    }
+  }
+  return {
+    state: 'ok',
+    lastSentAt: state.lastSentAt,
+    tracked: state.hashes.length,
+    recoveryAt: state.recoveryAt ?? null,
+    delivered,
+    pending,
+  };
 }
 
 const NETWORK = '~/.ashlr/agent-network.toml';
@@ -83,7 +156,7 @@ function bound(channel: PhoneChannel, settings: OwnerThreadSettings): boolean {
   return settings.team.some(t => t.channel === want.channel && t.id === id);
 }
 
-export function readOwnerLiveStatus(settings: OwnerThreadSettings, hold: { halted: boolean; paused: boolean }, pair?: OwnerPairStatusV1, reply?: OwnerLiveReplyStatus): OwnerLiveStatusV1 {
+export function readOwnerLiveStatus(settings: OwnerThreadSettings, hold: { halted: boolean; paused: boolean }, pair?: OwnerPairStatusV1, reply?: OwnerLiveReplyStatus, phoneReply?: OwnerLiveReplyLedgerRead): OwnerLiveStatusV1 {
   const channels = PHONE_CHANNELS.map((channel): OwnerLiveChannelStatus => {
     const gate = adapterStatus(channel, settings, hold.halted, hold.paused);
     const idSet = Boolean(settings.owners[channel]);
@@ -125,5 +198,7 @@ export function readOwnerLiveStatus(settings: OwnerThreadSettings, hold: { halte
     ? `Phone updates: on (${channels.filter(c => c.state === 'on').map(c => NAME[c.channel]).join(', ')})`
     : waiting ? `Phone updates: ${worst.reason}`
     : `Phone updates: off (${worst ? `${NAME[worst.channel]} ${worst.state === 'not-set-up' ? 'not set up' : 'held'}` : 'no channels'})`;
-  return { schema: 'owner-live.status.v1', anyOn, line, channels, ...(pair ? { pair } : {}), ...(reply ? { reply } : {}) };
+  const phone = phoneReply === undefined ? undefined
+    : ownerLivePhoneReplyStatus(phoneReply, settings, channels.filter(c => c.state === 'on').map(c => c.channel));
+  return { schema: 'owner-live.status.v1', anyOn, line, channels, ...(pair ? { pair } : {}), ...(reply ? { reply } : {}), ...(phone ? { phoneReply: phone } : {}) };
 }

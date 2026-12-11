@@ -14,8 +14,9 @@ import { loadConfigReadOnly } from '../core/config.js';
 import { isPaused } from '../core/comms/pause.js';
 import { killSwitchOn } from '../core/sandbox/policy.js';
 import { sendOwnerPlanReply } from '../core/comms/owner-reply.js';
-import { readOwnerLiveStatus, ownerLiveReplyStatus } from '../core/comms/owner-live-status.js';
+import { readOwnerLiveStatus, ownerLiveReplyStatus, PHONE_CHANNELS } from '../core/comms/owner-live-status.js';
 import { readOwnerReplyLedger } from '../core/comms/owner-reply-ledger.js';
+import { readOwnerLiveReplyLedger } from '../core/comms/owner-live-reply-ledger.js';
 import { ensureOwnerAdaptersFile, setImessageBridge } from '../core/comms/owner-adapters-file.js';
 import { fixedOwnerConfigDir } from '../core/comms/owner-channel.js';
 import { sendOwnerLiveNotices } from '../core/comms/owner-live-notice.js';
@@ -116,7 +117,8 @@ export async function cmdOwnerLiveStatus(args: string[], deps: FleetOwnerLiveDep
   const pairDir = deps.pair?.configDir ?? deps.configDir ?? (deps.options === undefined ? fixedOwnerConfigDir() : undefined);
   const report = readOwnerLiveStatus(options.settings, { halted: options.halted === true || killSwitchOn(), paused: options.paused === true || isPaused() },
     pairDir === undefined ? undefined : readOwnerPairStatus(pairDir),
-    ownerLiveReplyStatus(readOwnerReplyLedger(options.runsDir)));
+    ownerLiveReplyStatus(readOwnerReplyLedger(options.runsDir)),
+    readOwnerLiveReplyLedger(options.runsDir, PHONE_CHANNELS));
   if (args[0] === '--json') { output(JSON.stringify(report)); return 0; }
   output(report.line);
   for (const c of report.channels) {
@@ -125,5 +127,8 @@ export async function cmdOwnerLiveStatus(args: string[], deps: FleetOwnerLiveDep
   const replyPending = report.reply?.state === 'ok' ? report.reply.pending : null;
   if (report.reply?.state === 'unavailable') output('  leader replies: reply ledger unreadable — pending sends unknown');
   else if (replyPending !== null && replyPending > 0) output(`  leader replies: ${replyPending} send(s) unconfirmed — see phm comms inbox --source owner-reply`);
+  const phonePending = report.phoneReply?.state === 'ok' ? report.phoneReply.pending : null;
+  if (report.phoneReply?.state === 'unavailable') output('  leader replies to phone: delivery ledger unreadable — coverage unknown');
+  else if (phonePending !== null && phonePending.length > 0) output(`  leader replies to phone: newest reply unconfirmed on ${phonePending.join(', ')}`);
   return 0;
 }

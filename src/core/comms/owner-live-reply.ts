@@ -17,14 +17,16 @@ import { readOwnerThread, type OwnerThreadOptions } from './owner-thread.js';
 import { fixedOwnerConfigDir, loadOwnerThreadSettings, type OwnerThreadSettings } from './owner-channel.js';
 import { isPaused } from './pause.js';
 import { killSwitchOn } from '../sandbox/policy.js';
+import {
+  OWNER_LIVE_REPLY_KEEP_HASHES,
+  OWNER_LIVE_REPLY_LEDGER_FILE,
+  OWNER_LIVE_REPLY_LEDGER_MAX_BYTES,
+  ownerLiveReplyDestinationHash,
+  parseOwnerLiveReplyState,
+  type OwnerLiveReplyState,
+} from './owner-live-reply-ledger.js';
 
 export const OWNER_LIVE_REPLY_INTERVAL_MS = 60 * 60 * 1000;
-const KEEP_HASHES = 50;
-// 1 MiB comfortably exceeds a normal 50-hash ledger while bounding parse and I/O cost.
-const MAX_STATE_BYTES = 1024 * 1024;
-const STATE_FILE = 'owner-live-reply.json';
-
-interface ReplyState { lastSentAt: number; hashes: string[]; delivered: Record<string, string[]>; recoveryAt?: number }
 
 export type OwnerLiveReplyReason = 'sent' | 'planned' | 'no-channel-on' | 'no-reply' | 'already-sent' | 'too-soon' | 'not-delivered' | 'halted';
 
@@ -36,57 +38,43 @@ export interface OwnerLiveReplyReport {
   skipped: { channel: PhoneChannel; reason: string }[];
 }
 
-const destinationHash = (channel: PhoneChannel, ownerId: string): string =>
-  `sha256:${createHash('sha256').update(JSON.stringify([channel, ownerId])).digest('hex')}`;
-
 export const replyHash = (text: string): string => createHash('sha256').update(text.replace(/\s+/g, ' ').trim()).digest('hex');
 
-type StateRead = { kind: 'ready'; state: ReplyState } | { kind: 'unknown' };
+type StateRead = { kind: 'ready'; state: OwnerLiveReplyState } | { kind: 'unknown' };
 
 // Only ENOENT is a first run; anything unreadable or malformed is unknown history (never sent from, never rewritten).
 function readState(path: string): StateRead {
-  const first: StateRead = { kind: 'ready', state: { lastSentAt: 0, hashes: [], delivered: {} } };
+  const first: OwnerLiveReplyState = { lastSentAt: 0, hashes: [], delivered: {} };
   let fd: number;
   try { fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK); } catch (error) {
-    return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? first : { kind: 'unknown' };
+    return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? { kind: 'ready', state: first } : { kind: 'unknown' };
   }
   let text: string;
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > MAX_STATE_BYTES) return { kind: 'unknown' };
+    if (!stat.isFile() || stat.size > OWNER_LIVE_REPLY_LEDGER_MAX_BYTES) return { kind: 'unknown' };
     // Read one extra byte to detect growth after fstat without ever reading unbounded data.
-    const bytes = Buffer.allocUnsafe(MAX_STATE_BYTES + 1);
+    const bytes = Buffer.allocUnsafe(OWNER_LIVE_REPLY_LEDGER_MAX_BYTES + 1);
     let length = 0;
     while (length < bytes.length) {
       const count = readSync(fd, bytes, length, bytes.length - length, null);
       if (count === 0) break;
       length += count;
     }
-    if (length > MAX_STATE_BYTES) return { kind: 'unknown' };
+    if (length > OWNER_LIVE_REPLY_LEDGER_MAX_BYTES) return { kind: 'unknown' };
     text = bytes.subarray(0, length).toString('utf8');
   } catch { return { kind: 'unknown' }; } finally { try { closeSync(fd); } catch { /* best effort */ } }
   let raw: unknown = null;
   try { raw = JSON.parse(text); } catch { /* falls through to the shape check */ }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { kind: 'unknown' };
-  const o = raw as Record<string, unknown>;
-  if (typeof o.lastSentAt !== 'number' || !Number.isFinite(o.lastSentAt) || !Array.isArray(o.hashes)) return { kind: 'unknown' };
-  if (o.recoveryAt !== undefined && (typeof o.recoveryAt !== 'number' || !Number.isFinite(o.recoveryAt))) return { kind: 'unknown' };
-  if (!o.hashes.every(h => typeof h === 'string')) return { kind: 'unknown' };
-  const hashes = (o.hashes as string[]).slice(-KEEP_HASHES);
-  if (o.delivered !== undefined && (typeof o.delivered !== 'object' || o.delivered === null || Array.isArray(o.delivered))) return { kind: 'unknown' };
-  const evidence = (o.delivered ?? {}) as Record<string, unknown>;
-  const delivered: ReplyState['delivered'] = {};
-  for (const [hash, entries] of Object.entries(evidence)) {
-    if (!Array.isArray(entries) || !entries.every(c => typeof c === 'string' &&
-      ((PHONE_CHANNELS as readonly string[]).includes(c) || /^sha256:[0-9a-f]{64}$/.test(c)))) return { kind: 'unknown' };
-    if (hashes.includes(hash)) delivered[hash] = entries;
-  }
-  return { kind: 'ready', state: { lastSentAt: o.lastSentAt, hashes, delivered, ...(o.recoveryAt === undefined ? {} : { recoveryAt: o.recoveryAt as number }) } };
+  // The ledger module owns the shape rule so the status read and this send
+  // path can never disagree on what counts as unknown history.
+  const state = parseOwnerLiveReplyState(raw, PHONE_CHANNELS);
+  return state === null ? { kind: 'unknown' } : { kind: 'ready', state };
 }
 
-function writeState(dir: string, state: ReplyState): void {
+function writeState(dir: string, state: OwnerLiveReplyState): void {
   mkdirSync(dir, { recursive: true });
-  const path = join(dir, STATE_FILE);
+  const path = join(dir, OWNER_LIVE_REPLY_LEDGER_FILE);
   writeFileSync(`${path}.tmp`, JSON.stringify(state));
   renameSync(`${path}.tmp`, path);
 }
@@ -115,7 +103,7 @@ export async function sendLeaderReplyToPhone(
     if (lock.state !== 'acquired') return done('not-delivered');
   }
   try {
-    const read = readState(join(dir, STATE_FILE));
+    const read = readState(join(dir, OWNER_LIVE_REPLY_LEDGER_FILE));
     if (read.kind === 'unknown') return done('not-delivered');
     const state = read.state;
     const known = state.hashes.includes(hash);
@@ -124,7 +112,7 @@ export async function sendLeaderReplyToPhone(
     const pending = on.filter(channel => {
       const ownerId = options.settings.owners[channel];
       const receipts = state.delivered[hash] ?? [];
-      return !receipts.includes(channel) && (!ownerId || !receipts.includes(destinationHash(channel, ownerId)));
+      return !receipts.includes(channel) && (!ownerId || !receipts.includes(ownerLiveReplyDestinationHash(channel, ownerId)));
     });
     if (known && pending.length === 0) return done('already-sent');
     if ((state.recoveryAt !== undefined && now < state.recoveryAt) || (state.recoveryAt === undefined && now < state.lastSentAt)) {
@@ -159,12 +147,12 @@ export async function sendLeaderReplyToPhone(
       const ref = [...thread.messages].reverse().find(m =>
         m.direction === 'inbound' && m.channel === channel && m.senderId === ownerId && m.channelRef)?.channelRef;
       try {
-        const destination = destinationHash(channel, ownerId);
+        const destination = ownerLiveReplyDestinationHash(channel, ownerId);
         const result = await transport.deliver({ idempotencyKey: `owner-live-${hash.slice(0, 24)}-${destination.slice(7, 31)}`, text: newest.text, ownerId, ...(ref ? { channelRef: ref } : {}) });
         if (result.status === 'sent' || result.status === 'duplicate') { sent.push(channel); receipts.push(destination); }
       } catch { /* a failed channel is simply not counted */ }
     }
-    const hashes = (known ? state.hashes : [...state.hashes, hash]).slice(-KEEP_HASHES);
+    const hashes = (known ? state.hashes : [...state.hashes, hash]).slice(-OWNER_LIVE_REPLY_KEEP_HASHES);
     const delivered = Object.fromEntries(hashes.filter(h => Object.hasOwn(state.delivered, h)).map(h => [h, state.delivered[h]!]));
     delivered[hash] = [...(state.delivered[hash] ?? []), ...receipts];
     writeState(dir, { lastSentAt: sent.length > 0 ? now : state.lastSentAt, hashes, delivered,
