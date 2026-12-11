@@ -199,7 +199,7 @@ describe('fleet supply work', () => {
     return { code, report: JSON.parse(out[0]!) as {
       readOnly: true;
       sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
-      lines: string[]; emitted: number; gap: number; promoted: number;
+      lines: string[]; emitted: number; gap: number; promoted: number; promotedLeading: number;
       inFlight: { issue: number; prs: number[]; claimActivity?: string }[];
       mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
       mergedRefsUnknown: number[];
@@ -807,8 +807,44 @@ describe('fleet supply work', () => {
         expect(report.lines.findIndex(l => l.includes(title))).toBeLessThan(landedAt);
       }
       expect(report.lines.filter(l => l.includes('merged pull request'))).toHaveLength(1);
-      // Both emitted starter lines count as promoted, landed tier included.
+      // Both emitted starter lines count as promoted, landed tier included —
+      // but only the clean starter leads, so promotedLeading is the count the
+      // "suggested first" verdict may claim, the same split the text notice
+      // reads and a --json consumer cannot re-derive from the READY lines.
       expect(report.promoted).toBe(2);
+      expect(report.promotedLeading).toBe(1);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('reports promotedLeading zero when every emitted starter demoted off the leading tier', async () => {
+    // The --json half of the text notice's first-place gate: `promoted`
+    // counts every starter line the page carried, but a page whose marked
+    // candidates all landed or flagged emits them last — promotedLeading
+    // stays zero there, so a consumer never reads "starter work listed"
+    // as "starter work suggested first".
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const issueCandidate = (n: number, title: string, extra?: { labels?: string[]; assigned?: boolean }) => ({
+        title, source: `GitHub issue #${n}`, dataClass: 'public' as const, ...extra,
+        guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+      });
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        readIssues: async () => [
+          issueCandidate(8601, 'Landed starter work', { labels: ['good first issue'] }),
+          issueCandidate(8602, 'Flagged starter work', { labels: ['good first issue'], assigned: true }),
+          issueCandidate(8603, 'Clean ordinary work'),
+        ],
+        // The landed starter's merged reference demotes it; the flagged
+        // starter's tracker assignment does the same — neither leads.
+        readMergedRefs: async (issue: number) =>
+          issue === 8601 ? { refs: [8700], truncated: false } : { refs: [], truncated: false },
+      });
+      expect(code).toBe(0);
+      expect(report.promoted).toBe(2);
+      expect(report.promotedLeading).toBe(0);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
