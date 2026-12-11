@@ -2081,7 +2081,7 @@ import { dirname, join, resolve } from 'node:path';
 import { busWorkFeedHoldIndex, busWorkFeedJobIdsBlockedByKey, busWorkJobDivergedResult, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
 import { busBodyFallbackSummary, busBodyForumMention, busBodyInReplyTo, busBodyJobIds, busBodySummary, readAllWakes,
   type AgentWakeRow, type AllWakesPage } from '../agents/bus-unified.js';
-import { coordinationRowBlocks, listCoordination, COORDINATION_MAX_ROWS, type WorkStatusView } from '../agents/claim-store.js';
+import { coordinationRowBlocks, listCoordination, COORDINATION_MAX_ROWS, COORDINATION_STATUS_MAX_ROWS, type WorkStatusView } from '../agents/claim-store.js';
 import { readHolds, readPendingProposals, readStagedPins, readTeamApprovals, type HoldItem, type ProposalApprovalItem, type StagedPinItem, type TeamApprovalItem } from '../approvals/surface.js';
 import { listDrafts, type Draft } from '../cos/drafts.js';
 import { cosDir, isCosJobId } from '../cos/intake.js';
@@ -10640,13 +10640,15 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
 
 /**
  * Bounded comms-store capacity — the write walls every bus and channel verb
- * hits and no other surface itemizes. Nine durable stores refuse or throw
- * once they fill, and until now an agent polling this inbox saw a healthy
- * feed right up until `agents bus send`/`post` answered 'full', every claim
- * acquire failed, channel receives could not commit a dedupe receipt, peer
- * sends refused 'peer-store-full', context replies had nowhere to spool, the
- * forum stopped accepting posts, the hop audit stopped recording and the
- * shared task board stopped taking threads, deliveries and task claims:
+ * hits and no other surface itemizes. Nine durable stores refuse, throw or
+ * evict once they fill, and until now an agent polling this inbox saw a
+ * healthy feed right up until `agents bus send`/`post` answered 'full',
+ * every claim acquire failed, channel receives could not commit a dedupe
+ * receipt, peer sends refused 'peer-store-full', context replies had
+ * nowhere to spool, the forum stopped accepting posts, the hop audit
+ * stopped recording, the statuses registry began evicting the oldest job
+ * statuses and the shared task board stopped taking threads, deliveries
+ * and task claims:
  *
  * - the bus inbox snapshot (`bus-inbox/messages.json`): `appendBusInbox`
  *   prunes TTL-expired rows, serializes the live set and answers 'full'
@@ -10660,7 +10662,14 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
  *   keeps only live claims, so the live count IS the row count the next
  *   mutation writes — one more live claim past `COORDINATION_MAX_ROWS`
  *   answers 'full'; the table's 512KB serialized bound applies too but no
- *   read exposes it, so it is named in detail, never measured;
+ *   read exposes it, so it is named in detail, never measured. The same
+ *   file's statuses registry carries its own `COORDINATION_STATUS_MAX_ROWS`
+ *   bound: `boundStatuses` keeps the newest `updatedAt` rows and silently
+ *   drops the oldest once a `work.status` post naming a new jobId pushes
+ *   the table over, so `agents bus work statuses` degrades to a
+ *   newest-first floor — never a refusal — while `work feed` still derives
+ *   each job's status from retained receipts; the byte share live claims
+ *   leave can evict statuses earlier and is named, not measured;
  * - the bus work-claim journal (`bus-work-claims/claims.json`): rows past
  *   their receipt TTL sweep before the capacity check, so the retained
  *   count — rows whose `(id, cursor, receivedAt)` receipt is still live in
@@ -10710,10 +10719,12 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
  * degrades the source with the proven items as a floor — never an empty
  * capacity report passed off as fact; every leg failed is 'unavailable'.
  * Items are warn approaching the bound and high once the store's own
- * verdict proves writes refuse now — state snapshots, so `since` and
- * `expiresAt` stay null (the pressure has no recorded start and lifts
- * only when the store drains or a bound changes, never a guessed clock).
- * No item is Mason-blocking: capacity relief is agent or operator work.
+ * verdict proves the bound is armed — a write refusal for the refusing
+ * stores, a silent eviction for the statuses registry — state snapshots,
+ * so `since` and `expiresAt` stay null (the pressure has no recorded
+ * start and lifts only when the store drains or a bound changes, never a
+ * guessed clock). No item is Mason-blocking: capacity relief is agent or
+ * operator work.
  */
 function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
   const now = (options.now ?? Date.now)();
@@ -10780,6 +10791,22 @@ function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInbo
       push('coordination', 'warn', 'Coordination claim table nearing capacity',
         `${liveClaims} live claims of ${COORDINATION_MAX_ROWS} — persist() writes only live rows, so the next acquire answers 'full' once the count reaches the bound; the 512KB serialized bound applies too`,
         ['phm agents bus status --json', 'phm agents bus claim list --json']);
+    }
+    // The same store's statuses registry carries its own row bound —
+    // `statuses.length` is the exact count the next persist keeps before
+    // `boundStatuses` trims (no liveness filter ever drops a status row), so
+    // at the cap the next `work.status` post naming a new jobId provably
+    // evicts the oldest `updatedAt` row. Unlike the claims leg nothing
+    // refuses: the read surface silently narrows to a newest-first floor.
+    const statusRows = coordination.statuses.length;
+    if (statusRows >= COORDINATION_STATUS_MAX_ROWS) {
+      push('coordination-statuses', 'high', 'Coordination status registry full — oldest job statuses evict',
+        `${statusRows} status rows reach the ${COORDINATION_STATUS_MAX_ROWS}-row registry bound — the next accepted work.status post naming a new jobId pushes the table over and boundStatuses() keeps only the newest updatedAt rows, silently dropping the oldest, so agents bus work statuses loses those jobs' status rows while work feed still derives each job's status from retained receipts; the byte share live claims leave can evict statuses earlier and is not measured here`,
+        ['phm agents bus work statuses --json', 'phm comms inbox --source store-capacity --json']);
+    } else if (statusRows >= warnFloor(COORDINATION_STATUS_MAX_ROWS)) {
+      push('coordination-statuses', 'warn', 'Coordination status registry nearing capacity',
+        `${statusRows} status rows of ${COORDINATION_STATUS_MAX_ROWS} — boundStatuses() evicts the oldest updatedAt rows once a work.status post for a new jobId crosses the bound, so the work statuses read becomes a newest-first floor rather than complete per-job history; the byte share live claims leave applies too`,
+        ['phm agents bus work statuses --json', 'phm comms inbox --source store-capacity --json']);
     }
   }
 
