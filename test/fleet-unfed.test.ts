@@ -1642,6 +1642,86 @@ describe('foldReroutes', () => {
   });
 });
 
+describe('prototype-named journal reason codes', () => {
+  // MARKET_REASON_CODE admits 'constructor' — the one Object.prototype member
+  // matching its shape. Every reason tally must count it as an own numeric
+  // key: a plain-object tally that resolves the inherited constructor through
+  // `in`/`!== undefined`/`?? 0` reads writes "function Object() { [native
+  // code] }1" — a string — into a field fleet.unfed.v1 types as numbers.
+  const now = 1_800_000_000_000;
+  const t = now / 1000;
+
+  it('foldUnfedHistory tallies a constructor blocked code numerically across ticks', () => {
+    const lane = { unfed: true, headroom: 2, waiting_elsewhere: 2, blocked: { constructor: 1, saturated: 1 } };
+    const text = [unfedRow(t - 120, { claude: lane }), unfedRow(t - 60, { claude: lane })].join('\n');
+    const history = foldUnfedHistory(text, now, 24);
+    expect(history.lanes).toEqual([
+      { lane: 'claude', unfedTicks: 2, slotTicks: 4, lastUnfedAt: new Date((t - 60) * 1000).toISOString(),
+        blocked: { constructor: 2, saturated: 2 } },
+    ]);
+    expect(typeof history.lanes[0]!.blocked['constructor']).toBe('number');
+  });
+
+  it('foldMarketOverrides and foldDecisionOutcomes tally a constructor override reason numerically', () => {
+    const decision = JSON.stringify({
+      schema: 'work-market.v1', event: 'route_decision', job: 'RQ-A', ts: t - 60,
+      chosen_lane: 'claude', preferred_lane: 'codex-personal',
+      override: { from: 'codex-personal', to: 'claude', reason: 'constructor' },
+    });
+    expect(foldMarketOverrides(decision, now, 24)).toEqual({
+      available: true, decided: 1, overridden: 1,
+      byReason: { constructor: 1 },
+      lanes: [{ from: 'codex-personal', to: 'claude', reason: 'constructor', jobs: 1 }],
+    });
+    expect(foldDecisionOutcomes(decision, null, now, 24).byReason).toEqual({ constructor: 1 });
+  });
+
+  it('foldClaimOverrides tallies a constructor lane_override numerically', () => {
+    const claim = JSON.stringify({
+      event: 'claim', job: 'RQ-B', repo: 'phantom', lane: 'claude', tier: 'work',
+      ts: new Date(now - 100_000).toISOString(),
+      lane_hint: 'devin', lane_override: 'constructor',
+    });
+    expect(foldClaimOverrides(claim, now, 24)).toEqual({
+      available: true, truncated: false,
+      claimed: 1, overridden: 1, unclaimedLaunches: 0,
+      byReason: { constructor: 1 },
+      lanes: [{ from: 'devin', to: 'claude', reason: 'constructor', claims: 1 }],
+    });
+  });
+
+  it('foldRouteRejections tallies constructor rejection codes numerically per lane and per job', () => {
+    const decision = JSON.stringify({
+      schema: 'work-market.v1', event: 'route_decision', job: 'RQ-A', ts: t - 60,
+      chosen_lane: 'claude', preferred_lane: 'codex-personal', override: null,
+      rejected_lanes: [
+        { lane: 'devin', reason_codes: ['constructor', 'quota_exhausted'] },
+        { lane: 'codex-cmp', reason_codes: ['constructor'] },
+      ],
+    });
+    expect(foldRouteRejections(decision, now, 24)).toEqual({
+      available: true, decided: 1, unrouted: 0,
+      lanes: [
+        { lane: 'codex-cmp', jobs: 1, reasons: { constructor: 1 } },
+        { lane: 'devin', jobs: 1, reasons: { constructor: 1, quota_exhausted: 1 } },
+      ],
+      // The job counts once per reason across both rejected lanes.
+      byReason: { constructor: 1, quota_exhausted: 1 },
+    });
+  });
+
+  it('currentUnfed tallies a constructor derived code numerically', () => {
+    const status = JSON.stringify({ lanes: { claude: { running: 0, target: 2, held: false } } });
+    const ready = 'RQ-A\tphantom\tclaude\twork\t/q/prompts/RQ-A.md\n';
+    const report = currentUnfed(status, ready, {
+      slots: '{}', nowMs: now, emptySkips: new Map([['RQ-A', 'constructor']]),
+    });
+    const claude = report.resources.find(r => r.lane === 'claude')!;
+    expect(claude.hintedBlocked).toEqual({ constructor: 1 });
+    expect(typeof claude.hintedBlocked?.['constructor']).toBe('number');
+  });
+});
+
 describe('phm fleet unfed', () => {
   it('is registered as a fleet verb', async () => {
     const mod = await FLEET_SUBCOMMAND_LOADERS.unfed!();
