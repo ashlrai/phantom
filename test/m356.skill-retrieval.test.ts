@@ -2,12 +2,13 @@
  * m356.skill-retrieval.test.ts - bounded shadow-only verified skill selection.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SkillCard } from '../src/core/types.js';
-import { attestSkillCard } from '../src/core/fleet/skill-attestation.js';
+import { attestSkillCard, skillCardContentHash } from '../src/core/fleet/skill-attestation.js';
+import { signSkillCardAttestation } from '../src/core/foundry/provenance.js';
 import {
   inspectVerifiedSkillCorpus,
   rankSkillRetrievalCandidates,
@@ -20,6 +21,22 @@ let home: string;
 
 const CREDIT_RELEASE_LABEL = 'post-merge-credit-release-v1' as const;
 const CREDIT_RELEASE_TAG = 'credit:released-v1' as const;
+const RELEASED_TOKEN = `post-merge-credit-release-v1:${'a'.repeat(24)}:${'b'.repeat(24)}`;
+
+// Simulates the ops gate opening: hasReleasedPostMergeCredit answers true
+// only for the one signed-token fixture label, exactly like the real verifier
+// does for a correctly-signed release token while every other labelBasis —
+// bare literals, caller strings, absent fields — still answers false.
+const mockHasReleasedPostMergeCredit = vi.fn(
+  (labelBasis: unknown) => labelBasis === RELEASED_TOKEN,
+);
+vi.mock('../src/core/fleet/post-merge-credit.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/core/fleet/post-merge-credit.js')>();
+  return {
+    ...actual,
+    hasReleasedPostMergeCredit: (labelBasis: unknown) => mockHasReleasedPostMergeCredit(labelBasis),
+  };
+});
 
 function releasedTags(...tags: string[]): string[] {
   return [CREDIT_RELEASE_TAG, ...tags];
@@ -62,6 +79,47 @@ function card(overrides: Partial<SkillCard> = {}): SkillCard {
   };
   const signed = attestSkillCard(unsigned);
   return signed ?? unsigned;
+}
+
+/**
+ * A card carrying the signed release token as labelBasis, attested directly
+ * (the shape attestPostMergeCreditSkillCard produces once the ops gate opens:
+ * generic attestSkillCard refuses credit-carrying cards, so the fixture signs
+ * the same contentHash/attestation payload itself).
+ */
+function creditReleasedCard(overrides: Partial<SkillCard> = {}): SkillCard {
+  const unsigned: SkillCard = {
+    schemaVersion: 1,
+    skillId: 'skill.verify-typescript',
+    revision: 1,
+    ts: '2026-07-10T12:00:00.000Z',
+    name: 'Verify TypeScript changes',
+    summary: 'Run focused typecheck and tests before broader verification.',
+    status: 'verified',
+    source: 'verified-proposal',
+    tags: ['typescript', 'verification'],
+    taskKinds: ['typescript-change'],
+    commandKinds: ['typecheck', 'test'],
+    verification: {
+      passed: true,
+      commandKinds: ['typecheck', 'test'],
+      diffHash: 'a'.repeat(64),
+      evidenceCount: 3,
+    },
+    proposalId: 'proposal-fixture',
+    labelBasis: RELEASED_TOKEN,
+    ...overrides,
+  };
+  const contentHash = skillCardContentHash(unsigned);
+  const attestation = signSkillCardAttestation({
+    contentHash,
+    skillId: unsigned.skillId,
+    revision: unsigned.revision,
+    proposalId: unsigned.proposalId!,
+    diffHash: unsigned.verification!.diffHash!,
+  });
+  if (!attestation) throw new Error('failed to sign fixture card');
+  return { ...unsigned, contentHash, attestation };
 }
 
 describe('M356 verified skill retrieval', () => {
@@ -183,6 +241,53 @@ describe('M356 verified skill retrieval', () => {
 
     expect(signed).not.toBeNull();
     expect(selectVerifiedSkills([signed!], { title: 'Verify TypeScript changes' }))
+      .toMatchObject({ eligibleCount: 0, selectedSkillIds: [] });
+  });
+
+  it('selects a card whose signed release token the credit verifier confirms', () => {
+    const released = creditReleasedCard();
+    const selection = selectVerifiedSkills([released], { title: 'Verify TypeScript changes' });
+
+    expect(selection).toMatchObject({
+      mode: 'shadow',
+      policyVersion: SKILL_RETRIEVAL_POLICY_VERSION,
+      consideredCount: 1,
+      eligibleCount: 1,
+      selectedSkillIds: ['skill.verify-typescript'],
+    });
+    expect(selection.selected[0]).toMatchObject({
+      skillId: 'skill.verify-typescript',
+      status: 'verified',
+      source: 'verified-proposal',
+      creditReleased: true,
+    });
+    expect(inspectVerifiedSkillCorpus([released]))
+      .toEqual({ considered: 1, current: 1, eligible: 1, conflicting: 0 });
+  });
+
+  it('keeps release-token cards ineligible when any other gate fails', () => {
+    const revoked = creditReleasedCard({ skillId: 'skill.revoked', status: 'revoked' });
+    const manual = creditReleasedCard({ skillId: 'skill.manual', source: 'manual' });
+    const failed = creditReleasedCard({
+      skillId: 'skill.failed',
+      verification: { passed: false, commandKinds: ['typecheck'], diffHash: 'a'.repeat(64), evidenceCount: 3 },
+    });
+    const tampered = { ...creditReleasedCard({ skillId: 'skill.tampered' }), summary: 'tampered after attestation' };
+
+    expect(selectVerifiedSkills(
+      [revoked, manual, failed, tampered],
+      { title: 'Verify TypeScript changes' },
+    )).toMatchObject({ eligibleCount: 0, selectedSkillIds: [], selected: [] });
+    expect(inspectVerifiedSkillCorpus([revoked, manual, failed, tampered]))
+      .toEqual({ considered: 3, current: 3, eligible: 0, conflicting: 0 });
+  });
+
+  it('still rejects a release token the credit verifier does not confirm', () => {
+    // Well-formed attestation over a labelBasis one character off the signed
+    // token: the card verifies, but the release claim does not.
+    const forged = creditReleasedCard({ labelBasis: `${RELEASED_TOKEN}x` });
+
+    expect(selectVerifiedSkills([forged], { title: 'Verify TypeScript changes' }))
       .toMatchObject({ eligibleCount: 0, selectedSkillIds: [] });
   });
 

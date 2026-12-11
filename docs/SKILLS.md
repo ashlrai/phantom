@@ -215,12 +215,16 @@ trajectory join measures skills that actually steered a run alongside the
 read-only launches never inject and never record.
 
 Eligibility stays fail-closed: only the newest revision of a `verified`,
-`verified-proposal` card with passing verification evidence, proven
-post-merge credit release and no tainting can inject — the same gate shadow
-selection applies. Today no card can prove credit release (the release
-protocol is report-only pending its remaining proofs), so the selection is
-empty, the prompt is byte-identical and no events are written; the wiring
-activates automatically when release proof exists.
+`verified-proposal` card with passing verification evidence, a signed
+post-merge credit release token that verifies and no tainting can inject —
+the same gate shadow selection applies. `parseCard` sets `creditReleased`
+only when `hasReleasedPostMergeCredit` verifies the card's `labelBasis`
+release token (the same ops gate that mints the tokens also gates their
+verification), so caller-supplied labels and tags never count as release
+proof. Today the release protocol is report-only pending its remaining
+proofs, so no card carries a verifiable token, the selection is empty, the
+prompt is byte-identical and no events are written; the wiring activates
+automatically when release proof exists.
 
 Shadow skill selections are observe-only, but their outcomes are recorded:
 `phm fleet status --json` exposes `trajectoryLearning.skillOutcomes`, which
@@ -359,7 +363,9 @@ Discovery also surfaces the learned-skills pipeline's deliberate dormancy
 as work rather than silence: on a healthy card corpus that records rows
 while the retrieval fold's eligible count stays zero — the post-merge
 credit release hold means no verified-proposal card is ever minted and the
-`creditReleased` parse gate keeps every attested card unselectable — a
+`creditReleased` parse gate (the verified `labelBasis` release token, kept
+false for every card while the ops flag is closed) keeps every attested
+card unselectable — a
 priority-3 item names the release flag, the parse gate and the empty
 use-event stream, so skills distilled from merged outcomes stop being
 invisible to routing and dispatch.

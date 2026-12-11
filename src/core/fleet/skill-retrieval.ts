@@ -2,15 +2,17 @@
  * Deterministic, observe-only retrieval for verified skill cards.
  *
  * This module is observe-only: it mutates no route and has no active/injection
- * mode. Eligibility verifies host-local attestations (which may read the
- * provenance key); ranking itself is deterministic and output is rebuilt from
- * a small metadata allowlist.
+ * mode. Eligibility verifies host-local attestations and the signed
+ * labelBasis post-merge credit-release token (both may read the provenance
+ * key); ranking itself is deterministic and output is rebuilt from a small
+ * metadata allowlist.
  */
 
 import { createHash } from 'node:crypto';
 import type { SkillCard } from '../types.js';
 import { scrubSecrets } from '../util/scrub.js';
 import {
+  hasReleasedPostMergeCredit,
   POST_MERGE_CREDIT_RELEASE_LABEL,
 } from './post-merge-credit.js';
 import { verifyAttestedSkillCard } from './skill-attestation.js';
@@ -299,10 +301,14 @@ function parseCard(value: unknown): ParsedCard | null {
     const taskKinds = safeList(value['taskKinds']);
     const topLevelCommandKinds = safeList(value['commandKinds'], 12);
     if (!tags || !taskKinds || !topLevelCommandKinds) return null;
-    // Generic skill-card attestations bind structure and provenance only. They
-    // cannot prove post-merge credit release until a distinct proof domain and
-    // verifier exist, regardless of caller-supplied labels or tags.
-    const creditReleased = false;
+    // Post-merge credit release is proven only by the signed labelBasis
+    // token hasReleasedPostMergeCredit verifies (HMAC under the provenance
+    // key, gated on POST_MERGE_CREDIT_OPERATIONAL_RELEASE) — never by
+    // caller-supplied labels or tags. While the ops gate stays closed the
+    // verifier answers false for every card, so this selection stays
+    // dormant exactly as before; once release proof exists the same check
+    // admits only cards whose release token actually verifies.
+    const creditReleased = hasReleasedPostMergeCredit(value['labelBasis']);
 
     const verification = value['verification'];
     const verificationPassed = isObject(verification) && verification['passed'] === true;
