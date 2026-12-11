@@ -133,4 +133,40 @@ describe('phm fleet pace', () => {
     try { await cmdFleetPace(['--json'], { read: async () => buildFleetPace(view, NOW) }); } finally { console.log = orig; }
     expect(JSON.parse(lines[0]!)).toMatchObject({ schema: PACE_SCHEMA, pools: [{ pool: 'claude', state: 'ahead' }, { pool: 'gemini', state: 'unknown' }] });
   });
+  it('--json usage refusals answer with the fleet.pace.v1 envelope', async () => {
+    const out: string[] = [];
+    const origLog = console.log, origErr = console.error;
+    console.log = (s: unknown) => { out.push(String(s)); };
+    console.error = () => {};
+    try {
+      // --json can sit after the flag that fails; the refusal reads raw argv.
+      expect(await cmdFleetPace(['--bogus', '--json'], { read: async () => buildFleetPace(view, NOW) })).toBe(2);
+      expect(await cmdFleetPace(['--apply', '--json'], { read: async () => buildFleetPace(view, NOW) })).toBe(2);
+      expect(await cmdFleetPace(['--write-stops', root], { read: async () => buildFleetPace(view, NOW) })).toBe(2);
+    } finally { console.log = origLog; console.error = origErr; }
+    // The third call carried no --json, so only the first two emitted envelopes.
+    expect(out).toHaveLength(2);
+    for (const line of out) {
+      const env = JSON.parse(line);
+      expect(env).toMatchObject({ schema: PACE_SCHEMA, error: 'Usage: phm fleet pace [--json] [--runs-dir <abs>] [--write-stops <dir> --loops <file> [--apply]]' });
+      // --write-stops --apply writes owned STOP files, so no readOnly marker.
+      expect(env).not.toHaveProperty('readOnly');
+    }
+  });
+  it('--json stop-planning failures answer with the fleet.pace.v1 envelope', async () => {
+    await writeFile(join(root, 'loops.json'), 'not json');
+    const out: string[] = [];
+    const origLog = console.log, origErr = console.error;
+    console.log = (s: unknown) => { out.push(String(s)); };
+    console.error = () => {};
+    const args = ['--write-stops', root, '--loops', join(root, 'loops.json')];
+    try {
+      expect(await cmdFleetPace(args, { read: async () => buildFleetPace(view, NOW) })).toBe(2);
+      expect(out).toHaveLength(0);
+      expect(await cmdFleetPace([...args, '--json'], { read: async () => buildFleetPace(view, NOW) })).toBe(2);
+    } finally { console.log = origLog; console.error = origErr; }
+    expect(JSON.parse(out[0]!)).toEqual({
+      schema: PACE_SCHEMA, error: 'Could not plan or apply pace stops; check the loop config and directory.',
+    });
+  });
 });

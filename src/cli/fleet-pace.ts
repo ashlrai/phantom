@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { paceStops } from '../core/fleet/pace-stops.js';
 import { isAbsolute } from 'node:path';
-import { paceLine, readFleetPace, type FleetPaceV1 } from '../core/fleet/pace-verdict.js';
+import { paceLine, PACE_SCHEMA, readFleetPace, type FleetPaceV1 } from '../core/fleet/pace-verdict.js';
 
 const USAGE = 'Usage: phm fleet pace [--json] [--runs-dir <abs>] [--write-stops <dir> --loops <file> [--apply]]';
 
@@ -16,6 +16,16 @@ export async function cmdFleetPace(args: string[], deps: FleetPaceDeps = {}): Pr
   let runsDir: string | undefined;
   let json = false, apply = false;
   let stops: string | undefined, loops: string | undefined;
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the unfed/lane-starve report family
+  // follows. The envelope carries the report's own schema but no readOnly
+  // marker: --write-stops --apply writes owned STOP files, so this command
+  // is not a pure read the way its sibling reports are.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: PACE_SCHEMA, error: USAGE }));
+    console.error(USAGE);
+    return 2;
+  };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--json') json = true;
@@ -23,13 +33,18 @@ export async function cmdFleetPace(args: string[], deps: FleetPaceDeps = {}): Pr
     else if ((arg === '--write-stops' || arg === '--loops') && args[i + 1] && !args[i + 1]!.startsWith('-')) {
       const value = args[++i]!; if (arg === '--write-stops') stops = value; else loops = value;
     } else if (arg === '--runs-dir' && args[i + 1] !== undefined && isAbsolute(args[i + 1]!)) runsDir = args[++i]!;
-    else { console.error(USAGE); return 2; }
+    else return usageFail();
   }
-  if (Boolean(stops) !== Boolean(loops) || apply && !stops) { console.error(USAGE); return 2; }
+  if (Boolean(stops) !== Boolean(loops) || apply && !stops) return usageFail();
   const report = await (deps.read ?? (dir => readFleetPace(dir === undefined ? {} : { runsDir: dir })))(runsDir);
   let stopPlan;
   try { if (stops && loops) stopPlan = await paceStops(report, stops, JSON.parse(await readFile(loops, 'utf8')), apply); }
-  catch { console.error('Could not plan or apply pace stops; check the loop config and directory.'); return 2; }
+  catch {
+    const message = 'Could not plan or apply pace stops; check the loop config and directory.';
+    if (json) console.log(JSON.stringify({ schema: PACE_SCHEMA, error: message }));
+    console.error(message);
+    return 2;
+  }
   if (json) console.log(JSON.stringify({ ...report, ...(stopPlan ? { stops: stopPlan } : {}) }));
   else if (report.pools.length === 0) console.log('Pace: unknown (no pool readings)');
   else for (const v of report.pools) console.log(paceLine(v));

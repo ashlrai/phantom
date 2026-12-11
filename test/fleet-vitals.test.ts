@@ -140,11 +140,20 @@ it('fails closed for malformed, incomplete and symlink launch-cost evidence; bou
 
 it('rejects bad arguments and prints text with disk lines first', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  expect(await cmdFleetVitals(['--json', '--json'])).toBe(2);
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   expect(await cmdFleetVitals(['--runs-dir'])).toBe(2);
   expect(await cmdFleetVitals(['--bogus'])).toBe(2);
+  expect(log).not.toHaveBeenCalled();
+  // A --json usage refusal answers with the report envelope on stdout, read
+  // off raw argv so --json can sit after the flag that fails.
+  expect(await cmdFleetVitals(['--bogus', '--json'])).toBe(2);
+  expect(await cmdFleetVitals(['--json', '--json'])).toBe(2);
+  expect(log.mock.calls.map(c => JSON.parse(String(c[0])))).toEqual([
+    { schema: 'fleet.vitals.v1', readOnly: true, error: 'Usage: phm fleet vitals [--runs-dir <directory>] [--json]' },
+    { schema: 'fleet.vitals.v1', readOnly: true, error: 'Usage: phm fleet vitals [--runs-dir <directory>] [--json]' },
+  ]);
+  log.mockClear();
   const root = await fixture({ 'disk-growth.json': disk });
-  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   expect(await cmdFleetVitals(['--runs-dir', root])).toBe(0);
   const lines = log.mock.calls.map(c => String(c[0]));
   expect(lines[0]).toMatch(/^Disk growth: /);
