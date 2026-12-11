@@ -59,7 +59,15 @@ unmeasured kinds next, kinds with a zero or negative record last).
 (`workplans/proposals/<id>.md`) on an `improve/*` branch and never pushes to
 the default branch. `--auto-merge` is refused on proposals. GitHub evidence
 links require a fresh public-repository visibility check; private or unknown
-links and local measurements remain withheld.
+links and local measurements remain withheld. Every opened PR is journaled to
+`$ASHLR_HOME/improve/proposal-prs.jsonl` (proposal id, PR url, parsed
+repo/number, bounded title/kind — the outcome ledger cannot carry these
+proposals because their metric is prose, not a runnable MetricSpec).
+`phm improve propose` annotates each proposal with its recorded PR url, and
+`--open-pr` asks GitHub for the recorded PR's live state: a proposal whose
+recorded PR is still open or already merged is skipped (`skipped` in `--json`)
+instead of crashing on the existing `improve/*` branch; a closed-unmerged or
+unverifiable PR is treated as openable, exactly the pre-journal behavior.
 
 ### Measured outcomes (`src/core/improve/outcomes.ts`, `measure.ts`, `promote.ts`)
 
