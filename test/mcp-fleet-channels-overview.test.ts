@@ -31,7 +31,7 @@ const overview = (over: Partial<ChannelsOverview> = {}): ChannelsOverview => ({
   channels: [{
     channel: 'email', label: 'Email', state: 'connected', reason: null,
     lastInboundAt: '2026-11-18T11:00:00.000Z', lastOutboundAt: 'unknown',
-    messages24h: 3, verifiedSenders: 2, address: '***@example.com', next: null,
+    messages24h: 3, pendingOutbound: 1, verifiedSenders: 2, address: '***@example.com', next: null,
   }],
   ...over,
 });
@@ -137,7 +137,9 @@ describe('fleet_channels_overview reader', () => {
     const report = result as ChannelsOverview;
     expect(report.schema).toBe('phantom.channels.v1');
     const byChannel = new Map(report.channels.map(row => [row.channel, row]));
-    expect(byChannel.get('email')).toMatchObject({ state: 'connected', verifiedSenders: 2, messages24h: 1 });
+    expect(byChannel.get('email')).toMatchObject({ state: 'connected', verifiedSenders: 2, messages24h: 1, pendingOutbound: 1 });
+    // Slack keeps no queue ledger on this surface — unknown, never a guessed 0.
+    expect(byChannel.get('slack')?.pendingOutbound).toBe('unknown');
     expect(byChannel.get('telegram')).toMatchObject({ state: 'not-set-up' });
     expect(byChannel.get('mobile')).toMatchObject({ state: 'failing' });
     // Slack and iMessage health could not be read: unknown, never a guessed state.

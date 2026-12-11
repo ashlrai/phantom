@@ -107,7 +107,10 @@ verification — the page source is the channel label.
 Telegram, iMessage, mobile, the desktop app, the Phantom page, the terminal
 and Slack. Each row says `connected`, `not set up`, `failing` or
 `unknown: <reason>`, when the channel last carried a message in and out, how
-many messages arrived in the last 24 h, how many senders are verified, the
+many messages arrived in the last 24 h, how many sends are still queued for
+the channel's outbound path (`pending` — the same count `phm channels status`
+reports per channel, `unknown` on Slack which keeps no queue ledger on this
+surface), how many senders are verified, the
 channel's address (masked to its last four characters) and, when it is not
 connected, the one next step. Failing channels come first.
 
@@ -135,7 +138,8 @@ health the CLI prints, and a native-MCP agent never reaches for the
 isolated fleet server or shells out to `phm` for it.
 
 The desktop app's **Channels** pane (⌘K → "Open pane: Channels") draws the
-same JSON as one card per channel. A value no source can prove reads
+same JSON as one card per channel — including the `Pending out` count, the
+`pendingOutbound` field `--json` carries. A value no source can prove reads
 `unknown`, never a guessed zero; last outbound is the newest proven send —
 the channel's own reply records merged with the owner-thread delivery
 receipts `phm comms thread` joins — and stays `unknown` only where no

@@ -49,8 +49,9 @@ function connectedFacts(): ChannelFacts {
   const status: ChannelsStatus = {
     v: 1, at: NOW.toISOString(), inbox: 'healthy',
     channels: [
-      statusRow('email', { credential: 'file', paired: true, lastSeenAt: inboxAt(2) }),
-      statusRow('telegram', { credential: 'environment', paired: true, lastSeenAt: inboxAt(1) }),
+      statusRow('email', { credential: 'file', paired: true, lastSeenAt: inboxAt(2), pendingOutbound: 1 }),
+      statusRow('telegram', { credential: 'environment', paired: true, lastSeenAt: inboxAt(1), pendingOutbound: 3 }),
+      statusRow('imessage', { pendingOutbound: 2 }),
       statusRow('mobile'), statusRow('desktop', { lastSeenAt: inboxAt(30) }), statusRow('page'), statusRow('cli'),
     ],
   };
@@ -91,13 +92,27 @@ describe('buildChannelsOverview', () => {
     // Registry order (RECEIVER_CHANNELS) when every state ties.
     expect(view.channels.map((r) => r.channel)).toEqual(['email', 'telegram', 'imessage', 'mobile', 'desktop', 'page', 'cli', 'slack']);
     const by = byChannel(view.channels);
-    expect(by['telegram']).toMatchObject({ state: 'connected', reason: null, next: null, messages24h: 2, verifiedSenders: 1, lastOutboundAt: 'unknown' });
+    expect(by['telegram']).toMatchObject({ state: 'connected', reason: null, next: null, messages24h: 2, verifiedSenders: 1, lastOutboundAt: 'unknown', pendingOutbound: 3 });
     expect(by['telegram']!.lastInboundAt).toBe(new Date(parseInboxAt(inboxAt(1))).toISOString());
-    expect(by['email']).toMatchObject({ messages24h: 1, verifiedSenders: 2 });
-    expect(by['desktop']).toMatchObject({ messages24h: 0, verifiedSenders: null });
-    expect(by['slack']).toMatchObject({ messages24h: 2, verifiedSenders: 3, lastInboundAt: hoursAgo(1), lastOutboundAt: hoursAgo(0.5) });
-    expect(by['imessage']).toMatchObject({ messages24h: 1, verifiedSenders: 1, lastOutboundAt: hoursAgo(3) });
-    expect(by['mobile']).toMatchObject({ verifiedSenders: 1, address: null });
+    expect(by['email']).toMatchObject({ messages24h: 1, verifiedSenders: 2, pendingOutbound: 1 });
+    expect(by['desktop']).toMatchObject({ messages24h: 0, verifiedSenders: null, pendingOutbound: 0 });
+    expect(by['slack']).toMatchObject({ messages24h: 2, verifiedSenders: 3, lastInboundAt: hoursAgo(1), lastOutboundAt: hoursAgo(0.5), pendingOutbound: 'unknown' });
+    expect(by['imessage']).toMatchObject({ messages24h: 1, verifiedSenders: 1, lastOutboundAt: hoursAgo(3), pendingOutbound: 2 });
+    expect(by['mobile']).toMatchObject({ verifiedSenders: 1, address: null, pendingOutbound: 0 });
+  });
+
+  it('folds queued outbound from the channels-status ledger; unmeasured channels stay unknown', () => {
+    const facts = connectedFacts();
+    // The ledger's own unreadable pending read propagates — never a guessed 0.
+    facts.status.channels[1] = statusRow('telegram', { credential: 'environment', paired: true, pendingOutbound: 'unknown' });
+    // A channel the ledger does not cover at all (here: no imessage row) is
+    // unknown too — Slack's send path keeps no queue ledger on this surface.
+    facts.status.channels = facts.status.channels.filter((r) => r.kind !== 'imessage');
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    expect(by['telegram']!.pendingOutbound).toBe('unknown');
+    expect(by['imessage']!.pendingOutbound).toBe('unknown');
+    expect(by['slack']!.pendingOutbound).toBe('unknown');
+    expect(by['email']!.pendingOutbound).toBe(1);
   });
 
   it('keeps a stable wire shape: the same keys on every row', () => {
@@ -105,7 +120,7 @@ describe('buildChannelsOverview', () => {
     expect(Object.keys(view).sort()).toEqual(['at', 'channels', 'counts', 'schema', 'version']);
     for (const row of view.channels) {
       expect(Object.keys(row).sort()).toEqual([
-        'address', 'channel', 'label', 'lastInboundAt', 'lastOutboundAt', 'messages24h', 'next', 'reason', 'state', 'verifiedSenders',
+        'address', 'channel', 'label', 'lastInboundAt', 'lastOutboundAt', 'messages24h', 'next', 'pendingOutbound', 'reason', 'state', 'verifiedSenders',
       ]);
     }
   });
@@ -378,8 +393,8 @@ describe('phm channels (overview CLI)', () => {
     const out: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { out.push(String(line)); });
     expect(await cmdChannelsOverview([], async () => facts)).toBe(0);
-    expect(out[0]).toMatch(/^channel\s+state\s+last in\s+last out\s+24h\s+verified\s+address$/);
-    expect(out[1]).toMatch(/^iMessage\s+failing\s+4h ago\s+3h ago\s+1\s+1\s+\*+4567$/);
+    expect(out[0]).toMatch(/^channel\s+state\s+last in\s+last out\s+24h\s+pending\s+verified\s+address$/);
+    expect(out[1]).toMatch(/^iMessage\s+failing\s+4h ago\s+3h ago\s+1\s+2\s+1\s+\*+4567$/);
     expect(out.join('\n')).toContain('iMessage next: a text is waiting for a reply');
     expect(out.join('\n')).not.toContain('15551234567');
   });

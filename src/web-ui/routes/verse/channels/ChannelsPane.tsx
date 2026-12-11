@@ -63,6 +63,7 @@ function ChannelCard({ row, nowMs }: { row: ChannelOverviewRow; nowMs: number })
       <div><dt>Last in</dt><dd>{when(row.lastInboundAt, nowMs)}</dd></div>
       <div><dt>Last out</dt><dd>{when(row.lastOutboundAt, nowMs)}</dd></div>
       <div><dt>Last 24 h</dt><dd>{count(row.messages24h, row.messages24hFloor === true)}</dd></div>
+      <div><dt>Pending out</dt><dd>{count(row.pendingOutbound)}</dd></div>
       <div><dt>Verified</dt><dd>{row.verifiedSenders === null ? 'built in' : count(row.verifiedSenders)}</dd></div>
       {row.address ? <div className={styles.wide}><dt>Address</dt><dd className={styles.mono}>{row.address}</dd></div> : null}
     </dl>

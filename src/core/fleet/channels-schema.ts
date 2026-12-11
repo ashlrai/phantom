@@ -27,6 +27,16 @@ export interface ChannelOverviewRow {
   lastOutboundAt: Unknowable<string | null>;
   /** Inbound messages received in the 24 h before `at`. */
   messages24h: Unknowable<number>;
+  /** Messages queued for the channel's outbound path, folded from the same
+   * `phm channels status` ledger that rollup reports — Leader-thread
+   * deliveries for Telegram, `.eml` artifacts in the outbox for email, the
+   * iMessage teammate-task/responder/leader-reply owed set for iMessage, and
+   * the measured 0 the built-in channels carry. 'unknown' when the ledger
+   * has no row for the channel or its own read failed — Slack keeps no
+   * queue ledger on this surface (its unconfirmed send attempts are counted
+   * by `phm channels slack status`), so its row stays 'unknown', never a
+   * guessed 0. */
+  pendingOutbound: Unknowable<number>;
   /** Present (true) only when `messages24h` is a proven floor, not a
    * complete count: the shared inbox file exceeded its bounded tail read
    * and the observed window cannot prove it reached back past the whole

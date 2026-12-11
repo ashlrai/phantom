@@ -5,9 +5,9 @@
  *   (none) [--json]                            One row per channel: connected, not
  *                                              set up, failing or unknown; last
  *                                              inbound/outbound, 24 h messages,
- *                                              verified senders, masked address and
- *                                              the one next step. Schema
- *                                              phantom.channels.v1.
+ *                                              queued outbound, verified senders,
+ *                                              masked address and the one next
+ *                                              step. Schema phantom.channels.v1.
  *   add telegram <chat-id>                     Write comms.telegram config. The bot
  *                                              token stays in existing custody —
  *                                              TELEGRAM_BOT_TOKEN or
@@ -111,7 +111,7 @@ export async function cmdChannelsOverview(args: string[], reader?: ChannelsReade
     return 0;
   }
   const now = Date.parse(overview.at);
-  const head = ['channel', 'state', 'last in', 'last out', '24h', 'verified', 'address'];
+  const head = ['channel', 'state', 'last in', 'last out', '24h', 'pending', 'verified', 'address'];
   const body = overview.channels.map((row) => [
     row.label,
     row.state === 'unknown' && row.reason ? `unknown: ${row.reason}` : STATE_WORDS[row.state],
@@ -119,6 +119,7 @@ export async function cmdChannelsOverview(args: string[], reader?: ChannelsReade
     when(row.lastOutboundAt, now),
     // A floor count reads "≥n" — never a complete total passed off as fact.
     row.messages24hFloor === true && typeof row.messages24h === 'number' ? `≥${row.messages24h}` : cell(row.messages24h),
+    cell(row.pendingOutbound),
     row.verifiedSenders === null ? '-' : cell(row.verifiedSenders),
     row.address ?? '-',
   ]);
