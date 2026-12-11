@@ -831,9 +831,9 @@ backlogs read
 (`src/core/router/shadow-request-sync.ts`). Every registered policy the
 run's evidence supports evaluates each request —
 `class-failure-avoidance`, `tokens-per-merge`, `ci-first-pass`,
-`wall-time-per-merge`, `review-acceptance`, `merge-latency` and
-`empty-finish-rate` always
-(all seven rank on
+`wall-time-per-merge`, `review-acceptance`, `merge-latency`,
+`empty-finish-rate` and `merge-queue-friction` always
+(all eight rank on
 the outcome fold the run already reads), `tune-weights` whenever the
 `router.weights.v1` journal retains a class-scoped proposal — capped per
 run, abortable, and deferred rather than guessed when the evidence reads

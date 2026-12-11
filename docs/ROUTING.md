@@ -4933,3 +4933,38 @@ comparison by hand. Each record's `lane_stats` entries also carry
 `empty_known`/`empty_rate` for every policy, so the per-lane
 empty-finish evidence rides the journal whatever pick the record
 names.
+
+A ninth registered policy, `merge-queue-friction`, ranks the same
+eligible candidates by recorded post-publish queue friction: for each
+lane it computes the share of queue-observed cohort outcomes —
+`merge_queue` non-null, meaning the merge-events.jsonl join found at
+least one qualifying row for the job's standing pull request — whose
+PR recorded at least one friction event: a `blocked` reason, a
+conflict, a failed `check_observed` conclusion, a merge-retry request
+or retry failure, or a recut request. This is the queue-cost signal
+the outcome fold already carries and the tune cohort's `merge_queue`
+block plus the weight fold's `merge_queue_*` tallies already publish
+per cohort as advisory context — but nothing routes on.
+`ci-first-pass` scores the PR's own recorded CI verdict while this
+measures what the queue itself made the PR's journey cost — late
+required-check failures, conflicts with a moving master, retry
+cycles, recut requests — and `merge-latency` scores how long the
+journey took while this scores how much the PR had to fight. The
+tally runs over every member outcome like `ci_known`/`empty_known`:
+queue friction is recorded on the PR regardless of the job's merge
+resolution, and an outcome with no joined queue record contributes
+nothing — unknown queue behavior is never scored as clean or
+frictioned. A lane is evidenced only when at least `minSupport` (3) of
+its cohort outcomes carry recorded merge-queue evidence; lanes below
+that bar stay unranked, and the policy reports `insufficient_support`
+(`no_merge_queue_evidence`) when no eligible lane reaches the bar,
+never a guessed pick. The lowest recorded rate wins, live keeps ties,
+and a disagreement means an evidenced lane strictly undercut the
+live lane's recorded queue friction. Its evidence is the outcome fold
+the sync already reads, so `route-shadow-eval-sync` evaluates it
+beside `class-failure-avoidance` on every request — no separate
+journal — and `phm route shadow eval --policy merge-queue-friction`
+runs the same comparison by hand. Each record's `lane_stats` entries
+also carry `merge_queue_known`/`merge_queue_friction_rate` for every
+policy, so the per-lane queue-friction evidence rides the journal
+whatever pick the record names.
