@@ -104,7 +104,14 @@ measured beat advertises no bound (`slots=unbounded` in `phm node status`),
 and the router's slot check treats that as eligible, so the row carries
 `slotsUnbounded` and still qualifies while its free-slot count stays `unknown`.
 A pool record without slots is unmeasured evidence, not unbounded routing, and
-never qualifies this way.
+never qualifies this way. A computer whose live sessions all have stale
+heartbeats never qualifies either: claim renewals keep the session — and its
+claims — alive without beating, so the router offers it no new work. Its row
+still reads `running` (the session is real) but its state says `heartbeat
+stale`, `--json` carries `heartbeatStale`, `phm nodes plan` suggests it no
+slots, `phm nodes offload` skips it and `phm nodes doctor` reports the gap
+instead of `ready for jobs`; `phm node status` on that computer names the
+beat that restores routing.
 `--can-take gh` applies the router's own login fence: a computer advertising
 the `gh` cap counts only while a live session reports `gh auth ok` — a missing
 or unverified login can never take gh work, so it is not listed.

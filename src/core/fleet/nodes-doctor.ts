@@ -358,6 +358,16 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
     // For an unjoined computer that state line is the same enrollment command
     // the membership line above prints, so the generic form would only repeat it.
     if (row.stateCode === 'not-running' && row.joined) note(gaps, `${row.name}: ${row.state}`);
+    // A live session whose heartbeat aged past the router's freshness window
+    // keeps its claims but is offered no new work — the same heartbeatStale
+    // verdict `phm node status` prints as `live (heartbeat stale)`. "ready
+    // for jobs" would certify the one thing it cannot do, so it is a gap:
+    // the remedy is restoring the beat on that computer (its beat watch, or
+    // the pool worker that holds it), which `phm node status` there names.
+    // An offline computer is already covered by its reachability gap.
+    if (row.heartbeatStale === true && row.reachable !== false) {
+      note(gaps, `${row.name}: Phantom is running but its heartbeat is stale — the router offers it no new work until it beats again; on that computer keep its node beat (or pool worker) alive — \`phm node status\` there names the session.`);
+    }
     // This computer's own registry read failed on a store the verbs need:
     // join, beat, pull and the claim verbs all refuse on it, so lane, disk
     // and repo readiness cannot make the row "ready for jobs" — the same
