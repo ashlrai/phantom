@@ -38,6 +38,7 @@ import { existsSync, readdirSync, statfsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { binaryCandidates, COMMUNITY_CLI_CANDIDATES, executableFile } from '../drive/nodes/provider-binary.js';
+import { capSpellSuggestions } from '../drive/nodes/cap-suggest.js';
 import { isLocalModelCap } from '../local-runtime/omlx/models.js';
 import { omlxEndpointFix, probeOmlxEndpoint, type OmlxEndpointDeps } from '../drive/nodes/local-model-caps.js';
 import { UNKNOWN } from './runtime-identity.js';
@@ -378,6 +379,21 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
           ? 'the oMLX lane plan backs its advertised caps — check `phm node lanes`, then re-join to serve local-model jobs'
           : `re-join naming it in --caps to serve ${c.lane} jobs`;
         note(caveats, `${row.name}: ${c.lane} is ready but not advertised — ${fix}`);
+      }
+    }
+    // An advertised cap that near-misses a known lane spelling claims a lane
+    // no job requires — the join's capSuggestions warning is a one-shot reply
+    // and nothing re-flags it, so without this caveat the computer reads
+    // ready while the intended lane silently takes nothing. The check is the
+    // same pure vocabulary match (no machine probe), exact for peer rows
+    // too: the advertised names are all it reads. It stays a caveat, never a
+    // gap — capability names are open, so the advertisement may be deliberate
+    // and `ready` does not wait on a spelling guess.
+    if (row.lanes !== UNKNOWN) {
+      const pairs = Object.entries(capSpellSuggestions(row.lanes))
+        .map(([typed, fix]) => `'${typed}' looks like '${fix}'`).join(', ');
+      if (pairs !== '') {
+        note(caveats, `${row.name}: advertised caps that look like misspellings of known lanes — ${pairs}; a job requiring the corrected name will not route to it. Re-join --caps naming it on that computer if one was meant (capability names are open — the join stands as typed).`);
       }
     }
     // The oMLX endpoint is machine state the lane checks cannot see: a

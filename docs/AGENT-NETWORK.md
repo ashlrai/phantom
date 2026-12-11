@@ -71,7 +71,12 @@ that advertised a `phm-<version>` build differing from this machine's running
 build also earns a `phm <version> <behind|ahead>` tag — the same drift verdict
 `phm node status` annotates and `phm node self-update` plans a rejoin for — and
 `--json` carries `phmVersion`/`drift` on the row; a matching, unreported or
-unmeasurable build adds nothing. This computer's row also re-checks its
+unmeasurable build adds nothing. Every row also names an advertised cap
+that looks like a misspelling of a known lane (`cap suggestions
+claudee->claude`) — the same pure vocabulary check the join reply's
+`capSuggestions` runs; it reads only the advertised names, so unlike the
+self-only checks below it is exact for peer rows too. This computer's row
+also re-checks its
 advertised agent-CLI binaries (`unverified caps <cap>`) and, when it
 advertises local-model caps, the loopback oMLX endpoint (`omlx endpoint
 down` — the same probe `phm node lanes` runs, so advertised caps with

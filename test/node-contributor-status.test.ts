@@ -460,6 +460,41 @@ describe('phm node contributor status reads the local registry', () => {
     expect(lines.join('\n')).toContain('unverified-caps=aider');
   });
 
+  it('carries capSuggestions on a localNodes row whose advertised caps near-miss known lanes', async () => {
+    // The join reply's capSuggestions warning is a one-shot field and caps
+    // are frozen at join — without the projection field a `--caps claudee`
+    // node reads ready here forever while jobs requiring 'claude' never
+    // route to it. The check is the same pure vocabulary match (no probe),
+    // derived from the advertised names alone, so live and expired records
+    // mark alike.
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'claudee', 'gkemini'] });
+    const { out } = await statusJson({ cliBinaryDeps: { executable: () => true } });
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'mini-8gb', lanes: ['build', 'claudee', 'gkemini'],
+      capSuggestions: { claudee: 'claude', gkemini: 'gemini' },
+    })]);
+  });
+
+  it('omits capSuggestions when every advertised cap is a known spelling or a custom name', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'codex', 'custom-lane'] });
+    const { out } = await statusJson({ cliBinaryDeps: { executable: () => true } });
+    const node = (out['localNodes'] as Record<string, unknown>[])[0]!;
+    expect(node).not.toHaveProperty('capSuggestions');
+  });
+
+  it('prints the cap-suggest clause in text mode', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'claudee', 'gkemini'] });
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { cliBinaryDeps: { executable: () => true }, gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    expect(lines.join('\n')).toContain('cap-suggest=claudee->claude,gkemini->gemini');
+  });
+
   it('marks localNodes lanes whose provider sign-in reads signed-out', async () => {
     new DriveNodes(new LocalNodesStore(nodesDir()))
       .join('mini-8gb', { owners: ['mason'], caps: ['build', 'codex', 'pack:codex-file', 'claude'] });

@@ -576,6 +576,33 @@ describe('advertised-scope verdicts', () => {
     expect(self.ready).toBe(true);
   });
 
+  it('an advertised cap that near-misses a known lane spelling is a caveat, never a gap', async () => {
+    // The join's capSuggestions warning is a one-shot reply and caps are
+    // frozen at join — without this caveat a `--caps claudee` node reads
+    // ready while the lane it meant takes nothing. The check is the same
+    // pure vocabulary match the join and `phm node status` run (no probe),
+    // so it is exact for peers too, and it stays a caveat: capability names
+    // are open, so `ready` does not wait on a spelling guess.
+    const report = await readNodesDoctor({ view: selfView(poolWithSelf(['codex', 'claudee', 'gkemini'])),
+      probe: fake({ 'home-mac': healthy() }) });
+    const self = report.nodes[0]!;
+    expect(self.caveats).toContain("home-mac: advertised caps that look like misspellings of known lanes — 'claudee' looks like 'claude', 'gkemini' looks like 'gemini'; a job requiring the corrected name will not route to it. Re-join --caps naming it on that computer if one was meant (capability names are open — the join stands as typed).");
+    expect(self.gaps).toEqual([]);
+    expect(self.ready).toBe(true);
+    // A peer's advertisement gets the same caveat with no probe at all — the
+    // advertised names are all the check reads, and with no probe answering
+    // it is the row's only caveat.
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [{ nodeId: 'node-d', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['claudee'], slots: 1 }],
+        leader: null, jobs: [] } };
+    const peer = await readNodesDoctor({ view: { ...deps([['node-d', true]]), readRegistry: () => pool },
+      probe: fake({ 'home-mac': healthy() }) });
+    const d = peer.nodes.find(n => n.name === 'node-d')!;
+    expect(d.caveats).toEqual(["node-d: advertised caps that look like misspellings of known lanes — 'claudee' looks like 'claude'; a job requiring the corrected name will not route to it. Re-join --caps naming it on that computer if one was meant (capability names are open — the join stands as typed)."]);
+  });
+
   it('an advertised local-model lane with no oMLX binary names oMLX and its commissioning doc', async () => {
     // home-mac advertises the omlx cap but the probe found no `omlx` binary:
     // the fix names the software and its doc — "Install it" would not say

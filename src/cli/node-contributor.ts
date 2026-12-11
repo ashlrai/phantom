@@ -1981,6 +1981,15 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // would otherwise read as a ready lane here too.
     const unverified = n.unverifiedCaps !== undefined && n.unverifiedCaps.length > 0
       ? `, unverified-caps=${n.unverifiedCaps.join(',')}` : '';
+    // The same cap-spelling verdict node status prints as cap-suggest= and the
+    // join reply as capSuggestions: an advertised name that near-misses a
+    // known lane claims a capability no job requires, and caps are frozen at
+    // join — without the clause the typo'd lane reads ready here forever.
+    // The projection derives it from the advertised names alone (no probe),
+    // so it marks live and expired records alike; --json carries the same
+    // map under capSuggestions.
+    const capSuggest = n.capSuggestions !== undefined && Object.keys(n.capSuggestions).length > 0
+      ? `, cap-suggest=${Object.entries(n.capSuggestions).map(([typed, fix]) => `${typed}->${fix}`).join(',')}` : '';
     // The same local-lane staleness verdict `phm node lanes` prints per node:
     // caps are join-time state, so a node that advertised omlx lanes before
     // local-lanes.json changed or the plan backed off still claims them. The
@@ -2018,7 +2027,7 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // the rejoin for an expired session, the keep-alive beat for a stale
     // heartbeat — so the status line hands over the fix, not just the state.
     const recovery = n.recovery === undefined ? '' : ` — run: ${n.recovery}`;
-    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${lanes}) ${session}${held}${slots}${open}${fenced}${running}${load}${auth}${unverified}${localLane}${laneEndpoint}${signedOut}${phmDrift}${recovery}`;
+    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${lanes}) ${session}${held}${slots}${open}${fenced}${running}${load}${auth}${unverified}${capSuggest}${localLane}${laneEndpoint}${signedOut}${phmDrift}${recovery}`;
   });
   // Only a node advertising an OLDER build is self-update's rejoin case —
   // 'ahead' is newer, not stale, and unreported/unknown attach no drift —
