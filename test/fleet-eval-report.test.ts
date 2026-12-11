@@ -641,6 +641,25 @@ describe('cmdFleetEvalReport', () => {
     expect(out).toHaveBeenCalled();
   });
 
+  it('answers a --json run with no inputs as the report envelope', async () => {
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    // Every input unreadable: the same failure as the text-mode case above,
+    // but --json still gets a typed verdict on stdout — the schema the
+    // success path emits, readOnly and a fixed error reason that names no
+    // path or ledger content.
+    const deps = { read: async () => null, now: () => NOW };
+    expect(await cmdFleetEvalReport(['--json', '--no-observations'], deps)).toBe(1);
+    expect(JSON.parse(String(out.mock.calls[0]![0]))).toEqual({
+      schema: 'fleet.eval-report.v1', readOnly: true, error: 'no eval-report inputs available',
+    });
+    expect(String(err.mock.lastCall![0])).toContain('no eval-report inputs available');
+    // Text mode keeps the stderr sentence and writes nothing to stdout.
+    out.mockClear();
+    expect(await cmdFleetEvalReport(['--no-observations'], deps)).toBe(1);
+    expect(out).not.toHaveBeenCalled();
+  });
+
   it('wires --community/--days/--until into the seats read and --no-community skips it', async () => {
     const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const calls: { journalPath?: string; windowDays?: number; now?: Date }[] = [];
