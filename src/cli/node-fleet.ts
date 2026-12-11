@@ -643,6 +643,11 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   rejoin?: ReadonlyMap<string, string>;
   drift?: SelfUpdatePlan;
   knownScopes?: readonly string[];
+  /** status/list text: the requested --owner scopes the store does not know
+   * (`missing`), beside every scope it does (`known`) — the mixed-scope
+   * correction for a view that is not empty, where the all-empty
+   * knownScopes hint cannot fire. */
+  unknownScopes?: { missing: readonly string[]; known: readonly string[] };
   planEmpty?: string;
   /** nodeId -> advertised agent-CLI caps with no binary on this machine, live-checked. */
   unverifiedCaps?: ReadonlyMap<string, readonly string[]>;
@@ -1382,6 +1387,14 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         lines.push(`This store knows: ${known.join(', ')} — none of the requested scopes have nodes or jobs here.`);
       }
       lines.push(`Join this computer: phm node join --owner ${scope} --watch`);
+    }
+    // A mixed --owner list can name scopes the store knows beside ones it
+    // does not: the view shows the known members' rows, so the unknown ones
+    // need naming here — the same mistyped-scope correction the all-empty
+    // hint prints, which a populated view cannot reach.
+    const unknown = notes?.unknownScopes;
+    if (unknown !== undefined && unknown.missing.length > 0) {
+      lines.push(`This store does not know requested scope${unknown.missing.length === 1 ? '' : 's'} ${unknown.missing.map(s => `'${s}'`).join(', ')} — it knows: ${unknown.known.join(', ')}.`);
     }
     // self-update takes one --owner scope; a multi-scope status keeps the
     // placeholder rather than silently checking only the first scope.
@@ -2622,16 +2635,29 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const drift = !json && (verb === 'status' || verb === 'list')
       ? planNodeSelfUpdate(out['nodes'] as Parameters<typeof planNodeSelfUpdate>[0], (deps.phmVersion ?? localPhmVersion)(), 'standalone')
       : undefined;
-    // status/list on a scope the store does not know still print the join
-    // command; naming the scopes the store does know (minus the requested
-    // ones, which an empty view proves are absent) lets the operator correct
-    // a mistyped --owner before fragmenting the registry. Text only, like
-    // rejoin/drift: the --json view stays the scope-filtered projection.
-    const knownScopes = !json && (verb === 'status' || verb === 'list') &&
-      Array.isArray(out['nodes']) && Array.isArray(out['jobs']) &&
-      (out['nodes'] as unknown[]).length === 0 && (out['jobs'] as unknown[]).length === 0
-      ? (knownOwnerScopes(drive) ?? []).filter(s => !(out['owners'] as string[]).includes(s))
-      : undefined;
+    // status/list scope corrections share the diagnostics snapshot: an empty
+    // view proves every requested scope absent, so the note names the scopes
+    // the store does know (minus the requested ones) — the mistyped --owner
+    // correction that keeps a typo from fragmenting the registry — while a
+    // populated view names the requested scopes the store does not know at
+    // all, which the known members' rows would otherwise absorb silently.
+    // A requested scope outside the store's known set has no node profile
+    // and no job, so naming it claims exactly that and nothing more. Text
+    // only, like rejoin/drift: the --json view stays the scope-filtered
+    // projection.
+    const scopeState = !json && (verb === 'status' || verb === 'list') &&
+      Array.isArray(out['nodes']) && Array.isArray(out['jobs']) && Array.isArray(out['owners'])
+      ? diagSnapshot() : null;
+    const storeScopes = scopeState === null ? null : ownerScopesFromState(scopeState);
+    const requestedScopes = scopeState === null ? [] : out['owners'] as string[];
+    const scopedViewEmpty = scopeState !== null &&
+      (out['nodes'] as unknown[]).length === 0 && (out['jobs'] as unknown[]).length === 0;
+    const knownScopes = scopedViewEmpty && storeScopes !== null
+      ? storeScopes.filter(s => !requestedScopes.includes(s)) : undefined;
+    const unknownRequested = storeScopes !== null && !scopedViewEmpty
+      ? requestedScopes.filter(o => !storeScopes.includes(o)) : [];
+    const unknownScopes = storeScopes !== null && unknownRequested.length > 0
+      ? { missing: unknownRequested, known: storeScopes } : undefined;
     // plan on an empty route set cannot tell an empty queue from jobs that
     // are all claimed or complete; the text-only note counts the scope's
     // jobs from one snapshot, like the status empty-scope hint. --json keeps
@@ -2726,7 +2752,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // the same via joinWatchEverySeconds; a bare join emits no watch key.
       ...(joinWatch !== null ? { watch: { everySeconds: joinWatch.everySeconds } } : {}),
       ...(NODE_FLEET_READ_ONLY.has(verb) ? { readOnly: true } : {}) })
-      : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, signedOutCaps, capSuggestions, laneStale, laneEndpoint, staleBeats, authBeats, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
+      : text(verb, out, { rejoin, drift, knownScopes, unknownScopes, planEmpty, unverifiedCaps, signedOutCaps, capSuggestions, laneStale, laneEndpoint, staleBeats, authBeats, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
     if (joinWatch !== null) {
       // The join printed its session; now hold it live exactly like
       // `phm node beat --watch` — same loop, same fresh capacity/host-stats
