@@ -859,7 +859,7 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     expect(out).toEqual([
       expect.objectContaining({
         nodeId: 'worker', openJobs: 1,
-        fenced: { jobs: 5, caps: 3, auth: 1, declined: 1, capsNeeded: ['deploy'] },
+        fenced: { jobs: 5, caps: 3, auth: 1, declined: 1, capsNeeded: ['deploy'], capsLanePlan: ['omlx'] },
       }),
     ]);
   });

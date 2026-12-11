@@ -118,7 +118,11 @@ function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>
     const kinds = [fenced.caps > 0 ? 'caps' : null, fenced.auth > 0 ? 'auth' : null,
       fenced.declined > 0 ? 'declined' : null].filter((c): c is string => c !== null);
     const needed = fenced.capsNeeded.length > 0 ? ` needs ${fenced.capsNeeded.join(',')}` : '';
-    return `fenced ${fenced.jobs}${kinds.length ? ` (${kinds.join(', ')})` : ''}${needed}`;
+    // capsLanePlan names the local-model caps capsNeeded excludes — the lane
+    // plan owns them, so the fix is `phm node lanes`, not a --caps rejoin.
+    const lanePlan = fenced.capsLanePlan !== undefined && fenced.capsLanePlan.length > 0
+      ? `; local-model caps ${fenced.capsLanePlan.join(',')} — \`phm node lanes\`` : '';
+    return `fenced ${fenced.jobs}${kinds.length ? ` (${kinds.join(', ')})` : ''}${needed}${lanePlan}`;
   })() : null;
   return [
     `${node.name}${node.isSelf ? ' (this computer)' : ''}: ${node.state}`,

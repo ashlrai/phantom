@@ -845,10 +845,12 @@ describe('pull open-work count', () => {
     // The job is fenced on the missing lane cap, but capsNeeded stays empty:
     // the join's lane plan owns omlx — --caps omlx-* would pin a tier the
     // plan re-derives (joinHintCommand's rule) — so the field is omitted
-    // rather than teach a cap the rejoin cannot honestly serve.
+    // rather than teach a cap the rejoin cannot honestly serve. capsLanePlan
+    // names the plan-owned cap the fence actually waits on, so an empty
+    // capsNeeded never reads as an unexplained fence.
     expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
       .toEqual({ pulled: false, slots: 1,
-        fenced: { jobs: 1, caps: 1, auth: 0, declined: 0 } });
+        fenced: { jobs: 1, caps: 1, auth: 0, declined: 0, capsLanePlan: ['omlx'] } });
   });
 });
 

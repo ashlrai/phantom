@@ -112,7 +112,11 @@ export function openJobsForNode(state: NodesState, node: NodeRecord, owners?: Re
  * in each kind), and `capsNeeded` is the sorted union of required caps a
  * `--caps` rejoin could advertise — join-managed caps excluded: version-report
  * caps and the local-model lane caps the join's lane plan owns, the same rule
- * pull applies. `declined` is session-scoped: it names jobs this
+ * pull applies. `capsLanePlan` names that excluded local-model half: the
+ * sorted union of required local-model caps the lane plan owns, so a fenced
+ * count whose `capsNeeded` is empty still says which caps a `phm node lanes`
+ * re-derivation — not a `--caps` paste — would serve. `declined` is
+ * session-scoped: it names jobs this
  * node's CURRENT session declined, so an expired record's stale session
  * still answers for the record it carries. Present only where the registry
  * is standalone — the same rule `openJobs` follows. */
@@ -120,10 +124,11 @@ export function fencedJobsForNode(
   state: NodesState,
   node: NodeRecord,
   owners?: ReadonlySet<string>,
-): { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] } {
+): { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsLanePlan?: string[] } {
   const now = state.observedAt;
   const fencedBy = { caps: 0, auth: 0, declined: 0 };
   const capsNeeded = new Set<string>();
+  const capsLanePlan = new Set<string>();
   let jobs = 0;
   for (const job of state.jobs) {
     if (job.owner === undefined || node.owners?.includes(job.owner) !== true) continue;
@@ -137,14 +142,18 @@ export function fencedJobsForNode(
       if (kind === 'caps') {
         fencedBy.caps++;
         if (b.startsWith('caps:')) {
-          for (const cap of b.slice(5).split(',')) if (!isVersionCap(cap) && !isLocalModelCap(cap)) capsNeeded.add(cap);
+          for (const cap of b.slice(5).split(',')) {
+            if (isLocalModelCap(cap)) capsLanePlan.add(cap);
+            else if (!isVersionCap(cap)) capsNeeded.add(cap);
+          }
         }
       } else if (kind === 'auth') fencedBy.auth++;
       else if (kind === 'declined') fencedBy.declined++;
     }
   }
   return { jobs, caps: fencedBy.caps, auth: fencedBy.auth, declined: fencedBy.declined,
-    capsNeeded: [...capsNeeded].sort() };
+    capsNeeded: [...capsNeeded].sort(),
+    ...(capsLanePlan.size ? { capsLanePlan: [...capsLanePlan].sort() } : {}) };
 }
 
 /** The parenthetical plan/status note for a job still awaiting a taker that

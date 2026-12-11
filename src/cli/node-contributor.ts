@@ -1963,8 +1963,12 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
       f.caps > 0 ? 'caps' : null, f.auth > 0 ? 'auth' : null, f.declined > 0 ? 'declined' : null,
     ].filter((c): c is string => c !== null);
     const fencedNeeded = f !== undefined && f.capsNeeded.length > 0 ? ` needs ${f.capsNeeded.join(',')}` : '';
+    // capsLanePlan names the local-model caps capsNeeded excludes — the lane
+    // plan owns them, so the fix is `phm node lanes`, not a --caps rejoin.
+    const fencedLanePlan = f !== undefined && f.capsLanePlan !== undefined && f.capsLanePlan.length > 0
+      ? `; local-model caps ${f.capsLanePlan.join(',')} — \`phm node lanes\`` : '';
     const fenced = f !== undefined && f.jobs > 0
-      ? `, ${f.jobs} fenced${fencedKinds.length ? ` (${fencedKinds.join(', ')})` : ''}${fencedNeeded}`
+      ? `, ${f.jobs} fenced${fencedKinds.length ? ` (${fencedKinds.join(', ')})` : ''}${fencedNeeded}${fencedLanePlan}`
       : '';
     const running = n.running > 0 ? `, ${n.running} ${n.running === 1 ? 'job' : 'jobs'} running` : '';
     // The node's self-reported load (permille) is the base term of the
