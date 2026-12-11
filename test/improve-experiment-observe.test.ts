@@ -232,6 +232,47 @@ describe('phm improve experiment observe <id>', () => {
     expect(placebo.jobs).toBe(1);
     expect(noArm.jobs).toBe(1);
     expect(noArm.ab).toBe(ID);
+
+    // arms.deltas: candidate-minus-control per measured column, each with
+    // the column's own per-arm denominator — the arithmetic an expand
+    // event's observedDelta needs once the caller picks the column.
+    const deltas = Object.fromEntries(r.arms.deltas.map((d: any) => [d.column, d]));
+    expect(Object.keys(deltas).sort()).toEqual([
+      'ci_first_pass_rate', 'cost_usd_mean', 'merge_rate', 'wall_s_mean',
+    ]);
+    expect(deltas['merge_rate']).toMatchObject({ candidate: 0.8, control: 1, delta: -0.2, candidate_n: 5, control_n: 2 });
+    expect(deltas['ci_first_pass_rate']).toMatchObject({ candidate: 0.75, control: 1, delta: -0.25, candidate_n: 4, control_n: 2 });
+    expect(deltas['cost_usd_mean']).toMatchObject({ candidate: 0.3125, control: 0.25, delta: 0.0625, candidate_n: 4, control_n: 2 });
+    expect(deltas['wall_s_mean']).toMatchObject({ candidate: 125, control: 100, delta: 25, candidate_n: 4, control_n: 2 });
+  });
+
+  it('keeps arm deltas null when either arm recorded no value for the column', async () => {
+    journalCanary();
+    // Control dispatched but recorded no productivity fields — every
+    // measured column stays unrecorded on that arm, so no delta may be
+    // invented from the candidate side alone.
+    writeJobs([
+      doneRow('RQ-C1', 'candidate'),
+      doneRow('RQ-C2', 'candidate'),
+      doneRow('RQ-C3', 'candidate'),
+      JSON.stringify({ event: 'claim', job: 'RQ-T1', lane: 'codex', ab: ID, arm: 'control', ts: TS }),
+    ]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const arms = res.report.arms!;
+    expect(arms.control.jobs).toBe(1);
+    expect(arms.control.completed).toBe(0);
+    for (const d of arms.deltas) {
+      expect(d.candidate).not.toBeNull();
+      expect(d.control).toBeNull();
+      expect(d.delta).toBeNull();
+      expect(d.control_n).toBe(0);
+    }
+    // merge_rate's denominator is resolved, not a *_known count.
+    const merge = arms.deltas.find((d) => d.column === 'merge_rate')!;
+    expect(merge.candidate_n).toBe(3);
+    expect(merge.control_n).toBe(0);
   });
 
   it('reports jobSurface:false for a kind with no per-job dispatch surface', async () => {
@@ -268,6 +309,8 @@ describe('phm improve experiment observe <id>', () => {
     expect(out).toContain('candidate: jobs=1 completed=1');
     expect(out).toContain('control: jobs=1 completed=1');
     expect(out).toContain('meets_floor=false');
+    expect(out).toContain('delta merge_rate: candidate=1 control=1 diff=0 (n=1/1)');
+    expect(out).toContain('delta wall_s_mean: candidate=100 control=100 diff=0 (n=1/1)');
   });
 
   it('prints the no-per-job-surface note for a kind the stamp writer never allocates', async () => {

@@ -725,7 +725,9 @@ async function experimentAssignCmd(args: string[]): Promise<number> {
  * folds the jobs-ledger outcome window down to the rows stamped ab=<id>
  * and reports each declared arm's completed count against the record's
  * minCompletedPerArm floor plus the standing merge/CI/cost/wall tallies —
- * the completedPerArm/observedDelta evidence an expand event needs.
+ * the completedPerArm/observedDelta evidence an expand event needs,
+ * including each measured column's candidate-minus-control difference so
+ * the caller picks the column rather than doing the arithmetic by hand.
  * Read-only; writes nothing.
  */
 async function experimentObserveCmd(args: string[]): Promise<number> {
@@ -758,6 +760,9 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
     for (const arm of ['candidate', 'control'] as const) {
       const a = r.arms[arm];
       console.log(`  ${arm}: jobs=${a.jobs} completed=${a.completed} unfinished=${a.unfinished} meets_floor=${a.meets_min_completed} resolved=${a.resolved} held=${a.held} reverted=${a.reverted} merge_rate=${a.merge_rate ?? 'unknown'} ci=${a.ci_first_pass_rate ?? 'unknown'} cost_mean=${a.cost_usd_mean ?? 'unknown'} wall_mean=${a.wall_s_mean ?? 'unknown'}`);
+    }
+    for (const d of r.arms.deltas) {
+      console.log(`  delta ${d.column}: candidate=${d.candidate ?? 'unknown'} control=${d.control ?? 'unknown'} diff=${d.delta ?? 'unknown'} (n=${d.candidate_n}/${d.control_n})`);
     }
     for (const c of r.arms.other) {
       console.log(`  other arm=${c.arm ?? 'null'}: jobs=${c.jobs} resolved=${c.resolved}`);
