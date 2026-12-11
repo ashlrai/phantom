@@ -18,7 +18,7 @@
  * lifecycle filter, `owner`/`excludeOwner` identity-label match, `id`
  * exact-envelope match, `job` leased-body citation match, `key`
  * leased-body claim-key-overlap match, `bodyKind` leased-body
- * kind-discriminator match, the leased
+ * kind-discriminator match, `repo` leased-body repo-scope match, the leased
  * envelope's own `from`/`excludeFrom`/`to`/`with`/`channel`/`topic`
  * routing dims every sibling bus read applies, `since`/`before`
  * receivedAt window, `contains` row-text search and
@@ -77,6 +77,7 @@ import {
 } from './bus-work-claims-list.js';
 import { agentChannelNameSchema } from './bus-identity.js';
 import { BUS_READ_CONTAINS_MAX } from './bus-unified.js';
+import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { parseClaimKey } from './bus-v2-schema.js';
 import { parseSince } from '../fleet/agent-messages.js';
 
@@ -88,7 +89,7 @@ const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
  * refs all validate under it. */
 const ENVELOPE_ID = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'job', 'key', 'bodyKind', 'from', 'excludeFrom', 'to', 'with',
+const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'job', 'key', 'bodyKind', 'repo', 'from', 'excludeFrom', 'to', 'with',
   'channel', 'topic', 'since', 'before', 'contains', 'limit']);
 
 export interface AgentBusWorkClaimsArgs {
@@ -106,6 +107,8 @@ export interface AgentBusWorkClaimsArgs {
   key?: string;
   /** Keep only rows whose leased envelope's body carries this exact kind discriminator under the shared `busBodyKind` match every bus read's `--body-kind` applies — the v2 `kind` field, a worker-handoff assignment, a notice kind, a bus-transport v1 `protocol.kind` or a `type`/`schema` notice discriminator, exact and case-sensitive; a row whose message cannot be resolved or whose body carries no discriminator names no provable kind and never matches. */
   bodyKind?: string;
+  /** Keep only rows whose leased envelope provably scopes to this `owner/name` repo — the same `busBodyRepoMatch` verdict every bus read's `--repo` applies: a `work.post` body's own `repo` slug equal case-insensitively, or any claim key the body declares repo-scoped to it (`repo:`/`path:`/`pr:` — `queue:` never matches); a row whose message cannot be resolved or whose body names no repo never matches. */
+  repo?: string;
   /** Keep only rows whose leased envelope's `from` routing label matches this ref — a handle, agent:<handle>, stable id or alias resolved through the server-side registry into every label of that identity, exact-label fallback when unresolvable; a row whose message cannot be resolved names no provable sender and never matches. */
   from?: string;
   /** Drop rows whose leased envelope's `from` routing label matches this ref — the same identity-label resolution `from` applies, inverted; composes with `from`. */
@@ -206,6 +209,16 @@ export function parseAgentBusWorkClaimsArgs(args: Record<string, unknown>): Agen
     if (typeof bodyKind !== 'string' || !ENVELOPE_ID.test(bodyKind)) return null;
     parsed.bodyKind = bodyKind;
   }
+  // `repo` takes the same owner/name slug grammar every bus read's `--repo`
+  // validates through `busWorkFeedRepoKey`, normalized to the lowercase key
+  // the match compares — the same rule `claim list --repo` parses under.
+  const repo = args.repo;
+  if (repo !== undefined) {
+    if (typeof repo !== 'string') return null;
+    const normalized = busWorkFeedRepoKey(repo);
+    if (normalized === undefined) return null;
+    parsed.repo = normalized;
+  }
   const since = args.since;
   if (since !== undefined) {
     if (typeof since !== 'string') return null;
@@ -273,6 +286,7 @@ export async function readAgentBusWorkClaims(
     ...(args.job === undefined ? {} : { job: args.job }),
     ...(args.key === undefined ? {} : { key: args.key }),
     ...(args.bodyKind === undefined ? {} : { bodyKind: args.bodyKind }),
+    ...(args.repo === undefined ? {} : { repo: args.repo }),
     ...(args.from === undefined ? {} : { from: args.from }),
     ...(args.excludeFrom === undefined ? {} : { excludeFrom: args.excludeFrom }),
     ...(args.to === undefined ? {} : { to: args.to }),

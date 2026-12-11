@@ -464,6 +464,77 @@ describe('listBusWorkClaims', () => {
     expect(listBusWorkClaims({ root, now: NOW, bodyKind: '' })).toMatchObject({ status: 'invalid' });
   });
 
+  it('filters by --repo on the leased body\'s repo scope', () => {
+    const root = tempDir('bus-claims-');
+    /** Post one envelope carrying `body` and claim it for worker-a. */
+    const claimed = (id: string, body: unknown): void => {
+      const res = appendBusInbox({ id, from: 'planner', to: 'worker', priority: 'P1', ttl: 3_600_000, body },
+        { root, now: () => NOW - 5_000 });
+      expect(res.status).toBe('posted');
+      now = NOW;
+      acquire(root, id, 'worker-a');
+      now = NOW;
+    };
+    // The work.post body's own repo slug matches case-insensitively.
+    claimed('msg-own', { kind: 'work.post', jobId: 'job-1', title: 'Ship', repo: 'AshlrAI/Phantom' });
+    // A different own slug still matches through a repo-scoped claim key —
+    // the queue: entry names no repo and never widens the match.
+    claimed('msg-key', { kind: 'work.post', jobId: 'job-2', title: 'Fix', repo: 'other/repo',
+      claimKeys: ['path:ashlrai/phantom:src/**', 'queue:lane-9'] });
+    // A work.result body's own claimKey joins the same declared-key set —
+    // pr: keys name their repo too.
+    claimed('msg-result', { kind: 'work.result', jobId: 'job-4', claimKey: 'pr:ashlrai/phantom#7',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      outcome: 'complete' });
+    // queue: is the only repo evidence here — it names no repo, so the row
+    // never matches even though a work.post body carries claimKeys.
+    claimed('msg-queue', { kind: 'work.post', jobId: 'job-3', title: 'Queue',
+      claimKeys: ['queue:lane-2'] });
+    // Bodies naming no repo — a kindless object and a bare string — never match.
+    claimed('msg-kindless', { text: 'no repo' });
+    claimed('msg-plain', 'work');
+    // The own-slug leg and both repo-scoped key legs match; the query's
+    // case folds into the normalized owner/name key.
+    for (const needle of ['ashlrai/phantom', 'AshlrAI/Phantom']) {
+      const byRepo = listBusWorkClaims({ root, now: NOW, repo: needle });
+      if (byRepo.status !== 'ok') throw new Error('expected ok');
+      expect(byRepo.claims.map(row => row.id).sort()).toEqual(['msg-key', 'msg-own', 'msg-result']);
+    }
+    // The body's other own slug answers its own --repo read.
+    const byOther = listBusWorkClaims({ root, now: NOW, repo: 'other/repo' });
+    if (byOther.status !== 'ok') throw new Error('expected ok');
+    expect(byOther.claims.map(row => row.id)).toEqual(['msg-key']);
+    // A well-formed slug nothing scopes to is an honest empty match.
+    expect(listBusWorkClaims({ root, now: NOW, repo: 'ashlr-ai/phantom' }))
+      .toMatchObject({ status: 'ok', claims: [] });
+    // The resolved message carries the repo slug the filter read — the
+    // work.post body's field verbatim, absent on a body naming none.
+    const row = claimsOf(listBusWorkClaims({ root, now: NOW, repo: 'ashlrai/phantom' }))
+      .find(candidate => candidate.id === 'msg-own')!;
+    expect(row.message).toMatchObject({ status: 'resolved', repo: 'AshlrAI/Phantom' });
+    const plain = claimsOf(listBusWorkClaims({ root, now: NOW, id: 'msg-plain' }))[0]!;
+    expect(plain.message.status).toBe('resolved');
+    if (plain.message.status !== 'resolved') throw new Error('expected resolved');
+    expect(plain.message.repo).toBeUndefined();
+    // A row whose pinned generation is gone names no provable repo scope
+    // and never satisfies the filter — unknown stays out.
+    const gone = appendBusInbox({ id: 'msg-gone', from: 'planner', to: 'worker', priority: 'P1',
+      ttl: 1_000, body: { kind: 'work.post', jobId: 'job-9', title: 'Gone', repo: 'ashlrai/phantom' } },
+      { root, now: () => NOW - 5_000 });
+    expect(gone.status).toBe('posted');
+    now = NOW - 4_500;
+    acquire(root, 'msg-gone', 'worker-a');
+    now = NOW;
+    const withGone = listBusWorkClaims({ root, now: NOW, repo: 'ashlrai/phantom' });
+    if (withGone.status !== 'ok') throw new Error('expected ok');
+    expect(withGone.claims.map(row => row.id)).not.toContain('msg-gone');
+    // A malformed repo slug is invalid before any store read — the same
+    // owner/name grammar busWorkFeedRepoKey validates every bus --repo under.
+    for (const needle of ['has space', 'noslash', 'a/b/c', '']) {
+      expect(listBusWorkClaims({ root, now: NOW, repo: needle })).toMatchObject({ status: 'invalid' });
+    }
+  });
+
   it('degrades message annotations to unavailable when the bus store cannot be read', () => {
     const root = tempDir('bus-claims-');
     seedClaim(root, 'msg-1', 'worker', { receivedAt: NOW - 5_000 });
@@ -616,6 +687,35 @@ describe('agents bus work claims', () => {
     // printable routing-label grammar --id/--job validate under.
     expect(await cli(['work', 'claims', '--body-kind', 'has space'])).toMatchObject({ code: 2 });
     expect(await cli(['work', 'claims', '--body-kind', 'x'.repeat(129)])).toMatchObject({ code: 2 });
+  });
+
+  it('filters by --repo on the leased body\'s repo scope', async () => {
+    const posted = appendBusInbox({ id: 'msg-repo-cli', from: 'planner', to: 'worker', priority: 'P1',
+      ttl: 3_600_000, body: { kind: 'work.post', jobId: 'job-cli', title: 'Ship the lane',
+        repo: 'AshlrAI/Phantom', claimKeys: ['queue:lane-cli'] } },
+      { root, now: () => NOW - 5_000 });
+    expect(posted.status).toBe('posted');
+    now = NOW;
+    expect(mutateBusWorkClaim({ action: 'acquire', id: 'msg-repo-cli', owner: 'worker-cli',
+      leaseMs: 60_000, root }).status).toBe('acquired');
+    now = NOW;
+    // The plain claim's string body names no repo and stays out.
+    seedClaim(root, 'msg-plain-cli', 'worker-cli', { receivedAt: NOW - 3_000 });
+    const byRepo = await cli(['work', 'claims', '--repo', 'ashlrai/phantom']);
+    expect(byRepo.code).toBe(0);
+    expect(byRepo.json.claims.map((row: { id: string }) => row.id)).toEqual(['msg-repo-cli']);
+    // The slug normalizes case-insensitively like every bus --repo read.
+    const upper = await cli(['work', 'claims', '--repo', 'AshlrAI/Phantom']);
+    expect(upper.code).toBe(0);
+    expect(upper.json.claims.map((row: { id: string }) => row.id)).toEqual(['msg-repo-cli']);
+    const absent = await cli(['work', 'claims', '--repo', 'other/repo']);
+    expect(absent.code).toBe(0);
+    expect(absent.json.claims).toEqual([]);
+    // A malformed --repo is a usage error — the same owner/name slug
+    // grammar work feed's --repo validates under.
+    expect(await cli(['work', 'claims', '--repo', 'has space'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'claims', '--repo', 'noslash'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'claims', '--repo', 'a/b/c'])).toMatchObject({ code: 2 });
   });
 
   it('frames the list as untrusted data and reports usage errors', async () => {
