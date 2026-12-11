@@ -23,7 +23,7 @@
  * GET /api/verse/fleet/control/map-replay[?since=6h&step=5m] is `phm map replay --json`
  * (fleet.map-replay.v1): the fleet one frame per step, for the Map pane's time slider.
  *
- * GET /api/verse/fleet/control/agent-conversations[?agent=claude&with=peer-a&waiting=1&blocked=1&job=RQ-1&waitingOn=claude&since=1h&before=2h&contains=text&thread=label&bodyKind=work.post&result=failed&kind=blocker&channel=dev&topic=deploy] is
+ * GET /api/verse/fleet/control/agent-conversations[?agent=claude&with=peer-a&waiting=1&blocked=1&job=RQ-1&waitingOn=claude&since=1h&before=2h&contains=text&thread=label&bodyKind=work.post&result=failed&kind=blocker&channel=dev&topic=deploy&repo=owner/name] is
  * `phm agents conversations --json` (agents.conversations.v1): threads by reply
  * chain with their state, for the map's thread lines and the Conversations panel.
  */
@@ -37,6 +37,7 @@ import { readAgentConversations } from '../fleet/agent-conversations.js';
 import { CONVERSATION_STATES, type ConversationState } from '../fleet/agent-conversation-model.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { WORK_RESULT_OUTCOMES, parseClaimKey, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { busWorkFeedRepoKey } from '../agents/bus-work-feed-read.js';
 import { agentChannelNameSchema } from '../agents/bus-identity.js';
 import { readMapReplay } from '../fleet/map-replay-build.js';
 import { sanitizePublicJson } from '../util/public-json.js';
@@ -112,11 +113,11 @@ export function createFleetLiveMapApi(read: () => Promise<FleetLiveMap> = thrott
       const from = params.get('from'), excludeFrom = params.get('excludeFrom'), to = params.get('to'), withPeer = params.get('with');
       const thread = params.get('thread'), bodyKind = params.get('bodyKind');
       const resultOutcome = params.get('result');
-      const kind = params.get('kind'), claimKey = params.get('key');
+      const kind = params.get('kind'), claimKey = params.get('key'), repo = params.get('repo');
       const sinceMs = since === null ? undefined : parseSince(since);
       const beforeMs = before === null ? undefined : parseSince(before);
       const KEYS = ['agent', 'waiting', 'blocked', 'job', 'waitingOn', 'state', 'limit', 'since', 'before', 'contains',
-        'inReplyTo', 'id', 'channel', 'topic', 'priority', 'from', 'excludeFrom', 'to', 'with', 'thread', 'bodyKind', 'result', 'kind', 'key'];
+        'inReplyTo', 'id', 'channel', 'topic', 'priority', 'from', 'excludeFrom', 'to', 'with', 'thread', 'bodyKind', 'result', 'kind', 'key', 'repo'];
       if ([...params.keys()].some(key => !KEYS.includes(key))
         || KEYS.some(key => params.getAll(key).length > 1)
         || (waiting !== null && waiting !== '1' && waiting !== '0') || (blocked !== null && blocked !== '1' && blocked !== '0')
@@ -124,6 +125,7 @@ export function createFleetLiveMapApi(read: () => Promise<FleetLiveMap> = thrott
         || (resultOutcome !== null && !(WORK_RESULT_OUTCOMES as readonly string[]).includes(resultOutcome))
         || (kind !== null && !(AGENT_MESSAGE_KINDS as readonly string[]).includes(kind))
         || (claimKey !== null && parseClaimKey(claimKey) === undefined)
+        || (repo !== null && busWorkFeedRepoKey(repo) === undefined)
         || (limit !== null && (!/^[1-9][0-9]*$/.test(limit) || Number(limit) > 1024))
         || (contains !== null && (contains.trim() === '' || contains.length > 512))
         || (priority !== null && !(BUS_PRIORITIES as readonly string[]).includes(priority))
@@ -132,7 +134,7 @@ export function createFleetLiveMapApi(read: () => Promise<FleetLiveMap> = thrott
         || [agent, job, waitingOn, inReplyTo, id, from, excludeFrom, to, withPeer, thread, bodyKind].some(v => v !== null && !/^[\x21-\x7e]{1,128}$/.test(v))
         || sinceMs === null || beforeMs === null
         || [agent, job, waitingOn, since, before].some(v => v === '')) {
-        sendJson(res, 400, { error: 'Use agent (a name), with (the other agent, needs agent), waiting (1), blocked (1), job (a job id), waitingOn (a name), state (waiting|answered|blocked|done), since (15m, 2h, 1d, epoch ms or an ISO time), before (15m, 2h, 1d, epoch ms or an ISO time), contains (text, at most 512 characters), inReplyTo (an envelope id), id (an envelope id), channel (a channel name), topic (a channel topic), priority (P0..P3), from (a name), excludeFrom (a name), to (a name), thread (a conversation bucket), bodyKind (a body kind), result (reserved|admitted|complete|failed), kind (ask|reply|handoff|status|blocker), key (a v2 claim key) and limit (1-1024) only, once each.' }); return true;
+        sendJson(res, 400, { error: 'Use agent (a name), with (the other agent, needs agent), waiting (1), blocked (1), job (a job id), waitingOn (a name), state (waiting|answered|blocked|done), since (15m, 2h, 1d, epoch ms or an ISO time), before (15m, 2h, 1d, epoch ms or an ISO time), contains (text, at most 512 characters), inReplyTo (an envelope id), id (an envelope id), channel (a channel name), topic (a channel topic), priority (P0..P3), from (a name), excludeFrom (a name), to (a name), thread (a conversation bucket), bodyKind (a body kind), result (reserved|admitted|complete|failed), kind (ask|reply|handoff|status|blocker), key (a v2 claim key), repo (an owner/name repo slug) and limit (1-1024) only, once each.' }); return true;
       }
       if (withPeer !== null && agent === null) {
         sendJson(res, 400, { error: 'with takes the other agent and needs agent.' }); return true;
@@ -145,6 +147,7 @@ export function createFleetLiveMapApi(read: () => Promise<FleetLiveMap> = thrott
           result: resultOutcome === null ? undefined : resultOutcome as WorkResultOutcome,
           kind: kind === null ? undefined : kind as AgentMessageKind,
           key: claimKey ?? undefined,
+          repo: repo ?? undefined,
           limit: limit === null ? undefined : Number(limit) });
         sendJson(res, result.source === 'unavailable' ? 503 : 200, result);
       } catch { sendJson(res, 503, { error: 'Agent conversations unavailable.' }); }

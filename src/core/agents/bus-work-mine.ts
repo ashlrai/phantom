@@ -920,14 +920,20 @@ export interface BusWorkMineOptions {
    * the same way; `board`, `channels`, `sendGate` and `busMirror` stay
    * unfiltered like they do under every per-item filter — a board
    * delivery's underlying envelope is not exposed to the digest and the
-   * verdict sections are fleet context, not per-item records — and the
-   * three thread sections (`threads`, `awaiting`, `blocked`),
+   * verdict sections are fleet context, not per-item records — while
    * `claimDrift` and `coordination`'s unfiltered message/return rows
    * stay unfiltered or honestly empty the same way: the shared
-   * `readAgentConversations` and `readClaimStoreDrift` reads expose no
-   * repo-scoped filter a thread's or drift row's repo scope could be
-   * proven through, so those sections keep their whole page rather
-   * than pass an unproven slice off as repo-scoped. Every section's
+   * `readClaimStoreDrift` read exposes no repo-scoped filter a drift
+   * row's repo scope could be proven through, so those sections keep
+   * their whole page rather than pass an unproven slice off as
+   * repo-scoped. The three thread sections (`threads`, `awaiting`,
+   * `blocked`) instead forward the value to the shared
+   * `readAgentConversations` read's own `repo` filter — the same
+   * `busBodyRepoMatch` verdict decomposed over each member message's
+   * verbatim `repo` slug and declared claim keys — so under `--repo`
+   * they keep only the threads a member message provably scopes to the
+   * repo, a thread naming none dropping out the same way it does under
+   * `job`/`key`. Every section's
    * count stays the filtered total, never the unfiltered one. */
   repo?: string;
   /** Keep only the feed jobs whose newest retained `work.result`
@@ -4187,10 +4193,13 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   // the same `job` query `agents conversations --job` applies — so all
   // three sections stay consistent at the frozen instant; a contains
   // filter applies the same member-subject text search
-  // `agents conversations --contains` serves, and the sender filters pass
+  // `agents conversations --contains` serves, the sender filters pass
   // through to the shared read's own `from`/`excludeFrom` member-message
   // rules so a thread survives on any member message the sender matchers
-  // accept — the same identity-label matching every other section applies.
+  // accept — the same identity-label matching every other section applies
+  // — and `repo` passes through to the shared read's own repo filter so
+  // the thread sections stay repo-scoped the same way every other
+  // section is.
   const conversations = readAgentConversations(
     { ...(options.job === undefined ? {} : { job: options.job }),
       ...(contains === undefined ? {} : { contains }),
@@ -4204,6 +4213,12 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
       ...(options.result === undefined ? {} : { result: options.result }),
       ...(options.thread === undefined ? {} : { thread: options.thread }),
       ...(options.key === undefined ? {} : { key: options.key }),
+      // `repo` narrows the shared read's member-level scope test the same
+      // way — a thread survives only when a member message's body provably
+      // scopes to the repo (its own work.post `repo` slug or a declared
+      // repo-scoped claim key), the same `busBodyRepoMatch` verdict every
+      // other section's repo filter applies.
+      ...(repoKey === undefined ? {} : { repo: repoKey }),
       // `with` narrows `agent` in the shared read's own pairwise rule —
       // the same `agent`/`with` query `agents conversations --agent --with`
       // serves — so all three thread sections stay consistent at the

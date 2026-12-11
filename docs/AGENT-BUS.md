@@ -254,7 +254,7 @@ arguments: `agent`, `waiting`, `blocked`, `state`, `job`, `waitingOn`,
 `since`, `before`, `contains`, `inReplyTo`, `id`, `channel`, `topic`, `priority`, `from`,
 `since`, `before`, `contains`, `inReplyTo`, `id`, `channel`, `topic`,
 `priority`, `from`,
-`excludeFrom`, `to`, `with`, `thread`, `bodyKind`, `result`, `kind`, `key` and `limit`
+`excludeFrom`, `to`, `with`, `thread`, `bodyKind`, `result`, `kind`, `key`, `repo` and `limit`
 all optional — so an MCP-connected agent
 answers "which threads wait for a reply, which are blocked, which are
 done" fleet-wide without reconstructing reply chains from the raw
@@ -4022,9 +4022,12 @@ feed jobs whose announced `repo` equals the key, `statuses` rows whose
 stored `repo` slug equals it, `inbox` forwards it to its own repo
 filter, `wakes` keeps hints whose resolved referent provably scopes to
 the repo (claim-holder hints through the statuses `repo`, `bus.send`
-hints through `busBodyRepoMatch`), and the three thread sections stay
-whole — the shared conversations read exposes no repo-scoped filter a
-row's repo scope could be proven through — `mailbox`/
+hints through `busBodyRepoMatch`), and the three thread sections pass
+the normalized repo into the shared conversations read's own `repo`
+filter — the same `busBodyRepoMatch` verdict over each member message's
+verbatim `repo` slug and declared claim keys, a thread naming no repo
+dropping out the same way it does under `job`/`key` —
+`mailbox`/
 `next`/`handoffs`/`contextReplies`/`deadLetters`/`peers` decide on each
 envelope's own body under `busBodyRepoMatch` — claimable `work`,
 `task` and `worker-handoff` bodies declare no repo, so `next`/`handoffs`
