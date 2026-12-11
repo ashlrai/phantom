@@ -20,7 +20,9 @@
  * leased-body claim-key-overlap match, `bodyKind` leased-body
  * kind-discriminator match, `repo` leased-body repo-scope match, the leased
  * envelope's own `from`/`excludeFrom`/`to`/`with`/`channel`/`topic`
- * routing dims every sibling bus read applies, `since`/`before`
+ * routing dims every sibling bus read applies, the leased envelope's own
+ * `priority` band and body-citation `thread`/`inReplyTo`/`result` dims
+ * the same sibling reads apply, `since`/`before`
  * receivedAt window, `contains` row-text search and
  * `limit` honest page the CLI flags apply, with `source` keeping a
  * missing table verified-empty and an unreadable one `unavailable` —
@@ -78,7 +80,8 @@ import {
 import { agentChannelNameSchema } from './bus-identity.js';
 import { BUS_READ_CONTAINS_MAX } from './bus-unified.js';
 import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
-import { parseClaimKey } from './bus-v2-schema.js';
+import { WORK_RESULT_OUTCOMES, parseClaimKey, type WorkResultOutcome } from './bus-v2-schema.js';
+import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { parseSince } from '../fleet/agent-messages.js';
 
 /** The claim store's own owner-label bound — printable ASCII, 1–256 chars. */
@@ -90,7 +93,7 @@ const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 const ENVELOPE_ID = /^[\x21-\x7e]{1,128}$/;
 
 const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'job', 'key', 'bodyKind', 'repo', 'from', 'excludeFrom', 'to', 'with',
-  'channel', 'topic', 'since', 'before', 'contains', 'limit']);
+  'channel', 'topic', 'priority', 'thread', 'inReplyTo', 'result', 'since', 'before', 'contains', 'limit']);
 
 export interface AgentBusWorkClaimsArgs {
   /** Keep only journal rows in this lifecycle state — live (lease still held), completed (settled with completedAt) or expired (lease lapsed unsettled); absent lists every retained row. */
@@ -121,6 +124,14 @@ export interface AgentBusWorkClaimsArgs {
   channel?: string;
   /** Keep only rows whose leased envelope's `to` label is a well-formed `group:<room>:<topic>` address carrying this exact topic — the same groupAddressTopicOf match every bus read's topic filter applies, composing with `channel` into one room AND one topic. */
   topic?: string;
+  /** Keep only rows whose leased envelope reports this exact P0..P3 band — the resolved message's own priority, the same envelope-band equality every bus read's priority filter applies; a row whose message cannot be resolved names no provable band and never matches. */
+  priority?: BusPriority;
+  /** Keep only rows whose leased envelope's body carries this exact v2 thread label under the kind-scoped `busBodyThread` match every bus read's thread filter applies — a note/context body's thread field; every other body kind and a note declaring none never matches. */
+  thread?: string;
+  /** Keep only rows whose leased envelope's body cites this envelope id through its own `inReplyTo` field — the same own-property exact match every bus read's in-reply-to filter applies, never the replyTo alias or a substring. */
+  inReplyTo?: string;
+  /** Keep only rows whose leased envelope's body is a work.result reporting this outcome — the same kind-scoped `busBodyResultOutcome` match every bus read's result filter applies; every other body kind and a work.result carrying no outcome never matches. */
+  result?: WorkResultOutcome;
   /** Keep only rows whose `receivedAt` — the claimed envelope's arrival stamp — is at or after this cutoff: 15m, 2h, 1d, epoch ms or an ISO time, the same grammar `work claims --since` takes. */
   since?: number;
   /** Keep only rows whose `receivedAt` is strictly before this cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window, the same rule `work claims --before` applies. */
@@ -136,8 +147,10 @@ export interface AgentBusWorkClaimsArgs {
  * tools/list schema, so the server re-validates on every call. `state`
  * takes the BUS_WORK_CLAIM_STATES lifecycle enum, `owner` and
  * `excludeOwner` the claim store's printable-label bound, `id`, `job`,
- * `bodyKind` and the leased-envelope `from`/`excludeFrom`/`to`/`with`
- * refs the printable routing-label bound bus envelope ids share, `contains` the
+ * `bodyKind`, `thread`, `inReplyTo` and the leased-envelope
+ * `from`/`excludeFrom`/`to`/`with` refs the printable routing-label
+ * bound bus envelope ids share, `priority` the closed P0..P3 band enum,
+ * `result` the WORK_RESULT_OUTCOMES vocabulary, `contains` the
  * shared bus `--contains` bound (non-empty, at most `BUS_READ_CONTAINS_MAX`),
  * `since`/`before` the shared bus time grammar resolved through
  * `parseSince` — `since` inclusive and `before` exclusive on the row's
@@ -219,6 +232,27 @@ export function parseAgentBusWorkClaimsArgs(args: Record<string, unknown>): Agen
     if (normalized === undefined) return null;
     parsed.repo = normalized;
   }
+  // `priority` takes the closed P0..P3 band enum every bus read's
+  // priority filter validates; `thread`/`inReplyTo` the printable
+  // routing-label bound `id`/`job` validate under; `result` the
+  // WORK_RESULT_OUTCOMES vocabulary the work feed's result filter
+  // validates — a bad value is refused before the store is touched.
+  const priority = args.priority;
+  if (priority !== undefined) {
+    if (typeof priority !== 'string' || !(BUS_PRIORITIES as readonly string[]).includes(priority)) return null;
+    parsed.priority = priority as BusPriority;
+  }
+  for (const key of ['thread', 'inReplyTo'] as const) {
+    const value = args[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !ENVELOPE_ID.test(value)) return null;
+    parsed[key] = value;
+  }
+  const result = args.result;
+  if (result !== undefined) {
+    if (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
+    parsed.result = result as WorkResultOutcome;
+  }
   const since = args.since;
   if (since !== undefined) {
     if (typeof since !== 'string') return null;
@@ -293,6 +327,10 @@ export async function readAgentBusWorkClaims(
     ...(args.with === undefined ? {} : { with: args.with }),
     ...(args.channel === undefined ? {} : { channel: args.channel }),
     ...(args.topic === undefined ? {} : { topic: args.topic }),
+    ...(args.priority === undefined ? {} : { priority: args.priority }),
+    ...(args.thread === undefined ? {} : { thread: args.thread }),
+    ...(args.inReplyTo === undefined ? {} : { inReplyTo: args.inReplyTo }),
+    ...(args.result === undefined ? {} : { result: args.result }),
     ...(args.since === undefined ? {} : { since: args.since }),
     ...(args.before === undefined ? {} : { before: args.before }),
     ...(args.contains === undefined ? {} : { contains: args.contains }),

@@ -535,6 +535,92 @@ describe('listBusWorkClaims', () => {
     }
   });
 
+  it('filters by --priority, --thread, --in-reply-to and --result on the leased envelope', () => {
+    const root = tempDir('bus-claims-');
+    /** Post one envelope at `priority` carrying `body` and claim it for worker-a. */
+    const claimed = (id: string, body: unknown, priority: 'P0' | 'P1' | 'P2' | 'P3' = 'P1'): void => {
+      const res = appendBusInbox({ id, from: 'planner', to: 'worker', priority, ttl: 3_600_000, body },
+        { root, now: () => NOW - 5_000 });
+      expect(res.status).toBe('posted');
+      now = NOW;
+      acquire(root, id, 'worker-a');
+      now = NOW;
+    };
+    claimed('msg-p0', { kind: 'note', thread: 't-1', text: 'urgent' }, 'P0');
+    claimed('msg-note', { kind: 'note', thread: 't-1', text: 'hi' });
+    claimed('msg-note2', { kind: 'context', thread: 't-2', text: 'ctx' });
+    claimed('msg-reply', { kind: 'note', thread: 't-9', text: 'answer', inReplyTo: 'msg-parent' });
+    claimed('msg-result-ok', { kind: 'work.result', jobId: 'job-1', claimKey: 'repo:ashlrai/phantom',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      outcome: 'complete' });
+    claimed('msg-result-fail', { kind: 'work.result', jobId: 'job-2', claimKey: 'repo:ashlrai/phantom',
+      queueId: 'peer-work-cccccccccccccccccccccccccccccccc', receiptId: 'pw-dddddddddddddddddddddddddddddddd',
+      outcome: 'failed' });
+    claimed('msg-plain', 'work');
+    // --priority keeps only rows whose leased envelope reports that band —
+    // the resolved message's own priority, the same band equality every
+    // bus read applies; a P1 query keeps every P1 row, P0 only the one.
+    expect(listBusWorkClaims({ root, now: NOW, priority: 'P0' }))
+      .toMatchObject({ status: 'ok', claims: [{ id: 'msg-p0' }] });
+    const byP1 = listBusWorkClaims({ root, now: NOW, priority: 'P1' });
+    if (byP1.status !== 'ok') throw new Error('expected ok');
+    expect(byP1.claims.map(row => row.id).sort())
+      .toEqual(['msg-note', 'msg-note2', 'msg-plain', 'msg-reply', 'msg-result-fail', 'msg-result-ok']);
+    // --thread keeps only note/context bodies carrying that v2 label —
+    // every other body kind and a threadless body never matches.
+    expect(listBusWorkClaims({ root, now: NOW, thread: 't-1' }))
+      .toMatchObject({ status: 'ok' });
+    const byThread = listBusWorkClaims({ root, now: NOW, thread: 't-1' });
+    if (byThread.status !== 'ok') throw new Error('expected ok');
+    expect(byThread.claims.map(row => row.id).sort()).toEqual(['msg-note', 'msg-p0']);
+    expect(listBusWorkClaims({ root, now: NOW, thread: 't-absent' }))
+      .toMatchObject({ status: 'ok', claims: [] });
+    // --in-reply-to keeps only bodies citing that envelope id through
+    // their own inReplyTo field — the replyTo alias and substrings never
+    // match, and a body citing nothing never does.
+    expect(listBusWorkClaims({ root, now: NOW, inReplyTo: 'msg-parent' }))
+      .toMatchObject({ status: 'ok', claims: [{ id: 'msg-reply' }] });
+    expect(listBusWorkClaims({ root, now: NOW, inReplyTo: 'msg-par' }))
+      .toMatchObject({ status: 'ok', claims: [] });
+    // --result keeps only work.result bodies reporting that outcome —
+    // every other body kind and a resultless body never matches.
+    expect(listBusWorkClaims({ root, now: NOW, result: 'complete' }))
+      .toMatchObject({ status: 'ok', claims: [{ id: 'msg-result-ok' }] });
+    expect(listBusWorkClaims({ root, now: NOW, result: 'failed' }))
+      .toMatchObject({ status: 'ok', claims: [{ id: 'msg-result-fail' }] });
+    // The resolved message carries the evidence the filters matched.
+    const row = claimsOf(listBusWorkClaims({ root, now: NOW, id: 'msg-reply' }))[0]!;
+    expect(row.message).toMatchObject({ status: 'resolved', inReplyTo: 'msg-parent', thread: 't-9' });
+    const resultRow = claimsOf(listBusWorkClaims({ root, now: NOW, id: 'msg-result-ok' }))[0]!;
+    expect(resultRow.message).toMatchObject({ status: 'resolved', resultOutcome: 'complete' });
+    const plain = claimsOf(listBusWorkClaims({ root, now: NOW, id: 'msg-plain' }))[0]!;
+    expect(plain.message.status).toBe('resolved');
+    if (plain.message.status !== 'resolved') throw new Error('expected resolved');
+    expect(plain.message.inReplyTo).toBeUndefined();
+    expect(plain.message.thread).toBeUndefined();
+    expect(plain.message.resultOutcome).toBeUndefined();
+    // A row whose pinned generation is gone names no provable band,
+    // thread, citation or outcome and never satisfies any of the filters.
+    const gone = appendBusInbox({ id: 'msg-gone', from: 'planner', to: 'worker', priority: 'P0',
+      ttl: 1_000, body: { kind: 'note', thread: 't-gone', text: 'gone', inReplyTo: 'msg-parent' } },
+      { root, now: () => NOW - 5_000 });
+    expect(gone.status).toBe('posted');
+    now = NOW - 4_500;
+    acquire(root, 'msg-gone', 'worker-a');
+    now = NOW;
+    for (const options of [{ priority: 'P0' as const }, { thread: 't-gone' },
+      { inReplyTo: 'msg-parent' }, { result: 'complete' as const }]) {
+      const withGone = listBusWorkClaims({ root, now: NOW, ...options });
+      if (withGone.status !== 'ok') throw new Error('expected ok');
+      expect(withGone.claims.map(row => row.id)).not.toContain('msg-gone');
+    }
+    // Malformed values are invalid before any store read.
+    expect(listBusWorkClaims({ root, now: NOW, priority: 'P9' as never })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkClaims({ root, now: NOW, thread: 'has space' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkClaims({ root, now: NOW, inReplyTo: 'has space' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkClaims({ root, now: NOW, result: 'bogus' as never })).toMatchObject({ status: 'invalid' });
+  });
+
   it('degrades message annotations to unavailable when the bus store cannot be read', () => {
     const root = tempDir('bus-claims-');
     seedClaim(root, 'msg-1', 'worker', { receivedAt: NOW - 5_000 });
@@ -716,6 +802,48 @@ describe('agents bus work claims', () => {
     expect(await cli(['work', 'claims', '--repo', 'has space'])).toMatchObject({ code: 2 });
     expect(await cli(['work', 'claims', '--repo', 'noslash'])).toMatchObject({ code: 2 });
     expect(await cli(['work', 'claims', '--repo', 'a/b/c'])).toMatchObject({ code: 2 });
+  });
+
+  it('filters by --priority, --thread, --in-reply-to and --result over the CLI flags', async () => {
+    const postClaimed = async (id: string, body: unknown, priority: 'P0' | 'P1' = 'P1'): Promise<void> => {
+      const posted = appendBusInbox({ id, from: 'planner', to: 'worker', priority,
+        ttl: 3_600_000, body }, { root, now: () => NOW - 5_000 });
+      expect(posted.status).toBe('posted');
+      now = NOW;
+      expect(mutateBusWorkClaim({ action: 'acquire', id, owner: 'worker-cli',
+        leaseMs: 60_000, root }).status).toBe('acquired');
+      now = NOW;
+    };
+    await postClaimed('msg-band-cli', { kind: 'note', thread: 't-cli', text: 'ping' }, 'P0');
+    await postClaimed('msg-reply-cli', { kind: 'note', thread: 't-cli', text: 'answer', inReplyTo: 'msg-parent-cli' });
+    await postClaimed('msg-result-cli', { kind: 'work.result', jobId: 'job-cli', claimKey: 'repo:ashlrai/phantom',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      outcome: 'failed' });
+    seedClaim(root, 'msg-plain-cli', 'worker-cli', { receivedAt: NOW - 3_000 });
+    // Each flag keeps only the rows whose leased envelope proves the dim —
+    // the plain claim's string body carries none of them and stays out.
+    const byPriority = await cli(['work', 'claims', '--priority', 'P0']);
+    expect(byPriority.code).toBe(0);
+    expect(byPriority.json.claims.map((row: { id: string }) => row.id)).toEqual(['msg-band-cli']);
+    const byThread = await cli(['work', 'claims', '--thread', 't-cli']);
+    expect(byThread.code).toBe(0);
+    expect(byThread.json.claims.map((row: { id: string }) => row.id).sort())
+      .toEqual(['msg-band-cli', 'msg-reply-cli']);
+    const byReply = await cli(['work', 'claims', '--in-reply-to', 'msg-parent-cli']);
+    expect(byReply.code).toBe(0);
+    expect(byReply.json.claims.map((row: { id: string }) => row.id)).toEqual(['msg-reply-cli']);
+    const byResult = await cli(['work', 'claims', '--result', 'failed']);
+    expect(byResult.code).toBe(0);
+    expect(byResult.json.claims.map((row: { id: string }) => row.id)).toEqual(['msg-result-cli']);
+    const absent = await cli(['work', 'claims', '--result', 'complete']);
+    expect(absent.code).toBe(0);
+    expect(absent.json.claims).toEqual([]);
+    // Malformed values are usage errors — the same enum and printable-label
+    // grammars the sibling bus reads validate under.
+    expect(await cli(['work', 'claims', '--priority', 'P9'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'claims', '--thread', 'has space'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'claims', '--in-reply-to', 'has space'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'claims', '--result', 'bogus'])).toMatchObject({ code: 2 });
   });
 
   it('frames the list as untrusted data and reports usage errors', async () => {
