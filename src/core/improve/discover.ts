@@ -4632,6 +4632,7 @@ import { scheduledSyncBacklogItems } from './scheduled-sync-backlog.js';
 import { improveLaunchBacklogItems } from './improve-launch-backlog.js';
 import { revertSyncBacklogItems } from './revert-sync-backlog.js';
 import { learnProposeBacklogItems } from './learn-propose-pass-backlog.js';
+import { experimentStampBacklogItems } from './experiment-stamp-pass-backlog.js';
 import { cloudRefreshBacklogItems } from './cloud-refresh-backlog.js';
 import { ciBaselinePassBacklogItems } from './ci-baseline-pass-backlog.js';
 import { resetReleaseBacklogItems } from './reset-release-backlog.js';
@@ -8640,6 +8641,39 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // emit only for the fleet's own repository since the machinery is
   // this install's daemon.
   await feed('learnProposeBacklogItems', () => learnProposeBacklogItems({ repo }));
+
+  // Experiment-stamp pass journal
+  // (<runs>/metrics/improve-experiment-stamp.jsonl): the daemon's
+  // experiment-stamp off-tick job — syncExperimentStamps on the
+  // self-improvement cadence, the only scheduled writer allocating
+  // authorized live exposure (canary/expanded improve.experiment.v1
+  // records) onto READY/CLAIMED router-queue.md lines as the
+  // ab=/arm= labels dispatchd copies onto jobs.jsonl rows — ended in
+  // an ExperimentStampResult the tick wrapper computed then dropped
+  // except for the ok/degraded/skipped bit, and the watched journal
+  // had no writer at all: a degraded experiment-journal/queue/jobs
+  // read or an apply that exhausted its rewrite attempts looked
+  // identical to a healthy pass over an unchanged queue, and a wedged
+  // pass could never be seen going dark (the cadence feed's
+  // missing-journal-is-clean rule). appendExperimentStampPass now
+  // journals every completed pass — healthy passes and designed
+  // absences included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that threw before
+  // reporting; a signal cell (a degraded source's
+  // 'src-<name>-<state>', 'apply-failed', 'pass-error') emits only at
+  // the recurring bars of three adverse rows across two distinct UTC
+  // days inside the window AND only while the signal's last sighting
+  // sits inside the 24-hour recency bound with no clean pass after it
+  // — a recovered condition never queues a session. There is
+  // deliberately no stall item: the pass launches only while
+  // self-improvement is armed on the off-tick cadence, so silence is
+  // a designed absence — and this journal sits in the pass-journal
+  // cadence feed's watch list, which owns the staleness verdict with
+  // its self-improvement, dispatch-hold and daemon-liveness gates. A
+  // missing journal reads as empty while an unreadable one emits the
+  // degraded-source item alone, and items emit only for the fleet's
+  // own repository since the machinery is this install's daemon.
+  await feed('experimentStampBacklogItems', () => experimentStampBacklogItems({ repo }));
 
   // Lane-capacity audit journal (<runs>/queue/lane-target-changes.log):
   // the guarded slots.json writers' append-only audit trail —
