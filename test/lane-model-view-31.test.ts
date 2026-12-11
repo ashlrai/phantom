@@ -53,6 +53,7 @@ it('flags a lane whose newest launch ran another model, and clears when it match
   const snap = await getLaneModelSnapshot({ runsDir: dir });
   const codexLocal = snap.lanes.find(l => l.lane === 'codex-local')!;
   expect(snap.schema).toBe('fleet.lane-models.v1');
+  expect(snap.readOnly).toBe(true);
   expect(codexLocal.family).toBe('codex');
   expect(codexLocal.mismatch).toBe(true);
   expect(codexLocal.lastLaunch).toMatchObject({ model: 'gpt-5.3-codex', tier: 'frontier' });
@@ -109,6 +110,7 @@ it('fleet lane-models dispatches through the fleet entry to the module', async (
     expect(await cmdFleet(['lane-models', '--json', '--runs-dir', dir])).toBe(0);
     const snap = JSON.parse(logs.pop()!);
     expect(snap.schema).toBe('fleet.lane-models.v1');
+    expect(snap.readOnly).toBe(true);
     expect(snap.lanes.find((l: { lane: string }) => l.lane === 'codex-local').mismatch).toBe(true);
     logs.length = 0;
     expect(await cmdFleet(['lane-models', '--help'])).toBe(0);

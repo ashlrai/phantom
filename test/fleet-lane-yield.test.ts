@@ -99,7 +99,7 @@ it('lane-yield prints json, exits 1 on red and 0 otherwise, and rejects bad flag
   const err = vi.spyOn(console, 'error').mockImplementation(() => {});
   const red = read(...Array.from({ length: 10 }, (_, i) => row('precheck_skip', `J${i}`, 1, { lane: 'codex-personal', code: 13 })));
   expect(await cmdFleetLaneYield(['--json'], red, now)).toBe(1);
-  expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({ schema: 'fleet.lane-yield.v1', red: true });
+  expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({ schema: 'fleet.lane-yield.v1', readOnly: true, red: true });
   expect(await cmdFleetLaneYield([], red, now)).toBe(1);
   expect(log.mock.calls[1]![0]).toContain('codex-personal: yield 0.0% (0 merged / 0 launches + 10 skips [13:10])');
   expect(log.mock.calls[1]![0]).toContain('RED');

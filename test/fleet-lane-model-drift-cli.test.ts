@@ -72,6 +72,7 @@ it('emits the fleet.lane-model-drift.v1 object under --json', async () => {
   expect(code).toBe(1);
   const report = JSON.parse(out);
   expect(report.schema).toBe('fleet.lane-model-drift.v1');
+  expect(report.readOnly).toBe(true);
   expect(report.counts).toEqual({ known: 0, historical: 1, unknown: 1 });
   expect(report.rows).toEqual([
     { lane: 'claude', tier: 'work', model: HISTORICAL_TAG, via: 'claude.work', status: 'historical' },
@@ -98,7 +99,7 @@ it('refuses unknown flags and relative paths with exit 2', async () => {
 
 it('formats known rows only under --all and always appends the total', () => {
   const report = {
-    schema: 'fleet.lane-model-drift.v1' as const, generatedAt: '2026-11-04T20:00:00Z',
+    schema: 'fleet.lane-model-drift.v1' as const, readOnly: true as const, generatedAt: '2026-11-04T20:00:00Z',
     rows: [
       { lane: 'claude', tier: 'work', model: 'fake-a', via: 'claude.work', status: 'known' as const },
       { lane: 'codex', tier: 'fast', model: 'fake-b', via: 'codex.fast', status: 'unknown' as const },

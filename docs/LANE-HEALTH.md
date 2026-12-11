@@ -71,7 +71,9 @@ or after the recorded quota reset, the previous window's remaining credit, burn
 rate, and projected exhaustion become unknown, even if the reading is still fresh.
 
 `phm fleet lane-truth --json` compares dated quota readings within each
-provider window. Ordering and reset detection use readable observation times
+provider window. Its `--json` envelope carries `readOnly: true`, the marker
+the sibling fleet read reports set; the report only reads lane and meter
+evidence and writes nothing. Ordering and reset detection use readable observation times
 at or before report time. If a window has no such reading, the lane verdict
 is unknown. The Runs History API's meter field shows the newest reading at
 or before report time, or null when there is none.

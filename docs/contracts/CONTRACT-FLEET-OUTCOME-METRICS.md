@@ -344,4 +344,6 @@ A job merged twice counts once (the `yieldTally` model). A lane with no merge an
 The first line is `Last 24 h: 79 merged PRs. Best lane: claude (0.69 merged per launch). Weakest: zai (0.03).`,
 or `No jobs in this window (last 24 h).`. `src/core/fleet/lane-yield-board.ts` owns the report
 (`readLaneYield`, `laneYieldFromRuns`); `GET /api/fleet/lane-yield[?hours=]` serves it and the Home and
-phone Yield card draws it without recounting. Tests: `test/fleet-lane-yield-board.test.ts`.
+phone Yield card draws it without recounting. The envelope carries `readOnly: true` beside its schema —
+the marker the sibling fleet read reports set on their `--json` output, since the projection only reads
+the jobs ledger and writes nothing. Tests: `test/fleet-lane-yield-board.test.ts`.

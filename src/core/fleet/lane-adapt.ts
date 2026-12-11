@@ -63,6 +63,7 @@ export interface LaneAdaptRow {
 
 export interface LaneAdaptReport {
   schema: typeof LANE_ADAPT_SCHEMA;
+  readOnly: true;
   generated_at: string;
   since: string;
   window_minutes: number;
@@ -271,7 +272,7 @@ export function buildLaneAdapt(input: BuildLaneAdaptInput): LaneAdaptReport {
       cause_now: now, cause_cleared_by: cleared === null ? null : new Date(cleared).toISOString(), backed_off_while_healthy: flagged, line };
   });
   return {
-    schema: LANE_ADAPT_SCHEMA, generated_at: new Date(nowMs).toISOString(), since: new Date(sinceMs).toISOString(),
+    schema: LANE_ADAPT_SCHEMA, readOnly: true, generated_at: new Date(nowMs).toISOString(), since: new Date(sinceMs).toISOString(),
     window_minutes: Math.round((nowMs - sinceMs) / MINUTE), source: input.source ?? 'present', truncated: input.truncated ?? 0, malformed: input.malformed ?? 0,
     memory: { free_pct: input.memFreePct, paused: input.paused }, lanes: rows,
     flagged: rows.filter(r => r.backed_off_while_healthy).map(r => r.lane),

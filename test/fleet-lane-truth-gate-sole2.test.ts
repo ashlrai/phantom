@@ -32,7 +32,7 @@ describe('fleet lane-truth incident gate', () => {
     const out = capture();
     const readers = { lanes: async () => [{ ...lane, ...change }], meters: async () => [sample] };
     expect(await cmdFleetLaneTruth(['--json', '--check'], readers)).toBe(1);
-    expect(out.json()).toMatchObject({ schema: 'fleet.lane-truth.v1', check: { passed: false, entries: [{ lane: lane.lane, reason }] } });
+    expect(out.json()).toMatchObject({ schema: 'fleet.lane-truth.v1', readOnly: true, check: { passed: false, entries: [{ lane: lane.lane, reason }] } });
     expect(out.output()).not.toContain('fake-private-hold');
     expect(await cmdFleetLaneTruth(['--check'], readers)).toBe(1);
     expect(out.output()).toContain(reason === 'held_with_capacity' ? 'investigate the hold' : 'investigate the stall');
@@ -120,7 +120,7 @@ describe('fleet lane-truth incident gate', () => {
     const { lane } = fixture();
     const out = capture();
     expect(await cmdFleetLaneTruth(['--json'], { lanes: async () => [lane], meters: async () => [] })).toBe(0);
-    expect(out.json()).toEqual({ schema: 'fleet.lane-truth.v1', lanes: [{ lane: lane.lane, target: 2, running: 1, queued: 3, held: false, verdict: 'unknown' }] });
+    expect(out.json()).toEqual({ schema: 'fleet.lane-truth.v1', readOnly: true, lanes: [{ lane: lane.lane, target: 2, running: 1, queued: 3, held: false, verdict: 'unknown' }] });
     expect(await cmdFleetLaneTruth([], { lanes: async () => [], meters: async () => [] })).toBe(0);
     expect(out.output()).toBe('');
     const broken = { lanes: async (): Promise<LaneState[]> => { throw new Error('fake-secret-path'); }, meters: async () => [] };

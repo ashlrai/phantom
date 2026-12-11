@@ -2850,7 +2850,9 @@ case-insensitive `unknown` values withhold the share and cannot establish
 a recurring refusal. Attributed decisions can still establish recurrence.
 
 Run `phm fleet lane-reward --json` to see reward and measured token usage by
-lane. The report attributes a PR outcome that carries only a URL when exactly
+lane. The report carries `readOnly: true` beside `fleet.lane-reward.v1` —
+the marker the sibling fleet read reports set on their `--json` envelopes,
+since it only reads the jobs ledger and writes nothing. The report attributes a PR outcome that carries only a URL when exactly
 one distinct job in the retained jobs ledger claims that PR. GitHub PR URLs
 match across repository casing and a trailing slash. Other URL forms require
 an exact match. Each job receipt contributes claims from all populated URL

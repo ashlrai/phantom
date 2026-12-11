@@ -86,7 +86,7 @@ export interface LaneMergesRow {
   limit: number | null;
 }
 export interface LaneMergesReport {
-  schema: 'fleet.lane-merges.v1'; generatedAt: string; hours: number;
+  schema: 'fleet.lane-merges.v1'; readOnly: true; generatedAt: string; hours: number;
   source: LaneSourceState; limits: LaneSourceState; malformed: number;
   /** True when the jobs-ledger read kept only its newest tail; the counts are
    * a lower bound on the window, not whole history. */
@@ -316,6 +316,7 @@ export async function cmdFleetLaneMerges(args: string[], deps: FleetLaneMergesDe
   for (const row of folded.lanes) row.limit = limitsRead.limits.get(row.lane) ?? null;
   const report: LaneMergesReport = {
     schema: 'fleet.lane-merges.v1',
+    readOnly: true,
     generatedAt: new Date(nowMs).toISOString(),
     hours,
     source: text === null ? 'missing' : folded.malformed > 0 ? 'degraded' : 'healthy',

@@ -73,7 +73,7 @@ export async function cmdFleetLaneTruth(args: string[], readers = defaultLaneTru
       [...lanes.map(row => `${row.lane}: ${row.verdict}`), ...entries.map(entry => `${entry.lane ?? 'fleet'}: ${checkReasons[entry.reason]}`)].join('\n'));
     return check.passed ? 0 : 1;
   } catch {
-    if (checking && json) console.log(JSON.stringify({ schema: 'fleet.lane-truth.v1', lanes: [], check: { passed: false, entries: requested.size ? [...requested].map(lane => ({ lane, reason: 'evidence_unavailable' })) : [{ lane: null, reason: 'evidence_unavailable' }] } }));
+    if (checking && json) console.log(JSON.stringify({ schema: 'fleet.lane-truth.v1', readOnly: true, lanes: [], check: { passed: false, entries: requested.size ? [...requested].map(lane => ({ lane, reason: 'evidence_unavailable' })) : [{ lane: null, reason: 'evidence_unavailable' }] } }));
     else console.error('fleet lane-truth: lane evidence unavailable');
     return 1;
   }

@@ -33,6 +33,7 @@ export interface LaneStreak {
 }
 export interface LaneEmptyStreaksV1 {
   v: 1;
+  readOnly: true;
   generatedAt: string;
   source: 'ok' | 'unavailable';
   windowMinutes: number;
@@ -180,6 +181,7 @@ export function laneEmptyStreaks(text: string, nowMs: number, windowMinutes = LA
 
   return {
     v: 1,
+    readOnly: true,
     generatedAt: new Date(nowMs).toISOString(),
     source: 'ok',
     windowMinutes: minutes,

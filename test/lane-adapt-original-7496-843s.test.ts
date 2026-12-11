@@ -66,7 +66,7 @@ describe('original lane adaptation evidence', () => {
       writeFileSync(join(runsDir, 'queue', 'dispatch-events.log'), `${stamp(30)} ${pause}\n`);
       const reader = (options: { sinceMs: number; now: () => number }) => readLaneAdapt({ ...options, runsDir });
       expect(await cmdFleetLaneAdapt(['--since', '2h', '--json'], reader, () => now)).toBe(0);
-      expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schema: 'lanes.adapt.v1', window_minutes: 120, source: 'present', lanes: [{ lane: 'claude', target: null, last_cut: { pause_file: true }, cause_now: { present: null } }], flagged: [] });
+      expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schema: 'lanes.adapt.v1', readOnly: true, window_minutes: 120, source: 'present', lanes: [{ lane: 'claude', target: null, last_cut: { pause_file: true }, cause_now: { present: null } }], flagged: [] });
       expect(await cmdFleetLaneAdapt(['--since', 'soon'], reader, () => now)).toBe(2);
       expect(await cmdFleetLaneAdapt(['--bogus'], reader, () => now)).toBe(2);
     } finally { log.mockRestore(); error.mockRestore(); rmSync(runsDir, { recursive: true, force: true }); }
