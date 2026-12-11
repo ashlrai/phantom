@@ -6,6 +6,7 @@ import { parseKeptWorktrees } from './fleet-kept.js';
 export interface KeptAgeRow { id: string; ageHours: number | null; exists: boolean | null }
 export interface KeptAgeReport {
   schema: 'fleet.kept-age.v1';
+  readOnly: true;
   worktrees: KeptAgeRow[];
   totals: { under6h: number; from6to24h: number; over24h: number; unknown: number };
 }
@@ -36,7 +37,7 @@ export async function readFleetKeptAge(options: KeptAgeOptions = {}): Promise<Ke
     else if (row.ageHours <= 24) totals.from6to24h++;
     else totals.over24h++;
   }
-  return { schema: 'fleet.kept-age.v1', worktrees, totals };
+  return { schema: 'fleet.kept-age.v1', readOnly: true, worktrees, totals };
 }
 
 const usage = 'Usage: ashlr fleet kept-age [--json]\nList kept worktrees oldest first, using .base modification times. Exactly 6 and 24 hours are in the 6–24 hour band. Missing evidence is unknown.';

@@ -11,6 +11,7 @@ export interface KeptWorktreeReaders {
 }
 export interface KeptWorktreeReport {
   schema: 'fleet.kept-worktrees.v1';
+  readOnly: true;
   jobs: { job: string; ageHours: number | null; state: string; done: boolean }[];
   doneCount: number;
   red: boolean;
@@ -50,7 +51,7 @@ export async function readKeptWorktrees(deps: KeptWorktreeReaders = {}): Promise
     return { job, ageHours, state, done: state === 'MERGED' || state === 'CLOSED' };
   }));
   const doneCount = jobs.filter(job => job.done).length;
-  return { schema: 'fleet.kept-worktrees.v1', jobs, doneCount, red: doneCount >= 10 };
+  return { schema: 'fleet.kept-worktrees.v1', readOnly: true, jobs, doneCount, red: doneCount >= 10 };
 }
 
 const usage = 'Usage: ashlr fleet kept-worktrees [--json]\nRead-only report of kept worktrees: age in hours, latest outcome, and done for MERGED or CLOSED. Red and exit 1 at 10 done worktrees. Unknown ages are null in JSON.';
