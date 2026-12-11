@@ -185,6 +185,47 @@ describe('parseReadyTsv', () => {
     expect(rows.map(r => r.pool)).not.toContain('ashlrai/phantom');
   });
 
+  it('counts lane-open status-first READY rows as unhinted, never dropped', () => {
+    // The tolerant export dialect `fleet sessions` reads — READY job lane
+    // tier repo prompt — puts the lane in the same column the status-first
+    // parked dialect uses. An empty lane cell is lane-open supply: the
+    // generic positional reader used to drop it for naming no lane while
+    // its named-lane twin counted as a row. Malformed rows still drop.
+    const { rows, dropped, invalid, unhinted, unhintedRows } = parseReadyTsv([
+      'READY\tRQ-SF-OPEN\t\twork\tphantom\tprompts/open.md',
+      'READY\tRQ-SF-LANE\tcodex-local\tmid\tweyv\tP1 titled work',
+      'READY\tRQ-SF-BAD\t\twork\tphantom',              // no prompt cell
+      'READY\tnot a job!\t\twork\tphantom\tprompts/x.md', // bad job id
+      'DONE\tRQ-SF-DONE\t\twork\tphantom\tprompts/done.md', // not waiting supply
+      'READY\tRQ-SF-EXTRA\t\tfast\tphantom\tprompts/e.md\twith a trailing cell',
+    ].join('\n'));
+    expect(dropped).toBe(3);
+    expect(invalid).toBe(0);
+    expect(unhinted).toBe(2);
+    expect(unhintedRows).toEqual([
+      { id: 'RQ-SF-OPEN', repo: 'phantom', tier: 'work' },
+      { id: 'RQ-SF-EXTRA', repo: 'phantom', tier: 'fast' },
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: 'RQ-SF-LANE', status: 'READY', pool: 'codex-local', tier: 'mid', repo: 'weyv' });
+  });
+
+  it('dedupes a lane-open status-first READY row against a hinted row for the same job', () => {
+    // uniqueReady keeps the first valid READY occurrence of each job ID in
+    // file order, hinted or lane-open — the same rule the dispatcher open
+    // rows already follow.
+    const { rows, unhinted, unhintedRows } = parseReadyTsv([
+      'READY\tRQ-SF-DUP\t\twork\tphantom\tprompts/open.md',
+      'RQ-SF-DUP\tphantom\tclaude\twork\tprompts/hinted.md',
+      'READY\tRQ-SF-DUP2\tclaude\twork\tphantom\tprompts/hinted-first.md',
+      'READY\tRQ-SF-DUP2\t\twork\tphantom\tprompts/open-second.md',
+    ].join('\n'), null, true);
+    expect(unhinted).toBe(1);
+    expect(unhintedRows).toEqual([{ id: 'RQ-SF-DUP', repo: 'phantom', tier: 'work' }]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: 'RQ-SF-DUP2', status: 'READY', pool: 'claude' });
+  });
+
   it('counts slash-repo dispatcher rows as invalid dead work, never supply', () => {
     // dispatchd's ok-check requires `"/" not in f[1]`: the repo cell names a
     // checkout under ~/Projects/ashlrai, so an owner/name spelling can never
