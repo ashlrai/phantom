@@ -260,8 +260,15 @@ partial journal never passes as the complete pass history. `--since` and
 `--before` window the page on each record's `at` stamp under the same
 `[since, before)` rule `drafts` keeps on `createdAt` — a record whose `at`
 does not parse as a date proves no membership and stays out rather than
-guessing a time. `ashlr_comms_agent_runs` and `fleet_comms_agent_runs`
-accept the same set. With no pass ever completed the journal is
+guessing a time. `--contains` keeps only passes whose `laneReason` or a
+triage summary's scrubbed `summary` line carries the needle as a
+case-insensitive substring under the shared whitespace-collapsed rule —
+the only free-text fields a run record keeps (lane is a routing label and
+the triage/send counts are numbers, never search text), so "which passes
+saw mail about X" or "which pass ran on the deploy lane's reasoning" is
+one filtered read; a record written before `summaries` existed matches on
+its `laneReason` alone. `ashlr_comms_agent_runs` and
+`fleet_comms_agent_runs` accept the same set. With no pass ever completed the journal is
 verified-empty and the page is an honest empty list — `matched` 0 — never
 an error and never a fabricated count, and an unfiltered page's `runs[0]`
 is the same record `status.lastRun` reports.

@@ -2,7 +2,7 @@
  * `phm comms-agent status|run|drafts [--status pending|sent|all] [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--id <draft-id>] [--message-id <inbox-message-id>] [--limit <1..200>] [--json]`.
  * `phm comms-agent inbox [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <n>] [--frame <cli>] [--json]`.
  * `phm comms-agent archive [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <n>] [--json]`.
- * `phm comms-agent runs [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..200>] [--json]`.
+ * `phm comms-agent runs [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..200>] [--json]`.
  * `phm comms-agent sends [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..200>] [--dir <runs>] [--json]`.
  * `phm comms-agent intake --file <path|-> [--dir <runs>] [--json]`.
  * Thin handler. The role, triage, intake and send policy live in src/core/comms-agent/.
@@ -28,7 +28,7 @@ phm comms-agent run [--lanes <lane,lane>] [--dir <runs>] [--json]
 phm comms-agent drafts [--status pending|sent|all] [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--id <draft-id>] [--message-id <inbox-message-id>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--frame <cli>] [--dir <runs>] [--json]
 phm comms-agent inbox [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--frame <cli>] [--dir <runs>] [--json]
 phm comms-agent archive [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--dir <runs>] [--json]
-phm comms-agent runs [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_RUNS_LIMIT_MAX}>] [--dir <runs>] [--json]
+phm comms-agent runs [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_RUNS_LIMIT_MAX}>] [--dir <runs>] [--json]
 phm comms-agent sends [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_SENDS_LIMIT_MAX}>] [--dir <runs>] [--json]
 phm comms-agent intake --file <path|-> [--dir <runs>] [--json]
 The Comms role is under the Leader. The router picks the lane; none is hard-coded.
@@ -138,9 +138,12 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
   // inbox and archive on the feeder's receivedAt stamp, runs on the pass's
   // completion `at`, sends on the send's own `at`. --frame marks either
   // read's page untrusted, so it stays on drafts and inbox — archive is a
-  // journal read like runs and sends and takes no frame. Runs takes only
-  // the window and --limit: every other read filter belongs to a verb whose
-  // records it names. Sends narrows the send-log ledger on the fields a
+  // journal read like runs and sends and takes no frame. Runs narrows the
+  // run journal on the fields a pass record keeps — --contains over the
+  // laneReason and per-message triage summary text, the at window and
+  // --limit — and refuses every record-shaped selector (status,
+  // message-id, class, from, id, transport) and --frame, none of which a
+  // run record carries. Sends narrows the send-log ledger on the fields a
   // send record keeps — transport, recipient (--to exact, --contains
   // partial), the at window and --limit — and refuses the
   // drafts/inbox/archive-only selectors (status, message-id, class, from,
@@ -157,7 +160,7 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
     return usageFail();
   }
   if (verb === 'runs'
-      && [...draftsOnlyFlags, frameFlag, transportFlag, containsFlag, idFlag, classFlag, fromFlag].some(flag => flag.value !== undefined)) {
+      && [...draftsOnlyFlags, frameFlag, transportFlag, idFlag, classFlag, fromFlag].some(flag => flag.value !== undefined)) {
     return usageFail();
   }
   if (verb === 'sends'
@@ -261,6 +264,10 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
     }
   }
   if (verb === 'runs') {
+    if (containsFlag.value !== undefined) {
+      if (containsFlag.value.trim() === '' || containsFlag.value.length > COMMS_DRAFTS_CONTAINS_MAX) return usageFail();
+      runsFilter.contains = containsFlag.value;
+    }
     if (sinceFlag.value !== undefined) {
       const since = parseSince(sinceFlag.value);
       if (since === null) return usageFail();
