@@ -2,7 +2,7 @@
  * fleet_seat_handoffs: the fleet-wide bot-seat handoff plan over the
  * isolated fleet MCP server — the same readSeatHandoffsPlan projection
  * `phm bots handoffs` serves, with the CLI dry-run filters (`seat`,
- * `state`, `pending`, `eligible`, `job`, `key`, `contains`) as its only
+ * `state`, `pending`, `eligible`, `job`, `key`, `repo`, `contains`) as its only
  * arguments. The
  * unified inbox seats source and `phm agents bus work mine`'s seats
  * section share the unfiltered planSeatHandoffs projection;
@@ -96,8 +96,8 @@ describe('fleet_seat_handoffs argument parsing', () => {
   it('accepts an empty argument object and every CLI filter', () => {
     expect(parseFleetSeatHandoffsArgs({})).toEqual({});
     expect(parseFleetSeatHandoffsArgs({
-      seat: 'helper', state: 'draining', pending: true, eligible: true, job: 'RQ-JOB-1', key: 'pr:o/r#20', contains: ' pr:o/r#20 ',
-    })).toEqual({ seat: 'helper', state: 'draining', pending: true, eligible: true, job: 'RQ-JOB-1', key: 'pr:o/r#20', contains: 'pr:o/r#20' });
+      seat: 'helper', state: 'draining', pending: true, eligible: true, job: 'RQ-JOB-1', key: 'pr:o/r#20', repo: 'O/R', contains: ' pr:o/r#20 ',
+    })).toEqual({ seat: 'helper', state: 'draining', pending: true, eligible: true, job: 'RQ-JOB-1', key: 'pr:o/r#20', repo: 'o/r', contains: 'pr:o/r#20' });
     expect(parseFleetSeatHandoffsArgs({ pending: false })).toEqual({ pending: false });
     expect(parseFleetSeatHandoffsArgs({ eligible: false })).toEqual({ eligible: false });
   });
@@ -111,6 +111,7 @@ describe('fleet_seat_handoffs argument parsing', () => {
       { pending: 'yes' }, { pending: 1 }, { eligible: 'yes' }, { eligible: 1 },
       { job: '' }, { job: 'has space' }, { job: 'x'.repeat(129) }, { job: 3 },
       { key: '' }, { key: 'not-a-key' }, { key: 'bogus:thing' }, { key: 3 },
+      { repo: '' }, { repo: 'not-a-repo' }, { repo: 'a/b/c' }, { repo: 3 },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 9 },
     ]) expect(parseFleetSeatHandoffsArgs(bad)).toBeNull();
   });
@@ -216,6 +217,21 @@ describe('fleet_seat_handoffs reader', () => {
       plan: filter => readSeatHandoffsPlan(filter, options),
     });
     expect((byMissedKey as SeatHandoffsPlan).seats).toEqual([]);
+    // --repo narrows records to the repo their claim keys scope to: the
+    // bus-claim ref pr:o/r#20 names o/r and survives while another repo
+    // matches nothing. The reader takes the already-normalized key the
+    // shared parser produces — 'O/R' lowercases to 'o/r' there, never here.
+    const byRepo = await readFleetSeatHandoffs({ repo: 'o/r' }, {
+      plan: filter => readSeatHandoffsPlan(filter, options),
+    });
+    expect((byRepo as SeatHandoffsPlan).seats).toHaveLength(1);
+    expect((byRepo as SeatHandoffsPlan).seats[0]!.handoffs.map(h => h.work.ref)).toEqual(['pr:o/r#20']);
+    expect((byRepo as SeatHandoffsPlan).filter).toEqual({ repo: 'o/r' });
+    const byMissedRepo = await readFleetSeatHandoffs({ repo: 'other/repo' }, {
+      plan: filter => readSeatHandoffsPlan(filter, options),
+    });
+    expect((byMissedRepo as SeatHandoffsPlan).seats).toEqual([]);
+    expect((byMissedRepo as SeatHandoffsPlan).filter).toEqual({ repo: 'other/repo' });
     // Read-only: the plan writes no journal, state file or release.
     expect((await readdir(root)).sort()).toEqual(['seat-state.json', 'seats.json']);
     expect(JSON.parse(await readFile(join(root, 'seat-state.json'), 'utf8'))).toEqual({
@@ -225,7 +241,7 @@ describe('fleet_seat_handoffs reader', () => {
 });
 
 describe('fleet_seat_handoffs MCP tool', () => {
-  it('is advertised read-only beside the bus reads with the seven filter arguments', async () => {
+  it('is advertised read-only beside the bus reads with the eight filter arguments', async () => {
     const client = await connect();
     const { tools } = await client.listTools();
     expect(tools.map(tool => tool.name)).toEqual([...FLEET_MCP_TOOL_NAMES]);
@@ -244,6 +260,7 @@ describe('fleet_seat_handoffs MCP tool', () => {
         eligible: { type: 'boolean' },
         job: { type: 'string' },
         key: { type: 'string' },
+        repo: { type: 'string' },
         contains: { type: 'string' },
       },
       additionalProperties: false,
@@ -254,7 +271,7 @@ describe('fleet_seat_handoffs MCP tool', () => {
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }],
     [{ home: '/tmp' }], [{ limit: 5 }], [{ extra: 1 }], [{ agent: 'x' }],
     [{ seat: 'Bad Seat' }], [{ state: 'paused' }], [{ pending: 'yes' }], [{ eligible: 'yes' }],
-    [{ job: '' }], [{ key: 'not-a-key' }], [{ contains: '   ' }],
+    [{ job: '' }], [{ key: 'not-a-key' }], [{ repo: 'not-a-repo' }], [{ contains: '   ' }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const seatHandoffs = vi.fn();
     const client = await connect({ status: async () => ({}), loop: async () => ({}), seatHandoffs });
@@ -271,8 +288,10 @@ describe('fleet_seat_handoffs MCP tool', () => {
     };
     const seatHandoffs = vi.fn(async () => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), seatHandoffs });
-    const { parsed } = await callSeatHandoffs(client, { seat: 'idler', pending: true, eligible: false });
-    expect(seatHandoffs).toHaveBeenCalledWith({ seat: 'idler', pending: true, eligible: false });
+    const { parsed } = await callSeatHandoffs(client, { seat: 'idler', pending: true, eligible: false, repo: 'O/R' });
+    // repo arrives already normalized to the lowercase key the shared
+    // parser produces — the same value the CLI's --repo validates to.
+    expect(seatHandoffs).toHaveBeenCalledWith({ seat: 'idler', pending: true, eligible: false, repo: 'o/r' });
     expect(parsed).toEqual(payload);
     const seats = parsed.seats as SeatHandoffsPlan['seats'];
     expect(seats[0]).toMatchObject({ seatId: 'idler', state: 'idle', eligible: false, handoffs: [] });

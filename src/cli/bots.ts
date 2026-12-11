@@ -1,4 +1,5 @@
 import { applySeatHandoff, applySeatHandoffs, filterBotSeatsRoster, filterBotSeatsRosterByClaimKey, listSeats, planSeatHandoff, readSeatHandoffsPlan, sendSeatMessage, type SeatState } from '../core/bots/seats.js';
+import { busWorkFeedRepoKey } from '../core/agents/bus-work-feed-read.js';
 import { parseClaimKey } from '../core/agents/bus-v2-schema.js';
 import { explainPhantomBot, listPhantomBots, planPhantomBot, readPhantomBot } from '../core/agents/phantom-bot.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
@@ -7,7 +8,7 @@ import { frameBotSeats, framePhantomBot, framePhantomBotExplain, framePhantomBot
 const VALUE_FLAGS = ['--seat', '--id', '--outcome', '--profile', '--needs', '--min-tier', '--max-tier', '--max-cost-class', '--from', '--to', '--text', '--frame'];
 // `handoffs` alone takes the fleet-plan filters; `--seat` is already a shared
 // value flag, the rest join it only for this verb so no other verb accepts them.
-const HANDOFFS_VALUE_FLAGS = [...VALUE_FLAGS, '--state', '--contains', '--job', '--key'];
+const HANDOFFS_VALUE_FLAGS = [...VALUE_FLAGS, '--state', '--contains', '--job', '--key', '--repo'];
 // `seats` and `handoffs` each take the v2 claim-key filter under their own
 // verdict — roster claims for seats, held-work refs for handoffs; it joins
 // the shared value flags only for these verbs so no other verb accepts it.
@@ -51,7 +52,7 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
   try {
     const [verb, ...args] = argv;
     if (!verb || ['help', '--help', '-h'].includes(verb) || wantsHelp(args)) {
-      out('phm bots list|seats|handoffs [--seat <id>] [--state <active|draining|idle>] [--eligible|--ineligible] [--pending] [--job <id>] [--contains <text>] [--key <claimKey>] [--apply]|handoff --seat <id> [--apply]|show <id>|explain <id>|create --dry-run --id <id> --outcome <text> --profile <id>|message --from <seat> --to <seat|owner> --text <text> [--kind note|context] [--thread <t>] [--ref <r>]... [--reply-to <id>] [--json] [--frame <cli>]'); return 0;
+      out('phm bots list|seats|handoffs [--seat <id>] [--state <active|draining|idle>] [--eligible|--ineligible] [--pending] [--job <id>] [--contains <text>] [--key <claimKey>] [--repo <owner/name>] [--apply]|handoff --seat <id> [--apply]|show <id>|explain <id>|create --dry-run --id <id> --outcome <text> --profile <id>|message --from <seat> --to <seat|owner> --text <text> [--kind note|context] [--thread <t>] [--ref <r>]... [--reply-to <id>] [--json] [--frame <cli>]'); return 0;
     }
     const name = ['show', 'explain'].includes(verb) ? args.shift()! : '';
     // --ref is the one repeatable message flag: collect every occurrence
@@ -92,7 +93,9 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
       framed = cli === undefined ? undefined : frameBotSeats(cli, view);
     } else if (verb === 'handoffs') {
       const filtered = opts['--seat'] !== undefined || opts['--state'] !== undefined ||
-        opts['--pending'] !== undefined || opts['--eligible'] !== undefined || opts['--ineligible'] !== undefined || opts['--job'] !== undefined || opts['--contains'] !== undefined || opts['--key'] !== undefined;
+        opts['--pending'] !== undefined || opts['--eligible'] !== undefined || opts['--ineligible'] !== undefined ||
+        opts['--job'] !== undefined || opts['--contains'] !== undefined || opts['--key'] !== undefined ||
+        opts['--repo'] !== undefined;
       if (opts['--apply']) {
         // A filtered apply would silently skip seats the filter hid — refuse
         // instead of draining a subset the caller may not have meant.
@@ -113,6 +116,10 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
         if (opts['--key'] !== undefined && parseClaimKey(opts['--key']) === undefined) {
           throw new Error('Invalid --key (expected a v2 claim key: repo:, path:, queue: or pr:).');
         }
+        const repo = opts['--repo'] === undefined ? undefined : busWorkFeedRepoKey(opts['--repo']);
+        if (opts['--repo'] !== undefined && repo === undefined) {
+          throw new Error('Invalid --repo (expected an owner/name repo slug).');
+        }
         const plan = await readSeatHandoffsPlan({
           ...(opts['--seat'] === undefined ? {} : { seat: opts['--seat'] }),
           ...(opts['--state'] === undefined ? {} : { state: opts['--state'] as SeatState['state'] }),
@@ -121,6 +128,7 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
           ...(opts['--pending'] === undefined ? {} : { pending: true }),
           ...(opts['--job'] === undefined ? {} : { job: opts['--job'] }),
           ...(opts['--key'] === undefined ? {} : { key: opts['--key'] }),
+          ...(repo === undefined ? {} : { repo }),
           ...(opts['--contains'] === undefined ? {} : { contains: opts['--contains'] }),
         }, { home });
         result = plan;
