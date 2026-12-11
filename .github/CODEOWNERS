@@ -1708,6 +1708,7 @@
 /test/router-gateway.test.ts @masonwyatt23
 /test/router-handoff-outcomes.test.ts @masonwyatt23
 /test/router-hint-block-outcomes.test.ts @masonwyatt23
+/test/router-job-cost-outcomes.test.ts @masonwyatt23
 /test/router-lane-auto-decisions.test.ts @masonwyatt23
 /test/router-lane-outcomes.test.ts @masonwyatt23
 /test/router-lane-override-outcomes.test.ts @masonwyatt23
