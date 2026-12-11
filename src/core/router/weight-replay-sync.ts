@@ -10,8 +10,9 @@
  * but only when a human runs both by hand, and the verdict leaves no
  * record. This module closes that gap on the self-improvement cadence:
  * it folds the same bounded outcome read into a router-eval.v1 dataset,
- * replays the learned weight table, the recorded tune-weights table and
- * the `logged` baseline policy through evaluateRouterPolicy, and appends
+ * replays the learned weight table, the recorded tune-weights table, the
+ * `strict-pool` builtin policy and the `logged` baseline policy through
+ * evaluateRouterPolicy, and appends
  * one `router.weight-replay.v1` row to
  * `<runs>/metrics/router-weight-replay.jsonl`. `phm fleet router-weights`
  * surfaces the newest row as `latest_replay`, so the counterfactual
@@ -185,6 +186,18 @@ export interface WeightReplayRow {
      * parseWeightReplayRow accepts both.
      */
     tune_weights: WeightReplayPolicySlice | null;
+    /**
+     * The `strict-pool` builtin policy replayed through the same
+     * harness — the counterfactual "always honor the queue-assigned
+     * pool" verdict. It differs from `logged` exactly on the jobs the
+     * live router overrode the pool hint for (the lane_override
+     * cohort), so its slice measures what pool-faithful routing would
+     * have scored on the same fold. Rows written before this field
+     * existed lack the key entirely; parseWeightReplayRow accepts
+     * both — the field reads undefined on those rows, never a
+     * fabricated slice.
+     */
+    strict_pool: WeightReplayPolicySlice | null;
   };
   /** The router-weights.jsonl read behind policies.tune_weights. */
   tune_weights: TuneWeightReplayBlock;
@@ -294,6 +307,11 @@ export function buildWeightReplayRow(
     ? evaluateRouterPolicy(dataset, weightsRouterPolicy(tuneTable))
     : null;
 
+  // The strict-pool builtin needs no journal input — it replays the
+  // queue-assigned pool hint on every job — so its slice is always
+  // computed, never null.
+  const strictPoolReport = evaluateRouterPolicy(dataset, builtinRouterPolicy('strict-pool')!);
+
   const sources: Record<string, string> = {
     jobs: read.state,
     eval: read.eval_state,
@@ -342,6 +360,7 @@ export function buildWeightReplayRow(
     weights: slimPolicy('weights', weightsReport),
     logged: slimPolicy('logged', loggedReport),
     tune_weights: tuneWeightsReport === null ? null : slimPolicy('tune-weights', tuneWeightsReport),
+    strict_pool: slimPolicy('strict-pool', strictPoolReport),
     tune_weight_table: tuneTableEntries,
     tune_weights_journal: {
       state: tuneWeights.state,
@@ -377,6 +396,7 @@ export function buildWeightReplayRow(
       weights: slimPolicy('weights', weightsReport),
       logged: slimPolicy('logged', loggedReport),
       tune_weights: tuneWeightsReport === null ? null : slimPolicy('tune-weights', tuneWeightsReport),
+      strict_pool: slimPolicy('strict-pool', strictPoolReport),
     },
     tune_weights: {
       journal: { state: tuneWeights.state, truncated: tuneWeights.truncated },
@@ -435,6 +455,10 @@ export function parseWeightReplayRow(value: unknown): WeightReplayRow | null {
   // carry a policy slice or an explicit null. Anything else is drift.
   const tuneSlice = policies['tune_weights'];
   if (tuneSlice !== undefined && tuneSlice !== null && !isPolicySlice(tuneSlice)) return null;
+  // Same tolerance for the strict-pool slice: pre-field rows lack the
+  // key, new rows always carry a policy slice.
+  const strictSlice = policies['strict_pool'];
+  if (strictSlice !== undefined && strictSlice !== null && !isPolicySlice(strictSlice)) return null;
   // The tune-journal block is evidence detail the validator reads
   // tolerantly — absent or null stays absent, a present non-record is drift.
   const tuneBlock = row['tune_weights'];

@@ -155,6 +155,11 @@ describe('buildWeightReplayRow', () => {
     expect(row.policies.weights.coverage.jobs).toBe(27);
     expect(row.policies.logged.coverage.jobs).toBe(27);
     expect(row.policies.weights.mergeRate.n).toBeGreaterThan(0);
+    // The strict-pool builtin replays on every row — it needs no journal
+    // input, so its slice is never null.
+    expect(row.policies.strict_pool).not.toBeNull();
+    expect(row.policies.strict_pool!.name).toBe('strict-pool');
+    expect(row.policies.strict_pool!.coverage.jobs).toBe(27);
     expect(row.bootstrap.resamples).toBeGreaterThan(0);
     // Source states are recorded, truncated flags empty on a clean read.
     expect(row.sources['jobs']).toBe('read');
@@ -276,6 +281,25 @@ describe('parseWeightReplayRow / scanWeightReplayTail', () => {
     const badBlock = JSON.parse(JSON.stringify(row)) as Record<string, unknown>;
     badBlock['tune_weights'] = 'corrupt';
     expect(parseWeightReplayRow(badBlock)).toBeNull();
+  });
+
+  it('accepts pre-strict-pool rows and rejects drifted strict_pool fields', () => {
+    const row = buildWeightReplayRow(read(), NOW, tuneWeights());
+    const wire = JSON.parse(JSON.stringify(row)) as Record<string, unknown>;
+    // A row written after the tune slice but before strict_pool existed:
+    // policies.strict_pool absent — still valid evidence for dedup.
+    const preStrictPolicies = { ...(wire['policies'] as Record<string, unknown>) };
+    delete preStrictPolicies['strict_pool'];
+    const preStrict: Record<string, unknown> = { ...wire, policies: preStrictPolicies };
+    expect(parseWeightReplayRow(preStrict)).not.toBeNull();
+    // Explicit null stays valid too.
+    const nullSlice = JSON.parse(JSON.stringify(row)) as Record<string, unknown>;
+    (nullSlice['policies'] as Record<string, unknown>)['strict_pool'] = null;
+    expect(parseWeightReplayRow(nullSlice)).not.toBeNull();
+    // Drifted shapes are rejected, never partially trusted.
+    const badSlice = JSON.parse(JSON.stringify(row)) as Record<string, unknown>;
+    (badSlice['policies'] as Record<string, unknown>)['strict_pool'] = { name: 'strict-pool' };
+    expect(parseWeightReplayRow(badSlice)).toBeNull();
   });
 
   it('returns the newest valid row and counts newer garbage', () => {

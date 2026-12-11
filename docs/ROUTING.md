@@ -4604,7 +4604,10 @@ the learned weight table these proposals imply, the recorded
 `router.weights.v1` tune-weights journal table (the newest multipliers
 `readTuneWeightTable` folds for the tune-weights shadow policy, rescaled
 `0.5 * weight` into the eval table's `[0, 1]` space so multiplier `1.0`
-sits at the neutral `0.5`) and the `logged` baseline policy through the
+sits at the neutral `0.5`), the `strict-pool` builtin policy (the
+counterfactual "always honor the queue-assigned pool" verdict — it
+differs from `logged` exactly on the jobs the live router overrode the
+pool hint for) and the `logged` baseline policy through the
 eval harness, and appends one `router.weight-replay.v1` row to
 `<runs>/metrics/router-weight-replay.jsonl`.
 Each row records the dataset fold (job count, outcome mix, content sha),
