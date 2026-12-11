@@ -17,6 +17,7 @@ import {
 } from '../src/core/improve/experiments.js';
 import {
   canonicalPolicyDocument,
+  experimentArmPolicyMap,
   experimentPolicyResolution,
   POLICY_DOCUMENT_CONTENT_MAX_BYTES,
   POLICY_DOCUMENT_SCHEMA,
@@ -256,6 +257,80 @@ describe('experimentPolicyResolution', () => {
     const missing = experimentPolicyResolution('exp-policy-1', { dir: join(root, 'empty') });
     expect(missing.ok).toBe(false);
     if (!missing.ok) expect(missing.reason).toBe('journal-missing');
+  });
+});
+
+describe('experimentArmPolicyMap', () => {
+  function record(id: string, baseDigest: string, candDigest: string): Record<string, unknown> {
+    return {
+      schema: 'improve.experiment.v1',
+      id,
+      ownerScope: 'phantom-fleet',
+      dataClass: 'public',
+      kind: 'routing',
+      state: 'proposed',
+      base: { headSha: H('a'), policyDigest: baseDigest },
+      candidate: { headSha: H('b'), policyDigest: candDigest, author: 'candidate-writer' },
+      eval: { datasetDigest: null, verifierDigest: null, reportId: null },
+      metric: { name: 'merge-rate', direction: 'increase', predictedDelta: 0.05 },
+      allocation: { candidatePermille: 0, holdoutPermille: 100, minCompletedPerArm: 40, canaryPermille: 50, expandedPermille: 900 },
+      outcome: { observedDelta: null, reason: null },
+    };
+  }
+
+  it('reports a missing journal as a clean empty map', () => {
+    const res = experimentArmPolicyMap({ dir });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.map.schema).toBe('improve.experiment-arm-policy-map.v1');
+    expect(res.map.journal.state).toBe('missing');
+    expect(res.map.experiments).toEqual({});
+  });
+
+  it('resolves every journaled experiment against the store in one read', () => {
+    const baseDoc = canonicalPolicyDocument(doc({ surface: 'base.weights' }))!;
+    const candDoc = canonicalPolicyDocument(doc({ surface: 'cand.weights', kind: 'prompt' }))!;
+    const basePut = putPolicyDocument(baseDoc, { dir });
+    const candPut = putPolicyDocument(candDoc, { dir });
+    expect(basePut.ok && candPut.ok).toBe(true);
+    if (!basePut.ok || !candPut.ok) return;
+
+    registerExperiment(experimentJournalPath(dir), record('exp-map-1', basePut.digest, candPut.digest));
+    registerExperiment(experimentJournalPath(dir), record('exp-map-2', D('7'), D('8')));
+
+    const res = experimentArmPolicyMap({ dir });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.map.journal.state).toBe('read');
+    expect(res.map.store.state).toBe('read');
+    expect(res.map.store.corrupt).toBe(0);
+    const one = res.map.experiments['exp-map-1'];
+    expect(one?.base.state).toBe('stored');
+    expect(one?.base.surface).toBe('base.weights');
+    expect(one?.candidate.state).toBe('stored');
+    expect(one?.candidate.kind).toBe('prompt');
+    const two = res.map.experiments['exp-map-2'];
+    expect(two?.base.state).toBe('missing');
+    expect(two?.candidate.state).toBe('missing');
+  });
+
+  it('leaves arms unknown when the store cannot be enumerated', () => {
+    registerExperiment(experimentJournalPath(dir), record('exp-map-3', D('1'), D('2')));
+    // No policy documents published: the store file is absent.
+    const res = experimentArmPolicyMap({ dir });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.map.store.state).toBe('missing');
+    expect(res.map.experiments['exp-map-3']?.base.state).toBe('unknown');
+    expect(res.map.experiments['exp-map-3']?.candidate.state).toBe('unknown');
+  });
+
+  it('refuses a non-readable journal rather than guessing arm policies', () => {
+    const journalPath = experimentJournalPath(dir);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(journalPath, 'not-json\n');
+    const res = experimentArmPolicyMap({ dir });
+    expect(res.ok).toBe(false);
   });
 });
 
