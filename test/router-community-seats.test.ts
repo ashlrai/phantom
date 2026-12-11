@@ -310,6 +310,35 @@ describe('foldCommunitySeats', () => {
     expect(seats.find(s => s.agent === 'cursor')?.durability).toEqual({ resolved: 0, rate: null, ci95: null });
   });
 
+  it('never counts a non-default-base merge as kept — its standing is unverifiable', () => {
+    const seats = foldCommunitySeats([
+      // #1 merged into a feature branch: recorded baseIsDefault false, so
+      // the default-branch revert ledger cannot verify its standing — the
+      // journaled 'no' tallies unknown, never kept, and leaves durability's
+      // resolved denominator.
+      row('acme/widgets', 1, 'no', 'devin', daysAgo(2), { baseRefName: 'feature/parent', baseIsDefault: false }),
+      // #2 is the same non-default merge carrying a standing revert — the
+      // positive default-branch match still counts reverted.
+      row('acme/widgets', 2, 'yes', 'devin', daysAgo(3), { baseRefName: 'feature/parent', baseIsDefault: false }),
+      // #3 merged into the default branch: 'no' is verifiable kept evidence.
+      row('acme/widgets', 3, 'no', 'devin', daysAgo(4), { baseRefName: 'master', baseIsDefault: true }),
+      // #4's default-branch read failed (baseIsDefault null): absent
+      // evidence never reclassifies the journaled verdict — 'no' stays kept.
+      row('acme/widgets', 4, 'no', 'devin', daysAgo(5), { baseRefName: 'master', baseIsDefault: null }),
+      // cursor's only merge is non-default: prs counts it, durability sees
+      // no resolved merge and reports honest nulls.
+      row('acme/other', 5, 'no', 'cursor', daysAgo(6), { baseRefName: 'release/1.2', baseIsDefault: false }),
+    ], [], opts);
+    expect(seats.find(s => s.agent === 'devin')).toMatchObject({
+      prs: 4, reverted: 1, kept: 2, unknown: 1,
+      durability: seatDur(2, 1),
+    });
+    expect(seats.find(s => s.agent === 'cursor')).toMatchObject({
+      prs: 1, reverted: 0, kept: 0, unknown: 1,
+      durability: { resolved: 0, rate: null, ci95: null },
+    });
+  });
+
   it('windows on mergedAt and never counts merges stamped past the future skew', () => {
     const seats = foldCommunitySeats([
       row('acme/widgets', 1, 'yes', 'devin', daysAgo(COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS + 1)),
@@ -511,6 +540,20 @@ describe('foldCommunityAreas', () => {
       // src/core: 3 merges (1 kept devin#1? no — #1 kept? verdict 'no' = kept) ...
       { area: 'src/core', agents: 2, prs: 3, kept: 2, reverted: 1, unknown: 0, closed: 1 },
       { area: 'docs', agents: 2, prs: 2, kept: 1, reverted: 0, unknown: 1, closed: 0 },
+    ]);
+  });
+
+  it('applies the same non-default-base rule — a feature-branch merge tallies unknown, never kept', () => {
+    const tally = foldCommunityAreas([
+      // #1 'no' on a recorded non-default base → unknown; #2 'no' on the
+      // default branch → kept; #3 'yes' non-default → reverted stands.
+      row('acme/widgets', 1, 'no', 'devin', daysAgo(2), { areas: ['src/core'], baseRefName: 'feature/parent', baseIsDefault: false }),
+      row('acme/widgets', 2, 'no', 'devin', daysAgo(3), { areas: ['src/core'], baseRefName: 'master', baseIsDefault: true }),
+      row('acme/other', 3, 'yes', 'cursor', daysAgo(4), { areas: ['docs'], baseRefName: 'release/1.2', baseIsDefault: false }),
+    ], [], opts);
+    expect(tally.cells).toEqual([
+      { area: 'src/core', agents: 1, prs: 2, kept: 1, reverted: 0, unknown: 1, closed: 0 },
+      { area: 'docs', agents: 1, prs: 1, kept: 0, reverted: 1, unknown: 0, closed: 0 },
     ]);
   });
 

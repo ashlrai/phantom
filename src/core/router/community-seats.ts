@@ -42,6 +42,17 @@
  *   - 'unknown' never counts as held or reverted. A revert verdict is
  *     'yes' only when the standing revert ledger positively matched the
  *     PR; 'unknown' tallies separately and never moves a rate.
+ *   - Production-ref evidence gates 'kept'. The standing revert ledger
+ *     scans default-branch history only, so a merge's held/reverted
+ *     verdict is verifiable only when the journaled `baseIsDefault`
+ *     records the merge targeted the repo's default branch. A row
+ *     journaled `baseIsDefault: false` — recorded evidence it merged
+ *     into a non-default branch — tallies `unknown`: the merge is real
+ *     and still counts in `prs`, but its standing is unverifiable,
+ *     never a guessed held. `baseIsDefault: null` (the sync's
+ *     default-branch read failed or the row predates the field) keeps
+ *     the journaled verdict — absent evidence never reclassifies
+ *     recorded evidence, the same rule every other null field keeps.
  *   - Latency, review and CI evidence stay honest. `ttm_known` counts
  *     only merges whose journaled `createdAt` parses at or before
  *     `mergedAt`; `reviews_known` counts only rows carrying a journaled
@@ -164,9 +175,19 @@ export interface CommunitySeatOutcome {
   prs: number;
   /** Merges carrying a standing revert verdict ('yes'). */
   reverted: number;
-  /** Merges standing without a revert verdict ('no'). */
+  /**
+   * Merges standing without a revert verdict ('no') whose journaled
+   * `baseIsDefault` is not false — a positively-recorded non-default
+   * merge's 'no' is unverifiable (the revert ledger scans
+   * default-branch history only) and tallies `unknown` instead.
+   */
   kept: number;
-  /** Merges whose revert verdict the ledger could not support ('unknown'). */
+  /**
+   * Merges whose standing verdict is unverifiable — the journaled
+   * revert verdict read 'unknown', or `baseIsDefault === false`
+   * recorded the merge targeted a non-default branch. Tallied, never
+   * toward kept or reverted.
+   */
   unknown: number;
   /**
    * Merge durability over the seat's resolved outside merges, comparable to
@@ -301,11 +322,11 @@ export interface CommunityAreaOutcome {
    * across cells can sum past the seats' merge total.
    */
   prs: number;
-  /** Merges touching the area carrying a standing 'no' revert verdict. */
+  /** Merges touching the area standing without a revert verdict ('no') whose journaled `baseIsDefault` is not false — a non-default-base merge's 'no' is unverifiable and tallies `unknown`. */
   kept: number;
   /** Merges touching the area carrying a standing 'yes' revert verdict. */
   reverted: number;
-  /** Merges touching the area whose revert verdict stayed 'unknown' — tallied, never toward kept or reverted. */
+  /** Merges touching the area whose standing verdict is unverifiable — journaled 'unknown', or `baseIsDefault === false` recorded a non-default base the default-branch revert ledger cannot verify. */
   unknown: number;
   /**
    * Non-superseded in-window closures touching the area — the same
@@ -382,7 +403,10 @@ const createdMs = (row: { createdAt: string | null }): number => (row.createdAt 
  * start or past the evaluation time plus the future-skew tolerance,
  * which is corrupt evidence that never reaches a cell; rows whose
  * mergedAt/closedAt does not parse are skipped the same way. 'unknown'
- * verdicts tally as context and never toward kept or reverted.
+ * verdicts tally as context and never toward kept or reverted, and a
+ * merge journaled `baseIsDefault: false` joins them — recorded evidence
+ * it targeted a non-default branch leaves its 'no' verdict unverifiable
+ * against the default-branch revert ledger, so it can never claim kept.
  * Open→merge and open→close minutes count only when both stamps parse
  * and the PR did not "open" after the event; review tallies count only
  * rows carrying a journaled reviews object. A closure superseded by a
@@ -443,7 +467,7 @@ export function foldCommunitySeats(
     cell.repos.add(row.repo);
     if (row.model !== null) cell.models.add(row.model);
     if (row.reverted === 'yes') cell.reverted += 1;
-    else if (row.reverted === 'unknown') cell.unknown += 1;
+    else if (row.reverted === 'unknown' || row.baseIsDefault === false) cell.unknown += 1;
     else cell.kept += 1;
     const openedMs = createdMs(row);
     if (Number.isFinite(openedMs) && openedMs <= mergedAtMs) {
@@ -568,7 +592,8 @@ export function foldCommunitySeats(
 /**
  * Pure: fold the same in-window merge and closure cohort
  * `foldCommunitySeats` counts into per-area tallies over the journaled
- * `areas` labels. The window bounds, the future-skew tolerance and the
+ * `areas` labels. The window bounds, the future-skew tolerance, the
+ * `baseIsDefault === false` unverifiable-standing rule and the
  * closure supersede rule are the seat fold's own — an area cell can
  * never see evidence the seat rows did not. A submission's `areas`
  * list is already parser-validated (PR_AREA_PATTERN, PR_AREAS_MAX);
@@ -620,7 +645,7 @@ export function foldCommunityAreas(
         cell.agents.add(row.agent);
         cell.prs += 1;
         if (row.reverted === 'yes') cell.reverted += 1;
-        else if (row.reverted === 'unknown') cell.unknown += 1;
+        else if (row.reverted === 'unknown' || row.baseIsDefault === false) cell.unknown += 1;
         else cell.kept += 1;
       }
     });
