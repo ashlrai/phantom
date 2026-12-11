@@ -150,6 +150,22 @@ function lastOutboundAcross(facts: ChannelFacts, channel: ReceiverChannel, dedic
   return receipt !== null && Date.parse(receipt) > Date.parse(dedicated) ? receipt : dedicated;
 }
 
+/**
+ * The channel's queued-outbound count — the same `pendingOutbound` the
+ * status rollup (`phm channels status`) measures, joined here so the
+ * overview answers "is anything waiting to go out" without a second read.
+ * Slack is the one receiver channel outside INBOUND_CHANNELS: its bridge
+ * journals send outcomes rather than holding a send queue, so no status
+ * row measures queued outbound for it — null, never a guessed 0 or an
+ * 'unknown' for a store that does not exist. A missing status row (a kind
+ * the rollup does not cover) reports null the same way; a row whose own
+ * count could not be read keeps its 'unknown'.
+ */
+function pendingOutboundFor(facts: ChannelFacts, channel: ReceiverChannel): Unknowable<number> | null {
+  if (channel === 'slack') return null;
+  return facts.status.channels.find((r) => r.kind === channel)?.pendingOutbound ?? null;
+}
+
 function within24h(times: Unknowable<string[]>, nowMs: number, parse: (t: string) => number = Date.parse): Unknowable<number> {
   if (times === 'unknown') return 'unknown';
   return times.filter((t) => { const ms = parse(t); return Number.isFinite(ms) && ms <= nowMs && nowMs - ms < DAY_MS; }).length;
@@ -255,6 +271,7 @@ function relayRow(channel: ChannelName, facts: ChannelFacts, nowMs: number): Cha
     messages24h: within24h(relay.inbound, nowMs),
     ...(relay24hIsFloor(relay.inbound, relay.inboundOmitted, nowMs) ? { messages24hFloor: true as const } : {}),
     verifiedSenders: facts.verified[channel],
+    pendingOutbound: pendingOutboundFor(facts, channel),
     address: maskAddress(facts.addresses[channel]),
     next: plain(next),
     // Slack and iMessage are both inside the receipts vocabulary, so a
@@ -292,7 +309,7 @@ export function buildChannelsOverview(facts: ChannelFacts): ChannelsOverview {
       rows.push({
         channel, label: LABELS[channel], state: 'unknown', reason: 'no status reader for this channel',
         lastInboundAt: 'unknown', lastOutboundAt: 'unknown', messages24h: 'unknown', verifiedSenders: 'unknown',
-        address: null, next: null,
+        pendingOutbound: null, address: null, next: null,
       });
       continue;
     }
@@ -336,6 +353,7 @@ export function buildChannelsOverview(facts: ChannelFacts): ChannelsOverview {
       ...(facts.outboundReceiptsPartial === true && isDeliveryReceiptChannel(channel)
         ? { lastOutboundReceiptsPartial: true as const } : {}),
       verifiedSenders,
+      pendingOutbound: pendingOutboundFor(facts, channel),
       address: maskAddress(facts.addresses[channel]),
       next: state === 'connected' ? null : plain(nextStep ?? row.next ?? null),
     });

@@ -111,12 +111,15 @@ export async function cmdChannelsOverview(args: string[], reader?: ChannelsReade
     return 0;
   }
   const now = Date.parse(overview.at);
-  const head = ['channel', 'state', 'last in', 'last out', '24h', 'verified', 'address'];
+  const head = ['channel', 'state', 'last in', 'last out', 'pending', '24h', 'verified', 'address'];
   const body = overview.channels.map((row) => [
     row.label,
     row.state === 'unknown' && row.reason ? `unknown: ${row.reason}` : STATE_WORDS[row.state],
     when(row.lastInboundAt, now),
     when(row.lastOutboundAt, now),
+    // Queued outbound work — the status rollup's count; '-' where no
+    // queued-outbound store is measured (Slack), 'unknown' when unreadable.
+    row.pendingOutbound === null ? '-' : cell(row.pendingOutbound),
     // A floor count reads "≥n" — never a complete total passed off as fact.
     row.messages24hFloor === true && typeof row.messages24h === 'number' ? `≥${row.messages24h}` : cell(row.messages24h),
     row.verifiedSenders === null ? '-' : cell(row.verifiedSenders),

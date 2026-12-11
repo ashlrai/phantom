@@ -43,6 +43,14 @@ export interface ChannelOverviewRow {
   lastOutboundReceiptsPartial?: true;
   /** Senders the channel has verified; null for local channels with no sender check. */
   verifiedSenders: Unknowable<number> | null;
+  /** Outbound work still queued on the channel's send path — the same
+   * `pendingOutbound` read `phm channels status` reports, so a nonzero
+   * count here is work waiting to go out, not a message already sent.
+   * 'unknown' when the queued-outbound store exists but could not be read.
+   * null only for Slack: its bridge journals send outcomes rather than
+   * holding a send queue, so the status rollup measures no queued-outbound
+   * store for it — the local pull channels still report their measured 0. */
+  pendingOutbound: Unknowable<number> | null;
   /** The channel's address, masked (last 4 characters at most); null when none is configured. */
   address: string | null;
   /** The one plain next step; null when connected. */

@@ -107,7 +107,11 @@ verification — the page source is the channel label.
 Telegram, iMessage, mobile, the desktop app, the Phantom page, the terminal
 and Slack. Each row says `connected`, `not set up`, `failing` or
 `unknown: <reason>`, when the channel last carried a message in and out, how
-many messages arrived in the last 24 h, how many senders are verified, the
+many messages arrived in the last 24 h, how many sends are still queued on
+the channel's outbound path (`pending` — the same `pendingOutbound` count
+`phm channels status` reports; `-` on Slack, whose bridge journals send
+outcomes rather than holding a send queue, and `unknown` when the queued
+store cannot be read), how many senders are verified, the
 channel's address (masked to its last four characters) and, when it is not
 connected, the one next step. Failing channels come first.
 
@@ -163,7 +167,12 @@ are never floored by the inbox tail. Their bounded inbound projections can
 still omit observations of their own — a Slack journal or iMessage ack read
 that dropped rows the retained window cannot prove outside the 24 h span
 marks the row `messages24hFloor: true` the same way, while a retained
-observation that already predates the window keeps the count exact.
+observation that already predates the window keeps the count exact. Each
+row also carries `pendingOutbound` in `--json` — the queued-outbound count
+`phm channels status` measures for that channel, `null` on Slack alone
+(its bridge journals send outcomes, it holds no send queue) and `'unknown'`
+when the queued store cannot be read — so the one-glance matrix answers
+"is anything waiting to go out" without a second command.
 
 ## Setup and status from the CLI
 
