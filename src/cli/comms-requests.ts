@@ -14,6 +14,7 @@ import {
   COMMS_REQUESTS_CONTAINS_MAX,
   COMMS_REQUESTS_VIEW_LIMIT_DEFAULT,
   COMMS_REQUESTS_VIEW_LIMIT_MAX,
+  pendingSendFailures,
   readCommsRequestsView,
   type CommsRequest,
   type CommsRequestsQuery,
@@ -104,6 +105,15 @@ function requestLines(r: CommsRequest): string[] {
   const options = Array.isArray(r.options) ? r.options.filter((o): o is string => typeof o === 'string') : [];
   if (options.length > 0) lines.push(`         options: ${options.map((o, i) => `${i + 1}. ${o}`).join('  ')}`);
   if (typeof r.sentAt === 'string') lines.push(`         sent ${r.sentAt}`);
+  // A pending request the transport keeps rejecting carries the live
+  // sendFailures count `noteSendFailure` records — it is still queued, but
+  // not merely waiting: each rejection counts toward the expiry budget, so
+  // the count lists here (and in the unified inbox) rather than staying
+  // visible only in --json. Resolved rows' counts are history and stay off.
+  const sendFailures = pendingSendFailures(r);
+  if (sendFailures > 0) {
+    lines.push(`         send failed ${sendFailures} ${sendFailures === 1 ? 'time' : 'times'} — still pending, expires at the send-failure budget`);
+  }
   if (r.status === 'answered') {
     const answer = typeof r.answerText === 'string' && r.answerText !== ''
       ? `"${r.answerText}"${typeof r.answerIndex === 'number' && r.answerIndex >= 0 ? ` (option ${r.answerIndex + 1})` : ''}`

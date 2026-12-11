@@ -2117,7 +2117,7 @@ import { readOwnerPairPending, type OwnerPairPendingRead } from './owner-pair-pe
 import { readOwnerReplyLedger, type OwnerReplyLedgerRead } from './owner-reply-ledger.js';
 import { readInboxAcks, type InboxAcksRead } from '../fleet/inbox-acks-read.js';
 import { inboxEntryMs } from '../fleet/inbox-ack-match.js';
-import { commsRequestAgeStartMs, commsRequestTtlMs, DEFAULT_REQUEST_TTL_HOURS, readCommsRequests, type CommsRequest, type CommsRequestsRead } from './requests.js';
+import { commsRequestAgeStartMs, commsRequestTtlMs, DEFAULT_REQUEST_TTL_HOURS, pendingSendFailures, readCommsRequests, type CommsRequest, type CommsRequestsRead } from './requests.js';
 import { probePauseState, type PauseProbe } from './pause.js';
 import { devinConsumptionConnectionUnconfirmed, readDevinTaskInventory, type DevinTaskInventory } from '../devin/store.js';
 import { DEVIN_ATTENTION_TASK_LIMIT, devinTaskAttentionItems } from '../devin/task-attention.js';
@@ -6838,6 +6838,7 @@ function requestItems(read: typeof readCommsRequests, now: () => number, ttlOver
     const sent = r.status === 'sent';
     const start = commsRequestAgeStartMs(r);
     const timed = Number.isFinite(start);
+    const sendFailures = pendingSendFailures(r);
     const act = ['phm comms status'];
     const proposalId = r.meta?.['proposalId'];
     if (typeof proposalId === 'string' && PROPOSAL_ID.test(proposalId)) act.push(`phm inbox show ${proposalId}`);
@@ -6849,7 +6850,13 @@ function requestItems(read: typeof readCommsRequests, now: () => number, ttlOver
       // Until Mason answers or it expires, a sent request holds the question slot.
       blocking: sent,
       title: oneLine(r.text, TITLE_MAX) || `comms ${r.type} ${r.id.slice(0, 8)}`,
+      // A pending request the transport keeps rejecting is not merely queued:
+      // `noteSendFailure` counts each rejection and expires it at the dispatch
+      // budget, so the live count lists beside 'queued' — a 'sent' row's count
+      // is resolved history and never shows (pendingSendFailures gates on
+      // status 'pending').
       detail: cap(`${r.type} · ${r.kind} · ${sent ? 'awaiting reply' : 'queued'}` +
+        (sendFailures > 0 ? ` · send failed ${sendFailures} ${sendFailures === 1 ? 'time' : 'times'}` : '') +
         (r.options.length > 0 ? ` · ${r.options.length} option${r.options.length === 1 ? '' : 's'}` : '') +
         (timed ? ` · waiting ${plainAge(nowMs - start)}` : ''), DETAIL_MAX),
       since: timed ? new Date(start).toISOString() : null,

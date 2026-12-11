@@ -372,6 +372,24 @@ export function readCommsRequestsView(query: CommsRequestsQuery | undefined, lim
   };
 }
 
+/**
+ * The live send-failure count a still-pending request carries, or 0.
+ * `noteSendFailure` increments `sendFailures` on each rejected send of a
+ * pending request and expires it once the count reaches the dispatch
+ * budget, so a positive count on a `pending` row is the only state where
+ * the transport is actively refusing delivery right now — a `sent`,
+ * `answered` or `expired` row's count is resolved history (an expiry
+ * already records it in `expiredReason`). A malformed value (non-number,
+ * non-finite, non-positive) reads as 0: unknown stays unknown, never an
+ * invented failure count. Every human surface that renders a pending
+ * request reads this one rule so they cannot disagree.
+ */
+export function pendingSendFailures(r: CommsRequest): number {
+  if (r === null || typeof r !== 'object' || r.status !== 'pending') return 0;
+  const n = r.sendFailures;
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
 /** Mark a request as sent (in-flight, awaiting reply). */
 export function markSent(id: string): void {
   try {

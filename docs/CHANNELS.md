@@ -881,7 +881,10 @@ outstanding slot Mason's numbered reply or button tap resolves and lists as a
 blocking warn, a pending one is queued behind it — and a pending request the
 transport keeps rejecting is expired after a bounded send-failure budget
 (`send failed N times`) rather than holding the report batch or the question
-slot for the whole TTL, an expired row that provably never reached Mason
+slot for the whole TTL, its live `sendFailures` count listing beside `queued`
+on the inbox item and as a `send failed N times — still pending` line on
+`phm comms requests` so a rejection-in-progress never reads as merely queued,
+an expired row that provably never reached Mason
 listing as undelivered work inside a seven-day freshness window; informational
 reports never await a reply and never list, and `expiresAt` is the real TTL
 deadline `expireStaleRequests` applies; the store read is a bounded newest tail, so a

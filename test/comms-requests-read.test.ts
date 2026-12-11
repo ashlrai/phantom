@@ -357,6 +357,24 @@ describe('phm comms requests', () => {
     expect(text).toContain('2 requests');
   });
 
+  it('shows the live send-failure count on a pending request only', async () => {
+    seed([
+      { id: 'req-failing', status: 'pending', sendFailures: 2, createdAt: iso(NOW - 500) },
+      { id: 'req-clean', status: 'pending', createdAt: iso(NOW - 400) },
+      // Resolved rows keep sendFailures as history — a sent row delivered and
+      // an expired row already records the count in expiredReason, so neither
+      // repeats the live "still pending" line.
+      { id: 'req-sentfail', status: 'sent', sendFailures: 4, sentAt: iso(NOW - 300), createdAt: iso(NOW - 350) },
+      { id: 'req-expired', status: 'expired', sendFailures: 3, expiredAt: iso(NOW - 200),
+        expiredReason: 'send failed 3 times', createdAt: iso(NOW - 250) },
+    ]);
+    const { code, out } = await run([]);
+    expect(code).toBe(0);
+    const pendingLines = out.join('\n').split('\n').filter((l) => l.includes('still pending'));
+    expect(pendingLines).toHaveLength(1);
+    expect(pendingLines[0]).toContain('send failed 2 times');
+  });
+
   it('refuses bad usage with exit 2', async () => {
     seed([{ id: 'req-1', status: 'pending' }]);
     for (const args of [
