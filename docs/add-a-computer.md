@@ -57,11 +57,16 @@ then advertises those lanes plus any local-model caps. The join reply names
 the detected set under `autoCaps` in `--json` and in a plain-words line in
 text mode; a probe that finds no sign-ins reports `autoCaps: []` and says so,
 since the node then advertises no sign-in lanes. A provider CLI that is
-installed but not signed in never reaches `autoCaps`, so the reply names it
-under `providerSignIn` in `--json` (`signed-out` when the CLI's own status
-check refuses, `unknown` when the check could not complete) and in a
-plain-words line with the lane's login command — the most common
-first-run gap is a CLI installed but never logged in. `gh` is not a
+installed but not signed in — or not installed at all — never reaches
+`autoCaps`, so the reply names it under `providerSignIn` in `--json`
+(`signed-out` when the CLI's own status check refuses, `unknown` when the
+check could not complete, `absent` when no allowlisted binary exists — the
+install gap, whose fix names the provider's login command for after the
+install) and in a plain-words line with the lane's login command — the most
+common first-run gap is a CLI installed but never logged in. One exception
+keeps the reply to one fact per line: an absent provider the advertised
+caps already claim (a `claude` or `pack:claude-file` cap) stays with
+`unverifiedCaps`, which names that missing binary. `gh` is not a
 provider lane, so it never appears under `providerSignIn`: its skipped
 verdict is named separately under `ghSignIn` below. Sign in to a provider CLI
 or `gh` and join again, or pass `--caps` to choose the advertisement
@@ -71,9 +76,11 @@ capability is refused: omit the flag to auto-detect or name at least one.
 One check still runs on an explicit list: when it names a provider lane —
 `codex`, `claude` or a provider pack cap such as `pack:codex-file`, which
 executes that provider's CLI — the join pays the same per-provider sign-in
-probe once and reports a failed or unverifiable check under `providerSignIn`
-exactly as a bare join does, since the cap would otherwise advertise a lane
-whose CLI cannot serve. A `--caps` naming no provider lane pays nothing.
+probe once and reports a failed, unverifiable or unclaimed-absent check
+under `providerSignIn` exactly as a bare join does, since the cap would
+otherwise advertise a lane whose CLI cannot serve; an absent provider the
+list itself claims stays with `unverifiedCaps` instead. A `--caps` naming
+no provider lane pays nothing.
 The bare join also reports `installedClis` in `--json` (and names them in
 text mode): the community agent CLIs whose binaries are installed on this
 computer — `aider`, `gemini`, `copilot`, `goose`, `droid` and the other

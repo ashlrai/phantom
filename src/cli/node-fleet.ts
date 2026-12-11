@@ -843,19 +843,30 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       lines.push(`  ${joinHintCommand(String(out['nodeId']), { owners, caps: all,
         ...(joinSlots === undefined ? {} : { slots: joinSlots }) }, { watch: true })}`);
     }
-    // A provider CLI installed but not signed in is named with its verdict
-    // and login fix: on a bare join it never reached autoCaps — the probe
-    // dropped it silently, so name it before "no sign-ins detected" reads as
-    // "nothing installed"; on an explicit --caps naming a provider lane the
-    // cap may already advertise a CLI that cannot serve, so the fix is the
-    // login itself rather than another join. 'signed-out' is the CLI's own
-    // refusal; 'unknown' is a check that could not complete — never a
-    // verdict. Either way caps are advertised at join time only, so a
-    // provider the advertisement does not claim still gets the re-join hint.
+    // A provider CLI whose sign-in state needs a fix is named with its
+    // verdict and fix: on a bare join every non-ok provider never reached
+    // autoCaps — the probe dropped it silently, so name it before "no
+    // sign-ins detected" reads as "nothing installed"; on an explicit
+    // --caps naming a provider lane the cap may already advertise a CLI
+    // that cannot serve, so the fix is the login itself rather than
+    // another join. 'signed-out' is the CLI's own refusal; 'unknown' is a
+    // check that could not complete — never a verdict; 'absent' is no
+    // allowlisted binary — the install gap, whose fix names the provider's
+    // login command for after the install. Either way caps are advertised
+    // at join time only, so a provider the advertisement does not claim
+    // still gets the re-join hint. An absent provider the caps DO claim
+    // never reaches the map — unverifiedCliCaps already named that missing
+    // binary — so 'absent' here always means unclaimed.
     const providerSignIn = out['providerSignIn'] as Record<string, string> | undefined;
     if (providerSignIn !== undefined) {
       for (const [provider, verdict] of Object.entries(providerSignIn)) {
         const login = (PROVIDER_LOGIN_COMMANDS as Readonly<Record<string, string>>)[provider] ?? `${provider} login`;
+        if (verdict === 'absent') {
+          lines.push(auto === undefined
+            ? `${provider} is not installed on this machine — install it, run \`${login}\`, then re-join with --caps naming it to advertise its lane.`
+            : `${provider} is not installed on this machine — install it, run \`${login}\` and join again so its lane is advertised.`);
+          continue;
+        }
         if (auto === undefined) {
           const claimed = caps.some(cap => providerLaneCap(cap) === provider);
           if (verdict === 'signed-out') {
@@ -2246,20 +2257,32 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         // operator's complete advertisement choice.
         if (localLaneInit !== null) out['localLaneInit'] = localLaneInit;
       }
-      // A provider CLI that is installed but whose sign-in check did not
-      // pass is named with its verdict: 'signed-out' is the CLI's own
-      // refusal (its login command fixes it), 'unknown' a check that could
-      // not complete — never a verdict. On a bare join the lane probe
-      // dropped it from autoCaps, so "no sign-ins detected" would otherwise
-      // read as "nothing installed"; on an explicit --caps naming a provider
-      // lane the same check ran once at join and the cap may already
-      // advertise a CLI that cannot serve. Providers with no allowlisted
-      // binary stay unlisted — 'absent' never reaches this list, and
-      // unverifiedCliCaps names the missing binary on explicit joins — and
-      // 'ok' providers need no line.
+      // A provider CLI whose sign-in state needs a fix is named with its
+      // verdict: 'signed-out' is the CLI's own refusal (its login command
+      // fixes it), 'unknown' a check that could not complete — never a
+      // verdict — and 'absent' no allowlisted binary at all, the install
+      // gap ghSignIn's 'absent' and contributor status's providerSignIn
+      // already name. On a bare join the lane probe dropped every non-ok
+      // provider from autoCaps, so "no sign-ins detected" would otherwise
+      // read as "nothing installed"; on an explicit --caps naming a
+      // provider lane the same check ran once at join and the cap may
+      // already advertise a CLI that cannot serve. 'ok' providers need no
+      // line — they are the autoCaps. One exception keeps the reply to one
+      // fact per line: an absent provider the advertisement already claims
+      // (a `claude` or `pack:claude-file` cap) stays with unverifiedCliCaps,
+      // which names that missing binary on explicit joins — reporting it
+      // here too would print the same gap twice.
+      const claimedProviders = new Set<NodeProvider>();
+      if (Array.isArray(caps)) {
+        for (const cap of caps as string[]) {
+          const provider = providerLaneCap(cap);
+          if (provider !== null) claimedProviders.add(provider);
+        }
+      }
       const signIn: [string, string][] = (providerProbes ?? [])
-        .filter(p => p.signIn === 'failed' || p.signIn === 'unknown')
-        .map((p): [string, string] => [p.provider, p.signIn === 'failed' ? 'signed-out' : 'unknown']);
+        .filter(p => p.signIn === 'failed' || p.signIn === 'unknown' ||
+          (p.signIn === 'absent' && !claimedProviders.has(p.provider)))
+        .map((p): [string, string] => [p.provider, p.signIn === 'failed' ? 'signed-out' : p.signIn]);
       // gh never joins this map: it is the auth lane, not a provider, and its
       // verdicts already have dedicated fields — ghAuth when the lane is
       // advertised, ghSignIn when the bare join's probe kept it out (a wider
