@@ -13,7 +13,7 @@ import { join } from 'node:path';
 
 import { createDraft } from '../src/core/cos/drafts.js';
 import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type CommsDraft } from '../src/core/comms-agent/store.js';
-import { acquireCoordination, COORDINATION_MAX_ROWS, setWorkStatus, type CoordinationView } from '../src/core/agents/claim-store.js';
+import { acquireCoordination, COORDINATION_MAX_ROWS, COORDINATION_STATUS_MAX_ROWS, setWorkStatus, type CoordinationView, type WorkStatusView } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
 import { readUnifiedInbox, UNIFIED_INBOX_KINDS, UNIFIED_INBOX_MAX_ITEMS, UNIFIED_INBOX_SOURCES, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type FleetHeldSourceRead, type FleetLiveSourceRead, type JobControlSourceRead, type JobsStuckSourceRead, type MainHealthSourceRead, type NodePoolJobRow, type NodePoolSourceRead, type OrchestrationJournalRead, type OrchestrationSourceRead, type QueueDefectsRead, type QueueParkedRead, type RouterQueueStuckRead, type StrandedBranchesSourceRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions, type CosDeliveryPending, type CosDeliveryPendingRead, type AutofixIncidentPending, type AutofixIncidentsSourceRead} from '../src/core/comms/unified-inbox.js';
@@ -12244,7 +12244,16 @@ describe('readUnifiedInbox store capacity', () => {
     origin: 'message', key: `coord-${i}`, owner: 'agent:x', leaseUntil: now + 60_000,
     sourceId: `src-${i}`, live, repo: null, branch: null, path: null, started: null,
   });
-  const coordRead = (claims: CoordinationView[]) => () => ({ source: 'available' as const, claims, statuses: [] });
+  const coordRead = (claims: CoordinationView[], statuses: WorkStatusView[] = []) =>
+    () => ({ source: 'available' as const, claims, statuses });
+  // Terminal-status rows: the registry retains every job's latest status —
+  // done jobs still occupy bound rows and evict oldest-first — while an
+  // open status would list each row as pending bus work and drown the
+  // 200-item page this source's own items must survive.
+  const statusRow = (i: number): WorkStatusView => ({
+    jobId: `job-${i}`, owner: 'agent:x', provider: 'devin', repo: 'o/r',
+    claimKeys: [], status: 'done', updatedAt: now - i,
+  });
   /** One claim row plus the live inbox receipt it joins on — the work-claim
    * journal's stored `ttl` equals the envelope's, so a row survives the
    * mutation sweep exactly while this receipt is live. */
@@ -12318,6 +12327,35 @@ describe('readUnifiedInbox store capacity', () => {
     const high = await read({ readCoordination: coordRead(
       Array.from({ length: COORDINATION_MAX_ROWS }, (_, i) => coordRow(i, true))) });
     expect(high.items.find(i => i.id === 'store-capacity:coordination')).toMatchObject({ severity: 'high' });
+  });
+
+  it('warns as the coordination status registry nears its bound and goes high at it — eviction is silent, never a refusal', async () => {
+    // 80% of the 512-row registry bound: boundStatuses() has not run yet,
+    // but the next new-jobId work.status post is one step closer to
+    // silently dropping the oldest updatedAt row.
+    const warn = await read({ readCoordination: coordRead([],
+      Array.from({ length: Math.floor(COORDINATION_STATUS_MAX_ROWS * 0.8) }, (_, i) => statusRow(i))) });
+    const warnItem = warn.items.find(i => i.id === 'store-capacity:coordination-statuses');
+    expect(warnItem).toMatchObject({
+      source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false,
+      since: null, expiresAt: null,
+    });
+    expect(warnItem!.detail).toContain(`${COORDINATION_STATUS_MAX_ROWS}`);
+    expect(warnItem!.act).toContain('phm agents bus work statuses --json');
+
+    // At the bound every retained row counts — statuses carry no liveness
+    // filter, so the stored count IS the count the next persist keeps.
+    const high = await read({ readCoordination: coordRead([],
+      Array.from({ length: COORDINATION_STATUS_MAX_ROWS }, (_, i) => statusRow(i))) });
+    expect(high.items.find(i => i.id === 'store-capacity:coordination-statuses')).toMatchObject({ severity: 'high' });
+
+    // Under the warn floor the registry is honestly silent — and the claims
+    // leg stays silent too, so no capacity item lists at all.
+    const silent = await read({ readCoordination: coordRead([],
+      Array.from({ length: Math.floor(COORDINATION_STATUS_MAX_ROWS * 0.8) - 1 }, (_, i) => statusRow(i))) });
+    expect(silent.items.filter(i => i.id === 'store-capacity:coordination-statuses')).toHaveLength(0);
+    expect(silent.items.filter(i => i.source === 'store-capacity')).toHaveLength(0);
+    expect(silent.sources['store-capacity']).toEqual({ state: 'healthy', pending: 0 });
   });
 
   it('measures work-claim retention through the inbox scan — dead rows never warn', async () => {
