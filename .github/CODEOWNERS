@@ -1282,6 +1282,7 @@
 /test/m354.trajectory-records.test.ts @masonwyatt23
 /test/m355.skill-records.test.ts @masonwyatt23
 /test/m356.scorecard.test.ts @masonwyatt23
+/test/m356.skill-retrieval.test.ts @masonwyatt23
 /test/m357.skill-card-attestation.test.ts @masonwyatt23
 /test/m357.skill-shadow-observer.test.ts @masonwyatt23
 /test/m360.generated-repair-lifecycle.test.ts @masonwyatt23
