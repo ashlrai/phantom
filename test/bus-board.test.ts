@@ -1142,6 +1142,38 @@ describe('phm bus CLI end-to-end', () => {
     expect((await call(['board', 'bogus'])).code).toBe(2);
   });
 
+  it('answers the board capacity probe through argv — missing stays missing, counts stay honest', async () => {
+    // A never-written board is verified-absent, never invented zeros.
+    const empty = await call(['board', 'capacity']);
+    expect(empty.code).toBe(0);
+    expect(empty.value.result).toEqual({ source: 'missing' });
+
+    const thread = (await call(['thread', 'create', 'Board'])).value.result.id;
+    await call(['thread', 'join', thread], 'bob');
+    await call(['thread', 'post', thread, 'ping'], 'alice');
+    const task = (await call(['task', 'create', thread, 'fleet-item-9', 'Work'])).value.result.id;
+    await call(['task', 'claim', task], 'bob');
+
+    const capacity = await call(['board', 'capacity']);
+    expect(capacity.code).toBe(0);
+    // inspect()'s committed-state measures — the same figures
+    // readBusBoardCapacity feeds comms inbox's store-capacity source:
+    // one post lands one delivery row per thread member.
+    expect(capacity.value.result).toEqual({
+      source: 'available', bytes: expect.any(Number),
+      threads: 1, tasks: 1, deliveries: 2, receipts: 0,
+    });
+    expect(capacity.value.result.bytes).toBeGreaterThan(0);
+    expect(capacity.value.result).not.toHaveProperty('pendingDeliveries');
+
+    // No filter is valid on the probe — the same usage refusal every
+    // other out-of-scope flag gets.
+    expect((await call(['board', 'capacity', '--job', 'x'])).code).toBe(2);
+    expect((await call(['board', 'capacity', '--contains', 'x'])).code).toBe(2);
+    expect((await call(['board', 'capacity', '--all'])).code).toBe(2);
+    expect((await call(['board', 'capacity', 'extra'])).code).toBe(2);
+  });
+
   it('frames the board reads for session CLIs and refuses frames on writes', async () => {
     const thread = (await call(['thread', 'create', 'Board'])).value.result.id;
     await call(['thread', 'join', thread], 'bob');

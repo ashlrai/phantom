@@ -87,6 +87,10 @@ describe('fleet_bus_board_read argument parsing', () => {
       { op: 'thread-receipts', thread: 't', from: 'nova' },
       { op: 'threads', id: 'env-1' }, { op: 'tasks', thread: 't', id: 'env-1' },
       { op: 'thread', thread: 't', job: 'item-1' }, { op: 'pending', limit: 5 },
+      // capacity takes no filter and no thread — every key is refused on it.
+      { op: 'capacity', thread: 't' }, { op: 'capacity', contains: 'x' }, { op: 'capacity', limit: 5 },
+      { op: 'capacity', job: 'item-1' }, { op: 'capacity', id: 'env-1' }, { op: 'capacity', since: '1h' },
+      { op: 'capacity', before: '1h' }, { op: 'capacity', from: 'nova' }, { op: 'capacity', excludeFrom: 'nova' },
       // Malformed values.
       { op: 'threads', peer: 'has space' }, { op: 'threads', peer: '' }, { op: 'threads', peer: 5 },
       { op: 'thread', thread: 'has space', peer: 'nova' }, { op: 'thread', thread: 5, peer: 'nova' },
@@ -122,6 +126,39 @@ describe('fleet_bus_board_read reader', () => {
     });
   });
 
+  it('dispatches capacity to inspect and projects the write-wall counts — never pendingDeliveries', async () => {
+    const inspect = vi.fn(() => ({
+      threads: 2, tasks: 1, deliveries: 3, receipts: 1, pendingDeliveries: 2, bytes: 4096,
+    }));
+    const board = {
+      pending: vi.fn(), listThreads: vi.fn(), readThread: vi.fn(), hops: vi.fn(),
+      receipts: vi.fn(), listTasks: vi.fn(), inspect,
+    };
+    const open = () => ({
+      status: 'ok' as const, board: board as unknown as BusBoard, fleetRoot: '/fleet', defaultPeer: 'host-peer',
+    });
+    const result = await readFleetBusBoardRead({ op: 'capacity' }, { open });
+    expect(inspect).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      status: 'ok', op: 'capacity', peer: 'host-peer',
+      result: { bytes: 4096, threads: 2, tasks: 1, deliveries: 3, receipts: 1 },
+    });
+    expect(result.status === 'ok' && result.result).not.toHaveProperty('pendingDeliveries');
+  });
+
+  it('reports capacity missing when inspect proves the board absent', async () => {
+    const board = {
+      pending: vi.fn(), listThreads: vi.fn(), readThread: vi.fn(), hops: vi.fn(),
+      receipts: vi.fn(), listTasks: vi.fn(), inspect: vi.fn(() => null),
+    };
+    const open = () => ({
+      status: 'ok' as const, board: board as unknown as BusBoard, fleetRoot: '/fleet', defaultPeer: 'host-peer',
+    });
+    const result = await readFleetBusBoardRead({ op: 'capacity' }, { open });
+    expect(result).toMatchObject({ status: 'missing' });
+    expect(result).not.toHaveProperty('result');
+  });
+
   it('defaults the peer to the configured machineId-or-hostname label the open reports', async () => {
     const listThreads = vi.fn(() => []);
     const board = {
@@ -153,7 +190,7 @@ describe('fleet_bus_board_read MCP tool', () => {
     expect(tool?.inputSchema).toMatchObject({
       type: 'object',
       properties: {
-        op: { type: 'string', enum: ['pending', 'threads', 'thread', 'thread-pending', 'thread-hops', 'thread-receipts', 'tasks'] },
+        op: { type: 'string', enum: ['pending', 'threads', 'thread', 'thread-pending', 'thread-hops', 'thread-receipts', 'tasks', 'capacity'] },
         peer: { type: 'string' }, thread: { type: 'string' },
         job: { type: 'string' }, id: { type: 'string' }, contains: { type: 'string' },
         since: { type: 'string' }, before: { type: 'string' },
@@ -176,6 +213,8 @@ describe('fleet_bus_board_read MCP tool', () => {
     [{ op: 'thread-receipts', thread: 't', from: 'nova' }],
     [{ op: 'threads', id: 'env-1' }], [{ op: 'tasks', thread: 't', id: 'env-1' }],
     [{ op: 'thread', thread: 't', job: 'item-1' }], [{ op: 'pending', limit: 5 }],
+    [{ op: 'capacity', thread: 't' }], [{ op: 'capacity', contains: 'x' }], [{ op: 'capacity', limit: 5 }],
+    [{ op: 'capacity', job: 'item-1' }], [{ op: 'capacity', since: '1h' }], [{ op: 'capacity', from: 'nova' }],
     [{ op: 'threads', peer: 'has space' }], [{ op: 'thread', thread: 'has space', peer: 'nova' }],
     [{ op: 'thread', thread: 't', peer: 'nova', since: 'bogus' }], [{ op: 'thread', thread: 't', peer: 'nova', before: 5 }],
     [{ op: 'threads', limit: 0 }], [{ op: 'threads', limit: 1001 }], [{ op: 'threads', limit: 1.5 }],

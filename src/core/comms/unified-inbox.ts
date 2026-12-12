@@ -11254,11 +11254,11 @@ function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInbo
     if (boardCap.bytes >= BUS_BOARD_MAX_BYTES || topCount >= BUS_BOARD_MAX_RECORDS) {
       push('bus-board', 'high', 'Shared task board at capacity — board writes answer full',
         `${byteBound} and ${recordBound} — transaction throws 'Bus storage is full' past either bound and claimWriteCapacity refuses task claims at MAX_BYTES - WRITE_RESERVE_BYTES, so every phm bus board/bus thread/bus task write and fleet claim answers full while reads keep serving; the store never prunes`,
-        ['phm bus board pending --all', 'phm agents bus status --json']);
+        ['phm bus board capacity --json', 'phm bus board pending --all', 'phm agents bus status --json']);
     } else if (boardCap.bytes >= warnFloor(BUS_BOARD_MAX_BYTES) || topCount >= warnFloor(BUS_BOARD_MAX_RECORDS)) {
       push('bus-board', 'warn', 'Shared task board nearing capacity',
         `${byteBound} and ${recordBound} — transaction throws 'Bus storage is full' past either bound, so board writes and fleet task claims start refusing as the store fills; the store never prunes`,
-        ['phm bus board pending --all', 'phm agents bus status --json']);
+        ['phm bus board capacity --json', 'phm bus board pending --all', 'phm agents bus status --json']);
     }
   }
 

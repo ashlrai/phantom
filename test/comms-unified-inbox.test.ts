@@ -12623,6 +12623,7 @@ describe('readUnifiedInbox store capacity', () => {
     const warnItem = warnBytes.items.find(i => i.id === 'store-capacity:bus-board');
     expect(warnItem).toMatchObject({ source: 'store-capacity', kind: 'store-capacity', severity: 'warn', blocking: false, since: null, expiresAt: null });
     expect(warnItem!.detail).toContain(`${BUS_BOARD_MAX_BYTES}`);
+    expect(warnItem!.act).toContain('phm bus board capacity --json');
     expect(warnItem!.act).toContain('phm bus board pending --all');
 
     // A collection nearing its row bound warns on the same leg.

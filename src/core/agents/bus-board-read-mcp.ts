@@ -27,13 +27,23 @@
  * default `phm bus board pending` applies); `threads` is `thread list`;
  * `thread`, `thread-pending`, `thread-hops` and `thread-receipts` are the
  * four thread reads (`thread` the argument names the thread id);
- * `tasks` is `task list`. Every filter validates before any store read and
+ * `tasks` is `task list`; `capacity` is the store's own write-wall probe —
+ * `BusBoard.inspect()`'s committed `state.json` byte size and the four
+ * collection row counts, the same figures `readBusBoardCapacity` reports
+ * to the unified inbox's store-capacity source and `phm bus board
+ * capacity` prints, so an agent can ask whether its next board write will
+ * answer 'Bus storage is full' before triggering one. `capacity` takes no
+ * filter and no `thread` — every filter key is refused on it exactly as
+ * the CLI refuses one valid nowhere — while `peer` still resolves into
+ * the result envelope though the probe itself is store-wide.
+ * Every filter validates before any store read and
  * maps onto the same fields the CLI flags fill, refused anywhere the CLI
  * would refuse it: `since`/`before` (the shared `15m`/`2h`/`1d`/epoch-ms/ISO
  * grammar resolved into one `[since, before)` window) are valid only where
  * a recorded timestamp exists — the delivery reads and receipts, never the
  * timestamp-less thread/task lists; `contains` (the normalized needle over
- * scrubbed display text) on every op but receipts; `from`/`excludeFrom` on
+ * scrubbed display text) on every row-list op but receipts — `capacity`
+ * takes no filter at all; `from`/`excludeFrom` on
  * the delivery reads and `pending` — exact stored peer labels on the thread
  * reads, agent refs resolved through the identity registry into the
  * `BusBoardSenderFilter` slice on `pending`, the same split
@@ -42,10 +52,12 @@
  * fleet-item citation on `pending`, `threads` and `tasks`; `limit` (1–1000)
  * pages the six row-list ops with the same `matched`/`omitted`
  * honest-truncation pair `busBoardPageRows` reports, never on `pending`'s
- * already-capped digest.
+ * already-capped digest or `capacity`'s single count object.
  *
  * The result reports `status` ok with the op's rows verbatim under `result`
- * (plus `peer`, the resolved board label every read ran as), missing
+ * (plus `peer`, the resolved board label every read ran as — `capacity`
+ * reports the store-wide counts object `{bytes, threads, tasks,
+ * deliveries, receipts}` there instead of rows), missing
  * (verified-empty — no `state.json` was ever written), unavailable (an
  * unreadable board, malformed config, relative path override or disabled
  * event bus — never an invented empty list) or refused (the peer label or
@@ -81,7 +93,7 @@ const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 const BOARD_ID = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/;
 
 export const AGENT_BUS_BOARD_READ_OPS = [
-  'pending', 'threads', 'thread', 'thread-pending', 'thread-hops', 'thread-receipts', 'tasks',
+  'pending', 'threads', 'thread', 'thread-pending', 'thread-hops', 'thread-receipts', 'tasks', 'capacity',
 ] as const;
 export type AgentBusBoardReadOp = typeof AGENT_BUS_BOARD_READ_OPS[number];
 
@@ -117,7 +129,7 @@ export interface AgentBusBoardReadArgs {
   job?: string;
   /** Keep only the row keyed by this stored envelope id — the delivery reads, receipts and `pending` only. */
   id?: string;
-  /** Keep only rows whose scrubbed display text carries this needle — every op but `thread-receipts`. */
+  /** Keep only rows whose scrubbed display text carries this needle — every row-list op but `thread-receipts`; `capacity` takes no filter. */
   contains?: string;
   /** Keep only rows at or after this epoch-ms cutoff — the `[since, before)` window's inclusive bound. */
   since?: number;
@@ -134,7 +146,7 @@ export interface AgentBusBoardReadArgs {
 /**
  * Runtime argument validation: low-level SDK servers never check the
  * tools/list schema, so the server re-validates on every call. `op` must be
- * one of the seven reads; every other key must be a filter the op's CLI
+ * one of the eight reads; every other key must be a filter the op's CLI
  * counterpart accepts — the same per-command sets `phm bus` enforces — with
  * `peer`/`thread`/`from`/`excludeFrom` under the board identifier grammar,
  * `job`/`id` under the printable-label bound, `contains` the bounded
@@ -246,7 +258,8 @@ interface AgentBusBoardReadMeta {
  * The scoped-read union with the MCP envelope metadata on every member:
  * `ok` carries the op's rows verbatim under `result` — the delivery, hop,
  * receipt, thread or task projections `BusBoard` returns, untrusted
- * content frames intact — plus the resolved `peer` label; `missing` and
+ * content frames intact, or `capacity`'s store-wide counts object — plus
+ * the resolved `peer` label; `missing` and
  * `unavailable` keep the open's own verdict with no `result` invented;
  * `refused` carries one of the board's fixed safe denial messages.
  */
@@ -268,8 +281,8 @@ const BOARD_READ_REFUSALS = new Set([
 /**
  * One scoped board read through the shared `BusBoard` methods the CLI
  * dispatches — `pending`, `listThreads`, `readThread` (both pendingOnly
- * forms), `hops`, `receipts` and `listTasks` — under the identical filter
- * assembly `cmdFleetBus` builds, so path derivation, missing/unavailable
+ * forms), `hops`, `receipts`, `listTasks` and `inspect` — under the
+ * identical filter assembly `cmdFleetBus` builds, so path derivation, missing/unavailable
  * honesty, per-op filter scope, sender-resolution split, page bounds and
  * denial mapping can never diverge between the surfaces. `limit` pages the
  * six row-list ops through `busBoardPageRows` exactly like the CLI;
@@ -320,6 +333,26 @@ export async function readAgentBusBoardRead(
       case 'thread-hops': result = opened.board.hops(peer, args.thread!, deliveryFilter); break;
       case 'thread-receipts': result = opened.board.receipts(peer, args.thread!, receiptFilter); break;
       case 'tasks': result = opened.board.listTasks(peer, args.thread!, args.contains, args.job); break;
+      case 'capacity': {
+        // The store's own write-wall probe — `inspect()`'s committed
+        // `state.json` byte size and collection row counts, the same
+        // lock-free read `readBusBoardCapacity` wraps for the
+        // store-capacity inbox source, projected to its exact field set.
+        // A null summary is a verified-absent board (state.json gone
+        // between the open probe and this read); a throw — unsafe,
+        // unreadable or invalid store, disabled event bus — maps to
+        // 'unavailable' through the shared catch, never an invented zero.
+        const summary = opened.board.inspect();
+        if (summary === null) return { ...meta, status: 'missing' };
+        result = {
+          bytes: summary.bytes,
+          threads: summary.threads,
+          tasks: summary.tasks,
+          deliveries: summary.deliveries,
+          receipts: summary.receipts,
+        };
+        break;
+      }
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
