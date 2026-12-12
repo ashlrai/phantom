@@ -40,17 +40,18 @@ export const CI_WALL_SHADOW_POLICY = 'ci-wall' as const;
 export const BATCH_RETRY_RATE_SHADOW_POLICY = 'batch-retry-rate' as const;
 export const NOOP_RATE_SHADOW_POLICY = 'noop-rate' as const;
 export const COST_PER_MERGE_SHADOW_POLICY = 'cost-per-merge' as const;
+export const CACHE_WRITE_SHARE_SHADOW_POLICY = 'cache-write-share' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY | typeof LAUNCH_GIVE_UP_RATE_SHADOW_POLICY | typeof BREAK_MASTER_RATE_SHADOW_POLICY | typeof CI_WALL_SHADOW_POLICY | typeof BATCH_RETRY_RATE_SHADOW_POLICY | typeof NOOP_RATE_SHADOW_POLICY | typeof COST_PER_MERGE_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY | typeof LAUNCH_GIVE_UP_RATE_SHADOW_POLICY | typeof BREAK_MASTER_RATE_SHADOW_POLICY | typeof CI_WALL_SHADOW_POLICY | typeof BATCH_RETRY_RATE_SHADOW_POLICY | typeof NOOP_RATE_SHADOW_POLICY | typeof COST_PER_MERGE_SHADOW_POLICY | typeof CACHE_WRITE_SHARE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CACHE_WRITE_SHARE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 /**
@@ -895,6 +896,42 @@ export interface ShadowLaneStats {
    * written before the field existed.
    */
   cost_per_merged?: number | null;
+  /**
+   * Outcomes whose retained window recorded a complete valid token
+   * breakdown — all four of tokens_in/out/cache_read/cache_write
+   * non-null and non-negative against a positive tokens_total with
+   * cache_read + cache_write <= tokens_in, the same validity rule
+   * foldTokenMixOutcomes and tune.ts's token_mix_known apply. The
+   * mix is recorded when the job's finish row carried the usage
+   * breakdown, before its merge resolution — held merges, resolved
+   * failures and in-flight claims all count. An outcome whose
+   * retained window recorded only the total (the tokens-line
+   * fallback) or a partial/inconsistent breakdown contributes
+   * nothing, never a guessed share. Absent on records written
+   * before the field existed.
+   */
+  cache_write_known?: number;
+  /**
+   * Mean `tokens_cache_write / tokens_total` over cache_write_known —
+   * the recorded cache-write share of this lane's mix-evidenced cohort
+   * outcomes, re-scoped per (repo, work_class, lane) cohort: the same
+   * share tune.ts's cohort publishes as
+   * usage.token_cache_write_share_mean and the token-mix outcome fold
+   * reports per lane cell. Cache-write tokens carry the write premium
+   * — the most expensive token category on the metered lanes — so the
+   * share measures how much of a lane's recorded spend churns context
+   * writes rather than reusing reads, the premium-churn slice
+   * tokens-per-merge's volume figure and a cache-read-share tally
+   * cannot isolate: a lane can post a high read share and a high
+   * write share alike (heavy two-way caching), and only the write
+   * side prices the premium. Correlational cohort evidence, never a
+   * causal claim — it reflects prompt-prefix reuse and lane cache
+   * behavior as much as lane choice, and a repo-wide prompt-shape
+   * change hits every lane alike. Null when cache_write_known is 0 —
+   * unknown, never zero. Absent on records written before the field
+   * existed.
+   */
+  cache_write_share_mean?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -1047,7 +1084,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -1529,6 +1566,32 @@ export function evaluateShadowPolicy(
       cell.handoffKnown += 1;
       if (o.handoff_trigger != null) cell.handoffHits += 1;
     }
+    // The cache-write-share evidence accumulates under the same
+    // coverage rule foldTokenMixOutcomes and tune.ts's
+    // token_mix_known apply: every member outcome carrying a
+    // complete recorded token breakdown counts — held merges,
+    // resolved failures and in-flight claims alike, because the
+    // mix is recorded when the job's finish row carried the usage
+    // breakdown, before its merge resolution — a finished-then-
+    // failed job still burned the recorded mix the merge verdict
+    // cannot see. The producer's own validity rule gates the
+    // tally: all four component figures recorded, non-negative,
+    // against a positive tokens_total with cache_read +
+    // cache_write <= tokens_in holding — a partial, non-positive
+    // or inconsistent breakdown contributes nothing, never a
+    // guessed share, and an outcome whose retained window
+    // recorded only the total (the tokens-line fallback) joins
+    // the cohort's job count but no mix evidence — coverage,
+    // never failure.
+    if (o.tokens_in !== null && o.tokens_out !== null
+      && o.tokens_cache_read !== null && o.tokens_cache_write !== null
+      && o.tokens_in >= 0 && o.tokens_out >= 0
+      && o.tokens_cache_read >= 0 && o.tokens_cache_write >= 0
+      && o.tokens_total !== null && o.tokens_total > 0
+      && o.tokens_cache_read + o.tokens_cache_write <= o.tokens_in) {
+      cell.cacheWriteKnown += 1;
+      cell.cacheWriteSum += o.tokens_cache_write / o.tokens_total;
+    }
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -1564,6 +1627,7 @@ export function evaluateShadowPolicy(
       batch_retry_known: c.batchRetryKnown, batch_retry_rate: c.batchRetryKnown > 0 ? round4(c.batchRetryHits / c.batchRetryKnown) : null,
       noop_known: c.noopKnown, noop_rate: c.noopKnown > 0 ? round4(c.noopHits / c.noopKnown) : null,
       cost_known: c.costKnown, cost_per_merged: c.costKnown > 0 ? round4(c.costSum / c.costKnown) : null,
+      cache_write_known: c.cacheWriteKnown, cache_write_share_mean: c.cacheWriteKnown > 0 ? round4(c.cacheWriteSum / c.cacheWriteKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -2942,6 +3006,63 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['cost_per_merged_preference', 'no_escalation']
         : winners.length > 1 ? ['top_cost_tie'] : ['live_cost_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === CACHE_WRITE_SHARE_SHADOW_POLICY) {
+    // cache-write-share ranks the same eligible candidates by the
+    // mean recorded tokens_cache_write / tokens_total over each
+    // lane's mix-known cohort outcomes in this (repo, work_class)
+    // — the per-outcome cache-write share the token-mix outcome
+    // fold's cache_write_share_mean already reports per lane cell
+    // and tune.ts's cohort publishes as
+    // usage.token_cache_write_share_mean, re-scoped here to the
+    // request's cohort. This is the premium-churn composition
+    // signal the volume and read-side figures cannot isolate:
+    // tokens-per-merge counts total tokens, cost-per-merge reads
+    // only the lanes whose held merges recorded cost_usd, and a
+    // cache-read-share tally would score the cheap side — while
+    // cache-write tokens carry the write premium, the most
+    // expensive token category on the metered lanes, so the share
+    // measures how much of a lane's recorded spend churns context
+    // writes rather than reusing reads. The tally runs over every
+    // member outcome like the sibling evidence fields, gated by
+    // the producer's own mix-validity rule (complete
+    // non-negative breakdown against a positive tokens_total with
+    // cache_read + cache_write <= tokens_in): the mix is recorded
+    // when the job's finish row carried the usage breakdown,
+    // before its merge resolution, so a finished-then-failed job
+    // still counts. Cache-write share is correlational cohort
+    // evidence, never a causal claim — it reflects prompt-prefix
+    // reuse and lane cache behavior as much as lane choice, and a
+    // lane can post a high read share and a high write share
+    // alike. A lane is evidenced only when at least minSupport of
+    // its cohort outcomes carry a complete recorded breakdown;
+    // lanes below that bar stay unranked — unknown mix is never
+    // scored as cache-heavy or cache-light. The lowest recorded
+    // mean wins, live keeps ties, and a disagreement means an
+    // evidenced lane strictly undercut the live lane's recorded
+    // cache-write share. 'supported' requires at least one
+    // eligible lane reaching the evidence bar — anything less is
+    // the same honest absence the sibling policies return, never
+    // a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.cache_write_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_cache_write_evidence'], lane_stats: laneStats };
+    }
+    let bestShare = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.cache_write_share_mean!;
+      if (v < bestShare) { bestShare = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestShare) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['cache_write_share_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_cache_write_tie'] : ['live_cache_write_best'],
       lane_stats: laneStats,
     };
   }

@@ -5849,3 +5849,53 @@ runs the same comparison by hand. Each record's `lane_stats`
 entries also carry `cost_known`/`cost_per_merged` for every
 policy, so the per-lane billed-cost evidence rides the journal
 whatever pick the record names.
+
+A thirtieth registered policy, `cache-write-share`, ranks the same
+eligible candidates by the mean recorded `tokens_cache_write /
+tokens_total` over each lane's mix-known cohort outcomes in this
+(repo, work_class) — the per-outcome cache-write share the
+token-mix outcome fold's `cache_write_share_mean` already reports
+per lane cell and the tune cohort publishes as
+`usage.token_cache_write_share_mean`, re-scoped here to the
+request's cohort. This is the premium-churn composition signal
+the volume and read-side figures cannot isolate:
+`tokens-per-merge` counts total tokens, `cost-per-merge` reads
+only the lanes whose held merges recorded `cost_usd`, and a
+cache-read-share tally would score the cheap side — while
+cache-write tokens carry the write premium, the most expensive
+token category on the metered lanes, so the share measures how
+much of a lane's recorded spend churns context writes rather
+than reusing reads, and on subscription lanes the breakdown is
+the only usage evidence recorded at all. The tally accumulates
+under the same coverage rule the token-mix fold applies: every
+member outcome carrying a complete recorded breakdown counts —
+held merges, resolved failures and in-flight claims alike,
+because the mix is recorded when the job's finish row carried
+the usage breakdown, before its merge resolution — gated by the
+producer's own validity rule (all four component figures
+recorded, non-negative, against a positive `tokens_total` with
+`cache_read + cache_write <= tokens_in`): a partial,
+non-positive or inconsistent breakdown contributes nothing,
+never a guessed share, and an outcome whose retained window
+recorded only the total (the tokens-line fallback) joins the
+cohort's job count but no mix evidence. The mean is
+correlational cohort evidence, never a causal claim: it
+reflects prompt-prefix reuse and lane cache behavior as much as
+lane choice, a lane can post a high read share and a high write
+share alike, and a repo-wide prompt-shape change hits every
+lane alike. A lane is evidenced only when at least `minSupport`
+(3) of its cohort outcomes carry a complete recorded breakdown;
+lanes below that bar stay unranked — unknown mix is never
+scored as cache-heavy or cache-light — and the policy reports
+`insufficient_support` (`no_cache_write_evidence`) when no
+eligible lane reaches the bar, never a guessed pick. The lowest
+recorded mean wins, live keeps ties, and a disagreement means
+an evidenced lane strictly undercut the live lane's recorded
+cache-write share. Its evidence is the outcome fold the sync
+already reads, so `route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no separate
+journal — and `phm route shadow eval --policy cache-write-share`
+runs the same comparison by hand. Each record's `lane_stats`
+entries also carry `cache_write_known`/`cache_write_share_mean`
+for every policy, so the per-lane cache-write evidence rides
+the journal whatever pick the record names.
