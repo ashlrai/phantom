@@ -572,6 +572,39 @@ describe('cmdOrg', () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it('refuses malformed show/join argv before probing a missing org.toml', async () => {
+    const home = tmp();
+    vi.stubEnv('ASHLR_HOME', home);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      // plan, init and leave validate their arguments before org.toml is
+      // touched, so a first run's typo is refused on argv alone; show and
+      // join keep the same order — a missing org file must not mask the
+      // usage error, and a clean invocation still reports not-configured.
+      for (const [args, readOnly] of [
+        [['show', '--bogus', '--json'], true],
+        [['show', 'stray', '--json'], true],
+        [['join', '--bogus', '--json'], false],
+        [['join', 'stray', '--json'], false],
+      ] as const) {
+        expect(await cmdOrg([...args])).toBe(1);
+        expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ schema: 'org.error.v1',
+          command: args[0], ...(readOnly ? { readOnly: true } : {}),
+          error: { code: 'rejected', message: expect.stringContaining('Run: phm org --help') } });
+      }
+      // --member with no value names the flag, not the missing org file.
+      expect(await cmdOrg(['join', '--member', '--json'])).toBe(1);
+      expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ error: { code: 'rejected',
+        message: expect.stringContaining('--member needs a value') } });
+      // Clean argv still reaches the org file: the not-configured verdict is
+      // unchanged for invocations whose arguments are well-formed.
+      expect(await cmdOrg(['show', '--json'])).toBe(1);
+      expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ error: { code: 'not-configured' } });
+      expect(await cmdOrg(['join', '--member', 'm', '--machine', 'x', '--json'])).toBe(1);
+      expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ error: { code: 'not-configured' } });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it('rejects an invalid or unreadable org file rather than skipping the plan', async () => {
     const dir = tmp(), invalid = join(dir, 'org.toml');
     writeFileSync(invalid, 'version = [');

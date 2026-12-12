@@ -345,9 +345,18 @@ export async function cmdOrg(argv: string[]): Promise<number> {
     }
     const queueFile = sub === 'plan' ? one(rest, '--queue') : undefined;
     if (sub === 'plan') noLeftovers(rest);
+    // show and join take their flags before org.toml is probed — the same
+    // order plan, init and leave keep — so a malformed invocation is refused
+    // on the arguments alone and a missing org file never masks the usage
+    // error. join's member/machine checks still run after the load: they
+    // name what the file declares.
+    if (sub === 'show') noLeftovers(rest);
+    const joinArgs = sub === 'join'
+      ? { member: one(rest, '--member'), machine: one(rest, '--machine'), laneArgs: takeLanes(rest) }
+      : null;
+    if (joinArgs !== null) noLeftovers(rest);
     const org = loadOrg(file);
     if (sub === 'show') {
-      noLeftovers(rest);
       const joins = readJoins();
       // Records copied here before an org.toml edit can name members, machines
       // or lanes the file no longer declares; show/plan match only what still
@@ -369,10 +378,8 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       for (const d of drift) lines.push(joinDriftLine(d));
       return print({ schema: 'org.show.v1', readOnly: true, file, org, joins, joinDrift: drift, joinsDir: joinsDir() }, lines.join('\n'));
     }
-    if (sub === 'join') {
-      const member = one(rest, '--member'), machine = one(rest, '--machine');
-      const laneArgs = takeLanes(rest);
-      noLeftovers(rest);
+    if (joinArgs !== null) {
+      const { member, machine, laneArgs } = joinArgs;
       if (!member || !machine) {
         // --machine asserts which of the member's declared computers this join
         // records, so it stays explicit — but the refusal can still hand back
