@@ -825,6 +825,14 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   if (skip !== -1) {
     return supplyUsageFail(jsonAsked, `${usage}\n--skip pages the --contributor work list; it takes no meaning without --contributor.`);
   }
+  // --n bounds a mode's page — the --lane suggestion count or the
+  // --contributor ranked window. The --contributor branch already returned,
+  // so a surviving --n with no --lane has nothing to bound: name the missing
+  // mode flag rather than letting the lane-id check read a --lane the
+  // caller never typed as malformed.
+  if (n > 0 && !laneSeen) {
+    return supplyUsageFail(jsonAsked, `${usage}\n--n bounds the --lane suggestion count or the --contributor page; it needs --lane <lane> or --contributor.`);
+  }
   // The lane id is the work market's: a leading letter, then letters, digits
   // and hyphens. Embedded digits are fine — planSupply emits those as
   // preferred_lane= because the queue's pool= tag cannot carry them; a leading

@@ -2444,6 +2444,28 @@ describe('fleet supply work', () => {
       for (const call of err.mock.calls) expect(call[0]).toContain('--skip');
     });
 
+    it('names the mode flag an orphaned --n needs rather than a lane-id error', async () => {
+      // `--n` bounds a mode's page — the --lane suggestion count or the
+      // --contributor ranked window. With neither mode flag it has nothing
+      // to bound, so the refusal names the missing mode: the lane-id check
+      // must never answer a --lane the caller never typed as malformed.
+      // Fails before any source read, so no deps are needed.
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        for (const args of [['--n', '5'], ['--n=5'], ['--n', '5', '--json']]) {
+          err.mockClear(); log.mockClear();
+          expect(await cmdFleetSupplyWork(args)).toBe(2);
+          const text = args.includes('--json')
+            ? JSON.parse(log.mock.calls[0]![0]).error.message
+            : err.mock.calls[0]![0];
+          expect(text).toContain('--n');
+          expect(text).toContain('--contributor');
+          expect(text).not.toContain('must be a lane id');
+        }
+      } finally { err.mockRestore(); log.mockRestore(); }
+    });
+
     it('rejects malformed --skip values before any source read', async () => {
       // The usage line promises `--skip <n>` as a non-negative index; a
       // non-digit, a negative, a leading zero, a value past the six-digit
