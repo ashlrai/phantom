@@ -145,6 +145,33 @@ it('counts only accepted moves in the trailing hour and reports unavailable stat
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+it('reads the --root runs dir ahead of ASHLR_RUNS_DIR, with sibling usage discipline', async () => {
+  const named = await mkdtemp(join(tmpdir(), 'route-explain-named-'));
+  const env = await mkdtemp(join(tmpdir(), 'route-explain-env-'));
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.stubEnv('ASHLR_RUNS_DIR', env);
+  try {
+    await mkdir(join(named, 'queue'));
+    await writeFile(join(named, 'queue/route-state.json'), JSON.stringify({ job: {
+      pool: 'claude', decided_at: 9999, moves: [9999],
+    } }));
+    // --root names the runs dir the report covers even when ASHLR_RUNS_DIR
+    // points somewhere else — the same flag decide/seats/failover/shadow take.
+    expect(await cmdRoute(['explain', '--root', named, '--json'])).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0])).toMatchObject({ available: true });
+    // Without --root the env root answers; its missing route-state stays unknown.
+    expect(await cmdRoute(['explain', '--json'])).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0])).toMatchObject({ available: false });
+    for (const args of [['explain', '--root'], ['explain', '--root', named, '--root', env],
+      ['explain', '--root', '--json'], ['explain', 'extra'], ['explain', '--bogus']]) {
+      expect(await cmdRoute(args), args.join(' ')).toBe(2);
+    }
+    expect(error.mock.calls.at(-1)![0]).toContain('Usage: phm route explain');
+  } finally { vi.unstubAllEnvs(); log.mockRestore(); error.mockRestore();
+    await rm(named, { recursive: true, force: true }); await rm(env, { recursive: true, force: true }); }
+});
+
 it('feeds real eval-report outcome fixtures into bounded controller targets and explains the receipt', async () => {
   const nowMs = Date.parse('2026-11-15T12:00:00Z');
   const mergedAt = '2026-11-10T00:00:00Z';

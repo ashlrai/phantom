@@ -136,7 +136,7 @@ export async function routeSeats(args: string[], out: (text: string) => void = c
   return 0;
 }
 
-const ROUTE_USAGE = 'Usage: phm route explain [--json] | phm route seats [--root <directory>] --json | phm route decide --input <file|-> [--root <directory>] --json | phm route failover --input <file|-> --failed-lane <lane> --failure <quota|5xx|timeout|near_reset> [--attempted a,b] [--root <directory>] [--record] --json | phm route fit --input <file|-> [--worktree <directory>] --json | phm route shadow eval --input <file|-> [--policy <name>] [--root <directory>] [--record] --json | phm route shadow report [--policy <name>] [--root <directory>] --json';
+const ROUTE_USAGE = 'Usage: phm route explain [--root <directory>] [--json] | phm route seats [--root <directory>] --json | phm route decide --input <file|-> [--root <directory>] --json | phm route failover --input <file|-> --failed-lane <lane> --failure <quota|5xx|timeout|near_reset> [--attempted a,b] [--root <directory>] [--record] --json | phm route fit --input <file|-> [--worktree <directory>] --json | phm route shadow eval --input <file|-> [--policy <name>] [--root <directory>] [--record] --json | phm route shadow report [--policy <name>] [--root <directory>] --json';
 
 export async function cmdRoute(args: string[]): Promise<number> {
   if (args.includes('--help') || args.includes('-h')) { console.log(ROUTE_USAGE); return 0; }
@@ -145,11 +145,29 @@ export async function cmdRoute(args: string[]): Promise<number> {
   if (args[0] === 'decide') return routeDecide(args.slice(1));
   if (args[0] === 'fit') return routeFit(args.slice(1));
   if (args[0] === 'shadow') return routeShadow(args.slice(1));
-  if (args[0] !== 'explain' || args.slice(1).some(a => a !== '--json') || args.length > 2) {
+  if (args[0] !== 'explain') {
     console.error(ROUTE_USAGE);
     return 2;
   }
-  const report = await explainRoutes();
+  // Same seen-set rule the sibling parsers keep: --root names the runs dir
+  // every other state-reading route verb already accepts, so explain can
+  // report on a non-default root (a second install, an exported snapshot)
+  // without mutating ASHLR_RUNS_DIR for the whole shell.
+  let explainRoot: string | undefined;
+  const explainSeen = new Set<string>();
+  for (let i = 1; i < args.length; i++) {
+    const arg = args[i]!;
+    if (explainSeen.has(arg) || (arg !== '--json' && arg !== '--root')) {
+      console.error(ROUTE_USAGE);
+      return 2;
+    }
+    explainSeen.add(arg);
+    if (arg === '--json') continue;
+    const value = args[++i];
+    if (!value || value.startsWith('--')) { console.error(ROUTE_USAGE); return 2; }
+    explainRoot = value;
+  }
+  const report = await explainRoutes(defaultRunsDir(explainRoot));
   console.log(args.includes('--json') ? JSON.stringify(report) : JSON.stringify(report, null, 2));
   return 0;
 }

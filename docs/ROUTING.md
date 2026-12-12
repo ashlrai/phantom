@@ -205,7 +205,9 @@ Backend output cannot override a better evidenced spending opportunity.
 Save a job's route request as `queue/route-request.json`, then run
 `phm route explain --json`: its nullable `decision` shows the selected tier,
 reason codes and allowance/cost evidence (or the fusion pairing). Explanation
-recomputes from local snapshots with zero model calls. Missing/invalid requests
+recomputes from local snapshots with zero model calls. `--root <directory>`
+reads another runs dir, as the sibling verbs do; without it the report covers
+`ASHLR_RUNS_DIR` or `~/.ashlr-runs`. Missing/invalid requests
 yield `decision: null`; existing hysteresis and quality fields remain available.
 
 ## Legacy adequacy, cost and latency priors
