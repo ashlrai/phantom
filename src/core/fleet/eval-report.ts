@@ -34,6 +34,12 @@
  *     router/community-seats.ts): merged non-fleet PRs per attributed agent.
  *     Advisory context only — outside PRs carry no lane/work_class, so they
  *     never enter the merged cohort, the group rollups or the rankings.
+ *   - the standing revert set and the red-master breakage journal
+ *     (caller-resolved `owner/repo#n` key sets, the same inputs
+ *     learnFleetOutcomes and the skill-nudge fold join): recorded reverts
+ *     and default-branch culprits mark merges 'reverted'/'regressed'
+ *     even when no gh export covers the repo — the evidence channels
+ *     every sibling outcome consumer already folds.
  *
  * Honesty rules (same stance as one-ask-reward and job-latency):
  *   - 'stable' requires the 72h observation window elapsed AND an evidence
@@ -85,6 +91,29 @@ export interface EvalObservationRow {
  * read). A bare string is a complete, untruncated read. */
 export interface EvalReportJobsRead { text: string; truncated: boolean }
 
+/**
+ * Standing revert join input — see FleetEvalReportInput.revertJoin.
+ * `keys` uses the `owner/repo#n` prKey spelling (lowercase repo), the
+ * same key family the outcome learners and community-seat folds join.
+ */
+export interface EvalRevertJoin {
+  keys: ReadonlySet<string>;
+  /** improve/revert-outcomes.jsonl read health — the scan journal's own state. */
+  ledgerState: 'read' | 'missing' | 'unreadable' | 'too-large';
+}
+
+/**
+ * Red-master breakage join input — see FleetEvalReportInput.breakageJoin.
+ * `keys` uses the `owner/repo#n` prKey spelling; the journal's dual hub
+ * labels mean one culprit PR contributes keys under both spellings.
+ */
+export interface EvalBreakageJoin {
+  keys: ReadonlySet<string>;
+  /** Bounded-tail read health of metrics/red-master.jsonl. */
+  state: 'read' | 'missing' | 'unreadable' | 'not-file';
+  truncated: boolean;
+}
+
 export interface FleetEvalReportInput {
   /** metrics/jobs.jsonl contents — full text or the newest bounded tail; null when the ledger is absent/unreadable. */
   jobsText: string | EvalReportJobsRead | null;
@@ -108,6 +137,32 @@ export interface FleetEvalReportInput {
    * receipts stamped after untilMs cannot supply evidence.
    */
   marketText?: string | EvalReportJobsRead | null;
+  /**
+   * Standing revert join — the resolved `owner/repo#n` key set every
+   * sibling outcome consumer folds (standingRevertedPrKeys(): the
+   * improve outcome ledger, cloud-task revertedBy, the
+   * improve/revert-outcomes.jsonl scan journal, post-merge observations
+   * and the authority ledger's verified revert:landed rows) plus
+   * `ledgerState`, the scan journal's own read health — the coverage
+   * signal for git-history reverts of fleet and community merges. The
+   * sibling sources fold inside `keys` without separate states, the
+   * same fail-closed union `phm fleet outcomes` applies. A membership
+   * hit marks the merge 'reverted' with basis 'revert-ledger'
+   * (deterministic), including merges the gh export never covered.
+   * Null/undefined reports 'unreported' and joins nothing.
+   */
+  revertJoin?: EvalRevertJoin | null;
+  /**
+   * Red-master breakage join — resolved `owner/repo#n` culprit keys
+   * from the metrics/red-master.jsonl bounded tail (redMasterBreakageKeys;
+   * the journal names no repo, so each culprit resolves under both hub
+   * repository labels) plus the tail's read state. A membership hit
+   * marks the merge 'regressed' with basis 'red-master' (deterministic)
+   * — recorded evidence the merge observably broke the default branch,
+   * stronger than the gh follow-up heuristic. Null/undefined reports
+   * 'unreported' and joins nothing.
+   */
+  breakageJoin?: EvalBreakageJoin | null;
   /** Report timestamp. */
   nowMs: number;
   /** Look-back length for the merged cohort and activity counters. */
@@ -154,8 +209,8 @@ export interface EvalPullRequest {
   ttm_s: number | null;
   ttmSource: 'ledger' | 'derived' | null;
   durability: MergeDurability;
-  /** observation-ledger | gh-revert | gh-follow-up | window | none. */
-  durabilityBasis: 'observation-ledger' | 'gh-revert' | 'gh-follow-up' | 'window' | 'none';
+  /** observation-ledger | revert-ledger | red-master | gh-revert | gh-follow-up | window | none. */
+  durabilityBasis: 'observation-ledger' | 'revert-ledger' | 'red-master' | 'gh-revert' | 'gh-follow-up' | 'window' | 'none';
   durabilityConfidence: 'deterministic' | 'heuristic' | null;
   checks: number | null;
   failedChecks: number | null;
@@ -220,6 +275,24 @@ export interface FleetEvalReport {
      * a route-identifier work_class.
      */
     market: { state: 'unreported' | 'missing' | 'healthy'; truncated: boolean; classifiedJobs: number };
+    /**
+     * Health of the standing revert join behind the 'revert-ledger'
+     * durability basis. `state` is the improve/revert-outcomes.jsonl
+     * scan journal's own read health — the coverage signal for
+     * git-history reverts of fleet and community merges; the outcome
+     * ledger, cloud tasks, post-merge observations and authority index
+     * fold inside the caller's key set without separate states, the
+     * same fail-closed union `phm fleet outcomes` joins.
+     * 'unreported' means the caller supplied no read.
+     */
+    revertLedger: { state: 'unreported' | 'read' | 'missing' | 'unreadable' | 'too-large' };
+    /**
+     * Health of the red-master breakage join behind the 'red-master'
+     * durability basis (the metrics/red-master.jsonl bounded tail).
+     * 'unreported' means the caller supplied no read; `truncated`
+     * marks a cut tail.
+     */
+    redMaster: { state: 'unreported' | 'read' | 'missing' | 'unreadable' | 'not-file'; truncated: boolean };
   };
   jobs: {
     launched: number;
@@ -734,7 +807,7 @@ const REVERT_REF_RE = /\brevert(?:s|ed)?(?:\s+of)?\s+#(\d+)\b/i;
 const FOLLOWUP_TITLE_RE = /\b(fix|hotfix|revert|follow[\s-]?up)\b/i;
 
 export type AdverseOutcome = 'reverted' | 'regressed' | 'followed-up';
-interface AdverseHit { outcome: AdverseOutcome; confidence: 'deterministic' | 'heuristic'; basis: 'observation-ledger' | 'gh-revert' | 'gh-follow-up' }
+interface AdverseHit { outcome: AdverseOutcome; confidence: 'deterministic' | 'heuristic'; basis: 'observation-ledger' | 'revert-ledger' | 'red-master' | 'gh-revert' | 'gh-follow-up' }
 
 function deterministicRevert(p: { number: number; title: string | null }, later: GhPullRequest): boolean {
   if (later.number === p.number) return false;
@@ -950,6 +1023,23 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
     if (merged.mergeCommit) {
       const obs = obsByCommit.get(merged.mergeCommit);
       if (obs) adverse = offer({ outcome: obs.outcome, confidence: obs.confidence, basis: 'observation-ledger' });
+    }
+    // Standing evidence joins: resolved `owner/repo#n` keys cover merges
+    // the gh export never saw (ledger-only cohort rows, uncovered repos)
+    // and apply inside or outside the export's repo coverage — the same
+    // sets `phm fleet outcomes`, `phm select` and the outcome learners
+    // fold. Offered before the gh heuristics so a recorded revert or
+    // red-master culprit keeps its basis when the title convention
+    // agrees; the observation-ledger offer above still wins ties
+    // because mergeCommit-keyed signed evidence outranks PR-keyed sets.
+    const standingKey = merged.number > 0 ? `${merged.repo.toLowerCase()}#${merged.number}` : null;
+    if (standingKey !== null) {
+      if (input.revertJoin?.keys.has(standingKey)) {
+        adverse = offer({ outcome: 'reverted', confidence: 'deterministic', basis: 'revert-ledger' });
+      }
+      if (input.breakageJoin?.keys.has(standingKey)) {
+        adverse = offer({ outcome: 'regressed', confidence: 'deterministic', basis: 'red-master' });
+      }
     }
     const covered = ghCoveredRepos.has(merged.repo.toLowerCase());
     if (covered && merged.mergedAtMs !== null) {
@@ -1190,6 +1280,13 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
         state: marketState,
         truncated: marketTruncated,
         classifiedJobs: workClassByJob.size,
+      },
+      revertLedger: {
+        state: input.revertJoin == null ? 'unreported' : input.revertJoin.ledgerState,
+      },
+      redMaster: {
+        state: input.breakageJoin == null ? 'unreported' : input.breakageJoin.state,
+        truncated: input.breakageJoin?.truncated ?? false,
       },
     },
     jobs: jobsCounts,
