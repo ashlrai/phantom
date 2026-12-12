@@ -393,7 +393,8 @@ delivery does not add another request. Reads are bounded; `work.truncated` marks
 a partial list. The status line is a plain-text Slack attachment below the reply.
 
 `status` reports the config parse, bridge and workspace ids, `phm_` reference
-names (never values), journal counts and the next step. The journal read is a
+names (never values), journal counts, reply-binding counters, outbound
+outcome tallies and the next step. The journal read is a
 bounded newest-first projection: when valid stored rows fall past it the
 report carries `journal.projectionOmitted`, the `ingested`/`ignored` and
 `replies` counts cover only the retained window, and the all-ignored `next`
@@ -412,7 +413,19 @@ step is not claimed over a partial window. The send-store read behind
 `sent` receipt could have answered a request the counts call unanswered,
 so partial coverage is never passed off as complete — a structurally
 damaged store reports `degraded` with no count because per-row coverage is
-unknown. `map` prints the
+unknown. The `outbound` section folds the send-side observation journal
+(`outbound.jsonl`) the run loop writes: `deliveries` counts each
+`deliverSlackEnvelope` outcome status and `passes` buckets each claim-notice
+pass disjointly as completed, degraded (completed with recorded failures),
+halted or dry-run, all over verified retained rows. An unreadable journal
+leaves both counts null — unknown, never an invented zero — while a degraded
+parse reports floors with `outbound.skipped` and `outbound.projectionOmitted`
+marking partial coverage; `missing` is a verified-absent journal with real
+zero counts. When the retained window records unconfirmed or refused sends,
+or halted or degraded notice passes, `next` names the reconcile step —
+`phm channels slack run --seconds 60 --json` or
+`phm fleet claim-notices --dry-run --json` — instead of the plain ready line.
+`map` prints the
 topic/channel table, resolves one `--topic` to its channel, and evaluates a
 saved `{conversation, members}` snapshot through the audience gates plus the
 shared send policy. Both are read-only: no socket, no Slack API call, no

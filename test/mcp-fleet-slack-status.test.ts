@@ -27,7 +27,7 @@ async function connect(extra: Partial<FleetReaders> = {}) {
   return client;
 }
 
-const text = (r: { content?: unknown }) => (r.content as Array<{ text: string }>)[0]!.text;
+const text = (r: unknown) => (r as { content: Array<{ text: string }> }).content[0]!.text;
 
 const status: SlackBridgeStatus = {
   v: 1,
@@ -49,6 +49,11 @@ const status: SlackBridgeStatus = {
     uncertainSends: 0, unverified: 0, uncertainRequests: 0, rejected: 0, futureDated: 0,
     unansweredSample: [{ channelId: 'C0FAKE0001', threadTs: '1731000000.000100', messageTs: '1731000000.000100', at: '2026-01-01T00:00:00.000Z' }],
     busFailed: 0, busFailedSample: [],
+  },
+  outbound: {
+    state: 'ok', lastAt: '2026-01-01T00:00:00.000Z',
+    deliveries: { sent: 2, duplicate: 0, uncertain: 0, refused: 0 },
+    passes: { completed: 1, degraded: 0, halted: 0, dryRun: 0 },
   },
   work: { asOf: '2026-01-01T00:00:00.000Z', readAt: '2026-01-01T00:00:00.000Z', inbox: 'ok', truncated: false, items: [] },
   ready: true,

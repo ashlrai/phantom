@@ -174,6 +174,12 @@ describe('replies projection', () => {
       busFailed: 2, busFailedSample: [{ channelId: CHANNEL, threadTs: '1731000200.000100', messageTs: '1731000200.000100', at: '2026-01-01T00:20:00.000Z' }],
       sendsSkipped: 4,
     },
+    outbound: {
+      state: 'degraded', lastAt: '2026-01-01T00:30:00.000Z',
+      deliveries: { sent: 1, duplicate: 0, uncertain: 1, refused: 0 },
+      passes: { completed: 0, degraded: 0, halted: 1, dryRun: 0 },
+      skipped: 3,
+    },
     work: { asOf: null, readAt: '2026-01-01T00:00:00.000Z', inbox: 'ok', truncated: false, items: [] },
     ready: true,
     transport: { health: 'unknown', observedAt: null, probeCommand: 'phm channels slack probe --json' },

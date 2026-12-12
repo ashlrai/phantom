@@ -58,8 +58,12 @@ mobile, desktop, page, cli.
 one of `INBOUND_CHANNELS` and shares none of the `add` paths.
 
 - `slack status [--json]` parses `~/.ashlr/agent-network.toml` and
-  `~/.ashlr/comms.toml`, and reads the bounded `slack-bridge` journal under the
-  runs dir. It reports `phm_` reference names only, never a token value.
+  `~/.ashlr/comms.toml`, and reads the bounded `slack-bridge` inbound and
+  outbound journals under the runs dir. It reports `phm_` reference names
+  only, never a token value; `outbound` delivery and claim-notice-pass
+  tallies stay null when the journal cannot be verified, floors with
+  `skipped`/`projectionOmitted` on a degraded parse, and real zeros only on
+  a verified-absent journal.
 - `slack map [--topic <t>] [--snapshot <file>] [--json]` is a dry run: the
   topic/channel table, one topic's route, and the audience gates and send-policy
   verdict for an operator-supplied `{conversation, members}` snapshot.

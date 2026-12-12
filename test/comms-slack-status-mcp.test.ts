@@ -207,6 +207,11 @@ describe('path projection', () => {
       uncertainSends: 0, unverified: 0, uncertainRequests: 0, rejected: 0, futureDated: 0,
       unansweredSample: [], busFailed: 0, busFailedSample: [],
     },
+    outbound: {
+      state: 'missing', lastAt: null,
+      deliveries: { sent: 0, duplicate: 0, uncertain: 0, refused: 0 },
+      passes: { completed: 0, degraded: 0, halted: 0, dryRun: 0 },
+    },
     work: { asOf: null, readAt: '2026-01-01T00:00:00.000Z', inbox: 'ok', truncated: false, items: [] },
     ready: true,
     transport: { health: 'unknown', observedAt: null, probeCommand: 'phm channels slack probe --json' },
@@ -219,6 +224,7 @@ describe('path projection', () => {
     expect(projected.config.state).toBe('ok');
     expect(projected.journal).toEqual(status.journal);
     expect(projected.replies).toEqual(status.replies);
+    expect(projected.outbound).toEqual(status.outbound);
     expect(projected.work).toEqual(status.work);
     expect(projected.credentials).toEqual(status.credentials);
     expect(projected.mappings).toEqual(status.mappings);
