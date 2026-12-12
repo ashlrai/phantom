@@ -4621,6 +4621,7 @@ import { harnessBacklogItems } from './harness-backlog.js';
 import { harnessOutcomeBacklogItems } from './harness-outcome-backlog.js';
 import { harnessQueueBacklogItems } from './harness-queue-backlog.js';
 import { experimentBacklogItems } from './experiment-backlog.js';
+import { experimentStampBacklogItems } from './experiment-stamp-pass-backlog.js';
 import { spawnProposalsBacklogItems } from './spawn-proposals-backlog.js';
 import { betAuditBacklogItems } from './bet-audit-backlog.js';
 import { betOutcomeBacklogItems } from './bet-outcome-backlog.js';
@@ -7475,6 +7476,44 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the journal carries no repo
   // column.
   await feed('experimentBacklogItems', () => experimentBacklogItems({ repo }));
+
+  // Experiment arm-label pass journal
+  // (<runs>/metrics/improve-experiment-stamp.jsonl): the daemon's
+  // experiment-stamp off-tick job — syncExperimentStamps on the
+  // self-improvement cadence, verifying the digest-chained
+  // improve.experiment.v1 journal and stamping the ab=/arm= labels
+  // onto undispatched router-queue.md lines that dispatchd copies
+  // onto jobs.jsonl rows, the only allocation evidence the per-arm
+  // outcome fold, `phm improve experiment observe` and the expand
+  // transition's evidence bar read — ended in an
+  // ExperimentStampResult the tick wrapper computed then dropped
+  // except for the ok/degraded/skipped verdict: which of the three
+  // reads (experiment journal, dispatch queue, jobs ledger) went
+  // dark, how the candidates split across stamped/already-labeled/
+  // executed/no-arm, whether the per-pass edit bound truncated and
+  // whether the queue rewrite landed all evaporated at the phase
+  // boundary, so a corrupt experiment journal, an unreadable queue
+  // or jobs ledger, or a 'queue-changed' apply that never landed
+  // looked identical to a healthy quiet pass.
+  // appendExperimentStampPass now journals every completed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that reported or
+  // threw a failure; a signal cell (a dark read's
+  // 'src-<name>-<state>', 'no-arm', 'edits-truncated',
+  // 'pass-error') emits only at the recurring bars of three adverse
+  // rows across two distinct UTC days inside the window AND only
+  // while the signal's last sighting sits inside the 24-hour
+  // recency bound with no clean pass after it — a recovered
+  // condition never queues a session. There is deliberately no
+  // stall item: the pass launches only while self-improvement is
+  // armed on the cadence, so silence is a designed absence this
+  // fold cannot distinguish from a dead daemon; the outcome-side
+  // question stays with experimentBacklogItems above. A missing
+  // journal reads as empty while an unreadable one emits the
+  // degraded-source item alone, and items emit only for the
+  // fleet's own repository since the machinery is this install's
+  // daemon.
+  await feed('experimentStampBacklogItems', () => experimentStampBacklogItems({ repo }));
 
   // Spawn-proposal journal: the {v, at, parent, owner, proposed,
   // applied, duplicates} rows QueueStore.propose appends to
