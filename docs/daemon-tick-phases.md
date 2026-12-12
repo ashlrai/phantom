@@ -690,7 +690,25 @@ exposure stamps nothing; queue rewrites go through the dispatcher's
 `ready.lock` plus a whole-file before-snapshot check. It is best-effort,
 never throws, and writes only `queue/router-queue.md` under the runs
 dir; `phm improve experiment stamp [--apply] [--json]` runs the same
-pass by hand.
+pass by hand. Every completed pass also journals one bounded row to
+`metrics/improve-experiment-stamp.jsonl`
+(`src/core/improve/experiment-stamp-pass-journal.ts`) — healthy passes
+and designed absences included, so the journal doubles as the pass's
+heartbeat (the pass-journal cadence feed already watches this path) —
+carrying the experiment journal's, queue's and jobs ledger's read
+states plus the live-experiment and plan tallies; a dark evidence
+pipeline (a corrupt or unreadable experiment journal that fails
+verification, a degraded queue or jobs read, an apply that exhausted
+its rewrite attempts, a pass that threw before reporting) now leaves
+recurring adverse rows (`pass-error`, `apply-failed`,
+`src-journal-<state>`, `src-queue-<state>`, `src-jobs-<state>`;
+'missing' on any input is each channel's designed absence and emits
+no signal) that `experiment-stamp-pass-backlog.ts` folds into
+`improve discover` — three adverse rows across two UTC days, still
+seen inside the last day, no clean pass since — instead of looking
+identical to a healthy pass over an unchanged queue. There is no
+stall item: the job launches only while self-improvement is armed on
+the cadence, so silence is a designed absence the cadence feed owns.
 A `weight-replay-sync` off-tick job on the same `selfImprove` cadence
 folds the same bounded outcome projection `phm eval dataset` uses into a
 router-eval.v1 dataset, replays the learned weight table
