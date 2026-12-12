@@ -10,9 +10,9 @@ import {
   updateWorkStatus, AGENT_BUS_HOPS_MAX_LIMIT, INBOX_KINDS, WAKE_REFERENT_STATES, type AllWakesPage, type BusEnvelopeLookupJob, type InboxKind, type UnifiedBusOptions, type WakePage, type WakeReferentState, type WorkStatusInput,
 } from '../core/agents/bus-unified.js';
 import { PROVIDERS, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS, parseClaimKey, type WorkDispatch, type WorkJob, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
-import { busWorkFeedExchangeMatcher, busWorkFeedHolderMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, busWorkJobResultSuffix, BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../core/agents/bus-work-feed-read.js';
+import { busWorkFeedExchangeMatcher, busWorkFeedHolderMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../core/agents/bus-work-feed-read.js';
 import { attachBusCliSession, busAgentView, detectBusCli, frameBusChannelList, frameBusChannelPresence, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusHops, frameBusIdentities, frameBusInbox, frameBusShow, frameBusStatus, frameBusThread, frameBusWakes, frameBusWorkClaims, frameBusWorkFeed, frameBusWorkJobClaim, frameBusWorkMine, frameBusWorkStatuses, frameCommsBusRead, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
-import { BUS_WORK_STATUSES_LIMIT_MAX, listBusWorkStatuses } from '../core/agents/bus-statuses.js';
+import { BUS_WORK_STATUSES_LIMIT_MAX, formatBusWorkStatuses, listBusWorkStatuses } from '../core/agents/bus-statuses.js';
 import { BUS_WORK_CLAIM_STATES, BUS_WORK_CLAIMS_LIMIT_MAX, listBusWorkClaims } from '../core/agents/bus-work-claims-list.js';
 import { BUS_CLAIMS_LIST_LIMIT_MAX, busClaimExitCode, claimBusWorkJob, claimNextBusWorkJob, executeBusClaimBody, listBusClaims, newBusClaimOpId,
   waitClaimNextBusWorkJob,
@@ -2968,31 +2968,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         out(json ? JSON.stringify(result) : `${result.status} statuses=unknown as-of=${result.asOf}`);
         return 1;
       }
-      const ownerNote = result.owner === undefined ? '' :
-        ` owner=${result.owner.ref} identity=${result.owner.identity ?? 'label'} registry=${result.owner.registry}`;
-      const excludeNote = result.excludeOwner === undefined ? '' :
-        ` excludeOwner=${result.excludeOwner.ref} identity=${result.excludeOwner.identity ?? 'label'} registry=${result.excludeOwner.registry}`;
-      const holderNote = result.holder === undefined ? '' :
-        ` holder=${result.holder.ref} identity=${result.holder.identity ?? 'label'} registry=${result.holder.registry}`;
-      const pageNote = result.matched === undefined ? '' : ` matched=${result.matched} omitted=${result.omitted ?? 0}`;
-      const claimsNote = result.claims === undefined ? '' :
-        ` claims=${result.claims.source}${result.claims.truncated ? ':truncated' : ''}`;
-      const resultsNote = result.results === undefined ? '' :
-        ` results=${result.results.source}${result.results.skipped > 0 ? `:skipped=${result.results.skipped}` : ''}`;
-      const feedNote = result.feed === undefined ? '' :
-        ` feed=ok${result.feed.skipped > 0 ? `:skipped=${result.feed.skipped}` : ''}`;
-      const lines = [
-        ...result.statuses.map(row =>
-          `${row.jobId} status=${row.status} owner=${row.owner} provider=${row.provider} repo=${row.repo}` +
-          ` updated=${new Date(row.updatedAt).toISOString()} keys=${row.claimKeys.length === 0 ? 'none' : row.claimKeys.join(',')}` +
-          (row.claimable === undefined ? '' :
-            ` claimable=${row.claimable === null ? 'unknown' : row.claimable ? 'yes' : 'no'}`) +
-          (row.result === undefined ? '' : busWorkJobResultSuffix({ result: row.result })) +
-          (row.diverged === true ? ' diverged' : '')),
-        ...(result.claims?.holds ?? []).map(hold =>
-          `held ${hold.jobId} ${hold.claimKey} owner=${hold.owner} until=${new Date(hold.leaseUntil).toISOString()} origin=${hold.origin}`),
-        `statuses=${result.statuses.length} source=${result.source}${claimsNote}${resultsNote}${feedNote}${ownerNote}${excludeNote}${holderNote}${pageNote} as-of=${result.asOf}`,
-      ];
+      const lines = formatBusWorkStatuses(result);
       const framed = frame === undefined ? undefined : frameBusWorkStatuses(frame as BusCli, lines);
       out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed }) : framed ?? lines.join('\n'));
       return 0;

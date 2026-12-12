@@ -2351,7 +2351,11 @@ partial retained scan is never passed off as complete and the summary
 line reports `feed=ok[:skipped=N]`. `source` stays
 honest —
 `missing` is a verified-empty table, `unavailable` means statuses are
-unknown, never an invented empty registry. `fleet_work_statuses` (the
+unknown, never an invented empty registry. `phm fleet work-statuses`
+accepts the same flags on the fleet work surface — the durable registry
+read beside `work-feed`/`work-board`/`work-status`, distinct from
+`fleet work-status <id>`'s per-message evidence classification — and
+`fleet_work_statuses` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_statuses` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkStatuses` projection
 off one shared parser — `job`/`owner`/`excludeOwner`/`holder`/`status`/`provider`/

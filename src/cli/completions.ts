@@ -206,7 +206,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     'stranded', 'stray-slots', 'stray-stop', 'stuck',
     'stuck-fixes', 'stuck-prs', 'superseded', 'superseded-close', 'surface-owner', 'sync',
     'tailnet-peers', 'teammate-latency', 'teammate-texts', 'teammates', 'trim', 'usage-history', 'waste',
-    'work-board', 'work-feed', 'work-result', 'work-state', 'work-status', 'workers', 'worklog', 'worktree-stale', 'wt-audit',
+    'work-board', 'work-feed', 'work-result', 'work-state', 'work-status', 'work-statuses', 'workers', 'worklog', 'worktree-stale', 'wt-audit',
     'yield', 'graph', 'release-backlog', 'verbs',
   ],
   bus: ['thread', 'task', 'board', 'send', 'inbox', 'ack', 'recent', '--since', '--before', '--from', '--to', '--body', '--id', '--priority', '--ttl', '--limit', '--peer', '--root', '--queue-root', '--json', '--help'],
