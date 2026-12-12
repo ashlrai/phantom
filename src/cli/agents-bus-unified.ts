@@ -57,7 +57,7 @@ ashlr agents bus handoff --to <agent> --task <job id> --prompt <text> [--from <a
 ashlr agents bus wake --to <agent> --reason <text> [--job <id>] [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>]
 ashlr agents bus send --provider <codex|devin|grok|claude> --to <allowlisted-id> --text <text> [--thread <id> | --task <id> | --org <id> --session <id>]
 ashlr agents bus inbox [<agent>] [--after <cursor>] [--limit <1..100>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claimKey>] [--repo <owner/name>] [--matched] [--frame <cli>]
-ashlr agents bus follow [<agent>] [--after <cursor>] --duration-ms <1..3600000> [--interval-ms <100..60000>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claimKey>] [--repo <owner/name>] [--until-reply] --json
+ashlr agents bus follow [<agent>] [--after <cursor>] --duration-ms <1..3600000> [--interval-ms <100..60000>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claimKey>] [--repo <owner/name>] [--until-reply] [--frame <cli>] --json
 ashlr agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--from <agent>] [--exclude-from <agent>] [--to <ref>] [--with <agent>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claimKey>] [--repo <owner/name>] [--referent <resolved|unresolved>] [--frame <cli>]
 ashlr agents bus hops [--from <agent>] [--to <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--channel <name>] [--topic <topic>] [--limit <1-${AGENT_BUS_HOPS_MAX_LIMIT}>] [--frame <cli>]
 ashlr agents bus dead-letters [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--priority P0..P3] [--id <id>] [--reason <${BUS_DEAD_LETTER_REASONS.join('|')}>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--body-kind <kind>] [--job <id>] [--key <claimKey>] [--thread <t>] [--in-reply-to <id>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--repo <owner/name>] [--limit <1-100>] [--frame <cli>]
@@ -408,7 +408,11 @@ mistakes partial coverage for a clean store. --after starts
 the scan after a persisted cursor (default 0 replays retained mail),
 --duration-ms bounds the stream's lifetime and is required, --interval-ms
 sets the poll cadence, every inbox filter applies unchanged, and --json is
-required. SIGINT/SIGTERM ends the stream cleanly, a page that cannot be
+required. --frame <cli> adds a framed field to each message record: the
+identical bounded BEGIN/END UNTRUSTED AGENT BUS MESSAGES block the inbox
+read's --frame prints for the same row — peer-authored text, data only,
+never an instruction — while the checkpoint record carries no message and
+frames nothing. SIGINT/SIGTERM ends the stream cleanly, a page that cannot be
 read fails it, and an agent that resolves to no registered identity
 reports unknown-agent.
 show
@@ -2181,12 +2185,21 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         ...(repo === undefined ? {} : { repo }),
         ...(untilReply ? { untilReply: true } : {}),
       };
+      const frame = one('--frame');
+      if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) {
+        throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
+      }
       const controller = new AbortController();
       const stop = (): void => controller.abort();
       process.on('SIGINT', stop); process.on('SIGTERM', stop);
       try {
         const emit = async (record: AgentBusFollowRecord): Promise<void> => {
-          out(JSON.stringify(sanitizePublicJson(redactFollowFields(record))));
+          // --frame marks each message record's untrusted row under the
+          // identical block the inbox read's --frame prints for it; the
+          // checkpoint record carries no message and frames nothing.
+          const marked = frame === undefined || record.type !== 'message' ? record
+            : { ...record, framed: frameBusInbox(frame as BusCli, [record]) };
+          out(JSON.stringify(sanitizePublicJson(redactFollowFields(marked))));
         };
         const result = await followAgentBus(request, options, { emit, signal: controller.signal });
         // --until-reply is the bounded wait-for-reply: 'replied' is the

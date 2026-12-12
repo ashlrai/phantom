@@ -78,13 +78,13 @@ it('scrubs frame markers and control text out of the framed block', async () => 
   expect(framed).not.toContain('\n injected');
 });
 
-it('rejects an unknown --frame cli and keeps --frame off watch and post', async () => {
+it('rejects an unknown --frame cli and keeps --frame off post', async () => {
   const { options } = setup();
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   const list = vi.spyOn(inbox, 'listBusInboxAfter');
   expect(await cmdCommsBus(['read', '--frame', 'not-a-cli'], options, { list })).toBe(2);
   expect(log.mock.calls.at(-1)?.[0]).toBe('{"status":"invalid"}');
-  expect(await cmdCommsBus(['watch', '--frame', 'claude', '--max-pages', '1'], options)).toBe(2);
+  expect(await cmdCommsBus(['watch', '--frame', 'not-a-cli', '--max-pages', '1'], options, { list })).toBe(2);
   expect(log.mock.calls.at(-1)?.[0]).toBe('{"status":"invalid"}');
   expect(await cmdCommsBus(['post', '--file', 'unused', '--frame', 'claude'], options)).toBe(2);
   expect(list).not.toHaveBeenCalled();

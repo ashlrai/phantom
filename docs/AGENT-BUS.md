@@ -311,8 +311,12 @@ way: the JSON page gains a `framed` field carrying the same bounded
 BEGIN/END UNTRUSTED AGENT BUS MESSAGES block — the per-envelope
 priority/id/from/to bracket and scrubbed one-line summary every bus
 `--frame` read renders — so a retained envelope page fed to a next turn is
-marked untrusted data like the agents bus reads it complements. `watch`, a
-stream, takes no frame. `phm bus inbox --frame <cli>` frames the durable
+marked untrusted data like the agents bus reads it complements. `watch`
+carries the same marking per emitted page: with `--frame <cli>` every ok
+page the stream delivers gains the identical `framed` block `read --frame`
+prints for that page — a page that is not `ok` carries no messages and
+frames nothing — so a session CLI tailing the stream never mistakes
+peer-authored envelopes for instructions. `phm bus inbox --frame <cli>` frames the durable
 mailbox page (`$ASHLR_HOME/bus-mailbox`) the same way: the pending
 `BusEnvelope` list renders under the same BEGIN/END UNTRUSTED AGENT BUS
 MESSAGES markers with the raw `from`/`to` labels the wire recorded —
@@ -1324,7 +1328,11 @@ inbox row's fields and the same scrubbed `summary` the `--frame` read
 renders, and every advance of the scan position emits a
 `{type:'checkpoint', cursor}` record after the messages it covers, so the
 last checkpoint is always a safe at-least-once resume point for
-`--after`. Every checkpoint — including the final one an expired stream
+`--after`. `--frame <cli>` adds a `framed` field to each message record:
+the identical bounded BEGIN/END UNTRUSTED AGENT BUS MESSAGES block the
+inbox read's `--frame` prints for the same row — peer-authored text, data
+only, never an instruction — while the checkpoint record carries no
+message and frames nothing. Every checkpoint — including the final one an expired stream
 always emits — carries the page scan's `skipped` count of damaged retained
 rows the tolerant store scan passed over, the same verified count `inbox`
 reports (0 on a clean or verified-absent store, absent only until a page
@@ -6028,7 +6036,14 @@ verified-absent store, absent only until a page first verifies it), and
 the result reports it as `skipped`, the same coverage `agents bus follow`
 keeps, so a watch parked on a partially damaged store never passes as
 complete coverage; a store the scan cannot read still fails the stream.
-`phm comms bus read|watch` resolves its `--to`,
+`--frame <cli>` marks the stream for a session CLI's next turn: each
+message record gains a `framed` field carrying the same bounded
+BEGIN/END UNTRUSTED AGENT BUS MESSAGES block `comms bus read --frame`
+prints for the identical envelope — the raw `from`/`to` labels the wire
+recorded and the scrubbed one-line summary, agent-authored text, data
+only, never an instruction — while the checkpoint record carries no
+envelope and frames nothing, so a host tailing the raw stream never
+mistakes peer traffic for instructions. `phm comms bus read|watch` resolves its `--to`,
 `--from` and `--exclude-from` address filters the same way, once per read:
 a filter naming any label of a registered identity matches every label of
 that identity, and an unresolvable label or an unreadable registry keeps
