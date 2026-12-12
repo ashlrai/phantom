@@ -215,4 +215,36 @@ describe('reference node runner', () => {
     // boundary refused instead of the old three-cause guess.
     expect(err).toHaveBeenCalledWith(expect.stringContaining('Invalid node runner request'));
   });
+  it('answers a --json usage refusal with the standard command envelope on stdout', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // --json can sit after the flag that fails; the refusal still reads it off
+    // raw argv and prints {schemaVersion, command, error:{code,message,fix}} —
+    // the same envelope every sibling node verb emits — while text mode keeps
+    // the stderr usage and an empty stdout. run-once executes reviewed packs,
+    // so the envelope carries no readOnly marker.
+    for (const [args, detail] of [
+      [['run-once', '--bogus', '--json'], 'Unexpected argument --bogus.'],
+      [['run-once', '--json', '--bogus'], 'Unexpected argument --bogus.'],
+      [['run-once', 'packs', '--json'], 'packs takes no other arguments.'],
+      [['run-once', 'packs', 'extra', '--json'], 'packs takes no other arguments.'],
+      [['run-once', '--json', '--json'], 'Usage: phm node run-once'],
+    ] as const) {
+      log.mockClear(); err.mockClear();
+      expect(await cmdNode([...args])).toBe(2);
+      expect(err).not.toHaveBeenCalled();
+      expect(log).toHaveBeenCalledTimes(1);
+      const envelope = JSON.parse(String(log.mock.calls[0]![0]));
+      expect(envelope).toMatchObject({ schemaVersion: 1, command: 'run-once',
+        error: { code: 'usage', fix: 'Run: phm node run-once --help' } });
+      expect(envelope).not.toHaveProperty('readOnly');
+      expect(envelope.error.message).toContain(detail);
+      expect(envelope.error.message).toContain('Usage: phm node run-once');
+    }
+    // Without --json the refusal stays prose on stderr and stdout stays empty.
+    log.mockClear(); err.mockClear();
+    expect(await cmdNode(['run-once', '--bogus'])).toBe(2);
+    expect(log).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalledWith(expect.stringContaining('Usage: phm node run-once'));
+  });
 });
