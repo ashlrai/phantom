@@ -452,7 +452,10 @@ markers, with `--json` carrying the block as `framed` beside the
 `fleet.held.v1` report; the head keeps `shown of total` distinct so a
 `--kind`/`--job`/`--lane`/`--contains`/`--since`/`--before` filtered
 slice never reads as the whole fold, an empty match names its state
-inside the block, and a row with no recorded `since` stays the word
+inside the block (including the read's `sourceState` verdict — `missing`
+no runs directory, `degraded` lane status or the metrics tail unreadable
+so the fold's rows are a floor, `healthy` the full read), and a row with
+no recorded `since` stays the word
 'unknown' rather than a guessed clock.
 
 `phm bus thread read|pending|hops|receipts|list`, `phm bus task list`

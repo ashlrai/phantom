@@ -39,7 +39,7 @@ import type { HardLimit } from '../fleet/needs-mason-triage.js';
 import type { FleetAssignment, FleetBoard, FleetClaim, FleetMessage } from '../fleet/coordination.js';
 import type { CoordinationInboxView } from '../fleet/coordination-inbox.js';
 import type { projectCoordinationReturns } from '../fleet/coordination-returns-view.js';
-import type { NotRunningRow } from '../fleet/fleet-held.js';
+import { heldEmptyLine, type HeldSourceState, type NotRunningRow } from '../fleet/fleet-held.js';
 import type { BoardReceipt, BusBoardPending, BusBoardPendingPeers, BusBoardPendingThread,
   BusBoardPendingTask, BusTaskView, BusThreadView } from '../fleet/bus-board.js';
 import { busBoardDeliveryText, busBoardUnwrappedText,
@@ -2085,7 +2085,10 @@ export function frameFleetNeedsTriage(cli: BusCli, view: {
  * shared per-field bound. An empty filtered read names its state inside
  * the block — 'no rows match the filters' when the fold itself had rows,
  * the fold's own nothing-stuck line when it had none — never an invented
- * list. Same markers' discipline under its own FLEET HELD markers — a
+ * list. `sourceState` carries the held read's own verdict into that empty
+ * line and the head's partial-read note, so an absent runs dir or a
+ * status/metrics-degraded fold never reads as a clean bill inside the
+ * block either. Same markers' discipline under its own FLEET HELD markers — a
  * held block can never pass for a needs list, a coordination board, an
  * inbox or a bus page — same 32 KiB clip bound with the cut stated;
  * identical for every CLI.
@@ -2095,11 +2098,17 @@ export function frameFleetHeld(cli: BusCli, view: {
   shown: number;
   total: number;
   rows: readonly NotRunningRow[];
+  /** The held read's own source verdict; absent reads as 'healthy' for callers
+   * that predede it, so a missing or partial fleet read names its state inside
+   * the block instead of passing an absent or floor-only fold off as fact. */
+  sourceState?: HeldSourceState;
 }): string {
-  const lines = [`fleet held as of ${view.generatedAt}: ${view.shown} of ${view.total} row(s)`];
+  const sourceState = view.sourceState ?? 'healthy';
+  const note = sourceState === 'degraded' ? ' — fleet state partially readable' : '';
+  const lines = [`fleet held as of ${view.generatedAt}: ${view.shown} of ${view.total} row(s)${note}`];
   if (view.rows.length === 0) {
     lines.push(view.total === 0
-      ? 'Nothing is stuck: every launched job is running or finished, and no lane sits idle.'
+      ? heldEmptyLine(sourceState)
       : 'No rows match the filters.');
   }
   for (const row of view.rows) {

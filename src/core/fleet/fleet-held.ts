@@ -14,6 +14,35 @@ export interface NotRunningRow {
   /** One plain sentence, or "unknown" when the reason is not recognized. */
   unblock: string;
 }
+/** The held read's own source verdict, the same three-state vocabulary the
+ * queue-shape and ready-supply reports carry: 'missing' a verified-absent
+ * runs dir (no launch record can exist, so the not-running set is
+ * verified-empty), 'degraded' a read whose status or metrics source is not
+ * 'healthy' — the lane roster and the finish/publish evidence feed only part
+ * of the fold, so the listed rows are a floor — 'healthy' the full read. */
+export type HeldSourceState = 'healthy' | 'missing' | 'degraded';
+/** Fold `readFleetRunsDirState`'s source fields into the held read's verdict —
+ * the same mapping the unified inbox's fleet-held source applies, so the CLI
+ * report, the framed block and the inbox items can never disagree: 'missing'
+ * wins over the per-source check (an absent dir leaves every source 'missing'),
+ * then only the two sources a row kind cannot be verified without — status
+ * for the lane roster, metrics for the finish/publish evidence — downgrade the
+ * read; a degraded claimed/events/drop/switches/claudeLane source changes no
+ * row, only detail text. */
+export function heldSourceState(state: {
+  sourceState: string;
+  sources: { status: string; metrics: string };
+}): HeldSourceState {
+  if (state.sourceState === 'missing') return 'missing';
+  return state.sources.status === 'healthy' && state.sources.metrics === 'healthy' ? 'healthy' : 'degraded';
+}
+/** The honest empty-read line for each source verdict — 'missing' and
+ * 'degraded' never pass an absent or partial read off as a clean bill. */
+export function heldEmptyLine(sourceState: HeldSourceState): string {
+  if (sourceState === 'missing') return 'No fleet runs directory — this machine has no fleet state for the held check to read.';
+  if (sourceState === 'degraded') return 'Fleet state partially readable — no held rows on the sources that read; lane status or the metrics tail was unavailable, so the check is incomplete.';
+  return 'Nothing is stuck: every launched job is running or finished, and no lane sits idle.';
+}
 /**
  * The line of a `<job>.launch` record that carries its outcome. The launcher
  * prints informational lines first — lock-dir `rmdir:` warnings, branch-reuse
@@ -142,8 +171,11 @@ export function fleetNotRunning(input: NotRunningInput): NotRunningRow[] {
     .slice(0, Math.max(0, input.limit ?? 200));
 }
 
-export function formatNotRunning(rows: readonly NotRunningRow[]): string {
-  if (rows.length === 0) return 'Nothing is stuck: every launched job is running or finished, and no lane sits idle.';
-  return [`Not actually running: ${rows.length}`, ...rows.flatMap(row => [
-    `${row.job_or_lane}  ${row.kind}${row.since ? `  since ${row.since}` : ''}`, `  Why: ${row.reason}`, `  Next: ${row.unblock}`])].join('\n');
+export function formatNotRunning(rows: readonly NotRunningRow[], sourceState: HeldSourceState = 'healthy'): string {
+  if (rows.length === 0) return heldEmptyLine(sourceState);
+  // A degraded read lists only the rows its readable sources proved — the
+  // note keeps a partial fold from reading as the whole fleet's verdict.
+  const note = sourceState === 'degraded' ? 'Fleet state partially readable — these rows come only from the sources that read cleanly.\n' : '';
+  return `${note}Not actually running: ${rows.length}\n` + rows.flatMap(row => [
+    `${row.job_or_lane}  ${row.kind}${row.since ? `  since ${row.since}` : ''}`, `  Why: ${row.reason}`, `  Next: ${row.unblock}`]).join('\n');
 }
