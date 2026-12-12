@@ -95,6 +95,33 @@ describe('outcome learning', () => {
     expect(breakage.map((job) => job.rate)).toEqual([1, 0.3]);
   });
 
+  it('surfaces a slow-merge job for a cell shipping far below its job type\'s pace', () => {
+    // fastseat merges 8 jobs at 10 min each; slowseat merges 3 at 150 min.
+    // The 'code' job-type baseline is merges-weighted ((8*10 + 3*150) / 11
+    // ≈ 48 min), so slowseat's 150 min mean is >3x it while fastseat's is
+    // not — the efficiency outlier becomes named work, the fast cell does not.
+    const lines: string[] = [];
+    let minute = 0;
+    const pair = (job: string, resource: string, minutes: number) => {
+      const stamp = `2026-11-01 00:${String(minute++).padStart(2, '0')}:00`;
+      lines.push(`${stamp} ASSIGN job=${job} resource=${resource} model=m1 type=code repo=phantom priority=normal`);
+      lines.push(`${stamp} OUTCOME job=${job} state=merged usage=0.1 minutes=${minutes} breakage=0`);
+    };
+    for (let i = 1; i <= 8; i += 1) pair(`F${i}`, 'fastseat', 10);
+    for (let i = 1; i <= 3; i += 1) pair(`S${i}`, 'slowseat', 150);
+    const view = outcomeLearningView(learnOutcomes(lines.join('\n')));
+    const slow = view.improvementJobs.filter((job) => job.pattern === 'slow-merge');
+    expect(slow.map((job) => job.resource)).toEqual(['slowseat']);
+    expect(slow[0]).toMatchObject({ jobType: 'code', repo: 'phantom', attempts: 3, rate: 150 });
+    expect(slow[0]?.task).toContain('48 min');
+    // A cell under the merge floor and a lone-cell job type never flag:
+    // two merges cannot prove a pace and one cell is its own baseline.
+    const thin = outcomeLearningView(learnOutcomes(lines.slice(0, 4).join('\n')));
+    expect(thin.improvementJobs.map((job) => job.pattern)).not.toContain('slow-merge');
+    const lone = outcomeLearningView(learnOutcomes(lines.slice(16, 22).join('\n')));
+    expect(lone.improvementJobs.map((job) => job.pattern)).not.toContain('slow-merge');
+  });
+
   it('shifts a replay from the early cheap arm to the arm that ships', () => {
     const learning = learnOutcomes(LOG);
     const routes = replayLearnedRoutes(LOG, PROBE, offersFromLearning(learning), { nowMs: NOW, explore: false });
