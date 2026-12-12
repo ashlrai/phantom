@@ -5230,3 +5230,41 @@ runs the same comparison by hand. Each record's `lane_stats` entries
 also carry `queue_wait_known`/`queue_wait_s_mean` for every policy,
 so the per-lane admission-latency evidence rides the journal
 whatever pick the record names.
+
+A sixteenth registered policy, `nonzero-exit-rate`, ranks the same
+eligible candidates by the recorded non-clean-exit rate over each
+lane's cohort outcomes in this (repo, work_class) — `exit_code !== 0`
+over the outcomes whose standing finish row recorded an exit status,
+the same coverage rule and closed nonzero/timeout(124)/signal class
+derivation `exit-code-outcomes.ts` folds per exit class. This is the
+run-health signal merge rate, launch churn, provider walls and CI
+cleanliness structurally cannot see: a job whose finish reported a
+non-zero exit — agent or script error, the 124 max-runtime kill, a
+signal death — and then retried, recovered or merged anyway reads a
+clean held merge everywhere else, while on the finishes that
+produced a diff the raw exit status is the ONLY recorded run verdict
+(`empty_class` and `failure_class` populate only on empty finishes or
+classified deaths). The tally runs over every member outcome like
+the sibling evidence fields — the exit verdict is recorded on the
+job before its merge resolves, so a finished-then-failed job still
+counts — and an outcome whose retained window recorded no exit
+status (a job that never reached a finish, a pre-field row, a
+vitals-less dialect) contributes nothing, never a guessed clean or
+failed exit. The rate is correlational cohort evidence, never a
+causal claim: it reflects per-lane launcher, model and job-mix
+differences as much as lane choice, and a fleet-wide outage hits
+every lane alike. A lane is evidenced only when at least
+`minSupport` (3) of its cohort outcomes carry a recorded exit
+status; lanes below that bar stay unranked, and the policy reports
+`insufficient_support` (`no_exit_evidence`) when no eligible lane
+reaches the bar, never a guessed pick. The lowest rate wins, live
+keeps ties, and a disagreement means an evidenced lane strictly
+undercut the live lane's recorded non-clean exits. Its evidence is
+the outcome fold the sync already reads, so `route-shadow-eval-sync`
+evaluates it beside `class-failure-avoidance` on every request — no
+separate journal — and `phm route shadow eval --policy
+nonzero-exit-rate` runs the same comparison by hand. Each record's
+`lane_stats` entries also carry
+`exit_known`/`nonzero_exit_rate` for every policy, so the per-lane
+run-health evidence rides the journal whatever pick the record
+names.
