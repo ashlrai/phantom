@@ -92,7 +92,7 @@ describe('fleet verb catalog effect inference', () => {
       'run-events', 'runtime', 'session-economics', 'slack-trace',
       'staging-inventory', 'staging-inventory-batch', 'stranded', 'surface-owner',
       'trim', 'update-why', 'vitals', 'wakes', 'work-board', 'work-feed',
-      'work-mine', 'work-state', 'work-statuses', 'work-trace',
+      'work-mine', 'work-state', 'work-statuses', 'work-trace', 'write-budget',
     ];
     const entries = buildFleetVerbCatalog(reads, realSource);
     for (const entry of entries) {
@@ -126,8 +126,17 @@ describe('fleet verb catalog effect inference', () => {
     // done-evaluate refuses without --trust-worktree and eval-prs-export and
     // imessage-tasks preview by default: opt-in gates report 'apply-gated',
     // never a misleading 'read'.
+    // The second group writes on a subcommand or flag the per-file scan
+    // cannot see either: bus-peers --to posts to the bus, context-pack build
+    // requires its CTXPACK audit append, cos ask enqueues intake, cos-decline
+    // writes delivery state, install writes the review bundle, intent-import
+    // transacts the ledger, lane-auth raises Asks cards, pulse --alerts
+    // notifies, report-ledger-build writes report files and review-take
+    // claims on the coordination ledger.
     const entries = buildFleetVerbCatalog(
-      ['owner-pull', 'proof', 'open-prs', 'done-evaluate', 'eval-prs-export', 'imessage-tasks'],
+      ['owner-pull', 'proof', 'open-prs', 'done-evaluate', 'eval-prs-export', 'imessage-tasks',
+        'bus-peers', 'context-pack', 'cos', 'cos-decline', 'install', 'intent-import',
+        'lane-auth', 'pulse', 'report-ledger-build', 'review-take'],
       realSource,
     );
     const byVerb = new Map(entries.map(entry => [entry.verb, entry.effect]));
@@ -137,6 +146,10 @@ describe('fleet verb catalog effect inference', () => {
     expect(byVerb.get('done-evaluate')).toBe('apply-gated');
     expect(byVerb.get('eval-prs-export')).toBe('apply-gated');
     expect(byVerb.get('imessage-tasks')).toBe('apply-gated');
+    for (const verb of ['bus-peers', 'context-pack', 'cos', 'cos-decline', 'install',
+      'intent-import', 'lane-auth', 'pulse', 'report-ledger-build', 'review-take']) {
+      expect(byVerb.get(verb), `${verb} writes on a path the scan cannot see`).toBe('writes');
+    }
   });
 
   it('resolves a coordination delegation shim to the delegated subcommand effect', () => {

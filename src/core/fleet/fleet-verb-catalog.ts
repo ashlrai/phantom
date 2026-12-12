@@ -80,10 +80,48 @@ const COORDINATION_SUB_EFFECTS: Readonly<Record<string, FleetVerbEffect>> = {
 //   open-prs    refreshOpenPrs rewrites the open-PR snapshot cache
 //               (<runs>/fleet/open-prs.json) on every run — a local file
 //               write, even though GitHub itself is never changed.
+//   bus-peers   `--to <recipient>` delivers the untrusted peers snapshot to
+//               the bus — createBusPeerRelay appends the envelope through
+//               appendBusInbox (adapters/bus-peer-relay.ts). The plain
+//               session read writes nothing, but the verb can.
+//   context-pack `build` appends a CTXPACK pack_tokens audit line to the
+//               dispatch event log and refuses when it cannot
+//               (core/fleet/context-pack.ts).
+//   cos         `ask` enqueues an intake record through the channel
+//               receiver (cli/cos.ts createChannelReceiver); `status` only
+//               reads, but the verb can write.
+//   cos-decline declineCosDraft writes the 'declined' delivery state and
+//               closes the needs-you card (core/cos/decline.ts).
+//   install     every successful run writes the Security review bundle
+//               docs/proposals/fleet-install-<date>.md into the checkout
+//               (core/fleet/install.ts) — the required --dry-run still
+//               writes it; only live files and pins stay untouched.
+//   intent-import importIntentFiles transacts the private intent ledger
+//               (core/intent/import.ts → store.ts transactIntentLedger).
+//   lane-auth   raiseLaneAuthAsks records Asks cards for blocked lanes with
+//               unused plan on every report (core/fleet/lane-auth.ts).
+//   pulse       `--alerts` sends one notice per new alert through the email
+//               outbox and Telegram unless --no-notify is passed
+//               (core/fleet/pulse-alerts.ts); the other views only read.
+//   report-ledger-build writes the due <runs>/export/report-0730.md and
+//               report-2000.md files (core/fleet/report-ledger-files.ts).
+//   review-take takeReview claims the picked PR on the coordination ledger
+//               through claimFleetWork (core/fleet/review-take.ts); the
+//               claim is advisory but it is a ledger write.
 const VERB_EFFECT_OVERRIDES: Readonly<Record<string, FleetVerbEffect>> = {
   'owner-pull': 'writes',
   'proof': 'writes',
   'open-prs': 'writes',
+  'bus-peers': 'writes',
+  'context-pack': 'writes',
+  'cos': 'writes',
+  'cos-decline': 'writes',
+  'install': 'writes',
+  'intent-import': 'writes',
+  'lane-auth': 'writes',
+  'pulse': 'writes',
+  'report-ledger-build': 'writes',
+  'review-take': 'writes',
 };
 const GATE_FLAG_RE = /['"`](?:--apply|--write|--flush|--trust-worktree)['"`]/;
 // node:util parseArgs spells the opt-in flags as option keys, never as quoted
@@ -154,6 +192,9 @@ const READ_ONLY_HELPERS = new Set([
   // holdSource rebase-plan's hold-list path variables — all pure reads.
   'sendGate', 'retryJobs', 'writeAudit', 'runEvalReport', 'openError',
   'holdFile', 'holdPath', 'holdSource',
+  // write-budget's plan renderer and status.json folder: the 'write' lead
+  // only looks mutating — fleet-write-budget.ts is read-only end to end.
+  'writeBudgetBriefLines', 'writeBudgetLanesFromStatus',
 ]);
 
 export function inferVerbEffect(source: string | null): FleetVerbEffect {
