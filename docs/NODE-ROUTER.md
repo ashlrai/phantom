@@ -294,6 +294,10 @@ computer joins — and a bare `plan` with exactly one known scope prints it as
 the enqueue target instead of `<scope>`. Otherwise the note counts the scope's
 jobs by state (`pending`, `running`, `completed`) — claimed or finished work
 is not routable, and the note says so instead of implying the queue is empty.
+A producer-withdrawn job stores `completed` with `producerWithdrawn` set, so
+the tally names it `withdrawn` beside `completed` rather than inflating
+"completed" with work that never ran — the same projection `status`,
+`result` and `withdraw` already give it.
 A routed job that declares secret names carries a parenthetical naming them
 and the manual pull it needs: every shipped automated runner — the pool
 worker, the reference runner and the light recipe — refuses a job that

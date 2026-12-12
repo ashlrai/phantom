@@ -368,9 +368,17 @@ function planEmptyNote(getState: () => NodesState | null, owners: readonly strin
     }
     return `No jobs queued in ${scopeText}.${hint} Enqueue one: phm node enqueue --job <id> --owner ${target}`;
   }
-  const counts = { pending: 0, running: 0, completed: 0 };
-  for (const j of jobs) counts[j.state] += 1;
-  return `No routable jobs. ${jobs.length} job(s) in ${scopeText}: ${counts.pending} pending, ${counts.running} running, ${counts.completed} completed.`;
+  const counts = { pending: 0, running: 0, completed: 0, withdrawn: 0 };
+  for (const j of jobs) {
+    // A producer withdrawal stores state 'completed' with producerWithdrawn
+    // set; status, result and the withdraw verb already project it as
+    // withdrawn, so the count names it apart from work a node finished rather
+    // than inflating "completed" with jobs that never ran.
+    counts[j.state === 'completed' && j.producerWithdrawn === true ? 'withdrawn' : j.state] += 1;
+  }
+  const tally = [`${counts.pending} pending`, `${counts.running} running`, `${counts.completed} completed`];
+  if (counts.withdrawn > 0) tally.push(`${counts.withdrawn} withdrawn`);
+  return `No routable jobs. ${jobs.length} job(s) in ${scopeText}: ${tally.join(', ')}.`;
 }
 
 /** jobId -> declared secret NAMES for every queued job that carries them, from

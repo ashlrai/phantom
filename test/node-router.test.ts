@@ -872,6 +872,39 @@ describe('phm node CLI', () => {
     expect(JSON.parse((await cli('plan', '--owner', 'acme', '--json')).out).routes).toEqual([]);
   });
 
+  it('plan counts producer-withdrawn jobs apart from completed work', async () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
+    vi.stubEnv('ASHLR_HOME', dir);
+    // A withdrawal stores state 'completed' with producerWithdrawn set — the
+    // same signature status ("completed (withdrawn by the producer)"), result
+    // and the withdraw verb already project. The empty-queue tally must name
+    // it withdrawn, not inflate "completed" with jobs that never ran.
+    expect((await cli('enqueue', '--job', 'w1', '--owner', 'acme', '--json')).code).toBe(0);
+    expect((await cli('withdraw', '--job', 'w1', '--owner', 'acme', '--json')).code).toBe(0);
+    expect((await cli('enqueue', '--job', 'w2', '--owner', 'acme', '--json')).code).toBe(0);
+    expect((await cli('withdraw', '--job', 'w2', '--owner', 'acme', '--json')).code).toBe(0);
+    const withdrawn = await cli('plan', '--owner', 'acme');
+    expect(withdrawn.out).toContain('No routable jobs');
+    expect(withdrawn.out).toContain('0 completed');
+    expect(withdrawn.out).toContain('2 withdrawn');
+    expect(withdrawn.out).not.toContain('2 completed');
+    // A real completion still counts as completed beside the withdrawn tally.
+    const joined = JSON.parse((await cli('join', '--node', 'n1', '--owner', 'acme', '--json')).out);
+    const s = String(joined.session);
+    expect((await cli('enqueue', '--job', 'j1', '--owner', 'acme', '--json')).code).toBe(0);
+    const pulled = JSON.parse((await cli('pull', '--node', 'n1', '--session', s, '--json')).out);
+    const lease = ['--job', 'j1', '--node', 'n1', '--session', s, '--token', String(pulled.claim.token), '--leader-token', String(pulled.claim.leaderToken)];
+    expect((await cli('complete', ...lease, '--result', 'done', '--json')).code).toBe(0);
+    const mixed = await cli('plan', '--owner', 'acme');
+    expect(mixed.out).toContain('1 completed');
+    expect(mixed.out).toContain('2 withdrawn');
+    // Scope-exact: another owner's withdrawn job stays out of this tally.
+    expect((await cli('enqueue', '--job', 'wb', '--owner', 'beta', '--json')).code).toBe(0);
+    expect((await cli('withdraw', '--job', 'wb', '--owner', 'beta', '--json')).code).toBe(0);
+    expect((await cli('plan', '--owner', 'acme')).out).toContain('2 withdrawn');
+    expect((await cli('plan', '--owner', 'acme')).out).not.toContain('3 withdrawn');
+  });
+
   it('runs the documented flow through a symlinked ASHLR_HOME (scratch homes under macOS $TMPDIR)', async () => {
     // /var -> /private/var on macOS makes every mkdtemp home "symlinked"; the
     // store must canonicalize before its private-directory checks.
