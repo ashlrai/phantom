@@ -3165,13 +3165,19 @@ it never read. The fleet-wide plan the section narrows — every roster
 seat's projected state, eligibility and pending handoff records under
 the `phm bots handoffs` dry-run filters, plus the joined notice-debt
 ledger (`notices`, the journaled handoffs whose bus or owner notice
-never confirmed) — also reads on the native
-gateway as `ashlr_agent_bus_seat_handoffs`, the same shared
-`readSeatHandoffsPlan` adapter the isolated fleet server's
-`fleet_seat_handoffs` re-exports, so an MCP-connected agent answers
+never confirmed) — also reads on the fleet CLI as
+`phm fleet seat-handoffs` (the same dry-run filter grammar plus
+`--root <absolute>` retargeting the fleet root the coordination table,
+identity registry and work feed read while the seat store stays
+`~/.phantom/bots`, `--frame <cli>` and `--json`), on the native
+gateway as `ashlr_agent_bus_seat_handoffs` and on the isolated fleet
+server as `fleet_seat_handoffs` — the same shared
+`readSeatHandoffsPlan` read each surface serves, so an MCP- or
+fleet-CLI-connected agent answers
 "which seats still have work to hand off" without shelling out to
-`phm`; the read stays `apply:false`, takes no caller root or path and
-never releases, applies or sends.
+`phm`; the read stays `apply:false`, the fleet spelling's `--root`
+never retargets the seat store, and no surface
+releases, applies or sends.
 The `forum` section is the digest's window into fleet-forum pending
 work — the same `pendingForumPosts` cut and `readState` store read the
 unified inbox's `forum` source and `phm forum commitments` serve, so

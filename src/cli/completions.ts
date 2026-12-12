@@ -202,7 +202,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     'publication-evidence', 'pulse', 'queue-age', 'queue-counts', 'queue-latency', 'queue-lint', 'queue-parked', 'queue-repeats',
     'queue-shape', 'ready-bad', 'ready-supply', 'rebase-status', 'recheck', 'recheck-record', 'recut-check', 'red-merges', 'release-chain',
     'republish', 'resources', 'restock', 'returns-check', 'review-pick', 'roster', 'router-weights',
-    'running', 'runtime', 'runtime-identity', 'self-tick', 'slack-trace', 'starved', 'status-api',
+    'running', 'runtime', 'runtime-identity', 'seat-handoffs', 'self-tick', 'slack-trace', 'starved', 'status-api',
     'stranded', 'stray-slots', 'stray-stop', 'stuck',
     'stuck-fixes', 'stuck-prs', 'superseded', 'superseded-close', 'surface-owner', 'sync',
     'tailnet-peers', 'teammate-latency', 'teammate-texts', 'teammates', 'trim', 'usage-history', 'wakes', 'waste',

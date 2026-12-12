@@ -226,7 +226,18 @@ server — so a native-MCP agent reads the same fleet-wide plan, applies
 the same filters and sees the same honest eligibility and pending-record
 rows without reaching for the isolated fleet server; it likewise takes
 no caller root or path, persists no lifecycle transition and never
-releases, applies or sends. The roster itself —
+releases, applies or sends. The fleet CLI spells the same dry-run plan
+`phm fleet seat-handoffs` — the identical `readSeatHandoffsPlan` read
+with the same filter grammar (`--seat`, `--state`, `--eligible`/
+`--ineligible`, `--pending`, `--job`, `--key`, `--repo`, `--contains`,
+`--since`/`--before`), `--root <absolute>` retargeting the fleet root
+the coordination table, identity registry and work feed read while the
+seat store stays `~/.phantom/bots`, `--frame <cli>` printing the same
+bounded untrusted block and `apply:false` on every result — so an
+agent living on `phm fleet` reads the fleet-wide handoff posture
+without shelling out to `phm bots` or reaching for an MCP server; the
+apply path stays on `phm bots handoffs --apply` /
+`phm bots handoff --seat <id> --apply`. The roster itself —
 per-seat quota evidence, projected lifecycle state, `acceptsNewWork` and
 open claims/jobs — reads as `fleet_bot_seats` on the isolated fleet
 server and as `ashlr_agent_bus_bot_seats` on the native `phm mcp`
