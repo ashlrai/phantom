@@ -57,6 +57,12 @@ it('prints the count line first, supports --json, errors and is registered', asy
   expect(await cmdFleetRunning([], async () => { throw new Error('x'); })).toBe(1);
   expect(await cmdFleetRunning(['--bad'])).toBe(2);
   expect(err).toHaveBeenCalled();
+  // A --json usage failure answers with the typed report envelope on stdout,
+  // keeping the usage text on stderr — --json can sit after the bad flag.
+  expect(await cmdFleetRunning(['--bad', '--json'], read, () => now)).toBe(2);
+  expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toEqual({
+    schema: 'fleet.running.v1', readOnly: true, error: 'Usage: phm fleet running [--json]',
+  });
   expect(typeof (await FLEET_SUBCOMMAND_LOADERS['running']!()).cmdFleetRunning).toBe('function');
 });
 

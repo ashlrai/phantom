@@ -336,6 +336,13 @@ describe('ledger recording, CLI and file', () => {
     expect(await cmdFleetUsageHistory(['--pool'], reader)).toBe(2);
     expect(await cmdFleetUsageHistory(['--pool', '../x'], reader)).toBe(2);
     expect(await cmdFleetUsageHistory(['--bogus'], reader)).toBe(2);
+    // A --json usage failure answers with the typed envelope on stdout —
+    // schema but no readOnly marker, since the read records the fresh
+    // ledger reading into metrics/usage-history.json.
+    expect(await cmdFleetUsageHistory(['--bogus', '--json'], reader)).toBe(2);
+    expect(JSON.parse(String(log.mock.calls.at(-1)![0]))).toEqual({
+      schema: USAGE_HISTORY_SCHEMA, error: 'Usage: phm fleet usage-history [--pool <name>] [--json]',
+    });
     expect(await cmdFleetUsageHistory(['--help'], reader)).toBe(0);
   });
 });

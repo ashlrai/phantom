@@ -187,5 +187,16 @@ describe('readPulse and phm fleet pulse', () => {
     expect(await cmdFleetPulse(['--help'], read)).toBe(0);
     expect(out[2]).toMatch(/^Usage: phm fleet pulse \[--lanes \| --alerts \[--no-notify\]\] \[--json\]/);
     expect(await cmdFleetPulse(['--nope'], read)).toBe(2);
+    // A --json usage failure answers with the typed envelope naming the
+    // view the flags asked for; no readOnly marker since --alerts can
+    // notify. --json can sit after the flag that fails.
+    expect(await cmdFleetPulse(['--nope', '--json'], read)).toBe(2);
+    expect(JSON.parse(out.at(-1)!)).toEqual({ schema: 'fleet.pulse.v1', error: 'Usage: phm fleet pulse [--lanes | --alerts [--no-notify]] [--json]' });
+    expect(await cmdFleetPulse(['--lanes', '--nope', '--json'], read)).toBe(2);
+    expect(JSON.parse(out.at(-1)!).schema).toBe('fleet.pulse.lanes.v1');
+    expect(await cmdFleetPulse(['--alerts', '--nope', '--json'], read)).toBe(2);
+    expect(JSON.parse(out.at(-1)!).schema).toBe('fleet.pulse.alerts.v1');
+    expect(await cmdFleetPulse(['--lanes', '--alerts', '--json'], read)).toBe(2);
+    expect(JSON.parse(out.at(-1)!).schema).toBe('fleet.pulse.alerts.v1');
   });
 });

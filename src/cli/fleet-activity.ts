@@ -45,7 +45,14 @@ export async function cmdFleetActivity(
 ): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
   const parsed = parseArgs(args);
-  if (!parsed) { console.error(usage); return 2; }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the unfed/lane-starve report family
+  // follows. The report is documented as fleet.agent-activity.v1
+  // (docs/FLEET-VERBS.md); its payload carries v:1 rather than a schema field.
+  if (!parsed) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.agent-activity.v1', readOnly: true, error: usage }));
+    console.error(usage); return 2;
+  }
   const report = await read({ ...parsed.opts, now });
   console.log(parsed.json ? JSON.stringify(report) : agentActivityLines(report).join('\n'));
   return 0;
