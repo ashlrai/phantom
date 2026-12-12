@@ -6349,3 +6349,65 @@ runs the same comparison by hand. Each record's
 `pool_throttle_known`/`quota_wall_rate` for every
 policy, so the per-lane quota-wall evidence rides
 the journal whatever pick the record names.
+
+A thirty-ninth registered policy,
+`modeled-cost-per-merge`, ranks the same eligible
+candidates by the mean recorded
+`modeled_cost_usd` over each lane's held merges in
+this (repo, work_class) cohort — the modeled USD
+spend per delivered merge, the figure the
+job-cost-model ledger sums per job from the finish
+rows' recorded token usage at the model's list
+price or plan-window share. This is the
+modeled-cost objective `cost-per-merge` cannot
+answer for subscription lanes: `cost_usd` is the
+billed figure metered lanes and explicit cost rows
+populate while subscription finish rows carry no
+billed cost — `acus` covers only the Devin lane's
+ACU spend, and `pool_pct_used` is a percentage
+point of plan allowance, a different unit that
+never sums or averages with USD.
+`modeled_cost_usd` is the ops-side cost
+projection's own estimate for exactly those
+lanes — a modeled estimate, never a billed figure,
+and a different unit than `cost_usd` that never
+compares across it: the two policies rank disjoint
+evidence populations, and this one never reads the
+metered lane's real-spend rows (the ledger
+contributes nothing for them by contract). The
+tally accumulates under the same held-merge
+conditioning the sibling per-merge policies apply:
+only a held merge's own recorded
+`modeled_cost_usd` counts, so a lane's
+modeled-spend figure never absorbs failed or
+unresolved work's estimated cost, and a held
+merge that recorded no modeled value contributes
+coverage honesty, never a guessed zero. An
+unpriced model, missing usage, or a pre-field row
+contributes nothing either — unknown cost is never
+scored as cheap or expensive, and a lane is never
+compared across units. The mean is correlational
+cohort evidence, never a causal claim: it
+reflects per-lane model, prompt and task-mix
+differences as much as lane choice, and a
+repo-wide price or plan change hits every lane
+alike. A lane is evidenced only when at least
+`minSupport` (3) of its held merges recorded
+`modeled_cost_usd`; lanes below that bar stay
+unranked, and the policy reports
+`insufficient_support` (`no_modeled_cost_evidence`)
+when no eligible lane reaches the bar, never a
+guessed pick. The lowest recorded mean wins, live
+keeps ties, and a disagreement means an evidenced
+lane strictly undercut the live lane's recorded
+modeled merge cost. Its evidence is the outcome
+fold the sync already reads, so
+`route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no
+separate journal — and `phm route shadow eval
+--policy modeled-cost-per-merge` runs the same
+comparison by hand. Each record's `lane_stats`
+entries also carry
+`modeled_cost_known`/`modeled_cost_per_merged` for
+every policy, so the per-lane modeled-cost evidence
+rides the journal whatever pick the record names.
