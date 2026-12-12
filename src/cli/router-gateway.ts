@@ -75,7 +75,20 @@ function parseFlags(args: readonly string[], allowed: readonly string[]): Flags 
   return flags;
 }
 
-function usageError(message: string): number {
+/** Every argument-shape refusal lands here. --json can sit after the flag
+ * that fails — and can never be a flag's value, since every value flag
+ * refuses a '--'-leading token — so the refusal reads it off raw argv, the
+ * same rule the node and fleet dispatchers follow. A --json caller gets the
+ * standard command envelope on stdout ({schemaVersion, command,
+ * error:{code,message,fix}}) instead of prose alone on stderr; the message
+ * and usage text stay on stderr and the exit code stays 2. models and pick
+ * are read-only previews and carry the readOnly marker; serve binds a port,
+ * config can --init and the routed run calls models, so theirs do not. */
+function usageError(command: string, message: string, args: readonly string[], readOnly = false): number {
+  if (args.includes('--json')) {
+    console.log(JSON.stringify({ schemaVersion: 1, command, ...(readOnly ? { readOnly: true } : {}),
+      error: { code: 'usage', message: `${message}\n${ROUTER_GATEWAY_USAGE}`, fix: `Run: phm ${command} --help` } }));
+  }
   process.stderr.write(`${message}\n${ROUTER_GATEWAY_USAGE}\n`);
   return 2;
 }
@@ -90,7 +103,7 @@ export async function cmdRouterGateway(args: readonly string[]): Promise<number>
   if (rest.includes('--help') || rest.includes('-h')) { console.log(ROUTER_GATEWAY_USAGE); return 0; }
   if (verb === 'config') {
     const flags = parseFlags(rest, ['--json', '--init', '--config']);
-    if (typeof flags === 'string' || flags.positional.length) return usageError(typeof flags === 'string' ? flags : 'Unexpected argument.');
+    if (typeof flags === 'string' || flags.positional.length) return usageError('router config', typeof flags === 'string' ? flags : 'Unexpected argument.', rest);
     const path = flags.config ?? core.routerGatewayConfigPath();
     let created = false;
     try {
@@ -107,7 +120,7 @@ export async function cmdRouterGateway(args: readonly string[]): Promise<number>
   }
   if (verb === 'models') {
     const flags = parseFlags(rest, ['--json', '--config']);
-    if (typeof flags === 'string' || flags.positional.length) return usageError(typeof flags === 'string' ? flags : 'Unexpected argument.');
+    if (typeof flags === 'string' || flags.positional.length) return usageError('router models', typeof flags === 'string' ? flags : 'Unexpected argument.', rest, true);
     let rows;
     try { rows = await core.listModelsViaRouter({ configPath: flags.config }); } catch (error) { return configError(error); }
     if (flags.json) console.log(JSON.stringify({ schema: 'router.models.v1', models: rows }));
@@ -116,8 +129,8 @@ export async function cmdRouterGateway(args: readonly string[]): Promise<number>
   }
   if (verb === 'pick') {
     const flags = parseFlags(rest, ['--json', '--config', '--model', '--task', '--difficulty']);
-    if (typeof flags === 'string' || flags.positional.length) return usageError(typeof flags === 'string' ? flags : 'Unexpected argument.');
-    if (!flags.model) return usageError('pick needs --model.');
+    if (typeof flags === 'string' || flags.positional.length) return usageError('router pick', typeof flags === 'string' ? flags : 'Unexpected argument.', rest, true);
+    if (!flags.model) return usageError('router pick', 'pick needs --model.', rest, true);
     let plan;
     try {
       plan = await core.planViaRouter({ model: flags.model, system: '', prompt: 'routing preview',
@@ -134,7 +147,7 @@ export async function cmdRouterGateway(args: readonly string[]): Promise<number>
   }
   if (verb === 'serve') {
     const flags = parseFlags(rest, ['--json', '--config', '--port']);
-    if (typeof flags === 'string' || flags.positional.length) return usageError(typeof flags === 'string' ? flags : 'Unexpected argument.');
+    if (typeof flags === 'string' || flags.positional.length) return usageError('router serve', typeof flags === 'string' ? flags : 'Unexpected argument.', rest);
     let served;
     try { served = await core.serveRouterGateway({ configPath: flags.config, ...(flags.port ? { port: flags.port } : {}) }); }
     catch (error) {
@@ -157,16 +170,16 @@ export async function cmdRouterGateway(args: readonly string[]): Promise<number>
     });
     return 0;
   }
-  return usageError(`Unknown router verb ${verb ?? ''}.`.trim());
+  return usageError('router', `Unknown router verb ${verb ?? ''}.`.trim(), args);
 }
 
 /** `phm run --model auto|<lane:model> "<prompt>"`: one routed completion through the same core path. */
 export async function cmdRunRouted(args: readonly string[]): Promise<number> {
   const flags = parseFlags(args, ['--json', '--config', '--model', '--task', '--difficulty', '--system']);
-  if (typeof flags === 'string') return usageError(flags);
-  if (!flags.model) return usageError('--model is required.');
+  if (typeof flags === 'string') return usageError('run', flags, args);
+  if (!flags.model) return usageError('run', '--model is required.', args);
   const prompt = flags.positional.join(' ').trim();
-  if (!prompt) return usageError('Give the prompt as an argument: phm run --model auto "<prompt>".');
+  if (!prompt) return usageError('run', 'Give the prompt as an argument: phm run --model auto "<prompt>".', args);
   const abort = new AbortController();
   const onSignal = (): void => abort.abort();
   process.once('SIGINT', onSignal);

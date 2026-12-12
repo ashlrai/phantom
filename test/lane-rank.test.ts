@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LANE_BACKENDS, rankLanes, selfHeldSkips, type LaneResourceSnapshot } from '../src/core/fleet/lane-rank.js';
 import { projectPoolBudgets, type BudgetPool } from '../src/core/fleet/pool-budget.js';
-import { cmdRouter } from '../src/cli/router.js';
+import { cmdRouter, ROUTER_RANK_USAGE } from '../src/cli/router.js';
 import { readFile, stat } from 'node:fs/promises';
 import { readPoolBudgets } from '../src/core/fleet/pool-budget-store.js';
 
@@ -124,5 +124,39 @@ describe('lane ranking', () => {
     vi.mocked(readPoolBudgets).mockRejectedValue(new Error('private detail'));
     expect(await cmdRouter(['rank', '--tier', 'mid', '--json'])).toBe(1);
     expect(error.mock.calls.at(-1)).toEqual(['Router rank unavailable.']);
+  });
+  it('CLI answers --json usage failures with the typed command envelope', async () => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // --json can sit after the flag that fails; rank is a read report, so its
+    // envelope carries readOnly.
+    for (const args of [
+      ['rank', '--tier', 'bad', '--json'],
+      ['rank', '--json', '--tier', 'mid', '--slots', 'grok-build=-1'],
+      ['rank', '--json'],
+    ]) {
+      out.mockClear(); err.mockClear();
+      expect(await cmdRouter(args), args.join(' ')).toBe(2);
+      expect(JSON.parse(String(out.mock.calls[0]![0]))).toEqual({
+        schemaVersion: 1, command: 'router rank', readOnly: true,
+        error: { code: 'usage', message: ROUTER_RANK_USAGE, fix: 'Run: phm router --help' },
+      });
+      expect(err.mock.calls.at(-1)).toEqual([ROUTER_RANK_USAGE]);
+    }
+    expect(readPoolBudgets).not.toHaveBeenCalled();
+    // An unknown first word is a dispatch refusal, not a rank report.
+    out.mockClear(); err.mockClear();
+    expect(await cmdRouter(['bogus', '--json'])).toBe(2);
+    const envelope = JSON.parse(String(out.mock.calls[0]![0]));
+    expect(envelope).toMatchObject({ schemaVersion: 1, command: 'router',
+      error: { code: 'usage', fix: 'Run: phm router --help' } });
+    expect(envelope.readOnly).toBeUndefined();
+    expect(envelope.error.message).toContain("Unknown router command 'bogus'.");
+    expect(envelope.error.message).toContain(ROUTER_RANK_USAGE);
+    // Without --json the refusal stays prose on stderr with empty stdout.
+    out.mockClear(); err.mockClear();
+    expect(await cmdRouter(['rank', '--tier', 'bad'])).toBe(2);
+    expect(out).not.toHaveBeenCalled();
+    expect(err.mock.calls.at(-1)).toEqual([ROUTER_RANK_USAGE]);
   });
 });

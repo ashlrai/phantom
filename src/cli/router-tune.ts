@@ -104,11 +104,27 @@ function textReport(report: RouterTuneReport): string {
     (quality.length > 0 ? `\n${quality.join('\n')}` : '');
 }
 
+/** Every argument-shape refusal lands here. --json can sit after the flag
+ * that fails, so the refusal reads it off raw argv — the same rule the node
+ * and fleet dispatchers follow — and a --json caller gets the standard
+ * command envelope on stdout ({schemaVersion, command, error:{code,message,
+ * fix}}) instead of prose alone on stderr; the usage text stays on stderr
+ * and the exit code stays 2. tune can --apply (it appends router.weights.v1
+ * proposal rows), so the envelope carries no readOnly marker. */
+function tuneUsage(args: string[]): number {
+  if (args.includes('--json')) {
+    console.log(JSON.stringify({ schemaVersion: 1, command: 'router tune',
+      error: { code: 'usage', message: ROUTER_TUNE_USAGE, fix: 'Run: phm router tune --help' } }));
+  }
+  console.error(ROUTER_TUNE_USAGE);
+  return 2;
+}
+
 export async function cmdRouterTune(args: string[]): Promise<number> {
   const parsed = parse(args);
-  if (!parsed) { console.error(ROUTER_TUNE_USAGE); return 2; }
+  if (!parsed) return tuneUsage(args);
   if (parsed.help) { console.log(ROUTER_TUNE_USAGE); return 0; }
-  if (parsed.root !== undefined && !isAbsolute(parsed.root)) { console.error(ROUTER_TUNE_USAGE); return 2; }
+  if (parsed.root !== undefined && !isAbsolute(parsed.root)) return tuneUsage(args);
   try {
     const runsDir = parsed.root ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
     // The community-seat and controller-quality reads are advisory
@@ -136,7 +152,7 @@ export async function cmdRouterTune(args: string[]): Promise<number> {
     console.log(parsed.json ? JSON.stringify(report) : textReport(report));
     return 0;
   } catch (error) {
-    if (error instanceof RangeError) { console.error(ROUTER_TUNE_USAGE); return 2; }
+    if (error instanceof RangeError) return tuneUsage(args);
     console.error(`router tune unavailable: ${error instanceof Error ? error.message : String(error)}`);
     return 1;
   }
