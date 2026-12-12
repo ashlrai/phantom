@@ -136,6 +136,42 @@ export function revertedPrKeys(
   return keys;
 }
 
+/** A store read that throws contributes its empty value — one bad ledger never fails the fold. */
+function guardedRead<T>(read: () => T, fallback: T): T {
+  try {
+    return read();
+  } catch {
+    return fallback;
+  }
+}
+
+/** The scan-journal read's empty shape: a failed read is untrusted evidence, contributing nothing. */
+const EMPTY_REVERT_READ: RevertLedgerRead = { records: [], intact: false, reasons: ['read-failed'], state: 'unreadable' };
+
+/**
+ * The standing reverted-PR set for live outcome consumers — the
+ * `revertedPrKeys()` union resolved with every store read guarded on
+ * its own, so one unreadable ledger withholds only its own evidence
+ * instead of the whole set (the post-merge and authority joins are
+ * already guarded inside the fold). Same signature as `revertedPrKeys`
+ * for tests; the defaults are the live reads. A read or fold that
+ * still throws contributes an empty set: consumers get the union or
+ * nothing — never a fabricated key and never a thrown fold.
+ */
+export function standingRevertedPrKeys(
+  tasks: readonly CloudTaskV1[] = guardedRead(() => listCloudTasks(Number.MAX_SAFE_INTEGER), []),
+  records: readonly LedgerRecord[] = guardedRead(() => readLedger().records, []),
+  scan: RevertLedgerRead = guardedRead(() => readRevertOutcomeRecords(), EMPTY_REVERT_READ),
+  postMerge: () => PostMergeObservationReadResult = readPostMergeObservations,
+  authorityEvidence: () => readonly RouterOutcomeEvidenceRow[] = liveAuthorityEvidenceRows,
+): ReadonlySet<string> {
+  try {
+    return revertedPrKeys(tasks, records, scan, postMerge, authorityEvidence);
+  } catch {
+    return new Set<string>();
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Reverts within 72h of merge — the router's hold-rate signal
 // ---------------------------------------------------------------------------

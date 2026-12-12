@@ -14,7 +14,7 @@ import {
   type OutcomeLearningView,
   type ResourceOffer,
 } from '../core/routing/outcome-learning.js';
-import { readStandingRevertKeys } from '../core/improve/revert-ledger.js';
+import { standingRevertedPrKeys } from '../core/improve/reverted.js';
 import { readFleetOutcomeEvidence } from '../core/routing/fleet-outcome-evidence.js';
 import { readLedgerTail, readTerminationOutcomeRows, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../core/router/outcomes.js';
 
@@ -241,7 +241,7 @@ export async function cmdFleetOutcomes(args: string[]): Promise<number> {
   const terminationRows = await readTerminationOutcomeRows(runsDir, ledger, Date.now());
   const jobsText = terminationRows === null ? ledger : ledger === null ? terminationRows : `${terminationRows}\n${ledger}`;
   const { loadConfigReadOnly } = await import('../core/config.js');
-  const learning = learnFleetOutcomes(text, jobsText, censorFromConfig(loadConfigReadOnly().router, Date.now()), readStandingRevertKeys(), evidence.mergeQueue, evidence.breakagePrKeys, evidence.emptyTags, evidence.reviewRejects, evidence.ciFirstPass);
+  const learning = learnFleetOutcomes(text, jobsText, censorFromConfig(loadConfigReadOnly().router, Date.now()), standingRevertedPrKeys(), evidence.mergeQueue, evidence.breakagePrKeys, evidence.emptyTags, evidence.reviewRejects, evidence.ciFirstPass);
   const view = outcomeLearningView(learning);
   let route: LearnedRoute | null = null;
   if (parsed.mode === 'route') {

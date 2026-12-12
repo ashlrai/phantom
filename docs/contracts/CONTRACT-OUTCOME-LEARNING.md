@@ -113,14 +113,18 @@ resolved from `$ASHLR_HOME/improve/revert-outcomes.jsonl` — the detections
 `syncRevertOutcomes` pass append for merges only git history proves,
 which the jobs ledger and dispatch log never record. `learnFleetOutcomes`
 takes them as an optional fourth argument (`revertedPrKeys`,
-`owner/repo#n`); the CLI callers (`phm fleet outcomes`, `phm select`)
-and the fleet-learning/seat-evidence readers resolve them through
-`readStandingRevertKeys`, which contributes an empty set unless the
-ledger reads whole — corrupt evidence never discounts a
-merge. The fleet context pack resolves the same keys through its
-failure-safe wrapper and feeds them to both the merges section's
-`reverted` flag and this join, so a merge the pack marks reverted can
-never read as a clean ship in its own outcome fold. A `MERGED` verdict whose own PR URL is claimed by exactly that job
+`owner/repo#n`); the CLI callers (`phm fleet outcomes`, `phm select`),
+the fleet-learning/seat-evidence readers and the fleet context pack
+resolve them through `standingRevertedPrKeys` (improve/reverted.ts) —
+the `revertedPrKeys()` union every sibling outcome consumer joins:
+the scan journal plus the outcome ledger's reverted outcomes, cloud-task
+`revertedBy` claims, post-merge observations and the authority ledger's
+`revert:landed` records, each store read guarded on its own so one
+unreadable ledger withholds only its own evidence and a thrown read
+contributes an empty set — corrupt evidence never discounts a
+merge. The fleet context pack feeds the same keys to both the merges
+section's `reverted` flag and this join, so a merge the pack marks
+reverted can never read as a clean ship in its own outcome fold. A `MERGED` verdict whose own PR URL is claimed by exactly that job
 (the same unambiguous-claim rule the router outcome fold applies) and
 whose key stands in the set resolves `reverted` instead of a held merge.
 Because the check reads the verdict row's own URL, a recut relaunch's
