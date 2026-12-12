@@ -155,6 +155,38 @@ export interface BusClaimsListOptions {
    */
   diverged?: boolean;
   /**
+   * When set, keep only live claims that block at least one feed job whose
+   * NEWEST retained `work.result` citation carries this `WORK_RESULT_OUTCOMES`
+   * member — the same outcome match `work feed --result`, `work statuses
+   * --result`, `work claims --result`, `work claim-next --result` and
+   * `work mine --result` apply, decided here over the announced jobs the
+   * feed read already joins: "which live claims are still holding work
+   * that already reported an outcome" is one read instead of a
+   * `work feed --result` page followed by a `claim list --job` per hit —
+   * the stale-hold audit `--diverged` cannot answer, since the outcome
+   * match is status-blind: a reconciled terminal result (a `done` status
+   * already posted) and an unreconciled one both match, and the
+   * in-flight `reserved`/`admitted` outcomes match too. It composes
+   * conjunctively with `job` and `diverged`: a claim must block the named
+   * job AND a diverged one AND a job reporting this outcome, so each
+   * filter narrows the same overlap scope the others apply. The same
+   * work-feed read serves `jobs`, `job`, `diverged` and `result`, so
+   * `feed` reports its state whenever any was requested; a feed that
+   * cannot complete while claims remain listed answers `unavailable` with
+   * `feed` carrying the feed's own state — the outcome set is as unknown
+   * as the named job's scope — and a claim table already empty keeps its
+   * proven-empty list. A feed that reads ok with no job reporting the
+   * outcome leaves the list provably empty: no announced job carries the
+   * citation, so no claim can block one — a job with no retained result
+   * never matches, unknown staying out of a positive filter. The ok
+   * result's `resultJobs` reports how many feed jobs carry a newest
+   * result with this outcome, so an empty page distinguishes "nothing
+   * reported that outcome" from "reported work no live claim blocks". The
+   * value is a `WORK_RESULT_OUTCOMES` member; anything else answers
+   * `invalid`.
+   */
+  result?: WorkResultOutcome;
+  /**
    * When set, keep only the first `limit` claims of the filtered list in the
    * store's own order — the same page bound every other bus list read's
    * `--limit` applies. `matched` then reports the filtered total before the
@@ -373,7 +405,18 @@ export interface BusClaimsJobMatch {
  * verified-missing store) — a `job`/`jobs` resolution decided on partial
  * coverage, where a skipped `work.post`/`work.status` could have changed
  * the answer, says how complete its verdict was; a feed that never scanned
- * leaves it absent, never an invented zero. With `limit`, the list keeps
+ * leaves it absent, never an invented zero. With `diverged`, the list keeps
+ * only claims blocking a job whose newest retained `work.result` citation
+ * reports a terminal outcome newer than the job's last status move while
+ * the job still reads open — the same `busWorkJobDivergedResult` verdict
+ * `work feed --diverged` applies — and `divergedJobs` counts the flagged
+ * jobs so an empty page says whether anything diverged. With `result`,
+ * the list keeps only claims blocking a job whose newest retained
+ * `work.result` citation carries that outcome — the same outcome match
+ * every sibling bus read's `--result` applies, status-blind so a
+ * reconciled terminal result and the in-flight `reserved`/`admitted`
+ * outcomes match too — and `resultJobs` counts the matching jobs the same
+ * way. With `limit`, the list keeps
  * the first claims of the filtered order in the store's own sequence and
  * reports `matched` (the filtered total before the slice) and `omitted`
  * (the claims beyond the shown page) — the same honest-truncation pair
@@ -392,7 +435,9 @@ export type BusClaimsListResult =
       /** Present when `job` was given and the feed read completed: how the named job resolved. */
       job?: BusClaimsJobMatch;
       /** How many feed jobs the diverged verdict flagged — present only when `diverged` was given and the feed read completed ok, so an empty page distinguishes "nothing diverged" from "diverged work no live claim blocks". */
-      divergedJobs?: number }
+      divergedJobs?: number;
+      /** How many feed jobs carry a newest retained `work.result` citation with the `result` outcome — present only when `result` was given and the feed read completed ok, so an empty page distinguishes "nothing reported that outcome" from "reported work no live claim blocks". */
+      resultJobs?: number }
   | { status: 'invalid' | 'unavailable'; asOf: string; feed?: BusClaimsFeedState; feedSkipped?: number };
 
 const OWNER_LABEL = /^[\x21-\x7e]{1,256}$/;
@@ -447,6 +492,10 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
   if (options.repo !== undefined && repo === undefined) return { status: 'invalid', asOf };
   const job = options.job;
   if (job !== undefined && !JOB_LABEL.test(job)) return { status: 'invalid', asOf };
+  const resultOutcome = options.result;
+  if (resultOutcome !== undefined && !(WORK_RESULT_OUTCOMES as readonly string[]).includes(resultOutcome)) {
+    return { status: 'invalid', asOf };
+  }
   const since = options.since;
   if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) return { status: 'invalid', asOf };
   const before = options.before;
@@ -506,9 +555,10 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
   let feedSkipped: number | undefined;
   let jobMatch: BusClaimsJobMatch | undefined;
   let divergedJobs: number | undefined;
+  let resultJobs: number | undefined;
   let filtered = claims;
   let feedJobs: BusWorkFeedJob[] | undefined;
-  if (options.jobs === true || job !== undefined || options.diverged === true) {
+  if (options.jobs === true || job !== undefined || options.diverged === true || resultOutcome !== undefined) {
     let result: ReturnType<typeof readBusWorkFeed>;
     try { result = readBusWorkFeed({ root: options.root, now: () => now }); }
     catch { result = { status: 'unavailable', asOf }; }
@@ -559,6 +609,35 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
         }
       }
     }
+    if (resultOutcome !== undefined) {
+      if (result.status !== 'ok') {
+        // The outcome set is as unknown as the named job's scope — the list
+        // cannot be proven, so it answers unavailable while claims remain;
+        // a claim table already empty keeps its proven-empty list.
+        if (filtered.length > 0) return { status: 'unavailable', asOf, feed,
+          ...(feedSkipped === undefined ? {} : { feedSkipped }) };
+      } else {
+        // Every claim key a job reporting the outcome declared is the
+        // overlap scope — the same coordinationRowBlocks verdict `job`
+        // applies per job, unioned across the matching set. The match reads
+        // each job's newest retained `work.result` citation — the same
+        // evidence `work feed --result` filters on — status-blind, so a
+        // reconciled terminal result and the in-flight outcomes count too.
+        const outcomeKeys = new Set<string>();
+        resultJobs = 0;
+        for (const entry of result.jobs) {
+          if (entry.result?.outcome !== resultOutcome) continue;
+          resultJobs += 1;
+          for (const claimKey of entry.claimKeys) outcomeKeys.add(claimKey);
+        }
+        if (outcomeKeys.size > 0) {
+          const keys = [...outcomeKeys];
+          filtered = filtered.filter(row => keys.some(claimKey => coordinationRowBlocks(row, claimKey)));
+        } else {
+          filtered = [];
+        }
+      }
+    }
   }
   let annotated: BusClaimsListClaim[] = filtered;
   if (options.jobs === true && feedJobs !== undefined) {
@@ -582,7 +661,8 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
     ...(excludeOwnerMatch === undefined ? {} : { excludeOwner: excludeOwnerMatch }),
     ...(feed === undefined ? {} : { feed }),
     ...(jobMatch === undefined ? {} : { job: jobMatch }),
-    ...(divergedJobs === undefined ? {} : { divergedJobs }) };
+    ...(divergedJobs === undefined ? {} : { divergedJobs }),
+    ...(resultJobs === undefined ? {} : { resultJobs }) };
 }
 
 // ─── Job-level claims ───────────────────────────────────────────────

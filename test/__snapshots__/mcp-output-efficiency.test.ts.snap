@@ -4848,6 +4848,16 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "result": {
+          "description": "<description>",
+          "enum": [
+            "reserved",
+            "admitted",
+            "complete",
+            "failed",
+          ],
+          "type": "string",
+        },
         "since": {
           "description": "<description>",
           "type": "string",

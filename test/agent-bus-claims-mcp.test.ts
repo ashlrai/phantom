@@ -111,7 +111,8 @@ describe('ashlr_agent_bus_claims registration', () => {
         key: { type: 'string' }, owner: { type: 'string' }, excludeOwner: { type: 'string' },
         contains: { type: 'string' }, origin: { type: 'string', enum: ['resource', 'message', 'team', 'board'] },
         repo: { type: 'string' }, since: { type: 'string' }, before: { type: 'string' },
-        job: { type: 'string' }, jobs: { type: 'boolean' }, diverged: { type: 'boolean' }, limit: { type: 'integer' },
+        job: { type: 'string' }, jobs: { type: 'boolean' }, diverged: { type: 'boolean' },
+        result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] }, limit: { type: 'integer' },
       },
     });
   });
@@ -131,6 +132,7 @@ describe('ashlr_agent_bus_claims argument gates', () => {
       { job: 'has space' }, { job: '' }, { job: 'x'.repeat(129) }, { job: 5 }, { job: null },
       { jobs: 'yes' }, { jobs: 1 }, { jobs: null },
       { diverged: 'yes' }, { diverged: 1 }, { diverged: null },
+      { result: 'bogus' }, { result: 'DONE' }, { result: '' }, { result: 5 }, { result: null },
       { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 1025 },
     ];
     for (const args of bad) {
@@ -294,6 +296,51 @@ describe('ashlr_agent_bus_claims read', () => {
     expect(plain['feed']).toBeUndefined();
     expect(plain['divergedJobs']).toBeUndefined();
     expect(plain.claims).toHaveLength(3);
+  });
+
+  it('keeps only claims blocking a feed job whose newest result reports the outcome', async () => {
+    // RQ-DIV stays open on its complete result and RQ-DONE reconciled the
+    // same outcome into a terminal status — the status-blind match counts
+    // both, where diverged named only RQ-DIV; RQ-FLIP's newest result is
+    // the later failed receipt.
+    const post = (jobId: string, claimKeys: string[]) => ({ kind: 'work.post', jobId, title: 'T',
+      repo: 'a/b', claimKeys, provider: 'devin' });
+    const result = (jobId: string, claimKey: string, outcome: string, receiptId: string) =>
+      ({ kind: 'work.result', jobId, claimKey,
+        queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId, outcome });
+    const append = (id: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from: 'agent-1', to: 'leaders', priority: 'P2',
+        ttl: 86_400_000, body }, { root: fleetRoot, now: () => at });
+    expect(append('w-post-div', post('RQ-DIV', ['queue:RQ-DIV']), NOW).status).toBe('posted');
+    expect(append('w-post-done', post('RQ-DONE', ['queue:RQ-DONE']), NOW).status).toBe('posted');
+    expect(append('w-post-flip', post('RQ-FLIP', ['queue:RQ-FLIP']), NOW).status).toBe('posted');
+    expect(append('w-post-ok', post('RQ-OK', ['queue:RQ-OK']), NOW).status).toBe('posted');
+    expect(append('w-status-done', { kind: 'work.status', jobId: 'RQ-DONE', status: 'done' }, NOW + 30_000).status).toBe('posted');
+    expect(append('w-result-div', result('RQ-DIV', 'queue:RQ-DIV', 'complete',
+      'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'), NOW + 60_000).status).toBe('posted');
+    expect(append('w-result-done', result('RQ-DONE', 'queue:RQ-DONE', 'complete',
+      'pw-cccccccccccccccccccccccccccccccc'), NOW + 60_000).status).toBe('posted');
+    expect(append('w-result-flip', result('RQ-FLIP', 'queue:RQ-FLIP', 'failed',
+      'pw-dddddddddddddddddddddddddddddddd'), NOW + 60_000).status).toBe('posted');
+    claim('queue:RQ-DIV', 'worker');
+    claim('queue:RQ-DONE', 'worker');
+    claim('queue:RQ-FLIP', 'worker');
+    claim('queue:RQ-OK', 'worker');
+    claim('repo:other/repo', 'worker');
+
+    const page = await read({ result: 'complete' });
+    expect(page['feed']).toBe('ok');
+    expect(page['resultJobs']).toBe(2);
+    expect(page.claims.map(row => row.key).sort()).toEqual(['queue:RQ-DIV', 'queue:RQ-DONE']);
+    const failed = await read({ result: 'failed' });
+    expect(failed['resultJobs']).toBe(1);
+    expect(failed.claims.map(row => row.key)).toEqual(['queue:RQ-FLIP']);
+    // Without the filter the same table lists every live claim and reports
+    // no feed state — the result read never ran.
+    const plain = await read({});
+    expect(plain['feed']).toBeUndefined();
+    expect(plain['resultJobs']).toBeUndefined();
+    expect(plain.claims).toHaveLength(5);
   });
 
   it('keeps unavailable honest — a damaged store never reads as an empty list', async () => {

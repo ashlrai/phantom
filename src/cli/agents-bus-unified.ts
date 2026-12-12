@@ -67,7 +67,7 @@ ashlr agents bus adapters
 ashlr agents bus claim acquire --key <claimKey> --lease-ms <1..3600000> [--owner <label>] [--id <opId>]
 ashlr agents bus claim renew --key <claimKey> --token <64hex> --lease-ms <1..3600000>
 ashlr agents bus claim release --key <claimKey> --token <64hex> --outcome released|completed
-ashlr agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--diverged] [--limit <1-${BUS_CLAIMS_LIST_LIMIT_MAX}>] [--frame <cli>]
+ashlr agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--diverged] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--limit <1-${BUS_CLAIMS_LIST_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus claim message acquire --id <envelope-id> --lease-ms <1..3600000> [--owner <label>]
 ashlr agents bus claim message renew|release|complete --id <envelope-id> --token <64hex>
 ashlr agents bus work post --job <id> --title <text> --repo <owner/name> [--claim <key>]... [--to <label>]
@@ -617,7 +617,22 @@ with --job conjunctively (a claim must block the named job AND a diverged
 one), shares the same feed read so feed/feedSkipped report its state
 honestly, and the ok result's divergedJobs counts how many feed jobs the
 verdict flagged so an empty page distinguishes "nothing diverged" from
-"diverged work no live claim blocks".
+"diverged work no live claim blocks". --result keeps only the live claims
+blocking at least one feed job whose newest retained work.result citation
+carries that outcome — the same outcome match work feed --result, work
+statuses --result, work claims --result, work claim-next --result and
+work mine --result apply, status-blind so a reconciled terminal result
+and the in-flight reserved/admitted outcomes match too: "which live
+claims are still holding work that already reported an outcome" is one
+filtered read instead of a work feed --result page followed by a claim
+list --job per hit — the stale-hold audit --diverged cannot answer. It
+composes with --job and --diverged conjunctively (a claim must block the
+named job AND a diverged one AND a job reporting the outcome), shares the
+same feed read so feed/feedSkipped report its state honestly, and the ok
+result's resultJobs counts how many feed jobs carry a newest result with
+the outcome so an empty page distinguishes "nothing reported that
+outcome" from "reported work no live claim blocks"; a job with no
+retained result never matches.
 --limit <1..1024> pages the filtered list in the store's own order and
 reports matched (the filtered total before the slice) and omitted (the
 claims beyond the shown page) — the same honest-truncation pair work
@@ -2912,10 +2927,10 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         const result = listBusClaims({ root: options.root, key: one('--key'), owner: one('--owner'),
           excludeOwner: one('--exclude-owner'), contains: one('--contains'), origin: originArg(),
           repo, since: sinceArg(), before: beforeArg(), jobs: wantsJobs, job: one('--job'),
-          diverged: p.bools.has('--diverged'),
+          diverged: p.bools.has('--diverged'), result: resultArg(),
           ...(limit === undefined ? {} : { limit }) });
         if (result.status === 'invalid') {
-          out(json ? JSON.stringify(result) : 'invalid: --key must be a v2 claim key (repo:, path:, queue: or pr:); --owner and --exclude-owner must be printable labels; --origin must be resource, message, team or board; --repo must be an owner/name repo slug; --contains must be non-empty text of at most 512 characters; --job must be a printable routing label of 1-128 characters; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to 1024');
+          out(json ? JSON.stringify(result) : 'invalid: --key must be a v2 claim key (repo:, path:, queue: or pr:); --owner and --exclude-owner must be printable labels; --origin must be resource, message, team or board; --repo must be an owner/name repo slug; --contains must be non-empty text of at most 512 characters; --job must be a printable routing label of 1-128 characters; --result must be one of reserved, admitted, complete, failed; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to 1024');
           return 2;
         }
         if (result.status !== 'ok') {
@@ -2933,6 +2948,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         const jobNote = result.job === undefined ? '' :
           ` job=${result.job.id} announced=${result.job.announced} keys=${result.job.claimKeys}`;
         const divergedNote = result.divergedJobs === undefined ? '' : ` divergedJobs=${result.divergedJobs}`;
+        const resultNote = result.resultJobs === undefined ? '' : ` resultJobs=${result.resultJobs}`;
         // --limit pages the filtered list: matched is the true filtered total
         // before the slice and omitted the claims beyond the shown page — the
         // same honest-truncation pair work feed --limit reports, so a cut
@@ -2946,7 +2962,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
             const blocked = row.jobs ?? [];
             return `${base} jobs=${blocked.length === 0 ? 'none' : blocked.map(claimJobLabel).join(',')}`;
           }),
-          `claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${feedNote}${feedSkippedNote}${jobNote}${divergedNote}${pageNote} as-of=${result.asOf}`,
+          `claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${feedNote}${feedSkippedNote}${jobNote}${divergedNote}${resultNote}${pageNote} as-of=${result.asOf}`,
         ];
         const framed = frame === undefined ? undefined : frameBusClaims(frame as BusCli, lines);
         out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed }) : framed ?? lines.join('\n'));
