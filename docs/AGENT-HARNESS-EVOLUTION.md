@@ -383,8 +383,12 @@ authority surface (`src/core/learn/propose.ts`).
    `improve/reverted.ts`'s `revertedPrKeys()` union of the outcome
    ledger's reverted outcomes, cloud tasks' `outcome.revertedBy`, the
    `improve/revert-outcomes.jsonl` scan detections (`phm fleet reverts
-   --record`, reverts only git history proves) and the daemon's
-   post-merge observation ledger's git-revert detections — contribute
+   --record`, reverts only git history proves), the daemon's
+   post-merge observation ledger's git-revert detections and the
+   authority ledger's chain-verified `merge:landed`/`revert:landed`
+   evidence index (the merge pipeline's own landing records, which name
+   a landed revert at landing time — before any git-history scan can
+   see it) — contribute
    the reverted merges the jobs ledger never spells: a reverted merge
    often leaves no `jobs.jsonl` row for the original job (a hand-landed
    revert commit, or a revert PR that never wrote one), so without the

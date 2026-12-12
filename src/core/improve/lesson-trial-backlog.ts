@@ -23,8 +23,10 @@
  *  - Read-only. The trial is computed by lessonTrial over the same bounded
  *    cloud-task read `phm improve lessons` uses
  *    (listCloudTasks(Number.MAX_SAFE_INTEGER)) joined to the revert set
- *    revertedPrKeys derives from the outcome ledger, cloud task outcomes and
- *    the standing revert ledger; note statuses come from readKnowledge, the
+ *    revertedPrKeys derives from the outcome ledger, cloud task outcomes,
+ *    the standing revert ledger, post-merge observations and the
+ *    authority ledger's revert:landed evidence; note statuses come from
+ *    readKnowledge, the
  *    same store the Lessons view folds. Nothing is written and no network is
  *    touched.
  *  - Withheld evidence stays quiet. lessonTrialState's contract applies: a
@@ -163,7 +165,7 @@ function ciText(e: LessonEffect): string {
   return e.ci95 === null ? 'no interval recorded' : `95% CI ${pts(e.ci95[0])} to ${pts(e.ci95[1])} points`;
 }
 
-const EVIDENCE = 'The evidence is the cloud lesson holdout trial (src/core/improve/lesson-trial.ts): at launch each task eligible for lessons is hash-assigned to `served` (lessons injected) or `holdout` (identical prompt without them, src/core/cloud/service.ts via learn/retro/inject.ts), both arms record the applicable note ids on the task file, and a run counts as landed when its PR merged and was not reverted (revertedPrKeys joins the outcome ledger, cloud task outcomes and the standing revert ledger). `phm improve lessons --json` prints the same report and the Verse Lessons view exposes it as knowledge.trial; cloud task files live under ~/.ashlr/cloud/tasks and the knowledge store under ~/.ashlr/learn/retro.';
+const EVIDENCE = 'The evidence is the cloud lesson holdout trial (src/core/improve/lesson-trial.ts): at launch each task eligible for lessons is hash-assigned to `served` (lessons injected) or `holdout` (identical prompt without them, src/core/cloud/service.ts via learn/retro/inject.ts), both arms record the applicable note ids on the task file, and a run counts as landed when its PR merged and was not reverted (revertedPrKeys joins the outcome ledger, cloud task outcomes, the standing revert ledger, post-merge observations and the authority-ledger revert:landed evidence). `phm improve lessons --json` prints the same report and the Verse Lessons view exposes it as knowledge.trial; cloud task files live under ~/.ashlr/cloud/tasks and the knowledge store under ~/.ashlr/learn/retro.';
 
 const NO_CHANGE = 'If the note was already edited or rejected since this evidence, the task store has rolled forward past these runs, or the right fix is an owner-only act (approving, editing or rejecting a lesson note is a Verse decision only the owner takes) — report no-change and name the evidence.';
 

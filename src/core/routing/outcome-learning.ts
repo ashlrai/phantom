@@ -1779,8 +1779,10 @@ function parseJobsLedgerEvents(
  * null source contributes nothing. Events fold in the order given.
  *
  * `revertedPrKeys` is the optional standing revert set (`owner/repo#n`)
- * resolved from `improve/revert-outcomes.jsonl` — the detections
- * `phm fleet reverts --record` appends for merges only git history proves.
+ * `improve/reverted.ts revertedPrKeys()` resolves — the outcome ledger,
+ * cloud tasks, the `improve/revert-outcomes.jsonl` scan detections
+ * (`phm fleet reverts --record`), post-merge observations and the
+ * authority ledger's revert:landed evidence.
  * When supplied, a MERGED verdict whose own PR URL is unambiguously claimed
  * by its job and whose key stands reverted resolves `reverted`, the same
  * discount in-ledger revert evidence applies; absent, empty or unmatched

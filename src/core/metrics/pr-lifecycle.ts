@@ -397,7 +397,8 @@ function newAccum(): PrJobAccum {
 /**
  * The standing revert-set join, identical to the reward feed's: a merge
  * whose `owner/repo#n` key stands in the supplied set counts as reverted —
- * git-history, outcome-ledger, cloud-task and scan-ledger reverts the jobs
+ * git-history, outcome-ledger, cloud-task, scan-ledger, post-merge and
+ * authority-ledger reverts the jobs
  * ledger never spelled. Absent, empty or unmatched keys change nothing, and
  * a contested or foreign claim never resolves.
  */
@@ -556,8 +557,9 @@ const iso = (ms: number): string => new Date(ms).toISOString();
  * throws. Future-dated verdicts and receipts contribute nothing.
  *
  * `revertedPrKeys` is the caller-resolved standing revert set (`owner/repo#n`
- * keys from the outcome ledger, cloud tasks and the revert-outcomes scan —
- * the same set reward-feed and skill-nudge consume). When supplied, a merge
+ * keys from the outcome ledger, cloud tasks, the revert-outcomes scan,
+ * post-merge observations and the authority ledger's revert:landed
+ * evidence — the same set reward-feed and skill-nudge consume). When supplied, a merge
  * whose key stands in the set emits its revert row; absent or unmatched
  * keys change nothing.
  *
@@ -817,10 +819,11 @@ export interface PrLifecycleSyncOptions {
   redMasterText?: string;
   /**
    * Standing revert keys (`owner/repo#n`) the caller resolved from the
-   * outcome ledger, cloud tasks and the revert-outcomes scan ledger — the
-   * same set reward-feed and skill-nudge consume. A merge whose key stands
-   * in the set emits its pr.reverted row; absent or unmatched keys change
-   * nothing.
+   * outcome ledger, cloud tasks, the revert-outcomes scan ledger,
+   * post-merge observations and the authority ledger's revert:landed
+   * evidence — the same set reward-feed and skill-nudge consume. A merge
+   * whose key stands in the set emits its pr.reverted row; absent or
+   * unmatched keys change nothing.
    */
   revertedPrKeys?: ReadonlySet<string> | null;
   now?: () => Date;
