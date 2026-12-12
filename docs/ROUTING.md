@@ -6298,3 +6298,54 @@ entries also carry
 for every policy, so the per-lane pool-verdict
 evidence rides the journal whatever pick the
 record names.
+
+A thirty-eighth registered policy,
+`quota-wall-rate`, ranks the same eligible
+candidates by the recorded quota-wall share over
+each lane's run-evidenced cohort outcomes in
+this (repo, work_class) — `pool_kind` inside
+{`credits_exhausted`, `usage_limit`} over the
+outcomes whose retained window records the job
+ran (a surviving claim or batch_claim receipt, a
+provider-wall hold receipt, or a pool receipt
+itself), the same coverage `pool-throttle-rate`
+divides by. This is the quota-vs-transient split
+`pool-throttle-rate` structurally cannot make:
+that policy counts every detected throttle
+alike, while this rate isolates the CLS classes
+that are billing/usage allowance walls — they
+persist until the plan's allowance resets or is
+topped up — from transient provider congestion
+(`model_capacity`, `rate_limit`) that clears on
+retry or capacity release. The tally runs over
+every run-evidenced member outcome — held
+merges, resolved failures and in-flight claims
+alike — because the receipt is attempt evidence
+recorded on the job before its merge resolution.
+The share is correlational cohort evidence,
+never a causal claim: quota walls reflect the
+seat's plan and a fleet-wide allowance squeeze
+hits every lane alike. A lane is evidenced only
+when at least `minSupport` (3) of its cohort
+outcomes carry recorded run evidence — the same
+bar `pool-throttle-rate` applies, since the two
+rates share the denominator; lanes below that
+bar stay unranked, and the policy reports
+`insufficient_support` (`no_quota_wall_evidence`)
+when no eligible lane reaches the bar, never a
+guessed pick. The lowest recorded share wins — a
+lane whose runs keep hitting allowance walls is
+the worse bet even when its total throttle rate
+looks ordinary — live keeps ties, and a
+disagreement means an evidenced lane strictly
+recorded a lower quota-wall share than the live
+lane's. Its evidence is the outcome fold the sync
+already reads, so `route-shadow-eval-sync`
+evaluates it beside `class-failure-avoidance` on
+every request — no separate journal — and
+`phm route shadow eval --policy quota-wall-rate`
+runs the same comparison by hand. Each record's
+`lane_stats` entries also carry
+`pool_throttle_known`/`quota_wall_rate` for every
+policy, so the per-lane quota-wall evidence rides
+the journal whatever pick the record names.
