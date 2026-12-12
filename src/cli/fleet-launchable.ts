@@ -5,6 +5,7 @@ import { launchableExitCode, planLaunchable, type LaunchableLane, type Launchabl
 import { emptyGateSkips, precheckGateSkips, readReadyRetryBlocks } from '../core/fleet/empty-retry.js';
 import { activeLaunchJobs } from '../core/fleet/active-attempts.js';
 import { readReadyDuplicateRequests } from '../core/fleet/duplicate-request.js';
+import { readReadyDeadJobs } from '../core/fleet/ready-dead.js';
 import { readReadyRepoPauses } from '../core/fleet/ready-repo-pause.js';
 import { readReadyRecoveryWaits } from '../core/fleet/ready-recovery-wait.js';
 import { readReadyTerminalNoops } from '../core/fleet/ready-terminal.js';
@@ -192,6 +193,18 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   const runEntries = ready
     ? await readdir(join(queue, 'run')).catch(() => null)
     : null;
+  // dispatchd's pre-market dead-supply drops — queue/RETIRED plus
+  // router-queue.md RETIRED lines, per-job .publish RESULT receipts and
+  // queue/run .batched leases — are runs-root reads like the market
+  // inputs, so they evaluate on any host with a runs directory; the same
+  // queue/run listing feeds the lease leg. dispatchd's retired() fails
+  // closed while router-queue.md is absent, so only the recovery verdicts
+  // survive then — the same evidence `phm fleet unfed` replays. The
+  // exists probe keeps an absent queue distinct from an empty one: both
+  // read as '' above, but only a present file lets the retired/RESULT/
+  // .batched legs run.
+  const deadJobs = await readReadyDeadJobs(runsDir, ready || null,
+    (await exists(join(queue, 'router-queue.md'), true)) ? routerQueue : null, runEntries);
   const recoveryWaits = await readReadyRecoveryWaits(runsDir, ready || null, routerQueue || null,
     runEntries, activeAttempts);
   // dispatchd's fix_main/drain same-target in-flight deferrals rebuild both
@@ -259,7 +272,7 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
     plan = await planLaunchable(
       {
         statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped,
-        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits, inflight },
+        market: { slots, models, budget, adaptive, hold: operatorHold, batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits, inflight },
         diskGuarded, diskGate,
       },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },

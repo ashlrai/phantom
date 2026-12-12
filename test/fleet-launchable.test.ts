@@ -326,6 +326,43 @@ describe('fleet launchable', () => {
     expect(await cmdFleetLaunchable(['--json'])).toBe(0);
     expect(report().lanes[0]).toMatchObject({ launchable: 2, blocked: {} });
   });
+  it('excludes dispatchd dead-supply rows from launchable supply', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    mkdirSync(join(queue, 'run'), { recursive: true });
+    writeFileSync(join(queue, 'run', 'RQ-BATCHED.batched'), '');
+    status({ claude: { target: 3, running: 0 } });
+    writeFileSync(join(queue, 'slots.json'), '{}');
+    writeFileSync(join(queue, 'router-queue.md'), '# router queue\n');
+    // dispatchd drops these before the market sees them: RQ-DEAD and
+    // RQ-OPENDEAD publish receipts already carry RESULT PR, and RQ-BATCHED
+    // sits under a .batched lease — none can ever launch.
+    writeFileSync(join(root, 'RQ-DEAD.publish'), 'RESULT PR https://example.invalid/pull/1\n');
+    writeFileSync(join(root, 'RQ-OPENDEAD.publish'), 'RESULT PR https://example.invalid/pull/2\n');
+    writeFileSync(join(queue, 'ready.tsv'), [
+      row('RQ-DEAD', 'claude', prompt),
+      row('RQ-BATCHED', 'claude', prompt),
+      row('RQ-OPENDEAD', '', prompt),
+      row('RQ-LIVE', 'claude', prompt),
+    ].join('\n'));
+    // Only RQ-LIVE counts as launchable; the dead rows name their recorded
+    // drops in blocked, and the lane-open dead row cannot fill openSupply.
+    // free 3 > launchable 1 + openSupply 0, so the lane reads under-supplied.
+    expect(await cmdFleetLaunchable(['--json'])).toBe(1);
+    expect(report()).toMatchObject({ openRows: 1, lanes: [{
+      lane: 'claude', free: 3, launchable: 1, scored: 3,
+      blocked: { result_pr: 1, batch_leased: 1 }, openSupply: 0,
+    }] });
+    // Without router-queue.md dispatchd's retired() fails closed for the
+    // tick: only the claude-recovery drop precedes it, so with no recovery
+    // evidence every row counts as supply again — the same verdict `phm
+    // fleet unfed` reaches.
+    rmSync(join(queue, 'router-queue.md'));
+    expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+    expect(report().lanes[0]).toMatchObject({
+      lane: 'claude', launchable: 3, blocked: {}, openSupply: 1,
+    });
+  });
   it('tallies a prototype-named journal reason code numerically', async () => {
     // MARKET_REASON_CODE admits 'constructor' — the one Object.prototype
     // member matching its shape. The blocked tally must count it as an own

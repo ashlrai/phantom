@@ -733,6 +733,34 @@ describe('cmdFleetLaneStarve', () => {
       lane: 'claude', scored: 2, blocked: { missing_capability: 1, quota_exhausted: 2 },
     });
   });
+  it('names dispatchd dead-supply verdicts in blocked codes like fleet unfed', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      last_tick: new Date(NOW).toISOString(),
+      lanes: { claude: { running: 1, target: 3, queued: 3 } },
+    }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), [
+      'RQ-DEAD\tphantom\tclaude\twork\t/prompt',
+      'RQ-BATCHED\tphantom\tclaude\twork\t/prompt',
+      'RQ-LIVE\tphantom\tclaude\twork\t/prompt',
+    ].join('\n'));
+    writeFileSync(join(dir, 'queue', 'slots.json'), '{}');
+    writeFileSync(join(dir, 'queue', 'router-queue.md'), '# router queue\n');
+    // dispatchd drops these before the market: RQ-DEAD's publish receipt
+    // already carries RESULT PR and RQ-BATCHED sits under a .batched lease.
+    writeFileSync(join(dir, 'RQ-DEAD.publish'), 'RESULT PR https://example.invalid/pull/1\n');
+    mkdirSync(join(dir, 'queue', 'run'), { recursive: true });
+    writeFileSync(join(dir, 'queue', 'run', 'RQ-BATCHED.batched'), '');
+    const { code, lines } = await run();
+    expect(code).toBe(1);
+    const report = JSON.parse(lines[0]!);
+    // Dead rows stay visible as waiting supply (ready/scored) exactly like
+    // fleet unfed's waiting count, but their blocked codes name the recorded
+    // drop instead of deferred_after_selection.
+    expect(report.lanes[0]).toMatchObject({
+      lane: 'claude', ready: 3, scored: 3,
+      blocked: { result_pr: 1, batch_leased: 1, deferred_after_selection: 1 },
+    });
+  });
   it('reads prompt-file size declarations for envelope-less rows like dispatchd', async () => {
     const promptDir = join(dir, 'queue', 'prompts');
     mkdirSync(promptDir, { recursive: true });
