@@ -572,8 +572,22 @@ async function experimentStatusCmd(args: string[]): Promise<number> {
   const bad = rejectUnknownOptions(args, { flags: ['--json'] });
   if (bad) return experimentUsageError(bad.message);
   const { readExperimentStatus } = await import('../core/improve/experiments.js');
+  const { experimentArmPolicyMap } = await import('../core/improve/policy-documents.js');
   const report = readExperimentStatus();
-  if (json) { console.log(JSON.stringify(report, null, 2)); }
+  // Arm policy resolution rides beside the status entries: each experiment's
+  // base/candidate policyDigest resolved against the policy-document store,
+  // the same states `policy resolve <id>` reports — so the overview answers
+  // "are this experiment's arm policies backed by stored documents" without
+  // one resolve call per experiment. A failed map read attaches nothing:
+  // unknown stays absent, never a guessed resolution.
+  const armPolicies = experimentArmPolicyMap();
+  const policyOf = (id: string) => (armPolicies.ok ? armPolicies.map.experiments[id] ?? null : null);
+  if (json) {
+    console.log(JSON.stringify({
+      ...report,
+      experiments: report.experiments.map((e) => ({ ...e, policy: policyOf(e.id) })),
+    }, null, 2));
+  }
   else {
     const j = report.journal;
     console.log(`journal ${j.state} rows=${j.rows} ${j.path}${j.head ? ` head=${j.head.slice(0, 12)}` : ''}`);
@@ -581,7 +595,9 @@ async function experimentStatusCmd(args: string[]): Promise<number> {
     console.log(`pointer file=${p.file} verified=${p.verified}${p.experimentId ? ` experiment=${p.experimentId} by=${p.activatedBy}` : ''} ${p.path}`);
     if (!report.experiments.length) console.log('no experiments');
     for (const e of report.experiments) {
-      console.log(`  ${e.id} ${e.state} ${e.kind} permille=${e.candidatePermille} eval=${e.evalBound ? 'bound' : 'unbound'} digest=${e.digest.slice(0, 12)} rows=${e.journalRows}`);
+      const pol = policyOf(e.id);
+      const arms = pol ? ` policy=base:${pol.base.state} candidate:${pol.candidate.state}` : '';
+      console.log(`  ${e.id} ${e.state} ${e.kind} permille=${e.candidatePermille} eval=${e.evalBound ? 'bound' : 'unbound'} digest=${e.digest.slice(0, 12)} rows=${e.journalRows}${arms}`);
     }
   }
   return ['missing', 'read'].includes(report.journal.state) ? 0 : 1;

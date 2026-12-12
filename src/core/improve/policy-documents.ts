@@ -86,6 +86,7 @@ import {
   experimentStateDir,
   experimentStates,
   readExperimentJournal,
+  type ExperimentJournalRead,
   type ExperimentKind,
   type ExperimentRecord,
 } from './experiments.js';
@@ -436,6 +437,73 @@ export function experimentPolicyResolution(
       store: { state: store.state, corrupt: store.corrupt },
       base: resolveDigest(store, record.base.policyDigest),
       candidate: resolveDigest(store, record.candidate.policyDigest),
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Bulk arm-policy map — every journaled experiment's arm resolutions at once
+// ---------------------------------------------------------------------------
+
+export interface ExperimentArmPolicies {
+  base: PolicyArmResolution;
+  candidate: PolicyArmResolution;
+}
+
+export interface ExperimentArmPolicyMap {
+  schema: 'improve.experiment-arm-policy-map.v1';
+  journal: { state: ExperimentJournalRead['state']; rows: number };
+  store: { state: PolicyDocumentStoreRead['state']; corrupt: number };
+  /** Latest journaled record's arm resolutions, keyed by experiment id. */
+  experiments: Record<string, ExperimentArmPolicies>;
+}
+
+export type ExperimentArmPolicyMapResult =
+  | { ok: true; map: ExperimentArmPolicyMap }
+  | { ok: false; reason: string };
+
+/**
+ * Resolve EVERY journaled experiment's base and candidate policyDigests
+ * against the document store in one journal+store read — the bulk form of
+ * experimentPolicyResolution for surfaces that list all experiments at
+ * once (`phm improve experiment status`). Same fail-closed journal read
+ * and same per-digest resolveDigest states, so an arm reads identically
+ * here and under `policy resolve <id>`: 'stored' only when a verified
+ * document digests to the pinned value, 'missing' when an enumerable
+ * store holds no match, 'unknown' when the store itself could not be
+ * enumerated. A missing journal is a clean empty map; any other
+ * non-readable journal refuses rather than guessing at arm policies.
+ * Read-only.
+ */
+export function experimentArmPolicyMap(
+  opts: { dir?: string; journalPath?: string } = {},
+): ExperimentArmPolicyMapResult {
+  // The store sits beside the journal by contract (policy-documents.jsonl
+  // in the same state dir), so an explicit journalPath outside `dir`
+  // resolves documents relative to the journal's own directory.
+  const journalPath = opts.journalPath ?? experimentJournalPath(opts.dir ?? experimentStateDir());
+  const storeDir = opts.dir ?? dirname(journalPath);
+  const journal = readExperimentJournal(journalPath);
+  if (journal.state !== 'read' && journal.state !== 'missing') {
+    return { ok: false, reason: `journal-${journal.state}` };
+  }
+  const store = readPolicyDocumentStore({ dir: storeDir });
+  const experiments: Record<string, ExperimentArmPolicies> = {};
+  if (journal.state === 'read') {
+    for (const [id, record] of experimentStates(journal)) {
+      experiments[id] = {
+        base: resolveDigest(store, record.base.policyDigest),
+        candidate: resolveDigest(store, record.candidate.policyDigest),
+      };
+    }
+  }
+  return {
+    ok: true,
+    map: {
+      schema: 'improve.experiment-arm-policy-map.v1',
+      journal: { state: journal.state, rows: journal.rows.length },
+      store: { state: store.state, corrupt: store.corrupt },
+      experiments,
     },
   };
 }

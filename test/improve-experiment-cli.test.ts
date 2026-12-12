@@ -168,6 +168,38 @@ describe('phm improve experiment status', () => {
     expect(report.experiments).toHaveLength(1);
     expect(report.experiments[0].state).toBe('expanded');
     expect(report.experiments[0].candidatePermille).toBe(900);
+    // No policy documents published: the store is absent, so both arm
+    // digests resolve 'unknown' — never a guessed 'missing' or 'stored'.
+    expect(report.experiments[0].policy.base.state).toBe('unknown');
+    expect(report.experiments[0].policy.candidate.state).toBe('unknown');
+    expect(report.experiments[0].policy.base.policyDigest).toBe(D('1'));
+    expect(report.experiments[0].policy.candidate.policyDigest).toBe(D('2'));
+  });
+
+  it('resolves each arm policyDigest against the document store', async () => {
+    const docFile = writeJson('policy.json', {
+      schema: 'improve.policy-document.v1',
+      kind: 'routing',
+      surface: 'router.weights.v1',
+      revision: 'rev-1',
+      content: { weights: { fast: 0.4 } },
+    });
+    expect(await cmdImprove(['experiment', 'policy', 'put', docFile, '--json'])).toBe(0);
+    const digest = lastJson().digest as string;
+    registerExperiment(experimentJournalPath(), {
+      ...baseRecord({
+        id: 'exp-status-policy',
+        candidate: { headSha: H('b'), policyDigest: digest, author: 'candidate-writer' },
+      }),
+    });
+    expect(await cmdImprove(['experiment', 'status', '--json'])).toBe(0);
+    const report = lastJson();
+    const entry = report.experiments.find((e: any) => e.id === 'exp-status-policy');
+    expect(entry.policy.candidate.state).toBe('stored');
+    expect(entry.policy.candidate.surface).toBe('router.weights.v1');
+    expect(entry.policy.candidate.kind).toBe('routing');
+    expect(entry.policy.base.state).toBe('missing');
+    expect(entry.policy.base.policyDigest).toBe(D('1'));
   });
 });
 
