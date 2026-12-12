@@ -47,17 +47,18 @@ export const CPU_FOOTPRINT_SHADOW_POLICY = 'cpu-footprint' as const;
 export const MEMORY_HEADROOM_SHADOW_POLICY = 'memory-headroom' as const;
 export const PASSK_SHADOW_POLICY = 'passk' as const;
 export const NODE_FAILURE_RATE_SHADOW_POLICY = 'node-failure-rate' as const;
+export const SESSION_POOL_LEASE_RATE_SHADOW_POLICY = 'session-pool-lease-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY | typeof LAUNCH_GIVE_UP_RATE_SHADOW_POLICY | typeof BREAK_MASTER_RATE_SHADOW_POLICY | typeof CI_WALL_SHADOW_POLICY | typeof BATCH_RETRY_RATE_SHADOW_POLICY | typeof NOOP_RATE_SHADOW_POLICY | typeof COST_PER_MERGE_SHADOW_POLICY | typeof CACHE_WRITE_SHARE_SHADOW_POLICY | typeof RECOVERY_RESPAWN_RATE_SHADOW_POLICY | typeof LAUNCH_FOOTPRINT_SHADOW_POLICY | typeof CPU_FOOTPRINT_SHADOW_POLICY | typeof MEMORY_HEADROOM_SHADOW_POLICY | typeof PASSK_SHADOW_POLICY | typeof NODE_FAILURE_RATE_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY | typeof LAUNCH_GIVE_UP_RATE_SHADOW_POLICY | typeof BREAK_MASTER_RATE_SHADOW_POLICY | typeof CI_WALL_SHADOW_POLICY | typeof BATCH_RETRY_RATE_SHADOW_POLICY | typeof NOOP_RATE_SHADOW_POLICY | typeof COST_PER_MERGE_SHADOW_POLICY | typeof CACHE_WRITE_SHARE_SHADOW_POLICY | typeof RECOVERY_RESPAWN_RATE_SHADOW_POLICY | typeof LAUNCH_FOOTPRINT_SHADOW_POLICY | typeof CPU_FOOTPRINT_SHADOW_POLICY | typeof MEMORY_HEADROOM_SHADOW_POLICY | typeof PASSK_SHADOW_POLICY | typeof NODE_FAILURE_RATE_SHADOW_POLICY | typeof SESSION_POOL_LEASE_RATE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CACHE_WRITE_SHARE_SHADOW_POLICY, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, PASSK_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CACHE_WRITE_SHARE_SHADOW_POLICY, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, PASSK_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, SESSION_POOL_LEASE_RATE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 /**
@@ -1158,6 +1159,44 @@ export interface ShadowLaneStats {
    * zero. Absent on records written before the field existed.
    */
   node_failure_rate?: number | null;
+  /**
+   * The count of the lane's cohort outcomes in this (repo,
+   * work_class) whose retained window resolved a standing
+   * fleet.session-pool.v1 finish verdict — the session-pool
+   * execution evidence session_pool_lease_rate divides by. A lane
+   * whose pooled jobs never recorded a pool finish keeps 0 here, so
+   * the rate stays null rather than reading as a clean 0 lease
+   * share — unknown stays unknown. Absent on records written before
+   * the field existed.
+   */
+  session_pool_known?: number;
+  /**
+   * session_pool_outcome==='lease-expiry' over session_pool_known —
+   * the recorded share of session-pooled executions whose pool
+   * session stopped or failed with the task still in flight, so the
+   * work became routable again uncompleted. This is the
+   * session-pool reliability axis the merge verdict, launch churn,
+   * node-runner verdict and exit health structurally cannot see: a
+   * pooled job whose session lease lapsed before finishing reads a
+   * clean or unresolved outcome everywhere else — the merge
+   * resolution describes whatever path eventually carried the work,
+   * launch receipts predate the offload, and the node-runner verdict
+   * describes the node pool's own execution, not the session pool's —
+   * while this rate counts the pool finish verdict the session
+   * recorded. Only 'lease-expiry' marks the failure share —
+   * 'completed' (the pool's recorded terminal success, work done
+   * through the offloaded path) stays in the denominator as
+   * non-failure evidence — and an outcome whose retained window
+   * resolved no pool finish contributes nothing: unknown session-pool
+   * behavior is never scored as reliable or leaky. The figure is
+   * correlational cohort evidence, never a causal claim — pooled
+   * sessions can expire on shared pool churn that hits every lane
+   * alike, so the figure describes how this lane's recorded
+   * session-pooled cohort fared, not what lane choice caused. Null
+   * when session_pool_known is 0 — unknown, never zero. Absent on
+   * records written before the field existed.
+   */
+  session_pool_lease_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -1353,7 +1392,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -1983,6 +2022,29 @@ export function evaluateShadowPolicy(
       cell.nodeKnown += 1;
       if (o.node_outcome === 'failed') cell.nodeFailed += 1;
     }
+    // The session-pool finish evidence accumulates under the same
+    // coverage rule the sibling verdict tallies apply: every member
+    // outcome whose retained window resolved a standing
+    // fleet.session-pool.v1 finish verdict counts, held merges,
+    // resolved failures and in-flight claims alike — the pool's
+    // recorded finish is attempt evidence written before the job's
+    // merge resolution, so a pooled job whose session expired and
+    // whose retry merged still burned the recorded lease the merge
+    // verdict cannot see. The fold already validates the verdict to
+    // the producer's closed two-word vocabulary, so a non-null
+    // session_pool_outcome is always a recognized verdict; of those,
+    // only 'lease-expiry' — the pool session stopped or failed with
+    // the task still in flight — marks the failure share, while
+    // 'completed' (the pool's recorded terminal success) stays in
+    // the denominator as non-failure evidence. An outcome whose
+    // retained window resolved no pool finish — never session-pooled,
+    // a pre-field row, or a dialect whose pool rows carry no verdict
+    // — contributes nothing, never a guessed clean or leaky session:
+    // unknown stays unknown.
+    if (o.session_pool_outcome != null) {
+      cell.sessionPoolKnown += 1;
+      if (o.session_pool_outcome === 'lease-expiry') cell.sessionPoolLease += 1;
+    }
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -2025,6 +2087,7 @@ export function evaluateShadowPolicy(
       launch_mem_free_known: c.launchMemFreeKnown, launch_mem_free_mean: c.launchMemFreeKnown > 0 ? round4(c.launchMemFreeSum / c.launchMemFreeKnown) : null,
       passk_known: c.passkKnown, passk_mean: c.passkKnown > 0 ? round4(c.passkSum / c.passkKnown) : null,
       node_known: c.nodeKnown, node_failure_rate: c.nodeKnown > 0 ? round4(c.nodeFailed / c.nodeKnown) : null,
+      session_pool_known: c.sessionPoolKnown, session_pool_lease_rate: c.sessionPoolKnown > 0 ? round4(c.sessionPoolLease / c.sessionPoolKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -3828,6 +3891,67 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['node_failure_preference', 'no_escalation']
         : winners.length > 1 ? ['top_node_failure_tie'] : ['live_node_failure_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === SESSION_POOL_LEASE_RATE_SHADOW_POLICY) {
+    // session-pool-lease-rate ranks the same eligible candidates by
+    // the recorded session-pool lease-expiry share over each lane's
+    // pool-evidenced cohort outcomes in this (repo, work_class) —
+    // session_pool_outcome==='lease-expiry' over the outcomes whose
+    // standing fleet.session-pool.v1 finish row recorded a verdict,
+    // the same outcome fold every sibling policy reads, re-scoped
+    // here to the request's cohort. This is the session-pool
+    // reliability axis merge rate, launch churn, node-runner verdict,
+    // exit health, CI cleanliness and the empty family structurally
+    // cannot see: a job offloaded to the session pool whose lease
+    // lapsed before finishing reads a clean or unresolved outcome
+    // everywhere else — the merge resolution describes whatever path
+    // eventually carried the work, launch receipts predate the
+    // offload, and the node-runner verdict describes the node pool's
+    // own execution, not the session pool's — while this rate counts
+    // the finish verdict the pool session recorded. The tally runs
+    // over every pool-evidenced member outcome like the sibling
+    // evidence fields — held merges, resolved failures and in-flight
+    // claims alike — because the verdict is attempt evidence recorded
+    // on the job before its merge resolution; a job whose session
+    // expired and whose retry merged still burned the recorded lease
+    // the merge verdict cannot see. Only 'lease-expiry' marks the
+    // failure share — 'completed' stays in the denominator as
+    // non-failure evidence — and an outcome whose retained window
+    // resolved no pool finish contributes nothing: unknown session-pool
+    // behavior is never scored as reliable or leaky. A lane is
+    // evidenced only when at least minSupport of its cohort outcomes
+    // carry a recorded verdict; lanes below that bar stay unranked —
+    // unknown session-pool behavior is never scored as reliable or
+    // leaky. The share is correlational cohort evidence, never a
+    // causal claim — pooled sessions can expire on shared pool churn
+    // that hits every lane alike, so the figure describes how this
+    // lane's recorded session-pooled cohort fared, not what lane
+    // choice caused. The lowest recorded share wins — a lane whose
+    // pooled sessions keep expiring burns offloaded work the merge
+    // path never sees — live keeps ties, and a disagreement means an
+    // evidenced lane strictly recorded a lower lease-expiry share than
+    // the live lane's. 'supported' requires at least one eligible lane
+    // reaching the evidence bar — anything less is the same honest
+    // absence the sibling policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.session_pool_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_session_pool_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.session_pool_lease_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['session_pool_lease_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_session_pool_lease_tie'] : ['live_session_pool_lease_best'],
       lane_stats: laneStats,
     };
   }
