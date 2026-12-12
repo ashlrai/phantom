@@ -2002,6 +2002,48 @@ describe('phm node contributor status reads the local registry', () => {
     expect(await run('ok', { present: false, root: null })).not.toContain('repository commands');
   });
 
+  it('quotes a checkout path with spaces in the commands the fixes print', async () => {
+    // A checkout under a path with spaces — a user directory like
+    // "/Users/Mason Wyatt/phantom" — must still produce runnable commands:
+    // an unquoted path argument splits at the space and `cd`,
+    // `safe.directory` and `git -C` all fail on the first piece. The
+    // prose mentions of the same path stay bare; only the command
+    // arguments quote.
+    const spaced = '/work/my phantom';
+    // --json: nextStep and blockers[].fix carry the same quoted commands.
+    const absent = await statusJson({ checkout: async () => ({ present: false, root: null, foundElsewhere: spaced }) });
+    expect(absent.out['nextStep']).toContain(`cd '${spaced}'`);
+    const absentBlockers = absent.out['blockers'] as { verdict: string; fix: string }[];
+    expect(absentBlockers.find(b => b.verdict === 'checkout')?.fix).toContain(`cd '${spaced}'`);
+    for (const [gitRepo, command] of [['unsafe', `safe.directory '${spaced}'`], ['blocked', `git -C '${spaced}' status`]] as const) {
+      const { out } = await statusJson({
+        checkout: async () => ({ present: true, root: spaced }),
+        gitRepo: () => gitRepo,
+      });
+      const blockers = out['blockers'] as { verdict: string; fix: string }[];
+      expect(blockers.find(b => b.verdict === 'gitRepo')?.fix).toContain(command);
+    }
+    // Text mode: the checkout and gitRepo clauses print the same quoting.
+    const run = async (checkout: { present: boolean; root: string | null; foundElsewhere?: string },
+      gitRepo: 'ok' | 'unsafe' | 'blocked') => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}),
+          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => gitRepo, tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const elsewhere = await run({ present: false, root: null, foundElsewhere: spaced }, 'ok');
+    expect(elsewhere).toContain(`cd '${spaced}'`);
+    // The prose mention of the same path stays unquoted — only the command
+    // argument is shell-quoted.
+    expect(elsewhere).toContain(`one exists at ${spaced}`);
+    expect(await run({ present: true, root: spaced }, 'unsafe')).toContain(`safe.directory '${spaced}'`);
+  });
+
   it('does not run the gitRepo probe on join or leave', async () => {
     // gitRepo is a status-only read: the public-session verbs never spawn a
     // `git -C <root> rev-parse`, so a throwing seam would surface if either

@@ -2416,6 +2416,14 @@ function providerSignInLine(signIn: Record<string, ContributorProviderVerdict> |
   return sentences.length === 0 ? '' : ` ${sentences.join(' ')}`;
 }
 
+/** POSIX single-quote one shell word — a checkout path with spaces or
+ *  metacharacters would otherwise split the `cd` and `safe.directory`
+ *  commands the status clauses print into pieces the shell cannot run.
+ *  Plainly-safe paths pass through bare so the common case stays readable. */
+function shellQuote(word: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+}
+
 /** status's checkout clause: the clone every "works today" code path runs
  *  inside — the documented fork pull-request flow branches and pushes there,
  *  and `phm fleet supply --contributor`'s checkout-local sources (ROADMAP.md,
@@ -2452,7 +2460,7 @@ function checkoutLine(checkout: ContributorCheckout | null | undefined): string 
   }
   const elsewhere = checkout.foundElsewhere;
   if (typeof elsewhere === 'string' && elsewhere.length > 0) {
-    return ` No phantom checkout at or above the current directory, but one exists at ${elsewhere} — run commands from inside it (\`cd ${elsewhere}\`); supply's checkout-local sources and the fork pull-request path resolve only under it.`;
+    return ` No phantom checkout at or above the current directory, but one exists at ${elsewhere} — run commands from inside it (\`cd ${shellQuote(elsewhere)}\`); supply's checkout-local sources and the fork pull-request path resolve only under it.`;
   }
   return ` No phantom checkout at or above the current directory — \`git clone ${CONTRIBUTOR_REPO_URL}.git\` and work from inside it; supply's checkout-local sources and the fork pull-request path need the clone.`;
 }
@@ -2477,7 +2485,7 @@ function gitRepoLine(gitRepo: ContributorGitRepoVerdict | undefined, checkout: C
   const root = checkout !== null && checkout !== undefined && checkout.present === true && checkout.root !== null ? checkout.root : null;
   const at = root === null ? '' : ` at ${root}`;
   if (gitRepo === 'ok') return ` Git can run repository commands inside the checkout${at} — branch, commit and push are ready.`;
-  if (gitRepo === 'unsafe') return ` Git refuses repository commands inside the checkout${at} — "detected dubious ownership", the refusal container and multi-user filesystems raise for a checkout owned by another uid; mark it safe once with \`git config --global --add safe.directory ${root ?? '<checkout-path>'}\`, or clone into a directory this user owns, then re-run status.`;
+  if (gitRepo === 'unsafe') return ` Git refuses repository commands inside the checkout${at} — "detected dubious ownership", the refusal container and multi-user filesystems raise for a checkout owned by another uid; mark it safe once with \`git config --global --add safe.directory ${root === null ? '<checkout-path>' : shellQuote(root)}\`, or clone into a directory this user owns, then re-run status.`;
   if (gitRepo === 'no-repo') return ` The checkout${at} is not a git repository — there is no .git for branch, commit and push to work in; clone fresh with \`git clone ${CONTRIBUTOR_REPO_URL}.git\` (a tarball or copied directory is not a checkout).`;
   if (gitRepo === 'blocked') return ` Git could not complete a repository command inside the checkout${at} — run \`git status\` there to see the refusal before branch, commit or push.`;
   return ` Git's access to repository commands inside the checkout${at} could not be checked — if \`git status\` fails there, check ownership (\`safe.directory\`) and re-run status.`;
