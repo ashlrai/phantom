@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleetSupply, fleetSupply, formatSupply } from '../src/cli/fleet-supply.js';
-import { CONTRIBUTOR_WORK_COMMAND } from '../src/core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND } from '../src/core/drive/nodes/contributor.js';
 
 const now = Date.parse('2026-11-02T12:30:00Z');
 const hoursAgo = (h: number) => new Date(now - h * 3600_000).toISOString();
@@ -73,13 +73,29 @@ describe('fleetSupply', () => {
       // text and in the workDiscovery field a --json consumer reads.
       expect(formatSupply(r)).toBe('unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`');
       expect(r.workDiscovery).toBe(CONTRIBUTOR_WORK_COMMAND);
+      // The rest of the contributor pointer set rides the same fleetless
+      // verdict — the same fields the contributor plan, verb answers and
+      // --contributor report carry — so a --json consumer that lands here
+      // gets the complete runnable pointer set, not only the work command.
+      expect(r.repo).toBe(CONTRIBUTOR_REPO);
+      expect(r.repoUrl).toBe(CONTRIBUTOR_REPO_URL);
+      expect(r.readiness).toBe(CONTRIBUTOR_READINESS_COMMAND);
+      expect(r.nodeJoin).toBe(CONTRIBUTOR_NODE_JOIN_COMMAND);
+      expect(r.guide).toBe(CONTRIBUTOR_GUIDE);
+      expect(r.guideUrl).toBe(`${CONTRIBUTOR_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}`);
     }
   });
 
-  it('carries no workDiscovery pointer when the metrics read succeeds', async () => {
+  it('carries no contributor pointer set when the metrics read succeeds', async () => {
     const r = await fleetSupply(reader([row('RQ-X-A01', 'launch')]), now);
     expect(r.known).toBe(true);
     expect(r.workDiscovery).toBeUndefined();
+    expect(r.repo).toBeUndefined();
+    expect(r.repoUrl).toBeUndefined();
+    expect(r.readiness).toBeUndefined();
+    expect(r.nodeJoin).toBeUndefined();
+    expect(r.guide).toBeUndefined();
+    expect(r.guideUrl).toBeUndefined();
   });
 });
 
@@ -107,7 +123,10 @@ describe('cmdFleetSupply', () => {
   it('prints unknown for an unread file in json and text', async () => {
     const log = logs();
     await cmdFleetSupply(['--json'], async () => null, now);
-    expect(JSON.parse(log.mock.calls[0]![0])).toMatchObject({ readOnly: true, known: false, batches: 'unknown', workDiscovery: CONTRIBUTOR_WORK_COMMAND });
+    expect(JSON.parse(log.mock.calls[0]![0])).toMatchObject({ readOnly: true, known: false, batches: 'unknown', workDiscovery: CONTRIBUTOR_WORK_COMMAND,
+      repo: CONTRIBUTOR_REPO, repoUrl: CONTRIBUTOR_REPO_URL, readiness: CONTRIBUTOR_READINESS_COMMAND,
+      nodeJoin: CONTRIBUTOR_NODE_JOIN_COMMAND, guide: CONTRIBUTOR_GUIDE,
+      guideUrl: `${CONTRIBUTOR_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}` });
     await cmdFleetSupply([], async () => null, now);
     expect(log.mock.calls[1]![0]).toBe('unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`');
   });
@@ -117,6 +136,17 @@ describe('cmdFleetSupply', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdFleetSupply(['--help'])).toBe(0);
     expect(log.mock.calls[0]![0]).toContain('Usage: ashlr fleet supply');
+    // --help/-h print usage wherever they appear — the same contract the
+    // work mode and the node/org/nodes verbs keep — so a --json consumer
+    // that appends --help gets help, never a usage error.
+    for (const helpArgs of [['--json', '--help'], ['--help', '--json'], ['-h', '--json'], ['--help', '--bogus']]) {
+      log.mockClear();
+      expect(await cmdFleetSupply(helpArgs, reader([]), now)).toBe(0);
+      expect(log.mock.calls[0]![0]).toContain('Usage: ashlr fleet supply');
+    }
+    // A valued spelling is not the help flag: --help=x stays an argument
+    // error like every other unknown token.
+    expect(await cmdFleetSupply(['--help=x'], reader([]), now)).toBe(2);
     // Both modes are named: the batch report, the --lane/--n queue
     // suggestion and the --contributor open-work listing.
     expect(log.mock.calls[0]![0]).toContain('--lane <lane> --n <N>');
