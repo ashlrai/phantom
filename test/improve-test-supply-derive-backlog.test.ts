@@ -131,6 +131,43 @@ describe('testSupplyDeriveBucket', () => {
     expect(testSupplyDeriveBucket(outcome('R', { red_master: null, merged: true }))).toBeNull();
     expect(testSupplyDeriveBucket(outcome('S', { merged: true, red_master: undefined }))).toBeNull();
   });
+
+  it('buckets a cross-review reject citing a coverage reason as review_gap — the recorded coverage verdict', () => {
+    const reject = (reasons: string[] | null, over: Partial<RouterOutcome> = {}) =>
+      outcome('T', { cross_review: { outcome: 'reject', at: '2026-01-02T00:00:00.000Z', reasons }, ...over });
+    // missing-tests and weakens-tests are the two coverage codes.
+    expect(testSupplyDeriveBucket(reject(['missing-tests']))).toBe('review_gap');
+    expect(testSupplyDeriveBucket(reject(['weakens-tests']))).toBe('review_gap');
+    // A coverage code among other recorded reasons still counts.
+    expect(testSupplyDeriveBucket(reject(['incorrect-logic', 'missing-tests']))).toBe('review_gap');
+    // A held merge still carries the recorded coverage gap — the change
+    // is in main untested, exactly where a regression test belongs.
+    expect(testSupplyDeriveBucket(reject(['missing-tests'], { merged: true, task_outcome: 'done' }))).toBe('review_gap');
+    // Non-coverage rejects, non-reject verdicts and unrecorded reasons
+    // contribute nothing.
+    expect(testSupplyDeriveBucket(reject(['incorrect-logic']))).toBeNull();
+    expect(testSupplyDeriveBucket(reject(['out-of-scope', 'incomplete']))).toBeNull();
+    expect(testSupplyDeriveBucket(reject(null))).toBeNull();
+    expect(testSupplyDeriveBucket(reject([]))).toBeNull();
+    expect(testSupplyDeriveBucket(outcome('U', { cross_review: { outcome: 'approve', at: null, reasons: ['tests-adequate'] } }))).toBeNull();
+    expect(testSupplyDeriveBucket(outcome('V', { cross_review: { outcome: 'failed', at: null, reasons: [] } }))).toBeNull();
+    expect(testSupplyDeriveBucket(outcome('W', { cross_review: { outcome: 'skipped', at: null, reasons: null } }))).toBeNull();
+    expect(testSupplyDeriveBucket(outcome('X', { cross_review: null }))).toBeNull();
+    // reverted and broke_master keep precedence — recorded end-state
+    // harm outranks the review word; review_gap outranks the member's
+    // own failure word and failure class.
+    expect(testSupplyDeriveBucket(reject(['missing-tests'], { reverted: true, merged: true }))).toBe('reverted');
+    const culprit = {
+      detected_at: '2026-01-02T03:04:05.000Z',
+      culprit_sha: 'a'.repeat(40),
+      fix_pr: null,
+      fixed_at: null,
+      minutes_to_fix: null,
+    };
+    expect(testSupplyDeriveBucket(reject(['missing-tests'], { merged: true, red_master: culprit }))).toBe('broke_master');
+    expect(testSupplyDeriveBucket(reject(['missing-tests'], { task_outcome: 'failed' }))).toBe('review_gap');
+    expect(testSupplyDeriveBucket(reject(['missing-tests'], { failure_class: 'x', merged: null }))).toBe('review_gap');
+  });
 });
 
 describe('foldTestSupplyDeriveAreas', () => {
@@ -154,7 +191,7 @@ describe('foldTestSupplyDeriveAreas', () => {
     expect(fold.labeledJobs).toBe(5);
     // src/core/improve: adverse 2 (both reverted) of 3 jobs → qualifies.
     const improve = fold.areas.find((a) => a.area === 'src/core/improve')!;
-    expect(improve).toMatchObject({ jobs: 3, adverse: 2, reverted: 2, taskFailed: 0, failureClass: 0 });
+    expect(improve).toMatchObject({ jobs: 3, adverse: 2, reverted: 2, reviewGap: 0, taskFailed: 0, failureClass: 0 });
     // examples carry the adverse job ids only — the healthy A3 never becomes a pointer.
     expect(improve.examples).toEqual(['A1', 'A2']);
     // test/fixtures: adverse 1 < MIN_ADVERSE → filtered out.
@@ -182,18 +219,21 @@ describe('foldTestSupplyDeriveAreas', () => {
       fixed_at: null,
       minutes_to_fix: null,
     };
+    const coverageReject = { outcome: 'reject' as const, at: '2026-01-02T00:00:00.000Z', reasons: ['missing-tests'] };
     const fold = foldTestSupplyDeriveAreas([
-      outcome('A1', { area: 'x', reverted: true, task_outcome: 'failed', failure_class: 'f', merged: true, red_master: culprit }),
-      outcome('A2', { area: 'x', task_outcome: 'failed', failure_class: 'f', merged: null }),
+      outcome('A1', { area: 'x', reverted: true, task_outcome: 'failed', failure_class: 'f', merged: true, red_master: culprit, cross_review: coverageReject }),
+      outcome('A2', { area: 'x', task_outcome: 'failed', failure_class: 'f', merged: null, cross_review: coverageReject }),
       outcome('A3', { area: 'x', failure_class: 'f', merged: null }),
       outcome('A4', { area: 'x', merged: true, task_outcome: 'done', red_master: culprit }),
+      outcome('A5', { area: 'x', merged: true, task_outcome: 'done', cross_review: coverageReject }),
     ]);
     const cell = fold.areas[0]!;
-    expect(cell.adverse).toBe(4);
-    expect(cell.reverted + cell.brokeMaster + cell.taskFailed + cell.failureClass).toBe(4);
-    expect(cell).toMatchObject({ reverted: 1, brokeMaster: 1, taskFailed: 1, failureClass: 1 });
-    // The held merge that broke master becomes an adverse example pointer
-    // (capped at MAX_EXAMPLES like every other adverse job).
+    expect(cell.adverse).toBe(5);
+    expect(cell.reverted + cell.brokeMaster + cell.reviewGap + cell.taskFailed + cell.failureClass).toBe(5);
+    expect(cell).toMatchObject({ reverted: 1, brokeMaster: 1, reviewGap: 2, taskFailed: 0, failureClass: 1 });
+    // The adverse jobs become example pointers (capped at MAX_EXAMPLES
+    // like every other adverse job): A1's multi-signal outcome lands in
+    // 'reverted', A2's in 'review_gap', A5's held merge in 'review_gap'.
     expect(cell.examples).toEqual(['A1', 'A2', 'A3']);
   });
 
@@ -326,6 +366,56 @@ describe('testSupplyDeriveBacklogItems', () => {
     expect(items[0]!.prompt).toContain('reverted=0');
     // The culprit jobs become the area's recorded adverse pointers.
     expect(items[0]!.prompt).toContain('adverse jobs');
+  });
+
+  it('counts cross-review coverage rejects as review_gap adverse evidence end-to-end', async () => {
+    // Two held merges whose standing PRs drew cross-model review rejects
+    // citing coverage reasons, plus a third whose newest verdict approves
+    // — every jobs-ledger signal reads healthy, the review verdict does not.
+    const dir = await runsDir('runs-xreview', [
+      batchClaim('B1', 'src/core/improve'), finish('B1'), taskOutcome('B1', 'done'),
+      merged('B1', { pr_url: 'https://github.com/ashlrai/phantom/pull/601' }),
+      batchClaim('B2', 'src/core/improve'), finish('B2'), taskOutcome('B2', 'done'),
+      merged('B2', { pr_url: 'https://github.com/ashlrai/phantom/pull/602' }),
+      batchClaim('B3', 'src/core/improve'), finish('B3'), taskOutcome('B3', 'done'),
+      merged('B3', { pr_url: 'https://github.com/ashlrai/phantom/pull/603' }),
+    ]);
+    // The cross-review ledger lives under the ASHLR home root
+    // (<ashlr>/fleet/cross-review.jsonl), which opts() points at `home/ashlr`.
+    const fleetDir = join(home, 'ashlr', 'fleet');
+    await mkdir(fleetDir, { recursive: true });
+    const reviewRow = (pr: number, outcome: string, reasons: string[]): string => JSON.stringify({
+      schemaVersion: 1, kind: 'review', at: '2026-01-02T00:00:00.000Z',
+      repo: 'ashlrai/phantom', pr, prUrl: `https://github.com/ashlrai/phantom/pull/${pr}`,
+      reviewedHeadSha: 'a'.repeat(40), diffSha256: 'b'.repeat(64),
+      producerPool: 'codex', producerFamily: 'openai', reviewerPool: 'claude', reviewerFamily: 'anthropic',
+      outcome, reasons, failure: null, skippedFor: [],
+    });
+    await writeFile(join(fleetDir, 'cross-review.jsonl'), [
+      reviewRow(601, 'reject', ['missing-tests']),
+      reviewRow(602, 'reject', ['weakens-tests', 'incorrect-logic']),
+      reviewRow(603, 'approve', ['tests-adequate']),
+    ].join('\n') + '\n');
+    const items = await testSupplyDeriveBacklogItems(opts(dir));
+    expect(items).toHaveLength(1);
+    expect(items[0]!.prompt).toContain('src/core/improve');
+    expect(items[0]!.prompt).toContain('review_gap=2');
+    expect(items[0]!.prompt).toContain('reverted=0');
+    // The review-rejected jobs become the area's recorded adverse pointers.
+    expect(items[0]!.prompt).toContain('adverse jobs B1, B2');
+    // The ledger read landed, so no absent-coverage caveat prints.
+    expect(items[0]!.prompt).not.toContain('cross-review ledger state');
+  });
+
+  it('notes absent cross-review coverage when the ledger never joined', async () => {
+    // The standard adverse ledger with no cross-review.jsonl under the
+    // ASHLR root: review_gap stays 0 and the prompt says the evidence
+    // is absent coverage, never a recorded zero.
+    const dir = await runsDir('runs-noxreview', adverseLedger());
+    const items = await testSupplyDeriveBacklogItems(opts(dir));
+    expect(items).toHaveLength(1);
+    expect(items[0]!.prompt).toContain('review_gap=0');
+    expect(items[0]!.prompt).toContain("cross-review ledger state is 'missing'");
   });
 
   it('retires permanently once the journal holds a valid agent-derived row', async () => {
