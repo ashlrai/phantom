@@ -3612,20 +3612,28 @@ surface), which dispatches the same `BusBoard` methods the `phm bus`
 verbs call: `op` is required and selects `pending` (the single-peer
 `board pending` digest), `threads` (`thread list`), `thread`,
 `thread-pending`, `thread-hops` and `thread-receipts` (the four thread
-reads, `thread` naming the thread id) or `tasks` (`task list`), with
+reads, `thread` naming the thread id), `tasks` (`task list`) or
+`capacity` (the store's write-wall probe — `phm bus board capacity`,
+the same `BusBoard.inspect()` figures `readBusBoardCapacity` feeds the
+unified inbox's store-capacity source, taking no filter and no `thread`),
+with
 `peer` the board label every op runs as — default the configured
 `fleet.sharedQueue.machineId` or hostname, the same default `phm bus`
 applies. Every filter validates before any store read under the same
 per-command sets the CLI enforces — a flag valid nowhere on the op is
 refused, never dropped — and maps onto the same fields: `since`/`before`
 the `[since, before)` window only where a recorded timestamp exists,
-`contains` the normalized needle on every op but receipts,
+`contains` the normalized needle on every row-list op but receipts,
 `from`/`excludeFrom` exact stored peer labels on the thread delivery
 reads and registry-resolved agent refs on `pending`, `id` the exact
 retained-envelope match (`deliveryId` on receipts), `job` the
 fleet-item citation on `pending`/`threads`/`tasks` and `limit` (1–1000)
-the honest `matched`/`omitted` page pair on the six row-list ops. The
-result reports `status` ok with the op's rows verbatim under `result`
+the honest `matched`/`omitted` page pair on the six row-list ops —
+never on `pending`'s already-capped digest or `capacity`'s counts
+object. The
+result reports `status` ok with the op's rows verbatim under `result` —
+`capacity` reports the store-wide `{bytes, threads, tasks, deliveries,
+receipts}` counts object there instead —
 plus the resolved `peer`, missing verified-empty, unavailable — an
 unreadable board, malformed config, relative path override or disabled
 event bus, never an invented empty list — or refused with one of the

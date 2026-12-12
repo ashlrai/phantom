@@ -1961,6 +1961,7 @@ list`, `phm comms thread`,
 `phm fleet email-outbox`,
 `phm bus inbox`, `phm bus ack`, `phm bus thread pending`, `phm bus thread
 ack`, `phm bus task claim`, `phm bus task list`, `phm bus board pending`,
+`phm bus board capacity`,
 `phm team approve|deny`, `phm approvals`, `phm inbox approve|reject`,
 `phm fleet slack-trace`, `phm channels slack status`, `phm channels slack
 run`, `phm channels`, `phm comms cycle`, `phm leader inbox`, `phm imessage

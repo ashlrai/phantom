@@ -122,7 +122,7 @@ describe('ashlr_agent_bus_board_read registration', () => {
     expect(tool!.inputSchema).toMatchObject({
       type: 'object', required: ['op'], additionalProperties: false,
       properties: {
-        op: { type: 'string', enum: ['pending', 'threads', 'thread', 'thread-pending', 'thread-hops', 'thread-receipts', 'tasks'] },
+        op: { type: 'string', enum: ['pending', 'threads', 'thread', 'thread-pending', 'thread-hops', 'thread-receipts', 'tasks', 'capacity'] },
         peer: { type: 'string' }, thread: { type: 'string' },
         job: { type: 'string' }, id: { type: 'string' }, contains: { type: 'string' },
         since: { type: 'string' }, before: { type: 'string' },
@@ -167,6 +167,10 @@ describe('ashlr_agent_bus_board_read argument gates', () => {
       { op: 'thread', thread: 't', job: 'item-1' }, { op: 'thread-receipts', thread: 't', job: 'item-1' },
       // limit never applies to pending's already-capped digest.
       { op: 'pending', limit: 5 },
+      // capacity takes no filter and no thread — every key is refused on it.
+      { op: 'capacity', thread: 't-1' }, { op: 'capacity', contains: 'x' }, { op: 'capacity', limit: 5 },
+      { op: 'capacity', job: 'item-1' }, { op: 'capacity', id: 'env-1' }, { op: 'capacity', since: '1h' },
+      { op: 'capacity', before: '1h' }, { op: 'capacity', from: 'nova' }, { op: 'capacity', excludeFrom: 'nova' },
     ];
     for (const args of bad) {
       const result = await callNativeTool(NAME, args);
@@ -405,5 +409,34 @@ describe('ashlr_agent_bus_board_read scoped reads', () => {
     const empty = await read({ op: 'threads', peer: 'lurker' });
     expect(empty['status']).toBe('ok');
     expect(empty['result']).toEqual([]);
+  });
+
+  it('reports the store-wide write-wall counts on capacity — the same figures readBusBoardCapacity serves', async () => {
+    await populatedBoard();
+    const page = await read({ op: 'capacity', peer: 'nova' });
+    expect(page['status']).toBe('ok');
+    expect(page['op']).toBe('capacity');
+    expect(page['peer']).toBe('nova');
+    // Two threads, two tasks, six deliveries (each post lands one row per
+    // thread member: two alpha posts over two members, one beta post over
+    // two), zero receipts — inspect()'s committed-state measures, projected
+    // to the capacity read's exact field set (pendingDeliveries stays out).
+    expect(page['result']).toEqual({
+      bytes: expect.any(Number), threads: 2, tasks: 2, deliveries: 6, receipts: 0,
+    });
+    expect((page['result'] as Record<string, unknown>)['bytes'] as number).toBeGreaterThan(0);
+    expect(page['result']).not.toHaveProperty('pendingDeliveries');
+    // peer is reported but never scopes the probe — the default label
+    // resolves the same store-wide counts.
+    const unscoped = await read({ op: 'capacity' });
+    expect(unscoped['status']).toBe('ok');
+    expect(unscoped['result']).toEqual(page['result']);
+  });
+
+  it('keeps capacity honest on a never-written board — missing, never invented zeros', async () => {
+    const page = await read({ op: 'capacity' });
+    expect(page['status']).toBe('missing');
+    expect(page).not.toHaveProperty('result');
+    expect(page).not.toHaveProperty('peer');
   });
 });
