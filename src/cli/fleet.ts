@@ -2804,7 +2804,24 @@ export async function cmdFleet(args: string[], loaders: Readonly<Record<string, 
       return cmdFleetBacklog(rest);
     }
     default: {
-      process.stderr.write(red('error: ') + `unknown fleet subcommand: ${sub}\n`);
+      // --json answers the refusal with the same typed usage envelope the
+      // spec-gated verbs, node, org and nodes print —
+      // {schemaVersion, command, error:{code,message,fix}} on stdout — so a
+      // --json consumer never parses the help dump for the verdict. --json is
+      // read off raw argv because the unknown token can precede it; a
+      // dash-leading token is a flag in verb position, not a subcommand name
+      // (`phm fleet --json` used to answer "unknown fleet subcommand:
+      // --json"). No readOnly marker: an unknown verb's contract is
+      // unprovable, the same rule org's parent-level usage error follows.
+      const message = sub.startsWith('-')
+        ? `fleet needs a subcommand; '${sub}' is a flag, not a verb`
+        : `unknown fleet subcommand: ${sub}`;
+      if (args.includes('--json')) {
+        console.log(JSON.stringify({ schemaVersion: 1, command: 'fleet',
+          error: { code: 'usage', message, fix: 'Run: phm fleet --help' } }));
+        return 2;
+      }
+      process.stderr.write(red('error: ') + `${message}\n`);
       printFleetHelp();
       return 2;
     }
