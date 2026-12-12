@@ -861,6 +861,53 @@ export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter
   }
 }
 
+/**
+ * The one human rendering of a `comms.owner-thread.v1` view: each message as
+ * `seq at channel direction text` with its `[awaiting reply]`,
+ * `[undelivered]`, `[mirror pending]` and per-channel `channel:state`
+ * receipt annotations, then the `matched=<n> omitted=<n>` honest-truncation
+ * footer and the `note: delivery-receipts tail partial` coverage line —
+ * exactly the lines `phm comms thread` prints and `--frame` wraps, so the
+ * fleet spelling `ashlr fleet owner-thread` renders through this same
+ * helper and the two surfaces can never disagree. An unreadable thread
+ * answers its own `(owner thread unavailable)` line and an empty one
+ * `(empty)` — never an invented conversation — and a view whose
+ * `matched`/`omitted` are null (the unavailable member) prints no footer.
+ */
+export function ownerThreadViewLines(view: ReturnType<typeof readOwnerThread>): string[] {
+  const awaiting = new Set(view.awaitingReply ?? []);
+  const undelivered = new Set(view.undeliveredReplies ?? []);
+  const mirrorPending = new Set(view.mirrorPending ?? []);
+  const lines = view.messages.map(message => {
+    const line = `${message.seq} ${message.at} ${message.channel} ${message.direction} ${message.text}`;
+    const mirror = mirrorPending.has(message.id) ? ' [mirror pending]' : '';
+    if (message.direction === 'inbound') return `${line}${awaiting.has(message.id) ? ' [awaiting reply]' : ''}${mirror}`;
+    const marker = undelivered.has(message.id) ? ' [undelivered]' : '';
+    const perChannel = view.receipts[message.id];
+    if (!perChannel) return `${line}${marker}${mirror}`;
+    const states = Object.entries(perChannel).sort(([a], [b]) => a.localeCompare(b))
+      .map(([channel, receipt]) => `${channel}:${receipt.state}`);
+    return `${line}${marker}${states.length ? ` [${states.join(' ')}]` : ''}${mirror}`;
+  });
+  // `matched`/`omitted` are the filtered total before the --limit cap and
+  // the matched messages that cap left out — the same honest-truncation
+  // footer every other paged bus and comms read prints, so a capped page
+  // never passes a truncated slice off as the whole view. An unreadable
+  // thread reports matched: null/omitted: null and names its own
+  // unavailable state, never an invented count.
+  const footer = 'unavailable' in view ? null : `matched=${view.matched} omitted=${view.omitted}`;
+  // The receipts join and the undelivered mark fold from the same bounded
+  // delivery-receipts tail — when its coverage is partial a 'delivered'
+  // receipt may sit outside the window, so the human read names the gap
+  // the way `phm channels` names its own partial tail.
+  const coverageNote = !('unavailable' in view) && view.receiptsCoverage !== null
+    && (view.receiptsCoverage.truncated || view.receiptsCoverage.skipped > 0)
+    ? 'note: delivery-receipts tail partial — receipt states and undelivered marks cover the retained window only' : null;
+  const shown = 'unavailable' in view ? ['(owner thread unavailable)']
+    : lines.length > 0 ? lines : ['(empty)'];
+  return [...shown, ...(footer === null ? [] : [footer]), ...(coverageNote === null ? [] : [coverageNote])];
+}
+
 /** One live inbound owner message no recorded outbound reply cites. */
 export interface OwnerAwaitingReply {
   /** Thread message id (`m<seq>`). */

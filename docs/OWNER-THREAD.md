@@ -192,6 +192,16 @@ durable delivery, and SIGINT/SIGTERM stop the stream;
 `--new-only`, `--interval-ms` and `--max-samples` are refused without
 `--watch`.
 
+`phm fleet owner-thread` is the fleet-CLI spelling of the same live read —
+the identical `readOwnerThread` projection, flag grammar, watch stream and
+frame block, rendered by the one shared `ownerThreadViewLines` core helper
+`phm comms thread` also prints, so an agent that lives on `ashlr fleet`
+answers "what did the owner last say and what did we reply" in one read
+without shelling out to `comms`; `phm fleet owner-history` stays the
+archived-window page and `phm comms send-owner` stays the reply verb, and
+an unreadable thread answers `unavailable` with every count null, never an
+invented empty conversation.
+
 The thread read joins the per-channel delivery receipts written at send time:
 `receipts` maps each outbound message id to `{ channel: { state, reason? } }`
 with `delivered`, `pending` or `failed`. A channel with no record is unknown —
