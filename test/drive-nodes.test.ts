@@ -425,11 +425,24 @@ describe('drive node leases', () => {
     const f = fixture();
     expect(() => f.a.join('')).toThrow('ID');
     expect(() => f.a.enqueue('bad\njob')).toThrow('ID');
+    // Job ids become node-work/<id>/ and node-results/<id>.json on the runner,
+    // so enqueue refuses the '/' and stray ':' validId would store but the
+    // runner rejects after routing — while the bridge's ready:<key>:<n> form
+    // stays enqueueable.
+    for (const id of ['feat/x', 'team/node', 'foo:bar', 'a:b:c']) {
+      expect(() => f.a.enqueue(id)).toThrow('ID');
+    }
+    expect(f.a.enqueue('feat-x.1')).toBe(true);
+    expect(f.a.enqueue('ready:RQ-NODE-1:2')).toBe(true);
     const leader = f.a.heartbeat(f.alice)!.leader!;
     f.a.enqueue('job');
     const claim = f.a.claim(leader, f.alice, 'job')!;
     expect(() => f.a.complete(claim, 'x'.repeat(65537))).toThrow('result');
     expect(parseState(f.a.snapshot())).toEqual(f.a.snapshot());
+    // parseState keeps the wider validId for stored jobs: a legacy id the
+    // narrower enqueue rule would refuse must still read so it can be
+    // withdrawn rather than wedging the whole store unreadable.
+    expect(parseState({ ...emptyState(), jobs: [{ id: 'legacy/x', state: 'pending' }] }).jobs[0]!.id).toBe('legacy/x');
     for (const value of [null, {}, { ...emptyState(), sequence: -1 },
       { ...emptyState(), leader: {} }, { ...emptyState(), jobs: [{ id: 'j', state: 'running' }] }]) {
       expect(() => parseState(value)).toThrow('Invalid');

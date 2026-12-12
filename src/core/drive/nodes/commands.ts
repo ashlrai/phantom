@@ -4,7 +4,7 @@ import type { QueueJobV1 } from './queue-v1.js';
 import { isVersionCap } from './phm-version.js';
 import { isLocalModelCap } from '../../local-runtime/omlx/models.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
-import { isNodeCapacity, isHostStats, validCap, validId, validSecretName } from './state.js';
+import { isNodeCapacity, isHostStats, validCap, validId, validJobId, validSecretName } from './state.js';
 import { actionableClaim, fencedJobsForNode, jobBlockers, nodeCanAcceptWork, nodeCapacityView, openJobsForNode, routable, type RouteAssignment } from './router.js';
 import { NODE_TASK_LIMIT, NODE_TASK_PART_LIMIT, validNodeTask, type EmbeddedNodeTask } from './task.js';
 
@@ -170,6 +170,19 @@ const needId = (flags: Map<string, string>, name: string, fix?: () => string | u
 const optId = (flags: Map<string, string>, name: string): string | undefined => {
   const value = flags.get(name);
   if (value !== undefined && !validId(value)) throw badFlag(name, `${name} is not a valid id.`, ID_FIX);
+  return value;
+};
+/** --job on enqueue names a job the runner executes: the id becomes
+ * `node-work/<id>/` and `node-results/<id>.json` on the node that pulls it,
+ * so validJobId's runner charset (no '/' or ':' outside the bridge's
+ * `ready:` form) applies here even though needId's wider validId would
+ * accept a namespaced id the runner then refuses after routing. The verbs
+ * that reference an existing job (withdraw, result, claim ops) keep needId —
+ * a legacy id this narrower rule would refuse must stay reachable. */
+const JOB_ID_FIX = 'Job ids start with a letter or digit and use only letters, digits and . _ - (120 characters max) — the id becomes a file and directory name on the node that runs it, so / and : are not allowed. Run: phm node --help';
+const needJobId = (flags: Map<string, string>): string => {
+  const value = need(flags, '--job');
+  if (!validJobId(value)) throw badFlag('--job', '--job is not a runnable job id.', JOB_ID_FIX);
   return value;
 };
 const needIdList = (flags: Map<string, string>, name: string): string[] => {
@@ -839,7 +852,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         ...(auth === undefined ? {} : { auth }) };
     }
     case 'enqueue': {
-      const jobId = needId(flags, '--job');
+      const jobId = needJobId(flags);
       requireOwnerFlag(flags, nodes, 'enqueue');
       const owner = needId(flags, '--owner');
       const requires = optCapList(flags, '--requires');
