@@ -33,6 +33,18 @@ function invalid(v: unknown, at: string): string | null {
 
 export async function cmdFleetWorkState(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
+  // --json can sit after the flag that fails — or be consumed as its value —
+  // so the usage refusal reads it off raw argv, the same rule the comms read
+  // verbs follow: a --json consumer gets the standard command envelope on
+  // stdout while stderr keeps the usage text. Evidence-file read and shape
+  // errors keep their own stderr diagnostic — they are payload failures,
+  // not argv usage, and stay silent on stdout by contract.
+  const refuse = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'work-state', readOnly: true,
+      error: { code: 'usage', message: usage, fix: 'Run: phm fleet work-state --help' } }));
+    console.error(usage);
+    return 2;
+  };
   let file: string | undefined, json = false, frame: BusCli | undefined;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json' && !json) json = true;
@@ -41,13 +53,13 @@ export async function cmdFleetWorkState(args: string[]): Promise<number> {
     else if (args[i] === '--frame' && frame === undefined) {
       const value = args[++i];
       if (value === undefined || value.startsWith('-') ||
-          !(BUS_CLIS as readonly string[]).includes(value)) { console.error(usage); return 2; }
+          !(BUS_CLIS as readonly string[]).includes(value)) { return refuse(); }
       frame = value as BusCli;
     }
     else if (args[i] === '--evidence' && file === undefined && args[i + 1] && !args[i + 1]!.startsWith('-')) file = args[++i];
-    else { console.error(usage); return 2; }
+    else { return refuse(); }
   }
-  if (!file) { console.error(usage); return 2; }
+  if (!file) { return refuse(); }
   let parsed: unknown;
   try { parsed = JSON.parse(readFileSync(file, 'utf8')); }
   catch (err) { console.error(`error: cannot read evidence file ${file}: ${err instanceof Error ? err.message : String(err)}`); return 2; }

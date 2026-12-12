@@ -91,13 +91,38 @@ it('--frame refuses a missing, repeated, unknown or flag-looking value', async (
   for (const args of [
     ['--evidence', file, '--frame'],
     ['--evidence', file, '--frame', 'not-a-cli'],
-    ['--evidence', file, '--frame', '--json'],
     ['--evidence', file, '--frame=claude'],
     ['--evidence', file, '--frame', 'claude', '--frame', 'codex'],
     ['--frame', 'claude'],
   ]) expect(await cmdFleetWorkState(args)).toBe(2);
   expect(log).not.toHaveBeenCalled();
   expect(err).toHaveBeenCalled();
+  // --json consumed as the failing --frame value still counts: the refusal
+  // reads --json off raw argv, so stdout carries the typed usage envelope.
+  expect(await cmdFleetWorkState(['--evidence', file, '--frame', '--json'])).toBe(2);
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'work-state',
+    readOnly: true, error: { code: 'usage' } });
+});
+
+it('--json answers argv usage refusals with the typed command envelope', async () => {
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  // --json can sit after the failing token; stderr keeps the usage text.
+  expect(await cmdFleetWorkState(['--bogus', '--json'])).toBe(2);
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'work-state',
+    readOnly: true, error: { code: 'usage', fix: 'Run: phm fleet work-state --help' } });
+  expect(err).toHaveBeenCalled();
+  // Without --json the refusal stays stderr-only.
+  log.mockClear(); err.mockClear();
+  expect(await cmdFleetWorkState(['--bogus'])).toBe(2);
+  expect(log).not.toHaveBeenCalled();
+  expect(err).toHaveBeenCalled();
+  // Evidence payload failures are not argv usage: they keep their own
+  // stderr diagnostic and stay silent on stdout even under --json.
+  log.mockClear(); err.mockClear();
+  expect(await cmdFleetWorkState(['--evidence', join(tmpdir(), 'no-such-work-state.json'), '--json'])).toBe(2);
+  expect(log).not.toHaveBeenCalled();
+  expect(String(err.mock.calls[0]![0])).toContain('cannot read evidence file');
 });
 
 it('exits 2 on bad input', async () => {

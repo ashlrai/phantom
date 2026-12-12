@@ -839,14 +839,33 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
     const log = output();
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     for (const args of [['--root', 'relative/path'], ['--status', 'unknown'], ['--root'],
-      ['--status', 'queued', '--status', 'done'], ['--json', '--json'], ['--claims', '--claims'], ['--open', '--open'], ['--bogus'],
+      ['--status', 'queued', '--status', 'done'], ['--claims', '--claims'], ['--open', '--open'], ['--bogus'],
       ['--to'], ['--to', 'two words'], ['--to', 'a\nb'], ['--to', 'x', '--to', 'y']]) {
       expect(await cmdFleetWorkFeed(args)).toBe(2);
     }
     expect(log).not.toHaveBeenCalled();
-    expect(error).toHaveBeenCalledTimes(12);
+    expect(error).toHaveBeenCalledTimes(11);
     expect(error.mock.calls[0]?.[0]).toContain('Usage: ashlr fleet work-feed');
     expect(await cmdFleetWorkFeed(['--help'])).toBe(0);
+  });
+
+  it('answers --json usage refusals with the typed command envelope', async () => {
+    const log = output();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // --json can sit after the failing token or be the failing token itself
+    // (a repeated flag); stderr keeps the usage text either way.
+    for (const args of [['--bogus', '--json'], ['--json', '--bogus'], ['--json', '--json'],
+      ['--since', 'bogus', '--json'], ['--root', root, '--with', 'peer', '--json']]) {
+      log.mockClear(); error.mockClear();
+      expect(await cmdFleetWorkFeed(args)).toBe(2);
+      expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'work-feed',
+        readOnly: true, error: { code: 'usage', fix: 'Run: phm fleet work-feed --help' } });
+      expect(error).toHaveBeenCalled();
+    }
+    // --json consumed as the failing --since value still counts off raw argv.
+    log.mockClear(); error.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--since', '--json'])).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ command: 'work-feed' });
   });
 });
 

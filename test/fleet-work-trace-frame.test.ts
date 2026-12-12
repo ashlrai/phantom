@@ -97,7 +97,6 @@ describe('fleet work-trace --frame', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     for (const bad of [['--id', id, '--root', root, '--frame'],
-      ['--id', id, '--root', root, '--frame', '--json'],
       ['--id', id, '--root', root, '--frame', 'bogus'],
       ['--id', id, '--root', root, '--frame', 'claude', '--frame', 'grok']]) {
       err.mockClear(); log.mockClear();
@@ -105,5 +104,27 @@ describe('fleet work-trace --frame', () => {
       expect(err).toHaveBeenCalledTimes(1);
       expect(log).not.toHaveBeenCalled();
     }
+    // --json consumed as the failing --frame value still counts: the refusal
+    // reads --json off raw argv, so stdout carries the typed usage envelope.
+    err.mockClear(); log.mockClear();
+    expect(await cmdFleetWorkTrace(['--id', id, '--root', root, '--frame', '--json'])).toBe(2);
+    expect(err).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'work-trace',
+      readOnly: true, error: { code: 'usage' } });
+  });
+
+  it('--json answers argv usage refusals with the typed command envelope', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    // --json can sit after the failing token; stderr keeps the usage text.
+    expect(await cmdFleetWorkTrace(['--id', id, '--bogus', '--json'])).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'work-trace',
+      readOnly: true, error: { code: 'usage', fix: 'Run: phm fleet work-trace --help' } });
+    expect(err).toHaveBeenCalled();
+    // Without --json the refusal stays stderr-only.
+    log.mockClear(); err.mockClear();
+    expect(await cmdFleetWorkTrace(['--id', id, '--bogus'])).toBe(2);
+    expect(log).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalled();
   });
 });

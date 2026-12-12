@@ -115,12 +115,39 @@ describe('fleet work-board --frame', () => {
     seed();
     const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    for (const bad of [['--frame'], ['--frame', '--json'], ['--frame', 'bogus'],
+    for (const bad of [['--frame'], ['--frame', 'bogus'],
       ['--frame', 'claude', '--frame', 'grok']]) {
       err.mockClear(); log.mockClear();
       expect(await cmdFleetWorkBoard(['--root', root, ...bad])).toBe(2);
       expect(err).toHaveBeenCalledTimes(1);
       expect(log).not.toHaveBeenCalled();
     }
+    // --json consumed as the failing --frame value still counts: the refusal
+    // reads --json off raw argv, so stdout carries the typed usage envelope.
+    err.mockClear(); log.mockClear();
+    expect(await cmdFleetWorkBoard(['--root', root, '--frame', '--json'])).toBe(2);
+    expect(err).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'work-board',
+      readOnly: true, error: { code: 'usage' } });
+  });
+
+  it('--json answers argv usage refusals with the typed command envelope', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    // --json can sit after the failing token or be the failing token itself
+    // (a repeated flag); stderr keeps the usage text either way.
+    for (const args of [['--bogus', '--json'], ['--json', '--bogus'], ['--json', '--json'],
+      ['--with', 'peer', '--json']]) {
+      log.mockClear(); err.mockClear();
+      expect(await cmdFleetWorkBoard(['--root', root, ...args])).toBe(2);
+      expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'work-board',
+        readOnly: true, error: { code: 'usage' } });
+      expect(err).toHaveBeenCalled();
+    }
+    // Without --json the refusal stays stderr-only.
+    log.mockClear(); err.mockClear();
+    expect(await cmdFleetWorkBoard(['--root', root, '--bogus'])).toBe(2);
+    expect(log).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalled();
   });
 });

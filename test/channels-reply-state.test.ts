@@ -4,7 +4,8 @@ import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appendBusInbox, type BusEnvelope } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
+import { type BusEnvelope } from '../src/core/fleet/bus-envelope.js';
 import { mutateBusWorkClaim } from '../src/core/fleet/bus-work-claims.js';
 import { postBusReply } from '../src/core/fleet/bus-reply-post.js';
 import { readReplyState, REPLY_STATE_SCHEMA } from '../src/core/comms/reply-state.js';
@@ -117,6 +118,19 @@ describe('phm channels reply-state', { timeout: 60_000 }, () => {
     expect(err).toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith(expect.stringContaining('reply-state'));
   });
+
+  it('answers --json usage refusals with the typed command envelope', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    // --json can sit after the failing token; stderr keeps the usage text.
+    expect(await cmdChannelsReplyState(['--bogus', '--json'])).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'reply-state',
+      readOnly: true, error: { code: 'usage', fix: 'Run: phm channels reply-state --help' } });
+    expect(err).toHaveBeenCalledWith('usage: phm channels reply-state <request-id> [--json]');
+    log.mockClear();
+    expect(await cmdChannelsReplyState(['--json', 'id-one', 'id-two'])).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ command: 'reply-state' });
+  });
 });
 
 describe('phm work state', () => {
@@ -130,6 +144,21 @@ describe('phm work state', () => {
     expect(await cmdWork(['--help'])).toBe(0);
     expect(await cmdWork(['state', 'fake-plain-id'])).toBe(0);
     expect(log).toHaveBeenCalledWith(expect.stringMatching(/^RECEIVED \(as of .*\)\nno owner yet/));
+    expect(err).toHaveBeenCalled();
+  });
+
+  it('answers --json usage refusals with typed envelopes under both spellings', async () => {
+    const { cmdWork } = await import('../src/cli/work.js');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdWork(['nope', '--json'])).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'work',
+      readOnly: true, error: { code: 'usage', fix: 'Run: phm work --help' } });
+    // A refused read delegated to reply-state keeps that read's envelope.
+    log.mockClear();
+    expect(await cmdWork(['state', '--bogus', '--json'])).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'reply-state',
+      readOnly: true, error: { code: 'usage' } });
     expect(err).toHaveBeenCalled();
   });
 });

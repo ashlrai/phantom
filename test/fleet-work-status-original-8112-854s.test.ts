@@ -103,12 +103,31 @@ it('refuses missing, repeated, unknown and flag-looking --frame values', async (
   for (const args of [
     [id, '--frame'],
     [id, '--frame', 'not-a-cli'],
-    [id, '--frame', '--json'],
     [id, '--frame=claude'],
     [id, '--frame', 'claude', '--frame', 'codex'],
     ['--frame', 'claude'],
   ]) expect(await cmdFleetWorkStatus(args)).toBe(2);
   expect(log).not.toHaveBeenCalled();
+  // --json consumed as the failing --frame value still counts: the refusal
+  // reads --json off raw argv, so stdout carries the typed usage envelope.
+  expect(await cmdFleetWorkStatus([id, '--frame', '--json'])).toBe(2);
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'work-status',
+    readOnly: true, error: { code: 'usage' } });
+});
+
+it('answers --json usage refusals with the typed command envelope', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  // --json can sit after the failing token; stderr keeps the usage text.
+  expect(await cmdFleetWorkStatus(['--bogus', '--json'])).toBe(2);
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'work-status',
+    readOnly: true, error: { code: 'usage', fix: 'Run: phm fleet work-status --help' } });
+  expect(err).toHaveBeenCalled();
+  // Without --json the refusal stays stderr-only.
+  log.mockClear(); err.mockClear();
+  expect(await cmdFleetWorkStatus(['--bogus'])).toBe(2);
+  expect(log).not.toHaveBeenCalled();
+  expect(err).toHaveBeenCalled();
 });
 
 it('does not associate a journal alias with an unrelated claim', async () => {

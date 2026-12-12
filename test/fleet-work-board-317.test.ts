@@ -598,7 +598,6 @@ describe('cmdFleetWorkBoard', { timeout: 60_000 }, () => {
     expect(await cmdFleetWorkBoard(['--before'])).toBe(2);
     expect(await cmdFleetWorkBoard(['--since', '1h', '--since', '2h'])).toBe(2);
     expect(await cmdFleetWorkBoard(['--before', '1h', '--before', '2h'])).toBe(2);
-    expect(await cmdFleetWorkBoard(['--json', '--json'])).toBe(2);
     expect(await cmdFleetWorkBoard(['--to', 'has space'])).toBe(2);
     expect(await cmdFleetWorkBoard(['--with', 'has space'])).toBe(2);
     expect(await cmdFleetWorkBoard(['--with'])).toBe(2);
