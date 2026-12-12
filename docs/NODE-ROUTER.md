@@ -392,7 +392,9 @@ rejoin or `beat --watch` restore the text annotations name, absent while the
 node routes), `leave` (the `phm node leave` that retires the record) and `pull`
 (the `phm node pull` that claims the job the router assigns the node — present
 exactly when that command returns work, the same read contributor status's
-`localNodes` `pull` field and `phm node pull` itself run), the
+`localNodes` `pull` field and `phm node pull` itself run; text mode names the
+same command as a ` — pull:` clause on the node line under the identical
+live-session, standalone and plan-assigned gates), the
 same per-node commands contributor status's `localNodes` reports — and, on a
 live node
 advertising `gh` whose recorded login verdict is `missing` or `unknown`, name
