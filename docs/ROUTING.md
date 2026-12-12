@@ -4746,7 +4746,16 @@ against `disagreed_live_good_rate` (what the live lane actually
 resolved on the disagreed jobs themselves). All three stay honest when
 coverage is absent: `known` is a count, `resolved` an outcome depth,
 and the rate `null` — never zero — when no disagreed record had a
-measurable same-cohort rate. An unfiltered report
+measurable same-cohort rate. The report also carries `lane_evidence` —
+the freshest decision-time `lane_stats` snapshot per `(repo,
+work_class)` cohort: the per-lane resolved/good/failure tallies and
+every policy's `<signal>_known`/rate pair the evaluation ranked its
+pick on, so the promotion-gate read sees WHAT was ranked, not only the
+verdict. `lane_stats` is policy-independent (one cohort fold per
+evaluation), so an unfiltered report's newest-wins fold stays coherent
+across policies; a `no_candidates` record's empty snapshot never
+displaces a cohort's last real evidence. Cells order by record `at`
+descending and cap at the freshest 16 cohorts. An unfiltered report
 (no `--policy`) blends every registered policy's records into one tally
 set — descriptive only, since the off-policy estimate mixes heterogeneous
 behavior policies — so it also carries `shadow_policies`, the same

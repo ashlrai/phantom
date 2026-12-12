@@ -1107,6 +1107,35 @@ export interface ShadowTaskClassGroup {
   insufficient_support: number; resolved_outcomes: number; unknown_outcomes: number; live_good_rate: number | null;
 }
 
+/**
+ * One (repo, work_class) cohort's freshest decision-time lane evidence —
+ * the per-lane figures evaluateShadowPolicy ranked its pick on, carried
+ * verbatim from the record that snapshot came from.
+ */
+export interface ShadowLaneEvidenceCohort {
+  repo: string;
+  /**
+   * The market work class the cohort's lane_stats were folded on —
+   * resolved through the same shadowRequestWorkClass derivation the
+   * disagreement counterfactual applies, so records written before the
+   * work_class field existed still name the class their evaluation
+   * actually grouped on.
+   */
+  work_class: ShadowWorkClass;
+  /** The `at` of the record whose lane_stats snapshot this cell carries. */
+  at: string;
+  /** The decision-time per-lane evidence snapshot — resolved/good/failure tallies plus every policy's `<signal>_known`/rate pair. */
+  lanes: ShadowLaneStats[];
+}
+
+/**
+ * The cohort count `lane_evidence` keeps — the freshest decision-time
+ * snapshots by record `at`. Bounded like every other report fold: the
+ * journal tail is 8 MiB and a wide cohort spread must not grow the
+ * report without limit.
+ */
+export const SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT = 16;
+
 export interface ShadowPolicyReport {
   schema: typeof SHADOW_POLICY_REPORT_SCHEMA; advisory: true; dispatched: false;
   policy: ShadowPolicyName | null; state: LedgerTailState;
@@ -1147,6 +1176,20 @@ export interface ShadowPolicyReport {
   };
   off_policy: ShadowOffPolicySummary;
   by_task_class: ShadowTaskClassGroup[];
+  /**
+   * The freshest decision-time lane_stats snapshot per (repo,
+   * work_class) cohort — the per-lane evidence figures the policies
+   * ranked their picks on, folded from the same records the tallies
+   * count so the promotion-gate read sees WHAT was ranked, not only
+   * the verdict. lane_stats is policy-independent (one cohort fold per
+   * evaluation), so an unfiltered report's newest-wins fold stays
+   * coherent across policies; a record whose lane_stats is empty —
+   * no_candidates, nothing was ranked — never displaces a cohort's
+   * last real snapshot. Ordered by record `at` descending (ties by
+   * journal order), capped at SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT
+   * cohorts; empty when the ledger read is not 'read'.
+   */
+  lane_evidence: ShadowLaneEvidenceCohort[];
   promotion_gate: {
     ready: false; causal_claim: false; requires_prospective_matched_evidence: true;
     automatic_escalation: false; reason: string;
@@ -3656,7 +3699,7 @@ export async function buildShadowPolicyReport(opts: { runsDir?: string; policy?:
       insufficient_support: 0, no_candidates: 0,
       outcomes: { resolved: 0, unknown: 0, live_good_rate: null, agreed_good_rate: null, disagreed_live_good_rate: null, disagreed_shadow_cohort_known: 0, disagreed_shadow_cohort_resolved: 0, disagreed_shadow_cohort_good_rate: null },
       off_policy: { observations: 0, supported_rows: 0, unsupported_rows: 0, ips: null, snips: null, effective_sample_size: null, max_weight: null },
-      by_task_class: [], promotion_gate: gate,
+      by_task_class: [], lane_evidence: [], promotion_gate: gate,
     };
   }
   const records: ShadowPolicyRecord[] = [];
@@ -3736,6 +3779,27 @@ export async function buildShadowPolicyReport(opts: { runsDir?: string; policy?:
       insufficient_support: g.insufficient_support, resolved_outcomes: g.resolved, unknown_outcomes: g.unknown,
       live_good_rate: g.resolved > 0 ? round4(g.good / g.resolved) : null,
     }));
+  // The decision-time lane evidence behind the tallies: each record's
+  // lane_stats is the (repo, work_class) cohort fold its evaluation
+  // ranked on, so the freshest non-empty snapshot per cohort is the
+  // evidence the promotion-gate read otherwise has to recover from raw
+  // journal rows. Records arrive in journal order, so a later write for
+  // the same cohort overwrites; `seq` keeps journal order as the sort
+  // tiebreak when two records share an `at`. A no_candidates record's
+  // empty lane_stats ranked nothing and never displaces the cohort's
+  // last real snapshot.
+  const laneEvidenceCells = new Map<string, ShadowLaneEvidenceCohort & { seq: number }>();
+  for (const [seq, rec] of records.entries()) {
+    if (rec.lane_stats.length === 0) continue;
+    const cohortClass = shadowRequestWorkClass({ tier_hint: rec.tier_hint, work_class: rec.work_class ?? undefined });
+    laneEvidenceCells.set(JSON.stringify([rec.repo, cohortClass]), {
+      repo: rec.repo, work_class: cohortClass, at: rec.at, seq, lanes: rec.lane_stats,
+    });
+  }
+  const laneEvidence: ShadowLaneEvidenceCohort[] = [...laneEvidenceCells.values()]
+    .sort((a, b) => b.at.localeCompare(a.at) || b.seq - a.seq)
+    .slice(0, SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT)
+    .map(({ repo, work_class, at, lanes }) => ({ repo, work_class, at, lanes }));
   return {
     schema: SHADOW_POLICY_REPORT_SCHEMA, advisory: true, dispatched: false, policy: opts.policy ?? null,
     state: 'read', truncated: tail.truncated, path, invalid_rows: invalidRows,
@@ -3751,6 +3815,7 @@ export async function buildShadowPolicyReport(opts: { runsDir?: string; policy?:
     },
     off_policy: summarizeOffPolicy(offRows),
     by_task_class: byTaskClass,
+    lane_evidence: laneEvidence,
     promotion_gate: gate,
   };
 }
