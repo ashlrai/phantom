@@ -4838,6 +4838,17 @@ every job in its scopes) carries no field. The command names what the plan
 supports now, never a reservation — a later beat, enqueue or expiry can
 still move the assignment before the pull runs; an injected seam that does
 not set it carries no command, the same "seam owns its answer" rule.
+`phm node plan`'s routed `RouteAssignment`s carry the same `pull` field for
+the same reason: plan's reply has no nodes array to hang a per-node command
+on, so each assigned route names its own `phm node pull --node <nodeId>
+--session <session>` — the session read off the routed node's live record,
+present exactly when that record proves a live session on a pool-less store
+(the plan only ever assigns live nodes, and this path only ever runs on the
+standalone registry where `phm node pull` is the claim verb — a pool
+witness's jobs claim through the pool worker), absent on an unrouted route
+(`nodeId: null`) or a node whose live session cannot be proven. Text mode
+prints the same command as a ` — pull:` clause once per node, since the
+command is node-scoped rather than job-scoped.
 Profile-restoring rejoin hints (`phm node status`/`list`, `phm nodes`,
 `phm node contributor status`, `phm node self-update`, the lanes refresh
 reports) print `slotsBound`, never the measured `slots`, so a transient

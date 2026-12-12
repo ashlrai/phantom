@@ -1117,7 +1117,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     return `Heartbeat recorded for ${String(out['nodeId'])}${out['leader'] === true ? ' (leader)' : ''}${auth}${admission}${work}${fenced}.`;
   }
   if (verb === 'plan') {
-    const routes = out['routes'] as { jobId: string; nodeId: string | null; fix?: string }[];
+    const routes = out['routes'] as { jobId: string; nodeId: string | null; fix?: string; pull?: string }[];
     if (!routes.length) return notes?.planEmpty ?? 'No routable jobs.';
     // An unrouted job's fix is job-agnostic — it names the scope's missing
     // node or the caps a rejoin could add, never the job — so jobs sharing
@@ -1134,6 +1134,10 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       else group.push(r.jobId);
     }
     const emitted = new Set<unknown>();
+    // pull is node-scoped — the same `phm node pull` every route to a node
+    // names — so it prints once per node, on the first route the plan assigns
+    // it, not repeated per job.
+    const pullSeen = new Set<string>();
     return routes.flatMap(r => {
       if (r.nodeId !== null) {
         // A routed secrets job still needs a manual pull — no shipped runner
@@ -1141,7 +1145,9 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         // work the node's automation will pick up. Unrouted jobs keep their fix;
         // the blocker, not the secrets, is what stops them today.
         const note = manualSecretsNote(notes?.secretsJobs?.get(r.jobId));
-        return [`${r.jobId} -> ${r.nodeId}${note === null ? '' : ` (${note})`}`];
+        const pull = typeof r.pull === 'string' && !pullSeen.has(r.nodeId)
+          ? (pullSeen.add(r.nodeId), ` — pull: ${r.pull}`) : '';
+        return [`${r.jobId} -> ${r.nodeId}${note === null ? '' : ` (${note})`}${pull}`];
       }
       if (emitted.has(r.fix)) return [];
       emitted.add(r.fix);
@@ -2803,6 +2809,36 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const secretsJobs = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length > 0
       ? secretsJobNames(diagSnapshot)
       : undefined;
+    // plan's routed jobs name their node but not the session a pull needs —
+    // status/list nodes and contributor localNodes already carry `pull` per
+    // record, but plan's routes[] has no nodes array to read it from, so each
+    // routed route carries the claim command itself. The session comes from
+    // the same store snapshot the rejoin/stale-beat hints read: the plan only
+    // ever assigns live nodes, and this path only ever runs on the standalone
+    // registry (a pool Mac's plan delegated to cmdNodePool above; a pool
+    // witness's jobs claim through the pool worker, not `phm node pull`), so a
+    // routed nodeId with a live record on a pool-less store names the
+    // `phm node pull` that claims its work; one whose record cannot be proven
+    // live keeps the bare route rather than a pull that would answer
+    // session-expired. Text mode renders the same field, deduplicated per node
+    // since the command is node-scoped.
+    if (verb === 'plan' && Array.isArray(out['routes'])) {
+      const routes = out['routes'] as { nodeId?: unknown; pull?: string }[];
+      if (routes.some(r => typeof r.nodeId === 'string')) {
+        const state = diagSnapshot();
+        if (state !== null && state.pool === undefined) {
+          const sessions = new Map(state.nodes
+            .filter(r => r.expiresAt > state.observedAt)
+            .map(r => [r.nodeId, r.session] as [string, number]));
+          for (const r of routes) {
+            if (typeof r.nodeId === 'string') {
+              const session = sessions.get(r.nodeId);
+              if (session !== undefined) r.pull = `phm node pull --node ${r.nodeId} --session ${session}`;
+            }
+          }
+        }
+      }
+    }
     // status/list --json hands each node the runnable fix text mode prints:
     // `recovery` is the join --watch rejoin (expired) or beat --watch restore
     // (stale heartbeat) the rejoin/staleBeats hints name — a node lands in at

@@ -655,7 +655,7 @@ describe('phm node CLI', () => {
     expect(joined.caps).toEqual(['build', versionCap(localPhmVersion())!]);
     const s = String(joined.session);
     expect((await cli('enqueue', '--job', 'j1', '--owner', 'acme', '--requires', 'build', '--pack', 'pack-1', '--secrets', 'DEPLOY_KEY', '--json')).code).toBe(0);
-    expect(JSON.parse((await cli('plan', '--json')).out).routes).toEqual([{ jobId: 'j1', owner: 'acme', nodeId: 'box' }]);
+    expect(JSON.parse((await cli('plan', '--json')).out).routes).toEqual([{ jobId: 'j1', owner: 'acme', nodeId: 'box', pull: `phm node pull --node box --session ${s}` }]);
     const pulled = JSON.parse((await cli('pull', '--node', 'box', '--session', s, '--json')).out);
     expect(pulled.job).toMatchObject({ id: 'j1', pack: 'pack-1', secrets: ['DEPLOY_KEY'] });
     const lease = ['--job', 'j1', '--node', 'box', '--session', s, '--token', String(pulled.claim.token), '--leader-token', String(pulled.claim.leaderToken)];
