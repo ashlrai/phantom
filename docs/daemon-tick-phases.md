@@ -845,9 +845,9 @@ run's evidence supports evaluates each request —
 `cache-write-share`, `recovery-respawn-rate`,
 `launch-footprint`, `cpu-footprint`, `memory-headroom`,
 `passk`, `node-failure-rate`,
-`session-pool-lease-rate`, `quota-wall-rate` and
-`modeled-cost-per-merge`
-always (all thirty-eight rank
+`session-pool-lease-rate`, `quota-wall-rate`,
+`modeled-cost-per-merge` and `review-defect-rate`
+always (all thirty-nine rank
 on the outcome fold the run
 already reads), `tune-weights` whenever the
 `router.weights.v1` journal retains a class-scoped proposal — capped per

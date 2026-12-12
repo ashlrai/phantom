@@ -6411,3 +6411,56 @@ entries also carry
 `modeled_cost_known`/`modeled_cost_per_merged` for
 every policy, so the per-lane modeled-cost evidence
 rides the journal whatever pick the record names.
+
+A fortieth registered policy,
+`review-defect-rate`, ranks the same eligible
+candidates by the recorded defect-citing reject
+share over each lane's judged, reason-evidenced
+cohort outcomes in this (repo, work_class) —
+rejects whose standing cross-model review cited at
+least one substantive defect code
+(`incorrect-logic`, `weakens-tests`,
+`weakens-security`, `unsafe-side-effects`,
+`suspicious-instructions`) over the approves plus
+the rejects whose reason list was recorded. This is
+the reject-severity split `review-acceptance`
+structurally cannot make: that policy counts every
+reject alike, so a lane whose rejects all ask for
+more coverage or tighter scope reads the same as a
+lane whose rejects keep finding broken logic or
+weakened security, while this rate isolates the
+findings that mean the change itself is wrong or
+dangerous. The tally runs under the same
+approve/reject coverage `review_known` applies —
+held merges, resolved failures and in-flight claims
+alike, because the verdict judges the PR's quality
+independent of its merge resolution — while a
+reject whose review recorded no usable reason list
+has unknown defect severity and contributes
+nothing, never a guessed clean finding, exactly as
+an unjudged outcome contributes nothing. The share
+is correlational cohort evidence, never a causal
+claim: it reflects per-lane model, prompt and
+task-mix differences as much as lane choice. A lane
+is evidenced only when at least `minSupport` (3) of
+its cohort outcomes carry a determinable defect
+status; lanes below that bar stay unranked, and the
+policy reports `insufficient_support`
+(`no_review_defect_evidence`) when no eligible lane
+reaches the bar, never a guessed pick. The lowest
+recorded share wins — a lane whose judged work
+keeps drawing defect-citing rejects is the worse
+bet even when its overall accept rate looks
+ordinary — live keeps ties, and a disagreement
+means an evidenced lane strictly recorded a lower
+defect share than the live lane's. Its evidence is
+the outcome fold the sync already reads, so
+`route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no
+separate journal — and `phm route shadow eval
+--policy review-defect-rate` runs the same
+comparison by hand. Each record's `lane_stats`
+entries also carry
+`review_defect_known`/`review_defect_rate` for
+every policy, so the per-lane defect-reject evidence
+rides the journal whatever pick the record names.
