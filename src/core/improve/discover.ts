@@ -4835,6 +4835,7 @@ import { restockRunBacklogItems } from './restock-run-backlog.js';
 import { researchIntakeBacklogItems } from './research-intake-backlog.js';
 import { testSupplyBacklogItems } from './test-supply-backlog.js';
 import { testSupplyDeriveBacklogItems } from './test-supply-derive-backlog.js';
+import { testSupplyOutcomeBacklogItems } from './test-supply-outcome-backlog.js';
 import { testSupplyProbePassBacklogItems } from './test-supply-probe-pass-backlog.js';
 import { goalDriftBacklogItems } from './goal-drift-backlog.js';
 
@@ -11495,6 +11496,18 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // appended row. Degraded ledgers yield no items, and only the fleet's
   // own repository inherits the item.
   await feed('testSupplyDeriveBacklogItems', () => testSupplyDeriveBacklogItems({ repo }));
+
+  // Test-supply delivery outcomes: every supply-side feed above reads
+  // healthy once RQ-TESTSUPPLY- ids exist in the queue — but nothing
+  // measured whether the minted batches actually shipped tests. This
+  // feed folds the retained router.outcome.v1 window for RQ-TESTSUPPLY-*
+  // job ids into delivery tallies (held, reverted, broke_master,
+  // task_failed, failure_class, empty, closed_unmerged, skipped,
+  // pending) and emits one item while adverse delivery recurs — the
+  // missing close of the supply loop. Degraded ledgers yield no items,
+  // truncated tails are stated as lower bounds, and only the fleet's
+  // own repository inherits the item.
+  await feed('testSupplyOutcomeBacklogItems', () => testSupplyOutcomeBacklogItems({ repo }));
 
   // Scheduled test-supply probe pass journal: the daemon's
   // test-supply-probe off-tick job (selfImprove + every-20th-tick

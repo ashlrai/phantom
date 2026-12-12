@@ -312,6 +312,26 @@ writes nothing, exactly the dry-run it always was. The starvation item
 itself now quotes the probe's newest measured supply when the journal
 holds a scanned row.
 
+The loop's last unmeasured link is delivery: once `RQ-TESTSUPPLY-` ids
+are minted, claimed and run, their outcomes land in `metrics/jobs.jsonl`
+like every other job, but every supply-side feed above reads healthy
+whether the batches ship tests or not. `testSupplyOutcomeBacklogItems`
+(`src/core/improve/test-supply-outcome-backlog.ts`) folds the retained
+`router.outcome.v1` window for the minted id shape into delivery
+tallies — held merges, merged-then-reverted, recorded red-master
+culprits, `task_outcome=failed`, `failure_class` and empty finishes on
+unmerged jobs, closed-unmerged, skip-gate declines and still-pending —
+and emits one `phm improve discover` backlog item while adverse delivery
+recurs (at least four evidenced outcomes, at least two adverse, adverse
+at least half of evidenced — the sibling feeds' recurring-AND-
+predominant bar). The item's prompt names the recorded adverse job ids
+as jobs-ledger pointers and reports the side-ledger states the tallies
+depend on, so degraded merge/revert/breakage evidence reads as
+recorded floors, never recorded zeros. The item id hashes the adverse
+bucket set — an unchanged failure mode dedupes while a recovered
+pipeline simply stops re-adding and a new failure mode mints a fresh
+prompt.
+
 Until a minted id lands, `phm improve discover` keeps reporting the gap:
 `src/core/improve/test-supply-backlog.ts` reads the runs dir's retained
 `queue/router-queue.md` window and emits a backlog item while zero
