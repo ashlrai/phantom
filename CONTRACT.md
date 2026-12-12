@@ -9389,6 +9389,21 @@ its file beside the framed stdout, `--json` carries the block as
 `framed` beside the full result, and the write and live verbs (`run`,
 `tick`, `veto`, `say`, `answer`, `approve`, `status`, `ask`, `org`,
 `assign`, `seat`, `directives`) take no frame.
+`frameSlackStatus(cli, lines)` renders the `phm channels slack status
+--frame <cli>` read — the offline Slack bridge readiness report — through
+the same shared line renderer under BEGIN/END UNTRUSTED SLACK BRIDGE
+STATUS markers, a pair kept distinct from every bus, reply-state,
+work-trace and board marker so a status block can never pass for one of
+those reads. The input is the already-formatted `slackStatusLines`
+output — the same text the plain read prints — so the framed block and
+the plain read can never disagree: the work section's owner labels,
+`bus-claim:` receipts, running sources, BLOCKED dependencies and VERIFIED
+pr/head/tests/artifact fields are agent-authored evidence scrubbed at
+print but never authenticated, while the config, journal,
+reply-binding and transport rows stay measured state; a missing or
+degraded store frames its own honest state lines, `--json` carries the
+block as `framed` beside the full status object, and the same 32 KiB clip
+bound states the cut.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the thirty-one dependencies the unified verbs touch — the

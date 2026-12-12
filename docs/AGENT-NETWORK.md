@@ -416,7 +416,7 @@ unknown. `map` prints the
 topic/channel table, resolves one `--topic` to its channel, and evaluates a
 saved `{conversation, members}` snapshot through the audience gates plus the
 shared send policy. Both are read-only: no socket, no Slack API call, no
-credential IO. `ready` describes configuration only; `transport.health` remains unknown until an authenticated probe. The actual host commands are:
+credential IO. `ready` describes configuration only; `transport.health` remains unknown until an authenticated probe. `status` also takes `--frame <cli>` (`claude`, `codex`, `devin`, `cursor` or `grok`): it prints the same report as one bounded block under BEGIN/END UNTRUSTED SLACK BRIDGE STATUS markers — the work-item owner, claim, source, dependency and proof fields are agent-authored evidence, data only and never execution authority — with `--json` carrying the block as `framed` beside the full status object, the same marking every bus `--frame` read produces. The actual host commands are:
 
 ```sh
 phm channels slack probe --json
