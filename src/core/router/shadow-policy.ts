@@ -50,6 +50,7 @@ export const NODE_FAILURE_RATE_SHADOW_POLICY = 'node-failure-rate' as const;
 export const SESSION_POOL_LEASE_RATE_SHADOW_POLICY = 'session-pool-lease-rate' as const;
 export const QUOTA_WALL_RATE_SHADOW_POLICY = 'quota-wall-rate' as const;
 export const MODELED_COST_PER_MERGE_SHADOW_POLICY = 'modeled-cost-per-merge' as const;
+export const REVIEW_DEFECT_RATE_SHADOW_POLICY = 'review-defect-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
@@ -78,7 +79,7 @@ export const SHADOW_POLICY_NAMES = [
   RECOVERY_RESPAWN_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY,
   MEMORY_HEADROOM_SHADOW_POLICY, PASSK_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY,
   SESSION_POOL_LEASE_RATE_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY,
-  MODELED_COST_PER_MERGE_SHADOW_POLICY,
+  MODELED_COST_PER_MERGE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY,
 ] as const;
 export type ShadowPolicyName = typeof SHADOW_POLICY_NAMES[number];
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
@@ -97,6 +98,28 @@ const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
  * recorded non-delivery share batch-retry-rate measures.
  */
 const BATCH_RETRY_WORDS: ReadonlySet<string> = new Set(['failed', 'deferred', 'unreported']);
+/**
+ * The cross-model review reason codes that mark a reject as a
+ * substantive defect finding rather than a process or coverage ask —
+ * the reviewer's closed REVIEW_REASON_CODES vocabulary split by what
+ * the cited problem says about the change itself. `incorrect-logic`
+ * names a correctness regression, `weakens-security` a loosened gate
+ * or check, `weakens-tests` damaged guarding coverage,
+ * `unsafe-side-effects` reach the change does not need, and
+ * `suspicious-instructions` adversarial text inside the change — each
+ * means the change is wrong or dangerous as written. The complement —
+ * `missing-tests`, `out-of-scope`, `incomplete`, `unreadable-diff`,
+ * `other` — names work the change still needs (coverage, scope,
+ * finishing, a readable diff) without asserting the change itself is
+ * defective. The review-defect-rate policy reads this split off the
+ * standing review's recorded `reasons`; the fold already validates
+ * every code against the producer's closed set, so membership here is
+ * the only judgment this file makes.
+ */
+const REVIEW_DEFECT_REASONS: ReadonlySet<string> = new Set([
+  'incorrect-logic', 'weakens-tests', 'weakens-security',
+  'unsafe-side-effects', 'suspicious-instructions',
+]);
 
 export interface ShadowLaneStats {
   lane: string; resolved: number; good: number; failures: number; unknown: number;
@@ -1294,6 +1317,40 @@ export interface ShadowLaneStats {
    * records written before the field existed.
    */
   modeled_cost_per_merged?: number | null;
+  /**
+   * Judged cohort outcomes whose defect status is determinable — the
+   * review-defect-rate policy's evidence count, tallied over every
+   * member outcome under the same approve/reject coverage review_known
+   * applies. An approve verdict always counts: a reviewer-accepted
+   * change never drew a defect-citing reject, reasons recorded or not.
+   * A reject verdict counts only when its standing review recorded a
+   * usable reason list — with reasons in hand the fold can tell a
+   * defect-citing reject from a process-only one; a reject whose
+   * review recorded no recognizable codes has unknown defect severity
+   * and contributes nothing, never a guessed clean finding. The
+   * producer's failed/skipped non-verdicts and outcomes with no joined
+   * review contribute nothing either, exactly as review_known excludes
+   * them. Absent on records written before the field existed.
+   */
+  review_defect_known?: number;
+  /**
+   * Defect-citing reject verdicts over review_defect_known — the share
+   * of a lane's judged, reason-evidenced cohort outcomes whose standing
+   * review rejected the change citing at least one substantive defect
+   * code (REVIEW_DEFECT_REASONS: incorrect-logic, weakens-tests,
+   * weakens-security, unsafe-side-effects, suspicious-instructions)
+   * rather than only process findings (missing-tests, out-of-scope,
+   * incomplete, unreadable-diff, other). This is the severity split
+   * review-acceptance structurally cannot make: that policy counts
+   * every reject alike, so a lane whose rejects all ask for more
+   * coverage or tighter scope reads the same as a lane whose rejects
+   * keep finding broken logic or weakened security — the
+   * routing-relevant difference this rate isolates, correlational
+   * cohort evidence never a causal claim. Null when
+   * review_defect_known is 0 — unknown, never zero. Absent on records
+   * written before the field existed.
+   */
+  review_defect_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -1489,7 +1546,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0, reviewDefectKnown: 0, reviewDefectHits: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -1569,6 +1626,25 @@ export function evaluateShadowPolicy(
     if (o.cross_review != null && (o.cross_review.outcome === 'approve' || o.cross_review.outcome === 'reject')) {
       cell.reviewKnown += 1;
       if (o.cross_review.outcome === 'approve') cell.reviewApprove += 1;
+      // The review-defect-rate evidence accumulates under the same
+      // approve/reject coverage but splits on what the verdict's
+      // recorded reason codes say about the change. An approve always
+      // counts in the denominator — a reviewer-accepted change never
+      // drew a defect-citing reject, reasons recorded or not. A reject
+      // counts only when its standing review recorded a usable reason
+      // list: with the codes in hand the fold can tell a defect-citing
+      // reject (REVIEW_DEFECT_REASONS) from a process-only one, while a
+      // reject whose review recorded no recognizable codes has unknown
+      // defect severity and contributes nothing — never a guessed clean
+      // finding. A counted reject joins the numerator when any of its
+      // recorded codes marks a substantive defect; an approve never
+      // does, whatever its reasons list happens to carry.
+      if (o.cross_review.outcome === 'approve') {
+        cell.reviewDefectKnown += 1;
+      } else if (o.cross_review.reasons !== null) {
+        cell.reviewDefectKnown += 1;
+        if (o.cross_review.reasons.some(code => REVIEW_DEFECT_REASONS.has(code))) cell.reviewDefectHits += 1;
+      }
     }
     // The empty-finish evidence accumulates under the same coverage
     // rule the tune cohort's empty tallies and lane-outcomes' per-lane
@@ -2202,6 +2278,7 @@ export function evaluateShadowPolicy(
       node_known: c.nodeKnown, node_failure_rate: c.nodeKnown > 0 ? round4(c.nodeFailed / c.nodeKnown) : null,
       session_pool_known: c.sessionPoolKnown, session_pool_lease_rate: c.sessionPoolKnown > 0 ? round4(c.sessionPoolLease / c.sessionPoolKnown) : null,
       quota_wall_rate: c.poolThrottleKnown > 0 ? round4(c.quotaWallHits / c.poolThrottleKnown) : null,
+      review_defect_known: c.reviewDefectKnown, review_defect_rate: c.reviewDefectKnown > 0 ? round4(c.reviewDefectHits / c.reviewDefectKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -4181,6 +4258,55 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['quota_wall_preference', 'no_escalation']
         : winners.length > 1 ? ['top_quota_wall_tie'] : ['live_quota_wall_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === REVIEW_DEFECT_RATE_SHADOW_POLICY) {
+    // review-defect-rate ranks the same eligible candidates by the
+    // recorded defect-citing reject share over each lane's judged,
+    // reason-evidenced cohort outcomes in this (repo, work_class) —
+    // rejects whose standing review cited at least one substantive
+    // defect code (REVIEW_DEFECT_REASONS) over the approves plus the
+    // rejects whose reason list was recorded. This is the severity
+    // split review-acceptance structurally cannot make: that policy
+    // counts every reject alike, so a lane whose rejects all ask for
+    // more coverage or tighter scope reads the same as a lane whose
+    // rejects keep finding broken logic or weakened security. The
+    // tally runs over every member outcome under the same
+    // approve/reject coverage review_known applies — held merges,
+    // resolved failures and in-flight claims alike — because the
+    // verdict judges the PR's quality independent of its merge
+    // resolution; a reject whose review recorded no usable reason
+    // list has unknown defect severity and contributes nothing, never
+    // a guessed clean finding, exactly as an unjudged outcome
+    // contributes nothing. The share is correlational cohort
+    // evidence, never a causal claim — it reflects per-lane model,
+    // prompt and task-mix differences as much as lane choice. The
+    // lowest recorded share wins — a lane whose judged work keeps
+    // drawing defect-citing rejects is the worse bet even when its
+    // overall accept rate looks ordinary — live keeps ties, and a
+    // disagreement means an evidenced lane strictly recorded a lower
+    // defect share than the live lane's. 'supported' requires at
+    // least one eligible lane reaching the evidence bar — anything
+    // less is the same honest absence the sibling policies return,
+    // never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.review_defect_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_review_defect_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.review_defect_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['review_defect_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_review_defect_tie'] : ['live_review_defect_best'],
       lane_stats: laneStats,
     };
   }
