@@ -381,7 +381,20 @@ tick's board — lane and queue numbers plus the NEEDS-MASON.md item text —
 under BEGIN/END UNTRUSTED LEADER BOARD markers, each with `--json`
 carrying the block as `framed` beside the full result and a missing or
 unreadable board keeping its honest state line unframed, since it holds
-no agent text to mark. The bot-seat and bot-record reads carry the same
+no agent text to mark. The bounded job and session log-tail reads carry
+the same marking under their own family: `phm job tail <id>`,
+`phm job show <id>` and `phm sessions tail <id>` (the `phm jobs tail`
+alias included) answer "what is this unit of agent work doing" with the
+job's own log window — status head, ledger event rows and the last N
+log lines, every line redacted for secrets but otherwise verbatim
+whatever the worker printed — the least-filtered agent-authored text
+any read returns, so `--frame <cli>` wraps the same bounded page the
+plain read prints under BEGIN/END UNTRUSTED JOB LOG TAIL markers, with
+`--json` carrying it as `framed` — beside the window object on
+`job show`, on the status record of the tail's JSONL page — an unknown
+job keeping its own not-found verdict unframed, and `--follow`
+refusing the flag since a frame renders one bounded page, never a
+stream. The bot-seat and bot-record reads carry the same
 marking under their own families: `phm bots seats|handoffs|handoff
 [--apply] --frame <cli>` wraps the roster, plan and apply rows — display
 names, claim keys, branch/path coordinates and handoff citations — under
