@@ -26,6 +26,7 @@
  * Each job contributes supply once, using its first valid row.
  */
 import { KNOWN_STATUSES } from './lane-console.js';
+import { fleetStopVerdict, stopWhy, type FleetStopCode } from './fleet-stop.js';
 import { dispatcherAdmissionHeadroom, laneLaunchTarget } from './lane-launch-target.js';
 import {
   admissionLocalGates, bumpMarketCode, derivedRowCodes, marketContext, marketHintIsOpen, marketLaneView, readyMarketLine,
@@ -119,6 +120,35 @@ export interface StarvedLanes {
    * read. Per-lane detail lives on each lane's `diskguarded`.
    */
   diskGuardedRows: number | null;
+  /**
+   * The fleet-wide stop this tick's status.json records, in the dispatcher's
+   * own codes — the same verdict `fleet.unfed.v1` reports as `fleetStop`:
+   * `admission_stopped` when the launch gate kept the market from running,
+   * `global_admission` when the fleet cap or launch budget was spent. An
+   * `admission_stopped` tick suppresses every lane verdict below, so an
+   * empty `lanes` under it is the stop's verdict, not an evaluated
+   * all-clear; `global_admission` can coincide with evaluated lanes (a
+   * spent launch budget does not close admission). Null when the tick
+   * recorded no stop.
+   */
+  fleetStop: FleetStopCode | null;
+  /**
+   * Why the recorded fleet stop fired, assembled only from status.json's
+   * own fields (the PAUSE file's parsed reasons, the admission gate's
+   * reasons, or the cap/launch-budget comparison) — the same text
+   * `fleet.unfed.v1` reports as `fleetStopWhy`. Null when no stop was
+   * recorded or the stop kept no readable detail.
+   */
+  fleetStopWhy: string | null;
+  /**
+   * True when the tick's pause/admission evidence closed fleet admission —
+   * the predicate that suppresses every lane verdict below (a pause, an
+   * explicit admission stop, a tripped gate or a full shared cap). A
+   * recorded `fleetStop` can be non-null without this: a spent launch
+   * budget (`global_admission`) leaves the lanes evaluated. When true,
+   * `lanes: []` is the stop's verdict, not an evaluated all-clear.
+   */
+  admissionClosed: boolean;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -283,11 +313,15 @@ export function findStarvedLanes(
       diskguarded: diskGuarded == null ? null : diskCounts.get(lane) ?? 0,
     });
   }
+  const fleetStop = fleetStopVerdict(data);
   return {
     lanes: out.sort((a, b) => a.lane.localeCompare(b.lane)),
     openRows: readyTsv === null ? null : openFiller + openReal,
     openFiller: readyTsv === null ? null : openFiller,
     openReal: readyTsv === null ? null : openReal,
     diskGuardedRows: diskGuarded == null ? null : diskGuardedTotal,
+    fleetStop,
+    fleetStopWhy: fleetStop === null ? null : stopWhy(data),
+    admissionClosed,
   };
 }
