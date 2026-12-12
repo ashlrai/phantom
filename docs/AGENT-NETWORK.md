@@ -717,6 +717,12 @@ never leave the file, a missing bindings file reports `not-enrolled`, an
 unreadable one `unavailable`, and a session that does not authenticate
 `refused`.
 
+Usage refusals answer uniformly across the verbs: an unknown flag, a missing
+or malformed value, a read-only filter on a verb that does not accept it, or
+an oversized or unparsable `peers post` work-json prints the usage block on
+stderr and exits 2 — stdout stays silent, reserved for real JSON results, so
+a refused argv never emits a fake page.
+
 The admitted peer-mail page also has an MCP surface that needs no peer
 session: `ashlr_agent_bus_peer_inbox` on the native `phm mcp` gateway takes
 a required `agent` ref, resolves the live callsigns the agent's identity

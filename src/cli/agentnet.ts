@@ -39,6 +39,11 @@ const FEED_FLAG_SPELLING: Partial<Record<(typeof FEED_QUERY_KEYS)[number], strin
 /** The `--frame <cli>` vocabulary every bus read applies; anything outside it is a usage error. */
 const frameCli = (value: string): BusCli | undefined =>
   (BUS_CLIS as readonly string[]).includes(value) ? value as BusCli : undefined;
+/** Every usage refusal answers the same way — the usage text on stderr, exit
+ * 2, and nothing on stdout, which stays reserved for real JSON results so a
+ * refused argv never emits a fake page. The argument-parse loop and every
+ * verb/flag guard route through it so no refusal exits silently. */
+const usageFail = (): number => { console.error(usage); return 2; };
 export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, session: PeerSession = {
   lane: process.env.PHM_AGENTNET_LANE ?? '', sessionId: process.env.PHM_AGENTNET_SESSION_ID ?? '', token: readEnvironmentCredential('PHM_AGENTNET_SESSION_TOKEN') ?? '',
 }): Promise<number> {
@@ -50,7 +55,7 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--json') continue;
-    if (arg === '--after' && after === undefined) { const value = args[++i]; after = Number(value); if (!value || !/^\d+$/.test(value) || !Number.isSafeInteger(after)) return 2; continue; }
+    if (arg === '--after' && after === undefined) { const value = args[++i]; after = Number(value); if (!value || !/^\d+$/.test(value) || !Number.isSafeInteger(after)) return usageFail(); continue; }
     if (arg === '--apply' && !apply) { apply = true; continue; }
     if (arg === '--claims' && !feedClaims) { feedClaims = true; continue; }
     if (arg === '--open' && !feedOpen) { feedOpen = true; continue; }
@@ -59,23 +64,23 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
     if (arg === '--matched' && !readMatched) { readMatched = true; continue; }
     if ((arg === '--reply-to' && replyTo === undefined) || (arg === '--thread' && threadId === undefined)) {
       const value = args[++i];
-      if (!value || value.startsWith('-')) return 2;
+      if (!value || value.startsWith('-')) return usageFail();
       if (arg === '--reply-to') replyTo = value; else threadId = value;
       continue;
     }
     if (arg === '--frame' && frame === undefined) {
       const value = args[++i];
-      if (value === undefined || value.startsWith('-')) return 2;
+      if (value === undefined || value.startsWith('-')) return usageFail();
       frame = value;
       continue;
     }
     if ((READ_FILTER_FLAGS.has(arg) || FEED_VALUE_FLAGS.has(arg)) && readFilters[arg] === undefined) {
       const value = args[++i];
-      if (value === undefined || value.startsWith('-')) return 2;
+      if (value === undefined || value.startsWith('-')) return usageFail();
       readFilters[arg] = value;
       continue;
     }
-    if (arg.startsWith('-')) return 2;
+    if (arg.startsWith('-')) return usageFail();
     positional.push(arg);
   }
   const [group, verb, name, kind, text] = positional;
@@ -94,9 +99,9 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
     if (group === 'peers' && verb === 'read') {
       // --thread and --reply-to double as the read's thread and reply-citation
       // filters — the same flags send uses to stamp them on the wire.
-      if (positional.length !== 2 || apply || hasFeedFlagsWithoutKey) { console.error(usage); return 2; }
+      if (positional.length !== 2 || apply || hasFeedFlagsWithoutKey) { return usageFail(); }
       const cli = frame === undefined ? undefined : frameCli(frame);
-      if (frame !== undefined && cli === undefined) { console.error(usage); return 2; }
+      if (frame !== undefined && cli === undefined) { return usageFail(); }
       const query = parsePeerInboxFilters({
         from: readFilters['--from'], excludeFrom: readFilters['--exclude-from'], to: readFilters['--to'],
         with: readFilters['--with'],
@@ -107,7 +112,7 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
         thread: threadId, replyTo, job: readFilters['--job'], result: readFilters['--result'],
         repo: readFilters['--repo'], key: readFilters['--key'],
       }, (options.now ?? Date.now)());
-      if (!query.ok) return 2;
+      if (!query.ok) return usageFail();
       const page = readPeerInbox(session, after ?? 0, options);
       // `admitted` reports the admitted page's own size — the peer-admitted
       // messages this bounded scan carried before the query filters narrow
@@ -145,10 +150,10 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
       // filtered feed can never disagree with them about what a value means.
       if (positional.length !== 2 || apply || replyTo !== undefined || threadId !== undefined ||
           after !== undefined || readMatched || FEED_READ_ONLY_FLAGS.some(flag => readFilters[flag] !== undefined)) {
-        console.error(usage); return 2;
+        return usageFail();
       }
       const cli = frame === undefined ? undefined : frameCli(frame);
-      if (frame !== undefined && cli === undefined) { console.error(usage); return 2; }
+      if (frame !== undefined && cli === undefined) { return usageFail(); }
       const input: BusWorkFeedQueryInput = {};
       for (const key of FEED_QUERY_KEYS) {
         const value = readFilters[FEED_FLAG_SPELLING[key] ?? `--${key}`];
@@ -160,7 +165,7 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
       if (feedDiverged) input.diverged = 'true';
       const parsed = parseBusWorkFeedQuery(input,
         { root: { ...agentnetPaths(), ...options }.busRoot, now: (options.now ?? Date.now)() });
-      if (!parsed.ok) { console.error(`phm agentnet: ${parsed.error}`); return 2; }
+      if (!parsed.ok) { console.error(`phm agentnet: ${parsed.error}`); return usageFail(); }
       const feed = readPeerFleet('work-feed', session, options, parsed);
       // The feed view frames exactly like phm fleet work-feed — the honest
       // state line stands in for rows on a refused or unreadable read. Only
@@ -176,7 +181,7 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
       // the kind/peer-kind/result read filters stay refused.
       if (positional.length !== 2 || replyTo !== undefined || threadId !== undefined ||
           hasFeedFlagsWithoutKey || hasFrame || readMatched || !Object.keys(readFilters).every(flag => DISPATCH_FILTER_FLAGS.has(flag))) {
-        console.error(usage); return 2;
+        return usageFail();
       }
       const filters: PeerInboxFilterInput = {};
       for (const [flag, key] of [['--from', 'from'], ['--exclude-from', 'excludeFrom'], ['--to', 'to'],
@@ -196,31 +201,35 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
       // framed. A read that cannot complete holds no observation fields to
       // mark and answers its own status, exactly like the local read.
       if (positional.length !== 2 || apply || replyTo !== undefined || threadId !== undefined ||
-          after !== undefined || hasReadFilters || hasFeedFlags || readMatched) { console.error(usage); return 2; }
+          after !== undefined || hasReadFilters || hasFeedFlags || readMatched) { return usageFail(); }
       const cli = frame === undefined ? undefined : frameCli(frame);
-      if (frame !== undefined && cli === undefined) { console.error(usage); return 2; }
+      if (frame !== undefined && cli === undefined) { return usageFail(); }
       const mesh = readPeerFleet('mesh', session, options);
       result = cli !== undefined && mesh.status === 'ok' && 'agents' in mesh
         ? { ...mesh, framed: frameAgentMesh(cli, formatAgentMeshLines(mesh)) }
         : mesh;
     }
-    else if (hasReadFilters || hasFeedFlags || hasFrame || readMatched) return 2;
-    else if (after !== undefined) return 2;
+    else if (hasReadFilters || hasFeedFlags || hasFrame || readMatched) return usageFail();
+    else if (after !== undefined) return usageFail();
     else if (group === 'peers' && verb === 'post' && positional.length === 4 && !apply && !replyTo && !threadId) {
-      if (kind!.length > 8000) return 2;
-      const body = JSON.parse(kind!);
+      if (kind!.length > 8000) return usageFail();
+      // A work-json that does not parse is a usage refusal like every other
+      // bad argv — left to the catch-all it would misreport as
+      // agentnet-unavailable, an outage that never happened.
+      let body: ReturnType<typeof JSON.parse>;
+      try { body = JSON.parse(kind!); } catch { return usageFail(); }
       result = await sendPeerMessage({ toAgent: name, kind: 'task',
         text: body?.kind === 'work.status' ? 'Work status update' : 'Work feed proposal', work: body }, session, options);
     }
     else if (group === 'peers' && verb === 'send' && positional.length === 5 && !apply) {
       result = await sendPeerMessage({ ...(name!.startsWith('#') ? { channel: name!.slice(1) } : { toAgent: name }), kind, text,
         ...(replyTo ? { replyTo } : {}), ...(threadId ? { threadId } : {}) }, session, options);
-    } else if (replyTo || threadId) return 2;
+    } else if (replyTo || threadId) return usageFail();
     else if (group === 'peers' && verb === 'list' && positional.length === 2 && !apply) result = listPeers(options.bindings);
     else if (group === 'peers' && verb === 'whoami' && positional.length === 2 && !apply) result = readPeerWhoami(session, options);
     else if (group === 'channels' && verb === 'propose' && positional.length === 3) result = proposeSlackAction('channel.create', name!, apply);
     else if (group === 'identity' && verb === 'register' && positional.length === 3 && !apply) result = proposeSlackAction('identity.register', name!, true);
-    else { console.error(usage); return 2; }
+    else { return usageFail(); }
     console.log(JSON.stringify(result));
     const report = result as { status?: string; slack?: string };
     return (report.status && !['posted', 'drafted', 'escalated', 'ok', 'not-enrolled'].includes(report.status)) || ['refused', 'uncertain'].includes(report.slack ?? '') ? 1 : 0;
