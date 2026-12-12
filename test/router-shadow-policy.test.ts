@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
+  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
@@ -4422,6 +4422,149 @@ describe('evaluateShadowPolicy cache-write-share', () => {
       mkOutcome('a1', 'alpha', true, { ...MIX, tokens_cache_read: 200, tokens_cache_write: 100 }),
       mkOutcome('a2', 'alpha', true, { ...MIX, tokens_cache_read: 200, tokens_cache_write: 100 }),
       mkOutcome('a3', 'alpha', true, { ...MIX, tokens_cache_read: 200, tokens_cache_write: 100 }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy recovery-respawn-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the recovery-respawn-rate ranking over the same outcome fold.
+  // A finish-evidenced outcome carries a recorded finish verdict —
+  // exit_code or empty non-null, the two channels claude_recoveries()
+  // scans for the exit-1/empty pattern — or the claude_recovery spawn
+  // receipt naming the job as parent (spawned_recovery === true), so a
+  // respawn-evidenced outcome always lands inside its own denominator.
+  // The rate is spawned_recovery===true over respawn_known; the lowest
+  // recorded rate wins.
+  const POLICY = { policy: RECOVERY_RESPAWN_RATE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose cohort recorded the lowest respawn rate and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four finish-evidenced outcomes, one earned a respawn.
+      mkOutcome('a1', 'alpha', true, { exit_code: 0 }),
+      mkOutcome('a2', 'alpha', true, { exit_code: 0 }),
+      mkOutcome('a3', 'alpha', true, { exit_code: 0, spawned_recovery: true }),
+      mkOutcome('a4', 'alpha', false, { empty: false }),
+      // beta: four finish-evidenced outcomes, none respawned — strictly lower.
+      mkOutcome('b1', 'beta', true, { exit_code: 0 }),
+      mkOutcome('b2', 'beta', true, { exit_code: 0 }),
+      mkOutcome('b3', 'beta', true, { exit_code: 0 }),
+      mkOutcome('b4', 'beta', false, { empty: true }),
+      // Respawn evidence in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort.
+      mkOutcome('x1', 'beta', true, { exit_code: 0, spawned_recovery: true, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { exit_code: 0, spawned_recovery: true, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { exit_code: 0, spawned_recovery: true, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { exit_code: 0, spawned_recovery: true, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { exit_code: 0, spawned_recovery: true, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { exit_code: 0, spawned_recovery: true, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'recovery-respawn-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['respawn_rate_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', respawn_known: 4, respawn_rate: 0.25 }),
+      expect.objectContaining({ lane: 'beta', respawn_known: 4, respawn_rate: 0 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded respawn rate, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { exit_code: 0 }),
+      mkOutcome('a2', 'alpha', true, { exit_code: 0 }),
+      mkOutcome('a3', 'alpha', true, { exit_code: 0 }),
+      mkOutcome('b1', 'beta', true, { exit_code: 0, spawned_recovery: true }),
+      mkOutcome('b2', 'beta', true, { exit_code: 0 }),
+      mkOutcome('b3', 'beta', true, { exit_code: 0 }),
+    ], POLICY);
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_respawn_best'],
+    });
+    // Equal recorded rates tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { exit_code: 0 }),
+      mkOutcome('a2', 'alpha', true, { exit_code: 0 }),
+      mkOutcome('a3', 'alpha', true, { exit_code: 0 }),
+      mkOutcome('b1', 'beta', true, { exit_code: 0 }),
+      mkOutcome('b2', 'beta', true, { exit_code: 0 }),
+      mkOutcome('b3', 'beta', true, { exit_code: 0 }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_respawn_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the finish-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Merged outcomes exist but none recorded a finish verdict or a
+    // recovery receipt — queued, claimed-not-launched, parked and
+    // pre-field rows can never be recovery parents — so the respawn
+    // rate is unknown, never a guessed zero-churn pick.
+    const noFinish = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true),
+      mkOutcome('a2', 'alpha', true),
+      mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true),
+      mkOutcome('b2', 'beta', true),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noFinish).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_respawn_evidence'],
+    });
+    expect(noFinish.lane_stats[0]).toMatchObject({ respawn_known: 0, respawn_rate: null });
+    // A respawn-evidenced outcome counts inside its own denominator
+    // even with no finish verdict fields: the claude_recovery receipt
+    // is itself the recorded evidence.
+    const receiptOnly = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { exit_code: 0 }),
+      mkOutcome('a2', 'alpha', true, { exit_code: 0 }),
+      mkOutcome('a3', 'alpha', true, { exit_code: 0, spawned_recovery: true }),
+      mkOutcome('b1', 'beta', true, { spawned_recovery: true }),
+      mkOutcome('b2', 'beta', true, { spawned_recovery: true }),
+      mkOutcome('b3', 'beta', true, { spawned_recovery: true }),
+    ], POLICY);
+    // alpha: 1 respawn over 3 known (0.333); beta: 3 over 3 (1.0) —
+    // the receipt-only outcomes still landed in beta's denominator.
+    expect(receiptOnly).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_respawn_best'],
+    });
+    expect(receiptOnly.lane_stats[1]).toMatchObject({ respawn_known: 3, respawn_rate: 1 });
+    // Thin coverage stays unranked: beta's two finish-evidenced
+    // outcomes are under the support bar even though they record the
+    // lowest rate.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { exit_code: 0, spawned_recovery: true }),
+      mkOutcome('a2', 'alpha', true, { exit_code: 0 }),
+      mkOutcome('a3', 'alpha', true, { exit_code: 0 }),
+      mkOutcome('b1', 'beta', true, { exit_code: 0 }),
+      mkOutcome('b2', 'beta', true, { exit_code: 0 }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_respawn_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ respawn_known: 2, respawn_rate: 0 });
+  });
+
+  it('still honors the shared no_candidates gate before ranking the respawn rate', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { exit_code: 0 }),
+      mkOutcome('a2', 'alpha', true, { exit_code: 0 }),
+      mkOutcome('a3', 'alpha', true, { exit_code: 0 }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });

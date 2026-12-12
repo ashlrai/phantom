@@ -841,9 +841,10 @@ run's evidence supports evaluates each request —
 `revert-rate`, `publish-yield`, `empty-starvation-rate`,
 `pool-pct-per-merge`, `publish-wait`, `diff-size`,
 `session-handoff-rate`, `launch-give-up-rate`, `break-master-rate`,
-`ci-wall`, `batch-retry-rate`, `noop-rate`, `cost-per-merge` and
-`cache-write-share`
-always (all twenty-nine rank
+`ci-wall`, `batch-retry-rate`, `noop-rate`, `cost-per-merge`,
+`cache-write-share` and
+`recovery-respawn-rate`
+always (all thirty rank
 on the outcome fold the run
 already reads), `tune-weights` whenever the
 `router.weights.v1` journal retains a class-scoped proposal — capped per
