@@ -5396,3 +5396,38 @@ runs the same comparison by hand. Each record's `lane_stats`
 entries also carry `empty_starvation_known`/`empty_starvation_rate`
 for every policy, so the per-lane empty-cause evidence rides the
 journal whatever pick the record names.
+
+A twentieth registered policy, `pool-pct-per-merge`, ranks the same
+eligible candidates by the mean recorded `pool_pct_used` over each
+lane's held merges in this (repo, work_class) cohort — the
+subscription-pool percentage points the job's reward-signal row
+recorded consumed across its dispatch window (`cost.pctUsedDelta`):
+the quota burn per delivered merge. This is the subscription-quota
+cost signal the other efficiency policies cannot see: subscription
+lanes record no `cost_usd`, `acus` covers only the Devin lane's ACU
+spend, and `tokens_total` measures consumption rather than
+quota-window burn — while this figure is the pool-level percentage
+the seat actually spent, the same `pool_pct_used_mean` the tune
+cohort and weight-proposals already publish per cohort as advisory
+context (those folds count every member outcome; this policy's
+held-merge conditioning keeps the denominator to delivered merges,
+the same rule `tokens-per-merge` applies). The figure is pool-level
+attribution, not per-job metering — a shared pool's window delta can
+absorb concurrent jobs' burn — so it is correlational cohort
+evidence, never a causal claim, and it is a different unit than
+`cost_usd`, `tokens_total`, `acus` and `modeled_cost_usd`, never
+summed or averaged with them. A lane is evidenced only when at
+least `minSupport` (3) of its held merges recorded `pool_pct_used`;
+lanes below that bar stay unranked, and the policy reports
+`insufficient_support` (`no_pool_pct_evidence`) when no eligible
+lane reaches the bar, never a guessed pick. The lowest mean wins,
+live keeps ties, and a disagreement means an evidenced lane
+strictly undercut the live lane's recorded pool burn per merge. Its
+evidence is the outcome fold the sync already reads, so
+`route-shadow-eval-sync` evaluates it beside `class-failure-avoidance`
+on every request — no separate journal — and
+`phm route shadow eval --policy pool-pct-per-merge` runs the same
+comparison by hand. Each record's `lane_stats` entries also carry
+`pool_pct_known`/`pool_pct_per_merged` for every policy, so the
+per-lane subscription-burn evidence rides the journal whatever pick
+the record names.

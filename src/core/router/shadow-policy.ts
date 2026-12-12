@@ -30,17 +30,18 @@ export const NONZERO_EXIT_RATE_SHADOW_POLICY = 'nonzero-exit-rate' as const;
 export const REVERT_RATE_SHADOW_POLICY = 'revert-rate' as const;
 export const PUBLISH_YIELD_SHADOW_POLICY = 'publish-yield' as const;
 export const EMPTY_STARVATION_RATE_SHADOW_POLICY = 'empty-starvation-rate' as const;
+export const POOL_PCT_PER_MERGE_SHADOW_POLICY = 'pool-pct-per-merge' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -492,6 +493,32 @@ export interface ShadowLaneStats {
    * Absent on records written before the field existed.
    */
   empty_starvation_rate?: number | null;
+  /**
+   * Held merges (merged:true, not reverted) in this lane's cohort that
+   * recorded a pool_pct_used — the pool-pct-per-merge policy's evidence
+   * count, under the same held-merge conditioning token_known applies.
+   * The tune cohort's and weight-proposals'
+   * pool_pct_used_mean fold the same field over every member outcome
+   * instead — this count is the per-delivered-merge conditioning the
+   * policy ranks on. Absent on records written before the field
+   * existed.
+   */
+  pool_pct_known?: number;
+  /**
+   * Mean recorded pool_pct_used over those pool-pct-known held merges —
+   * the subscription-pool percentage points the job's reward-signal row
+   * recorded consumed across its dispatch window (cost.pctUsedDelta,
+   * pool-level attribution rather than per-job metering), the
+   * subscription-quota burn per delivered merge: the only
+   * subscription cost figure recorded per job — subscription lanes
+   * record no cost_usd and acus covers only the Devin lane's ACU
+   * spend — in a different
+   * unit than cost_usd, tokens_total, acus and modeled_cost_usd, never
+   * summed or averaged with them. Null when pool_pct_known is 0 —
+   * unknown, never zero. Absent on records written before the field
+   * existed.
+   */
+  pool_pct_per_merged?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -644,7 +671,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -675,6 +702,16 @@ export function evaluateShadowPolicy(
       // guard keeps a missing or non-finite figure out of the mean —
       // unknown stays unknown, never a NaN pick.
       if (o.ttm_s !== null && o.ttm_s >= 0) { cell.ttmKnown += 1; cell.ttmSum += o.ttm_s; }
+      // The pool-pct-per-merge evidence accumulates under the same
+      // held-merge conditioning: only a held merge's own recorded
+      // pool_pct_used counts, so a lane's subscription-quota figure
+      // never absorbs failed or unresolved work's pool burn — a merge
+      // that did not hold is not a delivered merge, and the figure is
+      // pool-level attribution rather than per-job metering, so the
+      // conditioning keeps the denominator to delivered merges alone.
+      // The >= 0 guard keeps a missing or non-finite figure out of
+      // the mean — unknown stays unknown, never a NaN pick.
+      if (o.pool_pct_used !== null && o.pool_pct_used >= 0) { cell.poolPctKnown += 1; cell.poolPctSum += o.pool_pct_used; }
     } else if (outcome === 'failure') cell.failures += 1; else cell.unknown += 1;
     // The ci-first-pass evidence accumulates under the same coverage
     // rule the tune cohort's ci_known applies: every member outcome
@@ -965,6 +1002,7 @@ export function evaluateShadowPolicy(
       revert_known: c.revertKnown, revert_rate: c.revertKnown > 0 ? round4(c.revertHits / c.revertKnown) : null,
       publish_known: c.publishKnown, publish_yield: c.publishKnown > 0 ? round4(c.publishPr / c.publishKnown) : null,
       empty_starvation_known: c.emptyStarvationKnown, empty_starvation_rate: c.emptyStarvationKnown > 0 ? round4(c.emptyStarvationHits / c.emptyStarvationKnown) : null,
+      pool_pct_known: c.poolPctKnown, pool_pct_per_merged: c.poolPctKnown > 0 ? round4(c.poolPctSum / c.poolPctKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -1808,6 +1846,52 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['empty_starvation_preference', 'no_escalation']
         : winners.length > 1 ? ['top_empty_starvation_tie'] : ['live_empty_starvation_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === POOL_PCT_PER_MERGE_SHADOW_POLICY) {
+    // pool-pct-per-merge ranks the same eligible candidates by the
+    // mean recorded pool_pct_used over each lane's held merges in
+    // this (repo, work_class) cohort — the subscription-pool
+    // percentage points the job's reward-signal row recorded
+    // consumed across its dispatch window (cost.pctUsedDelta): the
+    // quota burn per delivered merge, the only per-job subscription
+    // cost figure — subscription lanes record no cost_usd and acus
+    // covers only the Devin lane's ACU spend — and a different unit
+    // than cost_usd, tokens_total, acus and modeled_cost_usd, never
+    // summed or averaged with them. The figure is pool-level
+    // attribution, not per-job metering: a shared pool's window
+    // delta can absorb concurrent jobs' burn, so the tally is
+    // correlational cohort evidence, never a causal claim. Evidence
+    // accumulates under the same held-merge conditioning
+    // tokens-per-merge applies — only a held merge's own recorded
+    // figure counts, so a lane's mean never absorbs failed or
+    // unresolved work's pool burn. A lane is evidenced only when at
+    // least minSupport of its held merges recorded pool_pct_used;
+    // lanes below that bar stay unranked — unknown burn is never
+    // scored as cheap or expensive. The lowest figure wins, live
+    // keeps ties, and a disagreement means an evidenced lane
+    // strictly undercut live's recorded pool burn per merge.
+    // 'supported' requires at least one eligible lane carrying the
+    // evidence — anything less is the same honest absence the
+    // sibling policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.pool_pct_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_pool_pct_evidence'], lane_stats: laneStats };
+    }
+    let bestPct = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.pool_pct_per_merged!;
+      if (v < bestPct) { bestPct = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestPct) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['pool_pct_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_pool_pct_tie'] : ['live_pool_pct_best'],
       lane_stats: laneStats,
     };
   }
