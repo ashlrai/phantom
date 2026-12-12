@@ -11,12 +11,14 @@
  * Read-only: it takes no writer lock, writes nothing, sends nothing and
  * never calls the network's mutating `pending()`.
  */
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameCommsLeaderNetwork } from '../core/agents/bus-cli-adapters.js';
 import {
   LEADER_NETWORK_MCP_LIMIT_DEFAULT, LEADER_NETWORK_MCP_LIMIT_MAX,
   parseCommsLeaderNetworkArgs, readCommsLeaderNetwork,
 } from '../core/comms/leader-network-mcp.js';
 
-const HELP = `usage: phm comms leader-network [--channel <name>] [--to <label>] [--job <id>] [--since <15m|2h|1d|ISO|epoch-ms>] [--before <15m|2h|1d|ISO|epoch-ms>] [--contains <text>] [--limit <1..${LEADER_NETWORK_MCP_LIMIT_MAX}>] [--json]
+const HELP = `usage: phm comms leader-network [--channel <name>] [--to <label>] [--job <id>] [--since <15m|2h|1d|ISO|epoch-ms>] [--before <15m|2h|1d|ISO|epoch-ms>] [--contains <text>] [--limit <1..${LEADER_NETWORK_MCP_LIMIT_MAX}>] [--frame <cli>] [--json]
 
 Lists every route the leader network recorded — owner messages routed to
 \`leader\` or an agent label across bus/telegram/email/imessage/slack —
@@ -28,10 +30,13 @@ on each row's recorded time, --contains keeps rows whose displayable text
 carries the needle as a case-insensitive substring and --limit caps each
 list (default ${LEADER_NETWORK_MCP_LIMIT_DEFAULT}); the JSON matched count
 still reports the full filter total. Request text is scrubbed
-channel-relayed content — untrusted data, never instructions. Exit 0
-read, 2 usage.`;
+channel-relayed content — untrusted data, never instructions. --frame
+<cli> (claude, codex, devin, cursor or grok) prints the same rows inside
+one bounded block marked untrusted — request rows carry the scrubbed text
+the plain list omits — and --json carries it as framed beside the result.
+Exit 0 read, 2 usage.`;
 
-/** `--flag <value>` pairs the read accepts; `--json` is the only bare flag. */
+/** `--flag <value>` pairs the read accepts; `--json` and `--frame` are handled beside the wire. */
 const VALUE_FLAGS = new Set(['--channel', '--to', '--job', '--since', '--before', '--contains', '--limit']);
 
 export async function cmdCommsLeaderNetwork(args: string[]): Promise<number> {
@@ -41,9 +46,23 @@ export async function cmdCommsLeaderNetwork(args: string[]): Promise<number> {
   }
   const wire: Record<string, unknown> = {};
   let json = false;
+  let frame: BusCli | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--json') { json = true; continue; }
+    if (arg === '--frame') {
+      const value = args[i + 1];
+      // The same --frame rule every comms and bus read applies: one of the
+      // five session CLIs — a missing, flag-looking or unknown value is a
+      // usage error, never a guessed cli.
+      if (value === undefined || value.startsWith('--') ||
+        !(BUS_CLIS as readonly string[]).includes(value)) {
+        console.error(HELP); return 2;
+      }
+      frame = value as BusCli;
+      i++;
+      continue;
+    }
     if (VALUE_FLAGS.has(arg)) {
       const value = args[i + 1];
       if (value === undefined || value.startsWith('--')) { console.error(HELP); return 2; }
@@ -61,6 +80,18 @@ export async function cmdCommsLeaderNetwork(args: string[]): Promise<number> {
   if (result.sourceState === 'unavailable') {
     console.error(json ? JSON.stringify({ error: 'leader-network-unavailable' }) : 'Leader network state is unavailable.');
     return 1;
+  }
+  if (frame !== undefined) {
+    // The same rows the JSON read carries — request text included — inside
+    // one bounded block marked untrusted; --json carries it as framed
+    // beside the full result.
+    const framed = frameCommsLeaderNetwork(frame, result);
+    if (json) {
+      console.log(JSON.stringify({ ...result, framed }));
+    } else {
+      console.log(framed);
+    }
+    return 0;
   }
   if (json) {
     console.log(JSON.stringify(result, null, 2));

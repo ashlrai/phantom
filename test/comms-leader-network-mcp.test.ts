@@ -461,6 +461,65 @@ describe('phm comms leader-network CLI', () => {
     expect((out['requests'] as unknown[]).length).toBe(1);
   });
 
+  it('frames the ledger for a session CLI under --frame', async () => {
+    const runsDir = tempRuns(); populated(runsDir);
+    const { cmdCommsLeaderNetwork } = await import('../src/cli/comms-leader-network.js');
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((line?: unknown) => { logs.push(String(line)); });
+    const prev = process.env['ASHLR_RUNS_DIR'];
+    process.env['ASHLR_RUNS_DIR'] = runsDir;
+    try {
+      expect(await cmdCommsLeaderNetwork(['--frame', 'claude'])).toBe(0);
+    } finally {
+      spy.mockRestore();
+      if (prev === undefined) delete process.env['ASHLR_RUNS_DIR']; else process.env['ASHLR_RUNS_DIR'] = prev;
+    }
+    const out = logs.join('\n');
+    expect(out).toContain('BEGIN UNTRUSTED LEADER NETWORK');
+    expect(out).toContain('END UNTRUSTED LEADER NETWORK');
+    // The frame carries the scrubbed request text the plain audit list omits.
+    expect(out).toContain('Deploy the fix please');
+    expect(out).toContain('status update');
+    expect(out).toContain('digest telegram');
+    expect(out).toContain('source=ok');
+    expect(out).toContain(`id=${sha(KEY_A)}`);
+  });
+
+  it('carries the framed block as framed beside the JSON result', async () => {
+    const runsDir = tempRuns(); populated(runsDir);
+    const { cmdCommsLeaderNetwork } = await import('../src/cli/comms-leader-network.js');
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((line?: unknown) => { logs.push(String(line)); });
+    const prev = process.env['ASHLR_RUNS_DIR'];
+    process.env['ASHLR_RUNS_DIR'] = runsDir;
+    try {
+      expect(await cmdCommsLeaderNetwork(['--json', '--frame', 'codex'])).toBe(0);
+    } finally {
+      spy.mockRestore();
+      if (prev === undefined) delete process.env['ASHLR_RUNS_DIR']; else process.env['ASHLR_RUNS_DIR'] = prev;
+    }
+    const out = JSON.parse(logs.join('\n')) as Record<string, unknown>;
+    expect(out['sourceState']).toBe('ok');
+    expect((out['requests'] as unknown[]).length).toBe(2);
+    const framed = out['framed'] as string;
+    expect(framed).toContain('BEGIN UNTRUSTED LEADER NETWORK');
+    expect(framed).toContain('Deploy the fix please');
+  });
+
+  it('keeps the unavailable verdict an error under --frame, never an invented ledger', async () => {
+    const runsDir = tempRuns(); writeState(runsDir, 'not-json{');
+    const { cmdCommsLeaderNetwork } = await import('../src/cli/comms-leader-network.js');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const prev = process.env['ASHLR_RUNS_DIR'];
+    process.env['ASHLR_RUNS_DIR'] = runsDir;
+    try {
+      expect(await cmdCommsLeaderNetwork(['--frame', 'devin'])).toBe(1);
+    } finally {
+      err.mockRestore();
+      if (prev === undefined) delete process.env['ASHLR_RUNS_DIR']; else process.env['ASHLR_RUNS_DIR'] = prev;
+    }
+  });
+
   it('refuses malformed flags with exit 2 and --help prints usage', async () => {
     const { cmdCommsLeaderNetwork } = await import('../src/cli/comms-leader-network.js');
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -468,6 +527,9 @@ describe('phm comms leader-network CLI', () => {
       expect(await cmdCommsLeaderNetwork(['--bogus'])).toBe(2);
       expect(await cmdCommsLeaderNetwork(['--channel'])).toBe(2);
       expect(await cmdCommsLeaderNetwork(['--channel', 'Bad Channel'])).toBe(2);
+      expect(await cmdCommsLeaderNetwork(['--frame'])).toBe(2);
+      expect(await cmdCommsLeaderNetwork(['--frame', 'bogus'])).toBe(2);
+      expect(await cmdCommsLeaderNetwork(['--frame', '--json'])).toBe(2);
     } finally {
       err.mockRestore();
     }

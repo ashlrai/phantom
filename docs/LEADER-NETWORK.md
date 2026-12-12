@@ -161,7 +161,16 @@ the stable envelope ID; no local receipt proves exactly-once remote delivery.
 Pending and ambiguous routes surface read-only as `leader-network` items in
 `phm comms inbox` — answered requests, incomplete ingests and unconfirmed
 deliveries each name their own kind — so the backlog is visible without
-taking the writer lock.
+taking the writer lock. The whole ledger, including routes that already
+delivered cleanly and so never reach the inbox items, reads through
+`phm comms leader-network` and the `fleet_leader_network` /
+`ashlr_comms_leader_network` MCP tools on the one shared adapter.
+`--frame <cli>` prints the same rows inside one bounded block marked
+untrusted under BEGIN/END UNTRUSTED LEADER NETWORK markers — request rows
+carry the scrubbed channel-relayed text the plain list omits — and
+`--json` carries it as `framed` beside the result; an unreadable or
+unsafe state file keeps its `unavailable` verdict rather than framing an
+invented ledger.
 
 A leader tick continues planning regardless of owner presence or digest policy.
 After 72 hours since the last fresh verified message, each verified team owner

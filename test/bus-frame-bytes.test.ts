@@ -11,6 +11,7 @@ import {
   COMMS_REQUESTS_FRAME_BEGIN, COMMS_REQUESTS_FRAME_END,
   JOB_LOG_FRAME_BEGIN, JOB_LOG_FRAME_END,
   LEADER_BOARD_FRAME_BEGIN, LEADER_BOARD_FRAME_END,
+  LEADER_NETWORK_FRAME_BEGIN, LEADER_NETWORK_FRAME_END,
   MASON_INBOX_FRAME_BEGIN, MASON_INBOX_FRAME_END,
   NEEDS_ANSWER_FRAME_BEGIN, NEEDS_ANSWER_FRAME_END, NEEDS_TRIAGE_FRAME_BEGIN, NEEDS_TRIAGE_FRAME_END,
   CLAIM_DRIFT_FRAME_BEGIN, CLAIM_DRIFT_FRAME_END,
@@ -24,7 +25,7 @@ import {
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
   TRAIL_FRAME_BEGIN, TRAIL_FRAME_END,
   frameAgentChat, frameAgentMesh, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
-  frameBusStatus, frameCommsBusRead, frameCommsDrafts, frameCommsInbox, frameCommsRequests, frameFleetClaimDrift, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
+  frameBusStatus, frameCommsBusRead, frameCommsDrafts, frameCommsInbox, frameCommsLeaderNetwork, frameCommsRequests, frameFleetClaimDrift, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
   frameFleetNeedsTriage, frameFleetWorkBoard, frameJobLog, frameLeaderInbox, frameMasonInboxRead, frameNeedsYouList,
   frameOutboundDraft, frameOutboundDraftList,
   frameOwnerThread, framePeerMail, framePhantomBot,
@@ -38,6 +39,7 @@ import type { PhantomBot } from '../src/core/agents/phantom-bot.js';
 import type { TrailClaimView } from '../src/core/stigmergy.js';
 import type { AgentCheckpoint } from '../src/core/agent-checkpoint.js';
 import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
+import type { LeaderNetworkRequestRow } from '../src/core/comms/leader-network-mcp.js';
 
 describe('bus frame UTF-8 byte budget', () => {
   const cases = [
@@ -97,6 +99,15 @@ describe('bus frame UTF-8 byte budget', () => {
     ['comms-requests', COMMS_REQUESTS_FRAME_BEGIN, COMMS_REQUESTS_FRAME_END,
       (text: string) => frameCommsRequests('codex',
         Array(200).fill(`2026-01-01T00:00:00.000Z  answered  approval  merge-gate  req-answ  ${text}`))],
+    // 198 request rows, one digest row and the source/matched tail make the
+    // 200 rows the omission-count assertion below is written against.
+    ['leader-network', LEADER_NETWORK_FRAME_BEGIN, LEADER_NETWORK_FRAME_END, (text: string) => frameCommsLeaderNetwork('codex', {
+      schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
+      generatedAt: '2026-01-01T00:00:00.000Z', sourceState: 'ok',
+      requests: Array.from({ length: 198 }, () => leaderNetworkRequest(text)),
+      digests: [{ key: `sha256:${'b'.repeat(64)}`, channel: 'telegram', day: '2026-01-01', at: 0, sent: false, attempted: true }],
+      matched: { requests: 198, digests: 1 }, omitted: { requests: 0, digests: 0 },
+    })],
     // 200 draft metadata rows — one per stored record, no summary tail.
     ['outbound-drafts', OUTBOUND_DRAFT_FRAME_BEGIN, OUTBOUND_DRAFT_FRAME_END,
       (text: string) => frameOutboundDraftList('codex',
@@ -253,6 +264,12 @@ describe('bus frame UTF-8 byte budget', () => {
     return { id: `d-${i.toString(16).padStart(16, '0')}`, status: 'pending', channel: 'email',
       to: 'reader@example.com', subject: `Draft ${i} ${text}`, body: body ?? text, source: `s${i}.eml`,
       digest: 'a'.repeat(64), createdAt: '2026-01-01T00:00:00.000Z' };
+  }
+
+  /** One leader-network route row — only the fields the frame renders need real values. */
+  function leaderNetworkRequest(text: string): LeaderNetworkRequestRow {
+    return { requestId: `sha256:${'a'.repeat(64)}`, channel: 'telegram', to: 'leader',
+      receivedAt: 0, text, inbox: true, bus: true, reply: null, jobIds: [] };
   }
 
   /** One trail marker — only the fields the frame renders need real values. */
