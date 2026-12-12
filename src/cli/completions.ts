@@ -197,7 +197,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     'lane-stall', 'lane-starve', 'lane-supply', 'lane-target', 'lane-truth', 'launch-stall-why', 'launchable', 'leader-facts', 'leader-health', 'load',
     'login-health', 'machine', 'main-health', 'main-red-age', 'main-repair-time', 'map', 'mason-digest', 'memory',
     'job', 'merge-identity', 'merge-latency', 'merge-queue-age', 'merge-recover', 'merge-retry', 'message-graph', 'messages', 'metrics',
-    'mission', 'needs', 'needs-answer', 'needs-resolve', 'orchestrate', 'order-state', 'orders', 'org', 'org-board', 'org-sync',
+    'mission', 'needs', 'needs-answer', 'needs-resolve', 'orchestrate', 'order-notices', 'order-state', 'orders', 'org', 'org-board', 'org-sync',
     'output-eval', 'outside-outcomes', 'owner-history', 'owner-live', 'owner-pull', 'pace', 'peer-ledger', 'pool-reach', 'pools', 'profile', 'proof',
     'publication-evidence', 'pulse', 'queue-age', 'queue-counts', 'queue-latency', 'queue-lint', 'queue-parked', 'queue-repeats',
     'queue-shape', 'ready-bad', 'ready-supply', 'rebase-status', 'recheck', 'recheck-record', 'recut-check', 'red-merges', 'release-chain',

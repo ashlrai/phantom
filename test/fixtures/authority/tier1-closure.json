@@ -1421,6 +1421,7 @@
     "src/core/fleet/open-prs.ts",
     "src/core/fleet/orchestration-journal.ts",
     "src/core/fleet/order-lane-blocker.ts",
+    "src/core/fleet/order-notice-plan.ts",
     "src/core/fleet/order-queued-lanes.ts",
     "src/core/fleet/order-result-bridge.ts",
     "src/core/fleet/order-trace.ts",

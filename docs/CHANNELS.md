@@ -1792,7 +1792,17 @@ as America/New_York wall time (null when it does not parse — unknown
 stays unknown), `expiresAt` null since an unserved order waits for a
 planner or an operator, never a guessed deadline; each item
 deep-linking `phm fleet orders --uncovered` and `phm fleet
-order-state`) — and open Leader-office assignments (the RQ work
+order-state`; the same trace read also emits each order merge
+notice the `queue/order-notices.jsonl` ledger has not terminally
+recorded once as warn `order-notice-pending`, non-blocking — the
+same `planOrderMergeNotices`/`readOrderNoticeLedger` fold `phm
+fleet order-notices` runs, so a merged order whose completion
+notice never reached its channel is pending work rather than
+invisible until the next self-tick retry — `since` null since the
+ledger keeps only terminal outcomes, the notice's job id its
+`--job` citation, deep-linking `phm fleet order-notices --json`,
+an unreadable ledger degrading the source to a stated floor)
+— and open Leader-office assignments (the RQ work
 `phm leader ask|assign` recorded in `~/.ashlr/vision/leader/office.json`,
 read through `readLeaderOfficePending` — the same `openAssignments` filter
 `phm leader status` applies to its `priorities`, every status but `done`,
