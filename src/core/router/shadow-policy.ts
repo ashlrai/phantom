@@ -45,17 +45,18 @@ export const RECOVERY_RESPAWN_RATE_SHADOW_POLICY = 'recovery-respawn-rate' as co
 export const LAUNCH_FOOTPRINT_SHADOW_POLICY = 'launch-footprint' as const;
 export const CPU_FOOTPRINT_SHADOW_POLICY = 'cpu-footprint' as const;
 export const MEMORY_HEADROOM_SHADOW_POLICY = 'memory-headroom' as const;
+export const PASSK_SHADOW_POLICY = 'passk' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY | typeof LAUNCH_GIVE_UP_RATE_SHADOW_POLICY | typeof BREAK_MASTER_RATE_SHADOW_POLICY | typeof CI_WALL_SHADOW_POLICY | typeof BATCH_RETRY_RATE_SHADOW_POLICY | typeof NOOP_RATE_SHADOW_POLICY | typeof COST_PER_MERGE_SHADOW_POLICY | typeof CACHE_WRITE_SHARE_SHADOW_POLICY | typeof RECOVERY_RESPAWN_RATE_SHADOW_POLICY | typeof LAUNCH_FOOTPRINT_SHADOW_POLICY | typeof CPU_FOOTPRINT_SHADOW_POLICY | typeof MEMORY_HEADROOM_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY | typeof LAUNCH_GIVE_UP_RATE_SHADOW_POLICY | typeof BREAK_MASTER_RATE_SHADOW_POLICY | typeof CI_WALL_SHADOW_POLICY | typeof BATCH_RETRY_RATE_SHADOW_POLICY | typeof NOOP_RATE_SHADOW_POLICY | typeof COST_PER_MERGE_SHADOW_POLICY | typeof CACHE_WRITE_SHARE_SHADOW_POLICY | typeof RECOVERY_RESPAWN_RATE_SHADOW_POLICY | typeof LAUNCH_FOOTPRINT_SHADOW_POLICY | typeof CPU_FOOTPRINT_SHADOW_POLICY | typeof MEMORY_HEADROOM_SHADOW_POLICY | typeof PASSK_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CACHE_WRITE_SHARE_SHADOW_POLICY, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CACHE_WRITE_SHARE_SHADOW_POLICY, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, PASSK_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 /**
@@ -1084,6 +1085,41 @@ export interface ShadowLaneStats {
    * existed.
    */
   launch_mem_free_mean?: number | null;
+  /**
+   * Cohort outcomes whose standing outcome carried a recorded
+   * eval pass^k score — `passk` non-null, the (lane, model) pair's
+   * passPowK from the latest eval.lane-scores.v1 projection that
+   * readRouterOutcomes joins onto every outcome through
+   * laneScoreLookup. The score is recorded only when the outcome's
+   * lane and model both resolved to one unambiguous projection row
+   * and that row carried a finite passPowK — missing or degraded
+   * projection, an unlisted or ambiguous pair, and a pair whose row
+   * recorded no score all leave passk null. The passk policy's
+   * evidence count, tallied over every member outcome like the
+   * sibling evidence fields: the score is a standing snapshot the
+   * fold attaches before merge resolution, so held merges,
+   * resolved failures and in-flight claims alike count — a job
+   * whose pair re-scored since it ran carries the CURRENT score,
+   * never a guess about the score at dispatch. An outcome whose
+   * passk is outside the producer's own [0, 1] range is corrupt
+   * projection evidence and contributes nothing, matching the
+   * passk-outcomes fold's banding rule. Absent on records written
+   * before the field existed.
+   */
+  passk_known?: number;
+  /**
+   * Mean recorded passk over passk_known — the eval pass^k score
+   * ((passes/trials)^k, bounded [0, 1]) re-scoped here per
+   * (repo, work_class, lane) cohort over the outcomes whose pair
+   * resolved an unambiguous lane-scores row. The figure is
+   * correlational cohort evidence, never a causal claim: it
+   * describes how the lane's recorded (lane, model) pairs scored
+   * on the latest eval projection, not what any individual job
+   * achieved, and a newer eval re-scores every outcome's history
+   * at once. Null when passk_known is 0 — unknown, never zero.
+   * Absent on records written before the field existed.
+   */
+  passk_mean?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -1279,7 +1315,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -1871,6 +1907,21 @@ export function evaluateShadowPolicy(
       cell.launchMemFreeKnown += 1;
       cell.launchMemFreeSum += o.launch_mem_free_pct;
     }
+    // The passk evidence accumulates under the coverage rule the
+    // eval-score folds apply: the outcome counts when its standing
+    // passk is a finite number inside the producer's own [0, 1]
+    // range — passPowK is (passes/trials)^k, so a value outside the
+    // interval is corrupt projection evidence, never a guessed
+    // score. The join records the pair's CURRENT standing score
+    // regardless of merge resolution, so held merges, resolved
+    // failures and in-flight claims all count: the eval score is
+    // pair evidence recorded on the job before its verdict. The
+    // guard keeps a missing, non-finite or out-of-range figure out
+    // of the mean — unknown stays unknown, never a NaN pick.
+    if (o.passk !== null && Number.isFinite(o.passk) && o.passk >= 0 && o.passk <= 1) {
+      cell.passkKnown += 1;
+      cell.passkSum += o.passk;
+    }
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -1911,6 +1962,7 @@ export function evaluateShadowPolicy(
       launch_proc_known: c.launchProcKnown, launch_proc_mean: c.launchProcKnown > 0 ? round4(c.launchProcSum / c.launchProcKnown) : null,
       launch_cpu_known: c.launchCpuKnown, launch_cpu_mean: c.launchCpuKnown > 0 ? round4(c.launchCpuSum / c.launchCpuKnown) : null,
       launch_mem_free_known: c.launchMemFreeKnown, launch_mem_free_mean: c.launchMemFreeKnown > 0 ? round4(c.launchMemFreeSum / c.launchMemFreeKnown) : null,
+      passk_known: c.passkKnown, passk_mean: c.passkKnown > 0 ? round4(c.passkSum / c.passkKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -3589,6 +3641,68 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['memory_headroom_preference', 'no_escalation']
         : winners.length > 1 ? ['top_memory_headroom_tie'] : ['live_memory_headroom_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === PASSK_SHADOW_POLICY) {
+    // passk ranks the same eligible candidates by the mean recorded
+    // eval pass^k score over each lane's score-evidenced cohort
+    // outcomes in this (repo, work_class) — the mean standing
+    // `passk` over the outcomes whose (lane, model) pair resolved
+    // an unambiguous eval.lane-scores.v1 row, the same outcome fold
+    // every sibling policy reads, re-scoped here to the request's
+    // cohort. This is the one policy whose evidence is not realized
+    // by this fleet's own jobs: passPowK is the score `phm eval
+    // passk` publishes — (passes/trials)^k over the eval's task
+    // trials — joined onto every outcome by readRouterOutcomes'
+    // laneScoreLookup, so the tally reads the latest eval
+    // projection's standing score per cohort outcome. Every other
+    // policy's figure is produced by the jobs themselves (merges,
+    // CI verdicts, wall time, host posture); this one asks whether
+    // the pair's eval-measured capability predicts which lane the
+    // cohort should prefer — the calibration the
+    // passk-outcomes banding fold and the tune/weight-proposals
+    // passk_known/passk_mean tallies already report, here surfaced
+    // as an advisory route pick. The tally runs over every
+    // score-evidenced member outcome like the sibling evidence
+    // fields — held merges, resolved failures and in-flight claims
+    // alike — because the join is a snapshot attached before merge
+    // resolution; an outcome whose pair is unlisted or ambiguous in
+    // the projection, whose row recorded no score, or whose score
+    // falls outside the producer's own [0, 1] range contributes
+    // nothing, never a guessed score. A lane is evidenced only when
+    // at least minSupport of its cohort outcomes carry a recorded
+    // score; lanes below that bar stay unranked — unknown eval
+    // evidence is never scored as strong or weak. The mean is
+    // correlational cohort evidence, never a causal claim: it
+    // describes how the lane's recorded pairs scored on the LATEST
+    // eval projection, so a newer eval re-scores the whole job
+    // history at once, and lanes sharing a pair's score tie
+    // honestly. The highest recorded mean wins — a higher pass^k
+    // is the stronger eval-measured capability, the same direction
+    // the eval report's own lane ordering treats as better — live
+    // keeps ties, and a disagreement means an evidenced lane
+    // strictly recorded a higher mean eval score than the live
+    // lane's. 'supported' requires at least one eligible lane
+    // reaching the evidence bar — anything less is the same honest
+    // absence the sibling policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.passk_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_passk_evidence'], lane_stats: laneStats };
+    }
+    let bestMean = Number.NEGATIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.passk_mean!;
+      if (v > bestMean) { bestMean = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestMean) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['passk_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_passk_tie'] : ['live_passk_best'],
       lane_stats: laneStats,
     };
   }

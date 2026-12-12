@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
+  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA, SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT,
@@ -4980,6 +4980,149 @@ describe('evaluateShadowPolicy memory-headroom', () => {
       mkOutcome('a1', 'alpha', true, { launch_mem_free_pct: 70 }),
       mkOutcome('a2', 'alpha', true, { launch_mem_free_pct: 75 }),
       mkOutcome('a3', 'alpha', true, { launch_mem_free_pct: 80 }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy passk', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the passk ranking over the same outcome fold. A
+  // score-evidenced outcome carries a recorded standing passk — the
+  // (lane, model) pair's passPowK from the latest eval.lane-scores.v1
+  // projection that readRouterOutcomes joins through laneScoreLookup —
+  // non-null only when the pair resolved one unambiguous projection row
+  // carrying a finite score, null by contract on unlisted or ambiguous
+  // pairs, on missing or degraded projections, and on pairs whose row
+  // recorded no score. The rank is the mean recorded passk over the
+  // lane's score-evidenced cohort outcomes; the highest mean wins — a
+  // higher pass^k is the stronger eval-measured capability.
+  const POLICY = { policy: PASSK_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose cohort recorded the highest mean eval pass^k and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four score-evidenced outcomes, mean 0.5 — one a
+      // resolved failure and one still in flight, both still carrying
+      // the pair's standing eval score the merge verdict cannot see.
+      mkOutcome('a1', 'alpha', true, { passk: 0.4 }),
+      mkOutcome('a2', 'alpha', true, { passk: 0.5 }),
+      mkOutcome('a3', 'alpha', false, { passk: 0.6 }),
+      mkOutcome('a4', 'alpha', null, { passk: 0.5 }),
+      // beta: four score-evidenced outcomes, mean 0.8 — strictly
+      // stronger eval-measured capability even though one resolved a
+      // failure, proving the rank reads the recorded score alone.
+      mkOutcome('b1', 'beta', true, { passk: 0.7 }),
+      mkOutcome('b2', 'beta', true, { passk: 0.8 }),
+      mkOutcome('b3', 'beta', true, { passk: 0.9 }),
+      mkOutcome('b4', 'beta', false, { passk: 0.8 }),
+      // A pair the projection never scored and a corrupt out-of-range
+      // figure both clear the tally — neither contributes a score
+      // guess. The recorded floor 0 is valid evidence and counts.
+      mkOutcome('u1', 'alpha', true, { passk: null }),
+      mkOutcome('u2', 'beta', true),
+      mkOutcome('c1', 'alpha', true, { passk: 1.5 }),
+      mkOutcome('c2', 'beta', true, { passk: -0.1 }),
+      mkOutcome('z1', 'alpha', true, { passk: 0 }),
+      // Eval evidence in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort — the low
+      // beta figures and the high alpha figures would each visibly move
+      // the means if they did.
+      mkOutcome('x1', 'beta', true, { passk: 0.05, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { passk: 0.05, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { passk: 0.05, repo: 'other-repo' }),
+      mkOutcome('j1', 'alpha', true, { passk: 1, work_class: 'judgment' }),
+      mkOutcome('j2', 'alpha', true, { passk: 1, work_class: 'judgment' }),
+      mkOutcome('j3', 'alpha', true, { passk: 1, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'passk', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['passk_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      // alpha's scored cohort is a1..a4 plus the recorded-floor z1 —
+      // mean (0.4+0.5+0.6+0.5+0)/5 = 0.4.
+      expect.objectContaining({ lane: 'alpha', passk_known: 5, passk_mean: 0.4 }),
+      expect.objectContaining({ lane: 'beta', passk_known: 4, passk_mean: 0.8 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the highest recorded eval pass^k, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { passk: 0.7 }),
+      mkOutcome('a2', 'alpha', true, { passk: 0.75 }),
+      mkOutcome('a3', 'alpha', true, { passk: 0.8 }),
+      mkOutcome('b1', 'beta', true, { passk: 0.4 }),
+      mkOutcome('b2', 'beta', true, { passk: 0.5 }),
+      mkOutcome('b3', 'beta', true, { passk: 0.6 }),
+    ], POLICY);
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_passk_best'],
+    });
+    // Equal recorded means tie at the top: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { passk: 0.6 }),
+      mkOutcome('a2', 'alpha', true, { passk: 0.6 }),
+      mkOutcome('a3', 'alpha', true, { passk: 0.6 }),
+      mkOutcome('b1', 'beta', true, { passk: 0.6 }),
+      mkOutcome('b2', 'beta', true, { passk: 0.6 }),
+      mkOutcome('b3', 'beta', true, { passk: 0.6 }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_passk_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the eval-score bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none carried a recorded eval score — a
+    // missing or degraded projection, unlisted or ambiguous pairs and
+    // score-less rows all leave passk null — so the eval capability is
+    // unknown, never a guessed strong pick.
+    const noScore = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true),
+      mkOutcome('a2', 'alpha', true),
+      mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true),
+      mkOutcome('b2', 'beta', true),
+      mkOutcome('b3', 'beta', true, { passk: null }),
+    ], POLICY);
+    expect(noScore).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_passk_evidence'],
+    });
+    expect(noScore.lane_stats[0]).toMatchObject({ passk_known: 0, passk_mean: null });
+    // Thin coverage stays unranked: beta's two score-evidenced outcomes
+    // are under the support bar even though they record the highest
+    // mean.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { passk: 0.5 }),
+      mkOutcome('a2', 'alpha', true, { passk: 0.51 }),
+      mkOutcome('a3', 'alpha', true, { passk: 0.52 }),
+      mkOutcome('b1', 'beta', true, { passk: 0.95 }),
+      mkOutcome('b2', 'beta', true, { passk: 0.95 }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_passk_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ passk_known: 2, passk_mean: 0.95 });
+  });
+
+  it('still honors the shared no_candidates gate before ranking the eval pass^k', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { passk: 0.7 }),
+      mkOutcome('a2', 'alpha', true, { passk: 0.75 }),
+      mkOutcome('a3', 'alpha', true, { passk: 0.8 }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });

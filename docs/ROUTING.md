@@ -6127,3 +6127,58 @@ record's `lane_stats` entries also carry
 `launch_mem_free_known`/`launch_mem_free_mean` for every
 policy, so the per-lane launch-memory evidence rides the
 journal whatever pick the record names.
+
+A thirty-fifth registered policy, `passk`, ranks
+the same eligible candidates by the recorded eval
+pass^k score over each lane's score-evidenced cohort
+outcomes in this (repo, work_class) — the mean
+standing `passk` over the outcomes whose (lane,
+model) pair resolved an unambiguous
+eval.lane-scores.v1 row. The figure is the pair's
+`passPowK` — (passes/trials)^k over the eval's task
+trials — that `phm eval passk` publishes and
+readRouterOutcomes joins onto every outcome through
+laneScoreLookup, so it is a snapshot attached before
+merge resolution: held merges, resolved failures and
+in-flight claims all count. This is the one policy
+whose evidence no fleet job produces: every sibling
+figure is realized by the jobs themselves (merges, CI
+verdicts, wall time, host posture), while this one
+asks whether the pair's eval-measured capability
+predicts which lane the cohort should prefer — the
+same `passk_known`/`passk_mean` tallies tune.ts and
+weight-proposals.ts already publish as advisory
+context, and the calibration passk-outcomes.ts bands
+for `phm router outcomes`; nothing routes on it. The
+tally accumulates under the coverage rule the eval
+folds apply: an outcome whose pair is unlisted or
+ambiguous in the projection, whose row recorded no
+score, or whose score falls outside the producer's
+own [0, 1] range is corrupt or absent evidence and
+contributes nothing, never a guessed score. A lane is
+evidenced only when at least `minSupport` (3) of its
+cohort outcomes carry a recorded score; lanes below
+that bar stay unranked — unknown eval evidence is
+never scored as strong or weak — and the policy
+reports `insufficient_support` (`no_passk_evidence`)
+when no eligible lane reaches the bar, never a
+guessed pick. The mean is correlational cohort
+evidence, never a causal claim: it describes how the
+lane's recorded pairs scored on the LATEST eval
+projection, so a newer eval re-scores the whole job
+history at once, and lanes sharing a pair's score tie
+honestly. The highest recorded mean wins — a higher
+pass^k is the stronger eval-measured capability, the
+same direction the eval report's own lane ordering
+treats as better — live keeps ties, and a
+disagreement means an evidenced lane strictly
+recorded a higher mean eval score than the live
+lane's. Its evidence is the outcome fold the sync
+already reads, so `route-shadow-eval-sync` evaluates
+it beside `class-failure-avoidance` on every request
+— no separate journal — and `phm route shadow eval
+--policy passk` runs the same comparison by hand.
+Each record's `lane_stats` entries also carry
+`passk_known`/`passk_mean` for every policy, so the
+per-lane eval-score evidence rides the journal
+whatever pick the record names.
