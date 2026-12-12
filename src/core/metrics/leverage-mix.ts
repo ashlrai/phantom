@@ -1,6 +1,7 @@
 import { evalPrsExportPath } from '../fleet/eval-prs-export.js';
+import { standingRevertedPrKeys } from '../improve/reverted.js';
 import {
-  isTestPath, parseLeverageSources, readLeverageInputs,
+  isTestPath, leverageMergeStandingKey, parseLeverageSources, readLeverageInputs,
   type LeverageJobsText, type LeverageSourceOptions,
 } from './leverage-class.js';
 import { runsRoot } from './loop-collect.js';
@@ -31,8 +32,16 @@ export function classifyLeverage(paths: readonly string[], jobId: string | null,
  * The 24-hour fleet merge mix. `jobsText` accepts the same bounded-tail union
  * as `phm metrics leverage`: a { text, truncated } read reports
  * `sources.jobsTruncated` so counts never imply coverage they do not have.
+ *
+ * `revertedPrKeys` is the optional standing revert set (`owner/repo#n`, the
+ * improve/reverted.ts union): a merge the set records as reverted landed but
+ * did not hold, so it leaves every class, total and share count and reports
+ * under `reverted` — the same verdict outcome-learning resolves as
+ * `reverted`, never a held merge. Absent or null means no join was supplied:
+ * every merge counts and `reverted` reports null — unreported, never a
+ * guessed zero.
  */
-export function buildLeverageMix(jobsText: LeverageJobsText, prsText: string | null, nowMs = Date.now()) {
+export function buildLeverageMix(jobsText: LeverageJobsText, prsText: string | null, nowMs = Date.now(), revertedPrKeys?: ReadonlySet<string> | null) {
   const since = nowMs - 24 * 60 * 60 * 1000;
   const { ledger, prs, sources } = parseLeverageSources(jobsText, prsText, since, nowMs);
   const merges = new Map<string, { jobId: string | null; title: string | null; paths: string[] }>();
@@ -46,8 +55,15 @@ export function buildLeverageMix(jobsText: LeverageJobsText, prsText: string | n
     if (previous) merges.set(pr.key, { jobId: previous.jobId ?? ledger?.jobByUrl.get(pr.key) ?? null, title: pr.title, paths: pr.files });
   }
   const counts = Object.fromEntries(LEVERAGE_CLASSES.map(k => [k, 0])) as Record<LeverageClass, number>;
-  for (const merge of merges.values()) counts[classifyLeverage(merge.paths, merge.jobId, merge.title)]++;
-  const total = merges.size;
+  let reverted = 0;
+  for (const [key, merge] of merges) {
+    if (revertedPrKeys != null) {
+      const standingKey = leverageMergeStandingKey(key);
+      if (standingKey !== null && revertedPrKeys.has(standingKey)) { reverted += 1; continue; }
+    }
+    counts[classifyLeverage(merge.paths, merge.jobId, merge.title)]++;
+  }
+  const total = merges.size - reverted;
   const available = ledger !== null;
   return {
     schema: 'metrics.leverage-mix.v1' as const, window: { since: new Date(since).toISOString(), until: new Date(nowMs).toISOString() },
@@ -55,6 +71,7 @@ export function buildLeverageMix(jobsText: LeverageJobsText, prsText: string | n
     total: available ? total : null,
     classes: LEVERAGE_CLASSES.map(name => ({ name, count: available ? counts[name] : null, share: available && total ? counts[name] / total : null })),
     improvedShare: available && total && counts.unknown < total ? (counts.feature + counts['fleet/self-improvement'] + counts.fix) / total : null,
+    reverted: revertedPrKeys == null || !available ? null : reverted,
   };
 }
 export type LeverageMix = ReturnType<typeof buildLeverageMix>;
@@ -74,5 +91,6 @@ export async function readLeverageMix(opts: LeverageSourceOptions = {}): Promise
     ...opts,
     prsPath: opts.prsPath ?? evalPrsExportPath(opts.runsDir ?? runsRoot()),
   });
-  return buildLeverageMix(jobs, prsText, opts.now);
+  const revertedPrKeys = opts.revertedPrKeys === undefined ? standingRevertedPrKeys() : opts.revertedPrKeys;
+  return buildLeverageMix(jobs, prsText, opts.now, revertedPrKeys);
 }

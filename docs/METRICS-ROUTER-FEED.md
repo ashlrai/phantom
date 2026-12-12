@@ -202,6 +202,18 @@ classifications are missing. Missing ledgers and empty windows return null
 shares. The report reflects available ledger and export evidence, not proof
 of complete coverage.
 
+Both reports join the standing revert set (`owner/repo#n` keys resolved by
+`src/core/improve/reverted.ts` — the same union `phm fleet outcomes`, the
+reward feed and the eval report consume): a merge the set records as
+reverted landed but did not hold, so it leaves every class, total and
+share count and reports under `reverted` instead — the same verdict
+outcome-learning resolves as `reverted`, never a held merge. Merges keyed
+by `job:<id>` name no pull request and cannot join; they still count.
+`reverted` is a measured count when the join ran, `null` when no revert
+evidence was supplied or the ledger read was unavailable — unreported,
+never a guessed zero. Text output notes the excluded count when it is
+nonzero.
+
 ## Self-awareness loop and bets lane
 
 `phm metrics loop` and `phm bets` (loop report, selection hints, bets share and

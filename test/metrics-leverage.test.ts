@@ -57,6 +57,37 @@ describe('buildLeverageReport', () => {
     expect(buildLeverageReport({ text: jobs, truncated: true }, null, now).sources).toMatchObject({ jobs: 'available', jobsTruncated: true });
     expect(buildLeverageReport(null, null, now).sources.jobsTruncated).toBe(false);
   });
+  it('excludes merges the standing revert set records and reports the count', () => {
+    const jobs = [row('RQ-DVL-FLEET-1', 10, 1), row('RQ-DESKTOP-A', 20, 2), row('RQ-DOCS-9', 30, 3)].join('\n');
+    // No join supplied: every merge counts and reverted stays unreported.
+    expect(buildLeverageReport(jobs, null, now).reverted).toBeNull();
+    // An empty standing set is a measured join: nothing recorded as reverted.
+    const clean = buildLeverageReport(jobs, null, now, 24, new Set());
+    expect(clean.reverted).toBe(0);
+    expect(clean.total).toBe(3);
+    // pull/1 (fleet) stands recorded as reverted: it leaves every count.
+    const report = buildLeverageReport(jobs, null, now, 24, new Set(['ashlrai/phantom#1']));
+    expect(report.reverted).toBe(1);
+    expect(report.total).toBe(2);
+    expect(report.totals).toEqual({ fleet: 0, product: 1, docs: 1, filler: 0, unknown: 0 });
+    expect(report.leverageShare).toBe(0.5);
+    expect(report.perHour![23]!.counts).toEqual({ fleet: 0, product: 1, docs: 1, filler: 0, unknown: 0 });
+  });
+  it('joins reverts by PR key only — job-id outcomes and unmatched keys still count', () => {
+    const noUrl = JSON.stringify({ event: 'outcome', state: 'MERGED', job: 'RQ-FLEET-X', ts: new Date(now - 600_000).toISOString() });
+    const mixed = JSON.stringify({ event: 'outcome', state: 'MERGED', job: 'RQ-DVL-FLEET-3', ts: new Date(now - 600_000).toISOString(), url: 'https://github.com/AshlrAI/Phantom/pull/3' });
+    const jobs = [noUrl, mixed, row('RQ-DVL-FLEET-2', 10, 2)].join('\n');
+    const report = buildLeverageReport(jobs, null, now, 24, new Set(['ashlrai/phantom#2', 'ashlrai/phantom#3', 'ashlrai/phantom#999']));
+    // pull/3 reverted under either repository spelling; pull/2 too; the
+    // job:RQ-FLEET-X outcome names no PR and cannot join — it still counts.
+    expect(report.reverted).toBe(2);
+    expect(report.total).toBe(1);
+    expect(report.totals!.fleet).toBe(1);
+    // A null join disables the discount entirely: reverted stays unreported.
+    const off = buildLeverageReport(jobs, null, now, 24, null);
+    expect(off.reverted).toBeNull();
+    expect(off.total).toBe(3);
+  });
 });
 
 describe('readLeverageReport', () => {
@@ -80,6 +111,27 @@ describe('readLeverageReport', () => {
     const whole = await readLeverageReport({ runsDir: small, now });
     expect(whole.sources.jobsTruncated).toBe(false);
     expect(whole.total).toBe(1);
+  });
+  it('resolves the standing revert set by default and honors injected keys', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'leverage-revert-'));
+    mkdirSync(join(dir, 'metrics'));
+    const now = Date.now();
+    const ts = new Date(now - 60_000).toISOString();
+    writeFileSync(join(dir, 'metrics', 'jobs.jsonl'), [
+      JSON.stringify({ event: 'outcome', state: 'MERGED', job: 'RQ-DVL-FLEET-7', ts, url: 'https://github.com/ashlrai/phantom/pull/7' }),
+      JSON.stringify({ event: 'outcome', state: 'MERGED', job: 'RQ-MISC-8', ts, url: 'https://github.com/ashlrai/phantom/pull/8' }),
+    ].join('\n') + '\n');
+    // Default resolution in the hermetic home finds no recorded reverts.
+    const plain = await readLeverageReport({ runsDir: dir, now });
+    expect(plain.reverted).toBe(0);
+    expect(plain.total).toBe(2);
+    // An injected standing set discounts the recorded merge; null disables.
+    const joined = await readLeverageReport({ runsDir: dir, now, revertedPrKeys: new Set(['ashlrai/phantom#7']) });
+    expect(joined.reverted).toBe(1);
+    expect(joined.total).toBe(1);
+    const off = await readLeverageReport({ runsDir: dir, now, revertedPrKeys: null });
+    expect(off.reverted).toBeNull();
+    expect(off.total).toBe(2);
   });
 });
 

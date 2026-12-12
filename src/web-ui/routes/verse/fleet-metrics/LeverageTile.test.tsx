@@ -15,6 +15,17 @@ it('shows the share, the trend and the counts per class in words', () => {
   expect(screen.getByRole('img', { name: /Fleet and product share of merges per hour/ })).toBeTruthy();
 });
 
+it('notes merges the standing revert set excluded from the counts', () => {
+  const rows = [
+    { job: 'RQ-DVL-FLEET-1', url: 'https://github.com/ashlrai/phantom/pull/1' },
+    { job: 'RQ-DESKTOP-TILE', url: 'https://github.com/ashlrai/phantom/pull/2' },
+    { job: 'RQ-CL-DOCS-1', url: 'https://github.com/ashlrai/phantom/pull/3' },
+  ].map((r, i) => JSON.stringify({ event: 'outcome', state: 'MERGED', ...r, ts: new Date(now - (i + 1) * 600_000).toISOString() }));
+  render(<LeverageTile report={buildLeverageReport(rows.join('\n'), null, now, 24, new Set(['ashlrai/phantom#1']))} />);
+  expect(screen.getByText('50% of 2 merges in the last 24 hours moved the fleet or the product.')).toBeTruthy();
+  expect(screen.getByText('1 recorded revert excluded.')).toBeTruthy();
+});
+
 it('says so in words for no merges, an unreadable ledger and a missing report', () => {
   const { rerender } = render(<LeverageTile report={buildLeverageReport('', null, now, 6)} />);
   expect(screen.getByText('No merges in the last 6 hours')).toBeTruthy();
