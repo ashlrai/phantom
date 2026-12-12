@@ -741,6 +741,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_agent_bus_message_graph",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_agent_bus_status",
       "safety": "read",
     },
@@ -3678,6 +3682,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
         "severity": {
           "description": "<description>",
           "type": "string",
@@ -4805,6 +4813,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "channel": {
+          "description": "<description>",
+          "type": "string",
+        },
         "contains": {
           "description": "<description>",
           "maxLength": 512,
@@ -4823,6 +4835,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "excludeOwner": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,256}$",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
         "job": {
@@ -4857,6 +4874,16 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "owner": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,256}$",
+          "type": "string",
+        },
+        "priority": {
+          "description": "<description>",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+          ],
           "type": "string",
         },
         "provider": {
@@ -4915,6 +4942,15 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "work",
             "frontier",
           ],
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "topic": {
+          "description": "<description>",
           "type": "string",
         },
       },
@@ -7565,6 +7601,12 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
         "provider": {
           "description": "<description>",
           "enum": [
@@ -7593,6 +7635,12 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "agent": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
           "type": "string",
         },
       },
@@ -8545,6 +8593,129 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_edges",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "bodyKind": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "channel": {
+          "description": "<description>",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "excludeFrom": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "from": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "inReplyTo": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "job": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "key": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "kind": {
+          "description": "<description>",
+          "enum": [
+            "ask",
+            "reply",
+            "handoff",
+            "status",
+            "blocker",
+          ],
+          "type": "string",
+        },
+        "priority": {
+          "description": "<description>",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+          ],
+          "type": "string",
+        },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "result": {
+          "description": "<description>",
+          "enum": [
+            "reserved",
+            "admitted",
+            "complete",
+            "failed",
+          ],
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "topic": {
+          "description": "<description>",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+          "type": "string",
+        },
+        "with": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_message_graph",
   },
   {
     "inputSchema": {

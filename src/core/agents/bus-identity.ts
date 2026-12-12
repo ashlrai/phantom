@@ -24,7 +24,7 @@ import { readStableRegularFile } from '../util/stable-file-read.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
-import { providerSchema, type PROVIDERS } from './bus-v2-schema.js';
+import { providerSchema, type Participant, type PROVIDERS } from './bus-v2-schema.js';
 
 export const AGENT_REGISTRY_VERSION = 1;
 export const AGENT_REGISTRY_MAX_BYTES = 256 * 1024;
@@ -183,6 +183,39 @@ export function agentIdentityRunsOnProvider(identity: AgentIdentity, provider: B
  */
 export function agentIdentityRunsOnCli(identity: AgentIdentity, cli: BusCli): boolean {
   return identity.runtimes.some(runtime => runtime.cli === cli);
+}
+
+/**
+ * The `agents bus id list --contains` match on one registered identity:
+ * true when the needle is a case-insensitive substring of any name the
+ * identity answers to — every label `agentLabels` reports (its
+ * `agent:<handle>` address, handle, stable id and valid aliases) plus its
+ * display name, the roster's one free-text field. `needle` arrives
+ * already normalized by `busReadContains` (lowercase, whitespace
+ * collapsed); each haystack field is normalized the same way so a needle
+ * typed across a line break still finds its row, the same rule
+ * `busReadContainsMatch` applies to message summaries. The needle narrows
+ * the roster — it never resolves a ref, so a partial label stays a
+ * directory hit rather than a claimed identity.
+ */
+export function agentIdentityContainsMatch(identity: AgentIdentity, needle: string): boolean {
+  return [...agentLabels(identity), identity.displayName]
+    .some(name => name.toLowerCase().replace(/\s+/g, ' ').includes(needle));
+}
+
+/**
+ * The `agents bus id list --contains` match on one seat participant: true
+ * when the needle is a case-insensitive substring of the two names the
+ * participant answers under — its `participantId` routing label and its
+ * `displayName`. `needle` arrives already normalized by `busReadContains`
+ * and each field is normalized the same way, the same rule
+ * `agentIdentityContainsMatch` applies. Provider, capabilities, wake and
+ * status stay structured fields — `provider` already narrows through
+ * `--provider` — never search text.
+ */
+export function agentParticipantContainsMatch(participant: Participant, needle: string): boolean {
+  return [participant.participantId, participant.displayName]
+    .some(name => name.toLowerCase().replace(/\s+/g, ' ').includes(needle));
 }
 
 function emptyRegistry(): AgentRegistry {
