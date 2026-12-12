@@ -27,17 +27,18 @@ export const EMPTY_ERROR_RATE_SHADOW_POLICY = 'empty-error-rate' as const;
 export const POOL_THROTTLE_RATE_SHADOW_POLICY = 'pool-throttle-rate' as const;
 export const QUEUE_WAIT_SHADOW_POLICY = 'queue-wait' as const;
 export const NONZERO_EXIT_RATE_SHADOW_POLICY = 'nonzero-exit-rate' as const;
+export const REVERT_RATE_SHADOW_POLICY = 'revert-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -380,6 +381,37 @@ export interface ShadowLaneStats {
    * never zero. Absent on records written before the field existed.
    */
   nonzero_exit_rate?: number | null;
+  /**
+   * Cohort outcomes whose merge verdict resolved to a held-or-reverted
+   * merge — merged===true is the only state that reached main, whether
+   * the merge held or was later undone — the revert-rate policy's
+   * evidence count, tallied under the same merged-cohort gate
+   * weight-proposals applies to its own reverted_n tally (reverted
+   * counts only inside `if (o.merged)`). Held merges, resolved
+   * failures and in-flight claims alike: a merge that later reverted
+   * still reached main and is counted here even though classifyOutcome
+   * files it under 'failure'. An outcome with no merge verdict —
+   * closed unmerged, in-flight, or merge evidence that aged out of
+   * the retained tail — contributes nothing, never a guessed held or
+   * reverted merge: unknown stays unknown. Absent on records written
+   * before the field existed.
+   */
+  revert_known?: number;
+  /**
+   * reverted===true over revert_known — the recorded merge-revert
+   * rate: the share of this lane's merged cohort outcomes the fleet
+   * recorded as undone. This is the merge-durability signal failure
+   * rate cannot isolate: classifyOutcome folds a reverted merge into
+   * 'failure' beside never-merged closures and CI reds, so a lane
+   * whose merges specifically do not hold reads the same failure_rate
+   * as one whose work never reached main — while here only the
+   * shipped-then-undone share counts. Correlational cohort evidence,
+   * never a causal claim — it reflects per-lane model, prompt and
+   * repo-mix differences as much as lane choice. Null when
+   * revert_known is 0 — unknown, never zero. Absent on records
+   * written before the field existed.
+   */
+  revert_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -532,7 +564,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -758,6 +790,25 @@ export function evaluateShadowPolicy(
       cell.exitKnown += 1;
       if (o.exit_code !== 0) cell.exitNonzero += 1;
     }
+    // The merge-revert evidence accumulates under the same merged-cohort
+    // gate weight-proposals applies to its own reverted_n tally: only an
+    // outcome whose merge verdict resolved to a held-or-reverted merge
+    // (merged===true — the only state that reached main) enters the
+    // denominator, and of those reverted===true marks the merge the fleet
+    // recorded as undone. classifyOutcome files a reverted merge under
+    // 'failure' beside never-merged closures, so this is the one signal
+    // that separates shipped-then-undone work from work that never
+    // reached main — the merge-durability share failure_rate cannot
+    // isolate. Held merges, resolved failures and in-flight claims all
+    // count: the merge and its revert are recorded on the job regardless
+    // of how the attempt resolved. An outcome with no merge verdict —
+    // closed unmerged, in-flight, or merge evidence that aged out of the
+    // retained tail — contributes nothing, never a guessed held or
+    // reverted merge: unknown stays unknown.
+    if (o.merged === true) {
+      cell.revertKnown += 1;
+      if (o.reverted === true) cell.revertHits += 1;
+    }
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -780,6 +831,7 @@ export function evaluateShadowPolicy(
       pool_throttle_known: c.poolThrottleKnown, pool_throttle_rate: c.poolThrottleKnown > 0 ? round4(c.poolThrottleHits / c.poolThrottleKnown) : null,
       queue_wait_known: c.queueWaitKnown, queue_wait_s_mean: c.queueWaitKnown > 0 ? round4(c.queueWaitSum / c.queueWaitKnown) : null,
       exit_known: c.exitKnown, nonzero_exit_rate: c.exitKnown > 0 ? round4(c.exitNonzero / c.exitKnown) : null,
+      revert_known: c.revertKnown, revert_rate: c.revertKnown > 0 ? round4(c.revertHits / c.revertKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -1467,6 +1519,54 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['nonzero_exit_preference', 'no_escalation']
         : winners.length > 1 ? ['top_nonzero_exit_tie'] : ['live_nonzero_exit_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === REVERT_RATE_SHADOW_POLICY) {
+    // revert-rate ranks the same eligible candidates by the recorded
+    // merge-revert rate over each lane's merged cohort outcomes in this
+    // (repo, work_class) — reverted===true over the outcomes whose merge
+    // verdict resolved to a held-or-reverted merge (merged===true, the
+    // only state that reached main), the same merged-cohort gate
+    // weight-proposals applies to its own reverted_n tally. This is the
+    // merge-durability signal failure rate cannot isolate:
+    // classifyOutcome folds a reverted merge into 'failure' beside
+    // never-merged closures, CI reds and classified deaths, so a lane
+    // whose merges specifically do not hold reads the same
+    // failure_rate as one whose work never reached main — while here
+    // only the shipped-then-undone share of the merged cohort counts.
+    // outcome-learning already names the same recurrence a 'revert'
+    // improvement pattern and weight-proposals tallies reverted_n as
+    // advisory context; nothing routes on either. Reverts are
+    // correlational cohort evidence, never a causal claim — they
+    // reflect per-lane model, prompt and repo-mix differences as much
+    // as lane choice, and a repo-wide revert wave hits every lane
+    // alike. A lane is evidenced only when at least minSupport of its
+    // cohort outcomes reached a merge verdict; lanes below that bar
+    // stay unranked — unknown merge durability is never scored as
+    // held or reverted. The lowest recorded rate wins, live keeps
+    // ties, and a disagreement means an evidenced lane strictly
+    // undercut the live lane's recorded merge reverts. 'supported'
+    // requires at least one eligible lane reaching the evidence bar —
+    // anything less is the same honest absence the sibling policies
+    // return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.revert_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_revert_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.revert_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['revert_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_revert_tie'] : ['live_revert_best'],
       lane_stats: laneStats,
     };
   }
