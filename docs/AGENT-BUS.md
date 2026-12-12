@@ -394,7 +394,14 @@ plain read prints under BEGIN/END UNTRUSTED JOB LOG TAIL markers, with
 `job show`, on the status record of the tail's JSONL page — an unknown
 job keeping its own not-found verdict unframed, and `--follow`
 refusing the flag since a frame renders one bounded page, never a
-stream. The bot-seat and bot-record reads carry the same
+stream. `phantom fleet session <job> --frame <cli>` frames the
+fleet-namespace sibling of those reads: each emitted `fleet.session.v1`
+snapshot gains a `framed` field holding the same job-log-tail marking
+under BEGIN/END UNTRUSTED FLEET SESSION LOG markers — a journal-field
+head line with absent values staying `unknown`, then the snapshot's
+`log` tail verbatim — and because every emitted snapshot is a bounded
+page, `--follow` frames each one it delivers exactly like a comms watch
+page rather than refusing the flag. The bot-seat and bot-record reads carry the same
 marking under their own families: `phm bots seats|handoffs|handoff
 [--apply] --frame <cli>` wraps the roster, plan and apply rows — display
 names, claim keys, branch/path coordinates and handoff citations — under

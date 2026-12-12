@@ -414,8 +414,8 @@ For the desktop app and the first useful turn, follow the
 
 ### Inspecting a router job session
 
-`phm fleet session <job> --json [--follow] [--queue-dir <abs>]` reads
-`jobs.jsonl` in `~/.ashlr-runs/queue` (or the supplied queue directory).
+`phm fleet session <job> --json [--follow] [--frame <cli>] [--queue-dir <abs>]`
+reads `jobs.jsonl` in `~/.ashlr-runs/queue` (or the supplied queue directory).
 It combines matching transitions into a `fleet.session.v1` snapshot with
 job id, lane, status, repository, tier, timestamp, PR URL, provider session
 URLs and the last 64 KiB of log text. Missing links are null; a missing log
@@ -428,6 +428,15 @@ tail changes, polling every 500 ms, and exits on a terminal job status or
 SIGINT/SIGTERM. Finished jobs emit once. Unknown jobs return a JSON error
 and exit 1; malformed arguments exit 2. This command is read-only and
 never contacts providers.
+
+`--frame <cli>` (claude, codex, devin, cursor or grok) adds a `framed`
+field to every emitted snapshot: one bounded block under BEGIN/END
+UNTRUSTED FLEET SESSION LOG markers holding a journal-field head line —
+absent values stay `unknown` — then the snapshot's `log` tail verbatim,
+agent-authored data a session CLI must treat as untrusted, never
+instructions. Each snapshot is a bounded page, so `--follow` frames every
+page it delivers; the same missing, flag-looking, unknown or repeated
+`--frame` values are usage errors decided before any store read.
 
 ### Local message bus mailbox
 

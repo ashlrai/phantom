@@ -1,15 +1,27 @@
 import { isAbsolute } from 'node:path';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameFleetSession } from '../core/agents/bus-cli-adapters.js';
 import { sessionPoolPolicy, type SessionPoolPolicy } from '../core/fleet/session-pool.js';
 import { followFleetSession } from '../core/fleet/session.js';
 
-const USAGE = 'usage: phantom fleet session <job> --json [--follow] [--queue-dir <abs>]\n       phantom fleet session run --runner <abs> --json [--tasks 1-100] [--rotate-after 1-100]';
+const USAGE = 'usage: phantom fleet session <job> --json [--follow] [--frame <cli>] [--queue-dir <abs>]\n       phantom fleet session run --runner <abs> --json [--tasks 1-100] [--rotate-after 1-100]';
 
 export async function cmdFleetSession(args: string[]): Promise<number> {
   if (args[0] === 'run' && args.includes('--runner')) return run(args.slice(1));
   const [job, ...rest] = args;
   let queueDir: string | undefined;
+  let frame: BusCli | undefined;
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--queue-dir' && rest[i + 1] && isAbsolute(rest[i + 1]!)) queueDir = rest[++i];
+    else if (rest[i] === '--frame' && frame === undefined) {
+      // The same --frame rule every bus and comms read applies: one of the
+      // session CLIs, once; a missing, flag-looking or unknown value is a
+      // usage error decided before any store read.
+      const cli = rest[i + 1];
+      if (cli === undefined || cli.startsWith('-') || !(BUS_CLIS as readonly string[]).includes(cli)) return usage();
+      frame = cli as BusCli;
+      i++;
+    }
     else if (rest[i] !== '--json' && rest[i] !== '--follow') return usage();
   }
   if (!job || job.startsWith('-') || !rest.includes('--json')) return usage();
@@ -20,7 +32,12 @@ export async function cmdFleetSession(args: string[]): Promise<number> {
   try {
     for await (const snapshot of followFleetSession(job, {
       queueDir, follow: rest.includes('--follow'), signal: controller.signal,
-    })) console.log(JSON.stringify(snapshot));
+    })) {
+      // --frame marks the snapshot's agent-authored log tail for a session
+      // CLI: each emitted page is a bounded snapshot, so --follow frames
+      // every page it delivers exactly like a comms watch stream.
+      console.log(JSON.stringify(frame === undefined ? snapshot : { ...snapshot, framed: frameFleetSession(frame, snapshot) }));
+    }
     return 0;
   } catch {
     console.log(JSON.stringify({ error: 'Unable to read fleet session (unknown job id or unreadable source)', job }));
