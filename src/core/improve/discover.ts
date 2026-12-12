@@ -4691,6 +4691,7 @@ import { scheduledSyncBacklogItems } from './scheduled-sync-backlog.js';
 import { improveLaunchBacklogItems } from './improve-launch-backlog.js';
 import { revertSyncBacklogItems } from './revert-sync-backlog.js';
 import { learnProposeBacklogItems } from './learn-propose-pass-backlog.js';
+import { scorecardSnapshotBacklogItems } from './scorecard-snapshot-pass-backlog.js';
 import { cloudRefreshBacklogItems } from './cloud-refresh-backlog.js';
 import { ciBaselinePassBacklogItems } from './ci-baseline-pass-backlog.js';
 import { resetReleaseBacklogItems } from './reset-release-backlog.js';
@@ -8766,6 +8767,38 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // emit only for the fleet's own repository since the machinery is
   // this install's daemon.
   await feed('learnProposeBacklogItems', () => learnProposeBacklogItems({ repo }));
+
+  // Scorecard-snapshot pass journal
+  // (<runs>/metrics/improve-scorecard-snapshot.jsonl): the daemon's
+  // scorecard-snapshot off-tick job — snapshotScorecardIfDue on every
+  // resident tick, appending the 7d/30d fleet-scorecard snapshot to
+  // the persisted scorecard-history journal the Growth charts,
+  // fleet-history API, readScorecardTrend and the scorecard
+  // trend/history/source backlog feeds all read — ended in a
+  // {wrote, state, failedWindows?} result the tick wrapper reduced to
+  // the ok/skipped/degraded verdict, and the tick keeps only the
+  // newest lastError: a due pass whose appendScorecardSnapshot was
+  // refused for one window, or whose compute threw into the
+  // defensive 'error' state, scrolled out of view while the history
+  // file it feeds stayed stale, and a pass that threw before
+  // reporting left no durable trace. appendScorecardSnapshotPass now
+  // journals every completed pass — healthy passes and designed
+  // absences ('fresh' inside the 24h throttle, 'unsupported' on
+  // win32) included, so the journal doubles as the pass's heartbeat —
+  // plus 'pass-error' rows for passes that reported or threw a
+  // failure; a signal cell ('append-failed', 'pass-error') emits only
+  // at the recurring bars of three adverse rows across two distinct
+  // UTC days inside the window AND only while the signal's last
+  // sighting sits inside the 24-hour recency bound with no clean pass
+  // after it — a recovered condition never queues a session. There is
+  // deliberately no stall item: the pass launches on every resident
+  // tick while off-tick maintenance is enabled, so silence is a
+  // designed absence this fold cannot distinguish from a stopped
+  // daemon. A missing journal reads as empty while an unreadable one
+  // emits the degraded-source item alone, and items emit only for the
+  // fleet's own repository since the machinery is this install's
+  // daemon.
+  await feed('scorecardSnapshotBacklogItems', () => scorecardSnapshotBacklogItems({ repo }));
 
   // Lane-capacity audit journal (<runs>/queue/lane-target-changes.log):
   // the guarded slots.json writers' append-only audit trail —
