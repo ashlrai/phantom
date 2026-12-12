@@ -978,8 +978,8 @@ export function agentDocsText(): string {
   lines.push('the live coordination table drops.');
   lines.push('Agent bus work statuses: ashlr_agent_bus_work_statuses — the durable');
   lines.push('per-job work-status registry (`phm agents bus work statuses`/');
-  lines.push('`fleet_work_statuses`) over MCP; read-only, the status a job last');
-  lines.push('reported after the feed\'s retained receipts roll off.');
+  lines.push('`phm fleet work-statuses`/`fleet_work_statuses`) over MCP; read-only,');
+  lines.push('the status a job last reported after the feed\'s retained receipts roll off.');
   lines.push('Agent bus work digest: ashlr_agent_bus_work — the `phm agents bus work mine`');
   lines.push('per-agent pending-work read over MCP; read-only, seats:false opts out of');
   lines.push('the seat plan like --no-seats.');
