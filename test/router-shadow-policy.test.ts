@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
+  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
@@ -3983,6 +3983,168 @@ describe('evaluateShadowPolicy batch-retry-rate', () => {
       mkOutcome('a1', 'alpha', true, { task_outcome: 'failed' }),
       mkOutcome('a2', 'alpha', true, { task_outcome: 'failed' }),
       mkOutcome('a3', 'alpha', true, { task_outcome: 'failed' }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy noop-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the no-op ranking over the same outcome fold. A
+  // verdict-carrying outcome is any member outcome whose retained window
+  // recorded a standing terminal no-op verdict — `noop` non-null, true or
+  // false — held merges, resolved failures and in-flight claims all count,
+  // because the verdict is recorded on the job regardless of its merge
+  // resolution — and an outcome with no recorded verdict (a job still in
+  // flight before its first finish, a pre-field row, or evidence that aged
+  // out) contributes nothing, never a guessed productive or no-op job.
+  const POLICY = { policy: NOOP_RATE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane with the lowest terminal no-op share and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three verdict-evidenced outcomes, all standing
+      // DONE-NOOP verdicts — every recorded job resolved to already-done
+      // work, merge verdicts mixed the same way: a job retired DONE-NOOP
+      // for an already-merged target still burned the slot the merge
+      // verdict cannot see.
+      mkOutcome('a1', 'alpha', true, { noop: true }),
+      mkOutcome('a2', 'alpha', false, { noop: true }),
+      mkOutcome('a3', 'alpha', null, { noop: true }),
+      // beta: three verdict-evidenced outcomes, all recorded non-no-op —
+      // a newer launch-decision receipt superseded the verdict to false,
+      // the recorded productive share, so the recorded no-op share is
+      // strictly 0.
+      mkOutcome('b1', 'beta', true, { noop: false }),
+      mkOutcome('b2', 'beta', false, { noop: false }),
+      mkOutcome('b3', 'beta', null, { noop: false }),
+      // Outcomes whose retained window recorded no standing verdict —
+      // jobs still in flight before their first finish and pre-field
+      // rows — contribute nothing, never a guessed productive or no-op
+      // job.
+      mkOutcome('a4', 'alpha', true),
+      mkOutcome('b4', 'beta', true),
+      // No-op evidence in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort — beta's
+      // all-no-op records there stay out.
+      mkOutcome('x1', 'beta', true, { noop: true, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { noop: true, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { noop: true, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { noop: true, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { noop: true, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { noop: true, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'noop-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['noop_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', noop_known: 3, noop_rate: 1 }),
+      expect.objectContaining({ lane: 'beta', noop_known: 3, noop_rate: 0 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest no-op rate, ties included', () => {
+    const req = mkRequest();
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { noop: false }),
+      mkOutcome('a2', 'alpha', true, { noop: false }),
+      mkOutcome('a3', 'alpha', true, { noop: false }),
+      mkOutcome('b1', 'beta', true, { noop: true }),
+      mkOutcome('b2', 'beta', true, { noop: true }),
+      mkOutcome('b3', 'beta', true, { noop: true }),
+    ], POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_noop_best'],
+    });
+    // Equal recorded rates tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { noop: false }),
+      mkOutcome('a2', 'alpha', true, { noop: false }),
+      mkOutcome('a3', 'alpha', true, { noop: true }),
+      mkOutcome('b1', 'beta', true, { noop: false }),
+      mkOutcome('b2', 'beta', true, { noop: false }),
+      mkOutcome('b3', 'beta', true, { noop: true }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_noop_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane carries a recorded no-op verdict', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none recorded a standing terminal verdict —
+    // jobs still in flight before their first finish and pre-field
+    // rows — so the no-op share is unknown, never a guessed clean lane.
+    const noVerdict = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noVerdict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_noop_evidence'],
+    });
+    expect(noVerdict.lane_stats[0]).toMatchObject({ noop_known: 0, noop_rate: null });
+    // Thin coverage stays unranked: beta's two recorded verdicts are
+    // under the support bar even though both read productive.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { noop: true }),
+      mkOutcome('a2', 'alpha', true, { noop: true }),
+      mkOutcome('a3', 'alpha', true, { noop: true }),
+      mkOutcome('b1', 'beta', true, { noop: false }),
+      mkOutcome('b2', 'beta', true, { noop: false }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_noop_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ noop_known: 2, noop_rate: 0 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { noop: true }),
+      mkOutcome('a2', 'alpha', true, { noop: true }),
+      mkOutcome('a3', 'alpha', true, { noop: true }),
+      // All-no-op beta records in another repo and another work class
+      // must not leak into this request's 'standard'/'phantom' cohort —
+      // beta stays the clean pick only inside the joined cohort.
+      mkOutcome('x1', 'beta', true, { noop: true, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { noop: true, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { noop: true, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { noop: true, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { noop: true, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { noop: true, work_class: 'judgment' }),
+      // And beta's in-cohort verdicts are what clear the bar.
+      mkOutcome('b1', 'beta', true, { noop: false }),
+      mkOutcome('b2', 'beta', true, { noop: false }),
+      mkOutcome('b3', 'beta', true, { noop: false }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'beta', disagreed: true,
+      support_status: 'supported', reason_codes: ['noop_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', noop_known: 3, noop_rate: 1 }),
+      expect.objectContaining({ lane: 'beta', noop_known: 3, noop_rate: 0 }),
+    ]);
+  });
+
+  it('still honors the shared no_candidates gate before ranking no-op rates', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { noop: true }),
+      mkOutcome('a2', 'alpha', true, { noop: true }),
+      mkOutcome('a3', 'alpha', true, { noop: true }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });
