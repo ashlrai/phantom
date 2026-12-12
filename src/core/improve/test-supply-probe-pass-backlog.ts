@@ -9,8 +9,10 @@
  * parse): it scans the fleet checkout through the same
  * inventoryTestCases `phm fleet test-supply --emit-*` uses, reads
  * router-queue.md through the gate's own 1 MiB contract and folds both
- * through the pure planTestSupply — the scheduled dry-run consumer
- * docs/TEST-SUPPLY.md named as missing. The job self-throttles to one
+ * through the pure planTestSupply — the scheduled consumer
+ * docs/TEST-SUPPLY.md named as missing, dry-run by default and persisting
+ * the minted lines only while foundry.testSupplyApply arms the apply
+ * half. The job self-throttles to one
  * scan per day against the pass journal's own rows and journals every
  * cadence pass — 'fresh' heartbeats included — through
  * test-supply-probe-pass-journal.ts. Until the journal existed the
@@ -114,7 +116,7 @@ const QUEUE_STATES: ReadonlySet<string> = new Set(['missing', 'unreadable', 'not
 const CANDIDATES_STATES: ReadonlySet<string> = new Set(['unreadable', 'not-file', 'too-large']);
 
 /** Human-facing names for the pass-level signal keys, used across titles and prompts. */
-const PASS_SIGNAL_LABELS: Record<string, { label: string; title: string }> = {
+const PASS_SIGNAL_LABELS: Record<string, { label: string; title: string; detail?: string }> = {
   'pass-error': {
     label: 'the pass reported state:\'error\' or threw before reporting — an unexpected failure inside the probe (the child spawn, the child result parse, the checkout scan or the queue read)',
     title: 'Test-supply probe keeps failing before reporting',
@@ -122,6 +124,16 @@ const PASS_SIGNAL_LABELS: Record<string, { label: string; title: string }> = {
   'scan-truncated': {
     label: 'the checkout inventory hit its file-count or total-bytes budget — the plan ran on partial coverage, so every supply tally is a lower bound rather than the checkout\'s full measurement',
     title: 'Test-supply probe keeps scanning a truncated checkout',
+  },
+  'apply-busy': {
+    label: 'an apply-armed pass found the shared research-digest queue lock held by another writer — the minted lines were not persisted and the pass retries on the next scan',
+    title: 'Test-supply probe keeps finding the queue lock busy',
+    detail: 'foundry.testSupplyApply is armed but router-queue.md\'s research-digest lock stays held across passes — another writer (research-digest --apply, research-restock, fleet test-supply --apply or a sibling seam) is owning the queue; if the holder is wedged, clear the stale <queue>.research-digest.lock only after confirming no live writer',
+  },
+  'apply-failed': {
+    label: 'an apply-armed pass threw while persisting the minted RQ-TESTSUPPLY- lines — the queue vanished or became unwritable mid-pass, or the plan/write errored',
+    title: 'Test-supply probe keeps failing to apply the supply plan',
+    detail: 'foundry.testSupplyApply is armed and the plan mints batches, but restockTestQueue under researchQueueRewriteTransaction keeps throwing — check router-queue.md still exists and is writable, the runs dir is intact, and reproduce with `phm fleet test-supply --candidates <json> --existing <json> --apply` against the same queue',
   },
 };
 
@@ -365,7 +377,7 @@ export function testSupplyProbePassCells(fold: TestSupplyProbePassFold): SignalA
 // Items
 // ---------------------------------------------------------------------------
 
-const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-test-supply-probe.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR), written by appendTestSupplyProbePass / appendTestSupplyProbePassError in src/core/improve/test-supply-probe-pass-journal.ts — one {v:1, at, state, scanned, signals[], detail, supply?} row per cadence pass of the daemon\'s test-supply-probe off-tick job, which runs runTestSupplyProbe (src/core/driver/test-supply-probe.ts) in a child process on the self-improvement cadence: the same inventoryTestCases scan `phm fleet test-supply --emit-existing/--emit-candidates` performs, the same bounded queue read the gate\'s dry-run uses, and the same pure planTestSupply — the scheduled consumer docs/TEST-SUPPLY.md named as missing, journaling what the reviewed gate WOULD mint without writing a queue line.';
+const EVIDENCE = 'The evidence is <runs dir>/metrics/improve-test-supply-probe.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR), written by appendTestSupplyProbePass / appendTestSupplyProbePassError in src/core/improve/test-supply-probe-pass-journal.ts — one {v:1, at, state, scanned, signals[], detail, supply?} row per cadence pass of the daemon\'s test-supply-probe off-tick job, which runs runTestSupplyProbe (src/core/driver/test-supply-probe.ts) in a child process on the self-improvement cadence: the same inventoryTestCases scan `phm fleet test-supply --emit-existing/--emit-candidates` performs, the same bounded queue read the gate\'s dry-run uses, and the same pure planTestSupply — the scheduled consumer docs/TEST-SUPPLY.md named as missing, journaling what the reviewed gate WOULD mint. The pass stays a pure dry-run unless foundry.testSupplyApply arms it, in which case the same pass also persists the minted lines through restockTestQueue under the shared queue lock and the outcome rides supply.applyState/applied.';
 
 const NO_CHANGE = 'If the condition was a bounded incident the later passes recovered from (the newest retained row no longer carries the signal — this feed only emits while it does), self-improvement was turned off or the daemon stopped (the test-supply-probe job launches only while selfImprove is armed on the off-tick cadence — deliberate silence writes no rows and is expected, not a failure), the runs dir moved ($ASHLR_RUNS_DIR resolving differently for the daemon process than for this read — a moved dir reads as a missing journal, a clean empty source), the fleet checkout legitimately moved or was renamed (a \'missing\' result is a designed absence that never signals), the queue file was deliberately rotated or archived (a one-off \'too-large\' or \'missing\' resolves itself), or repairing the cause needs an owner decision (credentials, billing, a protected gate, or the host-pinned dispatcher machinery — report no-change and name the evidence).';
 
@@ -386,7 +398,7 @@ function candidatesSignalState(signal: string): string | null {
 /** The label/title/detail triple one signal key maps to, or null for an unrecognized key. */
 function signalMeta(signal: string): { label: string; title: string; detail: string } | null {
   const pass = PASS_SIGNAL_LABELS[signal];
-  if (pass !== undefined) return { ...pass, detail: '' };
+  if (pass !== undefined) return { ...pass, detail: pass.detail ?? '' };
   const queueState = queueSignalState(signal);
   if (queueState !== null) {
     const meta = QUEUE_STATE_TEXT[queueState];

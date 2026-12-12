@@ -255,11 +255,14 @@ journal records missing-case `{repo, file, title}` evidence an agent
 can replay wholesale (`review-signals.jsonl` journals finding counts
 only, never bodies or paths, and the CI flake journals name tests that
 already exist — so each candidate still needs an agent to name the
-missing case from evidence it can cite, never invented titles) — and
-an apply-time consumer: nothing turns a reviewed plan into queued
-`RQ-TESTSUPPLY-` lines unattended.
+missing case from evidence it can cite, never invented titles). The
+apply-time consumer now exists but is opt-in: the same scheduled probe
+persists the minted lines only while `foundry.testSupplyApply` is
+armed, because queue writes spend dispatch capacity and unattended
+apply stays an explicit owner decision.
 
-A scheduled consumer now exists but only half-closes the loop: the
+A scheduled consumer now exists but only half-closes the loop by
+default: the
 daemon's `test-supply-probe` off-tick job (self-improvement cadence,
 every twentieth maintenance tick while `foundry.selfImprove` is armed)
 runs the gate's dry-run half in a child process — the same
@@ -278,14 +281,23 @@ and (when the queue read landed) the plan's batch/withhold/drop tallies
 and live `RQ-TESTSUPPLY-` id count — never titles, paths or queue text.
 The plan's candidate pool is the todo declarations plus whatever valid
 `test-supply-candidate.v1` rows the journal holds, so its tallies
-measure the full known supply, not just the scan's share. What it
-does not do is apply: nothing turns a reviewed plan into queued
-`RQ-TESTSUPPLY-` lines unattended, and recurring adverse signals
-(`pass-error`, `src-queue-<state>`, `src-candidates-<state>`,
-`scan-truncated`) surface through
+measure the full known supply, not just the scan's share.
+
+The apply half is armed per pass: while `foundry.testSupplyApply ===
+true` the daemon passes `ASHLR_TEST_SUPPLY_APPLY=1` to the probe child,
+`runTestSupplyProbe` runs the same plan and — only when it minted at
+least one batch — persists the minted `- READY` lines through
+`restockTestQueue` inside `researchQueueRewriteTransaction`, the
+reviewed gate's own caller-owned contract re-planned on the fresh queue
+snapshot the lock hands it. The outcome rides the supply block as
+`applyState` (`applied` | `empty` | `busy` | `failed`) plus `applied`
+(the persisted line count on `applied`); recurring `apply-busy` or
+`apply-failed` rows surface through
 `testSupplyProbePassBacklogItems` in `phm improve discover` while they
-are still occurring. The starvation item itself now quotes the probe's
-newest measured supply when the journal holds a scanned row.
+are still occurring. With the flag unset — the default — the pass
+writes nothing, exactly the dry-run it always was. The starvation item
+itself now quotes the probe's newest measured supply when the journal
+holds a scanned row.
 
 Until a minted id lands, `phm improve discover` keeps reporting the gap:
 `src/core/improve/test-supply-backlog.ts` reads the runs dir's retained

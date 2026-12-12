@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -196,5 +196,75 @@ describe('runTestSupplyProbe', () => {
     const serialized = JSON.stringify(result.supply);
     expect(serialized).not.toContain('declared but unwritten');
     expect(serialized).not.toContain('sample.test.ts');
+  });
+
+  // An explicit absent candidates path pins the journal to the designed
+  // 'absent' empty source so $ASHLR_RUNS_DIR can never inject real rows.
+  const absentCandidates = () => join(runsDir, 'metrics', 'test-supply-candidates.jsonl');
+
+  it('stays a pure dry-run by default — no apply fields, queue untouched', async () => {
+    await seedCheckout();
+    const queuePath = await seedQueue('- READY RQ-OTHER-1 (P2): unrelated.\n');
+    const before = await readFile(queuePath, 'utf8');
+    const result = await runTestSupplyProbe({ root, homeDir: dir, queuePath, candidatesPath: absentCandidates() });
+    expect(result.state).toBe('probed');
+    expect(result.supply?.batches).toBe(1);
+    expect(result.supply?.applyState).toBeUndefined();
+    expect(result.supply?.applied).toBeUndefined();
+    expect(await readFile(queuePath, 'utf8')).toBe(before);
+  });
+
+  it('persists the minted lines under the queue lock when apply is armed', async () => {
+    await seedCheckout();
+    const queuePath = await seedQueue('');
+    const result = await runTestSupplyProbe({ root, homeDir: dir, queuePath, candidatesPath: absentCandidates(), apply: true });
+    expect(result.state).toBe('probed');
+    expect(result.supply?.applyState).toBe('applied');
+    // Five todo cases in one file mint exactly one READY line.
+    expect(result.supply?.applied).toBe(1);
+    const queue = await readFile(queuePath, 'utf8');
+    expect(queue).toContain('RQ-TESTSUPPLY-');
+    expect(queue).toContain('- READY ');
+    // The shared research-digest lock is released after the write.
+    await expect(readFile(`${queuePath}.research-digest.lock`, 'utf8')).rejects.toThrow();
+  });
+
+  it('reports applyState empty when the armed plan mints nothing', async () => {
+    await mkdir(join(root, 'test'), { recursive: true });
+    await writeFile(join(root, 'test', 'thin.test.ts'), `import { test } from 'vitest';\ntest.todo('only one');\ntest.todo('only two');\n`);
+    const queuePath = await seedQueue('');
+    const before = await readFile(queuePath, 'utf8');
+    const result = await runTestSupplyProbe({ root, homeDir: dir, queuePath, candidatesPath: absentCandidates(), apply: true });
+    expect(result.state).toBe('probed');
+    expect(result.supply?.batches).toBe(0);
+    expect(result.supply?.applyState).toBe('empty');
+    expect(result.supply?.applied).toBeUndefined();
+    expect(await readFile(queuePath, 'utf8')).toBe(before);
+  });
+
+  it('reports applyState busy when the shared queue lock is already held', async () => {
+    await seedCheckout();
+    const queuePath = await seedQueue('');
+    // A live writer holds the research-digest lock — the apply must not
+    // steal it, only report 'busy' and leave the queue untouched.
+    await writeFile(`${queuePath}.research-digest.lock`, JSON.stringify({ pid: 1, token: 'held' }));
+    const before = await readFile(queuePath, 'utf8');
+    const result = await runTestSupplyProbe({ root, homeDir: dir, queuePath, candidatesPath: absentCandidates(), apply: true });
+    expect(result.state).toBe('probed');
+    expect(result.supply?.applyState).toBe('busy');
+    expect(result.supply?.applied).toBeUndefined();
+    expect(await readFile(queuePath, 'utf8')).toBe(before);
+  });
+
+  it('carries no apply fields on a queue-dark pass even when armed', async () => {
+    await seedCheckout();
+    const result = await runTestSupplyProbe({
+      root, homeDir: dir,
+      queuePath: join(runsDir, 'queue', 'router-queue.md'),
+      apply: true,
+    });
+    expect(result.state).toBe('queue-dark');
+    expect(result.supply?.applyState).toBeUndefined();
+    expect(result.supply?.applied).toBeUndefined();
   });
 });

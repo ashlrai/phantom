@@ -1287,6 +1287,10 @@
         "proposalRepair": {
           "type": "boolean",
           "description": "Repair-treatment maintenance pass toggle. DEFAULT true (opt-out via false). NOT YET present in KNOWN_FOUNDRY_KEYS (src/core/effective-config.ts) as of this pass."
+        },
+        "testSupplyApply": {
+          "type": "boolean",
+          "description": "Arm the apply half of the daemon's test-supply-probe job: while true, the same scheduled pass that dry-runs the regression-test supply plan persists its minted RQ-TESTSUPPLY- lines through restockTestQueue under the shared queue lock. DEFAULT off — queue writes spend dispatch capacity, so unattended apply stays an explicit owner arming. See docs/TEST-SUPPLY.md."
         }
       }
     },
