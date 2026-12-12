@@ -79,12 +79,38 @@ describe('cmdFleetKept', () => {
     const r = readers(status, '');
     const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     expect(await cmdFleetKept(['--json'], r.status, r.jobs)).toBe(2);
-    expect(JSON.parse(String(out.mock.calls[0]?.[0])).error).toBeTruthy();
+    // Bad JSON and a bad kept_worktrees shape both classify as an invalid
+    // dispatchd status document — the same verdict the sibling fleet reads give.
+    expect(JSON.parse(String(out.mock.calls[0]?.[0])).error).toBe(
+      `Cannot read queue status: ${statusPath} is not a valid dispatchd status document.`);
   });
 
-  it('fails when the ledger is unreadable', async () => {
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  it('names the probed status path and the no-fleet fix when nothing publishes one', async () => {
+    const enoent = Object.assign(new Error('gone'), { code: 'ENOENT' });
+    const r = { status: vi.fn(async () => { throw enoent; }), jobs: vi.fn(async () => '') };
+    const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    expect(await cmdFleetKept(['--json'], r.status, r.jobs)).toBe(2);
+    const error = JSON.parse(String(out.mock.calls[0]?.[0])).error as string;
+    expect(error).toContain(`No dispatcher status at ${statusPath}`);
+    expect(error).toContain('ASHLR_RUNS_DIR');
+    // A failed status short-circuits: the ledger is never probed.
+    expect(r.jobs).not.toHaveBeenCalled();
+  });
+
+  it('classifies an unreadable status and a missing or unreadable ledger by path', async () => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const unreadableStatus = vi.fn(async () => { throw new Error('EACCES'); });
+    expect(await cmdFleetKept([], unreadableStatus, async () => '')).toBe(2);
+    expect(String(out.mock.calls[0]?.[0])).toBe(`Cannot read queue status: ${statusPath} exists but cannot be read.`);
+
+    const enoent = Object.assign(new Error('gone'), { code: 'ENOENT' });
+    out.mockClear();
+    expect(await cmdFleetKept([], async () => '{"kept_worktrees":[]}', async () => { throw enoent; })).toBe(2);
+    expect(String(out.mock.calls[0]?.[0])).toContain(`No jobs ledger at ${jobsPath}`);
+
+    out.mockClear();
     expect(await cmdFleetKept([], async () => '{"kept_worktrees":[]}', async () => { throw new Error('boom'); })).toBe(2);
+    expect(String(out.mock.calls[0]?.[0])).toBe(`Cannot read jobs ledger: ${jobsPath} exists but cannot be read.`);
   });
 
   it('prints usage for help and rejects other args', async () => {

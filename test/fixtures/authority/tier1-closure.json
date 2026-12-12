@@ -1467,6 +1467,7 @@
     "src/core/fleet/quality-metrics.ts",
     "src/core/fleet/quarantine.ts",
     "src/core/fleet/queue-counts.ts",
+    "src/core/fleet/queue-status-read.ts",
     "src/core/fleet/quota.ts",
     "src/core/fleet/ready-defects.ts",
     "src/core/fleet/ready-row-edit.ts",
