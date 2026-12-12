@@ -158,9 +158,13 @@ content-addressed store (`policy-documents.ts`,
 `policyDigest` fields a canonical referent: `put` publishes a document
 and prints the digest a record or pointer pins, `resolve <id>` reports
 which arm policies a journaled experiment's digests actually resolve
-to. The store binds content to digest only — per-kind dispatch
-consumers that turn a resolved document into job behavior remain the
-open application work. The daemon uses the same
+to. The store binds content to digest only; the prompt kind's dispatch
+consumer now exists — `experiment-stamp`'s prompt-policy phase
+(`src/core/improve/experiment-policy-apply.ts`) resolves a labeled
+line's arm digest and appends a document-declared
+`{"apply":"prompt-fragment"}` fragment to `queue/prompts/<job>.md` —
+while the routing, skill and loop kinds' consumers remain open
+application work. The daemon uses the same
 guard, not shell wrappers around the CLI. Example private projection:
 
 ```json

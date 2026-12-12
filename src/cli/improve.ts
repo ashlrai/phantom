@@ -486,7 +486,9 @@ function nightlyLines(report: NightlyReport): string[] {
 // outcome window into per-arm completion and standing tallies for one
 // experiment — the completedPerArm evidence expand needs; stamp resolves
 // arms for queued tasks and stamps the labels onto router-queue.md
-// lines — dry-run by default, --apply rewrites the queue under ready.lock.
+// lines — dry-run by default, --apply rewrites the queue under ready.lock
+// and appends declared prompt fragments to queue/prompts/<job>.md for
+// kind:'prompt' experiments (experiment-policy-apply.ts).
 // ---------------------------------------------------------------------------
 
 const EXPERIMENT_USAGE = `Usage:
@@ -834,8 +836,12 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
  * Queue arm stamping (src/core/improve/experiment-stamp.ts): the writer
  * activation.ts names as the remaining consumer — resolves each queued
  * task's arm for the journal's live-exposure experiments and stamps the
- * ab=/arm= labels dispatch copies onto jobs.jsonl rows. Read-only plan by
- * default; --apply rewrites router-queue.md under ready.lock.
+ * ab=/arm= labels dispatch copies onto jobs.jsonl rows. The same pass
+ * then runs the prompt-kind consumer (experiment-policy-apply.ts):
+ * labeled READY/CLAIMED lines resolve their arm's policyDigest through
+ * the document store and declared prompt fragments land on
+ * queue/prompts/<job>.md. Read-only plan by default; --apply rewrites
+ * router-queue.md under ready.lock and appends prompt fragments.
  */
 async function experimentStampCmd(args: string[]): Promise<number> {
   const json = args.includes('--json');
@@ -850,7 +856,8 @@ async function experimentStampCmd(args: string[]): Promise<number> {
   const { syncExperimentStamps } = await import('../core/improve/experiment-stamp.js');
   const res = await syncExperimentStamps({ apply, ...(runsDir !== undefined ? { runsDir } : {}) });
   const degraded = ['unreadable', 'not-file', 'too-large', 'error'].includes(res.queueState) ||
-    ['unreadable', 'not-file', 'error'].includes(res.jobsState);
+    ['unreadable', 'not-file', 'error'].includes(res.jobsState) ||
+    ['unreadable', 'not-file', 'too-large', 'error'].includes(res.promptPolicy.storeState);
   if (json) {
     console.log(JSON.stringify(res, null, 2));
     return res.error !== undefined || degraded ? 1 : 0;
@@ -871,6 +878,15 @@ async function experimentStampCmd(args: string[]): Promise<number> {
     }
     if (res.plan.edits.length > 20) console.log(`  … ${res.plan.edits.length - 20} more`);
     console.log(apply ? `applied=${res.applied} attempts=${res.attempts}` : 'dry run — pass --apply to stamp router-queue.md');
+  }
+  const pp = res.promptPolicy;
+  if (pp.state !== 'not-run') {
+    const skipped = Object.values(pp.skipped).reduce((n, v) => n + v, 0);
+    console.log(`  prompt-policy ${pp.state} store=${pp.storeState}${pp.storeCorrupt ? ` corrupt=${pp.storeCorrupt}` : ''} live=${pp.livePromptExperiments} labeled=${pp.labeledLines} targets=${pp.targets} applied=${pp.applied} already=${pp.alreadyApplied} missing=${pp.missingPrompt} unreadable=${pp.unreadablePrompt} tooLarge=${pp.tooLargePrompt} failed=${pp.writeFailed}${skipped ? ` skipped=${skipped}` : ''}${pp.truncated ? ' (write cap reached; rerun to continue)' : ''}`);
+    for (const e of pp.edits.slice(0, 10)) {
+      console.log(`    ${e.jobId} -> ${e.experimentId} arm=${e.arm} +${e.bytesAfter - e.bytesBefore}B`);
+    }
+    if (pp.edits.length > 10) console.log(`    … ${pp.edits.length - 10} more`);
   }
   if (res.error !== undefined) console.error(`! ${res.error}`);
   return res.error !== undefined || degraded ? 1 : 0;

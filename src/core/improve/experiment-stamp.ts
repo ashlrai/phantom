@@ -66,9 +66,21 @@
  *    is re-derived by the next pass — stamps are idempotent.
  *  - Unknown stays unknown: an unreadable queue or jobs ledger reports
  *    its state and stamps nothing rather than guessing.
+ *
+ * The same pass then runs the prompt-kind dispatch consumer
+ * (experiment-policy-apply.ts): every READY/CLAIMED line carrying
+ * ab=/arm= labels — stamped this pass or already on the queue — has its
+ * arm's policyDigest resolved through the improve.policy-document.v1
+ * store, and a document declaring {"apply":"prompt-fragment"} gets its
+ * fragment appended to queue/prompts/<job>.md under a content marker.
+ * That is what makes a kind:'prompt' experiment's arms actually differ
+ * at dispatch; the labels alone only measure identical prompts. Prompt
+ * writes share the pass's apply flag: dry-run resolves and counts, and
+ * an exhausted queue apply leaves prompts untouched (unverifiable
+ * labels never reach a prompt file).
  */
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { defaultRunsDir } from '../fleet/landed-closes-read.js';
 import {
@@ -80,6 +92,11 @@ import { replaceQueueText } from '../queue/dedupe.js';
 import { ROUTER_LINE } from '../queue/supersede.js';
 import { experimentArmForTask } from './activation.js';
 import { foldLiveExposureExperiments } from './experiment-backlog.js';
+import {
+  applyExperimentPromptPolicies,
+  experimentPromptPolicyIdle,
+  type ExperimentPromptPolicyReport,
+} from './experiment-policy-apply.js';
 import {
   experimentJournalPath,
   experimentKindIsPerJob,
@@ -299,6 +316,14 @@ export interface ExperimentStampResult {
   /** The jobs tail hit its byte bound — executed-set coverage is a lower bound. */
   jobsTruncated: boolean;
   plan: ExperimentStampPlan | null;
+  /**
+   * The prompt-kind dispatch consumer (experiment-policy-apply.ts):
+   * resolves each labeled READY/CLAIMED line's arm policyDigest through
+   * the document store and appends declared prompt fragments to
+   * queue/prompts/<job>.md. 'not-run' whenever the pass never reached a
+   * plan (no live exposure, unreadable inputs, aborted, exhausted apply).
+   */
+  promptPolicy: ExperimentPromptPolicyReport;
   /** Set when the pass could not run to a plan (unreadable inputs, apply failure). */
   error?: string;
 }
@@ -309,7 +334,7 @@ function stampBase(
   queuePath: string,
   jobsPath: string,
   liveExperiments: number,
-): Omit<ExperimentStampResult, 'applied' | 'attempts' | 'plan'> {
+): Omit<ExperimentStampResult, 'applied' | 'attempts' | 'plan' | 'promptPolicy'> {
   return {
     schema: EXPERIMENT_STAMP_SCHEMA,
     journalState: journal.state,
@@ -337,8 +362,15 @@ export async function syncExperimentStamps(opts: ExperimentStampOptions = {}): P
   const journal = readExperimentJournal(journalPath);
   const live = liveExperimentRecords(journal);
   const base = stampBase(journal, journalPath, queuePath, jobsPath, live.length);
+  const promptsDir = join(runsDir, 'queue', 'prompts');
   if (live.length === 0) {
-    return { ...base, applied: false, attempts: 0, plan: null };
+    return {
+      ...base,
+      applied: false,
+      attempts: 0,
+      plan: null,
+      promptPolicy: experimentPromptPolicyIdle(promptsDir),
+    };
   }
 
   const maxAttempts = Math.max(1, Math.floor(opts.maxAttempts ?? EXPERIMENT_STAMP_MAX_ATTEMPTS));
@@ -349,6 +381,12 @@ export async function syncExperimentStamps(opts: ExperimentStampOptions = {}): P
   let attempts = 0;
   let applied = false;
   let failure: string | undefined;
+  // The queue text the prompt-policy phase resolves labels from: the
+  // post-write text on a landed apply, the in-memory stamped text on a
+  // dry run, the last-read text when nothing needed stamping, and null
+  // when every apply attempt lost the queue race (unverifiable labels
+  // never reach a prompt file).
+  let effectiveQueueText: string | null = null;
 
   for (let attempt = 0; attempt < maxAttempts && !opts.signal?.aborted; attempt++) {
     attempts = attempt + 1;
@@ -387,24 +425,49 @@ export async function syncExperimentStamps(opts: ExperimentStampOptions = {}): P
 
     const plan = planExperimentStamps({ experiments: live, queueText: queue.text, executedJobIds });
     lastPlan = plan;
-    if (!opts.apply || plan.counts.stamped === 0) break;
 
-    // Apply the plan's edits onto the same snapshot, then swap under the
-    // dispatcher's lock. replaceQueueText throws when the file moved —
-    // the next attempt re-reads and re-plans against fresh evidence.
+    // Apply the plan's edits onto the same snapshot — the text the
+    // prompt-policy phase resolves labels from whether or not the queue
+    // write itself lands.
     const lines = queue.text.split('\n');
     for (const edit of plan.edits) lines[edit.line] = edit.after;
-    const after = lines.join('\n');
-    if (after === queue.text) break;
+    const stampedText = lines.join('\n');
+    if (!opts.apply) {
+      effectiveQueueText = stampedText;
+      break;
+    }
+    if (plan.counts.stamped === 0 || stampedText === queue.text) {
+      effectiveQueueText = queue.text;
+      break;
+    }
+    // Swap under the dispatcher's lock. replaceQueueText throws when the
+    // file moved — the next attempt re-reads and re-plans against fresh
+    // evidence.
     try {
-      replaceQueueText(queuePath, queue.text, after);
+      replaceQueueText(queuePath, queue.text, stampedText);
       applied = true;
+      effectiveQueueText = stampedText;
       break;
     } catch {
       if (attempt + 1 >= maxAttempts) failure = 'queue-changed';
       continue;
     }
   }
+
+  const promptPolicy = effectiveQueueText === null || opts.signal?.aborted
+    ? experimentPromptPolicyIdle(
+        promptsDir,
+        live.filter((e) => e.kind === 'prompt').length,
+        opts.signal?.aborted ? 'aborted' : undefined,
+      )
+    : await applyExperimentPromptPolicies({
+        experiments: live,
+        queueText: effectiveQueueText,
+        storeDir: dirname(journalPath),
+        promptsDir,
+        apply: opts.apply === true,
+        signal: opts.signal,
+      });
 
   return {
     ...base,
@@ -414,6 +477,7 @@ export async function syncExperimentStamps(opts: ExperimentStampOptions = {}): P
     jobsState,
     jobsTruncated,
     plan: lastPlan,
+    promptPolicy,
     ...(failure !== undefined ? { error: failure } : {}),
   };
 }

@@ -35,7 +35,7 @@ const mocks = vi.hoisted(() => ({
   tuneWeightsSync: vi.fn(async (): Promise<TuneWeightsSyncResult> => ({ state: 'ok', ledgerState: 'read', journalState: 'read', cohorts: 2, weightsProposed: 2, appended: 0, deduplicated: 2 })),
   promptEvalSync: vi.fn(async () => ({ state: 'ok' })),
   judgePlaybookSync: vi.fn(async () => ({ state: 'read' })),
-  experimentStamp: vi.fn(async () => ({ journalState: 'read', queueState: 'read', jobsState: 'read' })),
+  experimentStamp: vi.fn(async () => ({ journalState: 'read', queueState: 'read', jobsState: 'read', promptPolicy: { storeState: 'not-read' } })),
   routeShadowSync: vi.fn(async () => ({ state: 'read' })),
   retroSweepSync: vi.fn(async () => ({ state: 'swept' })),
   evalPrsExport: vi.fn(async (): Promise<{ state: string; detail?: string }> => ({ state: 'written' })),
@@ -102,7 +102,7 @@ beforeEach(() => {
   mocks.tuneWeightsSync.mockResolvedValue({ state: 'ok', ledgerState: 'read', journalState: 'read', cohorts: 2, weightsProposed: 2, appended: 0, deduplicated: 2 });
   mocks.promptEvalSync.mockResolvedValue({ state: 'ok' });
   mocks.judgePlaybookSync.mockResolvedValue({ state: 'read' });
-  mocks.experimentStamp.mockResolvedValue({ journalState: 'read', queueState: 'read', jobsState: 'read' });
+  mocks.experimentStamp.mockResolvedValue({ journalState: 'read', queueState: 'read', jobsState: 'read', promptPolicy: { storeState: 'not-read' } });
   mocks.routeShadowSync.mockResolvedValue({ state: 'read' });
   mocks.retroSweepSync.mockResolvedValue({ state: 'swept' });
   mocks.evalPrsExport.mockResolvedValue({ state: 'written' });
@@ -259,7 +259,7 @@ it('records degraded when the remaining syncs report failure states', async () =
   mocks.promptEvalSync.mockResolvedValue({ state: 'error' });
   mocks.routeShadowSync.mockResolvedValue({ state: 'deferred' });
   mocks.retroSweepSync.mockResolvedValue({ state: 'error' });
-  mocks.experimentStamp.mockResolvedValue({ journalState: 'corrupt', queueState: 'not-read', jobsState: 'not-read' });
+  mocks.experimentStamp.mockResolvedValue({ journalState: 'corrupt', queueState: 'not-read', jobsState: 'not-read', promptPolicy: { storeState: 'not-read' } });
   mocks.evalPrsExport.mockResolvedValue({ state: 'degraded', detail: 'one or more repo reads failed' });
   mocks.scorecard.mockReturnValue({ wrote: false, state: 'append-failed', failedWindows: ['30d'] });
 
@@ -310,7 +310,7 @@ it('records skipped when the remaining syncs report designed absences', async ()
   mocks.promptEvalSync.mockResolvedValue({ state: 'empty' });
   mocks.routeShadowSync.mockResolvedValue({ state: 'missing' });
   mocks.retroSweepSync.mockResolvedValue({ state: 'fresh' });
-  mocks.experimentStamp.mockResolvedValue({ journalState: 'missing', queueState: 'not-read', jobsState: 'not-read' });
+  mocks.experimentStamp.mockResolvedValue({ journalState: 'missing', queueState: 'not-read', jobsState: 'not-read', promptPolicy: { storeState: 'not-read' } });
   mocks.evalPrsExport.mockResolvedValue({ state: 'missing', detail: 'gh not available' });
 
   const result = await tickWithLedger();

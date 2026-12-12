@@ -687,9 +687,28 @@ zero labeled cohort never reads as a starving channel. The
 journal is verified before anything is planned, so corrupt or absent
 exposure stamps nothing; queue rewrites go through the dispatcher's
 `ready.lock` plus a whole-file before-snapshot check. It is best-effort,
-never throws, and writes only `queue/router-queue.md` under the runs
-dir; `phm improve experiment stamp [--apply] [--json]` runs the same
-pass by hand.
+never throws, and its queue write touches only `queue/router-queue.md`
+under the runs dir; `phm improve experiment stamp [--apply] [--json]`
+runs the same pass by hand.
+The same pass then runs the first per-kind dispatch consumer the
+strategy document names as open application work
+(`src/core/improve/experiment-policy-apply.ts`): every READY/CLAIMED
+line carrying `ab=`/`arm=` labels — stamped this pass or already on the
+queue — resolves its arm's `policyDigest` (candidate →
+`candidate.policyDigest`, control → `base.policyDigest`) through the
+`improve.policy-document.v1` store, and a `kind:'prompt'` document whose
+content declares `{"apply":"prompt-fragment","fragment":…}` gets that
+fragment appended to `queue/prompts/<job>.md` — the file dispatchd
+feeds an agent's stdin and embeds verbatim into batch-session prompts —
+under an `experiment-policy:<id>:<arm>:<digest>` marker that makes
+re-application idempotent and self-healing. This is what makes a
+prompt-kind experiment's arms actually differ at dispatch; the labels
+alone only measure identical prompts. Document-store reads are bounded
+and verified, per-prompt reads go through the same O_NOFOLLOW bounded
+path, writes are tmp+rename at the existing mode capped per pass, and a
+prompt file dispatchd's `requeue_member` restores without the fragment
+is re-marked on the next pass. An exhausted queue apply leaves prompts
+untouched — labels that never landed never reach a prompt file.
 A `weight-replay-sync` off-tick job on the same `selfImprove` cadence
 folds the same bounded outcome projection `phm eval dataset` uses into a
 router-eval.v1 dataset, replays the learned weight table
