@@ -12,7 +12,8 @@
  * `shadow_comparison`; the other registered policies — tune-weights,
  * tokens-per-merge, ci-first-pass, wall-time-per-merge,
  * review-acceptance, merge-latency, empty-finish-rate,
- * merge-queue-friction, review-load and launch-failure-rate — accrue
+ * merge-queue-friction, review-load, launch-failure-rate and
+ * provider-wall-rate — accrue
  * the same prospective matched evidence on the same journal, but an
  * operator had to already know each policy's name and run its report
  * separately before any of it was visible. A report with no --policy

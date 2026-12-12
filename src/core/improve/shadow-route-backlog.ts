@@ -85,7 +85,17 @@
  * launch_fail_* figures publish per cohort) finally accruing
  * prospective matched evidence beside merge rate, token cost, CI
  * cleanliness, run wall, review acceptance, merge latency, queue
- * friction, review load and the weight proposals. A policy whose
+ * friction, review load and the weight proposals.
+ * provider-wall-rate's divergence says an eligible lane's
+ * run-evidenced cohort outcomes recorded a strictly lower
+ * provider-wall rate than the live lane's — the provider-throttle
+ * signal the outcome fold already carries (the standing
+ * autobackoff_hold receipt's recorded pattern, the same receipts
+ * provider-wall-outcomes.ts folds per (state, cohort) as advisory
+ * context) finally accruing prospective matched evidence beside
+ * merge rate, token cost, CI cleanliness, run wall, review
+ * acceptance, merge latency, queue friction, review load, launch
+ * churn and the weight proposals. A policy whose
  * records stop
  * accruing
  * simply forms no cells; absence is never counted as agreement.
@@ -165,6 +175,7 @@ import {
   LAUNCH_FAILURE_RATE_SHADOW_POLICY,
   MERGE_LATENCY_SHADOW_POLICY,
   MERGE_QUEUE_FRICTION_SHADOW_POLICY,
+  PROVIDER_WALL_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY,
   REVIEW_LOAD_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_LIMIT,
@@ -481,6 +492,7 @@ const POLICY_PHRASE: Record<ShadowPolicyName, string> = {
   [MERGE_QUEUE_FRICTION_SHADOW_POLICY]: 'the merge-queue-friction shadow policy (the lane whose queue-observed cohort outcomes recorded the lowest merge-queue friction rate, replayed on live requests)',
   [REVIEW_LOAD_SHADOW_POLICY]: 'the review-load shadow policy (the lane whose findings-known cohort outcomes recorded the lowest mean Devin review-gate findings count, replayed on live requests)',
   [LAUNCH_FAILURE_RATE_SHADOW_POLICY]: 'the launch-failure-rate shadow policy (the lane whose dispatched cohort outcomes recorded the lowest launch-failure rate, replayed on live requests)',
+  [PROVIDER_WALL_RATE_SHADOW_POLICY]: 'the provider-wall-rate shadow policy (the lane whose run-evidenced cohort outcomes recorded the lowest provider-wall rate, replayed on live requests)',
 };
 
 const evidenceText = (policy: ShadowPolicyName): string =>
@@ -507,6 +519,8 @@ const NO_CHANGE_MERGE_QUEUE_FRICTION = 'If the window has rolled forward, the me
 const NO_CHANGE_REVIEW_LOAD = 'If the window has rolled forward, the review-signal coverage on the light lane\'s outcomes thinned below the support bar (the devin/review-signals.jsonl gate stopped observing the repo\'s PRs, the findings fetch started failing so observations carry null counts, or the outcome fold\'s standing-PR join stopped resolving claims), the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage), a newer fold changed which review_load observations count as findings-known or which outcomes carry the join, or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
 
 const NO_CHANGE_LAUNCH_FAILURE_RATE = 'If the window has rolled forward, the dispatch-evidence coverage on the clean lane\'s outcomes thinned below the support bar (the claim/batch_claim receipts stopped surviving in the retained jobs.jsonl tail, or the launch_failed receipts stopped recording classified reasons), the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage), a newer fold changed which outcomes count as dispatched or which launch_failed receipts count as failures, or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
+
+const NO_CHANGE_PROVIDER_WALL_RATE = 'If the window has rolled forward, the run-evidence coverage on the clean lane\'s outcomes thinned below the support bar (the claim/batch_claim receipts stopped surviving in the retained jobs.jsonl tail, or the autobackoff_hold receipts stopped recording classified provider-wall patterns), the resolved failures trace to causes outside lane choice (a bad prompt, a flaky suite, an owner-side outage, a provider-side throttle that hit every lane alike), a newer fold changed which outcomes count as run-evidenced or which hold receipts count as walls, or this checkout is not the fleet repository the journal describes — report no-change and name the evidence.';
 
 const pct = (part: number, whole: number): string =>
   whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : 'unknown';
@@ -546,6 +560,9 @@ function investigationText(cell: ShadowRouteCell): string {
   if (cell.policy === LAUNCH_FAILURE_RATE_SHADOW_POLICY) {
     return `Investigate whether live routing should prefer the lower-launch-churn lane: the launch-failure-rate policy ranks each eligible lane by the recorded launch-failure rate over its dispatched cohort outcomes in the request's (repo, work_class) — launch_fail_reason-carrying outcomes over the outcomes whose retained window records a launch attempt (a surviving claim or batch_claim receipt, or a launch_failed receipt proving post-claim execution) — and disagrees when an evidenced lane strictly undercut the live lane's recorded launch failures. This is the launch-side churn signal merge rate and failure_class structurally cannot see: a job whose first launch died retryable and whose retry merged reads a clean held merge — merge rate scores the outcome, failure_class joins only the give_up deaths that never retried, and empty-finish-rate scores the finish the retry eventually produced — while this measures the attempts themselves, the same launch_failed receipts the tune cohort's launch_failures block and weight-proposals' launch_fail_* tallies already publish per cohort as advisory context. Check whether the churn evidence is real (launch_known/launch_fail_rate tallies per lane — the claim and launch_failed receipts surviving in the retained jobs.jsonl tail, a work_class cohort large enough for the rate to mean anything, a dispatcher dialect that stopped stamping classified launch_failed reasons), whether the churn is lane-attributable at all (a lane whose launches die on a saturated host, a provider outage or shared launch infrastructure reads failures no routing choice removes; per-lane launcher differences — model, max_runtime, precheck path — are the attributable residue), whether live routing has any launch-churn signal at all today (weight-proposals and the tune report carry the same per-cohort launch_fail_* tallies as advisory context only — nothing routes on them; the dispatcher's own autobackoff lane holds react to provider walls and auth failures but not to the classified retry churn this measures), or whether the clean lane's record comes from easier jobs self-selected into its cohort. If the matched evidence favors the shadow pick under the promotion gate the shadow report applies, propose the smallest routing change that consumes the recorded launch-failure rate; if the evidence does not justify promotion, document why where the next audit reads it. ${NO_CHANGE_LAUNCH_FAILURE_RATE}`;
   }
+  if (cell.policy === PROVIDER_WALL_RATE_SHADOW_POLICY) {
+    return `Investigate whether live routing should prefer the lower-wall lane: the provider-wall-rate policy ranks each eligible lane by the recorded provider-wall rate over its run-evidenced cohort outcomes in the request's (repo, work_class) — provider_wall_pattern-carrying outcomes over the outcomes whose retained window records the job ran (a surviving claim or batch_claim receipt, or a provider-wall hold receipt proving post-claim execution) — and disagrees when an evidenced lane strictly undercut the live lane's recorded provider walls. This is the provider-throttle signal merge rate, launch churn and CI cleanliness structurally cannot see: a job whose run hit a usage-limit or auth-failure wall, recovered and merged reads a clean held merge everywhere else — the lane burned the autobackoff hold window and possibly retried attempts the merge verdict cannot see — while this measures the walls themselves, the same autobackoff_hold receipts provider-wall-outcomes.ts already folds per (state, cohort) and the outcome fold joins as provider_wall_trigger/provider_wall_pattern/provider_wall_lane. Check whether the wall evidence is real (provider_wall_known/provider_wall_rate tallies per lane — the claim and autobackoff_hold receipts surviving in the retained jobs.jsonl tail, a work_class cohort large enough for the rate to mean anything, a dispatcher dialect that stopped stamping classified wall patterns), whether the walls are lane-attributable at all (a lane whose runs die on a provider-side outage or a shared quota pool reads walls no routing choice removes; per-lane model, quota-pool and account differences are the attributable residue; a fleet-wide throttle hits every lane alike), whether live routing has any provider-wall-rate signal at all today (the dispatcher's own autobackoff holds react to walls reactively per event — nothing ranks lanes on their recorded wall incidence as route-decision evidence), or whether the clean lane's record comes from easier jobs self-selected into its cohort. If the matched evidence favors the shadow pick under the promotion gate the shadow report applies, propose the smallest routing change that consumes the recorded provider-wall rate; if the evidence does not justify promotion, document why where the next audit reads it. ${NO_CHANGE_PROVIDER_WALL_RATE}`;
+  }
   return `Investigate why live routing does not already avoid these lanes for this class: the decision path lives in src/core/routing/ (decision*.ts, catalog and admission) and src/core/router/ (outcomes.ts joins, weight-proposals.ts advisory weights, shadow-policy.ts itself). Check whether the failing lanes' outcomes reach the live scorer for this task_class — work_class joins come from jobs.jsonl rows and work-market route_decision rows, lane eligibility and hysteresis may exclude the evidence, and weight-proposals stays advisory with no apply path. If the outcome evidence itself is wrong (misjoined jobs, a repo-match guard dropping rows, a work_class that never populates), fix the join; if the live scorer genuinely ignores available failure evidence, propose the smallest routing change the evidence supports. ${NO_CHANGE}`;
 }
 
@@ -575,7 +592,9 @@ function shadowPrompt(cell: ShadowRouteCell): string {
                     ? ` what it does show is that on these requests an eligible lane's findings-known cohort outcomes recorded a strictly lower mean Devin review-gate findings count than the live lane's while live kept failing — the prospective verdict the review-load replay exists to measure.`
                     : cell.policy === LAUNCH_FAILURE_RATE_SHADOW_POLICY
                       ? ` what it does show is that on these requests an eligible lane's dispatched cohort outcomes recorded a strictly lower launch-failure rate than the live lane's while live kept failing — the prospective verdict the launch-failure-rate replay exists to measure.`
-                      : ` what it does show is that the live router keeps choosing lanes the per-(repo, work_class, lane) outcome evidence says fail, which is exactly the signal the shadow policy exists to surface.`;
+                      : cell.policy === PROVIDER_WALL_RATE_SHADOW_POLICY
+                        ? ` what it does show is that on these requests an eligible lane's run-evidenced cohort outcomes recorded a strictly lower provider-wall rate than the live lane's while live kept failing — the prospective verdict the provider-wall-rate replay exists to measure.`
+                        : ` what it does show is that the live router keeps choosing lanes the per-(repo, work_class, lane) outcome evidence says fail, which is exactly the signal the shadow policy exists to surface.`;
   return [
     `Phantom's route shadow journal records recurring divergence between the live router and ${POLICY_PHRASE[cell.policy]} for ${repo}/${taskClass} (work_class ${cell.work_class ?? 'unknown'}) — ${cell.disagreements} supported disagreements inside the 7-day window ${cellDays(cell)}, where the shadow policy picked a different lane than the lane the live router actually chose and the job ran.`,
     '',

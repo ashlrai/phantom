@@ -5062,3 +5062,47 @@ record's `lane_stats` entries also carry
 `launch_known`/`launch_fail_rate` for every policy, so the per-lane
 launch-churn evidence rides the journal whatever pick the record
 names.
+
+A twelfth registered policy, `provider-wall-rate`, ranks the same
+eligible candidates by recorded provider-throttle incidence: for each
+lane it computes the share of run-evidenced cohort outcomes whose
+standing `autobackoff_hold` receipt recorded a provider error pattern
+over the cohort outcomes whose retained window records the job ran —
+a surviving claim or `batch_claim` receipt (`claimed`), or a
+provider-wall hold receipt itself, which is post-claim execution
+proof (the hold scanner only writes it for a finished run's log tail)
+even when the job's claim row aged out of the retained tail. This is
+the provider-throttle signal merge rate, launch churn and CI
+cleanliness structurally cannot see: a job whose run hit a
+usage-limit or auth-failure wall, recovered and merged reads a clean
+held merge everywhere else — the lane burned the autobackoff hold
+window and possibly retried attempts the merge verdict cannot see —
+while this measures the walls themselves, retry or clean recovery
+alike. The outcome fold already joins each job's standing
+`autobackoff_hold` receipt onto `RouterOutcome`
+(`provider_wall_trigger`/`provider_wall_pattern`/`provider_wall_lane`)
+and `provider-wall-outcomes.ts` already folds the same receipts per
+(state, cohort) as advisory context; the dispatcher's own autobackoff
+holds react to walls per event, but nothing ranks lanes on their
+recorded wall incidence as route-decision evidence. The tally runs
+over every member outcome like the sibling evidence fields — a
+provider wall is recorded on the job regardless of its merge
+resolution — and a `launch_failed` job never produced the finished
+run the wall scanner reads, so it contributes nothing here; an
+outcome carrying neither marker never reached a recorded run in the
+retained window, so it contributes nothing either: unknown wall
+behavior is never scored as clean or walled. A lane is evidenced only
+when at least `minSupport` (3) of its cohort outcomes carry recorded
+run evidence; lanes below that bar stay unranked, and the policy
+reports `insufficient_support` (`no_provider_wall_evidence`) when no
+eligible lane reaches the bar, never a guessed pick. The lowest
+recorded rate wins, live keeps ties, and a disagreement means an
+evidenced lane strictly undercut the live lane's recorded provider
+walls. Its evidence is the outcome fold the sync already reads, so
+`route-shadow-eval-sync` evaluates it beside `class-failure-avoidance`
+on every request — no separate journal — and `phm route shadow eval
+--policy provider-wall-rate` runs the same comparison by hand. Each
+record's `lane_stats` entries also carry
+`provider_wall_known`/`provider_wall_rate` for every policy, so the
+per-lane provider-wall evidence rides the journal whatever pick the
+record names.
