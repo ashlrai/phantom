@@ -972,8 +972,13 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         return { pulled: false,
           // nodeId/session ride only with heartbeatStale: they are what a beat
           // needs to bring this node back, and every other empty pull already
-          // knows them from its own arguments.
-          ...(heartbeatStale ? { nodeId: s.nodeId, session: s.session, heartbeatStale: true as const } : {}),
+          // knows them from its own arguments. caps ride with them so the
+          // reply's beat fix can carry --probe-auth for a gh-advertising node —
+          // the same flag join's `next` keep-alive and status/list's
+          // staleBeats add, without which the restoring beat refreshes the
+          // heartbeat but leaves gh jobs fenced on a stale auth verdict.
+          ...(heartbeatStale ? { nodeId: s.nodeId, session: s.session, heartbeatStale: true as const,
+            ...(rec.caps !== undefined && rec.caps.length > 0 ? { caps: rec.caps } : {}) } : {}),
           ...(rec.slots === undefined ? {} : { slots: rec.slots }),
           ...(held ? { held } : {}),
           ...(open > 0 ? { open } : {}),
