@@ -300,6 +300,15 @@ carries secrets, so the job completes only through a manual `phm node pull`
 on its routed node, whose operator resolves each name from that machine's own
 custody. Routing still assigns the job — the pull is the point — but the
 annotation keeps it from reading as work the node's automation will pick up.
+A routed route also names the claim command itself: `--json` carries `pull`
+on each assigned route — the `phm node pull --node <id> --session <n>` that
+claims the node's next job, present exactly when the routed node's live
+session can take it on the standalone registry (the same unscoped
+`planRoutes` read `phm node pull` and the status `pull` field run; a pool
+witness's jobs claim through the pool worker, so the field stays absent
+there), absent on an unrouted route or a node whose live session cannot be
+proven — and text mode prints the same command as a ` — pull:` clause once
+per node, since it is node-scoped rather than job-scoped.
 
 The other verbs print plain-words outcomes too: `join` answers in a sentence
 naming the node, session, owner scopes and caps, states the 30-second session
