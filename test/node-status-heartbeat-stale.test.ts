@@ -8,8 +8,8 @@
  * verdict as `heartbeatStale`; the status/list node line now carries the same
  * honesty — `live (heartbeat stale)` plus the `beat --watch` that restores
  * routing, naming the live session the same way the session-expired and
- * missing-flag fixes do. Text only: the --json view already reports
- * `routingLive` per node.
+ * missing-flag fixes do. The --json view reports `routingLive` per node and,
+ * for a stale node, carries the same restoring beat as its `recovery` field.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { DriveNodes, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
@@ -132,7 +132,8 @@ describe('status/list heartbeat-stale node marking', () => {
       expect(line).toContain(' live ');
       expect(line).not.toContain('heartbeat stale');
       expect(line).not.toContain('run: phm node beat');
-      // --json keeps the projection: routingLive is already there, no fix text.
+      // --json keeps the projection: routingLive is already there, and a
+      // routing node carries no recovery — only the leave command.
       lines.length = 0;
       expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
       const json = JSON.parse(lines.join('\n')) as { nodes: { nodeId: string; routingLive?: boolean }[] };

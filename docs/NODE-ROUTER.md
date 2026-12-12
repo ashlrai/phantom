@@ -387,7 +387,11 @@ the same `heartbeatStale` verdict an empty `pull` prints), show each live node's
 session as `session=<n>` — the number `beat`, `pull`, `renew`, `release`,
 `complete` and `leave` accept, present only while the session lives so an
 expired record never hands out a dead one, and carried per node in `--json` —
-and, on a live node
+which also carries each node's runnable fix as `recovery` (the `join --watch`
+rejoin or `beat --watch` restore the text annotations name, absent while the
+node routes) and `leave` (the `phm node leave` that retires the record), the
+same per-node commands contributor status's `localNodes` reports — and, on a
+live node
 advertising `gh` whose recorded login verdict is `missing` or `unknown`, name
 the `phm node beat --node <id> --session <n> --probe-auth` that re-reports it
 (`missing` says `gh auth login` runs first — the same fix join's reply, plan's

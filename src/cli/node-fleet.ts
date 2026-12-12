@@ -2650,11 +2650,14 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         if (Object.keys(capSuggestions).length > 0) out['capSuggestions'] = capSuggestions;
       }
     }
-    // status/list name each expired node's rejoin command. Text only: the
-    // --json view stays the scope-filtered projection, and a machine caller
-    // already gets the same command in a session-expired error's fix. The
-    // profile reads run only for the rendered verbs, never for --json.
-    const rejoin = !json && (verb === 'status' || verb === 'list') ? expiredRejoinHints(diagSnapshot, out) : undefined;
+    // status/list name each expired node's rejoin command. Text prints it as
+    // a trailing annotation; --json carries it per node as `recovery` (merged
+    // below) so an agent consumer reads the runnable fix off the node record
+    // instead of round-tripping a session-expired error for it — the same
+    // per-node command contributor status's localNodes already reports. The
+    // profile reads share one memoized snapshot and run only for status/list;
+    // with no expired node the hint returns before touching the store.
+    const rejoin = (verb === 'status' || verb === 'list') ? expiredRejoinHints(diagSnapshot, out) : undefined;
     // status/list read phm-build drift against this machine through the same
     // pure plan self-update prints, so the two commands can never disagree.
     // This path only ever reads the local registry — pool verbs returned to
@@ -2759,9 +2762,10 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // router's freshness window — `renew --watch` alone keeps expiresAt fresh
     // without beating, so the node reads live while the router offers it
     // nothing. The beat --watch that restores routing names the live session,
-    // the same store read the refusal fixes already sanction. Text only,
-    // like rejoin/drift: --json consumers already get routingLive per node.
-    const staleBeats = !json && (verb === 'status' || verb === 'list') ? staleBeatHints(diagSnapshot, out) : undefined;
+    // the same store read the refusal fixes already sanction. Text prints it
+    // as an annotation; --json carries it per node as `recovery` (merged
+    // below), matching contributor status's localNodes recovery field.
+    const staleBeats = (verb === 'status' || verb === 'list') ? staleBeatHints(diagSnapshot, out) : undefined;
     // status/list name the --probe-auth beat that restores gh routing for a
     // live node whose recorded login verdict is not ok — the same store read
     // staleBeatHints makes. Text only, like rejoin/drift: --json consumers
@@ -2774,6 +2778,33 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const secretsJobs = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length > 0
       ? secretsJobNames(diagSnapshot)
       : undefined;
+    // status/list --json hands each node the runnable fix text mode prints:
+    // `recovery` is the join --watch rejoin (expired) or beat --watch restore
+    // (stale heartbeat) the rejoin/staleBeats hints name — a node lands in at
+    // most one map since `live` is a single boolean — and `leave` retires the
+    // record. Both derive from the same memoized store snapshot the hints
+    // read, matching the per-node recovery/leave contributor status's
+    // localNodes already carries, so an agent consumer gets the command
+    // without parsing the node line or round-tripping an error for its fix.
+    // The fields are additive on the projected nodes; the rest of the view
+    // stays the scope-filtered projection. An expired record carries no
+    // session on the view, so its leave session comes from the snapshot —
+    // read lazily, only when a node actually lacks one.
+    if (json && (verb === 'status' || verb === 'list') && Array.isArray(out['nodes'])) {
+      const nodes = out['nodes'] as { nodeId?: unknown; session?: unknown; recovery?: string; leave?: string }[];
+      let sessions: Map<string, number> | null = null;
+      for (const n of nodes) {
+        if (typeof n.nodeId !== 'string') continue;
+        const recovery = rejoin?.get(n.nodeId) ?? staleBeats?.get(n.nodeId);
+        if (recovery !== undefined) n.recovery = recovery;
+        let session = typeof n.session === 'number' ? n.session : undefined;
+        if (session === undefined) {
+          sessions ??= new Map((diagSnapshot()?.nodes ?? []).map(r => [r.nodeId, r.session] as [string, number]));
+          session = sessions.get(n.nodeId);
+        }
+        if (session !== undefined) n.leave = `phm node leave --node ${n.nodeId} --session ${session}`;
+      }
+    }
     console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out,
       // A join --watch prints this envelope before its beat watch starts;
       // name the in-flight keep-alive so a --json first run does not read
