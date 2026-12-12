@@ -67,7 +67,12 @@
  * arms ran the dispatch default, so their delta is task-mix noise.
  * This is the same resolution `phm improve experiment policy resolve`
  * prints, folded into the observe report so the expand evidence an
- * operator reads carries its own referent check.
+ * operator reads carries its own referent check. `assessment` is the
+ * referent check's second half: resolution says a digest names stored
+ * content, assessment says whether that content is a policy FOR this
+ * experiment's kind (policyPairAssessment) — a 'stored' document of
+ * another kind, or an arm whose digest never resolved, means the pair
+ * cannot underwrite a policy-effect reading of arms.deltas.
  *
  * Honesty rules, same as every other outcome consumer:
  *  - Read-only. This module writes nothing, journals nothing, and
@@ -115,10 +120,12 @@ import {
   type ExperimentState,
 } from './experiments.js';
 import {
+  policyPairAssessment,
   readPolicyDocumentStore,
   resolvePolicyDigest,
   type PolicyArmResolution,
   type PolicyDocumentStoreRead,
+  type PolicyPairAssessment,
 } from './policy-documents.js';
 
 export const EXPERIMENT_OBSERVE_SCHEMA = 'improve.experiment-observe.v1';
@@ -211,6 +218,15 @@ export interface ExperimentPolicyDocuments {
   base: PolicyArmResolution;
   /** record.candidate.policyDigest resolved against the store. */
   candidate: PolicyArmResolution;
+  /**
+   * The resolved pair's consistency against the record's kind — the
+   * referent check's second half. Resolution says a digest names stored
+   * content; assessment says whether that content is a policy FOR this
+   * experiment's surface family, so a 'stored' document of another kind
+   * or a missing arm reads as no policy-effect basis rather than a
+   * silent pass. See PolicyPairAssessment.
+   */
+  assessment: PolicyPairAssessment;
 }
 
 export interface ExperimentObserveReport {
@@ -678,6 +694,8 @@ export async function observeExperiment(opts: {
   const docStore = readPolicyDocumentStore({ dir: dirname(journalPath) });
 
   const metricColumn = experimentMetricColumn(record.metric.name);
+  const basePolicy = resolvePolicyDigest(docStore, record.base.policyDigest);
+  const candidatePolicy = resolvePolicyDigest(docStore, record.candidate.policyDigest);
   let arms: ExperimentObserveReport['arms'] = null;
   if (read.state === 'read') {
     const cells = foldExperimentArms(labeled);
@@ -742,8 +760,9 @@ export async function observeExperiment(opts: {
     policy_documents: {
       store_state: docStore.state,
       corrupt: docStore.corrupt,
-      base: resolvePolicyDigest(docStore, record.base.policyDigest),
-      candidate: resolvePolicyDigest(docStore, record.candidate.policyDigest),
+      base: basePolicy,
+      candidate: candidatePolicy,
+      assessment: policyPairAssessment(record.kind, basePolicy, candidatePolicy),
     },
   };
   return { state: 'read', ...base, report };
