@@ -303,6 +303,9 @@ describe('fleet_comms_thread MCP tool', () => {
         beforeAt: { type: 'string' },
         contains: { type: 'string', minLength: 1, maxLength: 512 },
         replyTo: { type: 'string' },
+        awaiting: { type: 'boolean' },
+        undelivered: { type: 'boolean' },
+        mirrorPending: { type: 'boolean' },
       },
     });
   });
@@ -312,6 +315,7 @@ describe('fleet_comms_thread MCP tool', () => {
     [{ runsDir: '/tmp/x' }], [{ limit: 0 }], [{ limit: 201 }], [{ limit: '10' }],
     [{ channel: 'pager' }], [{ direction: 'sideways' }], [{ since: 'bogus' }], [{ beforeAt: 'bogus' }],
     [{ contains: '' }], [{ replyTo: 'has space' }], [{ replyTo: 'short' }], [{ replyTo: 42 }],
+    [{ awaiting: 'true' }], [{ undelivered: 1 }], [{ mirrorPending: 'true' }], [{ mirrorPending: 1 }], [{ mirrorPending: null }],
     [{ extra: 1 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const commsThread = vi.fn();
@@ -335,6 +339,15 @@ describe('fleet_comms_thread MCP tool', () => {
       limit: 5, filter: { channel: 'telegram', contains: 'deploy' },
     });
     expect(parsed).toEqual(payload);
+  });
+
+  it('passes the live-window marks through to the reader as view filters', async () => {
+    const commsThread = vi.fn(async () => ({ ok: true }));
+    const client = await connect({ status: async () => ({}), loop: async () => ({}), commsThread });
+    await call(client, { awaiting: true, undelivered: true, mirrorPending: true });
+    expect(commsThread).toHaveBeenCalledWith({
+      limit: 50, filter: { awaiting: true, undelivered: true, mirrorPending: true },
+    });
   });
 
   it('defaults to limit 50 with no filter when arguments are omitted', async () => {
