@@ -473,6 +473,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'skip-reasons': () => import('./fleet-skip-reasons.js'),
   'skipped': () => import('./fleet-skipped.js'),
   'skips': () => import('./fleet-skips.js'),
+  'slack': () => import('./fleet-slack.js'),
   'slack-evidence': () => import('./fleet-slack-evidence.js'),
   'slack-trace': () => import('./fleet-slack-trace.js'),
   'slow-prs': () => import('./fleet-slow-prs.js'),
