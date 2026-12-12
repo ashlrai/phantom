@@ -835,8 +835,9 @@ run's evidence supports evaluates each request —
 `class-failure-avoidance`, `tokens-per-merge`, `ci-first-pass`,
 `wall-time-per-merge`, `review-acceptance`, `merge-latency`,
 `empty-finish-rate`, `merge-queue-friction`, `review-load`,
-`launch-failure-rate`, `provider-wall-rate` and `empty-error-rate`
-always (all twelve rank
+`launch-failure-rate`, `provider-wall-rate`, `empty-error-rate` and
+`pool-throttle-rate`
+always (all thirteen rank
 on the outcome fold the run
 already reads), `tune-weights` whenever the
 `router.weights.v1` journal retains a class-scoped proposal — capped per

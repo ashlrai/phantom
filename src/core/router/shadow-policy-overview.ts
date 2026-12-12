@@ -13,7 +13,7 @@
  * tokens-per-merge, ci-first-pass, wall-time-per-merge,
  * review-acceptance, merge-latency, empty-finish-rate,
  * merge-queue-friction, review-load, launch-failure-rate,
- * provider-wall-rate and empty-error-rate — accrue
+ * provider-wall-rate, empty-error-rate and pool-throttle-rate — accrue
  * the same prospective matched evidence on the same journal, but an
  * operator had to already know each policy's name and run its report
  * separately before any of it was visible. A report with no --policy

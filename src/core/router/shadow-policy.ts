@@ -24,17 +24,18 @@ export const REVIEW_LOAD_SHADOW_POLICY = 'review-load' as const;
 export const LAUNCH_FAILURE_RATE_SHADOW_POLICY = 'launch-failure-rate' as const;
 export const PROVIDER_WALL_RATE_SHADOW_POLICY = 'provider-wall-rate' as const;
 export const EMPTY_ERROR_RATE_SHADOW_POLICY = 'empty-error-rate' as const;
+export const POOL_THROTTLE_RATE_SHADOW_POLICY = 'pool-throttle-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -283,6 +284,43 @@ export interface ShadowLaneStats {
    * the field existed.
    */
   empty_error_rate?: number | null;
+  /**
+   * Cohort outcomes whose retained window records the job ran — a
+   * surviving claim or batch_claim receipt (`claimed`), a
+   * provider-wall hold receipt (`provider_wall_pattern`, post-claim
+   * execution proof the hold scanner only writes for a finished
+   * run's log tail) or a slot-throttle pool receipt (`pool_kind`,
+   * detection-time proof the ratelimited() scan only writes for a
+   * launched job's error-log tail, so the job demonstrably ran even
+   * when its claim row aged out of the retained tail) — the
+   * pool-throttle-rate policy's evidence count, tallied over every
+   * member outcome like the sibling evidence fields (held merges,
+   * resolved failures and in-flight claims alike): a provider
+   * throttle is recorded on the job regardless of its merge
+   * resolution — a throttled run that recovered and merged still
+   * burned the limit window the merge verdict cannot see. An
+   * outcome carrying none of the three markers never reached a
+   * recorded run in the retained window — it contributes nothing,
+   * never a guessed clean or throttled run. Absent on records
+   * written before the field existed.
+   */
+  pool_throttle_known?: number;
+  /**
+   * pool_kind-carrying outcomes over pool_throttle_known — the
+   * recorded slot-throttle rate: the share of run-evidenced cohort
+   * outcomes whose standing `pool` receipt recorded a provider-limit
+   * class in the producer's closed CLS vocabulary
+   * (credits_exhausted, usage_limit, model_capacity, rate_limit) —
+   * the dispatcher's ratelimited() scan-time detection, earlier and
+   * broader than the confirmed autobackoff_hold walls
+   * provider-wall-rate counts: it fires once per (job, class) on a
+   * log-tail match for any launched job whose .base still stands,
+   * covering recovered runs that never earned a hold and in-flight
+   * runs mid-detection. Null when pool_throttle_known is 0 —
+   * unknown, never zero. Absent on records written before the
+   * field existed.
+   */
+  pool_throttle_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -435,7 +473,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -603,6 +641,30 @@ export function evaluateShadowPolicy(
       cell.emptyErrorKnown += 1;
       if (o.empty_class === 'error') cell.emptyErrorCount += 1;
     }
+    // The pool-throttle evidence accumulates over every member
+    // outcome whose retained window records the job ran — a
+    // surviving claim or batch_claim receipt (claimed), a
+    // provider-wall hold receipt (provider_wall_pattern — post-claim
+    // execution proof the hold scanner only writes for a finished
+    // run's log tail) or a slot-throttle pool receipt itself
+    // (pool_kind — the ratelimited() scan's detection-time proof it
+    // only writes for a launched job's error-log tail, so the job
+    // demonstrably ran even when its claim row aged out of the
+    // retained tail). Held merges, resolved failures and in-flight
+    // claims all count: a provider throttle is recorded on the job
+    // regardless of its merge resolution — a throttled run that
+    // recovered and merged still burned the limit window the merge
+    // verdict cannot see. Of those, the standing `pool` receipt's
+    // recorded kind marks a slot-throttle detection —
+    // credits_exhausted, usage_limit, model_capacity or rate_limit
+    // in the producer's closed CLS vocabulary. An outcome carrying
+    // none of the three markers never reached a recorded run in the
+    // retained window — unknown, never a guessed clean or throttled
+    // run.
+    if (o.claimed === true || o.provider_wall_pattern != null || o.pool_kind != null) {
+      cell.poolThrottleKnown += 1;
+      if (o.pool_kind != null) cell.poolThrottleHits += 1;
+    }
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -622,6 +684,7 @@ export function evaluateShadowPolicy(
       launch_known: c.launchKnown, launch_fail_rate: c.launchKnown > 0 ? round4(c.launchFailures / c.launchKnown) : null,
       provider_wall_known: c.providerWallKnown, provider_wall_rate: c.providerWallKnown > 0 ? round4(c.providerWallHolds / c.providerWallKnown) : null,
       empty_error_known: c.emptyErrorKnown, empty_error_rate: c.emptyErrorKnown > 0 ? round4(c.emptyErrorCount / c.emptyErrorKnown) : null,
+      pool_throttle_known: c.poolThrottleKnown, pool_throttle_rate: c.poolThrottleKnown > 0 ? round4(c.poolThrottleHits / c.poolThrottleKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -1157,6 +1220,59 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['empty_error_preference', 'no_escalation']
         : winners.length > 1 ? ['top_empty_error_tie'] : ['live_empty_error_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === POOL_THROTTLE_RATE_SHADOW_POLICY) {
+    // pool-throttle-rate ranks the same eligible candidates by the
+    // recorded slot-throttle rate over each lane's run-evidenced
+    // cohort outcomes in this (repo, work_class) — pool_kind-
+    // carrying outcomes over the outcomes whose retained window
+    // records the job ran (claimed, a surviving provider-wall hold
+    // receipt or a pool receipt itself — the ratelimited() scan's
+    // detection-time proof it only writes for a launched job's
+    // error-log tail). This is the scan-time provider-pressure
+    // signal provider-wall-rate cannot isolate: that policy counts
+    // only the confirmed autobackoff_hold walls the dispatcher
+    // already reacted to, while this counts every throttle
+    // detection the per-tick ratelimited() scan recorded — the
+    // recovered runs that never earned a hold, the in-flight runs
+    // mid-detection, and the finished runs whose finish row never
+    // recorded pool_error all carry the same `pool` receipt. The
+    // outcome fold already joins each job's standing pool receipt
+    // onto RouterOutcome (pool_kind/pool_mem_free_pct/
+    // pool_swap_gb) and pool-throttle-outcomes.ts already folds
+    // the same receipts per (state, cohort) as advisory context;
+    // nothing routes on them. Throttles are correlational cohort
+    // evidence, never a causal claim — a lane whose runs hit a
+    // provider-side quota pool or a fleet-wide capacity squeeze
+    // reads its recorded rate, and a shared throttle hits every
+    // lane alike. A lane is evidenced only when at least minSupport
+    // of its cohort outcomes carry recorded run evidence; lanes
+    // below that bar stay unranked — unknown throttle behavior is
+    // never scored as clean or throttled. The lowest recorded rate
+    // wins, live keeps ties, and a disagreement means an evidenced
+    // lane strictly undercut the live lane's recorded slot
+    // throttles. 'supported' requires at least one eligible lane
+    // reaching the evidence bar — anything less is the same honest
+    // absence the sibling policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.pool_throttle_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_pool_throttle_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.pool_throttle_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['pool_throttle_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_pool_throttle_tie'] : ['live_pool_throttle_best'],
       lane_stats: laneStats,
     };
   }

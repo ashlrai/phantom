@@ -224,7 +224,8 @@ describe('shadowPolicyEvidenceBacklogItems', () => {
     // tune-weights, class-failure-avoidance, ci-first-pass,
     // wall-time-per-merge, review-acceptance, merge-latency,
     // empty-finish-rate, merge-queue-friction, review-load,
-    // launch-failure-rate, provider-wall-rate and empty-error-rate:
+    // launch-failure-rate, provider-wall-rate, empty-error-rate and
+    // pool-throttle-rate:
     // MIN_PAIRS resolved pairs each, enough disagreed to clear
     // MIN_DISAGREED — over both bars.
     const pairs = SHADOW_POLICY_EVIDENCE_MIN_PAIRS;
@@ -241,11 +242,12 @@ describe('shadowPolicyEvidenceBacklogItems', () => {
       ...evidenceRun('launch-failure-rate', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 9, 'RQ-F'),
       ...evidenceRun('provider-wall-rate', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 10, 'RQ-P'),
       ...evidenceRun('empty-error-rate', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 11, 'RQ-X'),
+      ...evidenceRun('pool-throttle-rate', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 12, 'RQ-Y'),
     ];
-    const jobs = { ...allGood(pairs, 'RQ-T'), ...allGood(pairs, 'RQ-C'), ...allGood(pairs, 'RQ-I'), ...allGood(pairs, 'RQ-W'), ...allGood(pairs, 'RQ-R'), ...allGood(pairs, 'RQ-M'), ...allGood(pairs, 'RQ-E'), ...allGood(pairs, 'RQ-Q'), ...allGood(pairs, 'RQ-L'), ...allGood(pairs, 'RQ-F'), ...allGood(pairs, 'RQ-P'), ...allGood(pairs, 'RQ-X') };
+    const jobs = { ...allGood(pairs, 'RQ-T'), ...allGood(pairs, 'RQ-C'), ...allGood(pairs, 'RQ-I'), ...allGood(pairs, 'RQ-W'), ...allGood(pairs, 'RQ-R'), ...allGood(pairs, 'RQ-M'), ...allGood(pairs, 'RQ-E'), ...allGood(pairs, 'RQ-Q'), ...allGood(pairs, 'RQ-L'), ...allGood(pairs, 'RQ-F'), ...allGood(pairs, 'RQ-P'), ...allGood(pairs, 'RQ-X'), ...allGood(pairs, 'RQ-Y') };
     const dir = await runsDir('runs-both', { shadow, jobs: outcomeRows(jobs) });
     const items = await shadowPolicyEvidenceBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
-    expect(items).toHaveLength(12);
+    expect(items).toHaveLength(13);
     for (const item of items) {
       expect(validBacklogItem(item)).not.toBeNull();
       expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'route-shadow' });
@@ -267,6 +269,7 @@ describe('shadowPolicyEvidenceBacklogItems', () => {
     const lf = items.find((i) => i.title.includes("'launch-failure-rate'"))!;
     const pw = items.find((i) => i.title.includes("'provider-wall-rate'"))!;
     const ee = items.find((i) => i.title.includes("'empty-error-rate'"))!;
+    const pt = items.find((i) => i.title.includes("'pool-throttle-rate'"))!;
     expect(tw.prompt).toContain('8 resolved record');
     expect(tw.prompt).toContain('6 disagreed');
     expect(cfa.prompt).toContain('3 disagreed');
@@ -280,6 +283,7 @@ describe('shadowPolicyEvidenceBacklogItems', () => {
     expect(lf.prompt).toContain('launch-failure rate');
     expect(pw.prompt).toContain('provider-wall rate');
     expect(ee.prompt).toContain('empty-error rate');
+    expect(pt.prompt).toContain('slot-throttle rate');
     // Stable ids: a refresh re-derives the same item, never a twin.
     const again = await shadowPolicyEvidenceBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
     expect(again.map((i) => i.id).sort()).toEqual(items.map((i) => i.id).sort());
