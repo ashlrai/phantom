@@ -9924,12 +9924,25 @@ notes, bundle lines) before the outcome — and `launchVerdictLine(text)`
 extracts it. `since` is ISO or null when not known. `unblock` is one plain
 sentence; an unrecognized reason passes its raw verdict line through as
 `reason` with `unblock: "unknown"`. A null `metricsTail` leaves the finish
-and publish kinds unlisted. `readFleetRunsDirState` reads the newest
+and publish kinds unlisted. `heldSourceState(state)` folds the runs-dir
+read's `sourceState`/`sources.status`/`sources.metrics` into the held
+verdict and `heldEmptyLine(sourceState)` is the honest empty-read line;
+`formatNotRunning(rows, sourceState?)` defaults to 'healthy'.
+`readFleetRunsDirState` reads the newest
 500 launch records from the last 7 days and returns the list as `notRunning`
 (empty for a missing directory). `phm fleet held [--json]` prints it
-(`fleet.held.v1`: `{ schema, generatedAt, count, total, items }`; `count` is
+(`fleet.held.v1`: `{ schema, generatedAt, sourceState, count, total, items }`;
+`count` is
 the listed rows after the filters, `total` the fold's rows before them, so a
-filtered read never passes its slice off as the whole list; exit 0 when read,
+filtered read never passes its slice off as the whole list; `sourceState` is
+the read's own verdict — `heldSourceState` maps the runs-dir read the same way
+the unified inbox's fleet-held source does: `missing` a verified-absent runs
+dir, `degraded` a read whose status or metrics source is not `healthy` (the
+lane roster and finish/publish evidence feed only part of the fold, so listed
+rows are a floor), `healthy` the full read — and text and `--frame` output name
+that verdict instead of passing an absent or partial read off as a clean
+bill; usage and read failures answer `--json` with the
+`{ schema, readOnly, error }` envelope; exit 0 when read,
 1 when the read fails, 2 for bad arguments), `GET /api/verse/fleet/runs` carries
 it as the additive `notRunning` field, and the desktop Fleet hub shows it first
 as "Not actually running" when it is not empty.
@@ -9949,7 +9962,8 @@ case-insensitive needle over the row's `job_or_lane`, `kind`, `reason` and
 `since` stamp — a null or unparseable stamp never satisfies a bounded read.
 `phm fleet held --frame <cli>` prints the filtered read as one bounded block
 under BEGIN/END UNTRUSTED FLEET HELD markers with an honest shown-of-total
-head; `--json` carries it as `framed` beside the report.
+head; the block's `sourceState` carries the same verdict into the empty line
+and a partial-read head note; `--json` carries it as `framed` beside the report.
 
 `src/web-ui/routes/verse/panes/pane-presence.ts` exposes `hasRegisteredPane(id)`,
 `subscribeRegisteredPaneIds(listener)` (returns an unsubscribe function), and
