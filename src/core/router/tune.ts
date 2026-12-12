@@ -1897,9 +1897,9 @@ function foldRouteDecisions(text: string): { decisions: Map<string, RouteDecisio
  * the class-failure-avoidance policy's advisory verdict on the same
  * route request the live lane answered (other registered policies'
  * records never join this block). `disagreed` is the sibling
- * report's recomputed verdict (live_lane !== shadow_lane), never the
- * stored flag; `shadow_lane` keeps only route-id-shaped labels so the
- * cohort tally never grows an unbounded cell.
+ * report's recomputed verdict (both lanes recorded and differing),
+ * never the stored flag; `shadow_lane` keeps only route-id-shaped
+ * labels so the cohort tally never grows an unbounded cell.
  */
 interface RouteShadowEval {
   disagreed: boolean;
@@ -1943,7 +1943,10 @@ function foldRouteShadow(text: string): { evals: Map<string, RouteShadowEval>; r
     const shadowLane = row['shadow_lane'];
     if ((live !== null && typeof live !== 'string') || (shadowLane !== null && typeof shadowLane !== 'string')) continue;
     evals.set(job, {
-      disagreed: live !== shadowLane,
+      // The sibling report's recomputed verdict: both lanes recorded and
+      // differing. A no_candidates row's null shadow_lane is absent
+      // evidence — the policy formed no pick — never a reroute claim.
+      disagreed: live !== null && shadowLane !== null && live !== shadowLane,
       support_status: support,
       shadow_lane: typeof shadowLane === 'string' && routeIdSchema.safeParse(shadowLane).success ? shadowLane : null,
       repo,

@@ -2591,6 +2591,37 @@ describe('phm router tune', () => {
     expect(byLane['lane-a']!.weight).not.toBeNull();
   });
 
+  it('does not count a no_candidates shadow row with a recorded live pick as disagreed', async () => {
+    // a2's evaluation carried the live pick but found no eligible lane at
+    // evaluation time — shadow_lane null is absent evidence (the writer
+    // stores disagreed:false), not "the replay would have rerouted this
+    // work". The cohort tally applies the sibling report's both-lanes
+    // disagreement rule.
+    const jobs = [
+      job('a1', 'lane-a', true),
+      job('a2', 'lane-a', true),
+    ].join('\n');
+    const shadow = [
+      shadowEval('a1', { live_lane: 'lane-a', shadow_lane: 'lane-b', disagreed: true }),
+      shadowEval('a2', { live_lane: 'lane-a', shadow_lane: null, disagreed: false,
+        support_status: 'no_candidates', reason_codes: ['no_candidates'] }),
+    ].join('\n');
+    const root = runsDir(jobs, undefined, shadow);
+    const report = await tuneRouterWeights({ runsDir: root, minSample: 1, maxShift: 0.5, now: NOW });
+    const byLane = Object.fromEntries(report.cohorts.map((c) => [c.lane, c]));
+    expect(byLane['lane-a']).toMatchObject({
+      shadow_known: 2,
+      shadow: {
+        supported: 1, disagreed: 1,
+        lanes: [{ lane: 'lane-b', jobs: 1 }],
+        statuses: [
+          { status: 'no_candidates', jobs: 1 },
+          { status: 'supported', jobs: 1 },
+        ],
+      },
+    });
+  });
+
   it('scopes route_shadow coverage and cohort tallies to the class-failure-avoidance policy', async () => {
     // The shadow journal now carries a second registered policy
     // (tune-weights) replaying router tune --apply proposals. Its records
