@@ -108,7 +108,14 @@ export async function cmdFleetLaneIdle(
   }
   // Every sibling lane report names the refused shape on stderr; a silent
   // exit 2 leaves a first-run operator or agent guessing which flag broke.
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) { console.error(usage); return 2; }
+  // Under --json the refusal also answers with the same typed envelope the
+  // status-read failure below emits, never bare usage text on stdout.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.lane-idle.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage);
+    return 2;
+  };
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) return usageFail();
   const statusPath = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json');
   // The whole report is this one read, so its failure is classified like the
   // sibling lane reports (starved, lane-starve, launchable, ...): missing

@@ -8,13 +8,20 @@ const labels = { creation_to_queue: 'creation to queue', queue_to_merge: 'queue 
 
 export async function cmdFleetQueueAge(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
+  // A refused invocation or unreadable events file answers --json with the
+  // report's own schema'd error envelope, never bare text a parser cannot read.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.queue-age.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage);
+    return 2;
+  };
   let path: string | undefined, json = false;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json' && !json) json = true;
     else if (args[i] === '--events' && !path && args[i + 1] && !args[i + 1]!.startsWith('-')) path = args[++i];
-    else { console.error(usage); return 2; }
+    else return usageFail();
   }
-  if (!path) { console.error(usage); return 2; }
+  if (!path) return usageFail();
   try {
     const input: unknown = JSON.parse(await readFile(path, 'utf8'));
     if (!validQueueAgeEvents(input)) throw new Error('Invalid events');
@@ -28,5 +35,9 @@ export async function cmdFleetQueueAge(args: string[]): Promise<number> {
       }
     }
     return 0;
-  } catch { console.error('error: unable to read valid PR events; use --help for the format'); return 1; }
+  } catch {
+    if (json) console.log(JSON.stringify({ schema: 'fleet.queue-age.v1', readOnly: true, error: 'unable to read valid PR events; use --help for the format' }));
+    else console.error('error: unable to read valid PR events; use --help for the format');
+    return 1;
+  }
 }
