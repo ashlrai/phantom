@@ -2684,6 +2684,21 @@ export async function cmdFleet(args: string[], loaders: Readonly<Record<string, 
   if (spec) {
     const bad = rejectUnknownOptions(rest, spec.allowed);
     if (bad) {
+      // A --json verb answers the usage refusal with the standard command
+      // envelope on stdout — {schemaVersion, command, readOnly,
+      // error:{code,message,fix}} — the same shape node, org, fleet-usage,
+      // supply and capacity print, so a --json consumer never parses prose
+      // on stderr for the verdict. --json is read off raw argv because the
+      // failing token can precede it, and only verbs whose spec accepts
+      // --json take this path: every one is a read-only report, so the
+      // envelope carries readOnly; init keeps the text refusal (it has no
+      // --json mode, so --json is itself the rejected option there).
+      if (rest.includes('--json') && spec.allowed.flags?.includes('--json')) {
+        console.log(JSON.stringify({ schemaVersion: 1, command: sub, readOnly: true,
+          error: { code: 'usage', message: `fleet ${sub}: ${bad.message}\nusage: ${spec.usage}`,
+            fix: `Run: phm fleet ${sub} --help` } }));
+        return 2;
+      }
       process.stderr.write(red('error: ') + `fleet ${sub}: ${bad.message}\n`);
       process.stderr.write(`usage: ${spec.usage}\n`);
       return 2;
