@@ -259,8 +259,8 @@ export async function collectLoop(readers: LoopReaders, shareConfig: BetsShareCo
     feedback_loop_minutes: feedbackLoop(jobs, m2i, LOOP_REPO, installed?.installedAt ?? null),
     cost_per_merged_pr: latestCost(costText, now),
     lanes, capacity_per_node: capacity, resources,
-    bets: folded ? { ...betsCounts(folded.bets), active: folded.bets.filter(b => b.status === 'launched').map(b => b.id) }
-      : { launched: 0, kept: 0, killed: 0, active: [] },
+    bets: folded === null ? missing('metrics/bets.jsonl unreadable or absent: bet ledger not folded')
+      : { ...betsCounts(folded.bets), active: folded.bets.filter(b => b.status === 'launched').map(b => b.id) },
   };
   // A truncated ready.tsv parse counts only a prefix — the bet-row count is unknown, not partial.
   const readyBetParse = readyText === null ? null : parseReadyRowsReport(readyText);

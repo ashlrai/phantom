@@ -237,6 +237,11 @@ function fakeReaders(runsDir: string, over: Partial<LoopReaders> = {}): LoopRead
     'queue/ready.tsv': 'RQ-BET-ONE\tphantom\tclaude\twork\t/p\nRQ-X\tphantom\tclaude\tbet:frontier\t/p\nRQ-Y\tphantom\tclaude\twork\t/p\n',
     'queue/concurrency.json': J({ schema: 'dispatchd.concurrency.v1', cap: 24 }),
     'metrics/growth-cost-hourly.jsonl': J({ ts: iso(30), costPerMergedPrUsd: 3 }),
+    'metrics/bets.jsonl': [
+      J({ schema: 'bets.ledger.v1', event: 'launch', ts: iso(200), bet: { id: 'RQ-BET-ONE', hypothesis: 'double merges', metric: 'merges_per_hour.6h', direction: 'up', baseline: 1, minDelta: 0, launchedAt: iso(200), budget: { maxLaneHours: 2, maxCycles: 3 }, killCriterion: 'over budget' } }),
+      J({ schema: 'bets.ledger.v1', event: 'score', ts: iso(100), decision: { id: 'RQ-BET-ONE', decision: 'kept', reason: 'kept: moved', cycle: 1, numbers: { value: 2, laneHours: 1, merged: 1, jobs: 1, baseline: 1, delta: 1, moved: true, overBudget: false, maxLaneHours: 2, maxCycles: 3 } } }),
+      J({ schema: 'bets.ledger.v1', event: 'launch', ts: iso(90), bet: { id: 'RQ-BET-TWO', hypothesis: 'free slots', metric: 'spare_slots', direction: 'up', baseline: null, minDelta: 0, launchedAt: iso(90), budget: { maxLaneHours: 1, maxCycles: 2 }, killCriterion: 'over budget' } }),
+    ].join('\n'),
   };
   return {
     runsDir, now: () => T0,
@@ -273,6 +278,7 @@ describe('collectLoop and writeLoop', () => {
     expect(r.resources.find(x => x.resource === 'dot')).toMatchObject({ measured: true, detail: { tasks: 2, pending: 1, done: 1, failed: 0 } });
     expect(r.resources.find(x => x.resource === 'instinct')).toMatchObject({ detail: { tasks: 0 } });
     expect(r.resources.find(x => x.resource === 'grok')).toMatchObject({ kind: 'lane', measured: false });
+    expect(r.bets).toMatchObject({ launched: 2, kept: 1, killed: 0, active: ['RQ-BET-TWO'] });
     expect(c.share).toMatchObject({ freeSlots: 16, reserved: 1, readyBetRows: 2, usable: 1 });
     expect(c.hints.lanes[0]!.lane).toBe('claude');
     expect(c.hints.loop_wait).toEqual({ headline: c.stages.headline, slowest: c.stages.slowest, since: c.stages.since, jobs_truncated: c.stages.jobs_truncated });
@@ -286,6 +292,8 @@ describe('collectLoop and writeLoop', () => {
         : path.endsWith('bets.jsonl') ? { text: '', truncated: true } : null,
     }));
     expect(c.report.truncated_sources).toEqual(['metrics/jobs.jsonl', 'metrics/bets.jsonl']);
+    // A readable but empty bets ledger is a real zero, distinct from an unreadable one.
+    expect(c.report.bets).toMatchObject({ launched: 0, kept: 0, killed: 0, active: [] });
     expect(c.stages.jobs_truncated).toBe(true);
     expect(loopStagesText(c.stages).join('\n')).toContain('tail was cut');
   });
@@ -293,7 +301,7 @@ describe('collectLoop and writeLoop', () => {
     const runs = mkdtempSync(join(tmpdir(), 'loop-empty-'));
     const c = await collectLoop({ ...fakeReaders(runs), readText: async () => null, gh: async () => null, installed: async () => null, nodes: () => null, peerTasks: async () => null });
     const r = c.report;
-    for (const v of [r.throughput, r.idea_to_merged_minutes, r.merged_to_installed_minutes, r.feedback_loop_minutes, r.cost_per_merged_pr]) expect(isMissing(v)).toBe(true);
+    for (const v of [r.throughput, r.idea_to_merged_minutes, r.merged_to_installed_minutes, r.feedback_loop_minutes, r.cost_per_merged_pr, r.bets]) expect(isMissing(v)).toBe(true);
     expect(r.capacity_per_node).toHaveLength(1);
     expect(isMissing(r.capacity_per_node[0]!.spare)).toBe(true);
     expect(r.resources.filter(x => x.kind === 'peer').every(x => !x.measured)).toBe(true);
@@ -314,7 +322,7 @@ describe('collectLoop and writeLoop', () => {
     expect(JSON.parse(readFileSync(w.hints, 'utf8')).loop_wait.headline).toBe(c.stages.headline);
     expect(JSON.parse(readFileSync(w.share, 'utf8'))).toMatchObject({ schema: 'bets.share.v1', at: iso(0) });
     const morning = JSON.parse(readFileSync(join(runs, 'reports', `morning-${day}.json`), 'utf8'));
-    expect(morning).toMatchObject({ headline: 'keep me', cost_per_merged_pr: 3, feedback_loop_minutes: 280, bets: { launched: 0 } });
+    expect(morning).toMatchObject({ headline: 'keep me', cost_per_merged_pr: 3, feedback_loop_minutes: 280, bets: { launched: 2, kept: 1, killed: 0 } });
   });
   it('leaves a corrupt morning file untouched', async () => {
     const runs = mkdtempSync(join(tmpdir(), 'loop-corrupt-'));
