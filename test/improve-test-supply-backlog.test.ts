@@ -58,11 +58,12 @@ describe('testSupplyBacklogItems', () => {
     expect(item.prompt).toContain('generateTestSupply');
     expect(item.prompt).toContain('fleet test-supply');
     // One producer now exists (--emit-candidates) and a scheduled
-    // dry-run consumer (the test-supply-probe job) — the other evidence
-    // classes and an apply-time consumer are still missing.
+    // consumer (the test-supply-probe job) whose apply half is opt-in —
+    // the other evidence classes are still missing and unattended apply
+    // stays an explicit owner arming (foundry.testSupplyApply).
     expect(item.prompt).toContain('emit-candidates');
     expect(item.prompt).toContain('test-supply-probe');
-    expect(item.prompt).toContain('apply-time consumer');
+    expect(item.prompt).toContain('testSupplyApply');
     expect(item.prompt).toContain('no-change');
   });
 

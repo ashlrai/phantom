@@ -1475,7 +1475,7 @@ function runNodeBridgeChild(signal: AbortSignal): Promise<Record<string, unknown
  * phase settles degraded. Journaling is best-effort: a journal problem
  * never surfaces as a pass failure.
  */
-async function runTestSupplyProbeTick(signal: AbortSignal): Promise<unknown> {
+async function runTestSupplyProbeTick(signal: AbortSignal, opts: { apply?: boolean } = {}): Promise<unknown> {
   const { TEST_SUPPLY_PROBE_MIN_INTERVAL_MS, appendTestSupplyProbePass, appendTestSupplyProbePassError, latestTestSupplyProbeScanMs } =
     await import('../improve/test-supply-probe-pass-journal.js');
   const journalError = (detail: string): void => {
@@ -1522,6 +1522,11 @@ async function runTestSupplyProbeTick(signal: AbortSignal): Promise<unknown> {
   if (runsDirEnv !== undefined && runsDirEnv.startsWith('/') && !runsDirEnv.includes('\0')) {
     childEnv['ASHLR_RUNS_DIR'] = runsDirEnv;
   }
+  // foundry.testSupplyApply arms the probe's write half for this spawn
+  // only: the same pass that dry-runs the plan persists its minted lines
+  // under the queue lock. Default off — queue writes spend dispatch
+  // capacity, so unattended apply stays an explicit owner arming.
+  if (opts.apply === true) childEnv['ASHLR_TEST_SUPPLY_APPLY'] = '1';
   let text: string;
   try {
     text = await new Promise<string>((resolveChild, rejectChild) => {
@@ -6076,15 +6081,19 @@ export async function tick(
           `retro-sweep-sync: ${result.state}`);
       }, { deadlineMs: TICK_PHASE_RETRO_SWEEP_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Scheduled consumer for the test-supply gate: run the supply
-      // probe's dry-run half (checkout inventory + bounded queue read +
-      // planTestSupply preview) on the self-improvement cadence, in a
-      // child process because the synchronous scan is multi-second.
-      // Self-throttles to one scan per day against its own pass
-      // journal; every pass journals a row — 'fresh' heartbeats
-      // included — so recurring scan/queue failures become backlog
-      // evidence via testSupplyProbePassBacklogItems.
+      // probe (checkout inventory + bounded queue read + planTestSupply)
+      // on the self-improvement cadence, in a child process because the
+      // synchronous scan is multi-second. Self-throttles to one scan per
+      // day against its own pass journal; every pass journals a row —
+      // 'fresh' heartbeats included — so recurring scan/queue failures
+      // become backlog evidence via testSupplyProbePassBacklogItems.
+      // foundry.testSupplyApply (default off) arms the apply half: the
+      // same pass persists its minted RQ-TESTSUPPLY- lines under the
+      // queue lock — queue writes spend dispatch capacity, so unattended
+      // apply stays an explicit owner arming, never a silent spend.
+      const testSupplyApplyArmed = liveCfg.foundry?.testSupplyApply === true;
       launchOffTickJob('test-supply-probe', async signal => {
-        return runTestSupplyProbeTick(signal);
+        return runTestSupplyProbeTick(signal, { apply: testSupplyApplyArmed });
       }, { deadlineMs: TICK_PHASE_TEST_SUPPLY_PROBE_MS, parentSignal: opts.signal, log: phaseLog });
     } else {
       await runPhase('reflection', TICK_PHASE_REFLECTION_MS, run);

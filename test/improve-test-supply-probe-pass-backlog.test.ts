@@ -181,6 +181,29 @@ describe('testSupplyProbePassBacklogItems', () => {
     expect(items[0]!.prompt).toContain('truncated');
   });
 
+  it('emits an apply item naming the armed apply verdict', async () => {
+    const row = (at: string, applyState: string) => JSON.stringify({
+      v: 1, at, state: 'degraded', scanned: true,
+      signals: [`apply-${applyState}`], detail: `aState=${applyState}`,
+      supply: {
+        filesScanned: 10, filesSkipped: 0, cases: 50, todos: 4, todoFiles: 1,
+        truncatedFiles: false, truncatedBytes: false, queueState: 'read',
+        batches: 1, applyState,
+      },
+    });
+    await writeRaw([
+      row('2026-12-10T08:00:00.000Z', 'failed'),
+      row('2026-12-09T08:00:00.000Z', 'failed'),
+      row('2026-12-08T08:00:00.000Z', 'failed'),
+    ]);
+    const items = await testSupplyProbePassBacklogItems(base());
+    expect(items).toHaveLength(1);
+    expect(items[0]!.id).toContain('test-supply-probe-apply-failed-');
+    expect(items[0]!.prompt).toContain('testSupplyApply');
+    expect(items[0]!.prompt).toContain('restockTestQueue');
+    expect(validBacklogItem(items[0]!)).not.toBeNull();
+  });
+
   it('counts malformed rows as skipped, never guessed', async () => {
     await writeRaw([
       '{"v":1,"at":"2026-12-10T08:00:00.000Z","state":"ok","scanned":false,"signals":[],"detail":"fresh"}',

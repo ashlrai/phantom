@@ -909,8 +909,14 @@ text. `missing` (no fleet checkout) and `fresh` settle `skipped` as
 designed absences, a `queue-dark` pass skips only when the queue is
 genuinely absent and degrades on `unreadable`/`not-file`/`too-large`,
 and `error` or a child that never reported journals `pass-error` and
-degrades. Recurring adverse rows (`pass-error`, `src-queue-<state>`,
-`src-candidates-<state>`, `scan-truncated`) fold into `improve discover` through
+degrades. While `foundry.testSupplyApply === true` the daemon arms the
+apply half — it passes `ASHLR_TEST_SUPPLY_APPLY=1` to the child and the
+same pass that minted batches persists them through `restockTestQueue`
+under the shared research-digest queue lock, the outcome riding the
+supply block as `applyState`/`applied`; unset (the default) the pass
+writes nothing. Recurring adverse rows (`pass-error`, `src-queue-<state>`,
+`src-candidates-<state>`, `apply-busy`, `apply-failed`, `scan-truncated`)
+fold into `improve discover` through
 `test-supply-probe-pass-backlog.ts` at the sibling feeds' recurring
 bars, and the starvation feed quotes the newest measured supply.
 Inside the same ancillary maintenance, the regression-sentinel block

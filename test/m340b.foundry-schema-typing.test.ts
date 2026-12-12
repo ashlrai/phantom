@@ -75,6 +75,7 @@ const EXPECTED_TYPE_KEYS = [
   // M340b additions:
   'edvVerify', 'ashlrcodeExecutor', 'specContract', 'repoMap',
   'proposalRepair',
+  'testSupplyApply',
 ];
 
 describe('schema/config.schema.json — foundry block (M340b)', () => {

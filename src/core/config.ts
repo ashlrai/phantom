@@ -728,7 +728,7 @@ const KNOWN_FOUNDRY_KEYS: ReadonlySet<string> = new Set([
   'scanDependencyBumps', 'scanDeps', 'scanHygiene', 'scanLint', 'scanTodos',
   'selfHeal', 'selfImprove', 'simpleConductor', 'skillLibrary', 'specContract',
   'stallIdleMs', 'strategistModel', 'subscriptionMaxPercent', 'tasteCritic',
-  'timeoutMs', 'usePhantom', 'verifyToGreen', 'visualGrounding',
+  'testSupplyApply', 'timeoutMs', 'usePhantom', 'verifyToGreen', 'visualGrounding',
 ]);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

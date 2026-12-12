@@ -11427,8 +11427,10 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // cadence, child-process checkout scan throttled to one per day)
   // journals every pass to improve-test-supply-probe.jsonl — 'fresh'
   // heartbeats included — carrying the measured supply tallies the
-  // starvation feed above could never see. This fold turns recurring
-  // adverse signals (pass-error, src-queue-<state>, scan-truncated)
+  // starvation feed above could never see, plus the armed apply
+  // half's outcome while foundry.testSupplyApply is set. This fold
+  // turns recurring adverse signals (pass-error, src-queue-<state>,
+  // src-candidates-<state>, apply-busy, apply-failed, scan-truncated)
   // into backlog items while they are still occurring; a recovered
   // condition stops re-adding on its own. Missing journal is a clean
   // empty source (the writer creates it lazily); only the fleet's own

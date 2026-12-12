@@ -28,26 +28,50 @@
  * rows, and journals each pass through
  * src/core/improve/test-supply-probe-pass-journal.ts.
  *
+ * The apply half is opt-in: docs/TEST-SUPPLY.md names the missing
+ * apply-time consumer — nothing turned a reviewed plan into queued
+ * RQ-TESTSUPPLY- lines unattended. When the caller passes
+ * `apply: true` (the daemon arms it only while
+ * `foundry.testSupplyApply === true` — queue writes spend dispatch
+ * capacity, so arming is the owner's decision, never a silent spend)
+ * and the dry-run plan minted at least one batch, the same pass
+ * persists those lines through restockTestQueue inside
+ * researchQueueRewriteTransaction — the reviewed gate's own
+ * caller-owned contract, re-planned on the fresh queue snapshot the
+ * lock hands it so a queue that moved since the preview is never
+ * written against stale evidence. The apply outcome rides the supply
+ * block as `applyState`/`applied` (counts only); a busy lock, an
+ * unwritable queue or a plan that minted nothing is a designed
+ * non-write, never a thrown pass.
+ *
  * Honesty rules:
- *  - Read-only. The checkout is read through inventoryTestCases' bounded
- *    walk; the queue through a bounded regular-file read matching the
- *    gate's 1 MiB contract; nothing is written and no network is
- *    touched. planTestSupply is pure — batches, drops and withheld
- *    groups are tallies, never minted lines.
+ *  - Read-only unless armed. With `apply` unset the checkout is read
+ *    through inventoryTestCases' bounded walk, the queue through a
+ *    bounded regular-file read matching the gate's 1 MiB contract and
+ *    nothing is written and no network is touched; planTestSupply is
+ *    pure — batches, drops and withheld groups are tallies, never
+ *    minted lines. Only an armed pass writes, and only the minted
+ *    READY lines restockTestQueue returns.
  *  - Designed absences stay designed. A missing checkout root ('missing')
  *    is a clean empty source — an install without the fleet checkout has
  *    no supply to measure, not a failure. A missing queue ('queue-dark'
  *    with queueState 'missing') means no queue exists to plan against.
  *  - Unknown stays unknown. Plan-derived fields exist only when the queue
  *    read 'read'; a queue in any other state leaves them absent — the
- *    scan tallies still report what the checkout held.
+ *    scan tallies still report what the checkout held. Apply fields
+ *    exist only on an armed pass; `applied` counts persisted lines,
+ *    never a guess.
  *  - Never throws. Every failure path returns state 'error' with bounded
  *    error text; the child entry and the daemon job both rely on that.
+ *    An armed apply that fails reports applyState 'failed'/'busy'
+ *    inside a still-'probed' result — the measurement succeeded, only
+ *    the optional write did not.
  */
 import { constants as fsConstants, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 
+import { researchQueueRewriteTransaction } from '../research/queue.js';
 import {
   defaultTestSupplyCandidatesPath,
   readTestSupplyCandidatesFile,
@@ -58,8 +82,13 @@ import {
   inventoryTestCases,
   type TestCaseInventory,
 } from './test-case-inventory.js';
+import { restockTestQueue } from './restock.js';
 import { defaultTestSupplyQueuePath } from './test-supply-run.js';
-import { planTestSupply, type TestSupplyPlan } from './test-supply.js';
+import {
+  planTestSupply,
+  type TestSupplyCase,
+  type TestSupplyPlan,
+} from './test-supply.js';
 
 /** The queue file bound the gate itself enforces (readResearchFile's 1 MiB default and its queue size limit). */
 export const TEST_SUPPLY_PROBE_MAX_QUEUE_BYTES = 1024 * 1024;
@@ -72,6 +101,19 @@ const MAX_ERROR_CHARS = 200;
 
 /** Queue read verdicts — the states a probe row's supply.queueState carries. */
 export type TestSupplyProbeQueueState = 'read' | 'missing' | 'unreadable' | 'not-file' | 'too-large';
+
+/**
+ * The armed apply half's outcome on a scanned pass. Present only when the
+ * caller armed `apply` — absent means the pass stayed a pure dry-run.
+ *  - 'applied' — restockTestQueue persisted at least one minted READY line.
+ *  - 'empty'   — the plan minted nothing to persist (all withheld, dropped
+ *                or already queued on the fresh in-lock snapshot).
+ *  - 'busy'    — the shared research-digest queue lock was held by another
+ *                writer; this pass persisted nothing and retries next scan.
+ *  - 'failed'  — the apply threw for any other reason (queue vanished or
+ *                became unwritable mid-pass, plan or write error).
+ */
+export type TestSupplyApplyState = 'applied' | 'empty' | 'busy' | 'failed';
 
 /**
  * What one probe pass measured. Present only when the checkout scan ran
@@ -122,6 +164,15 @@ export interface TestSupplyProbeSupply {
   journalCandidates?: number;
   /** Journal lines that failed the row contract — counted, never guessed. */
   journalIgnored?: number;
+  /**
+   * The armed apply half's outcome — present only when the caller passed
+   * `apply: true` on a 'probed' pass (a queue-dark or unarmed pass carries
+   * neither field). 'applied' pairs with `applied` > 0; the other states
+   * persisted nothing.
+   */
+  applyState?: TestSupplyApplyState;
+  /** READY lines restockTestQueue persisted this pass; present only on 'applied'. */
+  applied?: number;
 }
 
 export type TestSupplyProbeState =
@@ -154,6 +205,15 @@ export interface TestSupplyProbeOptions {
   queuePath?: string;
   /** Agent-derived candidates journal the plan folds in (default: defaultTestSupplyCandidatesPath() — the runs dir's metrics/test-supply-candidates.jsonl). */
   candidatesPath?: string;
+  /**
+   * Arm the apply half: on a 'probed' pass whose plan minted at least one
+   * batch, persist the minted READY lines through restockTestQueue under
+   * the shared research-digest queue lock (default false — the pass stays
+   * a pure dry-run and writes nothing). Queue writes spend dispatch
+   * capacity; the daemon arms this only while foundry.testSupplyApply is
+   * true, so unattended apply is always an explicit owner decision.
+   */
+  apply?: boolean;
   /** Home for the default root/queue/candidates resolution (default: os.homedir()). */
   homeDir?: string;
   /** Inventory bound overrides (tests); production uses the module defaults. */
@@ -244,11 +304,47 @@ function planTallies(plan: TestSupplyPlan, queueText: string): Pick<
 }
 
 /**
+ * Persist the plan's minted lines through the reviewed gate's own
+ * caller-owned contract. restockTestQueue re-plans on the fresh queue
+ * snapshot the shared research-digest lock hands it — never the preview
+ * text — so a queue that moved between the probe's read and the lock is
+ * written against current evidence, and already-queued ids withheld on
+ * the fresh snapshot simply mint nothing. A plan that previewed zero
+ * batches short-circuits without taking the lock; a held lock is 'busy'
+ * (another writer owns the queue — retry next scan), any other throw is
+ * 'failed'. Never throws: the probe's measurement already succeeded.
+ */
+async function applyTestSupplyPlan(input: {
+  queuePath: string;
+  candidates: readonly TestSupplyCase[];
+  existing: readonly TestSupplyCase[];
+  plan: TestSupplyPlan;
+}): Promise<{ state: TestSupplyApplyState; applied: number }> {
+  if (input.plan.batches.length === 0) return { state: 'empty', applied: 0 };
+  try {
+    const added = await researchQueueRewriteTransaction(input.queuePath, async queue => {
+      const restocked = restockTestQueue({
+        candidates: input.candidates,
+        existing: input.existing,
+        activeFiles: [],
+        queue,
+      });
+      return { queue: restocked.queue, result: restocked.added.length };
+    });
+    return added > 0 ? { state: 'applied', applied: added } : { state: 'empty', applied: 0 };
+  } catch (err) {
+    return { state: (err as NodeJS.ErrnoException)?.code === 'EEXIST' ? 'busy' : 'failed', applied: 0 };
+  }
+}
+
+/**
  * Scan the checkout and dry-run the supply gate once. Never throws:
  * 'missing' when the root is absent, 'error' on any failure, 'queue-dark'
  * when the scan landed but the queue refused, 'probed' on a full
  * scan+plan. The result carries only tallies — no titles, paths or queue
- * text — so it is safe to journal and print.
+ * text — so it is safe to journal and print. With `apply` armed a
+ * 'probed' pass whose plan minted batches also persists them; the
+ * outcome rides supply.applyState/applied.
  */
 export async function runTestSupplyProbe(opts: TestSupplyProbeOptions = {}): Promise<TestSupplyProbeResult> {
   const home = opts.homeDir ?? homedir();
@@ -297,13 +393,25 @@ export async function runTestSupplyProbe(opts: TestSupplyProbeOptions = {}): Pro
     if (queue.state !== 'read' || queue.text === undefined) {
       return { state: 'queue-dark', root, supply };
     }
+    const candidates = [...inventory.todos, ...journal.cases];
     const plan = planTestSupply({
-      candidates: [...inventory.todos, ...journal.cases],
+      candidates,
       existing: inventory.cases,
       activeFiles: [],
       queue: queue.text,
     });
-    return { state: 'probed', root, supply: { ...supply, ...planTallies(plan, queue.text) } };
+    const probed: TestSupplyProbeSupply = { ...supply, ...planTallies(plan, queue.text) };
+    if (opts.apply === true) {
+      const applied = await applyTestSupplyPlan({
+        queuePath,
+        candidates,
+        existing: inventory.cases,
+        plan,
+      });
+      probed.applyState = applied.state;
+      if (applied.state === 'applied') probed.applied = applied.applied;
+    }
+    return { state: 'probed', root, supply: probed };
   } catch (err) {
     return { state: 'error', root, supply: null, error: boundedError(err) };
   }
@@ -316,9 +424,9 @@ export async function runTestSupplyProbe(opts: TestSupplyProbeOptions = {}): Pro
  * return the result for stdout. Never throws — a catastrophic failure
  * still prints an 'error' result so the parent can journal it.
  */
-export async function runTestSupplyProbeReport(): Promise<TestSupplyProbeResult> {
+export async function runTestSupplyProbeReport(opts: TestSupplyProbeOptions = {}): Promise<TestSupplyProbeResult> {
   try {
-    return await runTestSupplyProbe();
+    return await runTestSupplyProbe(opts);
   } catch (err) {
     return { state: 'error', root: null, supply: null, error: boundedError(err) };
   }
