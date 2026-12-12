@@ -9186,7 +9186,9 @@ heal. An UNKNOWN verdict attempts nothing, a throwing heal reports
 `unavailable` for its row only, the whole call never throws, and claims
 still coordinate without granting execution authority — a released lease
 is simply claimable again. `frameCommsBusPeers(cli, messages)` renders the Locus peers session
-snapshot (`phm comms bus peers --session-id <id> --frame <cli>`) — the
+snapshot (`phm comms bus peers --session-id <id> --frame <cli>` and the
+fleet twin `ashlr fleet bus-peers --session-id <id> --frame <cli>`, which
+serves the identical relay read) — the
 one bus read whose rows are not bus envelopes: the relay's raw inbox
 array, each row its array index and the shared `busBodySummary`/
 `busBodyFallbackSummary` scrubbed one-line summary — through the same
@@ -9196,7 +9198,9 @@ untrusted data in a single block and a peers block can never pass for
 agentnet peer mail, a local bus page, an inbox or a feed; `--json`
 carries it as `framed` beside the full result the same way, the flag
 is refused without `--session-id` — the only mode that returns
-messages — and an unavailable read frames nothing.
+messages — and on the fleet verb also with `--to`, whose confirmed
+delivery receipt carries no snapshot — and an unavailable read frames
+nothing.
 
 `frameLeaderInbox(cli, inbox)` renders `phm leader inbox --frame <cli>`
 under the shared BEGIN/END UNTRUSTED MASON INBOX markers. It includes the
