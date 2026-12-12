@@ -1651,6 +1651,31 @@
  *     like the harness-queue feed's, a missing journal is the honest
  *     empty source, and items emit only for the fleet's own repository
  *     since the journal carries no repo column;
+ *   - the experiment arm-stamp pass journal's recurring adverse
+ *     signals: the {v:1, at, state, signals[], detail} rows the
+ *     daemon's experiment-stamp off-tick job appends to
+ *     <runs>/metrics/improve-experiment-stamp.jsonl for every
+ *     completed syncExperimentStamps pass — the queue/dispatch writer
+ *     that stamps ab=/arm= labels onto router-queue.md lines for the
+ *     verified journal's canary/expanded records, the
+ *     completedPerArm evidence expand requires — until now the whole
+ *     ExperimentStampResult (journal/queue/jobs read states, live
+ *     exposure, plan tallies, apply verdict) was reduced to the tick
+ *     ledger's ok/skipped/degraded record, so a digest-chain failure,
+ *     a degraded source read or an exhausted apply looked identical
+ *     to a healthy pass over an empty queue while live experiments
+ *     starved of cohorts
+ *     (experimentStampPassBacklogItems below). A signal cell
+ *     ('pass-error', 'src-journal-<state>', 'src-queue-<state>',
+ *     'src-jobs-<state>') emits only at three adverse rows across two
+ *     distinct UTC days inside the window with the signal still seen
+ *     inside 24h and no clean pass after it, there is deliberately
+ *     no stall item (the pass launches only while self-improvement is
+ *     armed on the off-tick cadence, so silence is a designed
+ *     absence), a missing journal reads as empty while an unreadable
+ *     one emits the degraded-source item alone, and items emit only
+ *     for the fleet's own repository since the journal describes this
+ *     install's machinery;
  *   - the spawn-proposal journal's recurring all-duplicate cells: the
  *     {v, at, parent, owner, proposed, applied, duplicates} rows
  *     QueueStore.propose (src/core/queue/store.ts) appends to
@@ -4635,6 +4660,7 @@ import { harnessBacklogItems } from './harness-backlog.js';
 import { harnessOutcomeBacklogItems } from './harness-outcome-backlog.js';
 import { harnessQueueBacklogItems } from './harness-queue-backlog.js';
 import { experimentBacklogItems } from './experiment-backlog.js';
+import { experimentStampPassBacklogItems } from './experiment-stamp-pass-backlog.js';
 import { spawnProposalsBacklogItems } from './spawn-proposals-backlog.js';
 import { betAuditBacklogItems } from './bet-audit-backlog.js';
 import { betOutcomeBacklogItems } from './bet-outcome-backlog.js';
@@ -7491,6 +7517,42 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the journal carries no repo
   // column.
   await feed('experimentBacklogItems', () => experimentBacklogItems({ repo }));
+
+  // Experiment arm-stamp pass journal (same runs dir, the
+  // metrics/improve-experiment-stamp.jsonl sibling of the other
+  // pass journals): the daemon's experiment-stamp off-tick job runs
+  // syncExperimentStamps on the self-improvement cadence — the
+  // queue/dispatch writer that turns the verified journal's
+  // canary/expanded records into ab=/arm= labels on router-queue.md
+  // lines, the completedPerArm evidence expand requires. Until
+  // experiment-stamp-pass-journal.ts the pass's whole
+  // ExperimentStampResult — journal/queue/jobs read states, live
+  // exposure, plan tallies, apply verdict — was reduced to the tick
+  // ledger's ok/skipped/degraded record, so a digest-chain failure,
+  // a degraded queue or jobs read, or an apply that exhausted every
+  // ready.lock retry looked identical to a healthy pass over an
+  // empty queue while live experiments starved of cohorts.
+  // appendExperimentStampPass now journals every completed pass —
+  // healthy and designed-absence rows included, so the journal
+  // doubles as the pass's heartbeat — plus 'pass-error' rows for
+  // passes that reported or threw a failure; a signal cell
+  // ('pass-error', 'src-journal-<state>', 'src-queue-<state>',
+  // 'src-jobs-<state>' — the jobs cell only when the pass reached
+  // the jobs read, since the sync's unreached 'error' sentinel is
+  // not ledger evidence) emits only at the recurring bars of three
+  // adverse rows across two distinct UTC days inside the window AND
+  // only while the signal's last sighting sits inside the 24-hour
+  // recency bound with no clean pass after it — a recovered
+  // condition never queues a session. There is deliberately no
+  // stall item: the pass launches only while self-improvement is
+  // armed on the off-tick cadence, so silence is a designed absence
+  // this fold cannot distinguish from a dead daemon, and
+  // experiment-level starvation stays owned by the live-exposure
+  // cell above. A missing journal reads as empty while an
+  // unreadable one emits the degraded-source item alone, and items
+  // emit only for the fleet's own repository since the journal
+  // describes this install's machinery.
+  await feed('experimentStampPassBacklogItems', () => experimentStampPassBacklogItems({ repo }));
 
   // Spawn-proposal journal: the {v, at, parent, owner, proposed,
   // applied, duplicates} rows QueueStore.propose appends to

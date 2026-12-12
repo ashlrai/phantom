@@ -690,7 +690,30 @@ exposure stamps nothing; queue rewrites go through the dispatcher's
 `ready.lock` plus a whole-file before-snapshot check. It is best-effort,
 never throws, and writes only `queue/router-queue.md` under the runs
 dir; `phm improve experiment stamp [--apply] [--json]` runs the same
-pass by hand.
+pass by hand. Every completed pass also journals one bounded row to
+`metrics/improve-experiment-stamp.jsonl`
+(`src/core/improve/experiment-stamp-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the experiment journal's, queue's and jobs ledger's read states, the
+live-exposure count, the plan tallies and the apply verdict; until it
+existed the whole `ExperimentStampResult` was reduced to the tick
+ledger's ok/skipped/degraded record, so a digest-chain failure, a
+degraded source read or an apply that exhausted every `ready.lock`
+retry looked identical to a healthy pass over an empty queue while
+live experiments starved of the cohorts `expand` requires. A dark
+pipeline (a corrupt or unreadable experiment journal that stamps
+nothing, an unreadable queue or jobs ledger, a reported `queue-changed`
+failure or a thrown pass) now leaves recurring adverse rows
+(`pass-error`, `src-journal-<state>`, `src-queue-<state>`,
+`src-jobs-<state>` — the jobs cell emits only when the pass reached
+the jobs read, since the sync's unreached `'error'` sentinel is not
+ledger evidence; `'missing'`/`'not-read'` on the queue and jobs
+sources are designed absences and emit no signal) that
+`experiment-stamp-pass-backlog.ts` folds into `improve discover` —
+three adverse rows across two UTC days, still seen inside 24h with no
+clean pass after. There is no stall item: the job launches only while
+self-improvement is armed on the cadence, so silence is a designed
+absence.
 A `weight-replay-sync` off-tick job on the same `selfImprove` cadence
 folds the same bounded outcome projection `phm eval dataset` uses into a
 router-eval.v1 dataset, replays the learned weight table
