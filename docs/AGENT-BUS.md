@@ -835,19 +835,28 @@ the skipped count instead of claiming a clean absence.
 
 Channel posts are refused unless the sender is a member
 (`phm agents bus channel create|join|leave`). `phm agents bus channel list
-[--agent <handle>] [--frame <cli>]` is the read side: it prints every
+[--agent <handle>] [--contains <text>] [--frame <cli>]` is the read side:
+it prints every
 registry channel with its member handles, creator and creation time, or
-only the channels one resolved identity belongs to — `--frame` wraps the
-same rows and `channels=… source=… agent=…` footer as one bounded block
+only the channels one resolved identity belongs to — `--contains` keeps
+only names carrying the needle as a case-insensitive substring under the
+same bounded `busReadContains` text every bus `--contains` applies,
+matched here against the name since member handles already narrow through
+`--agent`, the two composing conjunctively and the applied needle
+echoing on `ok` so a filtered roster never passes as the whole directory
+— `--frame` wraps the
+same rows and `channels=… source=… agent=… contains=…` footer as one bounded block
 under BEGIN/END UNTRUSTED AGENT BUS CHANNELS markers, the channel
 roster's own markers so it can never pass for a channel transcript or an
 identity card. A missing registry is a verified-empty list
-(`source: missing`), an unreadable one is `unavailable` — never an empty
+(`source: missing`), an unreadable one is `unavailable` and a rejected
+needle `invalid` — never an empty
 list — and membership is a routing label set (who may post), not proof of
 presence or authority. `fleet_agent_channels` (the isolated fleet MCP
-tool) serves the same roster read with the optional `agent` ref as its
-only argument — omitted it lists every registry channel, supplied it
-narrows to the channels that resolved identity belongs to, and an
+tool) serves the same roster read with the optional `agent` ref and
+`contains` name needle as its only arguments — omitted they list every
+registry channel, supplied `agent` narrows to the channels that resolved
+identity belongs to, `contains` to names carrying it, and an
 unregistered ref answers `unknown-agent` — under the identical
 `listBusChannels` validation, so an MCP-connected agent learns which
 rooms exist and who may post in them without shelling out to `phm`; it
@@ -858,8 +867,9 @@ surface — both run the one shared adapter in
 `src/core/agents/bus-channels-mcp.ts`, which the
 `src/mcp/fleet-agent-channels.ts` shim re-exports for the isolated
 fleet server — so a native-MCP agent reads the same channels, sees the
-same `source` provenance, resolved-handle and `unknown-agent`/
-`unavailable` verdicts and never reaches for the isolated fleet server
+same `source` provenance, resolved-handle, applied-needle and
+`unknown-agent`/`unavailable`/`invalid` verdicts and never reaches for
+the isolated fleet server
 or shelling out to `phm`; it likewise accepts no caller root or path and
 never posts, joins, leaves or renames a channel.
 `phm agents bus channel read <name> [--topic <t>]

@@ -563,6 +563,17 @@ describe('phm agents bus (unified)', () => {
     const mine = await run(['channel', 'list', '--agent', 'agent:atlas']);
     expect(mine.json).toMatchObject({ status: 'ok', agent: 'atlas' });
     expect(mine.json.channels.map((c: { name: string }) => c.name)).toEqual(['zeta']);
+    // --contains narrows names case-insensitively, echoes the needle on ok,
+    // composes with --agent and refuses a needle the shared rule rejects.
+    const named = await run(['channel', 'list', '--contains', 'ZET']);
+    expect(named.json).toMatchObject({ status: 'ok', contains: 'zet' });
+    expect(named.json.channels.map((c: { name: string }) => c.name)).toEqual(['zeta']);
+    const mineNamed = await run(['channel', 'list', '--agent', 'nova', '--contains', 'ph']);
+    expect(mineNamed.json).toMatchObject({ status: 'ok', agent: 'nova', contains: 'ph' });
+    expect(mineNamed.json.channels.map((c: { name: string }) => c.name)).toEqual(['alpha']);
+    const missed = await run(['channel', 'list', '--contains', 'zzz']);
+    expect(missed.json).toMatchObject({ status: 'ok', contains: 'zzz', channels: [] });
+    expect(await run(['channel', 'list', '--contains', '   '])).toMatchObject({ code: 1, json: { status: 'invalid' } });
     expect(await run(['channel', 'list', '--agent', 'ghost'])).toMatchObject({ code: 1, json: { status: 'unknown-agent' } });
     expect(await run(['channel', 'list', 'extra'])).toMatchObject({ code: 2 });
     // Human output prints members, creator and the honest source footer.
@@ -570,6 +581,9 @@ describe('phm agents bus (unified)', () => {
     expect(await runAgentsBusUnified(['channel', 'list', '--root', root], t => text.push(t), () => {}, {})).toBe(0);
     expect(text.join('\n')).toContain('#zeta  members=atlas,nova  createdBy=atlas');
     expect(text.join('\n')).toContain('channels=2 source=available');
+    const namedText: string[] = [];
+    expect(await runAgentsBusUnified(['channel', 'list', '--root', root, '--contains', 'zet'], t => namedText.push(t), () => {}, {})).toBe(0);
+    expect(namedText.join('\n')).toContain('channels=1 source=available contains=zet');
   });
 
   it('reads a channel transcript with topic and sender filters', async () => {

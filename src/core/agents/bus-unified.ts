@@ -2479,17 +2479,28 @@ export interface ChannelListEntry {
   members: string[];
 }
 export type ChannelList =
-  | { status: 'ok'; source: 'missing' | 'available'; agent: string | null; channels: ChannelListEntry[] } |
-  { status: 'unknown-agent' | 'unavailable'; reason: string };
+  | { status: 'ok'; source: 'missing' | 'available'; agent: string | null; channels: ChannelListEntry[]; contains?: string }
+  | { status: 'unknown-agent' | 'unavailable' | 'invalid'; reason: string };
 
 /**
  * Channel discovery for the unified bus: every registry channel, or only the
- * channels one resolved identity belongs to. A missing registry is a
- * verified-empty list (`source: 'missing'`), never an error; an unreadable one
- * is `unavailable`, not empty. Membership says who may post — it is not proof
- * of presence, attention or authority.
+ * channels one resolved identity belongs to, optionally narrowed to names
+ * carrying a `--contains` needle. A missing registry is a verified-empty
+ * list (`source: 'missing'`), never an error; an unreadable one is
+ * `unavailable`, not empty. Membership says who may post — it is not proof
+ * of presence, attention or authority. `contains` is the raw filter text
+ * every bus read shares: `busReadContains` normalizes it and a value it
+ * rejects answers `invalid`, while the normalized needle keeps only
+ * channels whose name carries it as a case-insensitive substring — names
+ * are the roster's only free text, member handles already narrowing
+ * through `agent`. The `ok` result echoes the applied needle so a filtered
+ * roster never passes as the whole directory.
  */
-export function listBusChannels(agent: string | undefined, options: UnifiedBusOptions = {}): ChannelList {
+export function listBusChannels(agent: string | undefined, options: UnifiedBusOptions = {}, contains?: string): ChannelList {
+  const containsNeedle = busReadContains(contains);
+  if (containsNeedle === null) {
+    return { status: 'invalid', reason: 'Invalid contains filter.' };
+  }
   const read = readAgentRegistry(options);
   if (read.status !== 'ok') return { status: 'unavailable', reason: read.reason };
   let handle: string | null = null;
@@ -2500,10 +2511,12 @@ export function listBusChannels(agent: string | undefined, options: UnifiedBusOp
   }
   const channels = read.registry.channels
     .filter(channel => handle === null || channel.members.includes(handle))
+    .filter(channel => containsNeedle === undefined || channel.name.includes(containsNeedle))
     .map(channel => ({ name: channel.name, createdBy: channel.createdBy, createdAt: channel.createdAt,
       members: [...channel.members] }))
     .sort((a, b) => a.name.localeCompare(b.name));
-  return { status: 'ok', source: read.source, agent: handle, channels };
+  return { status: 'ok', source: read.source, agent: handle, channels,
+    ...(containsNeedle === undefined ? {} : { contains: containsNeedle }) };
 }
 
 export interface ChannelReadMessage {

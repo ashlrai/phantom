@@ -150,6 +150,32 @@ describe('channel listing', () => {
     writeFileSync(join(options.root!, 'agent-identities', 'registry.json'), '{broken');
     expect(listBusChannels(undefined, options).status).toBe('unavailable');
   });
+
+  it('narrows the roster to channel names carrying the contains needle', () => {
+    const options = setup();
+    register(options, 'atlas', 'nova', 'orion');
+    createAgentChannel({ name: 'zeta', createdBy: 'atlas', members: ['nova'] }, options);
+    createAgentChannel({ name: 'alpha', createdBy: 'nova' }, options);
+    createAgentChannel({ name: 'ops-alerts', createdBy: 'atlas' }, options);
+    // Case-insensitive substring on the name; the applied needle echoes on ok.
+    const hits = listBusChannels(undefined, options, 'ALERT');
+    expect(hits).toMatchObject({ status: 'ok', contains: 'alert' });
+    if (hits.status !== 'ok') throw new Error('unreadable');
+    expect(hits.channels.map(c => c.name)).toEqual(['ops-alerts']);
+    // The needle composes conjunctively with --agent membership.
+    const mine = listBusChannels('nova', options, 'a');
+    if (mine.status !== 'ok') throw new Error('unreadable');
+    expect(mine.channels.map(c => c.name)).toEqual(['alpha', 'zeta']);
+    const none = listBusChannels(undefined, options, 'zzz');
+    expect(none).toMatchObject({ status: 'ok', contains: 'zzz', channels: [] });
+    // A needle the shared busReadContains rule rejects answers invalid.
+    expect(listBusChannels(undefined, options, '   ')).toMatchObject({ status: 'invalid' });
+    expect(listBusChannels(undefined, options, 'x'.repeat(600))).toMatchObject({ status: 'invalid' });
+    // An unfiltered read carries no contains field at all.
+    const all = listBusChannels(undefined, options);
+    if (all.status !== 'ok') throw new Error('unreadable');
+    expect('contains' in all).toBe(false);
+  });
 });
 
 describe('channel reads', () => {
