@@ -48,6 +48,7 @@ export const MEMORY_HEADROOM_SHADOW_POLICY = 'memory-headroom' as const;
 export const PASSK_SHADOW_POLICY = 'passk' as const;
 export const NODE_FAILURE_RATE_SHADOW_POLICY = 'node-failure-rate' as const;
 export const SESSION_POOL_LEASE_RATE_SHADOW_POLICY = 'session-pool-lease-rate' as const;
+export const QUOTA_WALL_RATE_SHADOW_POLICY = 'quota-wall-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
@@ -75,7 +76,7 @@ export const SHADOW_POLICY_NAMES = [
   NOOP_RATE_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CACHE_WRITE_SHARE_SHADOW_POLICY,
   RECOVERY_RESPAWN_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY,
   MEMORY_HEADROOM_SHADOW_POLICY, PASSK_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY,
-  SESSION_POOL_LEASE_RATE_SHADOW_POLICY,
+  SESSION_POOL_LEASE_RATE_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY,
 ] as const;
 export type ShadowPolicyName = typeof SHADOW_POLICY_NAMES[number];
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
@@ -1221,6 +1222,34 @@ export interface ShadowLaneStats {
    * records written before the field existed.
    */
   session_pool_lease_rate?: number | null;
+  /**
+   * quota-wall-carrying outcomes over pool_throttle_known — the
+   * recorded share of a lane's run-evidenced cohort outcomes whose
+   * standing `pool` receipt recorded a quota-class provider-limit
+   * wall in the producer's closed CLS vocabulary
+   * (`credits_exhausted` or `usage_limit` — the billing/usage
+   * allowance classes that hold until the allowance resets or is
+   * topped up), the quota-wall-rate policy's figure. It divides by
+   * the same pool_throttle_known coverage pool-throttle-rate
+   * reports — run-evidenced outcomes, not throttle detections — so
+   * the two rates read on one denominator: pool_throttle_rate counts
+   * every detected throttle (credits_exhausted, usage_limit,
+   * model_capacity, rate_limit alike), while this rate isolates the
+   * subset that is a hard quota wall rather than transient provider
+   * congestion (model_capacity and rate_limit clear on retry or
+   * capacity release; the quota classes persist until the plan's
+   * allowance resets). The distinction is the routing-relevant one:
+   * two lanes at the same throttle rate can differ entirely in
+   * whether their throttles self-heal — a lane whose detections are
+   * all transient capacity reads 0 here while a lane whose runs
+   * keep hitting billing walls reads its recorded share. The figure
+   * is correlational cohort evidence, never a causal claim — quota
+   * walls reflect the seat's plan and burn as much as the lane's
+   * behavior, and a fleet-wide allowance squeeze hits every lane
+   * alike. Null when pool_throttle_known is 0 — unknown, never
+   * zero. Absent on records written before the field existed.
+   */
+  quota_wall_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -1416,7 +1445,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -1642,6 +1671,13 @@ export function evaluateShadowPolicy(
     if (o.claimed === true || o.provider_wall_pattern != null || o.pool_kind != null) {
       cell.poolThrottleKnown += 1;
       if (o.pool_kind != null) cell.poolThrottleHits += 1;
+      // The quota-wall tally counts the same run-evidenced denominator
+      // pool-throttle-rate divides by, isolating the CLS classes that
+      // are billing/usage allowance walls (credits_exhausted,
+      // usage_limit) from the transient capacity classes
+      // (model_capacity, rate_limit) — the producer's closed
+      // vocabulary means no other kind can reach this check.
+      if (o.pool_kind === 'credits_exhausted' || o.pool_kind === 'usage_limit') cell.quotaWallHits += 1;
     }
     // The queue-wait evidence accumulates over every member outcome
     // carrying a recorded queue_wait_s — the jobs-ledger
@@ -2112,6 +2148,7 @@ export function evaluateShadowPolicy(
       passk_known: c.passkKnown, passk_mean: c.passkKnown > 0 ? round4(c.passkSum / c.passkKnown) : null,
       node_known: c.nodeKnown, node_failure_rate: c.nodeKnown > 0 ? round4(c.nodeFailed / c.nodeKnown) : null,
       session_pool_known: c.sessionPoolKnown, session_pool_lease_rate: c.sessionPoolKnown > 0 ? round4(c.sessionPoolLease / c.sessionPoolKnown) : null,
+      quota_wall_rate: c.poolThrottleKnown > 0 ? round4(c.quotaWallHits / c.poolThrottleKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -3976,6 +4013,67 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['session_pool_lease_preference', 'no_escalation']
         : winners.length > 1 ? ['top_session_pool_lease_tie'] : ['live_session_pool_lease_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === QUOTA_WALL_RATE_SHADOW_POLICY) {
+    // quota-wall-rate ranks the same eligible candidates by the
+    // recorded quota-wall share over each lane's run-evidenced
+    // cohort outcomes in this (repo, work_class) —
+    // pool_kind ∈ {credits_exhausted, usage_limit} over the outcomes
+    // whose retained window records the job ran (claimed, a
+    // surviving provider-wall hold receipt or a pool receipt
+    // itself), the same coverage pool-throttle-rate divides by.
+    // This is the quota-vs-transient split pool-throttle-rate
+    // structurally cannot make: that policy counts every detected
+    // throttle alike, so a lane whose runs keep hitting billing or
+    // usage-allowance walls reads the same rate as a lane whose
+    // throttles are all transient capacity (model_capacity,
+    // rate_limit) that clears on retry or capacity release. The
+    // quota classes are the ones that persist until the plan's
+    // allowance resets or is topped up — the heaviest provider
+    // pressure the scan records (credits_exhausted lands the
+    // dispatcher's LANE_HOLD, usage_limit halves its target).
+    // The
+    // tally runs over every run-evidenced member outcome like the
+    // sibling evidence fields — held merges, resolved failures and
+    // in-flight claims alike — because the receipt is attempt
+    // evidence recorded on the job before its merge resolution; a
+    // quota-walled run that recovered and merged still burned the
+    // allowance window the merge verdict cannot see. An outcome
+    // whose retained window records no run evidence contributes
+    // nothing: unknown throttle behavior is never scored as clean
+    // or walled. A lane is evidenced only when at least minSupport
+    // of its cohort outcomes carry recorded run evidence — the same
+    // bar pool-throttle-rate applies, since the two rates share the
+    // denominator; lanes below that bar stay unranked. The share is
+    // correlational cohort evidence, never a causal claim — quota
+    // walls reflect the seat's plan and a fleet-wide allowance
+    // squeeze hits every lane alike. The lowest recorded share
+    // wins — a lane whose runs keep hitting allowance walls is the
+    // worse bet even when its total throttle rate looks ordinary —
+    // live keeps ties, and a disagreement means an evidenced lane
+    // strictly recorded a lower quota-wall share than the live
+    // lane's. 'supported' requires at least one eligible lane
+    // reaching the evidence bar — anything less is the same honest
+    // absence the sibling policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.pool_throttle_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_quota_wall_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.quota_wall_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['quota_wall_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_quota_wall_tie'] : ['live_quota_wall_best'],
       lane_stats: laneStats,
     };
   }
