@@ -17,9 +17,12 @@ import {
   readOwnerThread,
   sendOwnerHello,
   sendOwnerReply,
+  type OwnerThreadMessage,
   type OwnerThreadOptions,
   type OwnerThreadReadFilter,
+  type OwnerThreadReceipts,
 } from '../core/comms/owner-thread.js';
+import type { DeliveryReceiptCoverage } from '../core/leader/delivery-receipts.js';
 
 const THREAD_USAGE = 'usage: phm comms thread [--limit <1..200>] [--channel <desktop|telegram|email|imessage|slack>] [--direction <inbound|outbound>] [--since <15m|2h|1d|ISO|epoch-ms>] [--before-at <15m|2h|1d|ISO|epoch-ms>] [--contains <text>] [--reply-to <key>] [--awaiting] [--undelivered] [--mirror-pending] [--frame <cli>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--json]';
 const SEND_USAGE = 'usage: phm comms send-owner --text <message> [--reply-to <key>] [--idempotency-key <key>] [--json]';
@@ -111,6 +114,59 @@ function emit(json: boolean, value: unknown, text: string): void {
   console.log(json ? JSON.stringify(value) : text);
 }
 
+/** The view fields the human read and the --frame block render — the shape
+ * both a `readOwnerThread` view and a `--new-only` watch snapshot satisfy,
+ * so the framed lines can never disagree with the record they mark. */
+interface OwnerThreadFrameView {
+  messages: readonly OwnerThreadMessage[];
+  receipts: OwnerThreadReceipts;
+  awaitingReply: readonly string[] | null;
+  undeliveredReplies: readonly string[] | null;
+  mirrorPending: readonly string[] | null;
+  matched: number | null;
+  omitted: number | null;
+  receiptsCoverage: DeliveryReceiptCoverage | null;
+  unavailable?: true;
+}
+
+/** The display lines one owner-thread view renders — message rows with their
+ * awaiting/undelivered/mirror marks and receipt states, the matched/omitted
+ * footer and the partial-coverage note — shared by the single read and every
+ * watch snapshot so the framed block and the plain view can never disagree. */
+function ownerThreadViewLines(view: OwnerThreadFrameView): string[] {
+  const awaiting = new Set(view.awaitingReply ?? []);
+  const undelivered = new Set(view.undeliveredReplies ?? []);
+  const mirrorPending = new Set(view.mirrorPending ?? []);
+  const lines = view.messages.map(message => {
+    const line = `${message.seq} ${message.at} ${message.channel} ${message.direction} ${message.text}`;
+    const mirror = mirrorPending.has(message.id) ? ' [mirror pending]' : '';
+    if (message.direction === 'inbound') return `${line}${awaiting.has(message.id) ? ' [awaiting reply]' : ''}${mirror}`;
+    const marker = undelivered.has(message.id) ? ' [undelivered]' : '';
+    const perChannel = view.receipts[message.id];
+    if (!perChannel) return `${line}${marker}${mirror}`;
+    const states = Object.entries(perChannel).sort(([a], [b]) => a.localeCompare(b))
+      .map(([channel, receipt]) => `${channel}:${receipt.state}`);
+    return `${line}${marker}${states.length ? ` [${states.join(' ')}]` : ''}${mirror}`;
+  });
+  // `matched`/`omitted` are the filtered total before the --limit cap and
+  // the matched messages that cap left out — the same honest-truncation
+  // footer every other paged bus and comms read prints, so a capped page
+  // never passes a truncated slice off as the whole view. An unreadable
+  // thread reports matched: null/omitted: null in --json and names its
+  // own unavailable state, never an invented count.
+  const footer = 'unavailable' in view ? null : `matched=${view.matched} omitted=${view.omitted}`;
+  // The receipts join and the undelivered mark fold from the same bounded
+  // delivery-receipts tail — when its coverage is partial a 'delivered'
+  // receipt may sit outside the window, so the human read names the gap
+  // the way `phm channels` names its own partial tail.
+  const coverageNote = !('unavailable' in view) && view.receiptsCoverage !== null
+    && (view.receiptsCoverage.truncated || view.receiptsCoverage.skipped > 0)
+    ? 'note: delivery-receipts tail partial — receipt states and undelivered marks cover the retained window only' : null;
+  const shown = 'unavailable' in view ? ['(owner thread unavailable)']
+    : lines.length > 0 ? lines : ['(empty)'];
+  return [...shown, ...(footer === null ? [] : [footer]), ...(coverageNote === null ? [] : [coverageNote])];
+}
+
 type WatchSignal = 'SIGINT' | 'SIGTERM';
 type SignalSource = {
   on: (event: WatchSignal, listener: () => void) => unknown;
@@ -144,7 +200,11 @@ export interface CommsOwnerThreadDeps {
  * previous one reported the thread unavailable and this one reads again.
  * An unreadable thread emits its own `unavailable` snapshot rather than
  * an invented conversation, and a stream whose last sample was unavailable
- * exits 1. Snapshots can repeat messages, are process-local observation,
+ * exits 1. With --frame every emitted snapshot carries a `framed` field —
+ * the same bounded BEGIN/END UNTRUSTED OWNER THREAD block the single read
+ * prints for that view, built from the lines the record itself renders —
+ * so the stream stays JSON-only and each record marks its own untrusted
+ * text. Snapshots can repeat messages, are process-local observation,
  * not durable delivery, and SIGINT/SIGTERM stop the stream.
  */
 async function watchOwnerThread(
@@ -152,6 +212,7 @@ async function watchOwnerThread(
   limit: number,
   filter: OwnerThreadReadFilter | undefined,
   watch: { intervalMs: number; maxSamples?: number; newOnly: boolean },
+  frame: BusCli | undefined,
   deps: CommsOwnerThreadDeps,
 ): Promise<number> {
   const controller = new AbortController();
@@ -179,7 +240,7 @@ async function watchOwnerThread(
         };
         previousIds = currentIds;
         previousUnavailable = lastUnavailable;
-        console.log(JSON.stringify({
+        const record = {
           ...view,
           messages: fresh,
           receipts: Object.fromEntries(Object.entries(view.receipts).filter(([id]) => freshIds.has(id))),
@@ -192,9 +253,12 @@ async function watchOwnerThread(
           // sample keeps the view's own null pair.
           omitted: view.matched === null ? null : Math.max(0, view.matched - fresh.length),
           observation,
-        }));
+        };
+        console.log(JSON.stringify(frame === undefined ? record
+          : { ...record, framed: frameOwnerThread(frame, ownerThreadViewLines(record)) }));
       } else {
-        console.log(JSON.stringify(view));
+        console.log(JSON.stringify(frame === undefined ? view
+          : { ...view, framed: frameOwnerThread(frame, ownerThreadViewLines(view)) }));
       }
       if (watch.maxSamples !== undefined && samples + 1 >= watch.maxSamples) break;
       try {
@@ -257,17 +321,14 @@ export async function cmdCommsOwner(args: string[], options = ownerThreadOptions
       return 2;
     }
     // --watch streams the view as JSONL snapshots — the same rule every
-    // comms and bus watch applies: it takes no --frame (a frame renders one
-    // bounded page, never a stream), and --new-only/--interval-ms/
-    // --max-samples tune the stream so they are refused without it. The
-    // bounds are the ones `phm comms inbox --watch` publishes.
+    // comms and bus watch applies: --new-only/--interval-ms/--max-samples
+    // tune the stream so they are refused without it, while --frame
+    // decorates every emitted snapshot with the same bounded untrusted
+    // block the single read prints. The bounds are the ones
+    // `phm comms inbox --watch` publishes.
     const watch = args.includes('--watch');
     const newOnly = args.includes('--new-only');
     if (!watch && (newOnly || args.includes('--interval-ms') || args.includes('--max-samples'))) {
-      console.error(THREAD_USAGE);
-      return 2;
-    }
-    if (watch && frame !== undefined) {
       console.error(THREAD_USAGE);
       return 2;
     }
@@ -311,51 +372,22 @@ export async function cmdCommsOwner(args: string[], options = ownerThreadOptions
         }
       : parsed.filter;
     if (watch) {
-      return watchOwnerThread(options, limit, filter, { intervalMs, maxSamples, newOnly }, deps);
+      return watchOwnerThread(options, limit, filter, { intervalMs, maxSamples, newOnly }, frame, deps);
     }
     const view = readOwnerThread(options, limit, filter);
     const json = args.includes('--json');
-    const awaiting = new Set(view.awaitingReply ?? []);
-    const undelivered = new Set(view.undeliveredReplies ?? []);
-    const mirrorPending = new Set(view.mirrorPending ?? []);
-    const lines = view.messages.map(message => {
-      const line = `${message.seq} ${message.at} ${message.channel} ${message.direction} ${message.text}`;
-      const mirror = mirrorPending.has(message.id) ? ' [mirror pending]' : '';
-      if (message.direction === 'inbound') return `${line}${awaiting.has(message.id) ? ' [awaiting reply]' : ''}${mirror}`;
-      const marker = undelivered.has(message.id) ? ' [undelivered]' : '';
-      const perChannel = view.receipts[message.id];
-      if (!perChannel) return `${line}${marker}${mirror}`;
-      const states = Object.entries(perChannel).sort(([a], [b]) => a.localeCompare(b))
-        .map(([channel, receipt]) => `${channel}:${receipt.state}`);
-      return `${line}${marker}${states.length ? ` [${states.join(' ')}]` : ''}${mirror}`;
-    });
-    // `matched`/`omitted` are the filtered total before the --limit cap and
-    // the matched messages that cap left out — the same honest-truncation
-    // footer every other paged bus and comms read prints, so a capped page
-    // never passes a truncated slice off as the whole view. An unreadable
-    // thread reports matched: null/omitted: null in --json and names its
-    // own unavailable state, never an invented count.
-    const footer = 'unavailable' in view ? null : `matched=${view.matched} omitted=${view.omitted}`;
-    // The receipts join and the undelivered mark fold from the same bounded
-    // delivery-receipts tail — when its coverage is partial a 'delivered'
-    // receipt may sit outside the window, so the human read names the gap
-    // the way `phm channels` names its own partial tail.
-    const coverageNote = !('unavailable' in view) && view.receiptsCoverage !== null
-      && (view.receiptsCoverage.truncated || view.receiptsCoverage.skipped > 0)
-      ? 'note: delivery-receipts tail partial — receipt states and undelivered marks cover the retained window only' : null;
-    const shown = 'unavailable' in view ? ['(owner thread unavailable)']
-      : lines.length > 0 ? lines : ['(empty)'];
+    const shown = ownerThreadViewLines(view);
     // --frame prints the same rows as one bounded block marked untrusted —
     // every line is channel-relayed text — with --json carrying it as
     // `framed` beside the full view. An unreadable thread frames its own
     // unavailable state, an empty one its '(empty)' line — never a bare
     // marker pair and never an unreadable store passed off as empty.
     if (frame !== undefined) {
-      const framed = frameOwnerThread(frame, [...shown, ...(footer === null ? [] : [footer]), ...(coverageNote === null ? [] : [coverageNote])]);
+      const framed = frameOwnerThread(frame, shown);
       emit(json, { ...view, framed }, framed);
       return 'unavailable' in view ? 1 : 0;
     }
-    emit(json, view, [...shown, ...(footer === null ? [] : [footer]), ...(coverageNote === null ? [] : [coverageNote])].join('\n'));
+    emit(json, view, shown.join('\n'));
     return 'unavailable' in view ? 1 : 0;
   }
   if (verb === 'send-owner') {

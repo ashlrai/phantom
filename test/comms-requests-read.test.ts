@@ -569,7 +569,7 @@ describe('phm comms requests', () => {
     expect(body.framed).toContain('requests store unavailable');
   });
 
-  it('refuses --frame without a cli, with an unknown cli, twice, or under --watch', async () => {
+  it('refuses --frame without a cli, with an unknown cli, or twice', async () => {
     seed([{ id: 'req-1', status: 'pending' }]);
     for (const args of [
       ['--frame'],
@@ -578,12 +578,54 @@ describe('phm comms requests', () => {
       ['--frame', '--json'],
       ['--frame', 'claude', '--frame', 'codex'],
       ['--frame=claude', '--frame=devin'],
-      ['--watch', '--frame', 'codex'],
-      ['--watch', '--frame=claude', '--max-samples', '1'],
     ]) {
       const { code, err } = await run(args);
       expect(code, `args: ${args.join(' ')}`).toBe(2);
       expect(err.length, `args: ${args.join(' ')}`).toBeGreaterThan(0);
+    }
+  });
+
+  it('decorates every watch snapshot with the same bounded framed block the single read prints', async () => {
+    seed([
+      { id: 'req-pending', status: 'pending', text: 'Ship phantom #1?', createdAt: iso(NOW - 100) },
+      { id: 'req-answered', status: 'answered', type: 'approval', kind: 'merge-gate',
+        text: 'Ship phantom #2?', options: ['hold', 'ship'], answerIndex: 1, answerText: 'ship',
+        answeredAt: iso(NOW - 150), createdAt: iso(NOW - 200) },
+    ]);
+    const deps = watchDeps();
+    const { code, samples } = await runWatch(['--watch', '--max-samples', '2', '--frame', 'codex'], deps.options);
+    expect(code).toBe(0);
+    expect(samples).toHaveLength(2);
+    for (const sample of samples) {
+      expect(sample.schemaVersion).toBe(1);
+      expect(sample.status).toBe('available');
+      expect(sample.matched).toBe(2);
+      expect(typeof sample.framed).toBe('string');
+      expect(sample.framed.startsWith(COMMS_REQUESTS_FRAME_BEGIN)).toBe(true);
+      expect(sample.framed.endsWith(COMMS_REQUESTS_FRAME_END)).toBe(true);
+      expect(sample.framed).toContain('Ship phantom #1?');
+      expect(sample.framed).toContain('Ship phantom #2?');
+      expect(sample.framed).toContain('2 requests');
+    }
+    // The framed block is byte-identical to the one the single --frame read
+    // prints for the same view.
+    const single = await run(['--frame', 'codex']);
+    expect(single.code).toBe(0);
+    expect(samples[0].framed).toBe(single.out[0]);
+  });
+
+  it('frames the unavailable verdict honestly inside each watch snapshot and still exits 1', async () => {
+    // A directory where the JSONL file belongs: every sample reads unavailable.
+    mkdirSync(join(tmpHome, '.ashlr', 'comms', 'requests.jsonl'), { recursive: true });
+    const deps = watchDeps();
+    const { code, samples } = await runWatch(['--watch', '--max-samples', '2', '--frame', 'claude'], deps.options);
+    expect(code).toBe(1);
+    expect(samples).toHaveLength(2);
+    for (const sample of samples) {
+      expect(sample.status).toBe('unavailable');
+      expect(sample.framed).toContain('requests store unavailable');
+      expect(sample.framed.startsWith(COMMS_REQUESTS_FRAME_BEGIN)).toBe(true);
+      expect(sample.framed.endsWith(COMMS_REQUESTS_FRAME_END)).toBe(true);
     }
   });
 });

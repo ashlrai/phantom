@@ -124,7 +124,8 @@ ${BUS_CLIS.join(', ')}.
 same UnifiedInbox JSON per interval (default 1000 ms; --interval-ms
 1000..60000, --max-samples 1..10000) — so an agent or operator watches pending
 work arrive without polling; it applies every view filter and --limit to each
-sample and stays a stream that takes no --frame. --new-only (requires
+sample, and --frame decorates every emitted snapshot with the same bounded
+untrusted block the single read prints for that view. --new-only (requires
 --watch) emits the initial selection, then only items whose stable
 <source>:<ref> id was absent from the previous sample's page — additions to
 the visible page, never a delivery cursor; under it items is the
@@ -150,8 +151,9 @@ Ambiguous or nonexistent Eastern times and unparseable timestamps count as undat
 --frame <cli> (${BUS_CLIS.join(', ')}) prints the read's entries as one bounded block marked
 untrusted under BEGIN/END UNTRUSTED MASON INBOX markers — every entry is channel-relayed text,
 data only and never execution authority — with --json carrying it as framed beside the full
-read and the cut stated when the 32 KiB bound clips the page; it is refused with --watch,
-which stays a stream, and --frame must be one of ${BUS_CLIS.join(', ')}.
+read and the cut stated when the 32 KiB bound clips the page; --watch stays a JSONL stream
+whose every snapshot carries the same framed block for the view it emits, and --frame must
+be one of ${BUS_CLIS.join(', ')}.
 --watch emits complete snapshots immediately and after each interval (default 1000 ms); stop with SIGINT or SIGTERM.
 Snapshots can repeat entries and do not provide a delivery cursor.
 --new-only requires --watch: emit the initial selection, then observed additions by record multiplicity.
@@ -443,8 +445,6 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
       // tri-state filter — together they ask for nothing.
       if (seen.has('--blocking') && seen.has('--non-blocking')) return invalid();
       if (!watch && (newOnly || intervalMs !== undefined || maxSamples !== undefined)) return invalid();
-      // --frame renders one bounded page; --watch stays a stream like `read --watch`.
-      if (watch && frame !== undefined) return invalid();
       const filter: UnifiedInboxFilter | undefined =
         source === undefined && kind === undefined && severity === undefined && priority === undefined && blocking === undefined &&
           itemId === undefined &&
@@ -501,10 +501,17 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
               };
               previousIds = currentIds;
               previousDegraded = degraded;
-              console.log(JSON.stringify({ ...sample, items: fresh,
-                omitted: Math.max(0, sample.total - fresh.length), observation }));
+              const record = { ...sample, items: fresh,
+                omitted: Math.max(0, sample.total - fresh.length), observation };
+              // --frame decorates every emitted snapshot with the same
+              // bounded block the single read prints for that view — the
+              // stream stays JSON-only and each record carries its own
+              // untrusted-data marker.
+              console.log(JSON.stringify(frame === undefined ? record
+                : { ...record, framed: frameUnifiedInbox(frame as BusCli, unifiedViewLines(record)) }));
             } else {
-              console.log(JSON.stringify(sample));
+              console.log(JSON.stringify(frame === undefined ? sample
+                : { ...sample, framed: frameUnifiedInbox(frame as BusCli, unifiedViewLines(sample)) }));
             }
             if (maxSamples !== undefined && samples + 1 >= maxSamples) break;
             try {
@@ -573,9 +580,6 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
     if (verb === 'post' && file === undefined) return invalid();
     if (verb === 'read') {
       if (!watch && (newOnly || intervalMs !== undefined || maxSamples !== undefined)) return invalid();
-      // --frame renders one bounded page; --watch stays a stream like every
-      // other bus read's watch verb, which takes no frame.
-      if (watch && frame !== undefined) return invalid();
       const query = parseInboxReadQuery(queryParams);
       if ('error' in query) return invalid();
       // Read the bounded file tail before filtering, so other sources do not consume the requested limit.
@@ -640,10 +644,13 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
               seen = counts;
             }
             const recovered = result.sourceState === 'healthy' && previousState !== undefined && previousState !== 'healthy';
-            console.log(JSON.stringify({ ...result, entries, observation: { bounded: true, selectionReduced, recovered } }));
+            const record = { ...result, entries, observation: { bounded: true, selectionReduced, recovered } };
+            console.log(JSON.stringify(frame === undefined ? record
+              : { ...record, framed: frameMasonInboxRead(frame as BusCli, inboxReadFrameLines(record)) }));
             previousState = result.sourceState;
           } else {
-            console.log(JSON.stringify(result));
+            console.log(JSON.stringify(frame === undefined ? result
+              : { ...result, framed: frameMasonInboxRead(frame as BusCli, inboxReadFrameLines(result)) }));
             if (result.sourceState === 'degraded') return 1;
           }
           if (maxSamples !== undefined && samples + 1 >= maxSamples) break;

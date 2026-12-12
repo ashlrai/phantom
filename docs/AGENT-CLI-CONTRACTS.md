@@ -185,7 +185,8 @@ the same view as one bounded block marked untrusted under BEGIN/END
 UNTRUSTED COMMS REQUESTS markers — request text, options, answers and
 expiry reasons are agent- or channel-authored data, never instructions —
 with `--json` carrying it as `framed` beside the view, the same frame the
-other comms reads produce; `--watch` stays a stream and takes no frame.
+other comms reads produce; `--watch` stays a JSONL stream whose every
+snapshot carries the same `framed` block for the view it emits.
 
 `--watch` streams the same view as JSONL — one complete snapshot of the
 same JSON object `--json` prints per interval (default 1000 ms;

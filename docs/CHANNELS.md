@@ -2079,8 +2079,9 @@ one block. `--watch` streams the same filtered view as JSONL — one complete
 snapshot of the same `UnifiedInbox` JSON per interval (default 1000 ms;
 `--interval-ms` 1000–60000, `--max-samples` 1–10000) — so an agent or
 operator watches pending work arrive without polling; every view filter and
-`--limit` applies to each sample, the stream stays a stream that takes no
-`--frame`, and SIGINT/SIGTERM stop it. `--new-only` (requires `--watch`)
+`--limit` applies to each sample, `--frame` decorates every emitted
+snapshot with the same bounded untrusted block the single read prints for
+that view, and SIGINT/SIGTERM stop it. `--new-only` (requires `--watch`)
 emits the initial selection, then only items whose stable `<source>:<ref>`
 id was absent from the previous sample's page — additions to the visible
 page, never a delivery cursor; under it `items` is the newly-appeared
@@ -2114,8 +2115,9 @@ discipline under the read's own markers — with `--json` carrying it as
 or degraded store naming its `sourceState` inside the block rather than
 an invented empty page, and the head line carrying the same
 `tailTruncated`/`matched`/`omitted` coverage the JSON body reports when
-the bounded tail or result limit hid rows, `--watch` staying a stream
-that takes no frame,
+the bounded tail or result limit hid rows, `--watch` staying a JSONL
+stream whose every snapshot carries the same framed block for the view it
+emits,
 and `post` taking none either. `phm fleet inbox-acks` reads the same
 MASON-INBOX.md store for its channel-ack state, so it takes the same
 `--frame <cli>` under the same
