@@ -258,20 +258,41 @@ async function routeFailover(args: string[]): Promise<number> {
     values.set(arg, value);
   }
   if (!seen.has('--json') || !values.has('--input') || !values.has('--failed-lane') || !values.has('--failure')) return usageFail();
+  let schemas: typeof import('../core/routing/decision-schema.js');
+  try { schemas = await import('../core/routing/decision-schema.js'); }
+  catch { console.error(JSON.stringify({ error: 'Route failover unavailable' })); return 2; }
+  const { routeRequestSchema, routeFailureKindSchema, routeIdSchema } = schemas;
+  // Each refusal names its own stage — the input file, the request schema,
+  // the flag values, then the ledger read — instead of one catch-all that
+  // blamed "input or ledger" for a bad --failed-lane or a malformed file.
+  // routeDecide already separates its schema refusal from its runtime one;
+  // failover is --json-only, so its parse refusals must too.
+  let raw: unknown;
+  try { raw = await routeInput(values.get('--input')!); }
+  catch { console.error(JSON.stringify({ error: 'Cannot read the route input — check the path exists, names a regular file within the size bound, and holds valid JSON.' })); return 2; }
+  const request = routeRequestSchema.safeParse(raw);
+  if (!request.success) { console.error(JSON.stringify({ error: 'Invalid route request — the input is not a route request object.' })); return 2; }
+  const failedLane = routeIdSchema.safeParse(values.get('--failed-lane'));
+  if (!failedLane.success) { console.error(JSON.stringify({ error: `Invalid --failed-lane ${JSON.stringify(values.get('--failed-lane'))} — a lane id starts alphanumeric and uses only letters, digits, '.', '_' and '-', at most 128 characters.` })); return 2; }
+  const failure = routeFailureKindSchema.safeParse(values.get('--failure'));
+  if (!failure.success) { console.error(JSON.stringify({ error: `Invalid --failure ${JSON.stringify(values.get('--failure'))} — expected one of: quota, 5xx, timeout, near_reset.` })); return 2; }
+  const attempted: string[] = [];
+  const attemptedList = values.get('--attempted');
+  if (attemptedList !== undefined) {
+    for (const lane of attemptedList.split(',')) {
+      if (!routeIdSchema.safeParse(lane).success) { console.error(JSON.stringify({ error: `Invalid --attempted entry ${JSON.stringify(lane)} — each comma-separated lane id starts alphanumeric and uses only letters, digits, '.', '_' and '-', at most 128 characters.` })); return 2; }
+      attempted.push(lane);
+    }
+  }
   try {
-    const { routeRequestSchema, routeFailureKindSchema, routeIdSchema } = await import('../core/routing/decision-schema.js');
     const { loadRouteSources } = await import('../core/routing/decision-candidates.js');
     const { runFailover } = await import('../core/router/fallback.js');
-    const request = routeRequestSchema.parse(await routeInput(values.get('--input')!));
-    const failed_lane = routeIdSchema.parse(values.get('--failed-lane'));
-    const failure = routeFailureKindSchema.parse(values.get('--failure'));
-    const attempted = values.get('--attempted')?.split(',').map(lane => routeIdSchema.parse(lane)) ?? [];
     const root = defaultRunsDir(values.get('--root'));
-    const result = await runFailover(request, await loadRouteSources(root), { failed_lane, failure, attempted },
+    const result = await runFailover(request.data, await loadRouteSources(root), { failed_lane: failedLane.data, failure: failure.data, attempted },
       { root, record: seen.has('--record'), nowMs: Date.now() });
     console.log(JSON.stringify(result));
     return result.lane === null ? 2 : 0;
   } catch {
-    console.error(JSON.stringify({ error: 'Route failover input or ledger unavailable' })); return 2;
+    console.error(JSON.stringify({ error: 'Route failover ledger unavailable' })); return 2;
   }
 }

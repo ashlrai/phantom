@@ -143,4 +143,34 @@ describe('provider-neutral fallback chains', () => {
       expect(log).not.toHaveBeenCalled();
     } finally { vi.restoreAllMocks(); }
   });
+
+  it('names the failing failover input stage instead of one catch-all', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'fallback-stages-'));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      // Each refusal names its own stage — a malformed file, a non-request
+      // JSON, a bad flag value — never the old "input or ledger unavailable"
+      // catch-all that blamed the ledger for every defect.
+      const input = join(root, 'input.json');
+      await writeFile(input, JSON.stringify(request()));
+      const wrong = join(root, 'wrong.json');
+      await writeFile(wrong, '{"foo":1}');
+      const malformed = join(root, 'malformed.json');
+      await writeFile(malformed, 'not json');
+      const cases: [string[], RegExp][] = [
+        [['failover', '--input', join(root, 'missing.json'), '--failed-lane', 'a', '--failure', 'quota', '--json'], /Cannot read the route input/],
+        [['failover', '--input', malformed, '--failed-lane', 'a', '--failure', 'quota', '--json'], /Cannot read the route input/],
+        [['failover', '--input', wrong, '--failed-lane', 'a', '--failure', 'quota', '--json'], /Invalid route request/],
+        [['failover', '--input', input, '--failed-lane', 'BAD!', '--failure', 'quota', '--json'], /Invalid --failed-lane/],
+        [['failover', '--input', input, '--failed-lane', 'a', '--failure', 'bogus', '--json'], /Invalid --failure/],
+        [['failover', '--input', input, '--failed-lane', 'a', '--failure', 'quota', '--attempted', 'a,,b', '--json'], /Invalid --attempted entry/],
+      ];
+      for (const [args, message] of cases) {
+        expect(await cmdRoute(args), args.join(' ')).toBe(2);
+        expect(JSON.parse(error.mock.calls.at(-1)![0] as string).error, args.join(' ')).toMatch(message);
+        error.mockClear();
+      }
+    } finally { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); }
+  });
 });
