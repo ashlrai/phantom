@@ -108,13 +108,24 @@ export async function refreshHeldClaudeQuota(opts: {
  * The weekly reading `phm pools` shows for the claude lane, taken from the
  * resource ledger. Used when the live probe could not answer: the fleet usually
  * still has a recent reading from its own sensor, and that is the honest input.
- * Returns null when the ledger has no claude weekly percentage. Never throws.
+ * Returns null when the ledger has no claude weekly percentage. A reading whose
+ * weekly window already reset belongs to the dead window — the same
+ * reset-passed rule the fleet-usage feed and `phm pools` apply — so it reports
+ * weeklyPct null with the reason, never the stale percentage as current.
+ * Never throws.
  */
 export async function claudeQuotaFromLedger(opts: { runsDir: string; now: () => number }): Promise<PeriodicClaudeQuotaReport | null> {
   try {
-    const ledger = await readResourceLedger({ runsDir: opts.runsDir, now: opts.now });
+    const nowMs = opts.now();
+    const ledger = await readResourceLedger({ runsDir: opts.runsDir, now: () => nowMs });
     const lane = ledger.lanes.find(l => l.lane === 'claude');
     if (!lane || typeof lane.usedPct !== 'number') return null;
+    const resetMs = lane.resetAt === null ? NaN : Date.parse(lane.resetAt);
+    if (lane.window === 'weekly' && Number.isFinite(resetMs) && resetMs <= nowMs) {
+      return { state: 'ledger', source: 'ledger', weeklyPct: null,
+        observedAt: lane.observation?.asOf ?? ledger.asOf,
+        reason: `window reset at ${lane.resetAt}; no reading for the new window` };
+    }
     return { state: 'ledger', source: 'ledger', weeklyPct: lane.usedPct, observedAt: lane.observation?.asOf ?? ledger.asOf,
       reason: 'live probe unavailable; using the ledger reading' };
   } catch { return null; }
