@@ -62,7 +62,7 @@ export interface ClaimNoticeView {
   generatedAt: string;
   source: 'ok' | 'missing' | 'unreadable';
   bindings: number;
-  sent: { total: number; recent: Array<{ state: string; claimId: string; at: number; delivery: ClaimNoticeDeliveryWord }> };
+  sent: { total: number; recent: Array<{ state: string; claimId: string; repo?: string; at: number; delivery: ClaimNoticeDeliveryWord }> };
   /** Counts over the listed `sent.recent` rows plus the send-store state they were read under. */
   delivery: ClaimNoticeDeliverySummary;
   pending: Array<{ state: string; threadKey: string; text: string }>;
@@ -164,7 +164,7 @@ export async function readClaimNoticeView(opts: ClaimNoticeViewOpts = {}): Promi
     if (recent.length >= CLAIM_NOTICE_VIEW_ROWS) break;
     const parsed = parseClaimNoticeKey(row.key);
     if (parsed !== null) {
-      recent.push({ state: parsed.state, claimId: parsed.claimId, at: row.at,
+      recent.push({ state: parsed.state, claimId: parsed.claimId, repo: parsed.repo, at: row.at,
         delivery: classify(parsed.claimId, parsed.repo, row.at, row.key) });
     }
   }

@@ -1148,16 +1148,27 @@ and unbound, never a guessed deadline — and each notice the dry-run
 plan still owes lists once as info `claim-notice-pending` naming the
 transition state and bound thread with the generated (already scrubbed)
 notice text as detail, `since`/`expiresAt` null since the plan exposes
-no per-notice clock — the pass's own interval decides when it sends; a
-verified-absent runs root is `missing`, an unreadable sent ledger
-`unavailable`, a board or ledger/bindings/snapshot read that leaves
-either section unproven `degraded` — the proven section's items still
-list and the pending count is a stated floor — both sections unproven
-`unavailable` — never an empty plan or unbound set passed off as fact —
-and a full view window degrades the same way since the proven set may
-continue past the page; deep links `phm fleet claim-notices`, `phm
+no per-notice clock — the pass's own interval decides when it sends;
+and a sent-ledger row whose Slack delivery the view cannot prove lists
+once as `claim-notice-delivery-unproven` — warn `no-slack-receipt`
+(the healthy send store holds no matching sent receipt: the bus note
+may still be queued or the send failed, and the sent ledger fences the
+dedupe key so it never retries on its own) or info `unknown` (the
+binding or send-store evidence is incomplete) — `since` the ledger
+time, `expiresAt` null since no clock retries it, and only rows
+ledgered inside the envelope ttl qualify because a sent receipt lives
+that long past its drain and an older missing receipt may just have
+pruned; a verified-absent runs root is `missing`, an unreadable sent
+ledger `unavailable`, a board or ledger/bindings/snapshot read that
+leaves either section unproven `degraded` — the proven section's items
+still list and the pending count is a stated floor — both sections
+unproven `unavailable` unless proven delivery rows still list, which
+degrades the same way — a degraded send-store read degrades the source
+since every delivery verdict is then a floor — and a full view window
+degrades the same way since the proven set may continue past the page;
+deep links `phm fleet claim-notices`, `phm
 fleet claim-bind`, `phm fleet coordination board`, `phm channels slack
-status`) — and the outbound send gate's held
+status`, `phm channels slack run`) — and the outbound send gate's held
 verdicts (the kill-switch sentinel and comms soft-pause flag
 `localWriteGate`/`localBusHold` consult, read through the same
 `readKillSwitch` and `probePauseState` inspections `agents bus status`'s

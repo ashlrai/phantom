@@ -39,8 +39,8 @@ describe('readClaimNoticeView', () => {
     expect(view).toMatchObject({ v: 1, source: 'ok', bindings: 1, slackConfigured: true });
     expect(view.sent.total).toBe(4);
     expect(view.sent.recent).toEqual([
-      { state: 'BLOCKED', claimId: 'claim-three', at: now - 2000, delivery: 'unknown' },
-      { state: 'RELEASED', claimId: 'claim-two', at: now - 3000, delivery: 'unknown' },
+      { state: 'BLOCKED', claimId: 'claim-three', repo: 'ashlrai/phantom', at: now - 2000, delivery: 'unknown' },
+      { state: 'RELEASED', claimId: 'claim-two', repo: 'ashlrai/phantom', at: now - 3000, delivery: 'unknown' },
       { state: 'VERIFIED', claimId: 'claim-old', at: now - 5000, delivery: 'unknown' },
     ]);
     expect(view.pending).toHaveLength(1);
