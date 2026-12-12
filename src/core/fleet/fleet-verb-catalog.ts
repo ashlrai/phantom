@@ -43,6 +43,20 @@ export type FleetVerbEffect = 'read' | 'apply-gated' | 'writes' | 'unknown';
 //                     readSync), crypto and stream factories, and observed
 //                     pure names (measure helpers, predicates, result
 //                     builders, parameter variables).
+//
+// Coordination aliases are thin shims: the file only forwards a literal
+// subcommand to cmdFleetCoordination, so the per-file scan sees no write
+// signal even when the subcommand appends to the ledger (claim, release,
+// return, handoff, post and assign write; board, returns, claims and inbox
+// only read). The subcommand's effect is fixed by the dispatcher in
+// fleet-coordination.ts — resolve it here instead of inheriting the shim's
+// misleading 'read'. A subcommand missing from the table reports 'unknown',
+// never a guessed verdict.
+const COORDINATION_DELEGATION_RE = /\bcmdFleetCoordination\(\[\s*'([a-z]+)'/;
+const COORDINATION_SUB_EFFECTS: Readonly<Record<string, FleetVerbEffect>> = {
+  assign: 'writes', claim: 'writes', handoff: 'writes', post: 'writes', release: 'writes', return: 'writes',
+  board: 'read', claims: 'read', inbox: 'read', returns: 'read',
+};
 const GATE_FLAG_RE = /['"`](?:--apply|--write|--flush)['"`]/;
 const FS_WRITE_RE = /\b(?:writeFileSync|appendFileSync|writeFile|appendFile|writeSync|renameSync|rename|unlinkSync|unlink|rmSync|rm|mkdirSync|mkdir)\s*\(/;
 const TOOL_CALL_RE = /\b(?:execFileSync|execFile|execSync|exec|execFileAsync|spawnSync|spawn|spawnAsync|run|runner|runGh|runGit|ghRunner|gitRunner|defaultGitRunner)\s*\(\s*['"`](?:gh|git)['"`]|\b(?:gh|git)\s*\(\s*\[/;
@@ -109,7 +123,14 @@ export function extractVerbSummary(source: string, verb: string): { usage: strin
 export function buildFleetVerbCatalog(verbs: string[], readSource: (verb: string) => string | null): FleetVerbEntry[] {
   return [...verbs].sort().map(verb => {
     const source = readSource(verb);
-    const effect = inferVerbEffect(source);
+    let effect = inferVerbEffect(source);
+    // Only a clean 'read' verdict is upgraded: 'writes', 'apply-gated' and
+    // 'unknown' already err conservative, and a shim's own signals — were it
+    // ever to gain any — would still dominate the delegated subcommand's.
+    if (effect === 'read' && source !== null) {
+      const delegated = COORDINATION_DELEGATION_RE.exec(source)?.[1];
+      if (delegated !== undefined) effect = COORDINATION_SUB_EFFECTS[delegated] ?? 'unknown';
+    }
     return { verb, ...(source === null ? { usage: null, summary: null } : extractVerbSummary(source, verb)), effect };
   });
 }
