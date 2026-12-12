@@ -36,17 +36,18 @@ export const DIFF_SIZE_SHADOW_POLICY = 'diff-size' as const;
 export const SESSION_HANDOFF_RATE_SHADOW_POLICY = 'session-handoff-rate' as const;
 export const LAUNCH_GIVE_UP_RATE_SHADOW_POLICY = 'launch-give-up-rate' as const;
 export const BREAK_MASTER_RATE_SHADOW_POLICY = 'break-master-rate' as const;
+export const CI_WALL_SHADOW_POLICY = 'ci-wall' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY | typeof LAUNCH_GIVE_UP_RATE_SHADOW_POLICY | typeof BREAK_MASTER_RATE_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY | typeof LAUNCH_GIVE_UP_RATE_SHADOW_POLICY | typeof BREAK_MASTER_RATE_SHADOW_POLICY | typeof CI_WALL_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -726,6 +727,44 @@ export interface ShadowLaneStats {
    * existed.
    */
   break_master_rate?: number | null;
+  /**
+   * Cohort outcomes carrying a recorded CI wall — `ci_wall_s`
+   * non-null, the jobs-ledger `ci_start`/`ci_complete` boundary
+   * pair the outcome fold derives once per job (exactly one start
+   * and one complete stamp across the retained rows, the complete
+   * not preceding the start, terminal phases authoritative over
+   * event names) or the reward-signal row's `ciWallMs` fallback —
+   * the ci-wall policy's evidence count, tallied over every member
+   * outcome like the sibling evidence fields (held merges,
+   * resolved failures and in-flight claims alike): the CI-phase
+   * wall is recorded on the job's standing pull request regardless
+   * of its merge resolution — a PR whose checks ran long and then
+   * failed still burned the wall the merge verdict cannot see, and
+   * a job that never reached a recorded check boundary — never
+   * published, boundaries that aged out of the retained tail, or
+   * ambiguous repeated pairs the fold honestly drops — contributes
+   * nothing, never a guessed zero wait. Absent on records written
+   * before the field existed.
+   */
+  ci_wall_known?: number;
+  /**
+   * Mean recorded ci_wall_s over ci_wall_known — the CI-phase wall
+   * seconds the jobs-ledger ci_start → ci_complete pair (or the
+   * reward row's ciWallMs fallback) records, re-scoped here per
+   * (repo, work_class, lane) cohort: the check-lane latency
+   * queue_wait_s's admission wait and publish_wait_s's station wait
+   * bracket on either side of the run — merge-latency's ttm_s
+   * carries it inside the end-to-end figure but cannot isolate it,
+   * and wall-time-per-merge measures the job's own run, not the
+   * checks its pull request sat in. Correlational cohort evidence,
+   * never a causal claim — the wall reflects the PR's check cost
+   * (diff size, test selection, required-check count) and repo CI
+   * health as much as lane choice, and a repo-wide CI slowdown or
+   * runner-queue surge hits every lane alike. Null when
+   * ci_wall_known is 0 — unknown, never zero. Absent on records
+   * written before the field existed.
+   */
+  ci_wall_s_mean?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -878,7 +917,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -1129,6 +1168,22 @@ export function evaluateShadowPolicy(
       cell.publishWaitKnown += 1;
       cell.publishWaitSum += o.publish_wait_s;
     }
+    // The ci-wall evidence accumulates under the same coverage rule
+    // queue-wait and publish-wait apply: every member outcome carrying
+    // a recorded ci_wall_s counts — held merges, resolved failures and
+    // in-flight claims alike, because the CI-phase wall is recorded on
+    // the job's standing pull request when its check boundaries resolve,
+    // before its merge resolution — a retried-then-merged job still
+    // burned the recorded CI wall the merge verdict cannot see, and a
+    // job that never reached a recorded check boundary contributes
+    // nothing. An outcome whose retained window recorded no usable
+    // boundary pair — never published, ambiguous repeated pairs the
+    // fold honestly drops, or evidence that aged out of the tail —
+    // contributes nothing, never a guessed zero wait.
+    if (o.ci_wall_s !== null && o.ci_wall_s >= 0) {
+      cell.ciWallKnown += 1;
+      cell.ciWallSum += o.ci_wall_s;
+    }
     // The nonzero-exit evidence accumulates under the same coverage
     // rule exit-code-outcomes.ts applies: every member outcome
     // carrying a recorded standing exit status counts — held merges,
@@ -1325,6 +1380,7 @@ export function evaluateShadowPolicy(
       handoff_known: c.handoffKnown, handoff_rate: c.handoffKnown > 0 ? round4(c.handoffHits / c.handoffKnown) : null,
       launch_giveup_known: c.launchGiveupKnown, launch_giveup_rate: c.launchGiveupKnown > 0 ? round4(c.launchGiveupCount / c.launchGiveupKnown) : null,
       break_master_known: c.breakMasterKnown, break_master_rate: c.breakMasterKnown > 0 ? round4(c.breakMasterHits / c.breakMasterKnown) : null,
+      ci_wall_known: c.ciWallKnown, ci_wall_s_mean: c.ciWallKnown > 0 ? round4(c.ciWallSum / c.ciWallKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -2492,6 +2548,63 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['break_master_preference', 'no_escalation']
         : winners.length > 1 ? ['top_break_master_tie'] : ['live_break_master_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === CI_WALL_SHADOW_POLICY) {
+    // ci-wall ranks the same eligible candidates by the mean
+    // recorded CI wall over each lane's cohort outcomes in this
+    // (repo, work_class) — the jobs-ledger ci_start → ci_complete
+    // boundary pair (or the reward-signal row's ciWallMs fallback)
+    // the outcome fold derives once per job as ci_wall_s. This is
+    // the check-phase latency the end-to-end figures cannot
+    // isolate: queue-wait measures the admission wait before the
+    // run, wall-time-per-merge the job's own run, publish-wait the
+    // finish→publish station wait, and merge-latency's ttm_s
+    // carries the CI wall inside the whole submit-to-merge figure
+    // — while here the PR's own check runtime is measured directly,
+    // the same ci_wall_s tune.ts's cohort reports and
+    // weight-proposals' ci_wall_s tally already publish as advisory
+    // context; nothing routed on it. The wall is recorded on the
+    // job's standing pull request when its check boundaries
+    // resolve, regardless of merge outcome — a PR whose checks ran
+    // long and then failed still burned the wall the merge verdict
+    // cannot see — so every member outcome carrying a recorded
+    // ci_wall_s counts, held merges, resolved failures and
+    // in-flight claims alike; a job that never reached a recorded
+    // boundary pair contributes nothing, never a guessed zero.
+    // Mean CI wall is correlational cohort evidence, never a
+    // causal claim — it reflects the PR's check cost (diff size,
+    // test selection, required-check count) and repo CI health as
+    // much as lane choice, a repo-wide CI slowdown or runner-queue
+    // surge hits every lane alike, and ambiguous repeated boundary
+    // pairs the fold honestly drops shrink the denominator rather
+    // than guess. A lane is evidenced only when at least
+    // minSupport of its cohort outcomes carried a recorded
+    // ci_wall_s; lanes below that bar stay unranked — unknown CI
+    // latency is never scored as a fast lane. The lowest recorded
+    // mean wins, live keeps ties, and a disagreement means an
+    // evidenced lane strictly undercut the live lane's recorded
+    // mean CI wall. 'supported' requires at least one eligible lane
+    // reaching the evidence bar — anything less is the same honest
+    // absence the sibling policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.ci_wall_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_ci_wall_evidence'], lane_stats: laneStats };
+    }
+    let bestMean = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.ci_wall_s_mean!;
+      if (v < bestMean) { bestMean = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestMean) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['ci_wall_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_ci_wall_tie'] : ['live_ci_wall_best'],
       lane_stats: laneStats,
     };
   }

@@ -5670,3 +5670,44 @@ same comparison by hand. Each record's `lane_stats` entries also
 carry `break_master_known`/`break_master_rate` for every policy,
 so the per-lane breakage evidence rides the journal whatever pick
 the record names.
+
+A twenty-sixth registered policy, `ci-wall`, ranks the same eligible
+candidates by the mean recorded CI wall over each lane's cohort
+outcomes in this (repo, work_class) — `ci_wall_s`, the jobs-ledger
+`ci_start` → `ci_complete` boundary pair (or the reward-signal row's
+`ciWallMs` fallback) the outcome fold derives once per job. This is
+the check-phase latency the end-to-end figures cannot isolate:
+`queue-wait` measures the admission wait before the run,
+`wall-time-per-merge` the job's own run, `publish-wait` the
+finish→publish station wait, and `merge-latency`'s `ttm_s` carries
+the CI wall inside the whole submit-to-merge figure — while here the
+PR's own check runtime is measured directly. The wall is recorded on
+the job's standing pull request when its check boundaries resolve,
+regardless of merge outcome — a PR whose checks ran long and then
+failed still burned the wall the merge verdict cannot see — so the
+tally runs over every member outcome like the sibling evidence
+fields: held merges, resolved failures and in-flight claims all
+count, and a job that never reached a recorded boundary pair —
+never published, ambiguous repeated pairs the fold honestly drops,
+or evidence that aged out of the retained tail — contributes
+nothing, never a guessed zero wait. The mean is correlational
+cohort evidence, never a causal claim: it reflects the PR's check
+cost (diff size, test selection, required-check count) and repo CI
+health as much as lane choice, a repo-wide CI slowdown or
+runner-queue surge hits every lane alike, and tune.ts's cohort
+reports plus weight-proposals' `ci_wall_*` tallies already publish
+the same evidence as advisory context; nothing routes on it. A lane
+is evidenced only when at least `minSupport` (3) of its cohort
+outcomes carried a recorded `ci_wall_s`; lanes below that bar stay
+unranked, and the policy reports `insufficient_support`
+(`no_ci_wall_evidence`) when no eligible lane reaches the bar,
+never a guessed pick. The lowest recorded mean wins, live keeps
+ties, and a disagreement means an evidenced lane strictly undercut
+the live lane's recorded mean CI wall. Its evidence is the outcome
+fold the sync already reads, so `route-shadow-eval-sync` evaluates
+it beside `class-failure-avoidance` on every request — no separate
+journal — and `phm route shadow eval --policy ci-wall` runs the
+same comparison by hand. Each record's `lane_stats` entries also
+carry `ci_wall_known`/`ci_wall_s_mean` for every policy, so the
+per-lane CI-wall evidence rides the journal whatever pick the
+record names.
