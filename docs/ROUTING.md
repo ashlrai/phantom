@@ -5312,3 +5312,45 @@ comparison by hand. Each record's `lane_stats` entries also carry
 `revert_known`/`revert_rate` for every policy, so the per-lane
 merge-durability evidence rides the journal whatever pick the
 record names.
+
+An eighteenth registered policy, `publish-yield`, ranks the same
+eligible candidates by the recorded publish-station yield over each
+lane's cohort outcomes in this (repo, work_class) —
+`publish_class === 'pr'` over the outcomes whose standing publish
+row recorded a bounded class, the same per-class tally
+`publish-outcomes.ts` folds over the retained window. This is the
+station-side productivity signal merge rate, empty finishes, exit
+health and CI cleanliness structurally cannot see: a job that
+finishes with a diff, exits clean, produces no empty verdict and
+still ends `denied`, `archived`, secret-shape-aborted (`abort_*`)
+or unclassified (`unknown`) at publish never becomes a pull
+request — every merge-conditioned policy reads it `unknown` and
+every run-health policy reads it clean — while this rate counts
+the disposition the station actually recorded. The tally runs over
+every member outcome like the sibling evidence fields — the publish
+verdict is recorded on the job when its finished work reaches the
+station, regardless of the merge resolution it later earns — and
+an outcome whose retained window recorded no publish verdict (a
+job that never reached the station, a pre-field row, or publish
+evidence that aged out of the tail) contributes nothing, never a
+guessed PR or refusal. The `pr` class records the station opened
+the PR, not that it merged — merge and revert outcomes stay the
+merge-rate policies' question — and the rate is correlational
+cohort evidence, never a causal claim: it reflects per-lane prompt,
+model and job-mix differences as much as lane choice, and
+publish-gate strictness or fleet-side retirement waves hit every
+lane alike. A lane is evidenced only when at least `minSupport` (3)
+of its cohort outcomes carry a recorded publish verdict; lanes
+below that bar stay unranked, and the policy reports
+`insufficient_support` (`no_publish_evidence`) when no eligible
+lane reaches the bar, never a guessed pick. The highest rate wins,
+live keeps ties, and a disagreement means an evidenced lane
+strictly out-yielded the live lane's recorded publish verdicts.
+Its evidence is the outcome fold the sync already reads, so
+`route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no separate journal —
+and `phm route shadow eval --policy publish-yield` runs the same
+comparison by hand. Each record's `lane_stats` entries also carry
+`publish_known`/`publish_yield` for every policy, so the per-lane
+station-yield evidence rides the journal whatever pick the record
+names.
