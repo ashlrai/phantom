@@ -25,17 +25,18 @@ export const LAUNCH_FAILURE_RATE_SHADOW_POLICY = 'launch-failure-rate' as const;
 export const PROVIDER_WALL_RATE_SHADOW_POLICY = 'provider-wall-rate' as const;
 export const EMPTY_ERROR_RATE_SHADOW_POLICY = 'empty-error-rate' as const;
 export const POOL_THROTTLE_RATE_SHADOW_POLICY = 'pool-throttle-rate' as const;
+export const QUEUE_WAIT_SHADOW_POLICY = 'queue-wait' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -321,6 +322,33 @@ export interface ShadowLaneStats {
    * field existed.
    */
   pool_throttle_rate?: number | null;
+  /**
+   * Cohort outcomes carrying a recorded queue_wait_s — the
+   * queue-wait policy's evidence count, tallied over every member
+   * outcome like the sibling evidence fields (held merges, resolved
+   * failures and in-flight claims alike): the admission wait is
+   * recorded on the job before its run resolves, so a job that sat
+   * in queue and then failed still burned the wait the merge verdict
+   * cannot see. An outcome whose retained window recorded no
+   * arrival→first-dispatch pair — a direct dispatch with no
+   * recorded arrival, or boundary evidence that aged out of the
+   * tail — contributes nothing, never a guessed zero wait. Absent
+   * on records written before the field existed.
+   */
+  queue_wait_known?: number;
+  /**
+   * Mean recorded queue_wait_s over queue_wait_known — the
+   * arrival-to-first-dispatch seconds the jobs-ledger
+   * enqueue/enqueued/queued → claim/batch_claim/launch boundary pair
+   * records (earliest dispatch minus latest arrival at or before
+   * it), re-scoped here per (repo, work_class, lane) cohort.
+   * Correlational cohort evidence, never a causal claim: the wait
+   * reflects fleet congestion, lane backlog and arrival timing as
+   * much as lane choice, and a fleet-wide queue surge hits every
+   * lane alike. Null when queue_wait_known is 0 — unknown, never
+   * zero. Absent on records written before the field existed.
+   */
+  queue_wait_s_mean?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -473,7 +501,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -665,6 +693,22 @@ export function evaluateShadowPolicy(
       cell.poolThrottleKnown += 1;
       if (o.pool_kind != null) cell.poolThrottleHits += 1;
     }
+    // The queue-wait evidence accumulates over every member outcome
+    // carrying a recorded queue_wait_s — the jobs-ledger
+    // arrival→first-dispatch pair (enqueue/enqueued/queued →
+    // claim/batch_claim/launch, earliest dispatch minus latest
+    // arrival at or before it) the outcome fold derives once per
+    // job. Held merges, resolved failures and in-flight claims all
+    // count: the wait is recorded before the run resolves, so a job
+    // that sat in queue and then failed still burned the admission
+    // latency the merge verdict cannot see. An outcome whose
+    // retained window recorded no arrival/dispatch pair — a direct
+    // dispatch, or boundary evidence that aged out — contributes
+    // nothing, never a guessed zero wait.
+    if (o.queue_wait_s !== null && o.queue_wait_s >= 0) {
+      cell.queueWaitKnown += 1;
+      cell.queueWaitSum += o.queue_wait_s;
+    }
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -685,6 +729,7 @@ export function evaluateShadowPolicy(
       provider_wall_known: c.providerWallKnown, provider_wall_rate: c.providerWallKnown > 0 ? round4(c.providerWallHolds / c.providerWallKnown) : null,
       empty_error_known: c.emptyErrorKnown, empty_error_rate: c.emptyErrorKnown > 0 ? round4(c.emptyErrorCount / c.emptyErrorKnown) : null,
       pool_throttle_known: c.poolThrottleKnown, pool_throttle_rate: c.poolThrottleKnown > 0 ? round4(c.poolThrottleHits / c.poolThrottleKnown) : null,
+      queue_wait_known: c.queueWaitKnown, queue_wait_s_mean: c.queueWaitKnown > 0 ? round4(c.queueWaitSum / c.queueWaitKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -1273,6 +1318,55 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['pool_throttle_preference', 'no_escalation']
         : winners.length > 1 ? ['top_pool_throttle_tie'] : ['live_pool_throttle_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === QUEUE_WAIT_SHADOW_POLICY) {
+    // queue-wait ranks the same eligible candidates by the mean
+    // recorded queue_wait_s over each lane's cohort outcomes in this
+    // (repo, work_class) — the arrival-to-first-dispatch seconds the
+    // jobs-ledger enqueue/enqueued/queued → claim/batch_claim/launch
+    // boundary pair records, the admission latency merge-latency's
+    // ttm_s absorbs into its end-to-end figure without isolating.
+    // This is the pre-dispatch wait signal merge rate, launch churn,
+    // wall time and CI cleanliness structurally cannot see: a job
+    // that sat hours in queue behind a congested lane and then
+    // merged clean reads a healthy held merge everywhere else — the
+    // admission latency the merge verdict cannot see, and for an
+    // outside contributor's PR the largest single latency component
+    // before any lane even starts work. The tally runs over every
+    // member outcome like the sibling evidence fields: the wait is
+    // recorded on the job before its run resolves, so a
+    // queued-then-failed job still counts. Queue wait is
+    // correlational cohort evidence, never a causal claim — it
+    // reflects fleet congestion, lane backlog/cadence and arrival
+    // timing as much as lane choice, and a fleet-wide queue surge
+    // hits every lane alike. A lane is evidenced only when at least
+    // minSupport of its cohort outcomes carry a recorded queue
+    // wait; lanes below that bar stay unranked — unknown admission
+    // latency is never scored as fast or slow. The lowest mean
+    // wins, live keeps ties, and a disagreement means an evidenced
+    // lane strictly undercut the live lane's recorded queue wait.
+    // 'supported' requires at least one eligible lane reaching the
+    // evidence bar — anything less is the same honest absence the
+    // sibling policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.queue_wait_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_queue_wait_evidence'], lane_stats: laneStats };
+    }
+    let bestWait = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.queue_wait_s_mean!;
+      if (v < bestWait) { bestWait = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestWait) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['queue_wait_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_queue_wait_tie'] : ['live_queue_wait_best'],
       lane_stats: laneStats,
     };
   }
