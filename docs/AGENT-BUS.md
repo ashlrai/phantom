@@ -2346,6 +2346,7 @@ passes a degraded source through untouched.
 [--result <reserved|admitted|complete|failed>] [--diverged]
 [--provider <p>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>]
 [--tier <fast|mid|work|frontier>]
+[--announcer <agent>] [--exclude-announcer <agent>]
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
 [--contains <text>] [--limit <1-1024>] [--frame <cli>]` reads the durable
 per-envelope
@@ -2460,7 +2461,22 @@ the frontier tier" is one filtered journal read — a job announcing no
 dispatch spec declaring no tier and never matching, and a row whose
 message cannot be resolved, names no primary job citation, or whose feed
 state cannot prove the attribute never matching, the same "unknown
-stays out" rule `--diverged` keeps.
+stays out" rule `--diverged` keeps. `--announcer` and
+`--exclude-announcer` keep or drop rows whose resolved `job` feed
+annotation reports `feed:'ok'` with a job whose `owner` — the
+`work.post` announcement's sender, the job's announcer — matches or
+does not match that routing ref under the same
+`busWorkFeedOwnerMatcher` identity-label rule `claim list --announcer`,
+`work feed --owner` and `work claim-next --announcer` apply — a handle,
+`agent:<handle>`, stable id or alias resolving to every label of one
+identity, an unresolvable ref or unreadable registry keeping
+exact-label matching — so "which of my claimed envelopes concern work
+agent X announced" is one filtered journal read, composing with
+`--announcer` the same way `--from`/`--exclude-from` compose; a row
+whose message cannot be resolved, names no primary job citation, or
+whose feed state cannot prove the job's announcer never matches either
+filter — `exclude-announcer` included, since an unprovable announcer
+cannot prove the job was NOT announced by the excluded ref.
 `--since`/`--before` bound `receivedAt` as the same
 `[since, before)` window every bus read applies, and
 `--owner`/`--exclude-owner` resolve through the identity registry under
@@ -2482,7 +2498,8 @@ unknown, never an invented empty journal. `fleet_work_claims` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_claims` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkClaims` projection
 off one shared parser — `state`/`owner`/`excludeOwner`/`id`/`job`/`key`/`bodyKind`/`repo`/`from`/
-`excludeFrom`/`to`/`with`/`channel`/`topic`/`priority`/`thread`/`inReplyTo`/`result`/`diverged`/`since`/
+`excludeFrom`/`to`/`with`/`channel`/`topic`/`priority`/`thread`/`inReplyTo`/`result`/`diverged`/
+`provider`/`status`/`tier`/`announcer`/`excludeAnnouncer`/`since`/
 `before`/`contains`/`limit` the same filters under the same validation —
 so an MCP-connected agent audits its own claim history on either surface
 without shelling out to `phm`; it accepts no caller root or path and

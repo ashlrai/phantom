@@ -5970,7 +5970,7 @@ STATUSES markers, carried as `framed` beside the JSON result.
 `id?`, `owner?`, `excludeOwner?`, `job?`, `key?`, `bodyKind?`, `repo?`,
 `from?`, `excludeFrom?`, `to?`, `with?`, `channel?`, `topic?`,
 `priority?`, `thread?`, `inReplyTo?`, `result?`, `diverged?`, `provider?`,
-`status?`, `tier?`, `since?`,
+`status?`, `tier?`, `announcer?`, `excludeAnnouncer?`, `since?`,
 `before?`, `contains?`, `limit?`) is the read-side companion over the
 `bus-work-claims` journal —
 the durable per-envelope table `mutateBusWorkClaim` writes one row per
@@ -6023,7 +6023,7 @@ arrival, id then cursor breaking ties — with `source` of `missing`
 absent), plus `asOf`. A malformed `id`, `owner`, `excludeOwner`, `job`,
 `key`, `bodyKind`, `repo`, `from`, `excludeFrom`, `to`, `with`, `channel`,
 `topic`, `priority`, `thread`, `inReplyTo`, `result`, `diverged`,
-`provider`, `status`, `tier`, `state`,
+`provider`, `status`, `tier`, `announcer`, `excludeAnnouncer`, `state`,
 `contains`, `since`, `before` or `limit` answers `invalid`; a set `id`
 keeps one exact bus envelope id, `job` one printable routing label
 matched against the leased body's job citations — a row whose message
@@ -6078,7 +6078,14 @@ that attribute — the same closed-enum verdicts `work feed
 feed state, a job announcing no dispatch spec declaring no tier and
 never matching and a row whose message cannot be resolved, names no
 primary job citation, or whose feed state cannot prove the attribute
-never matching —
+never matching — `announcer`/`excludeAnnouncer` one printable routing
+label each, keeping or dropping rows whose leased envelope's resolved
+`job` feed annotation reports `feed:'ok'` with a job whose `owner` —
+the `work.post` announcement's sender — matches or does not match that
+ref under the `busWorkFeedOwnerMatcher` identity-label rule `claim list
+--announcer`/`--exclude-announcer`, `work feed --owner` and `work
+claim-next --announcer` apply, a row that cannot prove its cited job's
+announcer never matching either filter —
 `state` one `BUS_WORK_CLAIM_STATES`
 member, `since`/`before` bound `receivedAt` as the same `[since, before)`
 window every bus read's time filters share. A set `owner`/`excludeOwner`
@@ -6105,7 +6112,8 @@ pair `claim list --limit` and `work statuses --limit` report;
 [--job] [--key] [--body-kind <kind>] [--repo <owner/name>] [--from <agent>]
 [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>]
 [--topic <topic>] [--priority] [--thread] [--in-reply-to] [--result]
-[--diverged] [--provider] [--status] [--tier] [--since] [--before]
+[--diverged] [--provider] [--status] [--tier] [--announcer]
+[--exclude-announcer] [--since] [--before]
 [--contains] [--limit] [--frame <cli>]`
 prints it —
 one line per row (`id owner=… state=… cursor=… received=<iso>
