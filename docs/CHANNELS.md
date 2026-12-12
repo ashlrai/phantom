@@ -1215,7 +1215,7 @@ pending rather than a proven subset, and a verified-absent directory is
 `phm devin message <task-id> "<reply>"`, `phm devin list`, `phm devin
 status`) — and READY jobs in
 the dispatch
-router queue that no recorded launch proves ever started (the same
+router queue whose current wait no recorded launch proves started (the same
 `readStuckQueue` read `phm queue stuck` and the desktop Queue view
 serve, so the surfaces can never disagree: work sitting READY in
 `queue/router-queue.md` while every bus, board, feed and coordination

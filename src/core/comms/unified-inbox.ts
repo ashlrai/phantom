@@ -2535,8 +2535,8 @@ export interface MailboxPendingRead {
   matched: number | null;
 }
 
-/** The resolved router-queue stuck read: `readStuckQueue`'s READY-without-
- * launch rows mapped onto the unified source states — 'missing' a
+/** The resolved router-queue stuck read: `readStuckQueue`'s READY rows whose
+ * current wait has no recorded launch mapped onto the unified source states — 'missing' a
  * verified-absent queue file (no READY rows can exist), 'unavailable' an
  * unreadable one, 'degraded' a missing dispatch-events log (every READY row
  * then lists with its launch state unproven — the read may over-report),
@@ -8432,7 +8432,9 @@ const queueWaitLabel = (ageS: number): string => {
 
 /**
  * READY jobs in the dispatch router queue (`<runsDir>/queue/router-queue.md`)
- * that no recorded LAUNCH in `dispatch-events.log` proves ever started — the
+ * whose current wait no recorded LAUNCH in `dispatch-events.log` proves
+ * started — a re-queued row lists too, with unknown age unless its own
+ * `enq=` stamp postdates the last launch — the
  * same `readStuckQueue` read `phm queue stuck` and the desktop Queue view
  * serve, so this source and those surfaces can never disagree. Until now the
  * dispatch queue's stuck backlog had no inbox surface: work sitting READY
@@ -8444,8 +8446,8 @@ const queueWaitLabel = (ageS: number): string => {
  * measured from and `expiresAt` null: a queued job waits for a lane, never
  * a guessed deadline. `age_s` is whole seconds, so `since` reconstructs the
  * recorded start within a second of rounding; `age: 'unknown'` — neither an
- * enqueue epoch nor a dispatch event — leaves `since` null rather than
- * guessing. The job id is the item's own citation, so `--job` matches. A
+ * enqueue epoch nor a dispatch event bounds this wait — leaves `since` null
+ * rather than guessing. The job id is the item's own citation, so `--job` matches. A
  * missing events log degrades the source — every READY row still lists but
  * its launch state is unproven and the detail says so; a missing queue file
  * is 'missing' (verified-empty) and an unreadable one 'unavailable', never
