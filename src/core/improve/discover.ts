@@ -4653,6 +4653,7 @@ import { guardianRepairBacklogItems } from './guardian-repair-backlog.js';
 import { stuckFixesBacklogItems } from './stuck-fixes-backlog.js';
 import { jobLatencyBacklogItems } from './job-latency-backlog.js';
 import { sessionLeaseBacklogItems } from './session-lease-backlog.js';
+import { nodeRunnerBacklogItems } from './node-runner-backlog.js';
 import { jobReissueBacklogItems } from './job-reissue-backlog.js';
 import { shadowRouteBacklogItems } from './shadow-route-backlog.js';
 import { feedbackSubmissionsBacklogItems } from './feedback-submissions-backlog.js';
@@ -7797,6 +7798,28 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the rows describe this
   // install's node-pool session machinery and carry no repo column.
   await feed('sessionLeaseBacklogItems', () => sessionLeaseBacklogItems({ repo }));
+
+  // Node-runner adverse finishes: the phm-node-runner.v1 finish rows
+  // runNodeRunner (src/core/drive/nodes/runner.ts) appends to
+  // metrics/jobs.jsonl — one per claimed pack execution carrying the
+  // logical jobId, the node that ran it, the pack and the recorded
+  // outcome ('succeeded'/'fenced'/'failed'). The router outcome fold
+  // joins the newest row onto each job's node_outcome/node_id/
+  // node_pack and `phm router outcomes` prints the per-node tallies,
+  // but every dispatchd-dialect jobs.jsonl feed skips node-pool rows
+  // and no fold turned recurring fenced or failed executions into
+  // work — the sibling session-pool machinery got session-lease for
+  // exactly this signal and the node runner was the uncovered
+  // sibling. The fleet cell emits only at the recurring bars of
+  // adverse finishes across distinct UTC days holding a material
+  // share of recorded finishes; a node or pack cell emits when one
+  // recorded id carries its own recurrence and share bars; a job
+  // cell emits when one logical job (`ready:<job>:<attempt>`
+  // normalized) went adverse at its own recurrence bars; truncated
+  // tails are stated as lower bounds; and only the fleet's own
+  // repository inherits the items since the rows describe this
+  // install's node-pool execution machinery and carry no repo column.
+  await feed('nodeRunnerBacklogItems', () => nodeRunnerBacklogItems({ repo }));
 
   // Job-reissue audit ledger: the {at, from, to, lane, tier, file} rows
   // reissueJob appends to queue/job-reissues.jsonl under the fleet runs
