@@ -76,6 +76,12 @@ describe('fleet_work_statuses argument parsing', () => {
     expect(parseFleetWorkStatusesArgs({ claims: false })).toEqual({});
     expect(parseFleetWorkStatusesArgs({ claims: true, job: 'RQ-1' }))
       .toEqual({ claims: true, job: 'RQ-1' });
+    // The announcement-scoped filters parse to the same option names the
+    // CLI flags take — to/with/priority/tier/channel/topic/id.
+    expect(parseFleetWorkStatusesArgs({ to: 'agent:worker', with: 'agent:peer',
+      priority: 'P0', tier: 'work', channel: 'release', topic: 'general', id: 'post-1' }))
+      .toEqual({ to: 'agent:worker', with: 'agent:peer',
+        priority: 'P0', tier: 'work', channel: 'release', topic: 'general', id: 'post-1' });
   });
 
   it('rejects unknown keys, caller roots and malformed values before any read', () => {
@@ -94,6 +100,14 @@ describe('fleet_work_statuses argument parsing', () => {
       { before: 5 }, { before: 'bogus' }, { before: null }, { before: '' },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 }, { contains: null },
       { claims: 'yes' }, { claims: 1 }, { claims: 0 }, { claims: null }, { claims: {} },
+      { to: 'has space' }, { to: '' }, { to: 5 }, { to: null },
+      { with: 'has space' }, { with: '' }, { with: 5 }, { with: null },
+      { with: 'agent:peer' }, // --with without --to is refused like every bus --with read
+      { priority: 'P9' }, { priority: 'p0' }, { priority: 1 }, { priority: null },
+      { tier: 'bogus' }, { tier: 'standard' }, { tier: 1 }, { tier: null },
+      { channel: 'Bad Room' }, { channel: '' }, { channel: 5 }, { channel: null },
+      { topic: 'Bad Topic' }, { topic: '' }, { topic: 5 }, { topic: null },
+      { id: 'has space' }, { id: '' }, { id: 5 }, { id: null },
       { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 513 },
     ]) expect(parseFleetWorkStatusesArgs(bad)).toBeNull();
   });
@@ -184,6 +198,9 @@ describe('fleet_work_statuses MCP tool', () => {
         before: { type: 'string' },
         contains: { type: 'string' },
         claims: { type: 'boolean' },
+        to: { type: 'string' }, with: { type: 'string' },
+        priority: { type: 'string' }, tier: { type: 'string' },
+        channel: { type: 'string' }, topic: { type: 'string' }, id: { type: 'string' },
         limit: { type: 'integer', minimum: 1, maximum: 512 },
       },
       additionalProperties: false,
@@ -200,6 +217,10 @@ describe('fleet_work_statuses MCP tool', () => {
     [{ key: 'not a key' }], [{ key: 'repo:bad' }], [{ key: 5 }],
     [{ since: 'bogus' }], [{ before: 5 }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
     [{ claims: 'yes' }], [{ claims: 1 }], [{ claims: 0 }], [{ claims: null }], [{ claims: {} }],
+    [{ to: 'has space' }], [{ to: 5 }], [{ with: 'agent:peer' }], [{ with: 5 }],
+    [{ priority: 'P9' }], [{ priority: 1 }], [{ tier: 'bogus' }], [{ tier: 1 }],
+    [{ channel: 'Bad Room' }], [{ channel: 5 }], [{ topic: 'Bad Topic' }], [{ topic: 5 }],
+    [{ id: 'has space' }], [{ id: 5 }],
     [{ limit: 0 }], [{ limit: 1.5 }], [{ limit: '5' }], [{ limit: 513 }],
     [{ extra: 1 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
@@ -223,12 +244,16 @@ describe('fleet_work_statuses MCP tool', () => {
       repo: 'AshlrAI/Phantom', key: 'repo:ashlrai/phantom',
       since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
       contains: 'worker', limit: 7, claims: true,
+      to: 'agent:worker', with: 'agent:peer', priority: 'P0', tier: 'work',
+      channel: 'release', topic: 'general', id: 'post-1',
     });
     expect(workStatuses).toHaveBeenCalledWith({
       job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', holder: 'agent:seat', status: 'running',
       repo: 'ashlrai/phantom', key: 'repo:ashlrai/phantom',
       since: 1_800_000_000_000,
       before: Date.parse('2026-06-01T00:00:00.000Z'), contains: 'worker', limit: 7, claims: true,
+      to: 'agent:worker', with: 'agent:peer', priority: 'P0', tier: 'work',
+      channel: 'release', topic: 'general', id: 'post-1',
     });
     expect(parsed).toEqual(payload);
     expect((parsed.statuses as unknown[]).length).toBe(0);

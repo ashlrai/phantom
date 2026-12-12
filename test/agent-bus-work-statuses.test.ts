@@ -40,6 +40,21 @@ function workResult(root: string, jobId: string, outcome: WorkResultOutcome, rec
   expect(appendBusInbox(envelope, { root, now: () => receivedAt }).status).toBe('posted');
 }
 
+let postSeq = 0;
+/** Append one retained `work.post` announcement — the feed job the announcement-scoped filters (`to`/`with`/`priority`/`tier`/`channel`/`topic`/`id`) match the status row's job id against; returns the wire id the job cites as `postId`. */
+function workPost(root: string, jobId: string, body: Record<string, unknown> = {},
+    envelope: Record<string, unknown> = {}): string {
+  const id = `post-${++postSeq}`;
+  const appended: BusEnvelope = {
+    id, from: 'agent:announcer', to: 'agent:worker', priority: 'P2', ttl: 600_000,
+    body: { kind: 'work.post', jobId, title: `Job ${jobId}`, repo: 'ashlrai/phantom',
+      claimKeys: [`queue:${jobId}`], provider: 'devin', ...body },
+    ...envelope,
+  } as BusEnvelope;
+  expect(appendBusInbox(appended, { root, now: () => NOW }).status).toBe('posted');
+  return id;
+}
+
 describe('listBusWorkStatuses', () => {
   it('reports a verified-empty store as missing, then lists recorded statuses newest-first', () => {
     const root = tempDir('bus-statuses-');
@@ -508,6 +523,104 @@ describe('listBusWorkStatuses', () => {
     // the statuses registry itself stays readable.
     expect(listBusWorkStatuses({ root, now: NOW })).toMatchObject({ status: 'ok' });
   });
+
+  it('filters by announcement evidence through the retained feed join', () => {
+    const root = tempDir('bus-statuses-');
+    status(root, 'RQ-DM', { status: 'running', updatedAt: NOW - 40_000 });
+    status(root, 'RQ-ROOM', { status: 'queued', updatedAt: NOW - 30_000 });
+    status(root, 'RQ-PEER', { status: 'running', updatedAt: NOW - 20_000 });
+    status(root, 'RQ-ELSE', { status: 'done', updatedAt: NOW - 10_000 });
+    status(root, 'RQ-FORGOTTEN', { status: 'running', updatedAt: NOW });
+    const dmPost = workPost(root, 'RQ-DM', {}, { to: 'agent:worker', priority: 'P0' });
+    workPost(root, 'RQ-ROOM',
+      { dispatch: { tier: 'work', scope: 'the scope', acceptance: 'the check' } },
+      { to: 'group:release:general' });
+    workPost(root, 'RQ-PEER', {}, { from: 'agent:peer', to: 'agent:worker', priority: 'P1' });
+    workPost(root, 'RQ-ELSE', {}, { to: 'agent:someone-else' });
+    // RQ-FORGOTTEN keeps a registry row but its announcement already rolled
+    // off the retained store — it can never prove an announcement match.
+
+    // --to keeps rows whose announcement was addressed to the ref under the
+    // feed's pending-to rule; the feed-forgotten row never matches.
+    const addressed = listBusWorkStatuses({ root, now: NOW, to: 'agent:worker' });
+    expect(addressed).toMatchObject({ status: 'ok', feed: { skipped: 0 } });
+    if (addressed.status !== 'ok') throw new Error('expected ok');
+    expect(addressed.statuses.map(row => row.jobId)).toEqual(['RQ-PEER', 'RQ-DM']);
+    // --with requires --to and keeps only the named two-way exchange — the
+    // same rule every bus --with read shares, replacing the plain to match.
+    const exchange = listBusWorkStatuses({ root, now: NOW, to: 'agent:worker', with: 'agent:peer' });
+    if (exchange.status !== 'ok') throw new Error('expected ok');
+    expect(exchange.statuses.map(row => row.jobId)).toEqual(['RQ-PEER']);
+    expect(listBusWorkStatuses({ root, now: NOW, with: 'agent:peer' })).toMatchObject({ status: 'invalid' });
+    // --priority/--tier read the announcement envelope's own band and
+    // declared dispatch spec; a job with no dispatch never matches a tier.
+    expect(listBusWorkStatuses({ root, now: NOW, priority: 'P0' }))
+      .toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-DM' }] });
+    expect(listBusWorkStatuses({ root, now: NOW, priority: 'P2' }))
+      .toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-ELSE' }, { jobId: 'RQ-ROOM' }] });
+    expect(listBusWorkStatuses({ root, now: NOW, tier: 'work' }))
+      .toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-ROOM' }] });
+    expect(listBusWorkStatuses({ root, now: NOW, tier: 'fast' }))
+      .toMatchObject({ status: 'ok', statuses: [] });
+    // --channel/--topic match the group:<room>:<topic> announcement address
+    // under the feed's prefix/topic rules.
+    expect(listBusWorkStatuses({ root, now: NOW, channel: 'release' }))
+      .toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-ROOM' }] });
+    expect(listBusWorkStatuses({ root, now: NOW, topic: 'general' }))
+      .toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-ROOM' }] });
+    expect(listBusWorkStatuses({ root, now: NOW, topic: 'deploy' }))
+      .toMatchObject({ status: 'ok', statuses: [] });
+    // --id matches the wire id the job's retained citations carry — here the
+    // work.post announcement itself.
+    expect(listBusWorkStatuses({ root, now: NOW, id: dmPost }))
+      .toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-DM' }] });
+    expect(listBusWorkStatuses({ root, now: NOW, id: 'post-999' }))
+      .toMatchObject({ status: 'ok', statuses: [] });
+    // The filters compose with each other and the scalar filters like every
+    // bus read's flags do, and page honestly under --limit.
+    expect(listBusWorkStatuses({ root, now: NOW, to: 'agent:worker', priority: 'P0' }))
+      .toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-DM' }] });
+    expect(listBusWorkStatuses({ root, now: NOW, to: 'agent:worker', status: 'done' }))
+      .toMatchObject({ status: 'ok', statuses: [] });
+    expect(listBusWorkStatuses({ root, now: NOW, to: 'agent:worker', limit: 1 }))
+      .toMatchObject({ status: 'ok', matched: 2, omitted: 1 });
+    // Malformed values are invalid before any store read — the same
+    // grammars the feed's own flags validate.
+    expect(listBusWorkStatuses({ root, now: NOW, to: 'bad to' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkStatuses({ root, now: NOW, id: 'bad id' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkStatuses({ root, now: NOW, priority: 'P9' as never })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkStatuses({ root, now: NOW, tier: 'bogus' as never })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkStatuses({ root, now: NOW, channel: 'Bad Room' })).toMatchObject({ status: 'invalid' });
+    expect(listBusWorkStatuses({ root, now: NOW, topic: 'Bad Topic' })).toMatchObject({ status: 'invalid' });
+    // Without an announcement filter the feed join never runs — no feed field.
+    const plain = listBusWorkStatuses({ root, now: NOW });
+    expect(plain).toMatchObject({ status: 'ok' });
+    if (plain.status !== 'ok') throw new Error('expected ok');
+    expect(plain).not.toHaveProperty('feed');
+    expect(plain.statuses).toHaveLength(5);
+  });
+
+  it('answers announcement filters honestly on a missing feed and an unavailable one', () => {
+    const root = tempDir('bus-statuses-');
+    status(root, 'RQ-1', { status: 'running', updatedAt: NOW });
+    // No bus-inbox store at all: a verified-empty feed join, so the
+    // announcement filters honestly match nothing — never an unavailable read.
+    expect(listBusWorkStatuses({ root, now: NOW, to: 'agent:worker' }))
+      .toMatchObject({ status: 'ok', statuses: [], feed: { skipped: 0 } });
+    expect(listBusWorkStatuses({ root, now: NOW, priority: 'P0' }))
+      .toMatchObject({ status: 'ok', statuses: [], feed: { skipped: 0 } });
+    // A damaged retained store makes the filtered question unprovable —
+    // the whole read reports unavailable rather than a silently
+    // unfiltered page, the same honesty the citation join keeps.
+    mkdirSync(join(root, 'bus-inbox'), { recursive: true });
+    writeFileSync(join(root, 'bus-inbox', 'messages.json'), 'invalid JSON');
+    expect(listBusWorkStatuses({ root, now: NOW, to: 'agent:worker' }))
+      .toMatchObject({ status: 'unavailable' });
+    expect(listBusWorkStatuses({ root, now: NOW, id: 'post-1' }))
+      .toMatchObject({ status: 'unavailable' });
+    // Without the announcement filters the same damaged store never matters.
+    expect(listBusWorkStatuses({ root, now: NOW })).toMatchObject({ status: 'ok' });
+  });
 });
 
 describe('agents bus work statuses', () => {
@@ -689,6 +802,50 @@ describe('agents bus work statuses', () => {
     expect(none.json).toMatchObject({ status: 'ok', statuses: [] });
     // The flags compose with the rest of the filter grammar.
     const scoped = await cli(['work', 'statuses', '--diverged', '--status', 'done']);
+    expect(scoped.json).toMatchObject({ status: 'ok', statuses: [] });
+  });
+
+  it('filters by the announcement flags and reports feed coverage', async () => {
+    status(root, 'RQ-DM', { status: 'running', updatedAt: NOW - 40_000 });
+    status(root, 'RQ-ELSE', { status: 'done', updatedAt: NOW });
+    status(root, 'RQ-FORGOTTEN', { status: 'running', updatedAt: NOW - 10_000 });
+    const dmPost = workPost(root, 'RQ-DM', {}, { to: 'agent:worker', priority: 'P0' });
+    workPost(root, 'RQ-ELSE', {}, { to: 'agent:someone-else' });
+    // RQ-FORGOTTEN has no retained announcement — it can never match.
+
+    const addressed = await cli(['work', 'statuses', '--to', 'agent:worker']);
+    expect(addressed.code).toBe(0);
+    expect(addressed.json).toMatchObject({ status: 'ok', feed: { skipped: 0 },
+      statuses: [{ jobId: 'RQ-DM' }] });
+    expect(addressed.json.statuses).toHaveLength(1);
+    const human = await cli(['work', 'statuses', '--to', 'agent:worker'], {}, false);
+    expect(human.code).toBe(0);
+    expect(human.text).toContain('RQ-DM status=running');
+    expect(human.text).toContain('feed=ok');
+    // --with requires --to like every bus --with read; the exchange narrows
+    // the addressed set to the named peer.
+    expect(await cli(['work', 'statuses', '--with', 'agent:peer'])).toMatchObject({ code: 2 });
+    const exchange = await cli(['work', 'statuses', '--to', 'agent:worker', '--with', 'agent:announcer']);
+    expect(exchange.json).toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-DM' }] });
+    // --priority/--tier/--channel/--topic/--id take the feed's own grammars.
+    expect((await cli(['work', 'statuses', '--priority', 'P0'])).json)
+      .toMatchObject({ status: 'ok', statuses: [{ jobId: 'RQ-DM' }] });
+    expect((await cli(['work', 'statuses', '--tier', 'work'])).json)
+      .toMatchObject({ status: 'ok', statuses: [] });
+    expect((await cli(['work', 'statuses', '--channel', 'release'])).json)
+      .toMatchObject({ status: 'ok', statuses: [] });
+    const posted = await cli(['work', 'statuses', '--id', dmPost]);
+    expect(posted.json).toMatchObject({ status: 'ok', feed: { skipped: 0 },
+      statuses: [{ jobId: 'RQ-DM' }] });
+    // Malformed values are usage errors, never a silent empty page.
+    expect(await cli(['work', 'statuses', '--to', 'bad to'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'statuses', '--id', 'bad id'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'statuses', '--priority', 'P9'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'statuses', '--tier', 'bogus'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'statuses', '--channel', 'Bad Room'])).toMatchObject({ code: 2 });
+    expect(await cli(['work', 'statuses', '--topic', 'Bad Topic'])).toMatchObject({ code: 2 });
+    // The announcement flags compose with the rest of the filter grammar.
+    const scoped = await cli(['work', 'statuses', '--to', 'agent:worker', '--status', 'done']);
     expect(scoped.json).toMatchObject({ status: 'ok', statuses: [] });
   });
 });

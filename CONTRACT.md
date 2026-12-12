@@ -5756,7 +5756,8 @@ prints it.
 `listBusWorkStatuses(BusWorkStatusesOptions)` (`root?`, `now?`, `job?`,
 `owner?`, `excludeOwner?`, `holder?`, `status?`, `provider?`, `repo?`, `claimKey?`,
 `since?`, `before?`, `contains?`, `claims?`, `open?`, `claimable?`,
-`result?`, `diverged?`,
+`result?`, `diverged?`, `to?`, `with?`, `priority?`, `tier?`,
+`channel?`, `topic?`, `id?`,
 `limit?`) is the read-side
 companion over the
 coordination
@@ -5769,7 +5770,8 @@ newest `updatedAt` first (job id breaking ties) with `source` of
 `missing` (verified empty), `available` or `unavailable` (statuses
 unknown, not absent), plus `asOf`. A malformed `job`, `owner`,
 `excludeOwner`, `status`, `provider`, `repo`, `claimKey`, `contains`,
-`since`, `before` or `limit` answers `invalid`; a set `job` keeps one
+`since`, `before`, `to`, `with`, `priority`, `tier`, `channel`,
+`topic`, `id` or `limit` answers `invalid`; a set `job` keeps one
 exact job
 id, `status` one `WORK_STATUSES` member, `provider` one `PROVIDERS`
 member under the same closed enum and exact match `work feed
@@ -5856,6 +5858,31 @@ the filtered question is unprovable, never a silently unfiltered page.
 A row with no retained result citation never matches `result`, a
 non-terminal outcome (`reserved`/`admitted`) never diverges, and the
 verdict is evidence only — it moves no status and grants no authority.
+A set `to`, `with`, `priority`, `tier`, `channel`, `topic` or `id`
+joins the same retained receipts through `readBusWorkFeed` — one feed
+projection over the same root — and keeps only rows whose job id names
+a projected feed job satisfying the filter under the exact rules the
+feed's own flags apply: `to` the pending-to matcher (`busWorkFeedPendingToMatcher`
+— the literal label, every label of one identity and its registry
+channel addresses, minus the identity's own posts), `with` the pairwise
+exchange matcher (`busWorkFeedExchangeMatcher`, requiring `to` like
+every bus `--with` read and replacing the plain `to` match exactly like
+the feed's), `priority` the announcement envelope's P0..P3 band,
+`tier` the announcement's declared `dispatch.tier` (a job whose
+announcement carried no dispatch spec declares none and never
+matches), `channel`/`topic` the `group:<room>:<topic>` announcement
+address under the same prefix/topic matches, and `id` the
+`busWorkFeedJobCitesEnvelope` wire-id match over the job's `postId`,
+`statusId` and `result.id` citations. A malformed `to`/`with`/`id`
+label, a `with` without `to`, a `priority` outside `BUS_PRIORITIES`, a
+`tier` outside `WORK_TIERS` or a `channel`/`topic` outside the strict
+channel-name grammar answers `invalid`. A row whose job the retained
+store no longer projects can never prove an announcement match, so it
+never matches — unknown stays out of a positive filter — and a feed
+that cannot complete answers `unavailable` for the whole read, the
+same honesty the citation join keeps; the ok result then carries
+`feed` as `{skipped}`, the tolerant scan's verified damaged-row count,
+so a partial retained scan is never passed off as complete.
 A set `limit`
 keeps the first rows of the filtered order — a safe integer 1..512, the
 registry's own row bound `COORDINATION_STATUS_MAX_ROWS` so a page can
@@ -5867,12 +5894,13 @@ page), the same honest-truncation pair `claim list --limit` reports;
 `phm agents bus work statuses [--job] [--owner] [--exclude-owner]
 [--holder] [--status] [--provider] [--repo] [--key] [--since] [--before]
 [--contains]
-[--claims] [--open] [--claimable] [--result] [--diverged] [--limit] [--frame
+[--claims] [--open] [--claimable] [--to] [--with] [--priority] [--tier]
+[--channel] [--topic] [--id] [--result] [--diverged] [--limit] [--frame
 <cli>]` prints it — one line per row (`jobId status=… owner=… provider=…
 repo=… updated=<iso> keys=… [claimable=yes|no|unknown] [result=…]
 [diverged]`) plus `held …`
 lines for each shown hold and the `statuses=… source=… claims=… results=…
-as-of=…` summary — exit 0 ok, 2 invalid, 1 unavailable; `--frame` renders the same
+feed=… as-of=…` summary — exit 0 ok, 2 invalid, 1 unavailable; `--frame` renders the same
 lines as one bounded block under BEGIN/END UNTRUSTED AGENT BUS WORK
 STATUSES markers, carried as `framed` beside the JSON result.
 `listBusWorkClaims(BusWorkClaimsListOptions)` (`root?`, `now?`, `state?`,

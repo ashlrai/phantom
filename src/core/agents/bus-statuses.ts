@@ -26,18 +26,29 @@
  * never reconciled into a status" (`diverged`, the same
  * `busWorkDivergedResult` verdict every sibling bus read shares) even
  * after the job's own post and status receipts have rolled off; the
- * `results` coverage field keeps a partial retained scan honest.
+ * `results` coverage field keeps a partial retained scan honest. The
+ * announcement-scoped filters — `to`/`with`/`priority`/`tier`/`channel`/
+ * `topic`/`id` — join the same retained receipts through `readBusWorkFeed`
+ * instead, so the durable registry answers "which feed-forgotten jobs
+ * were announced to this agent, at this band, tier or group address, or
+ * which job does this envelope id belong to" under the exact match rules
+ * the feed's own filters apply; a row whose job the retained store no
+ * longer projects never matches, and the `feed` coverage field keeps a
+ * partial retained scan honest the same way.
  */
 import { COORDINATION_STATUS_MAX_ROWS, listCoordination, type WorkStatusView } from './claim-store.js';
-import { readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
+import { agentChannelNameSchema, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { busReadContains, busReadContainsMatch } from './bus-unified.js';
-import { busWorkFeedClaimOverlapIndex, busWorkFeedHoldIndex, busWorkFeedJobHold, busWorkFeedRepoKey,
-  busWorkDivergedResult, busWorkResultCitationIndex, BUS_FEED_OPEN_STATUSES, BUS_WORK_HOLDS_MAX,
-  type BusWorkFeedClaims, type BusWorkFeedHold, type BusWorkFeedHoldCoverage } from './bus-work-feed-read.js';
+import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
+import { groupAddressTopicOf } from '../fleet/bus-group.js';
+import { busWorkFeedClaimOverlapIndex, busWorkFeedExchangeMatcher, busWorkFeedHoldIndex, busWorkFeedJobCitesEnvelope,
+  busWorkFeedJobHold, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
+  busWorkDivergedResult, busWorkResultCitationIndex, readBusWorkFeed, BUS_FEED_OPEN_STATUSES, BUS_WORK_HOLDS_MAX,
+  type BusWorkFeedClaims, type BusWorkFeedHold, type BusWorkFeedHoldCoverage, type BusWorkFeedJob } from './bus-work-feed-read.js';
 import type { WorkFeedResultCitation } from './bus-work-feed.js';
 import { scanBusInbox } from '../fleet/bus-inbox.js';
-import { claimKeysOverlap, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES,
-  type WorkJob } from './bus-v2-schema.js';
+import { claimKeysOverlap, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS,
+  type WorkDispatch, type WorkJob } from './bus-v2-schema.js';
 
 export interface BusWorkStatusesOptions {
   /** Coordination store root; defaults to the shared fleet root. */
@@ -217,6 +228,75 @@ export interface BusWorkStatusesOptions {
    * the same convention every sibling bus read keeps.
    */
   diverged?: true;
+  /**
+   * When set, keep only rows whose job's retained `work.post` announcement
+   * was addressed to this routing ref — the same pending-to rule `work
+   * feed --to` applies: the literal label, every label of the identity it
+   * resolves to, and `group:<channel>:<topic>` addresses of registry
+   * channels that identity belongs to, minus that identity's own channel
+   * posts. The match reads the retained feed job the row's job id names,
+   * so it implies the feed join exactly like `result` implies the
+   * citation join: a row whose announcement already rolled off the
+   * retained store can never prove the match and never matches — unknown
+   * stays out of a positive filter, never counted as addressed.
+   */
+  to?: string;
+  /**
+   * When set, keep only rows whose job's announcement forms the two-way
+   * exchange this routing ref and one peer name — either direction on the
+   * announcement's `to`/`owner` labels, the same `work feed --with` rule
+   * every bus `--with` read shares. Requires `to` (with no addressed agent
+   * there is no exchange for the peer to pair with); the exchange matcher
+   * replaces the plain `to` match exactly like the feed's, so the pair
+   * reads one filtered list. Implies the same feed join `to` does.
+   */
+  with?: string;
+  /**
+   * When set, keep only rows whose job's announcement envelope carried
+   * this exact P0..P3 band — the same `envelope.priority` equality every
+   * bus read's `--priority` applies, decided on the feed job's own
+   * priority field. A `work.post` is the only body kind that announces a
+   * job, so the band is always the announcement's own — a later status
+   * posted at another band never rewrites it. Implies the feed join.
+   */
+  priority?: BusPriority;
+  /**
+   * When set, keep only rows whose job's announcement declared this
+   * dispatch tier — the same `work feed --tier` match on the feed job's
+   * `dispatch.tier`: a job whose announcement carried no dispatch spec
+   * declares none and never matches. Implies the feed join.
+   */
+  tier?: WorkDispatch['tier'];
+  /**
+   * When set, keep only rows whose job's announcement address starts
+   * `group:<channel>:` — the room's traffic under every topic, the same
+   * raw-prefix match `work feed --channel` and `agents bus inbox
+   * --channel` apply; the strict channel-name grammar validates the
+   * value. Implies the feed join.
+   */
+  channel?: string;
+  /**
+   * When set, keep only rows whose job's announcement address is a
+   * well-formed `group:<room>:<topic>` carrying this exact topic
+   * component — the same `groupAddressTopicOf` match `work feed --topic`
+   * and `work next --topic` apply, composing with `channel` into one room
+   * AND one topic. Implies the feed join.
+   */
+  topic?: string;
+  /**
+   * When set, keep only rows whose job's retained envelope citations
+   * include this wire id — the `work.post` announcement (`postId`), the
+   * newest `work.status` receipt (`statusId`) or the newest `work.result`
+   * receipt (`result.id`) the feed job cites, the same
+   * `busWorkFeedJobCitesEnvelope` match `work feed --id` and the `work
+   * mine` digest's job sections apply, extended to the durable registry:
+   * "which feed-forgotten job does envelope X belong to" is one filtered
+   * read after the receipts the feed page would hide have rolled off.
+   * The match is exact wire-id equality, never a substring; a row whose
+   * job the retained store no longer projects never matches — unknown
+   * stays out of a positive filter. Implies the feed join.
+   */
+  id?: string;
 }
 
 /** The statuses registry's own row bound — a page can cover the whole table. */
@@ -258,6 +338,12 @@ export interface BusWorkStatusesResults {
   skipped: number;
 }
 
+/** The retained work-feed join's coverage report — present only when an announcement-scoped filter (`to`/`with`/`priority`/`tier`/`channel`/`topic`/`id`) ran it. */
+export interface BusWorkStatusesFeed {
+  /** Damaged retained rows the feed scan skipped — a skipped `work.post`/`work.status`/`work.result` could have held the matching announcement or citation, so every announcement verdict is a proven floor the count qualifies, the same convention `results.skipped` keeps. */
+  skipped: number;
+}
+
 export type BusWorkStatusesResult =
   | { status: 'ok'; source: 'missing' | 'available'; statuses: BusWorkStatusRow[]; asOf: string;
       owner?: BusWorkStatusesOwnerMatch; excludeOwner?: BusWorkStatusesOwnerMatch;
@@ -267,6 +353,8 @@ export type BusWorkStatusesResult =
       claims?: BusWorkFeedClaims;
       /** Present only when `result`/`diverged` was given: the retained-envelope citation join's coverage — `source` and the damaged-row `skipped` count, so a partial scan is never passed off as complete. */
       results?: BusWorkStatusesResults;
+      /** Present only when an announcement-scoped filter (`to`/`with`/`priority`/`tier`/`channel`/`topic`/`id`) was given: the retained work-feed join's coverage — the damaged-row `skipped` count, so a partial scan is never passed off as complete. */
+      feed?: BusWorkStatusesFeed;
       /** Rows the filters kept before a `limit` page — present only when `limit` was given. */
       matched?: number;
       /** Matched rows beyond the shown page — present only when `limit` was given. */
@@ -320,6 +408,36 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
   if (resultOutcome !== undefined && !(WORK_RESULT_OUTCOMES as readonly string[]).includes(resultOutcome)) {
     return { status: 'invalid', asOf };
   }
+  // The announcement-scoped filters share the feed's grammars: `to`/`with`/
+  // `id` take the printable routing-label bound feed job ids and addressed
+  // refs share, `with` requires `to` like every bus `--with` read, `priority`
+  // the BUS_PRIORITIES band, `tier` the WORK_TIERS enum and `channel`/`topic`
+  // the strict bus channel-name grammar — a malformed value is invalid
+  // before any store read, never a silently widened match.
+  const to = options.to;
+  if (to !== undefined && !JOB_LABEL.test(to)) return { status: 'invalid', asOf };
+  const withPeer = options.with;
+  if (withPeer !== undefined && (to === undefined || !JOB_LABEL.test(withPeer))) {
+    return { status: 'invalid', asOf };
+  }
+  const priority = options.priority;
+  if (priority !== undefined && !(BUS_PRIORITIES as readonly string[]).includes(priority)) {
+    return { status: 'invalid', asOf };
+  }
+  const tier = options.tier;
+  if (tier !== undefined && !(WORK_TIERS as readonly string[]).includes(tier)) {
+    return { status: 'invalid', asOf };
+  }
+  const channel = options.channel;
+  if (channel !== undefined && !agentChannelNameSchema.safeParse(channel).success) {
+    return { status: 'invalid', asOf };
+  }
+  const topic = options.topic;
+  if (topic !== undefined && !agentChannelNameSchema.safeParse(topic).success) {
+    return { status: 'invalid', asOf };
+  }
+  const envelopeId = options.id;
+  if (envelopeId !== undefined && !JOB_LABEL.test(envelopeId)) return { status: 'invalid', asOf };
   const listed = listCoordination(options.root, now);
   if (listed.source === 'unavailable') return { status: 'unavailable', asOf };
   let rows = [...listed.statuses];
@@ -366,6 +484,47 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
   if (since !== undefined || before !== undefined) {
     rows = rows.filter(row =>
       (since === undefined || row.updatedAt >= since) && (before === undefined || row.updatedAt < before));
+  }
+  // The announcement-scoped filters (`to`/`with`/`priority`/`tier`/
+  // `channel`/`topic`/`id`) read the retained work feed the same way
+  // `result`/`diverged` read retained citations: one `readBusWorkFeed`
+  // join over the same root, matched on the feed job the row's job id
+  // names — the same `to`/`owner`/`priority`/`dispatch`/citation fields
+  // the feed's own filters decide on, so the two surfaces can never
+  // disagree about what an announcement filter means. A row whose job
+  // the retained store no longer projects can never prove an
+  // announcement match, so it never matches — unknown stays out of a
+  // positive filter, never counted as addressed, urgent, tiered or
+  // cited. A feed that cannot complete leaves the filtered question
+  // unproven, so the whole read answers `unavailable` rather than a
+  // statuses list that silently ignored the filter — the same honesty
+  // the citation join keeps — and `feed.skipped` qualifies partial
+  // coverage: a skipped retained row could have held the matching
+  // announcement or citation, so every verdict is a proven floor the
+  // count qualifies, the same convention `results.skipped` keeps.
+  const wantsFeed = to !== undefined || withPeer !== undefined || priority !== undefined ||
+    tier !== undefined || channel !== undefined || topic !== undefined || envelopeId !== undefined;
+  let feed: BusWorkStatusesFeed | undefined;
+  if (wantsFeed) {
+    const read = readBusWorkFeed({ root: options.root, now: () => now });
+    if (read.status !== 'ok') return { status: 'unavailable', asOf };
+    feed = { skipped: read.skipped };
+    const jobs = new Map<string, BusWorkFeedJob>(read.jobs.map(job => [job.id, job]));
+    const toMatch = to === undefined ? undefined : busWorkFeedPendingToMatcher(to, { root: options.root });
+    const withMatch = withPeer === undefined || to === undefined ? undefined
+      : busWorkFeedExchangeMatcher(to, withPeer, { root: options.root });
+    const channelPrefix = channel === undefined ? undefined : `group:${channel}:`;
+    rows = rows.filter(row => {
+      const job = jobs.get(row.jobId);
+      return job !== undefined &&
+        (withMatch !== undefined ? withMatch(job.to, job.owner)
+          : toMatch === undefined || toMatch(job.to, job.owner)) &&
+        (priority === undefined || job.priority === priority) &&
+        (tier === undefined || job.dispatch?.tier === tier) &&
+        (channelPrefix === undefined || job.to.startsWith(channelPrefix)) &&
+        (topic === undefined || groupAddressTopicOf(job.to) === topic) &&
+        (envelopeId === undefined || busWorkFeedJobCitesEnvelope(job, envelopeId));
+    });
   }
   // Newest recorded status first — the recency order a status registry read
   // wants — with the job id breaking ties so the order is deterministic.
@@ -490,6 +649,7 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
   return { status: 'ok', source: listed.source, statuses: page.statuses, asOf,
     ...(resultClaims === undefined ? {} : { claims: resultClaims }),
     ...(results === undefined ? {} : { results }),
+    ...(feed === undefined ? {} : { feed }),
     ...(page.matched === undefined ? {} : { matched: page.matched, omitted: page.omitted }),
     ...(ownerMatch === undefined ? {} : { owner: ownerMatch }),
     ...(excludeOwnerMatch === undefined ? {} : { excludeOwner: excludeOwnerMatch }),
