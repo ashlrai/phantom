@@ -123,8 +123,9 @@ const USAGE_FIX = '--usage is self-reported load in permille: 0 idle, 1000 satur
 /** Flag values that name registry objects must satisfy the store's own rules;
  * a malformed one is bad usage — exit 2 naming the flag — never the masked
  * store failure the same DriveNodes check would surface as. Owner scope is a
- * comma list on join/status/list but a single scope on plan/enqueue/withdraw/
- * result, so the helpers are applied per verb, not per flag name. */
+ * comma list on join/status/list/plan but a single scope on
+ * enqueue/withdraw/result, so the helpers are applied per verb, not per flag
+ * name. */
 const ID_FIX = 'Ids start with a letter or digit and use only letters, digits and . _ : / - (200 characters max). Run: phm node --help';
 const CAP_FIX = 'Capabilities start with a lowercase letter or digit and use only lowercase letters, digits and . _ : - (64 characters max). Run: phm node --help';
 const SECRET_FIX = 'Secret flags take NAMES such as DEPLOY_KEY, never values. Run: phm node --help';
@@ -173,6 +174,17 @@ const optId = (flags: Map<string, string>, name: string): string | undefined => 
 };
 const needIdList = (flags: Map<string, string>, name: string): string[] => {
   const items = nodeFleetListItems(need(flags, name), name);
+  if (items.length === 0 || items.length > 64 || !items.every(validId)) {
+    throw badFlag(name, `${name} must be a comma-separated list of 1-64 ids.`, joinFix(ID_FIX, LIST_FIX));
+  }
+  return items;
+};
+/** plan's --owner is the optional spelling of needIdList: absent scopes every
+ * owner, present must still be a real 1-64 id list — an explicit empty or
+ * malformed value is refused rather than silently widening the preview. */
+const optIdList = (flags: Map<string, string>, name: string): string[] | undefined => {
+  if (!flags.has(name)) return undefined;
+  const items = nodeFleetListItems(flags.get(name), name);
   if (items.length === 0 || items.length > 64 || !items.every(validId)) {
     throw badFlag(name, `${name} must be a comma-separated list of 1-64 ids.`, joinFix(ID_FIX, LIST_FIX));
   }
@@ -886,7 +898,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         differs: enqueueDiffs(stored, spec),
       } };
     }
-    case 'plan': return { routes: routesWithJoinWatch(nodes.plan(optId(flags, '--owner')), opts.rejoinWatch === true) };
+    case 'plan': return { routes: routesWithJoinWatch(nodes.plan(optIdList(flags, '--owner')), opts.rejoinWatch === true) };
     case 'pull': {
       const s = session();
       const pulled = nodes.pull(s);

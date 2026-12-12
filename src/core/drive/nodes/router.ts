@@ -531,11 +531,13 @@ function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState, authSt
  * retain their load policy.
  * Pure: the same state and clock always produce the same plan. Jobs without an
  * owner scope are never routed, so a legacy job cannot leak across scopes.
- * An owner filter limits the returned assignments after every owner has
+ * An owner filter — one scope or the comma-separated scope list join/status/
+ * list accept — limits the returned assignments after every owner has
  * competed for shared slots and host capacity in queue order, matching pull.
  * A standalone queue tallies claims without building the pool host view.
  */
-export function planRoutes(state: NodesState, now: number, owner?: string): RouteAssignment[] {
+export function planRoutes(state: NodesState, now: number, owner?: string | readonly string[]): RouteAssignment[] {
+  const scope = owner === undefined ? undefined : new Set(typeof owner === 'string' ? [owner] : owner);
   const capacity = state.pool ? nodeCapacityView(state, now) : [];
   const hosts = new Map(capacity.flatMap(h => h.nodeIds.map(id => [id, h] as const)));
   // Ranking snapshot taken before any assignment. A measured median of zero is
@@ -677,12 +679,12 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
       if (host) reserved.set(host.hostId, (reserved.get(host.hostId) ?? 0) + 1);
       load.set(best.nodeId, load.get(best.nodeId)! + CLAIM_LOAD);
       claims.set(best.nodeId, claims.get(best.nodeId)! + 1);
-      if (owner === undefined || job.owner === owner) {
+      if (scope === undefined || scope.has(job.owner)) {
         plan.push({ jobId: job.id, owner: job.owner, nodeId: best.nodeId });
       }
       continue;
     }
-    if (owner !== undefined && job.owner !== owner) continue;
+    if (scope !== undefined && !scope.has(job.owner)) continue;
     const requires = job.requires ?? [];
     const inScope = nodes.filter(n => n.owners?.includes(job.owner!));
     // The "no node advertises" claim needs the literal check: a node blocked on
@@ -710,5 +712,5 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
     plan.push({ jobId: job.id, owner: job.owner, nodeId: null, fix });
   }
   // Scope the preview after every owner's jobs have reserved shared slots, matching pull and status.
-  return owner === undefined ? plan : plan.filter(assignment => assignment.owner === owner);
+  return scope === undefined ? plan : plan.filter(assignment => scope.has(assignment.owner));
 }

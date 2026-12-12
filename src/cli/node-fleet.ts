@@ -319,45 +319,58 @@ function authBeatHints(getState: () => NodesState | null, out: Record<string, un
  * complete, so the note counts them from one snapshot — the same read the
  * status empty-scope hint makes. Scope matching mirrors planRoutes exactly:
  * ownerless legacy jobs never route and are not counted, and plan's --owner
- * is a single scope. The counts are point-in-time facts: a job enqueued
- * between the plan and this read still reports honestly. */
-function planEmptyNote(getState: () => NodesState | null, owner: string | undefined): string {
+ * takes the same comma-separated scope list join/status/list do — the caller
+ * passes the parsed items, undefined when the flag is absent. The counts are
+ * point-in-time facts: a job enqueued between the plan and this read still
+ * reports honestly. */
+function planEmptyNote(getState: () => NodesState | null, owners: readonly string[] | undefined): string {
   const state = getState();
   if (state === null) return 'No routable jobs.';
-  const jobs = state.jobs.filter(j => j.owner && (owner === undefined || j.owner === owner));
-  const scope = owner === undefined ? 'any owner scope' : `owner '${owner}'`;
+  // A repeated scope collapses once, the same dedupe view()'s Set applies.
+  const requested = owners === undefined ? undefined : [...new Set(owners)];
+  const scope = requested === undefined ? undefined : new Set(requested);
+  const jobs = state.jobs.filter(j => j.owner && (scope === undefined || scope.has(j.owner)));
+  const scopeText = requested === undefined ? 'any owner scope'
+    : requested.length === 1 ? `owner '${requested[0]}'`
+    : `owners ${requested.map(o => `'${o}'`).join(', ')}`;
   if (!jobs.length) {
     // The same unknown-scope guard the status empty-scope hint applies: a
     // mistyped --owner must not be invited to enqueue into a scope fragment
     // no node serves, so the note names the scopes the store does know —
-    // but only when the requested scope is absent from them (a scope with a
-    // node and no jobs is legitimate and keeps the plain enqueue line). With
-    // no --owner at all, one known scope also replaces the <scope>
-    // placeholder with a runnable command. Scopes come from the same shared
-    // snapshot as the job count, so the note cannot mix two points in time.
+    // gated on a requested member absent from them (a scope with a node
+    // and no jobs is legitimate and keeps the plain enqueue line). With no
+    // --owner at all, one known scope also replaces the <scope> placeholder
+    // with a runnable command. Scopes come from the same shared snapshot as
+    // the job count, so the note cannot mix two points in time.
     const known = ownerScopesFromState(state);
-    const hint = known.length > 0 && (owner === undefined || !known.includes(owner))
+    const missing = requested?.filter(o => !known.includes(o)) ?? [];
+    const hint = known.length > 0 && (requested === undefined || missing.length > 0)
       ? ` This store knows: ${known.join(', ')}.` : '';
-    const target = owner ?? (known.length === 1 ? known[0]! : '<scope>');
+    const knownRequested = requested?.filter(o => known.includes(o)) ?? [];
+    const target = requested === undefined
+      ? (known.length === 1 ? known[0]! : '<scope>')
+      : requested.length === 1 ? requested[0]!
+      : knownRequested[0] ?? (known.length === 1 ? known[0]! : '<scope>');
     // A scope no node record belongs to is the first-run dead end status
     // already names ("Join this computer"): work enqueued under it has nothing
     // to route to until a computer joins, so the note leads with the join —
     // the standalone --watch keep-alive, bare on a pool witness — and keeps
     // the enqueue line for work meant to wait pending. Belonging mirrors
     // view(): a node serves a scope when its owners list names it, and a bare
-    // plan counts every joined node as capacity somewhere.
-    const nodeLess = owner === undefined
+    // plan counts every joined node as capacity somewhere. With a scope list
+    // the join line fires only when no node serves any requested scope.
+    const nodeLess = requested === undefined
       ? state.nodes.length === 0
-      : !state.nodes.some(n => n.owners?.includes(owner));
+      : !state.nodes.some(n => n.owners?.some(o => scope!.has(o)));
     if (nodeLess) {
       const watch = state.pool === undefined ? ' --watch' : '';
-      return `No jobs queued in ${scope}.${hint} No node belongs to ${scope} yet — join this computer first: phm node join --owner ${target}${watch}. Enqueue one: phm node enqueue --job <id> --owner ${target}`;
+      return `No jobs queued in ${scopeText}.${hint} No node belongs to ${scopeText} yet — join this computer first: phm node join --owner ${target}${watch}. Enqueue one: phm node enqueue --job <id> --owner ${target}`;
     }
-    return `No jobs queued in ${scope}.${hint} Enqueue one: phm node enqueue --job <id> --owner ${target}`;
+    return `No jobs queued in ${scopeText}.${hint} Enqueue one: phm node enqueue --job <id> --owner ${target}`;
   }
   const counts = { pending: 0, running: 0, completed: 0 };
   for (const j of jobs) counts[j.state] += 1;
-  return `No routable jobs. ${jobs.length} job(s) in ${scope}: ${counts.pending} pending, ${counts.running} running, ${counts.completed} completed.`;
+  return `No routable jobs. ${jobs.length} job(s) in ${scopeText}: ${counts.pending} pending, ${counts.running} running, ${counts.completed} completed.`;
 }
 
 /** jobId -> declared secret NAMES for every queued job that carries them, from
@@ -2716,7 +2729,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // jobs from one snapshot, like the status empty-scope hint. --json keeps
     // {routes} alone.
     const planEmpty = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length === 0
-      ? planEmptyNote(diagSnapshot, flags.get('--owner'))
+      ? planEmptyNote(diagSnapshot, flags.has('--owner') ? nodeFleetListItems(flags.get('--owner'), '--owner') : undefined)
       : undefined;
     // status/list re-check advertised agent-CLI caps against this machine's
     // binaries, live — the same file-presence rule the join's unverifiedCaps

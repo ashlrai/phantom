@@ -4848,7 +4848,13 @@ standalone registry where `phm node pull` is the claim verb — a pool
 witness's jobs claim through the pool worker), absent on an unrouted route
 (`nodeId: null`) or a node whose live session cannot be proven. Text mode
 prints the same command as a ` — pull:` clause once per node, since the
-command is node-scoped rather than job-scoped.
+command is node-scoped rather than job-scoped. `phm node plan --owner`
+takes the same comma-separated scope list `join`, `status` and `list` take
+(or a single scope, or nothing for every scope): `DriveNodes.plan` and
+`planRoutes` accept `string | readonly string[]`, normalize it to a scope
+set, and still scope the returned preview only after every owner's jobs
+reserved shared slots — a multi-scope node's `plan --owner acme,beta`
+answers exactly `view(['acme','beta']).routes`.
 Profile-restoring rejoin hints (`phm node status`/`list`, `phm nodes`,
 `phm node contributor status`, `phm node self-update`, the lanes refresh
 reports) print `slotsBound`, never the measured `slots`, so a transient

@@ -66,6 +66,55 @@ describe('owner-scoped routing preview', () => {
     expect(f.a.pull(worker)?.job.id).toBe('acme-next');
   });
 
+  it('scopes the plan preview to a comma-separated owner list like status and list', () => {
+    const f = fixture();
+    f.a.join('shared', { owners: ['acme', 'beta', 'ops'], slots: 2 })!;
+    f.a.enqueue('acme-job', { owner: 'acme' });
+    f.a.enqueue('beta-job', { owner: 'beta' });
+    f.a.enqueue('ops-job', { owner: 'ops' });
+
+    const { routes } = executeNodeFleet('plan', ['--owner', 'acme,beta'], f.a);
+    expect(routes).toEqual([
+      expect.objectContaining({ jobId: 'acme-job', owner: 'acme', nodeId: 'shared' }),
+      expect.objectContaining({ jobId: 'beta-job', owner: 'beta', nodeId: 'shared' }),
+    ]);
+    expect(routes).toEqual(f.a.view(['acme', 'beta']).routes);
+    expect(f.a.plan(['acme', 'beta'])).toEqual(f.a.view(['acme', 'beta']).routes);
+    // A repeated scope collapses to the same preview, matching view's dedupe.
+    expect(executeNodeFleet('plan', ['--owner', 'acme,acme'], f.a).routes)
+      .toEqual(executeNodeFleet('plan', ['--owner', 'acme'], f.a).routes);
+  });
+
+  it('keeps shared-slot competition inside a multi-owner plan preview', () => {
+    const f = fixture();
+    const worker = f.a.join('shared', { owners: ['acme', 'beta'], slots: 1 })!;
+    f.a.enqueue('acme-first', { owner: 'acme' });
+    f.a.enqueue('beta-next', { owner: 'beta' });
+
+    const { routes } = executeNodeFleet('plan', ['--owner', 'acme,beta'], f.a);
+    expect(routes).toEqual([
+      expect.objectContaining({ jobId: 'acme-first', owner: 'acme', nodeId: worker.nodeId }),
+      expect.objectContaining({ jobId: 'beta-next', owner: 'beta', nodeId: null, fix: expect.stringContaining('no free job slots') }),
+    ]);
+    expect(routes).toEqual(f.a.view(['acme', 'beta']).routes);
+  });
+
+  it('refuses a malformed plan --owner list as usage, never a widened preview', () => {
+    const f = fixture();
+    f.a.enqueue('acme-job', { owner: 'acme' });
+    for (const args of [
+      ['--owner', ''],
+      ['--owner', 'acme,'],
+      ['--owner', ',acme'],
+      ['--owner', 'acme,,beta'],
+      ['--owner', 'bad scope'],
+      ['--owner', 'acme,bad scope'],
+    ]) {
+      expect(() => executeNodeFleet('plan', args, f.a)).toThrowError(
+        expect.objectContaining({ code: 'bad-owner', exit: 2 }));
+    }
+  });
+
   it('inlines each job\'s route verdict on the status JobView', () => {
     const f = fixture();
     const worker = f.a.join('box', { owners: ['acme'], caps: ['build'], slots: 2 })!;
@@ -3719,26 +3768,31 @@ describe('fleet flag value validation', () => {
       expect(err.fix).toContain('phm node --help');
     }
   });
-  it('keeps owner scope a list on join/status but a single scope on plan/enqueue', () => {
+  it('keeps owner scope a list on join/status/plan but a single scope on enqueue/withdraw/result', () => {
     const f = fixture();
-    // join and status accept a comma list of scopes.
+    // join, status and plan accept a comma list of scopes — plan's is the
+    // same read filter view() already takes, so a multi-scope node previews
+    // exactly its scopes with one command.
     expect(executeNodeFleet('join', ['--node', 'multi', '--owner', 'acme,ops', '--caps', 'build,gh'], f.a))
       .toMatchObject({ owners: ['acme', 'ops'] });
     expect(executeNodeFleet('status', ['--owner', 'acme,ops'], f.a)).toHaveProperty('owners');
-    // plan, enqueue, withdraw and result take exactly one scope: a comma list
+    expect(executeNodeFleet('plan', ['--owner', 'acme,ops'], f.a)).toHaveProperty('routes');
+    // enqueue, withdraw and result name one job in one scope: a comma list
     // is a malformed value there, never a silent empty plan or scope.
     for (const [verb, args] of [
-      ['plan', ['--owner', 'acme,ops']],
       ['enqueue', ['--job', 'j1', '--owner', 'acme,ops']],
       ['withdraw', ['--job', 'j1', '--owner', 'acme,ops']],
       ['result', ['--job', 'j1', '--owner', 'acme,ops']],
     ] as const) {
       expect(run(verb, [...args], f), verb).toMatchObject({ code: 'bad-owner', exit: 2 });
     }
-    // An empty or all-invalid list is refused on the list verbs too.
+    // An empty or all-invalid list is refused on every list verb, plan
+    // included — an explicit --owner that names no scope is bad usage,
+    // never a silently widened preview.
     for (const args of [['--owner', ''], ['--owner', ' , '], ['--owner', 'acme,,bad id']]) {
       expect(run('status', args, f), args.join(' ')).toMatchObject({ code: 'bad-owner', exit: 2 });
       expect(run('join', ['--node', 'n2', ...args], f), args.join(' ')).toMatchObject({ code: 'bad-owner', exit: 2 });
+      expect(run('plan', args, f), args.join(' ')).toMatchObject({ code: 'bad-owner', exit: 2 });
     }
   });
   it('refuses malformed caps, packs and secret names on enqueue and join', () => {

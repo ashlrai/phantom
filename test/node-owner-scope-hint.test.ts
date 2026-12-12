@@ -476,8 +476,8 @@ describe('unrouted-job join fixes carry --watch on the standalone path', () => {
       lines.length = 0;
       // seed()'s j2/j3 sit under 'ops' and each carry a different fix (caps,
       // capacity), so each keeps its own line — grouping never merges
-      // distinct reasons. (plan --owner is a single scope; j1's 'acme' owner
-      // fix is covered by the shared-fix case above.)
+      // distinct reasons. (j1's 'acme' owner fix is covered by the
+      // shared-fix case above.)
       const { store } = seed();
       expect(await cmdNodeFleet('plan', ['--owner', 'ops'], { store })).toBe(0);
       const out = lines.at(-1)!;
