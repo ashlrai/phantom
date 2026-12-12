@@ -66,7 +66,7 @@ function outcome(job_id: string, over: Partial<RouterOutcome> = {}): RouterOutco
     session_pool_outcome: null, session_pool_id: null,
     recovery_parent: null, recovery_reason: null,
     spawned_recovery: null, spawned_recovery_child: null,
-    merge_queue: null, cross_review: null, review_load: null,
+    merge_queue: null, cross_review: null, review_load: null, red_master: null,
     launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
     modeled_cost_usd: null,
     task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,
@@ -77,7 +77,7 @@ function outcome(job_id: string, over: Partial<RouterOutcome> = {}): RouterOutco
 }
 
 describe('testSupplyDeriveBucket', () => {
-  it('buckets reverted, task_failed and unmerged failure_class; excludes the rest', () => {
+  it('buckets reverted, broke_master, task_failed and unmerged failure_class; excludes the rest', () => {
     expect(testSupplyDeriveBucket(outcome('A', { reverted: true, merged: true }))).toBe('reverted');
     expect(testSupplyDeriveBucket(outcome('B', { task_outcome: 'failed' }))).toBe('task_failed');
     expect(testSupplyDeriveBucket(outcome('C', { failure_class: 'spawn_error', merged: null }))).toBe('failure_class');
@@ -94,6 +94,42 @@ describe('testSupplyDeriveBucket', () => {
     expect(testSupplyDeriveBucket(outcome('J', { ci_first_pass: false, merged: true }))).toBeNull();
     expect(testSupplyDeriveBucket(outcome('K', { task_outcome: 'done', merged: true }))).toBeNull();
     expect(testSupplyDeriveBucket(outcome('L', {}))).toBeNull();
+  });
+
+  it('buckets a recorded red-master culprit as broke_master — a held merge that broke main is adverse', () => {
+    const culprit = {
+      detected_at: '2026-01-02T03:04:05.000Z',
+      culprit_sha: 'a'.repeat(40),
+      fix_pr: null,
+      fixed_at: null,
+      minutes_to_fix: null,
+    };
+    // The canonical case: merged, held (not reverted), task word 'done' —
+    // every other signal reads healthy, but the pipeline recorded the
+    // merge as the red-default-branch culprit.
+    expect(testSupplyDeriveBucket(outcome('M', {
+      merged: true, task_outcome: 'done', red_master: culprit,
+    }))).toBe('broke_master');
+    // The culprit verdict needs no merge-verdict gate: even an outcome
+    // whose jobs-ledger merge word is unrecorded still carries the
+    // recorded breakage.
+    expect(testSupplyDeriveBucket(outcome('N', { red_master: culprit }))).toBe('broke_master');
+    // reverted keeps precedence — the undo is the recorded end state.
+    expect(testSupplyDeriveBucket(outcome('O', {
+      reverted: true, merged: true, red_master: culprit,
+    }))).toBe('reverted');
+    // broke_master outranks the member's end word and the unmerged
+    // failure class — merge-pipeline proof beats recorded words.
+    expect(testSupplyDeriveBucket(outcome('P', {
+      merged: true, task_outcome: 'failed', red_master: culprit,
+    }))).toBe('broke_master');
+    expect(testSupplyDeriveBucket(outcome('Q', {
+      failure_class: 'x', merged: null, red_master: culprit,
+    }))).toBe('broke_master');
+    // null stays non-adverse; an off-contract undefined literal is
+    // absent evidence, never a guessed breakage.
+    expect(testSupplyDeriveBucket(outcome('R', { red_master: null, merged: true }))).toBeNull();
+    expect(testSupplyDeriveBucket(outcome('S', { merged: true, red_master: undefined }))).toBeNull();
   });
 });
 
@@ -139,15 +175,26 @@ describe('foldTestSupplyDeriveAreas', () => {
   });
 
   it('keeps buckets non-overlapping so adverse equals the bucket sum', () => {
+    const culprit = {
+      detected_at: '2026-01-02T03:04:05.000Z',
+      culprit_sha: 'a'.repeat(40),
+      fix_pr: null,
+      fixed_at: null,
+      minutes_to_fix: null,
+    };
     const fold = foldTestSupplyDeriveAreas([
-      outcome('A1', { area: 'x', reverted: true, task_outcome: 'failed', failure_class: 'f', merged: true }),
+      outcome('A1', { area: 'x', reverted: true, task_outcome: 'failed', failure_class: 'f', merged: true, red_master: culprit }),
       outcome('A2', { area: 'x', task_outcome: 'failed', failure_class: 'f', merged: null }),
       outcome('A3', { area: 'x', failure_class: 'f', merged: null }),
+      outcome('A4', { area: 'x', merged: true, task_outcome: 'done', red_master: culprit }),
     ]);
     const cell = fold.areas[0]!;
-    expect(cell.adverse).toBe(3);
-    expect(cell.reverted + cell.taskFailed + cell.failureClass).toBe(3);
-    expect(cell).toMatchObject({ reverted: 1, taskFailed: 1, failureClass: 1 });
+    expect(cell.adverse).toBe(4);
+    expect(cell.reverted + cell.brokeMaster + cell.taskFailed + cell.failureClass).toBe(4);
+    expect(cell).toMatchObject({ reverted: 1, brokeMaster: 1, taskFailed: 1, failureClass: 1 });
+    // The held merge that broke master becomes an adverse example pointer
+    // (capped at MAX_EXAMPLES like every other adverse job).
+    expect(cell.examples).toEqual(['A1', 'A2', 'A3']);
   });
 
   it('sorts qualifying areas by adverse desc then area and caps at MAX_AREAS', () => {
@@ -252,6 +299,33 @@ describe('testSupplyDeriveBacklogItems', () => {
     // The healthy area and the unlabeled cohort are reported honestly.
     expect(item.prompt).not.toContain('docs/guide:');
     expect(item.prompt).toContain('no source-area label');
+  });
+
+  it('counts merges the pipeline recorded as red-master culprits as adverse end-to-end', async () => {
+    // Two held merges (merged, not reverted, task word 'done') whose PRs
+    // red-master.jsonl names as red-default-branch culprits — every
+    // jobs-ledger signal reads healthy, the pipeline verdict does not.
+    const dir = await runsDir('runs-redmaster', [
+      batchClaim('B1', 'src/core/improve'), finish('B1'), taskOutcome('B1', 'done'),
+      merged('B1', { pr_url: 'https://github.com/ashlrai/phantom/pull/501' }),
+      batchClaim('B2', 'src/core/improve'), finish('B2'), taskOutcome('B2', 'done'),
+      merged('B2', { pr_url: 'https://github.com/ashlrai/phantom/pull/502' }),
+      // A third held merge in the same area the journal never named —
+      // healthy, counted in jobs but never adverse.
+      batchClaim('B3', 'src/core/improve'), finish('B3'), taskOutcome('B3', 'done'),
+      merged('B3', { pr_url: 'https://github.com/ashlrai/phantom/pull/503' }),
+    ]);
+    await writeFile(join(dir, 'metrics', 'red-master.jsonl'), [
+      JSON.stringify({ detected_et: '2026-11-01 05:30:00 EST', culprit_sha: null, culprit_pr: 501, fix_pr: null, fixed_et: null, minutes_to_fix: null }),
+      JSON.stringify({ detected_et: '2026-11-01 05:45:00 EST', culprit_sha: null, culprit_pr: 502, fix_pr: 504, fixed_et: '2026-11-01 06:45:00 EST', minutes_to_fix: 60 }),
+    ].join('\n') + '\n');
+    const items = await testSupplyDeriveBacklogItems(opts(dir));
+    expect(items).toHaveLength(1);
+    expect(items[0]!.prompt).toContain('src/core/improve');
+    expect(items[0]!.prompt).toContain('broke_master=2');
+    expect(items[0]!.prompt).toContain('reverted=0');
+    // The culprit jobs become the area's recorded adverse pointers.
+    expect(items[0]!.prompt).toContain('adverse jobs');
   });
 
   it('retires permanently once the journal holds a valid agent-derived row', async () => {

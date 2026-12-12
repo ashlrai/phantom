@@ -258,7 +258,8 @@ already exist — so each candidate still needs an agent to name the
 missing case from evidence it can cite, never invented titles). To point
 that derivation at the fleet's own evidence, `testSupplyDeriveBacklogItems`
 (`src/core/improve/test-supply-derive-backlog.ts`) folds the jobs ledger's
-per-area adverse outcomes — merged-then-reverted, `task_outcome=failed`,
+per-area adverse outcomes — merged-then-reverted, recorded
+red-default-branch culprits (`red_master`), `task_outcome=failed`,
 and `failure_class` on unmerged jobs — and emits a `phm improve discover`
 backlog item naming the recurring areas while the candidates journal
 holds zero valid agent-derived rows; the feed retires on the first

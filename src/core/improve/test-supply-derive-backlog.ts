@@ -23,11 +23,13 @@
  * regression coverage is thin: src/core/router/outcomes.ts folds
  * metrics/jobs.jsonl into one router.outcome.v1 per job carrying `area`
  * (the batch's recorded source-area label), `reverted` (merged then
- * undone), `task_outcome` (the member's end-of-session word) and
- * `failure_class` (the recorded failure classification). An area whose
- * outcomes keep landing reverted, task-failed or failure-classed is
- * where a missing regression test lets bad work hold — the highest-
- * value place to derive candidates. testSupplyDeriveBacklogItems folds
+ * undone), `red_master` (the merge pipeline's recorded red-default-
+ * branch culprit verdict on the job's standing PR), `task_outcome`
+ * (the member's end-of-session word) and `failure_class` (the recorded
+ * failure classification). An area whose outcomes keep landing
+ * reverted, master-breaking, task-failed or failure-classed is where a
+ * missing regression test lets bad work hold — the highest-value
+ * place to derive candidates. testSupplyDeriveBacklogItems folds
  * that evidence into discoverBacklog, so `phm improve discover` and the
  * scheduler's autoDiscover queue the derivation prompt like every
  * sibling evidence feed.
@@ -67,13 +69,19 @@
  *    the retained window only — a lower bound, not a full history.
  *  - Adverse is a closed, recorded predicate — never inferred. An
  *    outcome counts adverse only on `reverted === true` (merged then
- *    undone), `task_outcome === 'failed'` (the member's recorded final
- *    word), or a recorded `failure_class` on a job that did not merge
- *    (a failed-then-recovered job is not adverse). `empty`, `merged:
- *    false` and `ci_first_pass === false` are deliberately excluded:
- *    empty finishes are usually healthy no-ops, closed-unmerged work is
- *    often superseded rather than failed, and a failed first CI pass is
- *    CI doing its job, not missing coverage.
+ *    undone), `red_master` non-null (the merge pipeline recorded the
+ *    job's standing PR as a red-default-branch culprit — the merge
+ *    observably broke main, fixed forward or not), `task_outcome ===
+ *    'failed'` (the member's recorded final word), or a recorded
+ *    `failure_class` on a job that did not merge (a failed-then-
+ *    recovered job is not adverse). `empty`, `merged: false` and
+ *    `ci_first_pass === false` are deliberately excluded: empty
+ *    finishes are usually healthy no-ops, closed-unmerged work is
+ *    often superseded rather than failed, and a failed first CI pass
+ *    is CI doing its job, not missing coverage. A recorded culprit
+ *    verdict needs no merge-verdict gate: the join already proves the
+ *    PR landed and broke the default branch, so even an outcome whose
+ *    jobs-ledger merge word disagrees still carries the breakage.
  *  - Emitted only for the fleet's own repository. The runs dir's
  *    ledgers describe this install's phantom checkout — self-improvement
  *    pointed at another repository never inherits evidence it cannot
@@ -164,16 +172,24 @@ function fleetRepoName(repo: string): string {
  * The mutually-exclusive adverse bucket an outcome lands in, or null.
  * Priority order keeps the buckets non-overlapping so their sum equals
  * the area's adverse count exactly: a merged-then-reverted outcome is
- * 'reverted' even if it also recorded a failure word; a task_outcome of
- * 'failed' outranks a bare failure_class; a failure_class counts only
- * when the job did not merge (a failed-then-recovered job is not
- * adverse). `empty`, `merged:false` and `ci_first_pass` never qualify —
- * see the module header for why each is excluded.
+ * 'reverted' even if it also recorded a failure word or broke master —
+ * the undo is the recorded end state; a recorded red-master culprit
+ * verdict is 'broke_master' — the merge pipeline's own proof the landed
+ * change observably broke the default branch, stronger repo-health
+ * evidence than the member's end word, so it outranks 'task_failed' and
+ * 'failure_class'; a task_outcome of 'failed' outranks a bare
+ * failure_class; a failure_class counts only when the job did not
+ * merge (a failed-then-recovered job is not adverse). `empty`,
+ * `merged:false` and `ci_first_pass` never qualify — see the module
+ * header for why each is excluded.
  */
-export type TestSupplyDeriveBucket = 'reverted' | 'task_failed' | 'failure_class';
+export type TestSupplyDeriveBucket = 'reverted' | 'broke_master' | 'task_failed' | 'failure_class';
 
 export function testSupplyDeriveBucket(o: RouterOutcome): TestSupplyDeriveBucket | null {
   if (o.reverted === true) return 'reverted';
+  // `!= null` covers the off-contract undefined a partial outcome
+  // literal can carry: absent evidence is never a guessed breakage.
+  if (o.red_master != null) return 'broke_master';
   if (o.task_outcome === 'failed') return 'task_failed';
   if (o.failure_class !== null && o.merged !== true) return 'failure_class';
   return null;
@@ -185,9 +201,11 @@ export interface TestSupplyDeriveArea {
   area: string;
   /** Outcomes carrying this area label — the denominator context. */
   jobs: number;
-  /** Outcomes landing an adverse bucket — reverted + task_failed + failure_class. */
+  /** Outcomes landing an adverse bucket — reverted + broke_master + task_failed + failure_class. */
   adverse: number;
   reverted: number;
+  /** Outcomes whose standing PR the merge pipeline recorded as a red-default-branch culprit. */
+  brokeMaster: number;
   taskFailed: number;
   failureClass: number;
   /**
@@ -243,11 +261,12 @@ export function foldTestSupplyDeriveAreas(outcomes: readonly RouterOutcome[]): T
     labeledJobs += 1;
     let cell = cells.get(area);
     if (cell === undefined) {
-      cell = { area, jobs: 0, adverse: 0, reverted: 0, taskFailed: 0, failureClass: 0, examples: [] };
+      cell = { area, jobs: 0, adverse: 0, reverted: 0, brokeMaster: 0, taskFailed: 0, failureClass: 0, examples: [] };
       cells.set(area, cell);
     }
     cell.jobs += 1;
     if (bucket === 'reverted') { cell.adverse += 1; cell.reverted += 1; }
+    else if (bucket === 'broke_master') { cell.adverse += 1; cell.brokeMaster += 1; }
     else if (bucket === 'task_failed') { cell.adverse += 1; cell.taskFailed += 1; }
     else if (bucket === 'failure_class') { cell.adverse += 1; cell.failureClass += 1; }
     else continue; // healthy outcome: counted in jobs, never an example pointer
@@ -281,12 +300,12 @@ function deriveItemId(areas: readonly TestSupplyDeriveArea[], unlabeledQualifies
 
 function areaLine(cell: TestSupplyDeriveArea): string {
   const examples = cell.examples.length > 0 ? `; adverse jobs ${cell.examples.join(', ')}` : '';
-  return `- ${cell.area}: adverse=${cell.adverse} of ${cell.jobs} labeled outcome(s) (reverted=${cell.reverted}, task_failed=${cell.taskFailed}, failure_class=${cell.failureClass})${examples}`;
+  return `- ${cell.area}: adverse=${cell.adverse} of ${cell.jobs} labeled outcome(s) (reverted=${cell.reverted}, broke_master=${cell.brokeMaster}, task_failed=${cell.taskFailed}, failure_class=${cell.failureClass})${examples}`;
 }
 
 function derivePrompt(fold: TestSupplyDeriveFold, journalIgnored: number, truncated: boolean): string {
   const lines: string[] = [];
-  lines.push('Phantom\'s regression-test supply has an agent-producer gap the fleet\'s own outcome evidence can close. src/core/driver/test-supply.ts generateTestSupply mints RQ-TESTSUPPLY-<digest> P1 lines only from caller-supplied {repo, file, title} candidates; the one machine producer, `phm fleet test-supply --emit-candidates`, covers only the checkout\'s todo-mode vitest declarations. Every other evidence class — review findings, flake reports, coverage gaps an agent names — must be derived into metrics/test-supply-candidates.jsonl, one test-supply-candidate.v1 row per line appended through appendTestSupplyCandidate (src/core/driver/test-supply-candidates.ts). That journal currently holds no valid agent-derived rows, while the jobs ledger records ${fold.totalAdverse} adverse outcome(s) in the retained window concentrated in the source areas below — merged-then-reverted work, members whose recorded end word was failed, and jobs carrying a failure_class that never merged. Those are exactly the places a missing regression test lets bad work hold.');
+  lines.push('Phantom\'s regression-test supply has an agent-producer gap the fleet\'s own outcome evidence can close. src/core/driver/test-supply.ts generateTestSupply mints RQ-TESTSUPPLY-<digest> P1 lines only from caller-supplied {repo, file, title} candidates; the one machine producer, `phm fleet test-supply --emit-candidates`, covers only the checkout\'s todo-mode vitest declarations. Every other evidence class — review findings, flake reports, coverage gaps an agent names — must be derived into metrics/test-supply-candidates.jsonl, one test-supply-candidate.v1 row per line appended through appendTestSupplyCandidate (src/core/driver/test-supply-candidates.ts). That journal currently holds no valid agent-derived rows, while the jobs ledger records ${fold.totalAdverse} adverse outcome(s) in the retained window concentrated in the source areas below — merged-then-reverted work, merges the pipeline recorded as red-default-branch culprits, members whose recorded end word was failed, and jobs carrying a failure_class that never merged. Those are exactly the places a missing regression test lets bad work hold.');
   lines.push('');
   lines.push('The clusters below are the recorded adverse evidence — src/core/router/outcomes.ts folds metrics/jobs.jsonl into one router.outcome.v1 per job over the retained tail window, and `area` is the batch\'s recorded source-area label (solo claim rows record none, so they join no named cell). Each area\'s `adverse jobs` are recorded job_id values: grep <runs>/metrics/jobs.jsonl for one to reach that job\'s launch, publish and pull-request rows, then read the PR\'s diff and review threads for the file/title evidence. Counts are recorded floors.');
   if (fold.areas.length > 0) {
