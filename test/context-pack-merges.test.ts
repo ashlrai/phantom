@@ -15,6 +15,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
 import { buildContextPack } from '../src/core/fleet/context-pack.js';
+import { writeCloudTask } from '../src/core/cloud/store.js';
+import type { CloudTaskV1 } from '../src/core/cloud/types.js';
 
 let root: string;
 const now = 1793577600000;
@@ -54,9 +56,11 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });
-  // The standing revert ledger lives under the shared relocated ASHLR_HOME;
-  // drop it so one test's keys never leak into the next pack build.
+  // The standing revert evidence lives under the shared relocated
+  // ASHLR_HOME; drop it so one test's keys never leak into the next pack
+  // build — the scan journal and the cloud task store alike.
   await rm(revertLedgerPath(), { force: true });
+  await rm(cloudTaskPath(), { force: true });
 });
 
 interface Pack { sections: { name: string; rows: Record<string, unknown>[] }[] }
@@ -114,6 +118,25 @@ const PR = (n: number) => `https://github.com/ashlrai/phantom/pull/${n}`;
 // $ASHLR_HOME/improve (revertOutcomesLedgerPath). Written directly so this
 // suite never imports the Tier-1 ledger module.
 const revertLedgerPath = (): string => join(process.env.ASHLR_HOME!, 'improve', 'revert-outcomes.jsonl');
+// A cloud task is standing-revert evidence only the revertedPrKeys() union
+// carries (its outcome.revertedBy claim) — the scan journal never records
+// it. Written through the real store so the pack's live read sees it.
+const REVERTED_TASK_ID = 'ct_20261101T0000_abcdef';
+const cloudTaskPath = (): string => join(process.env.ASHLR_HOME!, 'cloud', 'tasks', `${REVERTED_TASK_ID}.json`);
+const revertedCloudTask = (): CloudTaskV1 => ({
+  v: 1, id: REVERTED_TASK_ID, repo: 'ashlrai/phantom', baseBranch: 'master',
+  branch: `ashlr-cloud/${REVERTED_TASK_ID}`, title: 'Reverted work', prompt: 'Do the thing.',
+  origin: 'operator', requestedBy: 'mason', seat: 'devin', sessionId: null, sessionUrl: null,
+  state: 'merged', stateReason: null, failure: null,
+  createdAt: '2026-11-01T00:00:00.000Z', launchedAt: '2026-11-01T00:05:00.000Z',
+  updatedAt: '2026-11-01T02:00:00.000Z',
+  pr: { number: 51, url: PR(51), state: 'merged', draft: false, title: 'Reverted work' },
+  report: null, estimatedCostUsd: 3, backlogItemId: null, needsYouId: null,
+  outcome: {
+    observedAt: '2026-11-01T03:00:00.000Z', headSha: null, mergeSha: null, ci: null,
+    failedChecks: [], reviewDecision: null, changesRequested: 0, revertedBy: 'c'.repeat(40),
+  },
+});
 const revertLedgerLine = (n: number): string => JSON.stringify({
   v: 1, at: '2026-11-01T04:00:00.000Z',
   record: {
@@ -162,6 +185,21 @@ it('marks a merge reverted by a standing revert-outcomes key on its unambiguous 
   expect(byJob.get('J-STAND')?.['reverted']).toBe(true);
   expect(byJob.get('J-CONTEST')).not.toHaveProperty('reverted');
   expect(byJob.get('J-FOREIGN')).not.toHaveProperty('reverted');
+});
+
+it('marks a merge reverted by cloud-task evidence the scan journal never saw', async () => {
+  // A task's outcome.revertedBy is standing-revert evidence only the
+  // revertedPrKeys() union carries — the pack resolves the full set, so a
+  // merge the git-history scan cannot see still marks reverted.
+  writeCloudTask(revertedCloudTask());
+  await writeFile(join(root, 'metrics', 'jobs.jsonl'), [
+    mergeRow('J-LEDGERED', PR(51), '2026-11-01T02:00:00+00:00', '2026-11-01T02:01:00+00:00'),
+    mergeRow('J-HELD', PR(52), '2026-11-01T02:30:00+00:00', '2026-11-01T02:31:00+00:00'),
+  ].join('\n') + '\n');
+  const rows = await mergesSection();
+  const byJob = new Map(rows.map(entry => [entry['job'], entry]));
+  expect(byJob.get('J-LEDGERED')?.['reverted']).toBe(true);
+  expect(byJob.get('J-HELD')).not.toHaveProperty('reverted');
 });
 
 it('never marks a PR-only verdict or reuses a batch-session claim', async () => {

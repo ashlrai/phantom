@@ -12,7 +12,7 @@ import { readFleetOutcomeEvidence } from '../routing/fleet-outcome-evidence.js';
 import { readLedgerTail, readTerminationOutcomeRows, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { ledgerPhase, ledgerPrUrl, ledgerLane } from './empty-cause.js';
 import { isNodePoolLedgerRow, ledgerEventTs, ledgerJobId, ledgerLifecycleEvent, ledgerOutcomeState } from './jobs-ledger-dialect.js';
-import { readStandingRevertKeys } from '../improve/revert-ledger.js';
+import { standingRevertedPrKeys } from '../improve/reverted.js';
 import { hasRevertEvidence } from './slot-yield.js';
 import { pinnedContextRows } from './library-pins.js';
 
@@ -94,20 +94,6 @@ function standingReverted(
   return key !== null && keys.has(key);
 }
 
-/**
- * Standing revert keys for the merges fold. Anything but a fully intact
- * ledger read contributes an empty set — missing or corrupt evidence never
- * marks a merge reverted — and a read failure degrades the same way rather
- * than failing the pack: revert marking is advisory context, not a gate.
- */
-function standingRevertKeysSafe(): ReadonlySet<string> {
-  try {
-    return readStandingRevertKeys();
-  } catch {
-    return new Set<string>();
-  }
-}
-
 /** Most recurring outcome patterns one pack carries — enough to warn, never a report. */
 const PACK_PATTERN_LIMIT = 3;
 
@@ -155,12 +141,14 @@ function packOutcomePatterns(jobs: readonly ImprovementJob[], lane: string): Rec
  *     belongs to an earlier merge era and the verdict stays a fresh held
  *     merge. Revert rows without a parseable stamp cannot be ordered and
  *     never mark.
- *   - The standing `owner/repo#n` keys resolved from
- *     improve/revert-outcomes.jsonl mark a verdict whose own PR URL is
- *     claimed by exactly that job (the unambiguous-claim join) and whose
- *     key stands in the supplied set — reverts only git history proves.
- *     Absent, empty or unmatched keys change nothing, and a contested or
- *     foreign claim never resolves.
+ *   - The standing `owner/repo#n` keys the caller resolves — the
+ *     revertedPrKeys() union every sibling outcome fold joins — mark a
+ *     verdict whose own PR URL is claimed by exactly that job (the
+ *     unambiguous-claim join) and whose key stands in the supplied set:
+ *     git-history detections, outcome-ledger reverts, cloud-task
+ *     revertedBy claims, post-merge observations and landed
+ *     revert:landed records alike. Absent, empty or unmatched keys
+ *     change nothing, and a contested or foreign claim never resolves.
  * Only merges with a job id can carry the flag: a PR-only verdict has no
  * claimable identity, so it stays unmarked rather than guessed.
  */
@@ -271,10 +259,11 @@ export async function buildContextPack(options: ContextPackOptions): Promise<str
   // shared `count` budget covers both sources, ledger first. Verdicts carry
   // `reverted: true` when the same revert evidence every outcome fold reads
   // proves the merge did not hold — in-ledger revert rows at or after the
-  // verdict's stamp, or a standing improve/revert-outcomes.jsonl key claimed
-  // by exactly that job — so a reverted merge never reads as landed work.
+  // verdict's stamp, or a standing reverted-PR key (the revertedPrKeys()
+  // union) claimed by exactly that job — so a reverted merge never reads
+  // as landed work.
   const ledgerSource = join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE);
-  const standingRevertKeys = standingRevertKeysSafe();
+  const standingRevertKeys = standingRevertedPrKeys();
   const mergeRows = [
     ...recentLedgerMerges(ledger, count, standingRevertKeys).map(({ at, row, reverted }) => ({
       source: ledgerSource,

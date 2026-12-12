@@ -38,7 +38,7 @@ import { loadConfigReadOnly } from '../config.js';
 import { dispatchEventsCandidates } from '../fleet/dispatch-events-path.js';
 import { DISPATCH_EVENTS_LEDGER, JOB_STOPS_LEDGER, STUCK_JOBS_LEDGER, terminationOutcomeLedgerRows } from '../fleet/jobs-ledger-dialect.js';
 import { MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../improve/merge-bisect-backlog.js';
-import { readStandingRevertKeys } from '../improve/revert-ledger.js';
+import { standingRevertedPrKeys } from '../improve/reverted.js';
 import {
   ROUTER_OUTCOME_LEDGER_LIMIT,
   ROUTER_OUTCOME_LEDGER_RELATIVE,
@@ -83,7 +83,10 @@ export interface LearnedSeatEvidenceOptions {
   eventsPath?: string;
   /** Jobs ledger override; default: <runsDir>/metrics/jobs.jsonl. */
   ledgerPath?: string;
-  /** Standing revert PR keys; default: readStandingRevertKeys(). Pass null to skip the join. */
+  /**
+   * Standing revert PR keys; default: standingRevertedPrKeys() — the
+   * revertedPrKeys() union. Pass null to skip the join.
+   */
   revertedPrKeys?: ReadonlySet<string> | null;
   /**
    * Standing breakage PR keys (`owner/repo#n` red-master culprits); default:
@@ -249,7 +252,7 @@ export function computeLearnedSeatEvidence(opts: LearnedSeatEvidenceOptions = {}
       opts.censor === undefined
         ? censorFromConfig(loadConfigReadOnly().router, nowMs)
         : opts.censor ?? undefined,
-      opts.revertedPrKeys === undefined ? readStandingRevertKeys() : opts.revertedPrKeys ?? undefined,
+      opts.revertedPrKeys === undefined ? standingRevertedPrKeys() : opts.revertedPrKeys ?? undefined,
       undefined,
       opts.breakagePrKeys === undefined ? readBreakageKeys(opts) : opts.breakagePrKeys ?? undefined,
     );
