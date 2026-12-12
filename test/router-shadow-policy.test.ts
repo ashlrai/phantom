@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
+  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA, SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT,
@@ -5123,6 +5123,141 @@ describe('evaluateShadowPolicy passk', () => {
       mkOutcome('a1', 'alpha', true, { passk: 0.7 }),
       mkOutcome('a2', 'alpha', true, { passk: 0.75 }),
       mkOutcome('a3', 'alpha', true, { passk: 0.8 }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy node-failure-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the node-failure-rate ranking over the same outcome fold. A
+  // verdict-evidenced outcome carries a recorded standing node_outcome — the
+  // newest recognized phm-node-runner.v1 finish row's closed three-word
+  // execution verdict (succeeded/fenced/failed) — non-null only when the
+  // retained window resolved a runner finish row. The rank is the recorded
+  // 'failed' share over the lane's verdict-evidenced cohort outcomes; the
+  // lowest share wins — a lane whose node executions keep erroring burns
+  // offloaded work the merge path never sees.
+  const POLICY = { policy: NODE_FAILURE_RATE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose cohort recorded the lowest node-runner failure share and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four verdict-evidenced outcomes, one failed — rate
+      // 0.25. 'fenced' lease-loss churn and 'succeeded' stay in the
+      // denominator as non-failure evidence.
+      mkOutcome('a1', 'alpha', true, { node_outcome: 'succeeded' }),
+      mkOutcome('a2', 'alpha', true, { node_outcome: 'fenced' }),
+      mkOutcome('a3', 'alpha', false, { node_outcome: 'failed' }),
+      mkOutcome('a4', 'alpha', null, { node_outcome: 'succeeded' }),
+      // beta: four verdict-evidenced outcomes, none failed — rate 0, the
+      // strictly cleaner node-execution record even though one resolved a
+      // failure, proving the rank reads the runner verdict alone.
+      mkOutcome('b1', 'beta', true, { node_outcome: 'succeeded' }),
+      mkOutcome('b2', 'beta', true, { node_outcome: 'fenced' }),
+      mkOutcome('b3', 'beta', true, { node_outcome: 'succeeded' }),
+      mkOutcome('b4', 'beta', false, { node_outcome: 'fenced' }),
+      // An outcome whose retained window resolved no runner finish —
+      // never offloaded — contributes nothing, never a guessed clean or
+      // failed execution.
+      mkOutcome('u1', 'alpha', true),
+      mkOutcome('u2', 'beta', true),
+      // Node verdicts in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort — beta's
+      // extra failures and alpha's extra successes would each visibly
+      // move the rates if they did.
+      mkOutcome('x1', 'beta', true, { node_outcome: 'failed', repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { node_outcome: 'failed', repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { node_outcome: 'failed', repo: 'other-repo' }),
+      mkOutcome('j1', 'alpha', true, { node_outcome: 'failed', work_class: 'judgment' }),
+      mkOutcome('j2', 'alpha', true, { node_outcome: 'failed', work_class: 'judgment' }),
+      mkOutcome('j3', 'alpha', true, { node_outcome: 'failed', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'node-failure-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['node_failure_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      // alpha's verdict-evidenced cohort is a1..a4 — 1 failed of 4 = 0.25.
+      expect.objectContaining({ lane: 'alpha', node_known: 4, node_failure_rate: 0.25 }),
+      expect.objectContaining({ lane: 'beta', node_known: 4, node_failure_rate: 0 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded node-runner failure share, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { node_outcome: 'succeeded' }),
+      mkOutcome('a2', 'alpha', true, { node_outcome: 'succeeded' }),
+      mkOutcome('a3', 'alpha', true, { node_outcome: 'succeeded' }),
+      mkOutcome('b1', 'beta', true, { node_outcome: 'failed' }),
+      mkOutcome('b2', 'beta', true, { node_outcome: 'failed' }),
+      mkOutcome('b3', 'beta', true, { node_outcome: 'succeeded' }),
+    ], POLICY);
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_node_failure_best'],
+    });
+    // Equal recorded shares tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { node_outcome: 'failed' }),
+      mkOutcome('a2', 'alpha', true, { node_outcome: 'succeeded' }),
+      mkOutcome('a3', 'alpha', true, { node_outcome: 'fenced' }),
+      mkOutcome('b1', 'beta', true, { node_outcome: 'failed' }),
+      mkOutcome('b2', 'beta', true, { node_outcome: 'succeeded' }),
+      mkOutcome('b3', 'beta', true, { node_outcome: 'fenced' }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_node_failure_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the node-verdict bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none carried a recorded runner verdict — never
+    // offloaded, a pre-field row or a dialect whose runner rows carry no
+    // verdict — so node execution is unknown, never a guessed clean pick.
+    const noVerdict = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true),
+      mkOutcome('a2', 'alpha', true),
+      mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true),
+      mkOutcome('b2', 'beta', true),
+      mkOutcome('b3', 'beta', true, { node_outcome: null }),
+    ], POLICY);
+    expect(noVerdict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_node_failure_evidence'],
+    });
+    expect(noVerdict.lane_stats[0]).toMatchObject({ node_known: 0, node_failure_rate: null });
+    // Thin coverage stays unranked: beta's two verdict-evidenced outcomes
+    // are under the support bar even though they record the cleanest share.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { node_outcome: 'failed' }),
+      mkOutcome('a2', 'alpha', true, { node_outcome: 'failed' }),
+      mkOutcome('a3', 'alpha', true, { node_outcome: 'failed' }),
+      mkOutcome('b1', 'beta', true, { node_outcome: 'succeeded' }),
+      mkOutcome('b2', 'beta', true, { node_outcome: 'succeeded' }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_node_failure_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ node_known: 2, node_failure_rate: 0 });
+  });
+
+  it('still honors the shared no_candidates gate before ranking the node-runner failure share', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { node_outcome: 'failed' }),
+      mkOutcome('a2', 'alpha', true, { node_outcome: 'succeeded' }),
+      mkOutcome('a3', 'alpha', true, { node_outcome: 'succeeded' }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });

@@ -6182,3 +6182,55 @@ Each record's `lane_stats` entries also carry
 `passk_known`/`passk_mean` for every policy, so the
 per-lane eval-score evidence rides the journal
 whatever pick the record names.
+
+A thirty-sixth registered policy, `node-failure-rate`,
+ranks the same eligible candidates by the recorded
+node-runner failure share over each lane's
+verdict-evidenced cohort outcomes in this (repo,
+work_class) — `node_outcome === 'failed'` over the
+outcomes whose standing `phm-node-runner.v1` finish
+row recorded a verdict, the producer's closed
+succeeded/fenced/failed vocabulary. Only `failed` —
+the pack errored or its result could not be staged —
+marks the failure share; `fenced` (the claim's lease
+was lost mid-run, orchestration churn) and
+`succeeded` stay in the denominator as non-failure
+evidence. This is the node-execution failure axis
+merge rate, launch churn, exit health, CI cleanliness
+and the empty family structurally cannot see: a job
+offloaded to the node pool whose pack errored reads
+a clean outcome everywhere else while this rate
+counts the verdict the runner recorded — the same
+`node_verdicts`/`node_outcomes_known` tallies tune.ts
+and weight-proposals.ts already publish as advisory
+context and node-outcomes.ts folds per machine for
+`phm router outcomes`; nothing routes on it per lane.
+The tally runs over every node-evidenced member
+outcome — held merges, resolved failures and
+in-flight claims alike — because the verdict is
+attempt evidence recorded on the job before its
+merge resolution. The share is correlational cohort
+evidence, never a causal claim: node-attempted work
+can fail on shared pool infrastructure, pack defects
+and capacity fences that hit every lane alike. A lane
+is evidenced only when at least `minSupport` (3) of
+its cohort outcomes carry a recorded verdict; lanes
+below that bar stay unranked — unknown node behavior
+is never scored as reliable or flaky — and the policy
+reports `insufficient_support`
+(`no_node_failure_evidence`) when no eligible lane
+reaches the bar, never a guessed pick. The lowest
+recorded share wins — a lane whose node executions
+keep erroring burns offloaded work the merge path
+never sees — live keeps ties, and a disagreement
+means an evidenced lane strictly recorded a lower
+node-failure share than the live lane's. Its
+evidence is the outcome fold the sync already reads,
+so `route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no
+separate journal — and `phm route shadow eval
+--policy node-failure-rate` runs the same comparison
+by hand. Each record's `lane_stats` entries also
+carry `node_known`/`node_failure_rate` for every
+policy, so the per-lane node-verdict evidence rides
+the journal whatever pick the record names.

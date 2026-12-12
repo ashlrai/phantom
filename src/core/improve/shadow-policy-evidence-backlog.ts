@@ -15,7 +15,8 @@
  * diff-size, session-handoff-rate, launch-give-up-rate,
  * break-master-rate, ci-wall, batch-retry-rate, noop-rate,
  * cost-per-merge, cache-write-share, recovery-respawn-rate,
- * launch-footprint, cpu-footprint, memory-headroom and passk always,
+ * launch-footprint, cpu-footprint, memory-headroom, passk and
+ * node-failure-rate always,
  * tune-weights whenever metrics/router-weights.jsonl retains a
  * class-scoped proposal — into
  * advisory route.shadow.v1 records on <runs>/metrics/route.shadow.jsonl
@@ -390,6 +391,7 @@ const POLICY_PHRASE: Record<ShadowPolicyName, string> = {
   'cpu-footprint': 'the cpu-footprint shadow policy (the lane whose probe-evidenced cohort outcomes recorded the lowest mean first-minute CPU percent of one core, replayed on live requests)',
   'memory-headroom': 'the memory-headroom shadow policy (the lane whose launch-evidenced cohort outcomes recorded the highest mean launch-time host memory free percentage, replayed on live requests)',
   'passk': 'the passk shadow policy (the lane whose score-evidenced cohort outcomes recorded the highest mean eval pass^k score, replayed on live requests)',
+  'node-failure-rate': 'the node-failure-rate shadow policy (the lane whose verdict-evidenced cohort outcomes recorded the lowest node-runner failure share, replayed on live requests)',
 };
 
 const EVIDENCE = 'The evidence is <runs>/metrics/route.shadow.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR) — one advisory route.shadow.v1 record per evaluated dispatch request, appended by recordShadowPolicyDecision (src/core/router/shadow-policy.ts) as `phm route shadow eval --record` and, on real traffic, by the daemon\'s route-shadow-eval-sync off-tick job (syncRouteShadowEvaluations in src/core/router/shadow-request-sync.ts) folding the route.shadow-request.v1 rows `phm route decide` appends per sampled dispatch. buildShadowPolicyReport (`phm route shadow report --policy <name>`) folds the same journal into the off-policy IPS/SNIPS estimate and stamps promotion_gate — requires_prospective_matched_evidence: true, automatic_escalation: false, a statement of principle rather than a threshold — and its matched evidence is exactly this feed\'s resolved record↔outcome pairs: records whose job id joins a resolved outcome under the repo-match guard with both lanes recorded.';
