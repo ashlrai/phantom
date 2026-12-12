@@ -7,8 +7,9 @@
  * `budget.json`, defaults from DEFAULT_CLOUD_BUDGET when missing/corrupt.
  *
  * RULES
- *  - Paths re-resolve per call (`ASHLR_HOME` when absolute, else
- *    `homedir()/.ashlr`), so a relocated HOME in tests is always honoured.
+ *  - Paths re-resolve per call (`ASHLR_HOME` when absolute, else the state
+ *    home — relocated `$HOME` or the account home — plus `/.ashlr`), so a
+ *    relocated HOME in tests is always honoured.
  *  - Readers are total: a missing, oversized, corrupt or hand-mangled file is
  *    skipped (tasks) or falls back to defaults field by field (budget). The
  *    server must boot, and the overview must answer, on any file.
@@ -21,6 +22,8 @@ import { randomInt } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+
+import { stateHome } from '../real-home.js';
 
 import { isPlaybookRef } from '../playbooks/types.js';
 import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic } from '../verse/preferences.js';
@@ -89,12 +92,20 @@ const CLOUD_BUDGET_LIMITS = Object.freeze({
 // Paths
 // ---------------------------------------------------------------------------
 
-/** `$ASHLR_HOME` when it is absolute, else `~/.ashlr` (resolved per call so a test HOME is honoured). */
+/** `$ASHLR_HOME` when it is absolute, else `<state home>/.ashlr` — a
+ * relocated absolute `$HOME`, or the passwd account home when `$HOME` cannot
+ * name an absolute directory (unset, empty or relative: `os.homedir()` echoes
+ * those verbatim, and joining `.ashlr` onto one would resolve the state root
+ * against the caller's cwd). Resolved per call so a test HOME is honoured;
+ * throws when no home resolves rather than dropping state beside the cwd. */
 export function ashlrHome(): string {
   const configured = process.env['ASHLR_HOME'];
-  return typeof configured === 'string' && configured.trim() !== '' && isAbsolute(configured)
-    ? configured
-    : join(homedir(), '.ashlr');
+  if (typeof configured === 'string' && configured.trim() !== '' && isAbsolute(configured)) return configured;
+  const home = stateHome();
+  if (home === null) {
+    throw new Error('Phantom state needs a home directory: $HOME is unset or not an absolute path and the OS account record names none — set HOME or ASHLR_HOME to an absolute directory');
+  }
+  return join(home, '.ashlr');
 }
 
 /** `join(ashlrHome(), ...segments)` spelled for operator text: the real home
