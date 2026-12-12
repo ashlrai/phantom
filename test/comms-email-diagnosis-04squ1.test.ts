@@ -282,7 +282,23 @@ describe('cmdCommsDiagnose email leg', () => {
     const emailRuns = join(home, '.ashlr-runs');
     await writeEmailDropConfig(emailRuns, { v: 1, inboxDir, outboxDir, from: [sender], sendReplies: true });
     mkdirSync(outboxDir, { recursive: true });
-    expect(await cmdCommsDiagnose(true, { runsDir: emailRuns })).toBe(0);
+    // The iMessage readiness leg joins the same buildDoctorReport read
+    // `phm imessage doctor` serves; this fixture's relocated home has no
+    // chat.db, so the seam reports every gate ready like the rest of the
+    // all-healthy fixture.
+    expect(await cmdCommsDiagnose(true, {
+      runsDir: emailRuns,
+      imessageDoctor: async () => ({
+        schemaVersion: 1, readOnly: true, ok: true,
+        checks: [
+          { id: 'config_handle', state: 'set', detail: '', fixHint: '' },
+          { id: 'chat_db_readable', state: 'ok', detail: '', fixHint: '' },
+          { id: 'responsible_binary', state: 'info', detail: '', fixHint: '' },
+          { id: 'sqlite3_present', state: 'ok', detail: '', fixHint: '' },
+          { id: 'automation_messages', state: 'ok', detail: '', fixHint: '' },
+        ],
+      }),
+    })).toBe(0);
     const result = JSON.parse(logs[0]!);
     expect(result.checks.every((entry: { state: string }) => entry.state === 'ok' || entry.state === 'unsupported')).toBe(true);
     expect(result.email.replies).toBe('send-enabled');
