@@ -897,6 +897,19 @@ same `source` provenance, resolved-handle, applied-needle and
 the isolated fleet server
 or shelling out to `phm`; it likewise accepts no caller root or path and
 never posts, joins, leaves or renames a channel.
+`phm fleet channel-list [--agent <agent>] [--contains <text>] [--root
+<abs>] [--frame <cli>]` serves the same `listBusChannels` roster on the
+fleet CLI — the directory read an agent confined to `ashlr fleet` needs
+before it can name a room for any channel-scoped read or filter — with
+`--agent`/`--contains`
+the identical narrowing rules and verdicts, `--root` the same absolute
+store override every fleet read takes, and `--frame`/`--json` the same
+bounded untrusted block and full page both spellings print through the
+shared `formatBusChannelList` lines, so an agent that lives on `phm
+fleet` answers "which rooms exist and which is this identity a member
+of" without shelling out to `agents bus` or reaching for an MCP server;
+a refused or unavailable read passes through untouched, never an
+invented empty roster.
 `phm agents bus channel read <name> [--topic <t>]
 [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--thread <t>]
 [--priority P0..P3]

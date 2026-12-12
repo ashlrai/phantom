@@ -5,7 +5,7 @@ import {
   type BusCli, type BusProvider,
 } from '../core/agents/bus-identity.js';
 import {
-  announceWork, busBodyFallbackSummary, busBodySummary, busInboxJobMarker, busPageResumeCursor, busReadContains, formatBusChannelPresence, formatBusInboxPage, formatBusWakes, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
+  announceWork, busBodyFallbackSummary, busBodySummary, busInboxJobMarker, busPageResumeCursor, busReadContains, formatBusChannelList, formatBusChannelPresence, formatBusInboxPage, formatBusWakes, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
   readAgentBusHops, readAgentChannel, readAgentChannelPresence, readAgentInbox, readAgentWakes, readAllWakes, readBusEnvelopeById, sendDirectMessage, sendHandoff, sendWakeRequest,
   updateWorkStatus, AGENT_BUS_HOPS_MAX_LIMIT, INBOX_KINDS, WAKE_REFERENT_STATES, type AllWakesPage, type BusEnvelopeLookupJob, type InboxKind, type UnifiedBusOptions, type WakePage, type WakeReferentState, type WorkStatusInput,
 } from '../core/agents/bus-unified.js';
@@ -2039,10 +2039,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const result = listBusChannels(one('--agent'), options, one('--contains'));
       if (result.status !== 'ok') return finish(result, '');
-      const lines = [
-        ...result.channels.map(c => `#${c.name}  members=${c.members.join(',') || '-'}  createdBy=${c.createdBy}  createdAt=${new Date(c.createdAt).toISOString()}`),
-        `channels=${result.channels.length} source=${result.source}${result.agent === null ? '' : ` agent=${result.agent}`}${result.contains === undefined ? '' : ` contains=${result.contains}`}`,
-      ];
+      const lines = formatBusChannelList(result);
       const framed = frame === undefined ? undefined : frameBusChannelList(frame as BusCli, lines);
       out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed })
         : framed ?? lines.join('\n'));
