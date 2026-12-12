@@ -7,7 +7,7 @@ import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outco
 import {
   BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowRouteRequestRow, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, parseShadowRouteRequestRow, PASSK_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowRouteRequest, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, SESSION_POOL_LEASE_RATE_SHADOW_POLICY,
-  SHADOW_REQUEST_SCHEMA, SHADOW_REQUESTS_LEDGER_RELATIVE,
+  SHADOW_POLICY_NAMES, SHADOW_REQUEST_SCHEMA, SHADOW_REQUESTS_LEDGER_RELATIVE,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
 } from '../src/core/router/shadow-policy.js';
 import {
@@ -346,6 +346,22 @@ describe('syncRouteShadowEvaluations', () => {
     const again = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
     expect(again).toMatchObject({ requests_seen: 0, evaluated: 0 });
     expect(shadowRows()).toHaveLength(36);
+  });
+
+  it('evaluates every registered policy — the registry is the sync\'s only policy source', async () => {
+    // The sync derives its per-request evaluation set from
+    // SHADOW_POLICY_NAMES, so a policy registered in shadow-policy.ts is
+    // evaluated on production traffic by construction. This pins the
+    // invariant the hardcoded list used to carry by hand: every name in
+    // the registry minus the weights-conditional tune-weights lands
+    // exactly one route.shadow.v1 record per request row.
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-ALL-POLICIES' }), { lane: 'alpha' }, 1));
+    const result = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
+    const expected = SHADOW_POLICY_NAMES.filter(p => p !== TUNE_WEIGHTS_SHADOW_POLICY);
+    expect(result).toMatchObject({ evaluated: expected.length, failed: 0 });
+    const rows = shadowRows().map(l => JSON.parse(l));
+    expect(rows).toHaveLength(expected.length);
+    expect(new Set(rows.map(r => r.policy))).toEqual(new Set(expected));
   });
 
   it('skips malformed lines, honors the per-run cap, and defers the rest', async () => {
