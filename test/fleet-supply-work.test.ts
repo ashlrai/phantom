@@ -2175,7 +2175,14 @@ describe('fleet supply work', () => {
       ]) {
         log.mockClear();
         expect(await cmdFleetSupplyWork(args)).toBe(0);
-        expect(log.mock.calls.flat().join('\n')).toContain('phm fleet supply --lane <lane>');
+        const printed = log.mock.calls.flat().join('\n');
+        expect(printed).toContain('phm fleet supply --lane <lane>');
+        // The work usage alone is a two-line skeleton; --help must answer the
+        // same full reference `phm fleet supply --help` prints — the shared
+        // description naming what --contributor lists and where the
+        // contribution flow is documented — not stop at the flag spellings.
+        expect(printed).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
+        expect(printed).toContain('Default: counts launches');
       }
     } finally { log.mockRestore(); }
   });

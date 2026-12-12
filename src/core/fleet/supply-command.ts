@@ -5,6 +5,7 @@ import { checkoutRemoteRepos as readCheckoutRemoteRepos } from './repo-identity.
 import { readSource } from './runs-parked-queue.js';
 import { ISSUES_REPO, SUPPLY_REPO_URL, contributorItemFlagged, isGoodFirstIssueItem, phantomCheckoutRoot, planSupply, probeCheckoutElsewhere, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, supplyVettingMarks, vettingMarksSummary, type IssueMergedRefs, type SupplyCandidate, type SupplyContributorItem, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource, type SupplyVettingMarks } from './supply.js';
 import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_READINESS_COMMAND } from '../drive/nodes/contributor.js';
+import { FLEET_SUPPLY_DESCRIPTION } from './supply-help.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
   + '       phm fleet supply --contributor [--n <1-100>] [--skip <n>] [--json]';
@@ -215,8 +216,11 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   // flag can never be a legitimate value: lane ids and --n spellings both
   // reject it, so an exact-token match wins in any position, before or
   // after the mode flags. A valued spelling (--help=x) stays an argument
-  // error in the loop below.
-  if (args.includes('--help') || args.includes('-h')) { console.log(usage); return 0; }
+  // error in the loop below. The work usage leads, then the same full
+  // description `phm fleet supply --help` prints — a bare two-line skeleton
+  // left the contributor's agent guessing what --contributor, --skip and the
+  // report fields mean, so the shared reference answers it instead.
+  if (args.includes('--help') || args.includes('-h')) { console.log(`${usage}\n${FLEET_SUPPLY_DESCRIPTION}`); return 0; }
   let lane = '', n = 0, json = false, contributor = false, laneSeen = false, skip = -1;
   // The --json request is read off raw argv, not the loop's `json`: a bad
   // --n/--skip value or an unknown flag fails validation before a later
