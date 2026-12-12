@@ -2379,6 +2379,7 @@ passes a degraded source through untouched.
 [--result <reserved|admitted|complete|failed>] [--diverged]
 [--provider <p>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>]
 [--tier <fast|mid|work|frontier>]
+[--announcer <agent>] [--exclude-announcer <agent>]
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
 [--contains <text>] [--limit <1-1024>] [--frame <cli>]` reads the durable
 per-envelope
@@ -2493,7 +2494,21 @@ the frontier tier" is one filtered journal read — a job announcing no
 dispatch spec declaring no tier and never matching, and a row whose
 message cannot be resolved, names no primary job citation, or whose feed
 state cannot prove the attribute never matching, the same "unknown
-stays out" rule `--diverged` keeps.
+stays out" rule `--diverged` keeps. `--announcer` and
+`--exclude-announcer` keep only rows whose leased envelope's resolved
+`job` feed annotation reports `feed:'ok'` with a job whose `owner` —
+the `work.post` announcement's sender, the job's announcer — matches
+that routing ref (or, for `--exclude-announcer`, does not) under the
+same `busWorkFeedOwnerMatcher` identity-label resolution `claim list
+--announcer`/`--exclude-announcer`, `work claim-next
+--announcer`/`--exclude-announcer` and the feed `--owner`/`--exclude-owner`
+apply — named `announcer` because `--owner`/`--exclude-owner` already
+name the claim holder on this read — so "which of my claimed envelopes
+concern jobs announced by agent X, or by anyone but X" is one filtered
+journal read; a row whose message cannot be resolved, names no primary
+job citation, or whose feed state cannot prove the announcer satisfies
+neither verdict and never matches, the same "unknown stays out" rule
+the attribute filters keep.
 `--since`/`--before` bound `receivedAt` as the same
 `[since, before)` window every bus read applies, and
 `--owner`/`--exclude-owner` resolve through the identity registry under

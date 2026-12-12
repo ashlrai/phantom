@@ -64,6 +64,7 @@ describe('fleet_work_claims argument parsing', () => {
       channel: 'releases', topic: 'deploys',
       priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete', diverged: true,
       provider: 'claude', status: 'running', tier: 'frontier',
+      announcer: 'planner', excludeAnnouncer: 'agent:other',
       since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
       contains: 'worker', limit: 25,
     })).toEqual({
@@ -73,6 +74,7 @@ describe('fleet_work_claims argument parsing', () => {
       channel: 'releases', topic: 'deploys',
       priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete', diverged: true,
       provider: 'claude', status: 'running', tier: 'frontier',
+      announcer: 'planner', excludeAnnouncer: 'agent:other',
       since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
       contains: 'worker', limit: 25,
     });
@@ -122,6 +124,14 @@ describe('fleet_work_claims argument parsing', () => {
       { provider: 'bogus' }, { provider: 'Claude' }, { provider: '' }, { provider: 5 }, { provider: null },
       { status: 'bogus' }, { status: 'RUNNING' }, { status: '' }, { status: 5 }, { status: null },
       { tier: 'bogus' }, { tier: 'FRONTIER' }, { tier: '' }, { tier: 5 }, { tier: null },
+      // `announcer`/`excludeAnnouncer` are the cited feed job's announcer
+      // routing refs — the printable routing-label bound `id`/`job`
+      // validate under, resolved through busWorkFeedOwnerMatcher inside
+      // the shared read, never a closed enum.
+      { announcer: 'has space' }, { announcer: '' }, { announcer: 'x'.repeat(129) },
+      { announcer: 5 }, { announcer: null },
+      { excludeAnnouncer: 'has space' }, { excludeAnnouncer: '' }, { excludeAnnouncer: 'x'.repeat(129) },
+      { excludeAnnouncer: 5 }, { excludeAnnouncer: null },
       { thread: 'has space' }, { thread: '' }, { thread: 'x'.repeat(129) }, { thread: 5 }, { thread: null },
       { inReplyTo: 'has space' }, { inReplyTo: '' }, { inReplyTo: 'x'.repeat(129) }, { inReplyTo: 5 }, { inReplyTo: null },
     ]) expect(parseFleetWorkClaimsArgs(bad)).toBeNull();
@@ -155,6 +165,7 @@ describe('fleet_work_claims reader', () => {
         channel: 'releases', topic: 'deploys',
         priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete', diverged: true,
         provider: 'claude', status: 'running', tier: 'frontier',
+        announcer: 'planner', excludeAnnouncer: 'agent:other',
         since: 1_700_000_000_000, before: 1_900_000_000_000,
         contains: 'worker', limit: 10 },
       { list },
@@ -166,6 +177,7 @@ describe('fleet_work_claims reader', () => {
       channel: 'releases', topic: 'deploys',
       priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete', diverged: true,
       provider: 'claude', status: 'running', tier: 'frontier',
+      announcer: 'planner', excludeAnnouncer: 'agent:other',
       since: 1_700_000_000_000, before: 1_900_000_000_000,
       contains: 'worker', limit: 10,
     }]);
@@ -235,6 +247,8 @@ describe('fleet_work_claims MCP tool', () => {
         status: { type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled',
           'blocked', 'done', 'failed', 'terminated'] },
         tier: { type: 'string', enum: ['fast', 'mid', 'work', 'frontier'] },
+        announcer: { type: 'string' },
+        excludeAnnouncer: { type: 'string' },
       },
       additionalProperties: false,
     });
@@ -260,6 +274,10 @@ describe('fleet_work_claims MCP tool', () => {
     [{ provider: 'bogus' }], [{ provider: 'Claude' }], [{ provider: '' }], [{ provider: 5 }], [{ provider: null }],
     [{ status: 'bogus' }], [{ status: 'RUNNING' }], [{ status: '' }], [{ status: 5 }], [{ status: null }],
     [{ tier: 'bogus' }], [{ tier: 'FRONTIER' }], [{ tier: '' }], [{ tier: 5 }], [{ tier: null }],
+    [{ announcer: 'has space' }], [{ announcer: '' }], [{ announcer: 'x'.repeat(129) }],
+    [{ announcer: 5 }], [{ announcer: null }],
+    [{ excludeAnnouncer: 'has space' }], [{ excludeAnnouncer: '' }], [{ excludeAnnouncer: 'x'.repeat(129) }],
+    [{ excludeAnnouncer: 5 }], [{ excludeAnnouncer: null }],
     [{ thread: 'has space' }], [{ thread: '' }], [{ thread: 'x'.repeat(129) }], [{ thread: 5 }],
     [{ inReplyTo: 'has space' }], [{ inReplyTo: '' }], [{ inReplyTo: 'x'.repeat(129) }], [{ inReplyTo: 5 }],
     [{ since: 'bogus' }], [{ before: 5 }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
@@ -288,6 +306,7 @@ describe('fleet_work_claims MCP tool', () => {
       channel: 'releases', topic: 'deploys',
       priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete', diverged: true,
       provider: 'claude', status: 'running', tier: 'frontier',
+      announcer: 'planner', excludeAnnouncer: 'agent:other',
       since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
       contains: 'worker', limit: 7,
     });
@@ -298,6 +317,7 @@ describe('fleet_work_claims MCP tool', () => {
       channel: 'releases', topic: 'deploys',
       priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete', diverged: true,
       provider: 'claude', status: 'running', tier: 'frontier',
+      announcer: 'planner', excludeAnnouncer: 'agent:other',
       since: 1_800_000_000_000,
       before: Date.parse('2026-06-01T00:00:00.000Z'), contains: 'worker', limit: 7,
     });
