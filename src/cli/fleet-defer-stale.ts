@@ -48,7 +48,13 @@ export function explainDeferStale(skips: string, ready: string, queue: string, j
 
 export async function cmdFleetDeferStale(args: string[]): Promise<number> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { console.log(usage); return 0; }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) { console.error(usage); return 2; }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the unfed/lane-starve report family
+  // follows. The report envelope is the one the sibling read reports emit.
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.defer-stale.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage); return 2;
+  }
   const root = process.env.ASHLR_RUNS_DIR || join(homedir(), '.ashlr-runs');
   try {
     const [skips, ready, queue, jobs] = await Promise.all([

@@ -21,13 +21,13 @@ afterEach(() => vi.restoreAllMocks());
 describe('fleet doctor lanes', () => {
   it('reports ok with no queued work', async () => {
     const report = await runFleetDoctor(fixtures(status(false, 0)));
-    expect(report.checks.at(-1)).toEqual({ name: 'lanes', level: 'ok', reason: 'no lanes with queued work and room to launch' });
+    expect(report.checks.find(c => c.name === 'lanes')).toEqual({ name: 'lanes', level: 'ok', reason: 'no lanes with queued work and room to launch' });
   });
 
   it('goes red and exits 1 when queued work has room to run', async () => {
     const opts = fixtures(status(false, 11));
     const report = await runFleetDoctor(opts);
-    expect(report.checks.at(-1)).toEqual({ name: 'lanes', level: 'red', reason: 'room and queued work: devin 5/8 running, 11 queued' });
+    expect(report.checks.find(c => c.name === 'lanes')).toEqual({ name: 'lanes', level: 'red', reason: 'room and queued work: devin 5/8 running, 11 queued' });
     expect(report.level).toBe('red');
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdFleetDoctor([], opts)).toBe(1);
@@ -36,7 +36,7 @@ describe('fleet doctor lanes', () => {
 
   it('warns for held-only queued work', async () => {
     const report = await runFleetDoctor(fixtures(status(true, 3)));
-    expect(report.checks.at(-1)).toEqual({ name: 'lanes', level: 'warn', reason: 'held with queued work: devin (3)' });
+    expect(report.checks.find(c => c.name === 'lanes')).toEqual({ name: 'lanes', level: 'warn', reason: 'held with queued work: devin (3)' });
     expect(report.level).toBe('warn');
   });
 
@@ -44,16 +44,16 @@ describe('fleet doctor lanes', () => {
     const report = await runFleetDoctor(fixtures(async () => JSON.stringify({
       paused: 'disk guard', lanes: { devin: { held: false, running: 5, target: 8, queued: 11 } },
     })));
-    expect(report.checks.at(-1)).toMatchObject({ name: 'lanes', level: 'ok' });
+    expect(report.checks.find(c => c.name === 'lanes')).toMatchObject({ name: 'lanes', level: 'ok' });
   });
 
   it.each([
-    ['invalid JSON', async () => '{'],
-    ['invalid shape', async () => '{"lanes":[]}'],
+    ['invalid JSON', async (): Promise<string> => '{'],
+    ['invalid shape', async (): Promise<string> => '{"lanes":[]}'],
     ['rejecting reader', async () => { throw new Error('unreadable'); }],
   ] as const)('warns without crashing on %s', async (_name, read) => {
     const report = await runFleetDoctor(fixtures(read));
-    expect(report.checks.at(-1)).toMatchObject({ name: 'lanes', level: 'warn', reason: expect.stringContaining('could not read (') });
+    expect(report.checks.find(c => c.name === 'lanes')).toMatchObject({ name: 'lanes', level: 'warn', reason: expect.stringContaining('could not read (') });
     expect(report.level).toBe('warn');
   });
 });
