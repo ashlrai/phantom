@@ -442,6 +442,17 @@ with `expiredClaims` and the returns coverage counters `unknown` inside
 the block rather than an invented empty board, and the write verbs
 (claim, release, return, handoff, post, assign) take no frame.
 
+`phm fleet held --frame <cli>` frames the not-running fold's filtered
+read — held launches, idle lanes, silent launches and unpublished
+finishes whose job-or-lane labels and verdict reason/unblock text are
+agent-authored fleet data — under BEGIN/END UNTRUSTED FLEET HELD
+markers, with `--json` carrying the block as `framed` beside the
+`fleet.held.v1` report; the head keeps `shown of total` distinct so a
+`--kind`/`--job`/`--lane`/`--contains`/`--since`/`--before` filtered
+slice never reads as the whole fold, an empty match names its state
+inside the block, and a row with no recorded `since` stays the word
+'unknown' rather than a guessed clock.
+
 `phm leader inbox --frame <cli>` reads the same durable inbox as
 `phm comms inbox read` and `phm fleet inbox-acks`. The block uses the
 shared BEGIN/END UNTRUSTED MASON INBOX markers and reports `sourceState`,
