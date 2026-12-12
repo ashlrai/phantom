@@ -2054,7 +2054,12 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // the rejoin for an expired session, the keep-alive beat for a stale
     // heartbeat — so the status line hands over the fix, not just the state.
     const recovery = n.recovery === undefined ? '' : ` — run: ${n.recovery}`;
-    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${lanes}) ${session}${held}${slots}${open}${fenced}${running}${load}${auth}${unverified}${capSuggest}${localLane}${laneEndpoint}${signedOut}${phmDrift}${recovery}`;
+    // The claim command the projection names only when the router's plan
+    // routes this node a job on this read — the exact `phm node pull` that
+    // returns work, beside recovery's fix command, so a node with work
+    // waiting hands over the claim rather than just the open count.
+    const pull = n.pull === undefined ? '' : ` — pull: ${n.pull}`;
+    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${lanes}) ${session}${held}${slots}${open}${fenced}${running}${load}${auth}${unverified}${capSuggest}${localLane}${laneEndpoint}${signedOut}${phmDrift}${recovery}${pull}`;
   });
   // Only a node advertising an OLDER build is self-update's rejoin case —
   // 'ahead' is newer, not stale, and unreported/unknown attach no drift —

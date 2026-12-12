@@ -6,7 +6,7 @@ import { joinHintCommand } from './commands.js';
 import { localLaneCaps, localLaneNodeState, type OmlxEndpointState } from './local-model-caps.js';
 import { capSpellSuggestions } from './cap-suggest.js';
 import { NODE_PROVIDERS, signedOutProviderCaps, type NodeProvider } from './provider-binary.js';
-import { actionableClaim, fencedJobsForNode, nodeCanAcceptWork, openJobsForNode } from './router.js';
+import { actionableClaim, fencedJobsForNode, nodeCanAcceptWork, openJobsForNode, planRoutes } from './router.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import type { ProviderProbe } from './worker.js';
 
@@ -391,6 +391,18 @@ export interface ContributorLocalNode {
    *  row; an injected seam that does not set it simply carries no command —
    *  the same "seam owns its answer" rule the enrichment fields follow. */
   leave?: string;
+  /** The command that claims this node's next routed job — `phm node pull
+   *  --node <nodeId> --session <session>` — present only when the router's
+   *  own plan assigns this node work on this read: `pull` takes the first
+   *  `planRoutes` assignment naming the node, so a node the plan routes a
+   *  job to reads the exact command that returns it, while a live node the
+   *  plan passes over (a better-loaded peer took every job in its scopes)
+   *  carries no field rather than a pull that would answer empty. The plan
+   *  only ever assigns live nodes, so presence already implies
+   *  `routingLive`; a later beat, enqueue or expiry can still move the
+   *  assignment before the pull runs — the field names the command the
+   *  plan supports now, never a reservation. */
+  pull?: string;
   /** This node's advertised local-model caps against the machine's current
    *  lane plan — the `localLaneNodeState` verdict `phm node lanes` reports
    *  per node. Caps are join-time state: a node that advertised omlx lanes
@@ -436,12 +448,31 @@ export function contributorLeaveCommand(nodeId: string, session: number): string
   return `phm node leave --node ${nodeId} --session ${session}`;
 }
 
+/** The `phm node pull` command that claims one routed job for a local-registry
+ *  record — the single spelling the localNodes `pull` field and any text
+ *  clause naming it share, so --json and text can never name different claim
+ *  commands. */
+export function contributorPullCommand(nodeId: string, session: number): string {
+  return `phm node pull --node ${nodeId} --session ${session}`;
+}
+
 /** Project a node-store snapshot to the contributor status rows: every record
  *  the machine holds, live or expired, sorted by node id. Pure — the CLI's
  *  store read supplies the state, so a caller that cannot read the registry
  *  reports unknown rather than an empty list. */
 export function contributorLocalNodes(state: NodesState): ContributorLocalNode[] {
   const now = state.observedAt;
+  // The router's own assignment read, computed once for every row: `pull`
+  // takes the first planRoutes assignment naming a node, so the set of
+  // assigned node ids is exactly the set of nodes a `phm node pull` on this
+  // snapshot returns work for — the same plan, clock and owner scope (none)
+  // pull itself runs, so the field can never name a command the router would
+  // not back.
+  const assigned = new Set(
+    planRoutes(state, now)
+      .map(route => route.nodeId)
+      .filter((nodeId): nodeId is string => nodeId !== null),
+  );
   // Live claims per node, folded once under the router's own actionable-claim
   // rule — the same count `phm node status`'s routerSlots.running reports —
   // rather than rescanning the job list inside every row's projection.
@@ -512,8 +543,12 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
       ...(recovery === undefined ? {} : { recovery }),
       // Every record can be left — leave matches it without a liveness
       // check — so the retire command rides every row, the counterpart to
-      // recovery's conditional restore command.
+      // recovery's conditional restore command. `pull` is the claim
+      // counterpart, present only on a node the plan routes work to on this
+      // read — the one state where the command returns a job rather than an
+      // empty answer.
       leave: contributorLeaveCommand(n.nodeId, n.session),
+      ...(assigned.has(n.nodeId) ? { pull: contributorPullCommand(n.nodeId, n.session) } : {}),
     };
   }).sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0);
 }

@@ -905,6 +905,50 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     s.leader = null;
     expect(contributorLocalNodes(s)[0]).toMatchObject({ openJobs: 2, running: 0 });
   });
+
+  it('names the pull command only on a node the router plan routes work to', () => {
+    // `pull` is the claim counterpart to `leave`: present exactly when
+    // planRoutes assigns this node a job on this read — the same plan,
+    // clock and owner scope `phm node pull` runs — so the field names the
+    // command that returns work rather than one that would answer empty.
+    const s = state([
+      { nodeId: 'worker', session: 1, heartbeatAt: 399_900, expiresAt: 500_000,
+        owners: ['mason'], caps: ['build'] },
+      { nodeId: 'idle', session: 2, heartbeatAt: 399_900, expiresAt: 500_000,
+        owners: ['mason'], caps: ['build'] },
+      { nodeId: 'expired', session: 3, heartbeatAt: 100_000, expiresAt: 300_000,
+        owners: ['mason'], caps: ['build'] },
+      // Session still live but the heartbeat is past NODE_OFFLINE_MS — the
+      // renew-only record the router offers nothing.
+      { nodeId: 'stale', session: 4, heartbeatAt: 99_000, expiresAt: 500_000,
+        owners: ['mason'], caps: ['build'] },
+      { nodeId: 'other-scope', session: 5, heartbeatAt: 399_900, expiresAt: 500_000,
+        owners: ['team'], caps: ['build'] },
+    ], 400_000, [
+      { id: 'plain', state: 'pending', owner: 'mason' },
+      { id: 'team-job', state: 'pending', owner: 'team' },
+    ]);
+    const out = contributorLocalNodes(s);
+    const byId = new Map(out.map(n => [n.nodeId, n]));
+    // worker and idle are both live and in mason's scope, but planRoutes
+    // sends each job to exactly one best node: 'plain' goes to the
+    // lexicographically-first live candidate and 'team-job' to other-scope,
+    // so only those two rows carry the claim command.
+    const assigned = out.filter(n => n.pull !== undefined).map(n => n.nodeId).sort();
+    expect(assigned).toEqual(expect.arrayContaining(['other-scope']));
+    expect(byId.get('other-scope')!.pull).toBe('phm node pull --node other-scope --session 5');
+    // The mason-scope job lands on one of worker/idle; whichever wins carries
+    // the command and the loser does not — never both, never neither.
+    const masonPull = ['worker', 'idle'].filter(id => byId.get(id)!.pull !== undefined);
+    expect(masonPull).toHaveLength(1);
+    expect(byId.get(masonPull[0]!)!.pull).toBe(`phm node pull --node ${masonPull[0]} --session ${masonPull[0] === 'worker' ? 1 : 2}`);
+    // An expired session, a heartbeat-stale node and a live node whose scope
+    // the pending jobs never enter are never route targets, so no pull.
+    expect(byId.get('expired')!.pull).toBeUndefined();
+    expect(byId.get('stale')!.pull).toBeUndefined();
+    // Every row still carries its leave command regardless of routing.
+    for (const n of out) expect(n.leave).toBe(`phm node leave --node ${n.nodeId} --session ${n.session}`);
+  });
 });
 
 describe('contributorSignedOutLanes ties provider sign-in drift back to advertised lanes', () => {

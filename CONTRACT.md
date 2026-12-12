@@ -4827,7 +4827,17 @@ Every `localNodes` row also carries `leave`, the `phm node leave --node
 every row since leave matches the record without a liveness check, the
 retire counterpart to the row's conditional `recovery` restore command; an
 injected seam that does not set it carries no command, the same "seam owns
-its answer" rule the enrichment fields follow.
+its answer" rule the enrichment fields follow. A row whose node the
+router's own `planRoutes` assigns work to on this read also carries `pull`,
+the `phm node pull --node <nodeId> --session <session>` command that claims
+that job — `pull` takes the first plan assignment naming the node, so the
+field is present exactly when the command returns work rather than an empty
+answer; the plan only ever assigns live nodes, so presence already implies
+`routingLive`, and a row the plan passes over (a better-loaded peer took
+every job in its scopes) carries no field. The command names what the plan
+supports now, never a reservation — a later beat, enqueue or expiry can
+still move the assignment before the pull runs; an injected seam that does
+not set it carries no command, the same "seam owns its answer" rule.
 Profile-restoring rejoin hints (`phm node status`/`list`, `phm nodes`,
 `phm node contributor status`, `phm node self-update`, the lanes refresh
 reports) print `slotsBound`, never the measured `slots`, so a transient
