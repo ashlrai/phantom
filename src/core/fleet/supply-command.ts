@@ -54,7 +54,7 @@ function applySourceFixes(sources: Record<string, SupplySource>, checkout: strin
     if (source.status !== 'unknown') continue;
     if (GITHUB_SOURCES.has(name)) { source.fix = githubFix; continue; }
     if (name === 'roadmap' || name === 'todos') {
-      const what = name === 'roadmap' ? 'ROADMAP.md' : 'the src/ TODO comments';
+      const what = name === 'roadmap' ? 'the roadmap files (ROADMAP.md or docs/ROADMAP*.md)' : 'the src/ TODO comments';
       // checkout===null means the ancestor walk found no phantom checkout at
       // or above the working directory — but the elsewhere probe may still
       // have found a conventional-location clone, and naming it beats a

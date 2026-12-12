@@ -453,22 +453,66 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
   return { lines, promoted, promotedLeading };
 }
 
-export async function readRoadmap(root: string): Promise<SupplyCandidate[]> {
-  let text: string;
-  try {
-    text = await readFile(join(root, 'ROADMAP.md'), 'utf8');
-  } catch (error) {
-    // An absent ROADMAP.md is a positive read — the checkout has no roadmap
-    // items — so the source reports ok with count 0, the same missing-vs-
-    // degraded split the queue file gets. Any other failure (permissions, a
-    // directory at the path) still leaves the count unverifiable: unknown.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
-  }
+/** One roadmap file's unchecked `- [ ]` items as supply candidates; `refFor`
+ *  spells each item's `source` from its 1-based line so the root file keeps
+ *  its historical `ROADMAP.md:N` spelling while docs files carry their
+ *  repo-relative `docs/<name>:N` path — the same file:line shape readTodos
+ *  emits, which checkoutItemUrl resolves to a blob URL. */
+function roadmapFileItems(text: string, refFor: (line: number) => string): SupplyCandidate[] {
   return text.split(/\r?\n/).flatMap((line, i) => {
     const match = line.match(/^\s*[-*]\s+\[ \]\s+(.+?)\s*$/);
-    return match ? [{ title: match[1]!, source: `ROADMAP.md:${i + 1}` }] : [];
+    return match ? [{ title: match[1]!, source: refFor(i + 1) }] : [];
   });
+}
+
+/** The docs/ filenames the roadmap scan reads — the same `ROADMAP*.md`
+ *  basename set bets-propose's readRoadmapItems scans, so both fleet work
+ *  surfaces agree on which files are the project's roadmap. */
+const ROADMAP_DOC = /^ROADMAP.*\.md$/;
+
+export async function readRoadmap(root: string): Promise<SupplyCandidate[]> {
+  const items: SupplyCandidate[] = [];
+  // The root ROADMAP.md stays first — the spelling the source has always
+  // emitted — then the docs/ROADMAP*.md files the repo's own roadmap
+  // convention actually uses: this checkout keeps its roadmap under docs/
+  // (docs/ROADMAP.md, docs/ROADMAP-NEXT.md), so a root-only read can never
+  // see an unchecked item written where the project puts its roadmap, while
+  // bets-propose's roadmap source already does.
+  try {
+    items.push(...roadmapFileItems(await readFile(join(root, 'ROADMAP.md'), 'utf8'),
+      line => `ROADMAP.md:${line}`));
+  } catch (error) {
+    // An absent ROADMAP.md is a positive read of that one file — the
+    // docs/ scan below still runs, so absence here is not the source's
+    // verdict. Any other failure (permissions, a directory at the path)
+    // still leaves the count unverifiable: unknown.
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  let docs: string[];
+  try {
+    docs = await readdir(join(root, 'docs'));
+  } catch (error) {
+    // No docs/ directory is the same positive absence an absent ROADMAP.md
+    // is; any other listing failure means the roadmap set cannot be
+    // verified — unknown, never a guessed-empty count.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return items;
+    throw error;
+  }
+  for (const name of docs.filter(file => ROADMAP_DOC.test(file)).sort()) {
+    let text: string;
+    try {
+      text = await readFile(join(root, 'docs', name), 'utf8');
+    } catch (error) {
+      // A file that vanished between the listing and the read is absent;
+      // any other failure (permissions, a directory at the path) leaves
+      // that file's items unverifiable — unknown, the same split the root
+      // read keeps.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw error;
+    }
+    items.push(...roadmapFileItems(text, line => `docs/${name}:${line}`));
+  }
+  return items;
 }
 
 /** Bound on the marker prefilter's git call: it returns file names only —
@@ -780,9 +824,9 @@ const ISSUES_ENDPOINT = 'search/issues';
  * contributor can pick up, rendered from the same candidates the queue
  * suggestion emits — never queue syntax. */
 export interface SupplyContributorItem {
-  /** Which scan produced it: a public issue, a ROADMAP.md checkbox or a TODO comment. */
+  /** Which scan produced it: a public issue, a roadmap-file checkbox or a TODO comment. */
   kind: 'issue' | 'roadmap' | 'todo';
-  /** Where the work lives: 'GitHub issue #N', 'ROADMAP.md:N' or a repo file:line. */
+  /** Where the work lives: 'GitHub issue #N', a `ROADMAP*.md` file:line ('ROADMAP.md:N' at the root, 'docs/<name>:N' under docs/) or a repo file:line. */
   ref: string;
   title: string;
   /** Where the work lives, fetchable without a clone: the issue's page on
@@ -945,12 +989,23 @@ export interface SupplyContributorItem {
 const ISSUE_REF = /^GitHub issue #(\d+)$/;
 
 /** The issue number a contributor item's `GitHub issue #N` ref names, or
- * null for checkout-local refs (ROADMAP.md lines, file:line pointers). The
+ * null for checkout-local refs (roadmap-file lines, file:line pointers). The
  * command layer uses it to join emitted items to the open-PR closing
  * references readOpenPrIssueRefs reports. */
 export function supplyIssueNumber(ref: string): number | null {
   const match = ISSUE_REF.exec(ref);
   return match ? Number(match[1]) : null;
+}
+
+/** True when a checkout-local ref names a roadmap file — the basename rule
+ * readRoadmap emits (`ROADMAP.md:N` at the root, `docs/<name>:N` under
+ * docs/, both basenames matching `ROADMAP*.md`), so the `roadmap` kind a
+ * --json consumer reads always agrees with the scan that produced the
+ * item. Matched on the basename so a `src/` TODO file can never collide
+ * with a same-named roadmap doc. */
+function isRoadmapRef(ref: string): boolean {
+  const base = ref.split(/[\\/]/).pop() ?? ref;
+  return /^ROADMAP.*\.md:\d+$/.test(base);
 }
 
 /** The starter-queue label whose meaning includes scope: docs/COMMUNITY.md
@@ -1264,7 +1319,7 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number,
     const reactionCount = issue ? activityCount(candidate.reactionCount) : undefined;
     const excerpt = issue ? boundExcerpt(candidate.excerpt) : undefined;
     const item: SupplyContributorItem = {
-      kind: issue ? 'issue' : ref.startsWith('ROADMAP.md:') ? 'roadmap' : 'todo',
+      kind: issue ? 'issue' : isRoadmapRef(ref) ? 'roadmap' : 'todo',
       ref,
       title,
       ...(url === undefined ? {} : { url }),
