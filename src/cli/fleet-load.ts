@@ -57,7 +57,18 @@ export async function cmdFleetLoad(args: string[], options: FleetLoadOptions = {
     write(usage);
     return 0;
   }
-  if (args.some(arg => arg !== '--json') || args.length > 1) return 2;
+  if (args.some(arg => arg !== '--json') || args.length > 1) {
+    // --json still answers with the standard command envelope — read off raw
+    // argv since the failing token can precede the --json flag — while text
+    // mode keeps the usage line on stderr like the sibling fleet reports.
+    if (args.includes('--json')) {
+      write(JSON.stringify({ schemaVersion: 1, command: 'load', readOnly: true,
+        error: { code: 'usage', message: usage.split('\n')[0], fix: 'Run: phm fleet load --help' } }) + '\n');
+    } else {
+      console.error(usage.trimEnd());
+    }
+    return 2;
+  }
   const result = await readFleetLoad(options.read);
   const show = (value: number | null) => value ?? 'unknown';
   write(args.includes('--json') ? JSON.stringify(result) + '\n' : [

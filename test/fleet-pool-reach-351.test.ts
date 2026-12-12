@@ -305,6 +305,17 @@ describe('cmdFleetPoolReach', () => {
     expect(err.join('\n')).toContain('Usage: ashlr fleet pool-reach');
   });
 
+  it('answers --json usage refusals with the command envelope on stdout', async () => {
+    const { out, err } = capture();
+    for (const args of [['--json', '--set'], ['--set', '--json']]) {
+      out.length = 0; err.length = 0;
+      expect(await cmdFleetPoolReach(args, liveDeps)).toBe(2);
+      expect(JSON.parse(out.join('\n'))).toMatchObject({ schemaVersion: 1, command: 'pool-reach', readOnly: true,
+        error: { code: 'usage' } });
+      expect(err.join('\n')).toContain('Usage: ashlr fleet pool-reach');
+    }
+  });
+
   it('prints usage and exits 0 on --help', async () => {
     const { out } = capture();
     expect(await cmdFleetPoolReach(['--help'], liveDeps)).toBe(0);

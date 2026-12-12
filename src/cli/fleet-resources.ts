@@ -169,30 +169,29 @@ export async function cmdFleetResources(args: string[], deps: FleetResourcesDeps
       'marks a lane with target above 0 the router has not reported. Exits 1 on any unseen lane.');
     return 0;
   }
-  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--runs-dir'] });
-  if (bad) {
-    console.error(`error: fleet resources: ${bad.message}\n${USAGE}`);
+  // --json still answers with the report envelope — read off raw argv since
+  // the failing token can precede the --json flag — so a --json consumer
+  // never parses the stderr usage text for the verdict.
+  const refuse = (reason: string): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: FLEET_RESOURCES_SCHEMA, readOnly: true, error: reason }));
+    console.error(`error: fleet resources: ${reason}\n${USAGE}`);
     return 2;
-  }
+  };
+  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--runs-dir'] });
+  if (bad) return refuse(bad.message);
   let json = false;
   let runsDir = deps.runsDir;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--') {
-      if (i + 1 < args.length) { console.error(`error: fleet resources: unexpected argument: ${args[i + 1]}\n${USAGE}`); return 2; }
+      if (i + 1 < args.length) return refuse(`unexpected argument: ${args[i + 1]}`);
       break;
     }
     if (arg === '--json') json = true;
     else if (arg === '--runs-dir') runsDir = args[++i];
-    else {
-      console.error(`error: fleet resources: unexpected argument: ${arg}\n${USAGE}`);
-      return 2;
-    }
+    else return refuse(`unexpected argument: ${arg}`);
   }
-  if (runsDir !== undefined && !isAbsolute(runsDir)) {
-    console.error(`error: fleet resources: --runs-dir requires an absolute path\n${USAGE}`);
-    return 2;
-  }
+  if (runsDir !== undefined && !isAbsolute(runsDir)) return refuse('--runs-dir requires an absolute path');
   const view = sanitizePublicJson(await readFleetResourcesView(deps.read, runsDir, (deps.now ?? (() => new Date()))())) as FleetResourcesView;
   console.log(json ? JSON.stringify(view) : formatFleetResources(view));
   return view.unseenLanes.length > 0 ? 1 : 0;

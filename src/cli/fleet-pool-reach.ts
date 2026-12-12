@@ -8,7 +8,14 @@ export async function cmdFleetPoolReach(args: string[], deps: PoolReachDeps = de
   for (const arg of args) {
     if (arg === '--help' || arg === '-h') { console.log(usage); return 0; }
     if (arg === '--json') json = true;
-    else { console.error(usage); return 2; }
+    // --json still answers with the standard command envelope — read off raw
+    // argv since the failing token can precede the --json flag — so a --json
+    // consumer never parses the stderr usage text for the verdict.
+    else {
+      if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'pool-reach', readOnly: true,
+        error: { code: 'usage', message: usage, fix: 'Run: phm fleet pool-reach --help' } }));
+      console.error(usage); return 2;
+    }
   }
   // readPoolReach copies a thrown config message into reasons[]; swap it for
   // the fixed string the HTTP route uses so private diagnostics never print.
