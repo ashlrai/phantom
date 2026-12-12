@@ -117,6 +117,25 @@ describe('phm comms requests', () => {
     expect(String(log.mock.calls.at(-1)?.[0])).toContain('usage: phm comms requests');
   });
 
+  it('answers a --json usage failure with the command envelope on stdout', async () => {
+    // --json can sit after the flag that fails, so the refusal reads raw argv.
+    const unknown = await run(['--bogus', '--json']);
+    expect(unknown.code).toBe(2);
+    expect(JSON.parse(unknown.out.at(-1)!)).toMatchObject({ schemaVersion: 1, command: 'requests', readOnly: true,
+      error: { code: 'usage', fix: 'Run: phm comms requests --help' } });
+    expect(unknown.err.join('\n')).toContain('usage: phm comms requests');
+    // A refused flag value gets the same envelope, refusal message ahead of the usage.
+    const value = await run(['--status', 'bogus', '--json']);
+    expect(value.code).toBe(2);
+    const envelope = JSON.parse(value.out.at(-1)!) as { error: { message: string } };
+    expect(envelope.error.message).toContain('--status takes pending, sent, answered or expired.');
+    // Without --json the refusal stays text on stderr and stdout stays empty.
+    const plain = await run(['--bogus']);
+    expect(plain.code).toBe(2);
+    expect(plain.out).toEqual([]);
+    expect(plain.err.join('\n')).toContain('usage: phm comms requests');
+  });
+
   it('lists every lifecycle state and type, newest createdAt first', async () => {
     seed([
       { id: 'req-old', status: 'answered', type: 'approval', kind: 'merge-gate', createdAt: iso(NOW - 4000),

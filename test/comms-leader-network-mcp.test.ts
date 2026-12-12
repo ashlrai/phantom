@@ -523,6 +523,7 @@ describe('phm comms leader-network CLI', () => {
   it('refuses malformed flags with exit 2 and --help prints usage', async () => {
     const { cmdCommsLeaderNetwork } = await import('../src/cli/comms-leader-network.js');
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
       expect(await cmdCommsLeaderNetwork(['--bogus'])).toBe(2);
       expect(await cmdCommsLeaderNetwork(['--channel'])).toBe(2);
@@ -530,14 +531,34 @@ describe('phm comms leader-network CLI', () => {
       expect(await cmdCommsLeaderNetwork(['--frame'])).toBe(2);
       expect(await cmdCommsLeaderNetwork(['--frame', 'bogus'])).toBe(2);
       expect(await cmdCommsLeaderNetwork(['--frame', '--json'])).toBe(2);
-    } finally {
-      err.mockRestore();
-    }
-    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
-    try {
       expect(await cmdCommsLeaderNetwork(['--help'])).toBe(0);
     } finally {
+      err.mockRestore();
       out.mockRestore();
     }
+  });
+
+  it('answers a --json usage failure with the command envelope on stdout', async () => {
+    const { cmdCommsLeaderNetwork } = await import('../src/cli/comms-leader-network.js');
+    const logs: string[] = [], errs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((line?: unknown) => { logs.push(String(line)); });
+    const errSpy = vi.spyOn(console, 'error').mockImplementation((line?: unknown) => { errs.push(String(line)); });
+    try {
+      // --json can sit after the flag that fails, so the refusal reads raw argv.
+      expect(await cmdCommsLeaderNetwork(['--bogus', '--json'])).toBe(2);
+      expect(await cmdCommsLeaderNetwork(['--frame', 'emacs', '--json'])).toBe(2);
+      // A missing flag value and a plain refusal without --json stay stderr-only.
+      expect(await cmdCommsLeaderNetwork(['--channel'])).toBe(2);
+      expect(await cmdCommsLeaderNetwork(['--bogus'])).toBe(2);
+    } finally {
+      spy.mockRestore();
+      errSpy.mockRestore();
+    }
+    expect(logs).toHaveLength(2);
+    for (const line of logs) {
+      expect(JSON.parse(line)).toMatchObject({ schemaVersion: 1, command: 'leader-network', readOnly: true,
+        error: { code: 'usage', fix: 'Run: phm comms leader-network --help' } });
+    }
+    expect(errs.join('\n')).toContain('usage: phm comms leader-network');
   });
 });

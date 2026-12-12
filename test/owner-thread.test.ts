@@ -496,6 +496,29 @@ describe('owner thread', () => {
     expect(lines[0]).toBe([OWNER_THREAD_FRAME_BEGIN, '(owner thread unavailable)', OWNER_THREAD_FRAME_END].join('\n'));
   });
 
+  it('answers a --json thread usage failure with the command envelope on stdout', async () => {
+    const { options } = fixture();
+    const out: string[] = [], err: string[] = [];
+    const write = console.log, fail = console.error;
+    console.log = (line?: unknown) => { out.push(String(line)); };
+    console.error = (line?: unknown) => { err.push(String(line)); };
+    try {
+      // --json can sit after the flag that fails, so the refusal reads raw argv.
+      expect(await cmdCommsOwner(['thread', '--bogus', '--json'], options)).toBe(2);
+      expect(await cmdCommsOwner(['thread', '--frame', 'emacs', '--json'], options)).toBe(2);
+      expect(await cmdCommsOwner(['thread', '--limit', '0', '--json'], options)).toBe(2);
+      // Without --json the refusal stays text on stderr and stdout stays empty.
+      expect(await cmdCommsOwner(['thread', '--bogus'], options)).toBe(2);
+    } finally { console.log = write; console.error = fail; }
+    expect(out).toHaveLength(3);
+    for (const line of out) {
+      expect(JSON.parse(line)).toMatchObject({ schemaVersion: 1, command: 'thread', readOnly: true,
+        error: { code: 'usage', fix: 'Run: phm comms thread --help' } });
+    }
+    expect(JSON.parse(out[0]!).error.message).toContain('usage: phm comms thread');
+    expect(err.join('\n')).toContain('usage: phm comms thread');
+  });
+
   it('keeps email, Slack and iMessage on the account home when HOME is forged', async () => {
     useAccountHomeForTest();
     const forged = mkdtempSync(join(tmpdir(), 'owner-forged-home-'));
@@ -1090,7 +1113,9 @@ describe('owner thread watch', () => {
     const { options } = fixture();
     const errors: string[] = [];
     const write = console.error;
+    const out = console.log;
     console.error = (line?: unknown) => { errors.push(String(line)); };
+    console.log = () => {};
     const codes: number[] = [];
     try {
       for (const args of [
@@ -1106,7 +1131,7 @@ describe('owner thread watch', () => {
       ]) {
         codes.push(await cmdCommsOwner(args, options, idleDeps));
       }
-    } finally { console.error = write; }
+    } finally { console.error = write; console.log = out; }
     expect(codes).toHaveLength(18);
     expect(codes.every(code => code === 2)).toBe(true);
     expect(errors.some(line => line.includes('usage: phm comms thread'))).toBe(true);
