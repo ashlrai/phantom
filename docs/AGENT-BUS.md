@@ -280,7 +280,13 @@ fleet server — so a native-MCP agent reads the same threads, applies the
 same filters and sees the same honest `matched`/`omitted`/`waiting`/
 `skipped`/`source` counts without reaching for the isolated fleet server;
 it likewise accepts no caller root or path and never posts, claims, acks,
-replies or renews TTL.
+replies or renews TTL. `phm fleet conversations` is the fleet-CLI spelling
+of the same read — the identical `readAgentConversations` projection, the
+identical filter grammar with the same usage-error-versus-`invalid` split,
+`--root <absolute>` retargeting the bus store and identity registry the way
+every other fleet bus read's `--root` does, and the identical human lines
+through the shared `formatAgentConversationsText` renderer, so the two
+spellings can never disagree.
 
 The fleet-wide catch-up reads carry the same bounded untrusted-data frame
 every `agents bus` read produces. `phm messages --frame <cli>`,
@@ -295,7 +301,8 @@ message and damaged-record tail the fuller reads print, the digest's
 plain rows, the edge aggregate's per-pair lines and role rollup, the
 organization-pair graph's group and agent lines, the
 honest unknown or empty state line);
-`phm agents conversations --frame <cli>` prints the thread rollup the
+`phm agents conversations --frame <cli>` and `phm fleet conversations
+--frame <cli>` print the thread rollup the
 same way under BEGIN/END UNTRUSTED AGENT BUS CONVERSATIONS markers. Each
 read's own markers keep a timeline or conversations block from passing
 for an addressed inbox page, the scrub and flattening rules and the 32

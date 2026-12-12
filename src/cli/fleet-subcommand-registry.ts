@@ -140,6 +140,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'context-reply': () => import('./fleet-context-reply.js'),
   'context-run': () => import('./fleet-context-run.js'),
   'context-watch': () => import('./fleet-context-watch.js'),
+  'conversations': () => import('./fleet-conversations.js'),
   'cooldown-evidence': () => import('./fleet-cooldown-evidence.js'),
   'coordination': () => import('./fleet-coordination.js'),
   'cos': () => import('./fleet-cos.js'),
