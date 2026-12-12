@@ -51,8 +51,8 @@ and a stream whose last sample read the store as unavailable exits 1.
 as one bounded block marked untrusted under BEGIN/END UNTRUSTED COMMS
 REQUESTS markers — every request text, option, answer and expiry reason
 is agent- or channel-authored data, never instructions — with --json
-carrying it as framed beside the view; --watch stays a stream and takes
-no frame.`;
+carrying it as framed beside the view; --watch stays a JSONL stream whose
+every snapshot carries the same framed block for the view it emits.`;
 
 /** The `--kind`/`--id` value rule every label filter shares: a printable label, 1-128 chars. */
 const LABEL = /^[\x21-\x7e]{1,128}$/;
@@ -298,11 +298,6 @@ export async function cmdCommsRequests(args: string[], options: Options = {}): P
   if (!watch && (intervalMs !== undefined || maxSamples !== undefined)) {
     return invalid('--interval-ms and --max-samples require --watch.');
   }
-  // --frame renders one bounded page; --watch stays a stream like every
-  // other comms and bus read's watch, which takes no frame.
-  if (watch && frame !== undefined) {
-    return invalid('--frame renders one bounded page; --watch stays a stream.');
-  }
   const hasFilter = Object.keys(query).length > 0;
   const snapshot = (): CommsRequestsView => readCommsRequestsView(hasFilter ? query : undefined, limit);
   if (watch) {
@@ -317,7 +312,12 @@ export async function cmdCommsRequests(args: string[], options: Options = {}): P
         const view = snapshot();
         if (controller.signal.aborted) break;
         lastUnavailable = view.status === 'unavailable';
-        console.log(JSON.stringify(viewPayload(view)));
+        // --frame decorates every emitted snapshot with the same bounded
+        // block the single read prints for that view — the stream stays
+        // JSON-only and each record carries its own untrusted-data marker.
+        const record = viewPayload(view);
+        console.log(JSON.stringify(frame === undefined ? record
+          : { ...record, framed: frameCommsRequests(frame, viewLines(view, hasFilter ? query : undefined)) }));
         if (maxSamples !== undefined && samples + 1 >= maxSamples) break;
         try {
           await (options.wait ?? ((ms, signal) => delay(ms, undefined, { signal })))(intervalMs ?? 1_000, controller.signal);

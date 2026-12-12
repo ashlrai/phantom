@@ -153,14 +153,13 @@ it('names a missing or degraded store honestly inside the frame', async () => {
   expect(framed).toContain('(no entries in this read)');
 });
 
-it('rejects --frame misuse before any file access: unknown cli, missing or flag-looking value, duplicates, --watch and post', async () => {
+it('rejects --frame misuse before any file access: unknown cli, missing or flag-looking value, duplicates and post', async () => {
   const { file, command, output } = setup();
   writeFileSync(file, 'body', { mode: 0o600 });
   const read = vi.spyOn(files, 'readStableRegularFile');
   for (const args of [
     ['read', '--frame'], ['read', '--frame', 'bogus'], ['read', '--frame', '--json'],
     ['read', '--frame', 'claude', '--frame', 'codex'],
-    ['read', '--watch', '--frame', 'claude'], ['read', '--frame', 'claude', '--watch'],
     ['post', '--file', file, '--frame', 'claude'], ['post', '--frame', 'claude', '--file', file],
   ]) {
     expect(await command(args)).toBe(2);

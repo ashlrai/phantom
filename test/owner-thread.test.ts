@@ -1086,7 +1086,7 @@ describe('owner thread watch', () => {
     expect(listeners.size).toBe(0);
   });
 
-  it('refuses watch misuse: tuning flags without --watch, --frame with --watch and bad bounds', async () => {
+  it('refuses watch misuse: tuning flags without --watch and bad bounds', async () => {
     const { options } = fixture();
     const errors: string[] = [];
     const write = console.error;
@@ -1096,7 +1096,6 @@ describe('owner thread watch', () => {
       for (const args of [
         ['thread', '--new-only'], ['thread', '--interval-ms', '1000'], ['thread', '--max-samples', '2'],
         ['thread', '--new-only', '--interval-ms', '1000'],
-        ['thread', '--watch', '--frame', 'claude'], ['thread', '--frame', 'claude', '--watch'],
         ['thread', '--watch', '--interval-ms'], ['thread', '--watch', '--interval-ms', '--json'],
         ['thread', '--watch', '--interval-ms', '999'], ['thread', '--watch', '--interval-ms', '60001'],
         ['thread', '--watch', '--interval-ms', '1.5'], ['thread', '--watch', '--interval-ms', 'abc'],
@@ -1107,9 +1106,87 @@ describe('owner thread watch', () => {
         codes.push(await cmdCommsOwner(args, options, idleDeps));
       }
     } finally { console.error = write; }
-    expect(codes).toHaveLength(18);
+    expect(codes).toHaveLength(16);
     expect(codes.every(code => code === 2)).toBe(true);
     expect(errors.some(line => line.includes('usage: phm comms thread'))).toBe(true);
+  });
+
+  it('decorates every watch snapshot with the same bounded framed block the single read prints', async () => {
+    const { options } = fixture();
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'hello owner', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    const out = capture();
+    try {
+      expect(await cmdCommsOwner(['thread', '--watch', '--max-samples', '2', '--frame', 'claude'], options, idleDeps)).toBe(0);
+    } finally { out.restore(); }
+    expect(out.lines).toHaveLength(2);
+    for (const line of out.lines) {
+      const sample = JSON.parse(line) as { schema: string; matched: number; framed?: string };
+      expect(sample.schema).toBe('comms.owner-thread.v1');
+      expect(sample.matched).toBe(1);
+      expect(typeof sample.framed).toBe('string');
+      expect(sample.framed!.startsWith(OWNER_THREAD_FRAME_BEGIN)).toBe(true);
+      expect(sample.framed!.endsWith(OWNER_THREAD_FRAME_END)).toBe(true);
+      expect(sample.framed).toContain('hello owner');
+      expect(sample.framed).toContain('matched=1 omitted=0');
+    }
+    // The framed block is byte-identical to the one the single --frame read
+    // prints for the same view.
+    const single = capture();
+    try {
+      expect(await cmdCommsOwner(['thread', '--frame', 'claude'], options, idleDeps)).toBe(0);
+    } finally { single.restore(); }
+    expect(JSON.parse(out.lines[0]!).framed).toBe(single.lines[0]);
+  });
+
+  it('frames the freshly-emitted selection under --watch --new-only --frame', async () => {
+    const { options } = fixture();
+    const out = capture();
+    let waits = 0;
+    try {
+      expect(await cmdCommsOwner(['thread', '--watch', '--new-only', '--max-samples', '2', '--frame', 'codex'], options, {
+        wait: async () => {
+          waits += 1;
+          if (waits === 1) {
+            await acceptOwnerInbound({ channel: 'email', senderId: 'email:owner@example.com', text: 'second message', idempotencyKey: 'email-msg-0002', at: 1_700_000_001_000 }, options);
+          }
+        },
+        signals: { on: () => {}, off: () => {} },
+      })).toBe(0);
+    } finally { out.restore(); }
+    const samples = out.lines.map(line => JSON.parse(line) as {
+      messages: Array<{ id: string }>; matched: number | null; omitted: number | null; framed?: string;
+    });
+    expect(samples).toHaveLength(2);
+    // Sample 1: the verified-empty thread frames its own '(empty)' line.
+    expect(samples[0]!.messages).toEqual([]);
+    expect(samples[0]!.framed).toContain(OWNER_THREAD_FRAME_BEGIN);
+    expect(samples[0]!.framed).toContain('(empty)');
+    // Sample 2: only the newly-appeared message is listed, so the frame marks
+    // the emitted selection — matched still reports the whole view while the
+    // block shows the fresh row alone.
+    expect(samples[1]!.messages.map(message => message.id)).toEqual(['m1']);
+    expect(samples[1]!.matched).toBe(1);
+    expect(samples[1]!.framed).toContain('second message');
+    expect(samples[1]!.framed).toContain('matched=1 omitted=0');
+    expect(samples[1]!.framed).not.toContain('(empty)');
+  });
+
+  it('frames the unavailable state honestly inside each watch snapshot and still exits 1', async () => {
+    const { options } = fixture();
+    mkdirSync(join(options.runsDir, 'leader'), { recursive: true });
+    writeFileSync(join(options.runsDir, 'leader', 'owner-thread.json'), 'not json', { mode: 0o600 });
+    const out = capture();
+    try {
+      expect(await cmdCommsOwner(['thread', '--watch', '--max-samples', '2', '--frame', 'devin'], options, idleDeps)).toBe(1);
+    } finally { out.restore(); }
+    expect(out.lines).toHaveLength(2);
+    for (const line of out.lines) {
+      const sample = JSON.parse(line) as { unavailable?: boolean; framed?: string };
+      expect(sample.unavailable).toBe(true);
+      expect(sample.framed).toContain(OWNER_THREAD_FRAME_BEGIN);
+      expect(sample.framed).toContain('(owner thread unavailable)');
+      expect(sample.framed).toContain(OWNER_THREAD_FRAME_END);
+    }
   });
 });
 

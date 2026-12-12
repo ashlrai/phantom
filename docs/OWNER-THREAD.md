@@ -169,7 +169,9 @@ with the same `framed` JSON field.
 `comms.owner-thread.v1` snapshot per interval (default 1000 ms;
 `--interval-ms` 1000..60000, `--max-samples` 1..10000) — so an agent
 waiting on the owner's next message never polls; every view filter and
-`--limit` applies to each sample and the stream takes no `--frame`.
+`--limit` applies to each sample and `--frame` decorates every emitted
+snapshot with the same bounded untrusted block the single read prints for
+that view.
 `--new-only` (requires `--watch`) emits the initial selection, then only
 messages whose `m<seq>` id was absent from the previous sample's page —
 additions to the visible page, never a delivery cursor; under it
