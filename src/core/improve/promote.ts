@@ -47,6 +47,12 @@ export interface PrSnapshot {
   headRefOid: string;
   baseRefName: string;
   checks: PrCheck[];
+  /**
+   * GitHub's `mergeCommit.oid` — the exact default-branch commit the PR
+   * merged as. Null while the PR is open or closed unmerged, and when
+   * GitHub reports no usable oid; never guessed.
+   */
+  mergeCommitOid: string | null;
 }
 export interface PromotionDecision { admit: boolean; reasons: string[] }
 
@@ -204,10 +210,14 @@ export function normalizeChecks(rollup: unknown): PrCheck[] {
 
 export function readPr(repository: string, number: number, repoDir: string, exec: PromoteExec = realExec): PrSnapshot {
   const raw = JSON.parse(exec('gh', ['pr', 'view', String(number), '--repo', repository, '--json',
-    'number,state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,statusCheckRollup'], repoDir)) as Record<string, unknown>;
+    'number,state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,statusCheckRollup,mergeCommit'], repoDir)) as Record<string, unknown>;
+  const mergeCommit = raw['mergeCommit'];
+  const mergeOid = mergeCommit !== null && typeof mergeCommit === 'object'
+    ? (mergeCommit as { oid?: unknown }).oid : null;
   return { number: Number(raw.number), state: String(raw.state), isDraft: raw.isDraft === true, isCrossRepository: raw.isCrossRepository !== false,
     headRefName: String(raw.headRefName ?? ''), headRefOid: String(raw.headRefOid ?? ''), baseRefName: String(raw.baseRefName ?? ''),
-    checks: normalizeChecks(raw.statusCheckRollup) };
+    checks: normalizeChecks(raw.statusCheckRollup),
+    mergeCommitOid: typeof mergeOid === 'string' && /^[0-9a-f]{40}$/.test(mergeOid) ? mergeOid : null };
 }
 
 /**

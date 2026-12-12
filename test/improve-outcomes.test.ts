@@ -126,7 +126,7 @@ describe('scoring', () => {
 
 describe('promotion gate', () => {
   const pr = (over: Partial<PrSnapshot> = {}): PrSnapshot => ({ number: 7, state: 'OPEN', isDraft: true, isCrossRepository: false,
-    headRefName: 'improve/0123456789-x', headRefOid: B, baseRefName: 'main', checks: [{ name: 'ci', state: 'success' }], ...over });
+    headRefName: 'improve/0123456789-x', headRefOid: B, baseRefName: 'main', checks: [{ name: 'ci', state: 'success' }], mergeCommitOid: null, ...over });
   const improved = () => write(reg('0123456789'), { type: 'pr', proposalId: '0123456789', repository: 'acme/p', number: 7 },
     m('0123456789', 'base', A, 1), m('0123456789', 'head', B, 2))[0]!;
 

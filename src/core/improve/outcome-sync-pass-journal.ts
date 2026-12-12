@@ -294,7 +294,7 @@ export function appendMeasurementSyncPass(
   const detail = detailOf([
     adversePrefix(result.intact, result.reasons, result.reason),
     tallyDetail([
-      ['measured', result.measured], ['looked', result.looked], ['appended', result.appended],
+      ['measured', result.measured], ['observed', result.observed], ['looked', result.looked], ['appended', result.appended],
       ['skipped.noCheckout', result.skipped.noCheckout], ['skipped.closed', result.skipped.closed],
       ['skipped.current', result.skipped.current], ['skipped.failed', result.skipped.failed],
     ]),

@@ -33,6 +33,16 @@
  *  - Unknown stays unknown. measureAt returns null with a reason on any
  *    failure; the event records exactly that and the scorecard keeps
  *    reporting 'unknown' rather than a guessed number.
+ *  - Merge evidence rides the same lookup. A candidate whose PR facts read
+ *    reports MERGED with a usable mergeCommit oid gets its `observed:
+ *    merged` event appended here — the checkout-free observation pass only
+ *    covers task-store carriers and journal records, so a registered
+ *    proposal whose PR merged outside them (a standalone register or an
+ *    outside agent's PR) would otherwise wait for the manual
+ *    `phm improve observe` pass. Only a proposal with no merged
+ *    observation yet is filled: existing evidence is never revised, a
+ *    standing revert never reaches this loop, and a missing or malformed
+ *    mergeCommit records nothing.
  *  - Measurement is evidence, not promotion. This pass never touches
  *    evaluatePromotion or queueMerge — the promote gate stays a separate,
  *    higher-authority verb.
@@ -136,6 +146,8 @@ export interface ImproveMeasureSync {
   measured: number;
   /** 'measured' ledger events appended before any failure stopped the pass. */
   appended: number;
+  /** 'observed: merged' ledger events appended for PRs the facts read proved merged. */
+  observed: number;
   /** Candidates that reached the PR-facts stage (gh/git reads) this pass. */
   looked: number;
   skipped: { noCheckout: number; closed: number; current: number; failed: number };
@@ -201,7 +213,7 @@ export function fetchPrMergeBase(
  * second pass over unchanged evidence appends nothing.
  */
 export async function syncImproveMeasurements(deps: ImproveMeasureDeps = {}): Promise<ImproveMeasureSync> {
-  const out: ImproveMeasureSync = { intact: true, reasons: [], measured: 0, appended: 0, looked: 0,
+  const out: ImproveMeasureSync = { intact: true, reasons: [], measured: 0, appended: 0, observed: 0, looked: 0,
     skipped: { noCheckout: 0, closed: 0, current: 0, failed: 0 } };
   const now = deps.now ?? (() => new Date());
   const nowMs = now().getTime();
@@ -264,6 +276,21 @@ export async function syncImproveMeasurements(deps: ImproveMeasureDeps = {}): Pr
       // Only a PR that can still carry the work to a merge is worth measuring:
       // 'CLOSED' is dead evidence like a standing revert.
       if (snap.state !== 'OPEN' && snap.state !== 'MERGED') { out.skipped.closed += 1; continue; }
+      // The same read proves the merge when GitHub reports MERGED with a
+      // usable mergeCommit oid: fill the proposal's missing merge
+      // observation on this lookup rather than leaving it to the manual
+      // observe pass. Never revises recorded evidence — only a proposal
+      // scoreOutcomes shows no merged observation for is appended, and a
+      // standing revert never reaches this loop.
+      if (snap.state === 'MERGED' && outcome.merged === null &&
+          snap.mergeCommitOid !== null && SHA40.test(snap.mergeCommitOid)) {
+        try {
+          append({ type: 'observed', proposalId: outcome.proposalId, observation: 'merged', sha: snap.mergeCommitOid });
+        } catch {
+          return { ...out, reason: 'append-failed' };
+        }
+        out.observed += 1;
+      }
       if (!SHA40.test(snap.headRefOid)) { out.skipped.failed += 1; continue; }
       let branch = branches.get(pr.repository);
       if (branch === undefined) { branch = branchFn(pr.repository, repoDir); branches.set(pr.repository, branch); }

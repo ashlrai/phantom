@@ -115,6 +115,13 @@ A proposal earns credit only from a metric it declares up front:
   PR lookups per pass, the fleet mirror as the only checkout, `measureAt`
   under the same standing confinement, a phase re-measured only when its
   commit moved or it still scores unknown past a 24-hour retry window.
+  The same PR-facts read also fills a missing merge observation: a
+  candidate whose PR GitHub reports MERGED with a usable `mergeCommit`
+  oid gets its `observed: merged` event appended on that lookup, so a
+  registered proposal whose PR merged outside the task stores and
+  journals the checkout-free observation pass covers (a standalone
+  register, an outside agent's PR) no longer waits for the manual
+  `phm improve observe` pass — existing evidence is never revised.
   Promotion stays manual: the pass records evidence, never gate decisions.
 * The built-in cloud improvement backlog
   (`src/core/cloud/improvement-backlog.ts`) is the first in-repo source of
