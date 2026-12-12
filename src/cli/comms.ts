@@ -662,6 +662,21 @@ export async function cmdComms(args: string[]): Promise<number> {
   if (spec) {
     const bad = rejectUnknownOptions(args.slice(1), spec.allowed);
     if (bad) {
+      // A --json read answers the usage refusal with the standard command
+      // envelope on stdout — {schemaVersion, command, readOnly,
+      // error:{code,message,fix}} — the same shape the fleet verbs and node
+      // reads print, so a --json consumer never parses prose on stderr for
+      // the verdict. --json is read off raw argv because the failing token
+      // can precede it, and only verbs whose spec accepts --json take this
+      // path: diagnose, health and status are all read-only reports, so the
+      // envelope carries readOnly; a verb without a --json mode keeps the
+      // text refusal (--json is itself the rejected option there).
+      if (args.includes('--json') && spec.allowed.flags?.includes('--json')) {
+        console.log(JSON.stringify({ schemaVersion: 1, command: verb, readOnly: true,
+          error: { code: 'usage', message: `${bad.message}\n${spec.usage}`,
+            fix: `Run: phm comms ${verb} --help` } }));
+        return 2;
+      }
       console.error(bad.message);
       console.error(spec.usage);
       return 2;

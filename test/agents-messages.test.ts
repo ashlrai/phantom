@@ -257,6 +257,23 @@ describe('phm agents messages', () => {
     expect(await runAgentsMessagesCli(['--before', '1h', '--before', '2h'], () => {}, line => err.push(line))).toBe(2);
   });
 
+  it('the CLI answers a --json usage failure with the agents.messages.v1 envelope on stdout', async () => {
+    const out: string[] = [], err: string[] = [];
+    // --json can sit after the flag that fails, so the refusal reads raw argv.
+    expect(await runAgentsMessagesCli(['--bogus', '--json'], line => out.push(line), line => err.push(line))).toBe(2);
+    expect(JSON.parse(out.join('\n'))).toEqual({ schema: 'agents.messages.v1', readOnly: true, error: expect.stringContaining('Usage: phm agents messages') });
+    expect(err.join('\n')).toContain('Usage: phm agents messages');
+    // A bad flag value the core read refuses gets the same envelope.
+    out.length = 0; err.length = 0;
+    expect(await runAgentsMessagesCli(['--since', 'later', '--json'], line => out.push(line), line => err.push(line))).toBe(2);
+    expect(JSON.parse(out.join('\n'))).toEqual({ schema: 'agents.messages.v1', readOnly: true, error: '--since takes 10m, 2h, 1d, epoch ms or an ISO time.' });
+    // Without --json the refusal stays text on stderr and stdout stays empty.
+    out.length = 0; err.length = 0;
+    expect(await runAgentsMessagesCli(['--bogus'], line => out.push(line), line => err.push(line))).toBe(2);
+    expect(out).toEqual([]);
+    expect(err.join('\n')).toContain('Usage: phm agents messages');
+  });
+
   it('the CLI --frame prints the timeline as a bounded untrusted block and carries it as framed in JSON', async () => {
     const root = store(chat);
     const options = { root, now: () => NOW };

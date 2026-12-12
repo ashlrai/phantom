@@ -234,6 +234,23 @@ describe('phm bus recent', () => {
     expect(await cmdBusRecent(['--from'], () => {}, () => {})).toBe(2);
   });
 
+  it('the CLI answers a --json usage failure with the bus.recent.v1 envelope on stdout', async () => {
+    const out: string[] = [], err: string[] = [];
+    // --json can sit after the flag that fails, so the refusal reads raw argv.
+    expect(await cmdBusRecent(['--bogus', '--json'], t => out.push(t), t => err.push(t))).toBe(2);
+    expect(JSON.parse(out.join('\n'))).toEqual({ schema: 'bus.recent.v1', readOnly: true, error: expect.stringContaining('Usage: phm bus recent') });
+    expect(err.join('\n')).toContain('Usage: phm bus recent');
+    // A bad flag value the core read refuses gets the same envelope.
+    out.length = 0; err.length = 0;
+    expect(await cmdBusRecent(['--since', 'soon', '--json'], t => out.push(t), t => err.push(t))).toBe(2);
+    expect(JSON.parse(out.join('\n'))).toEqual({ schema: 'bus.recent.v1', readOnly: true, error: '--since takes 10m, 2h, 1d, epoch ms or an ISO time.' });
+    // Without --json the refusal stays text on stderr and stdout stays empty.
+    out.length = 0; err.length = 0;
+    expect(await cmdBusRecent(['--bogus'], t => out.push(t), t => err.push(t))).toBe(2);
+    expect(out).toEqual([]);
+    expect(err.join('\n')).toContain('Usage: phm bus recent');
+  });
+
   it('the CLI --frame prints the digest as a bounded untrusted block and carries it as framed in JSON', async () => {
     const root = store([[T0, 'leader', 'claude', 'please look at the build'], [T0 + 1_000, 'claude', 'leader', 'on it?']]);
     const options = { root, now: () => NOW };

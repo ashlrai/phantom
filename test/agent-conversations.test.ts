@@ -763,6 +763,25 @@ describe('v2 work threads', () => {
     expect(await run(['--frame', 'claude', '--frame', 'grok'])).toBe(2);
     expect(await run(['--frame'])).toBe(2);
   });
+
+  it('the CLI answers a --json usage failure with the agents.conversations.v1 envelope on stdout', async () => {
+    const lines: string[] = [], errors: string[] = [];
+    const run = (args: string[]) => runAgentsConversationsCli(args, text => lines.push(text), text => errors.push(text));
+    // --json can sit after the flag that fails, so the refusal reads raw argv.
+    expect(await run(['--bogus', '--json'])).toBe(2);
+    expect(JSON.parse(lines.join('\n'))).toEqual({ schema: 'agents.conversations.v1', readOnly: true, error: expect.stringContaining('Usage: phm agents conversations') });
+    expect(errors.join('\n')).toContain('Usage: phm agents conversations');
+    // A bad flag value gets the same envelope, naming the refused value rule.
+    lines.length = 0; errors.length = 0;
+    expect(await run(['--result', 'bogus', '--json'])).toBe(2);
+    expect(JSON.parse(lines.join('\n'))).toEqual({ schema: 'agents.conversations.v1', readOnly: true, error: expect.stringContaining('--result takes one of') });
+    expect(errors.join('\n')).toContain('--result takes one of');
+    // Without --json the refusal stays text on stderr and stdout stays empty.
+    lines.length = 0; errors.length = 0;
+    expect(await run(['--bogus'])).toBe(2);
+    expect(lines).toEqual([]);
+    expect(errors.join('\n')).toContain('Usage: phm agents conversations');
+  });
 });
 
 describe('--waiting-on', () => {
