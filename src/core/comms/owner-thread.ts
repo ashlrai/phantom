@@ -43,6 +43,7 @@ import {
   ownerAllowed,
   type OwnerAdapterStatus,
   type OwnerChannelTransport,
+  type OwnerInbound,
   type OwnerThreadSettings,
 } from './owner-channel.js';
 import { ownerThreadViewPredicate, type OwnerThreadReadFilter } from './owner-thread-view.js';
@@ -1152,8 +1153,11 @@ export async function pullOwnerChannel(channel: OwnerChannel, options: OwnerThre
   if (!gate.enabled && !gate.configured) return [{ status: 'refused', reason: gate.reason }];
   const transport = options.transports?.[channel];
   if (!transport) return [{ status: 'refused', reason: 'No transport is attached for this channel.' }];
+  if (typeof transport.pull !== 'function') {
+    return [{ status: 'refused', reason: 'No pull source is attached for this channel.' }];
+  }
   if (halted(options) || paused(options)) return [{ status: 'halted', reason: 'Adapters are halted.' }];
-  let batch: Awaited<ReturnType<OwnerChannelTransport['pull']>>;
+  let batch: OwnerInbound[];
   try { batch = await transport.pull(); } catch { return [{ status: 'unavailable', reason: 'Channel transport is unavailable.' }]; }
   const results: OwnerThreadResult[] = [];
   for (const item of batch) {

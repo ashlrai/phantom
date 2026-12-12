@@ -356,7 +356,11 @@ are the only MCP reads that reach the archives `fleet_comms_thread`'s and
 `ashlr_comms_thread`'s live windows cannot see.
 
 `owner-pull` skips a channel that is not configured and enabled, and does
-nothing while `~/.ashlr/KILL` or the comms pause is set.
+nothing while `~/.ashlr/KILL` or the comms pause is set. A configured
+channel whose transport carries no pull source — every live transport,
+since each channel's inbound is push-based through its own bridge — is
+reported `pulled: false` with the reason and the real intake path as the
+next step, never a claimed empty poll.
 
 ## Adapters
 

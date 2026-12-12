@@ -7,6 +7,15 @@ const channels = ['telegram', 'slack', 'email', 'imessage'] as const;
 type RemoteChannel = typeof channels[number];
 const usage = 'Usage: ashlr fleet owner-pull [--channel telegram|slack|email|imessage] [--json]';
 
+/** Where a channel's inbound actually arrives when its transport has no pull
+ * source — the per-channel bridge intake, never a phantom poll. */
+const NO_PULL_NEXT: Record<RemoteChannel, string> = {
+  telegram: 'inbound arrives through the comms cycle — `phm comms cycle` polls the Telegram receiver',
+  slack: 'inbound arrives through the Slack bridge — `phm channels slack run --seconds <n>`',
+  email: 'inbound arrives through the email drop — `phm comms cycle` or `phm comms email-cycle`',
+  imessage: 'inbound arrives through `phm imessage poll --apply`',
+};
+
 export interface FleetOwnerPullDeps {
   options?: OwnerThreadOptions;
   output?: (text: string) => void;
@@ -37,6 +46,13 @@ export async function cmdFleetOwnerPull(args: string[], deps: FleetOwnerPullDeps
       if (!adapter.configured || !adapter.enabled) {
         row.reason = adapter.reason;
         if (adapter.nextStep) row.nextStep = adapter.nextStep;
+      } else if (typeof options.transports?.[channel]?.pull !== 'function') {
+        // The live transports carry no pull: every channel's inbound is
+        // push-based through its own bridge. Reporting pulled here would
+        // claim a poll that never ran — the row stays unpulled and names
+        // the intake path instead.
+        row.reason = 'No pull source is attached for this channel.';
+        row.nextStep = NO_PULL_NEXT[channel];
       } else {
         row.pulled = true;
         const results = await pullOwnerChannel(channel, options);
