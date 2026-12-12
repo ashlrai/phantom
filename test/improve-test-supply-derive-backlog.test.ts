@@ -1,0 +1,311 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  foldTestSupplyDeriveAreas,
+  testSupplyDeriveBacklogItems,
+  testSupplyDeriveBucket,
+  TEST_SUPPLY_DERIVE_MAX_AREAS,
+  TEST_SUPPLY_DERIVE_MIN_ADVERSE,
+  TEST_SUPPLY_DERIVE_UNLABELED_MIN,
+  type TestSupplyDeriveBacklogOptions,
+} from '../src/core/improve/test-supply-derive-backlog.js';
+import type { RouterOutcome } from '../src/core/router/outcomes.js';
+import { validBacklogItem } from '../src/core/cloud/backlog.js';
+
+const J = (o: Record<string, unknown>): string => JSON.stringify(o);
+
+/**
+ * A jobs.jsonl row in the shape dispatchd's metric() writes, mirroring the
+ * batch-area fixture: batch_claim stamps the shared batch's source-area
+ * label on every member, claim records none (area stays null), finish
+ * carries the recorded failure_class, task_outcome the member's
+ * end-of-session word, and phase MERGED/CLOSED the standing merge verdict
+ * (reverted:true marks a merge the fleet later undid).
+ */
+const batchClaim = (job: string, area: string, batch = 'RQ-BATCH-PHANTOM-IMP-1'): string =>
+  J({ event: 'batch_claim', job, batch, repo: 'phantom', lane: 'claude', tier: 'work', area, model: 'synthetic-model' });
+const soloClaim = (job: string): string =>
+  J({ event: 'claim', job, repo: 'phantom', lane: 'claude', tier: 'work', model: 'synthetic-model' });
+const finish = (job: string, over: Record<string, unknown> = {}): string =>
+  J({ event: 'finish', job, lane: 'claude', wall_s: 120, exit_code: 0, empty: false, diff_files: 3, diff_lines: 40, ...over });
+const taskOutcome = (job: string, outcome: string, batch = 'RQ-BATCH-PHANTOM-IMP-1'): string =>
+  J({ event: 'task_outcome', job, batch, lane: 'claude', repo: 'phantom', outcome, model: 'synthetic-model' });
+const merged = (job: string, over: Record<string, unknown> = {}): string =>
+  J({ job, phase: 'MERGED', lane: 'claude', model: 'synthetic-model', tier: 'work', ...over });
+const closed = (job: string): string =>
+  J({ job, phase: 'CLOSED', lane: 'claude', model: 'synthetic-model', tier: 'work' });
+
+/** One RouterOutcome literal in the fold's own shape for pure-fold tests. */
+function outcome(job_id: string, over: Partial<RouterOutcome> = {}): RouterOutcome {
+  return {
+    schema: 'router.outcome.v1', job_id, lane: 'claude', model: 'synthetic-model', tier: 'work', work_class: null, repo: null, area: null, batch: null, batch_size: null,
+    lane_hint: null, lane_override: null,
+    sublane: null, ab: null, arm: null,
+    merged: null, reverted: null, ci_first_pass: null, cost_usd: null, pool_pct_used: null, wall_s: null,
+    tokens_total: null, acus: null, tokens_in: null, tokens_out: null,
+    tokens_cache_read: null, tokens_cache_write: null,
+    usage_source: null, usage_missing: null,
+    ttm_s: null, queue_wait_s: null, ci_wall_s: null, publish_wait_s: null, empty: null, diff_files: null, diff_lines: null,
+    exit_code: null, failure_class: null, empty_class: null, empty_tag: null,
+    task_outcome: null, lane_hint_blocked_by: null,
+    skipped: null, skip_reason: null, skip_code: null,
+    deferred: null, defer_reason: null, defer_repeat_of: null,
+    noop: null, noop_reason: null, noop_repeat_of: null,
+    market_lane: null, market_preferred: null, market_override: null, market_reasons: null,
+    market_rejected: null,
+    market_view: null,
+    handoff_trigger: null, handoff_lane: null, handoff_target: null,
+    provider_wall_trigger: null, provider_wall_pattern: null, provider_wall_lane: null,
+    pool_kind: null, pool_mem_free_pct: null, pool_swap_gb: null,
+    launch_mem_free_pct: null, launch_swap_gb: null,
+    launch_fail_reason: null, launch_fail_class: null, launch_fail_action: null, launch_fail_attempt: null,
+    node_outcome: null, node_id: null, node_pack: null,
+    session_pool_outcome: null, session_pool_id: null,
+    recovery_parent: null, recovery_reason: null,
+    spawned_recovery: null, spawned_recovery_child: null,
+    merge_queue: null, cross_review: null, review_load: null,
+    launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
+    modeled_cost_usd: null,
+    task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,
+    publish_class: null, publish_inferred: null,
+    passk: null,
+    ...over,
+  } as RouterOutcome;
+}
+
+describe('testSupplyDeriveBucket', () => {
+  it('buckets reverted, task_failed and unmerged failure_class; excludes the rest', () => {
+    expect(testSupplyDeriveBucket(outcome('A', { reverted: true, merged: true }))).toBe('reverted');
+    expect(testSupplyDeriveBucket(outcome('B', { task_outcome: 'failed' }))).toBe('task_failed');
+    expect(testSupplyDeriveBucket(outcome('C', { failure_class: 'spawn_error', merged: null }))).toBe('failure_class');
+    expect(testSupplyDeriveBucket(outcome('D', { failure_class: 'spawn_error', merged: false }))).toBe('failure_class');
+    // A failed-then-recovered job (failure_class recorded but it merged) is not adverse.
+    expect(testSupplyDeriveBucket(outcome('E', { failure_class: 'spawn_error', merged: true }))).toBeNull();
+    // reverted outranks a co-recorded failure word.
+    expect(testSupplyDeriveBucket(outcome('F', { reverted: true, task_outcome: 'failed' }))).toBe('reverted');
+    // task_outcome=failed outranks a co-recorded failure_class.
+    expect(testSupplyDeriveBucket(outcome('G', { task_outcome: 'failed', failure_class: 'x', merged: null }))).toBe('task_failed');
+    // empty, closed-unmerged and CI-first-pass-fail are never adverse.
+    expect(testSupplyDeriveBucket(outcome('H', { empty: true }))).toBeNull();
+    expect(testSupplyDeriveBucket(outcome('I', { merged: false }))).toBeNull();
+    expect(testSupplyDeriveBucket(outcome('J', { ci_first_pass: false, merged: true }))).toBeNull();
+    expect(testSupplyDeriveBucket(outcome('K', { task_outcome: 'done', merged: true }))).toBeNull();
+    expect(testSupplyDeriveBucket(outcome('L', {}))).toBeNull();
+  });
+});
+
+describe('foldTestSupplyDeriveAreas', () => {
+  it('tallies adverse outcomes per recorded area and routes unlabeled ones to the cohort', () => {
+    const fold = foldTestSupplyDeriveAreas([
+      outcome('A1', { area: 'src/core/improve', reverted: true, merged: true }),
+      outcome('A2', { area: 'src/core/improve', reverted: true, merged: true }),
+      outcome('A3', { area: 'src/core/improve', task_outcome: 'done', merged: true }),
+      outcome('B1', { area: 'test/fixtures', task_outcome: 'failed', merged: false }),
+      // area null + adverse → unlabeled cohort, joins no cell.
+      outcome('U1', { failure_class: 'spawn_error', merged: null }),
+      outcome('U2', { reverted: true, merged: true }),
+      // area null + healthy → nothing.
+      outcome('U3', { merged: true }),
+      // labeled but healthy → jobs counted, adverse not.
+      outcome('H1', { area: 'docs/guide', merged: true }),
+    ]);
+    expect(fold.totalAdverse).toBe(5);
+    expect(fold.unlabeledAdverse).toBe(2);
+    expect(fold.labeledJobs).toBe(5);
+    // src/core/improve: adverse 2 (both reverted) of 3 jobs → qualifies.
+    const improve = fold.areas.find((a) => a.area === 'src/core/improve')!;
+    expect(improve).toMatchObject({ jobs: 3, adverse: 2, reverted: 2, taskFailed: 0, failureClass: 0 });
+    // test/fixtures: adverse 1 < MIN_ADVERSE → filtered out.
+    expect(fold.areas.some((a) => a.area === 'test/fixtures')).toBe(false);
+    expect(fold.areas.some((a) => a.area === 'docs/guide')).toBe(false);
+  });
+
+  it('keeps buckets non-overlapping so adverse equals the bucket sum', () => {
+    const fold = foldTestSupplyDeriveAreas([
+      outcome('A1', { area: 'x', reverted: true, task_outcome: 'failed', failure_class: 'f', merged: true }),
+      outcome('A2', { area: 'x', task_outcome: 'failed', failure_class: 'f', merged: null }),
+      outcome('A3', { area: 'x', failure_class: 'f', merged: null }),
+    ]);
+    const cell = fold.areas[0]!;
+    expect(cell.adverse).toBe(3);
+    expect(cell.reverted + cell.taskFailed + cell.failureClass).toBe(3);
+    expect(cell).toMatchObject({ reverted: 1, taskFailed: 1, failureClass: 1 });
+  });
+
+  it('sorts qualifying areas by adverse desc then area and caps at MAX_AREAS', () => {
+    const outcomes: RouterOutcome[] = [];
+    // 'area-z' gets the most adverse; the rest tie at MIN_ADVERSE.
+    for (let i = 0; i < TEST_SUPPLY_DERIVE_MIN_ADVERSE + 1; i++) {
+      outcomes.push(outcome(`z${i}`, { area: 'area-z', reverted: true, merged: true }));
+    }
+    for (let a = 0; a < TEST_SUPPLY_DERIVE_MAX_AREAS + 3; a++) {
+      for (let i = 0; i < TEST_SUPPLY_DERIVE_MIN_ADVERSE; i++) {
+        outcomes.push(outcome(`a${a}-${i}`, { area: `area-${String(a).padStart(2, '0')}`, task_outcome: 'failed' }));
+      }
+    }
+    const fold = foldTestSupplyDeriveAreas(outcomes);
+    expect(fold.areas).toHaveLength(TEST_SUPPLY_DERIVE_MAX_AREAS);
+    expect(fold.areas[0]!.area).toBe('area-z');
+    // The tied 1-adverse-over cells fill the rest in area order; the cap cuts the tail.
+    expect(fold.areas[1]!.area).toBe('area-00');
+    expect(fold.areas.some((c) => c.area === `area-${String(TEST_SUPPLY_DERIVE_MAX_AREAS + 2).padStart(2, '0')}`)).toBe(false);
+  });
+});
+
+describe('testSupplyDeriveBacklogItems', () => {
+  let home: string;
+  let saved: { HOME?: string; ASHLR_HOME?: string; ASHLR_RUNS_DIR?: string };
+
+  beforeEach(async () => {
+    saved = { HOME: process.env.HOME, ASHLR_HOME: process.env.ASHLR_HOME, ASHLR_RUNS_DIR: process.env.ASHLR_RUNS_DIR };
+    delete process.env.ASHLR_HOME;
+    delete process.env.ASHLR_RUNS_DIR;
+    home = await mkdtemp(join(tmpdir(), 'test-supply-derive-'));
+    process.env.HOME = home;
+  });
+  afterEach(async () => {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    vi.restoreAllMocks();
+    await rm(home, { recursive: true, force: true });
+  });
+
+  async function runsDir(name: string, ledger?: string[], journal?: string): Promise<string> {
+    const dir = join(home, name);
+    await mkdir(join(dir, 'metrics'), { recursive: true });
+    if (ledger !== undefined) await writeFile(join(dir, 'metrics', 'jobs.jsonl'), ledger.join('\n') + '\n');
+    if (journal !== undefined) await writeFile(join(dir, 'metrics', 'test-supply-candidates.jsonl'), journal);
+    return dir;
+  }
+  const opts = (dir: string, extra: Partial<TestSupplyDeriveBacklogOptions> = {}): TestSupplyDeriveBacklogOptions => ({
+    repo: 'ashlrai/phantom', runsDir: dir, ashlarDir: join(home, 'ashlr'), authorityEvidence: [], ...extra,
+  });
+
+  /**
+   * The adverse ledger: src/core/improve with 3 reverted merges (the reverted
+   * bar), test/fixtures with 2 task-failed members, docs/guide healthy, and
+   * 3 unlabeled solo jobs carrying failure_class (the unlabeled cohort).
+   */
+  const adverseLedger = (): string[] => {
+    const rows: string[] = [];
+    // src/core/improve: 3 members, all merged-then-reverted → adverse=3.
+    for (let i = 1; i <= 3; i++) {
+      const job = `R${i}`;
+      rows.push(batchClaim(job, 'src/core/improve'), finish(job), taskOutcome(job, 'done'), merged(job, { reverted: true }));
+    }
+    // test/fixtures: 2 members whose recorded end word is failed → adverse=2.
+    for (let i = 1; i <= 2; i++) {
+      const job = `F${i}`;
+      rows.push(batchClaim(job, 'test/fixtures', 'RQ-BATCH-PHANTOM-TST-9'), finish(job), taskOutcome(job, 'failed', 'RQ-BATCH-PHANTOM-TST-9'), closed(job));
+    }
+    // docs/guide: 3 held merges, no adverse signal → healthy, never named.
+    for (let i = 1; i <= 3; i++) {
+      const job = `H${i}`;
+      rows.push(batchClaim(job, 'docs/guide', 'RQ-BATCH-PHANTOM-DOC-3'), finish(job), taskOutcome(job, 'done', 'RQ-BATCH-PHANTOM-DOC-3'), merged(job));
+    }
+    // Solo claims record no area: 3 failure_class finishes join the unlabeled cohort.
+    for (let i = 1; i <= TEST_SUPPLY_DERIVE_UNLABELED_MIN; i++) {
+      const job = `S${i}`;
+      rows.push(soloClaim(job), finish(job, { exit_code: 1, failure_class: 'spawn_error' }));
+    }
+    return rows;
+  };
+
+  it('emits one derivation item naming the adverse areas while the journal holds no valid rows', async () => {
+    const dir = await runsDir('runs-hit', adverseLedger());
+    const items = await testSupplyDeriveBacklogItems(opts(dir));
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'test-supply' });
+    expect(item.id).toMatch(/^test-supply-derive-[0-9a-f]{16}$/);
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.title).toContain('test-supply');
+    expect(item.prompt).toContain('src/core/improve');
+    expect(item.prompt).toContain('test/fixtures');
+    expect(item.prompt).toContain('reverted=');
+    expect(item.prompt).toContain('task_failed=');
+    expect(item.prompt).toContain('test-supply-candidates.jsonl');
+    expect(item.prompt).toContain('appendTestSupplyCandidate');
+    expect(item.prompt).toContain('no-change');
+    // The healthy area and the unlabeled cohort are reported honestly.
+    expect(item.prompt).not.toContain('docs/guide:');
+    expect(item.prompt).toContain('no source-area label');
+  });
+
+  it('retires permanently once the journal holds a valid agent-derived row', async () => {
+    const journal = JSON.stringify({ v: 1, repo: 'phantom', file: 'src/x.test.ts', title: 'handles y', at: '2026-01-01T00:00:00.000Z', source: 'review-finding' }) + '\n';
+    const dir = await runsDir('runs-fed', adverseLedger(), journal);
+    expect(await testSupplyDeriveBacklogItems(opts(dir))).toEqual([]);
+  });
+
+  it('treats a journal of only malformed rows as still thin and reports the ignored count', async () => {
+    // Every line fails the v:1 {repo,file,title} contract → zero valid rows → still thin.
+    const journal = '{"v":2,"repo":"phantom","file":"f","title":"t"}\nnot json\n{"v":1,"repo":"phantom"}\n';
+    const dir = await runsDir('runs-badjournal', adverseLedger(), journal);
+    const items = await testSupplyDeriveBacklogItems(opts(dir));
+    expect(items).toHaveLength(1);
+    expect(items[0]!.prompt).toContain('malformed');
+  });
+
+  it('emits nothing when no area crosses the bar and the unlabeled cohort is below it', async () => {
+    // One adverse per area, two unlabeled — all below the bars.
+    const mild = await runsDir('runs-mild', [
+      batchClaim('M1', 'src/core/improve'), finish('M1'), merged('M1', { reverted: true }),
+      batchClaim('M2', 'test/fixtures', 'RQ-BATCH-PHANTOM-TST-9'), finish('M2'), taskOutcome('M2', 'failed', 'RQ-BATCH-PHANTOM-TST-9'),
+      soloClaim('U1'), finish('U1', { exit_code: 1, failure_class: 'x' }),
+      soloClaim('U2'), finish('U2', { exit_code: 1, failure_class: 'x' }),
+    ]);
+    expect(await testSupplyDeriveBacklogItems(opts(mild))).toEqual([]);
+  });
+
+  it('emits the unlabeled-cohort item when enough adverse outcomes carry no area', async () => {
+    const dir = await runsDir('runs-unlabeled', [
+      // No batch_claim rows at all → every adverse outcome is unlabeled.
+      ...[1, 2, 3].flatMap((i) => [
+        soloClaim(`U${i}`), finish(`U${i}`, { exit_code: 1, failure_class: 'spawn_error' }),
+      ]),
+    ]);
+    const items = await testSupplyDeriveBacklogItems(opts(dir));
+    expect(items).toHaveLength(1);
+    expect(items[0]!.title).toContain('unlabeled');
+    expect(items[0]!.prompt).toContain('no source-area label');
+    expect(validBacklogItem(items[0]!)).not.toBeNull();
+  });
+
+  it('emits nothing for degraded evidence: missing ledger, other repos, empty repo', async () => {
+    const dir = await runsDir('runs-degraded', adverseLedger());
+    expect(await testSupplyDeriveBacklogItems(opts(join(home, 'no-such')))).toEqual([]);
+    const bare = join(home, 'bare-runs');
+    await mkdir(join(bare, 'metrics'), { recursive: true });
+    expect(await testSupplyDeriveBacklogItems(opts(bare))).toEqual([]);
+    expect(await testSupplyDeriveBacklogItems(opts(dir, { repo: 'ashlrai/lexicon' }))).toEqual([]);
+    expect(await testSupplyDeriveBacklogItems(opts(dir, { repo: '' }))).toEqual([]);
+    // fleetRepoName is the last path segment: 'phantom' alone and 'AshlrAI/Phantom' both qualify.
+    expect(await testSupplyDeriveBacklogItems(opts(dir, { repo: 'AshlrAI/Phantom' }))).toHaveLength(1);
+  });
+
+  it('emits nothing when the candidates journal is unreadable or too large', async () => {
+    const dir = await runsDir('runs-unreadable', adverseLedger());
+    // A directory where the journal file should be → 'not-file' state → cannot establish thinness.
+    await mkdir(join(dir, 'metrics', 'test-supply-candidates.jsonl'), { recursive: true });
+    expect(await testSupplyDeriveBacklogItems(opts(dir))).toEqual([]);
+  });
+
+  it('derives a content-keyed id: same areas dedupe, a changed area set mints a fresh id', async () => {
+    const dir = await runsDir('runs-ids', adverseLedger());
+    const first = await testSupplyDeriveBacklogItems(opts(dir));
+    const second = await testSupplyDeriveBacklogItems(opts(dir));
+    expect(second.map((i) => i.id)).toEqual(first.map((i) => i.id));
+    // A different adverse area set produces a different id.
+    const dir2 = await runsDir('runs-ids2', [
+      batchClaim('X1', 'src/other'), finish('X1'), merged('X1', { reverted: true }),
+      batchClaim('X2', 'src/other'), finish('X2'), merged('X2', { reverted: true }),
+      batchClaim('X3', 'src/other'), finish('X3'), merged('X3', { reverted: true }),
+    ]);
+    const other = await testSupplyDeriveBacklogItems(opts(dir2));
+    expect(other).toHaveLength(1);
+    expect(other[0]!.id).not.toBe(first[0]!.id);
+    expect(other[0]!.prompt).toContain('src/other');
+  });
+});

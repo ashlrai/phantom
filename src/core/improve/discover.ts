@@ -4818,6 +4818,7 @@ import { queueSteerBacklogItems } from './queue-steer-backlog.js';
 import { restockRunBacklogItems } from './restock-run-backlog.js';
 import { researchIntakeBacklogItems } from './research-intake-backlog.js';
 import { testSupplyBacklogItems } from './test-supply-backlog.js';
+import { testSupplyDeriveBacklogItems } from './test-supply-derive-backlog.js';
 import { testSupplyProbePassBacklogItems } from './test-supply-probe-pass-backlog.js';
 import { goalDriftBacklogItems } from './goal-drift-backlog.js';
 
@@ -11421,6 +11422,20 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // only the fleet's own repository inherits the item since the runs
   // dir describes this install's phantom checkout.
   await feed('testSupplyBacklogItems', () => testSupplyBacklogItems({ repo }));
+
+  // Agent-derived test-supply producer gap: the DRIVER-3 seam's
+  // --emit-candidates producer covers only the checkout's todo-mode
+  // vitest declarations, so every other evidence class (review findings,
+  // flake reports, coverage gaps) must be derived by an agent into
+  // metrics/test-supply-candidates.jsonl — but nothing told an agent
+  // WHERE to point that derivation. This feed folds the jobs ledger's
+  // per-area adverse outcomes (merged-then-reverted, task_outcome=failed,
+  // failure_class on unmerged jobs) and emits a derivation prompt naming
+  // the recurring areas while the candidates journal holds zero valid
+  // agent-derived rows — the bootstrap half that retires on the first
+  // appended row. Degraded ledgers yield no items, and only the fleet's
+  // own repository inherits the item.
+  await feed('testSupplyDeriveBacklogItems', () => testSupplyDeriveBacklogItems({ repo }));
 
   // Scheduled test-supply probe pass journal: the daemon's
   // test-supply-probe off-tick job (selfImprove + every-20th-tick
