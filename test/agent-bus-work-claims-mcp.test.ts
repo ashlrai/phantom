@@ -154,6 +154,7 @@ describe('ashlr_agent_bus_work_claims registration', () => {
         status: { type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled',
           'blocked', 'done', 'failed', 'terminated'] },
         tier: { type: 'string', enum: ['fast', 'mid', 'work', 'frontier'] },
+        announcer: { type: 'string' }, excludeAnnouncer: { type: 'string' },
       },
     });
   });
@@ -200,6 +201,13 @@ describe('ashlr_agent_bus_work_claims argument gates', () => {
       { provider: 'bogus' }, { provider: 'Claude' }, { provider: '' }, { provider: 5 }, { provider: null },
       { status: 'bogus' }, { status: 'RUNNING' }, { status: '' }, { status: 5 }, { status: null },
       { tier: 'bogus' }, { tier: 'FRONTIER' }, { tier: '' }, { tier: 5 }, { tier: null },
+      // `announcer`/`excludeAnnouncer` take the printable routing-label
+      // bound `id`/`job` validate under — the ref resolves through the
+      // server-side registry inside the shared busWorkFeedOwnerMatcher
+      // rule, never a closed enum.
+      { announcer: 'has space' }, { announcer: '' }, { announcer: 'x'.repeat(129) },
+      { announcer: 5 }, { announcer: null },
+      { excludeAnnouncer: 'has space' }, { excludeAnnouncer: '' }, { excludeAnnouncer: 5 }, { excludeAnnouncer: null },
       { thread: 'has space' }, { thread: '' }, { thread: 'x'.repeat(129) }, { thread: 5 }, { thread: null },
       { inReplyTo: 'has space' }, { inReplyTo: '' }, { inReplyTo: 'x'.repeat(129) }, { inReplyTo: 5 }, { inReplyTo: null },
     ];
@@ -472,6 +480,48 @@ describe('ashlr_agent_bus_work_claims read', () => {
       .toEqual(['env-post-claude', 'env-status-claude']);
     expect(ids(await read({ provider: 'devin', job: 'RQ-DEVIN' }))).toEqual(['env-post-devin']);
     expect((await read({ provider: 'claude', job: 'RQ-DEVIN' })).claims).toEqual([]);
+    // Every retained row still lists without the filters.
+    expect((await read({})).claims).toHaveLength(5);
+  });
+
+  it('filters by announcer/excludeAnnouncer on the leased envelope\'s resolved job feed state', async () => {
+    // planner announces RQ-ALPHA; architect announces RQ-BETA under its
+    // handle and RQ-GAMMA under the lane-arch alias — the same registered
+    // identity, so either ref names the same announcer. The RQ-BETA
+    // result receipt arrives from worker — peer outcome evidence carries
+    // no owner check where a work.status would refuse the whole feed —
+    // proving the filter decides on the cited job's owner, never the
+    // leased envelope's sender.
+    registerAgentIdentity({ handle: 'architect', aliases: ['lane-arch'] }, { root: fleetRoot });
+    const post = (jobId: string) => ({ kind: 'work.post', jobId, title: 'T', repo: 'a/b',
+      claimKeys: [`queue:${jobId}`], provider: 'devin' });
+    const append = (id: string, from: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from, to: 'worker', priority: 'P1',
+        ttl: 3_600_000, body }, { root: fleetRoot, now: () => at });
+    expect(append('env-post-planner', 'planner', post('RQ-ALPHA'), NOW - 40_000).status).toBe('posted');
+    expect(append('env-post-arch', 'architect', post('RQ-BETA'), NOW - 30_000).status).toBe('posted');
+    expect(append('env-post-alias', 'lane-arch', post('RQ-GAMMA'), NOW - 20_000).status).toBe('posted');
+    expect(append('env-result-arch', 'worker', { kind: 'work.result', jobId: 'RQ-BETA',
+      claimKey: 'queue:RQ-BETA', queueId: 'peer-work-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+      receiptId: 'pw-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', outcome: 'complete' },
+      NOW - 15_000).status).toBe('posted');
+    for (const id of ['env-post-planner', 'env-post-arch', 'env-post-alias', 'env-result-arch']) {
+      acquire(id, 'worker');
+    }
+    seedClaim('env-plain', 'worker', { receivedAt: NOW - 4_000 });
+    const ids = (page: ClaimsPage) => page.claims.map(row => row.id).sort();
+    expect(ids(await read({ announcer: 'architect' })))
+      .toEqual(['env-post-alias', 'env-post-arch', 'env-result-arch']);
+    expect(ids(await read({ announcer: 'lane-arch' })))
+      .toEqual(['env-post-alias', 'env-post-arch', 'env-result-arch']);
+    expect(ids(await read({ announcer: 'planner' }))).toEqual(['env-post-planner']);
+    // A ref no job announced and no identity resolves is an honest empty.
+    expect((await read({ announcer: 'agent-9' })).claims).toEqual([]);
+    // excludeAnnouncer inverts the same match — rows that cannot prove
+    // their cited job's announcer drop out too.
+    expect(ids(await read({ excludeAnnouncer: 'architect' }))).toEqual(['env-post-planner']);
+    expect(ids(await read({ announcer: 'architect', job: 'RQ-BETA' })))
+      .toEqual(['env-post-arch', 'env-result-arch']);
     // Every retained row still lists without the filters.
     expect((await read({})).claims).toHaveLength(5);
   });

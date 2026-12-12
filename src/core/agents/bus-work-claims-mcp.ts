@@ -25,7 +25,9 @@
  * the same sibling reads apply, `diverged` the shared feed-reconciliation
  * verdict over the resolved message's `job` annotation, `provider`,
  * `status` and `tier` the cited feed job's own closed-enum attributes
- * under the same verdicts every sibling work read applies, `since`/`before`
+ * and `announcer`/`excludeAnnouncer` the cited feed job's announcer
+ * label under the same verdicts every sibling work read applies,
+ * `since`/`before`
  * receivedAt window, `contains` row-text search and
  * `limit` honest page the CLI flags apply, with `source` keeping a
  * missing table verified-empty and an unreadable one `unavailable` —
@@ -97,7 +99,8 @@ const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 const ENVELOPE_ID = /^[\x21-\x7e]{1,128}$/;
 
 const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'job', 'key', 'bodyKind', 'repo', 'from', 'excludeFrom', 'to', 'with',
-  'channel', 'topic', 'priority', 'thread', 'inReplyTo', 'result', 'diverged', 'provider', 'status', 'tier', 'since', 'before', 'contains', 'limit']);
+  'channel', 'topic', 'priority', 'thread', 'inReplyTo', 'result', 'diverged', 'provider', 'status', 'tier', 'announcer', 'excludeAnnouncer',
+  'since', 'before', 'contains', 'limit']);
 
 export interface AgentBusWorkClaimsArgs {
   /** Keep only journal rows in this lifecycle state — live (lease still held), completed (settled with completedAt) or expired (lease lapsed unsettled); absent lists every retained row. */
@@ -144,6 +147,10 @@ export interface AgentBusWorkClaimsArgs {
   status?: string;
   /** Keep only rows whose leased envelope's resolved `job` feed annotation reports feed:'ok' with a job whose announcement declared this WORK_TIERS dispatch tier — the same verdict `work feed --tier`/`work statuses --tier` apply; a job announcing no dispatch spec declares no tier and never matches, and a row whose message cannot be resolved, names no primary job citation, or whose feed state cannot prove the tier never matches either. */
   tier?: string;
+  /** Keep only rows whose leased envelope's resolved `job` feed annotation reports feed:'ok' with a job whose `owner` — the work.post announcement's sender — matches this ref under the `busWorkFeedOwnerMatcher` identity-label rule every sibling work read's announcer/owner filter applies; a row whose message cannot be resolved, names no primary job citation, or whose feed state cannot prove the announcer never matches. */
+  announcer?: string;
+  /** Drop rows whose leased envelope's resolved `job` feed annotation reports feed:'ok' with a job whose `owner` label matches this ref under the same identity-label rule `announcer` applies, inverted; a row that cannot prove its cited job's announcer drops out too — unknown stays out. */
+  excludeAnnouncer?: string;
   /** Keep only rows whose `receivedAt` — the claimed envelope's arrival stamp — is at or after this cutoff: 15m, 2h, 1d, epoch ms or an ISO time, the same grammar `work claims --since` takes. */
   since?: number;
   /** Keep only rows whose `receivedAt` is strictly before this cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window, the same rule `work claims --before` applies. */
@@ -159,7 +166,8 @@ export interface AgentBusWorkClaimsArgs {
  * tools/list schema, so the server re-validates on every call. `state`
  * takes the BUS_WORK_CLAIM_STATES lifecycle enum, `owner` and
  * `excludeOwner` the claim store's printable-label bound, `id`, `job`,
- * `bodyKind`, `thread`, `inReplyTo` and the leased-envelope
+ * `bodyKind`, `thread`, `inReplyTo`, `announcer`, `excludeAnnouncer`
+ * and the leased-envelope
  * `from`/`excludeFrom`/`to`/`with` refs the printable routing-label
  * bound bus envelope ids share, `priority` the closed P0..P3 band enum,
  * `result` the WORK_RESULT_OUTCOMES vocabulary, `contains` the
@@ -290,6 +298,16 @@ export function parseAgentBusWorkClaimsArgs(args: Record<string, unknown>): Agen
     if (typeof tier !== 'string' || !(WORK_TIERS as readonly string[]).includes(tier)) return null;
     parsed.tier = tier;
   }
+  // `announcer`/`excludeAnnouncer` take the printable routing-label bound
+  // `id`/`job` validate under — the ref resolves through the server-side
+  // registry inside the shared `busWorkFeedOwnerMatcher` rule, never a
+  // closed enum.
+  for (const key of ['announcer', 'excludeAnnouncer'] as const) {
+    const value = args[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !ENVELOPE_ID.test(value)) return null;
+    parsed[key] = value;
+  }
   const since = args.since;
   if (since !== undefined) {
     if (typeof since !== 'string') return null;
@@ -372,6 +390,8 @@ export async function readAgentBusWorkClaims(
     ...(args.provider === undefined ? {} : { provider: args.provider as WorkJob['provider'] }),
     ...(args.status === undefined ? {} : { status: args.status as WorkJob['status'] }),
     ...(args.tier === undefined ? {} : { tier: args.tier as WorkDispatch['tier'] }),
+    ...(args.announcer === undefined ? {} : { announcer: args.announcer }),
+    ...(args.excludeAnnouncer === undefined ? {} : { excludeAnnouncer: args.excludeAnnouncer }),
     ...(args.since === undefined ? {} : { since: args.since }),
     ...(args.before === undefined ? {} : { before: args.before }),
     ...(args.contains === undefined ? {} : { contains: args.contains }),
