@@ -1835,7 +1835,18 @@ holds take effect before the next dispatcher tick. A missing `HOLD` file
 means no operator holds. An unreadable file produces an error and exit 2.
 A dispatcher pause, an explicit admission stop, or a full shared fleet cap
 suppresses all lane verdicts and yields exit 0. The lane-open row count is
-still reported. Legacy snapshots without usable fleet admission evidence
+still reported. The report names the recorded stop so the empty lane list
+never reads as an evaluated all-clear: `fleet_stop`/`fleet_stop_why` carry
+the same verdict `phm fleet unfed` reports as `fleetStop`/`fleetStopWhy`
+(`admission_stopped` for a pause or tripped launch gate, `global_admission`
+for a spent fleet cap, launch budget, explicit stop or declined admission,
+with the reason assembled only from status.json's own fields), and
+`admission_closed` marks the ticks whose pause or admission evidence
+actually suppressed the verdicts — a spent launch budget records
+`global_admission` while leaving the lanes evaluated, so `lanes: []` is the
+stop's verdict only when `admission_closed` is true. Text mode prints the
+stop line in place of `No starved lanes.` whenever verdicts were
+suppressed. Legacy snapshots without usable fleet admission evidence
 retain lane-local verdicts. If admission publishes a timestamp, it must
 match `last_tick` to affect the verdict.
 `lane-starve` requires a readable `last_tick` at most 60 seconds old and no
