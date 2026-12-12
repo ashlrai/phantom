@@ -121,7 +121,6 @@ describe('CLI verbs refuse unknown options before side effects', () => {
       args: ['fleet', verb, '--definitely-not-a-flag'], flag: '--definitely-not-a-flag',
     })),
     { args: ['fleet', 'scorecard', '--window'], flag: '--window' },
-    { args: ['fleet', 'status', '--legcay', '--json'], flag: '--legcay' },
     { args: ['fleet', 'status', '--legacy', '--jsn'], flag: '--jsn' },
     { args: ['fleet', 'watch', '--legacy'], flag: '--legacy' },
     { args: ['fleet', 'doctor', '--legacy'], flag: '--legacy' },
@@ -155,6 +154,43 @@ describe('CLI verbs refuse unknown options before side effects', () => {
       expect(r.homeEntries).toEqual([]);
     });
   }
+
+  // A --json fleet report verb answers the shared option-spec refusal with the
+  // standard command envelope on stdout — {schemaVersion, command, readOnly,
+  // error:{code,message,fix}} — the same shape node, org, fleet-usage and
+  // supply print, so a --json consumer never parses prose on stderr for the
+  // verdict. --json is read off raw argv, so it counts even when it follows
+  // the failing token; verbs without a --json mode (init) keep the text
+  // refusal, as do the same verbs run without --json.
+  const fleetJsonUsage: Array<{ verb: string; args: string[]; flag: string }> = [
+    { verb: 'status', args: ['fleet', 'status', '--legcay', '--json'], flag: '--legcay' },
+    { verb: 'status', args: ['fleet', 'status', '--json', '--legcay'], flag: '--legcay' },
+    { verb: 'doctor', args: ['fleet', 'doctor', '--bogus', '--json'], flag: '--bogus' },
+    { verb: 'events', args: ['fleet', 'events', '--bogus', '--json'], flag: '--bogus' },
+    { verb: 'scorecard', args: ['fleet', 'scorecard', '--json', '--window'], flag: '--window' },
+    { verb: 'lanes', args: ['fleet', 'lanes', '--bogus', '--json'], flag: '--bogus' },
+    { verb: 'lanes', args: ['fleet', 'lanes', '--queue-dir', 'rel', '--json'], flag: '--queue-dir' },
+  ];
+  for (const { verb, args, flag } of fleetJsonUsage) {
+    it(`phm ${args.join(' ')} -> exit 2, typed usage envelope on stdout`, () => {
+      const r = run(args);
+      expect(r.status, r.stderr).toBe(2);
+      const envelope = JSON.parse(r.stdout);
+      expect(envelope).toMatchObject({ schemaVersion: 1, command: verb, readOnly: true,
+        error: { code: 'usage', fix: expect.stringContaining('--help') } });
+      expect(envelope.error.message).toContain(flag);
+      expect(r.stderr).not.toContain(flag);
+      expect(r.homeEntries).toEqual([]);
+    });
+  }
+
+  it('fleet init --json keeps the text refusal — it has no --json mode', () => {
+    const r = run(['fleet', 'init', '--json']);
+    expect(r.status, r.stderr).toBe(2);
+    expect(r.stderr).toContain('--json');
+    expect(r.stdout).toBe('');
+    expect(r.homeEntries).toEqual([]);
+  });
 
   it('enroll add --json refuses with one JSON object on stdout', () => {
     const r = run(['enroll', 'add', 'some-repo', '--locus-frm', '--json']);
