@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
+  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, SESSION_POOL_LEASE_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA, SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT,
@@ -4427,6 +4427,139 @@ describe('evaluateShadowPolicy cost-per-merge', () => {
       mkOutcome('a1', 'alpha', true, { cost_usd: 1 }),
       mkOutcome('a2', 'alpha', true, { cost_usd: 1 }),
       mkOutcome('a3', 'alpha', true, { cost_usd: 1 }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy modeled-cost-per-merge', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the modeled-cost-per-merge ranking over the same outcome
+  // fold. A modeled-cost-evidenced outcome is a held merge whose retained
+  // window recorded modeled_cost_usd — the job-cost-model ledger's summed
+  // modeledValueUsd, the ops-side cost projection's only per-job dollar
+  // estimate subscription lanes produce — under the same held-merge
+  // conditioning cost-per-merge applies. Held merges, resolved failures
+  // and in-flight claims all count toward the cohort, but only a held
+  // merge's own recorded modeled value enters the mean, and an outcome
+  // with no recorded modeled value (the metered lane's real-spend rows,
+  // an unpriced model, missing usage, or a pre-field row) contributes
+  // nothing, never a guessed zero cost.
+  const POLICY = { policy: MODELED_COST_PER_MERGE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose held merges recorded the lowest modeled cost per merge and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three held merges at $2.00 modeled each.
+      mkOutcome('a1', 'alpha', true, { modeled_cost_usd: 2 }),
+      mkOutcome('a2', 'alpha', true, { modeled_cost_usd: 2 }),
+      mkOutcome('a3', 'alpha', true, { modeled_cost_usd: 2 }),
+      // beta: three held merges at $0.50 modeled each — strictly cheaper.
+      mkOutcome('b1', 'beta', true, { modeled_cost_usd: 0.5 }),
+      mkOutcome('b2', 'beta', true, { modeled_cost_usd: 0.5 }),
+      mkOutcome('b3', 'beta', true, { modeled_cost_usd: 0.5 }),
+      // Failed and reverted work never enters the per-merge mean: alpha's
+      // expensive failure and beta's cheap reverted merge stay out.
+      mkOutcome('a4', 'alpha', false, { modeled_cost_usd: 999 }),
+      mkOutcome('b4', 'beta', true, { modeled_cost_usd: 0.01, reverted: true }),
+      // A held merge that recorded no modeled_cost_usd contributes
+      // coverage honesty, not a zero: alpha's mean stays over its three
+      // recorded.
+      mkOutcome('a5', 'alpha', true),
+      // Modeled-cost evidence in another repo and another work class
+      // must not leak into this request's 'standard'/'phantom' cohort —
+      // beta's all-cheap records there stay out.
+      mkOutcome('x1', 'beta', true, { modeled_cost_usd: 0.01, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { modeled_cost_usd: 0.01, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { modeled_cost_usd: 0.01, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { modeled_cost_usd: 0.01, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { modeled_cost_usd: 0.01, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { modeled_cost_usd: 0.01, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'modeled-cost-per-merge', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['modeled_cost_per_merged_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', good: 4, modeled_cost_known: 3, modeled_cost_per_merged: 2 }),
+      expect.objectContaining({ lane: 'beta', good: 3, modeled_cost_known: 3, modeled_cost_per_merged: 0.5 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded modeled merge cost, ties included', () => {
+    const req = mkRequest();
+    const cheap = [
+      mkOutcome('a1', 'alpha', true, { modeled_cost_usd: 1 }),
+      mkOutcome('a2', 'alpha', true, { modeled_cost_usd: 1 }),
+      mkOutcome('a3', 'alpha', true, { modeled_cost_usd: 1 }),
+      mkOutcome('b1', 'beta', true, { modeled_cost_usd: 3 }),
+      mkOutcome('b2', 'beta', true, { modeled_cost_usd: 3 }),
+      mkOutcome('b3', 'beta', true, { modeled_cost_usd: 3 }),
+    ];
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, cheap, POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_modeled_cost_best'],
+    });
+    // Equal recorded means tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { modeled_cost_usd: 1.5 }),
+      mkOutcome('a2', 'alpha', true, { modeled_cost_usd: 1.5 }),
+      mkOutcome('a3', 'alpha', true, { modeled_cost_usd: 1.5 }),
+      mkOutcome('b1', 'beta', true, { modeled_cost_usd: 1.5 }),
+      mkOutcome('b2', 'beta', true, { modeled_cost_usd: 1.5 }),
+      mkOutcome('b3', 'beta', true, { modeled_cost_usd: 1.5 }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_modeled_cost_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the modeled-cost-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Held merges exist but no outcome recorded modeled_cost_usd — the
+    // metered lane's real-spend rows contribute nothing by contract, an
+    // unpriced model or missing usage records nothing, and a pre-field
+    // row carries none — so the modeled-spend figure is unknown, never
+    // a guessed zero-cost pick.
+    const noCost = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noCost).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_modeled_cost_evidence'],
+    });
+    expect(noCost.lane_stats[0]).toMatchObject({ modeled_cost_known: 0, modeled_cost_per_merged: null });
+    // Thin coverage stays unranked: beta's two modeled-cost-known merges
+    // are under the support bar even though they are the cheapest
+    // recorded.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { modeled_cost_usd: 4 }),
+      mkOutcome('a2', 'alpha', true, { modeled_cost_usd: 4 }),
+      mkOutcome('a3', 'alpha', true, { modeled_cost_usd: 4 }),
+      mkOutcome('b1', 'beta', true, { modeled_cost_usd: 0.25 }),
+      mkOutcome('b2', 'beta', true, { modeled_cost_usd: 0.25 }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_modeled_cost_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ modeled_cost_known: 2, modeled_cost_per_merged: 0.25 });
+  });
+
+  it('still honors the shared no_candidates gate before ranking modeled cost', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { modeled_cost_usd: 1 }),
+      mkOutcome('a2', 'alpha', true, { modeled_cost_usd: 1 }),
+      mkOutcome('a3', 'alpha', true, { modeled_cost_usd: 1 }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });
