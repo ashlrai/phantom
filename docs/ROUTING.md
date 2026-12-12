@@ -5949,3 +5949,57 @@ Each record's `lane_stats` entries also carry
 `respawn_known`/`respawn_rate` for every policy, so the
 per-lane respawn evidence rides the journal whatever pick the
 record names.
+
+A thirty-second registered policy, `launch-footprint`, ranks
+the same eligible candidates by the recorded first-minute
+launch footprint over each lane's probe-evidenced cohort
+outcomes in this (repo, work_class) — the mean
+`launch_peak_processes` over the outcomes whose standing
+launch-cost row recorded the figure. The figure is the
+fleet's only per-attempt resource-cost evidence:
+contrib/mac/launch_cost.py's first-minute ps probe appends
+one `fleet.launch-cost.v1` row per launch attempt —
+session-process peak plus mean/peak CPU percent of one core —
+which metrics/launch-cost.jsonl retains and
+readRouterOutcomes joins as `launch_cost_status`/
+`launch_peak_processes`/`launch_mean_cpu_pct`/
+`launch_peak_cpu_pct` on every router.outcome.v1, since
+subscription lanes' finish rows carry no cost_usd. This is
+the launch-weight signal the merge-, cost- and
+churn-conditioned policies cannot isolate: a lane whose
+cohort launches spawn heavy process trees at startup — MCP
+servers, watchers, build steps — burns shared-host resources
+the merge verdict, the billed `cost_usd` and the
+launch-attempt tallies each read only their own slice of.
+The tally accumulates under the same coverage rule the
+sibling evidence fields apply: every member outcome carrying
+a recorded figure counts — held merges, resolved failures
+and in-flight claims alike, because the probe is
+launch-time evidence recorded on the job before its merge
+resolution — while an outcome whose retained window
+resolved no probe row (never launched, an `unknown` probe
+whose metrics are null by contract, or a ledger read that
+was not 'read') contributes nothing, never a guessed
+footprint. The mean is correlational cohort evidence, never
+a causal claim: it reflects the lane's launch shape —
+agent harness, MCP surface, model and task-mix
+differences — as much as lane choice, and a repo-wide
+prompt-shape change that fattens every lane's launches hits
+them alike. A lane is evidenced only when at least
+`minSupport` (3) of its cohort outcomes carry probe
+evidence; lanes below that bar stay unranked — unknown
+footprint is never scored as light or heavy — and the
+policy reports `insufficient_support`
+(`no_launch_proc_evidence`) when no eligible lane reaches
+the bar, never a guessed pick. The lowest recorded mean
+wins, live keeps ties, and a disagreement means an
+evidenced lane strictly undercut the live lane's recorded
+launch footprint. Its evidence is the outcome fold the
+sync already reads, so `route-shadow-eval-sync` evaluates
+it beside `class-failure-avoidance` on every request — no
+separate journal — and `phm route shadow eval --policy
+launch-footprint` runs the same comparison by hand.
+Each record's `lane_stats` entries also carry
+`launch_proc_known`/`launch_proc_mean` for every policy,
+so the per-lane launch-probe evidence rides the journal
+whatever pick the record names.

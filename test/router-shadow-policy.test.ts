@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
+  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
@@ -4565,6 +4565,141 @@ describe('evaluateShadowPolicy recovery-respawn-rate', () => {
       mkOutcome('a1', 'alpha', true, { exit_code: 0 }),
       mkOutcome('a2', 'alpha', true, { exit_code: 0 }),
       mkOutcome('a3', 'alpha', true, { exit_code: 0 }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy launch-footprint', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the launch-footprint ranking over the same outcome fold.
+  // A probe-evidenced outcome carries a recorded launch_peak_processes
+  // figure — non-null only on measured/partial launch-cost rows, null by
+  // contract on `unknown` probes and on jobs whose retained window
+  // resolved no probe row — so a footprint-evidenced outcome always
+  // lands inside its own denominator. The rank is the mean recorded
+  // first-minute peak process count over the lane's evidenced cohort
+  // outcomes; the lowest mean wins.
+  const POLICY = { policy: LAUNCH_FOOTPRINT_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose cohort recorded the lowest mean launch footprint and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four probe-evidenced outcomes, mean 55 — one a
+      // resolved failure and one still in flight, both still launch-time
+      // evidence the merge verdict cannot see.
+      mkOutcome('a1', 'alpha', true, { launch_cost_status: 'measured', launch_peak_processes: 40 }),
+      mkOutcome('a2', 'alpha', true, { launch_cost_status: 'measured', launch_peak_processes: 50 }),
+      mkOutcome('a3', 'alpha', false, { launch_cost_status: 'partial', launch_peak_processes: 60 }),
+      mkOutcome('a4', 'alpha', null, { launch_cost_status: 'measured', launch_peak_processes: 70 }),
+      // beta: four probe-evidenced outcomes, mean 22.5 — a recorded 0 is
+      // real evidence, never an unknown — strictly lighter.
+      mkOutcome('b1', 'beta', true, { launch_cost_status: 'measured', launch_peak_processes: 0 }),
+      mkOutcome('b2', 'beta', true, { launch_cost_status: 'measured', launch_peak_processes: 20 }),
+      mkOutcome('b3', 'beta', true, { launch_cost_status: 'partial', launch_peak_processes: 30 }),
+      mkOutcome('b4', 'beta', false, { launch_cost_status: 'measured', launch_peak_processes: 40 }),
+      // An `unknown` probe carries null metrics by contract and a job
+      // with no resolved probe row leaves every launch_cost_* field
+      // null — neither contributes a footprint guess.
+      mkOutcome('u1', 'alpha', true, { launch_cost_status: 'unknown', launch_peak_processes: null }),
+      mkOutcome('u2', 'beta', true),
+      // Launch evidence in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort — the heavy
+      // figures would visibly raise beta's mean if they did.
+      mkOutcome('x1', 'beta', true, { launch_cost_status: 'measured', launch_peak_processes: 1000, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { launch_cost_status: 'measured', launch_peak_processes: 1000, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { launch_cost_status: 'measured', launch_peak_processes: 1000, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { launch_cost_status: 'measured', launch_peak_processes: 1000, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { launch_cost_status: 'measured', launch_peak_processes: 1000, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { launch_cost_status: 'measured', launch_peak_processes: 1000, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'launch-footprint', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['launch_proc_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', launch_proc_known: 4, launch_proc_mean: 55 }),
+      expect.objectContaining({ lane: 'beta', launch_proc_known: 4, launch_proc_mean: 22.5 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded launch footprint, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { launch_cost_status: 'measured', launch_peak_processes: 10 }),
+      mkOutcome('a2', 'alpha', true, { launch_cost_status: 'measured', launch_peak_processes: 20 }),
+      mkOutcome('a3', 'alpha', true, { launch_cost_status: 'measured', launch_peak_processes: 30 }),
+      mkOutcome('b1', 'beta', true, { launch_cost_status: 'measured', launch_peak_processes: 40 }),
+      mkOutcome('b2', 'beta', true, { launch_cost_status: 'measured', launch_peak_processes: 50 }),
+      mkOutcome('b3', 'beta', true, { launch_cost_status: 'measured', launch_peak_processes: 60 }),
+    ], POLICY);
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_launch_proc_best'],
+    });
+    // Equal recorded means tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { launch_cost_status: 'measured', launch_peak_processes: 30 }),
+      mkOutcome('a2', 'alpha', true, { launch_cost_status: 'measured', launch_peak_processes: 30 }),
+      mkOutcome('a3', 'alpha', true, { launch_cost_status: 'measured', launch_peak_processes: 30 }),
+      mkOutcome('b1', 'beta', true, { launch_cost_status: 'measured', launch_peak_processes: 30 }),
+      mkOutcome('b2', 'beta', true, { launch_cost_status: 'measured', launch_peak_processes: 30 }),
+      mkOutcome('b3', 'beta', true, { launch_cost_status: 'measured', launch_peak_processes: 30 }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_launch_proc_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the probe-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none resolved a launch-cost probe row —
+    // queued, claimed-not-launched, parked and pre-field rows can
+    // never carry one, and an `unknown` probe's null metrics are not
+    // evidence — so the footprint is unknown, never a guessed light
+    // pick.
+    const noProbe = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true),
+      mkOutcome('a2', 'alpha', true),
+      mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true),
+      mkOutcome('b2', 'beta', true),
+      mkOutcome('b3', 'beta', true, { launch_cost_status: 'unknown', launch_peak_processes: null }),
+    ], POLICY);
+    expect(noProbe).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_launch_proc_evidence'],
+    });
+    expect(noProbe.lane_stats[0]).toMatchObject({ launch_proc_known: 0, launch_proc_mean: null });
+    // Thin coverage stays unranked: beta's two probe-evidenced
+    // outcomes are under the support bar even though they record the
+    // lowest mean.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { launch_cost_status: 'measured', launch_peak_processes: 50 }),
+      mkOutcome('a2', 'alpha', true, { launch_cost_status: 'measured', launch_peak_processes: 60 }),
+      mkOutcome('a3', 'alpha', true, { launch_cost_status: 'measured', launch_peak_processes: 70 }),
+      mkOutcome('b1', 'beta', true, { launch_cost_status: 'measured', launch_peak_processes: 5 }),
+      mkOutcome('b2', 'beta', true, { launch_cost_status: 'measured', launch_peak_processes: 5 }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_launch_proc_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ launch_proc_known: 2, launch_proc_mean: 5 });
+  });
+
+  it('still honors the shared no_candidates gate before ranking the launch footprint', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { launch_cost_status: 'measured', launch_peak_processes: 10 }),
+      mkOutcome('a2', 'alpha', true, { launch_cost_status: 'measured', launch_peak_processes: 20 }),
+      mkOutcome('a3', 'alpha', true, { launch_cost_status: 'measured', launch_peak_processes: 30 }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });
