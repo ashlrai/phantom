@@ -5522,3 +5522,51 @@ comparison by hand. Each record's `lane_stats` entries also carry
 `diff_lines_known`/`diff_lines_mean` for every policy, so the
 per-lane output-size evidence rides the journal whatever pick the
 record names.
+
+A twenty-third registered policy, `session-handoff-rate`, ranks the
+same eligible candidates by the recorded session-handoff advisory
+rate over each lane's cohort outcomes in this (repo, work_class) —
+the outcomes whose standing `session_handoff_advisory` names a
+trigger (`handoff_trigger` in the producer's closed `rate-limit`/
+`quota-exhausted` vocabulary) over the outcomes whose retained
+window proves at least one advisory channel was live: a surviving
+claim or batch_claim receipt (`claimed` — the run existed, so the
+rate-limit verdict's once-per-job scan had a log tail to read, and
+the job passed the pending market evaluation where dispatchd's
+per-tick zero-quota check ran), the advisory itself
+(`handoff_trigger` — the `quota-exhausted` verdict lands on
+pending jobs that may never launch, so the advisory is its own
+evidence), or a joined market view (`market_view` — the newest
+`route_decision` carried `ranking_inputs`, proof the job reached
+`work_market.choose` while pending and the quota check ran on it
+each tick it stayed in cand). This is the provider-wall signal
+merge rate, launch churn, the autobackoff hold receipts and the
+scan-time pool throttle structurally cannot fully see: a walled
+run that recovered and merged reads a clean held merge everywhere
+else, a usage-limit wall whose attempt still produced work earns
+no hold receipt at all, and the `quota-exhausted` verdict lands on
+pending jobs that never launched — invisible to every
+run-conditioned policy — while this rate counts the advisories
+themselves, the same `session-failover.v1` rows dispatchd writes
+through `metric()` and `market_metric()` and the outcome fold
+joins as `handoff_trigger`/`handoff_lane`/`handoff_target`.
+Handoff rate is correlational cohort evidence, never a causal
+claim: the advisory names the lane that walled, which can differ
+from the outcome's standing lane after a market move, per-lane
+model, quota-pool and account differences are the attributable
+residue, and a fleet-wide quota squeeze hits every lane alike. A
+lane is evidenced only when at least `minSupport` (3) of its
+cohort outcomes carry a live wall-check channel; lanes below that
+bar stay unranked, and the policy reports `insufficient_support`
+(`no_handoff_evidence`) when no eligible lane reaches the bar,
+never a guessed pick. The lowest recorded rate wins, live keeps
+ties, and a disagreement means an evidenced lane strictly
+undercut the live lane's recorded session handoffs. Its evidence
+is the outcome fold the sync already reads, so
+`route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no separate journal —
+and `phm route shadow eval --policy session-handoff-rate` runs
+the same comparison by hand. Each record's `lane_stats` entries
+also carry `handoff_known`/`handoff_rate` for every policy, so
+the per-lane wall-check evidence rides the journal whatever pick
+the record names.

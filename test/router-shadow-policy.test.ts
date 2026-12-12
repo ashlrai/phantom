@@ -8,7 +8,7 @@ import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
   buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
-  REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, shadowRequestWorkClass,
+  REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
 } from '../src/core/router/shadow-policy.js';
@@ -3170,6 +3170,157 @@ describe('evaluateShadowPolicy diff-size', () => {
       mkOutcome('a1', 'alpha', true, { diff_lines: 100 }),
       mkOutcome('a2', 'alpha', true, { diff_lines: 200 }),
       mkOutcome('a3', 'alpha', true, { diff_lines: 300 }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy session-handoff-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the session-handoff-rate ranking over the same outcome fold.
+  const POLICY = { policy: SESSION_HANDOFF_RATE_SHADOW_POLICY } as const;
+  const marketView = (lane: string): RouterOutcome['market_view'] =>
+    ({ lane, empty_rate: null, yield_rate: null, latency_s: null, cost_class: null, posture: null, utilization: null });
+
+  it('picks the eligible lane with the lowest recorded handoff rate and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three launched outcomes, two carrying the
+      // recorded rate-limit advisory — the tally counts every member
+      // outcome whose retained window proves a wall-check channel
+      // was live, so the walled-then-merged job counts the same as a
+      // clean held merge: a provider wall is recorded on the job
+      // regardless of its merge resolution.
+      mkOutcome('a1', 'alpha', true, { claimed: true, handoff_trigger: 'rate-limit' }),
+      mkOutcome('a2', 'alpha', true, { claimed: true, handoff_trigger: 'rate-limit' }),
+      mkOutcome('a3', 'alpha', false, { claimed: true }),
+      // beta: three launched outcomes, none walled — strictly
+      // undercutting alpha's 2/3 recorded handoff rate.
+      mkOutcome('b1', 'beta', true, { claimed: true }),
+      mkOutcome('b2', 'beta', true, { claimed: true }),
+      mkOutcome('b3', 'beta', false, { claimed: true }),
+      // An outcome whose retained window proves no wall-check
+      // channel was live — never claimed, no advisory, no market
+      // evaluation — contributes nothing, never a guessed clean or
+      // walled job.
+      mkOutcome('a4', 'alpha', true),
+      mkOutcome('b4', 'beta', true),
+      // Handoff evidence in another repo and another work class
+      // must not leak into this request's 'standard'/'phantom'
+      // cohort.
+      mkOutcome('x1', 'beta', true, { claimed: true, handoff_trigger: 'quota-exhausted', repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { claimed: true, handoff_trigger: 'quota-exhausted', repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { claimed: true, handoff_trigger: 'quota-exhausted', repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { claimed: true, handoff_trigger: 'quota-exhausted', work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { claimed: true, handoff_trigger: 'quota-exhausted', work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { claimed: true, handoff_trigger: 'quota-exhausted', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'session-handoff-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['session_handoff_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', handoff_known: 3, handoff_rate: 0.6667 }),
+      expect.objectContaining({ lane: 'beta', handoff_known: 3, handoff_rate: 0 }),
+    ]);
+  });
+
+  it('counts the quota-exhausted pending-job verdict and the market-evaluated clean job', () => {
+    const req = mkRequest();
+    // beta never launched: its outcomes carry the market view the
+    // route_decision's ranking_inputs joined (proof the job reached
+    // work_market.choose while pending, so the per-tick zero-quota
+    // check ran), and one carries the quota-exhausted advisory
+    // itself — the advisory is its own evidence for a job that may
+    // never claim.
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { claimed: true }),
+      mkOutcome('a2', 'alpha', true, { claimed: true }),
+      mkOutcome('a3', 'alpha', true, { claimed: true }),
+      mkOutcome('b1', 'beta', null, { market_view: marketView('beta'), handoff_trigger: 'quota-exhausted', handoff_lane: 'beta', handoff_target: 'alpha' }),
+      mkOutcome('b2', 'beta', null, { market_view: marketView('beta') }),
+      mkOutcome('b3', 'beta', null, { market_view: marketView('beta') }),
+    ], POLICY);
+    expect(shadow).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_session_handoff_best'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', handoff_known: 3, handoff_rate: 0 }),
+      expect.objectContaining({ lane: 'beta', handoff_known: 3, handoff_rate: 0.3333 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded handoff rate, ties included', () => {
+    const req = mkRequest();
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { claimed: true }),
+      mkOutcome('a2', 'alpha', true, { claimed: true }),
+      mkOutcome('a3', 'alpha', true, { claimed: true }),
+      mkOutcome('b1', 'beta', true, { claimed: true, handoff_trigger: 'rate-limit' }),
+      mkOutcome('b2', 'beta', true, { claimed: true, handoff_trigger: 'rate-limit' }),
+      mkOutcome('b3', 'beta', true, { claimed: true }),
+    ], POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_session_handoff_best'],
+    });
+    // Equal recorded rates tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { claimed: true, handoff_trigger: 'rate-limit' }),
+      mkOutcome('a2', 'alpha', true, { claimed: true }),
+      mkOutcome('a3', 'alpha', true, { claimed: true }),
+      mkOutcome('b1', 'beta', true, { claimed: true, handoff_trigger: 'quota-exhausted' }),
+      mkOutcome('b2', 'beta', true, { claimed: true }),
+      mkOutcome('b3', 'beta', true, { claimed: true }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_session_handoff_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the handoff evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but no retained row proves a wall-check channel
+    // was live — handoff behavior is unknown, never a guessed clean
+    // or walled job.
+    const noChannel = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noChannel).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_handoff_evidence'],
+    });
+    expect(noChannel.lane_stats[0]).toMatchObject({ handoff_known: 0, handoff_rate: null });
+    // Thin coverage stays unranked: beta's two walled outcomes are
+    // under the support bar even though both recorded advisories.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { claimed: true }),
+      mkOutcome('a2', 'alpha', true, { claimed: true }),
+      mkOutcome('a3', 'alpha', true, { claimed: true }),
+      mkOutcome('b1', 'beta', true, { claimed: true, handoff_trigger: 'rate-limit' }),
+      mkOutcome('b2', 'beta', true, { claimed: true, handoff_trigger: 'rate-limit' }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_session_handoff_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ handoff_known: 2, handoff_rate: 1 });
+  });
+
+  it('still honors the shared no_candidates gate before ranking handoff rates', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { claimed: true, handoff_trigger: 'rate-limit' }),
+      mkOutcome('a2', 'alpha', true, { claimed: true }),
+      mkOutcome('a3', 'alpha', true, { claimed: true }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });
