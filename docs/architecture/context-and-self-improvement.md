@@ -79,7 +79,13 @@ two journals into a `proposalPrs` block — per-PR rows plus per-state and
 per-kind tallies, per recorded PR url so a proposal reopened as a new draft
 keeps each verdict — and every completed pass journals one row to
 `metrics/improve-scheduled-syncs.jsonl` so the shared scheduled-sync feed
-folds recurring adverse signals and stalls into discovery.
+folds recurring adverse signals and stalls into discovery. Because GitHub's
+PR state never changes after a revert, a journaled `merged` is resolved
+through the shared standing revert set (`standingRevertedPrKeys` — the same
+union the outcome ledger, fleet outcome fold, outside-PR verdicts and eval
+report join) and reported as `reverted` when the merge did not hold: it is
+post-merge harm, counted as its own tally and never folded into held
+acceptance or review rejection.
 
 ### Measured outcomes (`src/core/improve/outcomes.ts`, `measure.ts`, `promote.ts`)
 

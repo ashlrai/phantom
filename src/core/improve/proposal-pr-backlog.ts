@@ -47,6 +47,20 @@
  *    recorded drafts awaiting verdict past the bound is the loop
  *    writing faster than review drains.
  *
+ * One more join keeps the 'merged' verdict honest: GitHub's state
+ * never changes after a revert, so a merged-then-reverted draft still
+ * reads 'merged' in the states journal forever. Every 'merged' verdict
+ * is therefore resolved through the shared standing revert set
+ * (improve/reverted.ts's standingRevertedPrKeys — the same union
+ * backlogAreaOutcomes, the fleet outcome fold, the outside-PR verdicts
+ * and the eval report already join) via proposalPrStandingState: a
+ * merge the set names folds as 'reverted', counted in the cell's
+ * all-time tallies but feeding NEITHER the rejection cell's closed bar
+ * NOR its merged counter-evidence — a merge that did not hold is
+ * post-merge harm, not held acceptance and not review refusal. A row
+ * whose URL never parsed to repo+number cannot form a key and keeps
+ * its journaled verdict.
+ *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. Both journals are read through their own contract
  *    readers (readProposalPrs validates opened rows,
@@ -106,9 +120,11 @@ import {
 import {
   latestProposalPrStates,
   proposalPrOpenedState,
+  proposalPrStandingReverts,
+  proposalPrStandingState,
   proposalPrStatesJournalPath,
   readProposalPrStates,
-  type ProposalPrLifecycle,
+  type ProposalPrStandingState,
   type ProposalPrStateRecord,
 } from './proposal-pr-states.js';
 
@@ -151,7 +167,8 @@ export interface ProposalPrJudgedRow {
   /** PR number parsed from the URL; null when absent. */
   number: number | null;
   openedMs: number;
-  state: ProposalPrLifecycle | 'unresolved';
+  /** Newest journaled state resolved through the standing revert set — 'reverted' for a merge that did not hold. */
+  state: ProposalPrStandingState;
   stateMs: number | null;
 }
 
@@ -163,6 +180,8 @@ export interface ProposalPrKindCell {
   /** All-time verdict tallies — quoted as context, never the emission bars. */
   opened: number;
   merged: number;
+  /** Journaled 'merged' verdicts the standing revert set names — merges that did not hold. */
+  reverted: number;
   closed: number;
   open: number;
   unresolved: number;
@@ -218,11 +237,12 @@ const cellKey = (repoKey: string, kind: string): string => `${repoKey}${kind}`;
 export function foldProposalPrRows(
   openedRecords: readonly ProposalPrRecord[],
   stateRecords: readonly ProposalPrStateRecord[],
-  opts: { nowMs?: number; windowMs?: number; staleMs?: number } = {},
+  opts: { nowMs?: number; windowMs?: number; staleMs?: number; revertedKeys?: () => ReadonlySet<string> } = {},
 ): ProposalPrBacklogFold {
   const nowMs = opts.nowMs ?? Date.now();
   const windowMs = opts.windowMs ?? PROPOSAL_PR_REJECT_WINDOW_MS;
   const staleMs = opts.staleMs ?? PROPOSAL_PR_STALE_MS;
+  const standingReverts = proposalPrStandingReverts(opts.revertedKeys);
   const fold: ProposalPrBacklogFold = {
     verdicts: 0, unattributed: 0, unplaceable: 0, outsideWindow: 0,
     kindCells: new Map(), repoCells: new Map(),
@@ -237,11 +257,11 @@ export function foldProposalPrRows(
   const judged: ProposalPrJudgedRow[] = [];
   for (const opened of byUrl.values()) {
     const st = latestStates.get(opened.url);
-    const state: ProposalPrJudgedRow['state'] = st?.state ?? 'unresolved';
     const openedMs = Date.parse(opened.at);
     const stateMs = st === undefined ? null : Date.parse(st.at);
     const repo = typeof opened.repo === 'string' && REPO_LABEL.test(opened.repo) ? opened.repo : null;
     const repoKey = repo === null ? null : repo.toLowerCase();
+    const state = proposalPrStandingState(st?.state ?? 'unresolved', repo, opened.number, standingReverts);
     judged.push({
       url: opened.url,
       repo,
@@ -256,8 +276,9 @@ export function foldProposalPrRows(
     if (repoKey === null) fold.unattributed += 1;
     // A verdict timestamp that cannot be placed — or one stamped past
     // the skew bound — is evidence this fold cannot use; count it and
-    // move on rather than guessing a day.
-    if ((state === 'merged' || state === 'closed') && (stateMs === null || !Number.isFinite(stateMs) || stateMs > nowMs + PROPOSAL_PR_FUTURE_SKEW_MS)) {
+    // move on rather than guessing a day. 'reverted' derives from a
+    // 'merged' state row, so its stamp answers the same question.
+    if ((state === 'merged' || state === 'closed' || state === 'reverted') && (stateMs === null || !Number.isFinite(stateMs) || stateMs > nowMs + PROPOSAL_PR_FUTURE_SKEW_MS)) {
       fold.unplaceable += 1;
     }
     if ((state === 'open' || state === 'unresolved') && (!Number.isFinite(openedMs) || openedMs > nowMs + PROPOSAL_PR_FUTURE_SKEW_MS)) {
@@ -275,7 +296,7 @@ export function foldProposalPrRows(
     if (cell === undefined) {
       cell = {
         repo: row.repo as string, repoKey: row.repoKey as string, kind: row.kind,
-        opened: 0, merged: 0, closed: 0, open: 0, unresolved: 0,
+        opened: 0, merged: 0, reverted: 0, closed: 0, open: 0, unresolved: 0,
         windowClosed: 0, windowMerged: 0,
         closedDays: new Set(), closedExamples: [],
       };
@@ -325,6 +346,11 @@ export function foldProposalPrRows(
       cell.windowMerged += 1;
       continue;
     }
+    // A merged-then-reverted draft is post-merge harm, not review
+    // refusal: the all-time tally above already counted it, and it
+    // feeds neither the rejection bar nor the held-merge
+    // counter-evidence — a merge that did not hold is not acceptance.
+    if (row.state === 'reverted') continue;
     cell.windowClosed += 1;
     cell.closedDays.add(utcDayOf(row.stateMs));
     const ref = refOf(row);
@@ -358,7 +384,7 @@ export function proposalPrStalledRecurring(cell: ProposalPrRepoCell): boolean {
   return cell.staleOpen + cell.staleUnresolved >= PROPOSAL_PR_STALE_MIN_PRS;
 }
 
-const EVIDENCE = `The evidence is ${OPENED_JOURNAL_RELATIVE} and ${STATES_JOURNAL_RELATIVE} under the Phantom home improve directory (~/.ashlr/improve or $ASHLR_HOME/improve): the first records every draft PR 'phm improve propose --open-pr' opened ({v, at, proposalId, repo, number, url, title, kind}), the second records each observed GitHub lifecycle change the scheduler's hourly syncProposalPrStates pass resolves ({v, at, proposalId, repo, number, url, state} with state 'open' | 'merged' | 'closed' — 'closed' is closed UNMERGED, the rejection verdict; 'unknown' is never journaled). foldProposalPrRows (src/core/improve/proposal-pr-backlog.ts) judges each distinct PR url once — latest opened row for identity, newest state row for the verdict, exactly the grain 'phm improve outcomes' reports — and buckets per (repo, kind) and per repo.`;
+const EVIDENCE = `The evidence is ${OPENED_JOURNAL_RELATIVE} and ${STATES_JOURNAL_RELATIVE} under the Phantom home improve directory (~/.ashlr/improve or $ASHLR_HOME/improve): the first records every draft PR 'phm improve propose --open-pr' opened ({v, at, proposalId, repo, number, url, title, kind}), the second records each observed GitHub lifecycle change the scheduler's hourly syncProposalPrStates pass resolves ({v, at, proposalId, repo, number, url, state} with state 'open' | 'merged' | 'closed' — 'closed' is closed UNMERGED, the rejection verdict; 'unknown' is never journaled). foldProposalPrRows (src/core/improve/proposal-pr-backlog.ts) judges each distinct PR url once — latest opened row for identity, newest state row for the verdict, exactly the grain 'phm improve outcomes' reports — and buckets per (repo, kind) and per repo. A journaled 'merged' whose PR key stands in the shared revert set (src/core/improve/reverted.ts — the outcome ledger, cloud tasks, the revert-outcomes scan, post-merge observations and the authority index) folds as 'reverted', not held acceptance: GitHub's state never changes after a revert, so the standing set is the only evidence the merge did not hold.`;
 
 const NO_CHANGE = 'If the verdicts have since improved — the kind\'s drafts now merge, the stalled drafts were reviewed and landed or closed, or the journals show the pattern stopped — or investigating needs an owner decision this session cannot make, report no-change and name the evidence.';
 
@@ -367,7 +393,8 @@ function daysText(days: Set<string>): string {
 }
 
 function talliesText(cell: ProposalPrKindCell): string {
-  return `${cell.opened} recorded draft(s): ${cell.merged} merged, ${cell.closed} closed unmerged, ${cell.open} still open, ${cell.unresolved} unresolved`;
+  const reverted = cell.reverted > 0 ? `, ${cell.reverted} merged then reverted` : '';
+  return `${cell.opened} recorded draft(s): ${cell.merged} merged, ${cell.closed} closed unmerged, ${cell.open} still open, ${cell.unresolved} unresolved${reverted}`;
 }
 
 function rejectionPrompt(cell: ProposalPrKindCell, windowDays: number): string {
@@ -440,6 +467,12 @@ export interface ProposalPrBacklogItemsOptions {
   now?: Date;
   /** Most items one call emits (default PROPOSAL_PR_BACKLOG_MAX_ITEMS, hard-capped). */
   limit?: number;
+  /**
+   * Standing revert keys (`owner/repo#n`, lowercase repo) overriding
+   * the live standingRevertedPrKeys read — forwarded to
+   * foldProposalPrRows, which evaluates it lazily and fail-closed.
+   */
+  revertedKeys?: () => ReadonlySet<string>;
 }
 
 /**
@@ -467,7 +500,10 @@ export async function proposalPrBacklogItems(opts: ProposalPrBacklogItemsOptions
     // signal.
     if (statesRead.state !== 'read' && statesRead.state !== 'missing') return [];
     const openedRecords = readProposalPrs({ journalPath: openedPath });
-    const fold = foldProposalPrRows(openedRecords, statesRead.records, { nowMs: (opts.now ?? new Date()).getTime() });
+    const fold = foldProposalPrRows(openedRecords, statesRead.records, {
+      nowMs: (opts.now ?? new Date()).getTime(),
+      revertedKeys: opts.revertedKeys,
+    });
     const repoKey = repo.toLowerCase();
     const windowDays = Math.round(PROPOSAL_PR_REJECT_WINDOW_MS / 86400000);
 

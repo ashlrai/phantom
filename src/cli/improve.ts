@@ -333,10 +333,10 @@ async function outcomes(json: boolean): Promise<number> {
     const byState = proposalPrs.byState;
     if (proposalPrs.opened.rows === 0 || byState === null) return;
     console.log('');
-    console.log(`proposal PRs — ${proposalPrs.opened.rows} recorded draft PR(s); state is the newest scheduled GitHub read (merged = accepted, closed = rejected):`);
-    console.log(`  ${byState.merged} merged, ${byState.closed} closed, ${byState.open} open, ${byState.unresolved} unresolved`);
+    console.log(`proposal PRs — ${proposalPrs.opened.rows} recorded draft PR(s); state is the newest scheduled GitHub read joined to the standing revert set (merged = accepted and held, reverted = merged then reverted, closed = rejected):`);
+    console.log(`  ${byState.merged} merged, ${byState.reverted} reverted, ${byState.closed} closed, ${byState.open} open, ${byState.unresolved} unresolved`);
     for (const k of proposalPrs.byKind ?? []) {
-      console.log(`  ${k.kind.padEnd(24)} ${k.opened} opened — ${k.merged} merged, ${k.closed} closed, ${k.open} open, ${k.unresolved} unresolved`);
+      console.log(`  ${k.kind.padEnd(24)} ${k.opened} opened — ${k.merged} merged, ${k.reverted} reverted, ${k.closed} closed, ${k.open} open, ${k.unresolved} unresolved`);
     }
   };
   if (!read.intact) console.log(`warn ledger not intact: ${read.reasons.join(', ')}`);

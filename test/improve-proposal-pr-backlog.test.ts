@@ -157,6 +157,31 @@ describe('proposalPrBacklogItems — recurring rejections', () => {
     expect(await items()).toEqual([]);
   });
 
+  it('does not let reverted merges suppress the rejection cell — they are not held acceptance', async () => {
+    // Three in-window rejections plus three in-window merges of which
+    // two stand in the revert set: held merges (1) stay under the
+    // closed bar (3), so the cell still emits. Counting the reverted
+    // merges as 'merged' would tie 3-3 and silence real evidence.
+    for (const [i, d] of [10, 5, 1].entries()) {
+      const n = i + 1;
+      openPr(n, 'ci-fix', daysAgo(d + 1));
+      await verdict(n, 'closed', daysAgo(d));
+    }
+    for (const [i, d] of [9, 6, 3].entries()) {
+      const n = 10 + i;
+      openPr(n, 'ci-fix', daysAgo(d + 2));
+      await verdict(n, 'merged', daysAgo(d, 1));
+    }
+    const reverted = () => new Set([url(10), url(11)].map((u) => `ashlrai/phantom#${Number(u.split('/').pop())}`));
+    const got = await items({ revertedKeys: reverted });
+    expect(got).toHaveLength(1);
+    expect(got[0]!.id.startsWith('proposal-pr-reject-')).toBe(true);
+    expect(got[0]!.prompt).toContain('merged then reverted');
+    // Without the join every merge reads held: 3 closed vs 3 merged —
+    // the cell correctly stays silent on the unjoined evidence.
+    expect(await items()).toEqual([]);
+  });
+
   it('ignores verdicts aged out of the window', async () => {
     for (const [i, d] of [60, 50, 40].entries()) {
       const n = i + 1;
@@ -296,6 +321,42 @@ describe('foldProposalPrRows + recurring bars', () => {
       awaitingOpen: 0, awaitingUnresolved: 0, staleExamples: [], oldestOpenedMs: null,
     };
     expect(proposalPrStalledRecurring(emptyStalled)).toBe(false);
+  });
+
+  it('folds standing-reverted merges as their own tally, never held or refused', async () => {
+    // Two merged drafts, one named by the revert set; one closed.
+    for (const [n, d, state] of [[1, 6, 'merged'], [2, 5, 'merged'], [3, 4, 'closed']] as const) {
+      openPr(n, 'ci-fix', daysAgo(d + 1));
+      await verdict(n, state, daysAgo(d));
+    }
+    const openedRows = readProposalPrs({ journalPath: opened });
+    const statesRead = await readProposalPrStates({ journalPath: states });
+    const fold = foldProposalPrRows(openedRows, statesRead.records, {
+      nowMs: NOW_MS,
+      revertedKeys: () => new Set([`ashlrai/phantom#${1000 + 1}`]),
+    });
+    const cell = [...fold.kindCells.values()].find((c) => c.kind === 'ci-fix' && c.repoKey === REPO);
+    // PR#1001's merge did not hold: reverted all-time, absent from
+    // both window bars. PR#1002's merge held: windowMerged. PR#1003's
+    // close is the only rejection evidence.
+    expect(cell).toMatchObject({
+      opened: 3, merged: 1, reverted: 1, closed: 1,
+      windowMerged: 1, windowClosed: 1,
+    });
+    expect(proposalPrRejectionRecurring(cell!)).toBe(false); // 1 closed < 3
+    // An unjoinable merged row (URL never parsed to repo+number)
+    // cannot form a revert key and stays unattributed — counted, never
+    // folded into any cell.
+    appendProposalPr({ proposalId: ID(9), url: 'https://example.com/x', title: 'x', kind: 'ci-fix' }, { journalPath: opened, now: daysAgo(2) });
+    await verdict(9, 'merged', daysAgo(1), 'https://example.com/x');
+    const fold2 = foldProposalPrRows(readProposalPrs({ journalPath: opened }), (await readProposalPrStates({ journalPath: states })).records, {
+      nowMs: NOW_MS,
+      revertedKeys: () => new Set([`ashlrai/phantom#${1000 + 1}`, 'example.com#9']),
+    });
+    expect(fold2.verdicts).toBe(4);
+    expect(fold2.unattributed).toBe(1);
+    const cell2 = [...fold2.kindCells.values()].find((c) => c.kind === 'ci-fix' && c.repoKey === REPO);
+    expect(cell2).toMatchObject({ opened: 3, merged: 1, reverted: 1, closed: 1 });
   });
 });
 

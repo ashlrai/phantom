@@ -132,7 +132,7 @@ describe('proposal PR outcome report', () => {
     expect(report.opened).toEqual({ state: 'missing', rows: 0 });
     expect(report.states.state).toBe('missing');
     expect(report.prs).toEqual([]);
-    expect(report.byState).toEqual({ open: 0, merged: 0, closed: 0, unresolved: 0 });
+    expect(report.byState).toEqual({ open: 0, merged: 0, reverted: 0, closed: 0, unresolved: 0 });
     expect(report.byKind).toEqual([]);
   });
 
@@ -146,7 +146,7 @@ describe('proposal PR outcome report', () => {
     await stateRow(ID1, URL1, 'closed', new Date('2026-01-06T00:00:00Z'));
     const report = await proposalPrOutcomeReport({ openedPath: opened, statesPath: states });
     expect(report.opened).toEqual({ state: 'read', rows: 3 });
-    expect(report.byState).toEqual({ open: 0, merged: 0, closed: 2, unresolved: 1 });
+    expect(report.byState).toEqual({ open: 0, merged: 0, reverted: 0, closed: 2, unresolved: 1 });
     const byId = Object.fromEntries((report.prs ?? []).map((r) => [r.proposalId, r]));
     expect(byId[ID1]).toMatchObject({ state: 'closed', kind: 'declined-handoffs', repo: 'ashlrai/phantom', number: 101 });
     expect(byId[ID2]).toMatchObject({ state: 'closed', kind: 'ci-fix' });
@@ -172,8 +172,8 @@ describe('proposal PR outcome report', () => {
     const byUrl = Object.fromEntries((report.prs ?? []).map((r) => [r.url, r]));
     expect(byUrl[URL1]).toMatchObject({ state: 'closed' });
     expect(byUrl[URL2]).toMatchObject({ state: 'open' });
-    expect(report.byState).toEqual({ open: 1, merged: 0, closed: 1, unresolved: 0 });
-    expect(report.byKind).toEqual([{ kind: 'k', opened: 2, merged: 0, closed: 1, open: 1, unresolved: 0 }]);
+    expect(report.byState).toEqual({ open: 1, merged: 0, reverted: 0, closed: 1, unresolved: 0 });
+    expect(report.byKind).toEqual([{ kind: 'k', opened: 2, merged: 0, reverted: 0, closed: 1, open: 1, unresolved: 0 }]);
 
     fs.writeFileSync(opened, 'not json\n');
     const broken = await proposalPrOutcomeReport({ openedPath: opened, statesPath: states });
@@ -191,7 +191,53 @@ describe('proposal PR outcome report', () => {
     const report = await proposalPrOutcomeReport({ openedPath: opened, statesPath: states });
     expect(report.states.state).toBe('not-file');
     expect(report.prs![0]).toMatchObject({ state: 'unresolved', stateAt: null });
-    expect(report.byState).toEqual({ open: 0, merged: 0, closed: 0, unresolved: 1 });
+    expect(report.byState).toEqual({ open: 0, merged: 0, reverted: 0, closed: 0, unresolved: 1 });
+  });
+
+  it('reclassifies a journaled merge the standing revert set names as reverted', async () => {
+    openPr(ID1, URL1, 'ci-fix', new Date('2026-01-01T00:00:00Z'));
+    openPr(ID2, URL2, 'ci-fix', new Date('2026-01-02T00:00:00Z'));
+    openPr(ID3, 'https://example.com/not-a-pull', 'ci-fix', new Date('2026-01-03T00:00:00Z'));
+    await stateRow(ID1, URL1, 'merged');
+    await stateRow(ID2, URL2, 'merged');
+    await stateRow(ID3, 'https://example.com/not-a-pull', 'merged');
+    const report = await proposalPrOutcomeReport({
+      openedPath: opened,
+      statesPath: states,
+      // ashlrai/phantom#101 stands reverted; #102 and the unparseable
+      // url (no repo+number key can form) keep their journaled verdict.
+      revertedKeys: () => new Set(['ashlrai/phantom#101']),
+    });
+    expect(report.byState).toEqual({ open: 0, merged: 2, reverted: 1, closed: 0, unresolved: 0 });
+    const byUrl = Object.fromEntries((report.prs ?? []).map((r) => [r.url, r]));
+    expect(byUrl[URL1]).toMatchObject({ state: 'reverted', stateAt: expect.any(String) });
+    expect(byUrl[URL2]).toMatchObject({ state: 'merged' });
+    expect(byUrl['https://example.com/not-a-pull']).toMatchObject({ state: 'merged', repo: null, number: null });
+    expect(report.byKind).toEqual([
+      { kind: 'ci-fix', opened: 3, merged: 2, reverted: 1, closed: 0, open: 0, unresolved: 0 },
+    ]);
+  });
+
+  it('never pays for the standing-set read without a joinable merged row, and fails closed on a throwing read', async () => {
+    openPr(ID1, URL1, 'k');
+    await stateRow(ID1, URL1, 'closed');
+    let calls = 0;
+    const counting = () => { calls += 1; return new Set<string>(); };
+    const closedOnly = await proposalPrOutcomeReport({ openedPath: opened, statesPath: states, revertedKeys: counting });
+    expect(closedOnly.byState).toEqual({ open: 0, merged: 0, reverted: 0, closed: 1, unresolved: 0 });
+    expect(calls).toBe(0);
+
+    fs.writeFileSync(states, '');
+    await stateRow(ID1, URL1, 'merged');
+    const throwing = await proposalPrOutcomeReport({
+      openedPath: opened,
+      statesPath: states,
+      revertedKeys: () => { throw new Error('store down'); },
+    });
+    // A throwing injected read contributes an empty set — the
+    // journaled 'merged' stands, never a fabricated 'reverted'.
+    expect(throwing.prs![0]).toMatchObject({ state: 'merged' });
+    expect(throwing.byState).toEqual({ open: 0, merged: 1, reverted: 0, closed: 0, unresolved: 0 });
   });
 });
 
@@ -336,9 +382,9 @@ describe('phm improve outcomes proposalPrs', () => {
     expect(await cmdImprove(['outcomes', '--json'])).toBe(0);
     const report = JSON.parse(String(log.mock.calls.at(-1)![0]));
     expect(report.proposalPrs.opened).toEqual({ state: 'read', rows: 1 });
-    expect(report.proposalPrs.byState).toEqual({ open: 0, merged: 1, closed: 0, unresolved: 0 });
+    expect(report.proposalPrs.byState).toEqual({ open: 0, merged: 1, reverted: 0, closed: 0, unresolved: 0 });
     expect(report.proposalPrs.byKind).toEqual([
-      { kind: 'ci-fix', opened: 1, merged: 1, closed: 0, open: 0, unresolved: 0 },
+      { kind: 'ci-fix', opened: 1, merged: 1, reverted: 0, closed: 0, open: 0, unresolved: 0 },
     ]);
     expect(report.proposalPrs.prs[0]).toMatchObject({ proposalId: ID1, state: 'merged', url: URL1 });
     // Text mode prints the same section.
@@ -346,7 +392,7 @@ describe('phm improve outcomes proposalPrs', () => {
     expect(await cmdImprove(['outcomes'])).toBe(0);
     const text = log.mock.calls.map((c) => String(c[0])).join('\n');
     expect(text).toContain('proposal PRs — 1 recorded draft PR(s)');
-    expect(text).toContain('1 merged, 0 closed, 0 open, 0 unresolved');
+    expect(text).toContain('1 merged, 0 reverted, 0 closed, 0 open, 0 unresolved');
     expect(text).toContain('ci-fix');
   });
 });
