@@ -4,6 +4,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AGENT_COMMANDS } from '../src/cli/help.js';
 import { cmdNodes, type NodesCliDeps } from '../src/cli/nodes.js';
 import type { HostStats, NodeRecord, NodesState } from '../src/core/drive/nodes/state.js';
 import { createFleetRuntimeIdentityApi } from '../src/core/verse/fleet-runtime-identity-api.js';
@@ -890,6 +891,27 @@ describe('phm nodes', () => {
     expect(Object.keys(view)).toEqual(['schema', 'readOnly', 'schemaVersion', 'asOf', 'self', 'registry', 'nodes', 'reasons']);
     expect(Object.keys(view.nodes[0])).toEqual(['name', 'isSelf', 'reachable', 'lastSeen', 'heartbeatAgeSeconds', 'phantom', 'freeMemoryBytes', 'freeMemoryPercent',
       'diskFreeBytes', 'load', 'cpuHeadroomPercent', 'lanes', 'auth', 'jobsRunning', 'openJobs', 'fencedJobs', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
+  });
+
+  it('the agent-docs shape names every field the --json rows carry', async () => {
+    const doc = AGENT_COMMANDS.find(c => c.usage === 'phm nodes [--json] [--discover] [--can-take <lane>]');
+    const shape = doc?.jsonShape ?? '';
+    const completed = (id: string, host: string, startedAt: number, completedAt: number) => ({
+      id, state: 'completed' as const,
+      claim: { jobId: id, nodeId: host, session: 1, token: 2, leaderToken: 1, expiresAt: NOW + 5_000 },
+      executionHostId: host, startedAt, completedAt,
+    });
+    const d = deps(tailnet([peer('node-b', true)]), registry(
+      [node('node-a'), node('node-b', { caps: ['codex', 'phm-3.31.0'] })],
+      [completed('done-1', 'node-b', NOW - 3_700_000, NOW - 3_699_000), completed('done-2', 'node-b', NOW - 3_600_000, NOW - 3_599_000)],
+    ));
+    d.phmVersion = () => '3.30.106';
+    const view = JSON.parse((await run(['--json'], d)).out);
+    const keys = new Set<string>(view.nodes.flatMap((row: Record<string, unknown>) => Object.keys(row)));
+    // The fixture must emit the conditional fields, or the shape check below
+    // cannot see whether the docs name them.
+    for (const key of ['fencedJobs', 'phmVersion', 'drift', 'latency']) expect(keys.has(key)).toBe(true);
+    for (const key of keys) expect([key, shape.includes(key)]).toEqual([key, true]);
   });
 
   it('--can-take lists only computers ready for that lane', async () => {

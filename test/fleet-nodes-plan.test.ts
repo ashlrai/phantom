@@ -3,6 +3,7 @@
  * Every source is injected; no real tailscale, home directory, registry or queue is read.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AGENT_COMMANDS } from '../src/cli/help.js';
 import { cmdNodes } from '../src/cli/nodes.js';
 import type { HostStats, NodeRecord, NodesState } from '../src/core/drive/nodes/state.js';
 import type { NodesRegistry, NodesViewDeps } from '../src/core/fleet/nodes-view.js';
@@ -373,5 +374,11 @@ describe('phm nodes plan', () => {
     expect(await cmdNodes(['plan'], view, async () => queueOf([job('g1', 'gemini', 1)]))).toBe(0);
     const text = String(log.mock.calls[0]![0]);
     expect(text).toContain('waiting: 1 gemini job (the gemini lane cannot run on another computer)');
+  });
+
+  it('the agent-docs shape names the lane each assignable entry carries', () => {
+    const doc = AGENT_COMMANDS.find(c => c.usage === 'phm nodes plan [--json]');
+    const assignable = /assignable:\[\{([^}]*)\}\]/.exec(doc?.jsonShape ?? '')?.[1] ?? '';
+    expect(assignable.split(',')).toContain('lane?');
   });
 });
