@@ -39,17 +39,18 @@ export const BREAK_MASTER_RATE_SHADOW_POLICY = 'break-master-rate' as const;
 export const CI_WALL_SHADOW_POLICY = 'ci-wall' as const;
 export const BATCH_RETRY_RATE_SHADOW_POLICY = 'batch-retry-rate' as const;
 export const NOOP_RATE_SHADOW_POLICY = 'noop-rate' as const;
+export const COST_PER_MERGE_SHADOW_POLICY = 'cost-per-merge' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY | typeof LAUNCH_GIVE_UP_RATE_SHADOW_POLICY | typeof BREAK_MASTER_RATE_SHADOW_POLICY | typeof CI_WALL_SHADOW_POLICY | typeof BATCH_RETRY_RATE_SHADOW_POLICY | typeof NOOP_RATE_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY | typeof LAUNCH_GIVE_UP_RATE_SHADOW_POLICY | typeof BREAK_MASTER_RATE_SHADOW_POLICY | typeof CI_WALL_SHADOW_POLICY | typeof BATCH_RETRY_RATE_SHADOW_POLICY | typeof NOOP_RATE_SHADOW_POLICY | typeof COST_PER_MERGE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 /**
@@ -859,6 +860,41 @@ export interface ShadowLaneStats {
    * field existed.
    */
   noop_rate?: number | null;
+  /**
+   * Held merges (merged:true, not reverted) in this lane's cohort that
+   * recorded a cost_usd — the cost-per-merge policy's evidence count,
+   * under the same held-merge conditioning token_known and pool_pct_known
+   * apply. The tune cohort's cost_per_merged_usd folds the same field
+   * over its own held merges — this count is the per-delivered-merge
+   * conditioning the policy ranks on, scoped to this evaluation's
+   * (repo, work_class) cohort. An outcome whose retained window
+   * recorded no cost — subscription lanes carry no cost_usd, a metered
+   * job whose api-spend rows never named it, or a pre-field row —
+   * contributes nothing, never a guessed zero cost. Absent on records
+   * written before the field existed.
+   */
+  cost_known?: number;
+  /**
+   * Mean recorded cost_usd over those cost-known held merges — the
+   * billed USD spend per delivered merge: the same figure tune.ts's
+   * cohort publishes as cost_per_merged_usd and the fleet's
+   * cost_per_merged_pr metric headlines, re-scoped here per
+   * (repo, work_class, lane) cohort. This is the money-cost signal
+   * tokens-per-merge and pool-pct-per-merge cannot answer — tokens
+   * and percentage points are different units that never sum or
+   * average with USD, and acus covers only the Devin lane's ACU
+   * spend. The mean covers only lanes whose held merges actually
+   * recorded billed spend: subscription lanes and metered jobs with
+   * no joined api-spend row contribute no evidence and stay
+   * unranked — unknown cost is never scored as cheap or expensive,
+   * and a lane is never compared across units. Correlational cohort
+   * evidence, never a causal claim — it reflects per-lane model,
+   * prompt and task-mix differences as much as lane choice, and a
+   * repo-wide price or billing change hits every lane alike. Null
+   * when cost_known is 0 — unknown, never zero. Absent on records
+   * written before the field existed.
+   */
+  cost_per_merged?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -1011,7 +1047,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -1052,6 +1088,14 @@ export function evaluateShadowPolicy(
       // The >= 0 guard keeps a missing or non-finite figure out of
       // the mean — unknown stays unknown, never a NaN pick.
       if (o.pool_pct_used !== null && o.pool_pct_used >= 0) { cell.poolPctKnown += 1; cell.poolPctSum += o.pool_pct_used; }
+      // The cost-per-merge evidence accumulates under the same
+      // held-merge conditioning: only a held merge's own recorded
+      // cost_usd counts, so a lane's billed-spend figure never
+      // absorbs failed or unresolved work's cost — a merge that did
+      // not hold is not a delivered merge. The >= 0 guard keeps a
+      // missing or non-finite figure out of the mean — unknown stays
+      // unknown, never a NaN pick.
+      if (o.cost_usd !== null && o.cost_usd >= 0) { cell.costKnown += 1; cell.costSum += o.cost_usd; }
     } else if (outcome === 'failure') cell.failures += 1; else cell.unknown += 1;
     // The ci-first-pass evidence accumulates under the same coverage
     // rule the tune cohort's ci_known applies: every member outcome
@@ -1519,6 +1563,7 @@ export function evaluateShadowPolicy(
       ci_wall_known: c.ciWallKnown, ci_wall_s_mean: c.ciWallKnown > 0 ? round4(c.ciWallSum / c.ciWallKnown) : null,
       batch_retry_known: c.batchRetryKnown, batch_retry_rate: c.batchRetryKnown > 0 ? round4(c.batchRetryHits / c.batchRetryKnown) : null,
       noop_known: c.noopKnown, noop_rate: c.noopKnown > 0 ? round4(c.noopHits / c.noopKnown) : null,
+      cost_known: c.costKnown, cost_per_merged: c.costKnown > 0 ? round4(c.costSum / c.costKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -2850,6 +2895,53 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['noop_preference', 'no_escalation']
         : winners.length > 1 ? ['top_noop_tie'] : ['live_noop_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === COST_PER_MERGE_SHADOW_POLICY) {
+    // cost-per-merge ranks the same eligible candidates by the mean
+    // recorded cost_usd over each lane's held merges in this (repo,
+    // work_class) cohort — the billed USD spend per delivered merge,
+    // the same figure tune.ts's cohort publishes as
+    // cost_per_merged_usd and the fleet's cost_per_merged_pr metric
+    // headlines. This is the money-cost objective tokens-per-merge
+    // and pool-pct-per-merge cannot answer: tokens and percentage
+    // points are different units that never sum or average with USD,
+    // and acus covers only the Devin lane's ACU spend — cost_usd is
+    // the one recorded billed figure metered lanes and explicit
+    // cost rows both populate, joined from api-spend.jsonl where the
+    // finish rows carry none. Held-merge conditioning keeps failed
+    // and unresolved work's spend out of the mean, and the figure
+    // honestly stays absent where no source reported a cost —
+    // subscription lanes record no cost_usd and a metered job whose
+    // api-spend rows never named it contributes nothing, never a
+    // guessed zero: unknown cost is never scored as cheap or
+    // expensive, and a lane is never compared across units. A lane
+    // is evidenced only when at least minSupport of its held merges
+    // recorded cost_usd; lanes below that bar stay unranked. The
+    // lowest recorded mean wins, live keeps ties, and a disagreement
+    // means an evidenced lane strictly undercut the live lane's
+    // recorded merge cost. 'supported' requires at least one
+    // eligible lane carrying the evidence — anything less is the
+    // same honest absence the sibling policies return, never a
+    // guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.cost_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_cost_evidence'], lane_stats: laneStats };
+    }
+    let bestCost = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.cost_per_merged!;
+      if (v < bestCost) { bestCost = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestCost) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['cost_per_merged_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_cost_tie'] : ['live_cost_best'],
       lane_stats: laneStats,
     };
   }

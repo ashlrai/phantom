@@ -5809,3 +5809,43 @@ the same comparison by hand. Each record's `lane_stats`
 entries also carry `noop_known`/`noop_rate` for every policy,
 so the per-lane no-op evidence rides the journal whatever
 pick the record names.
+
+A twenty-ninth registered policy, `cost-per-merge`, ranks the same
+eligible candidates by the mean recorded `cost_usd` over each
+lane's held merges in this (repo, work_class) cohort — the billed
+USD spend per delivered merge, the same figure the tune cohort
+publishes as `cost_per_merged_usd` and the fleet's
+`cost_per_merged_pr` metric headlines. This is the money-cost
+objective `tokens-per-merge` and `pool-pct-per-merge` cannot
+answer: tokens and percentage points are different units that
+never sum or average with USD, and `acus` covers only the Devin
+lane's ACU spend — `cost_usd` is the one recorded billed figure
+metered lanes and explicit cost rows both populate, joined from
+`api-spend.jsonl` where the finish rows carry none. The tally
+accumulates under the same held-merge conditioning the sibling
+per-merge policies apply: only a held merge's own recorded
+`cost_usd` counts, so a lane's billed-spend figure never absorbs
+failed or unresolved work's cost, and a held merge that recorded
+no cost contributes coverage honesty, never a guessed zero.
+Subscription lanes record no `cost_usd` and a metered job whose
+api-spend rows never named it contributes nothing either —
+unknown cost is never scored as cheap or expensive, and a lane
+is never compared across units. The mean is correlational cohort
+evidence, never a causal claim: it reflects per-lane model,
+prompt and task-mix differences as much as lane choice, and a
+repo-wide price or billing change hits every lane alike. A lane
+is evidenced only when at least `minSupport` (3) of its held
+merges recorded `cost_usd`; lanes below that bar stay unranked,
+and the policy reports `insufficient_support`
+(`no_cost_evidence`) when no eligible lane reaches the bar,
+never a guessed pick. The lowest recorded mean wins, live keeps
+ties, and a disagreement means an evidenced lane strictly
+undercut the live lane's recorded merge cost. Its evidence is
+the outcome fold the sync already reads, so
+`route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no separate
+journal — and `phm route shadow eval --policy cost-per-merge`
+runs the same comparison by hand. Each record's `lane_stats`
+entries also carry `cost_known`/`cost_per_merged` for every
+policy, so the per-lane billed-cost evidence rides the journal
+whatever pick the record names.
