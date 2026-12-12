@@ -253,3 +253,48 @@ export function writeFleetResourceAdvice(runsDir: string, plan: Awaited<ReturnTy
   writePrivateFileAtomically(`${path}.${randomUUID()}.tmp`, path, JSON.stringify(document) + '\n',
     { anchorPath: runsDir, label: 'fleet resource advice' });
 }
+
+/**
+ * Republish cadence for the dispatcher's capacity-advice sidecar. dispatchd's
+ * work_market.advisory_targets honors queue/resource-capacity-advice.json only
+ * while generated_at is under 300 s old, so the sidecar must be rewritten well
+ * inside that bound; 60 s leaves margin for tick jitter and parked loops.
+ */
+export const FLEET_RESOURCE_ADVICE_MIN_INTERVAL_MS = 60_000;
+
+/**
+ * Publish queue/resource-capacity-advice.json from an already-built plan, at
+ * most once per FLEET_RESOURCE_ADVICE_MIN_INTERVAL_MS of recorded sidecar age.
+ *
+ * Until now the only publisher was the manual `phm resources plan
+ * --write-advice` command: the file had to be under five minutes old to steer
+ * dispatch at all, so between operator runs advisory_targets read {} and the
+ * below_advisory_target ranking term never applied — the fleet's
+ * compute-constrained concurrency advice was dead machinery. The Leader's
+ * board tick already computes this same plan every tick for
+ * routeExpiringCapacity and the board's resourcePlan field; calling this
+ * beside them keeps the sidecar inside the consumer bound at no extra plan
+ * cost. A missing, unreadable, future-dated or interval-expired sidecar is
+ * (re)written; a fresh one is left alone. Never throws: a failed publish or
+ * unreadable sidecar degrades to { wrote: false, reason: 'error' } and the
+ * tick continues.
+ */
+export async function publishFleetResourceAdviceIfDue(
+  runsDir: string,
+  plan: Awaited<ReturnType<typeof readFleetResourcePlan>>,
+  opts: { nowMs?: number; minIntervalMs?: number } = {},
+): Promise<{ wrote: boolean; reason?: 'fresh' | 'error' }> {
+  try {
+    const nowMs = opts.nowMs ?? Date.now();
+    const minIntervalMs = opts.minIntervalMs ?? FLEET_RESOURCE_ADVICE_MIN_INTERVAL_MS;
+    const existing = await readPrivateJson(join(runsDir, 'queue', 'resource-capacity-advice.json'), 64 * 1024);
+    const stamp = existing !== null && typeof existing === 'object' && !Array.isArray(existing)
+      ? Date.parse(String((existing as Record<string, unknown>)['generated_at'] ?? '')) : NaN;
+    const age = Number.isFinite(stamp) ? nowMs - stamp : NaN;
+    if (Number.isFinite(age) && age >= 0 && age < minIntervalMs) return { wrote: false, reason: 'fresh' };
+    writeFleetResourceAdvice(runsDir, plan);
+    return { wrote: true };
+  } catch {
+    return { wrote: false, reason: 'error' };
+  }
+}
