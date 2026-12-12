@@ -566,6 +566,21 @@ export function frameFleetJobBus(cli: BusCli,
 }
 
 /**
+ * The same bounded untrusted-data block `frameCommsBusRead` produces,
+ * rendered for one `fleet bus-follow` message record: the stream's
+ * envelope is the same retained wire row the comms bus read pages, so the
+ * bracket carries the raw `from`/`to` labels the wire recorded — never
+ * authenticated identity — under the shared markers, scrub and clip bound,
+ * and the checkpoint record, which carries no envelope, frames nothing.
+ * Identical for every CLI.
+ */
+export function frameFleetBusFollow(cli: BusCli, envelope: BusEnvelope): string {
+  return frameRows(cli, BUS_INBOX_FRAME_BEGIN, BUS_INBOX_FRAME_END, [envelope],
+    row => clean(`[${row.priority} id=${row.id} from ${row.from} to ${row.to}] ${summary(row.body)}`),
+    omitted => `(${omitted} more message not shown; read the stream again)`);
+}
+
+/**
  * The `agent:<handle>` or `label <label>` a wake line's `from` takes — the
  * same resolved-handle/label distinction `frameBusInbox` applies. A resolved
  * `bus.send` referent reports its sender's registered handle; a claim-holder
