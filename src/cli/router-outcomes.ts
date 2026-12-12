@@ -3310,7 +3310,13 @@ export async function cmdRouterOutcomes(
 ): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(ROUTER_OUTCOMES_USAGE); return 0; }
   const parsed = parseArgs(args);
-  if (!parsed) { console.error(ROUTER_OUTCOMES_USAGE); return 2; }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the fleet read-report family follows. The
+  // report envelope is the one the sibling read reports emit.
+  if (!parsed) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'router.outcomes.v1', readOnly: true, error: ROUTER_OUTCOMES_USAGE.split('\n')[0] }));
+    console.error(ROUTER_OUTCOMES_USAGE); return 2;
+  }
   let result: RouterOutcomeRead;
   try {
     const opts: { runsDir?: string; lane?: string } = {};

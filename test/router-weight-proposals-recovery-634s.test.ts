@@ -4222,8 +4222,17 @@ describe('CLI arguments', () => {
     for (const args of cases) {
       const { code, out, err } = await run(args);
       expect(code, args.join(' ')).toBe(2);
-      expect(out).toBe('');
       expect(err).toBe(FLEET_ROUTER_WEIGHTS_USAGE);
+      if (args.includes('--json')) {
+        // --json usage failures answer with the same typed envelope the
+        // sibling read reports emit, not prose alone on stderr.
+        expect(JSON.parse(out)).toEqual({
+          schema: 'router.weight-proposals.v1', readOnly: true,
+          error: FLEET_ROUTER_WEIGHTS_USAGE.split('\n')[0],
+        });
+      } else {
+        expect(out).toBe('');
+      }
     }
   });
 });
