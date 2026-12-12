@@ -19,8 +19,20 @@ function valueOf(args: readonly string[], flag: string): string | undefined {
   return i >= 0 ? args[i + 1] : undefined;
 }
 
-function fail(message: string): number {
-  process.stderr.write(`error: fleet xreview: ${message}\n${USAGE}\n`);
+/** Every fail() refusal lands before any review record, decision row or
+ *  queue append — the request parse, policy load and flag checks all precede
+ *  runCrossReview/decideCrossReviewAtHead — so the --json envelope's
+ *  readOnly marker is always true here. 'usage' covers argv-shape refusals
+ *  (verb, flags, required values); 'rejected' covers a request file or
+ *  policy the command read but could not use. */
+function fail(message: string, opts: { code?: 'usage' | 'rejected'; json?: boolean } = {}): number {
+  const code = opts.code ?? 'usage';
+  if (opts.json === true) {
+    process.stdout.write(`${JSON.stringify({ schemaVersion: 1, command: 'xreview', readOnly: true,
+      error: { code, message: `fleet xreview: ${message}\n${USAGE}`, fix: 'Run: phm fleet xreview --help' } })}\n`);
+  } else {
+    process.stderr.write(`error: fleet xreview: ${message}\n${USAGE}\n`);
+  }
   return 2;
 }
 
@@ -52,25 +64,28 @@ export async function cmdFleetCrossReview(args: string[]): Promise<number> {
     process.stdout.write(`${USAGE}\n\nrun     take one cross-model review on another pool and decide at the request's head\ndecide  decide at the head observed now against the newest recorded review\n\n--queue appends the tier1-verify fix job of a rejected Tier-1 PR to that router queue (once per id).\n`);
     return 0;
   }
-  if (verb !== 'run' && verb !== 'decide') return fail(`unknown verb: ${verb}`);
+  // --json is read off raw argv because the failing token can precede it —
+  // `xreview --json` fails on the verb slot before `rest` is ever scanned.
+  const jsonFlag = args.includes('--json');
+  if (verb !== 'run' && verb !== 'decide') return fail(`unknown verb: ${verb}`, { json: jsonFlag });
   const bad = rejectUnknownOptions(rest, verb === 'run'
     ? { flags: ['--json'], values: ['--request', '--queue'] }
     : { flags: ['--json'], values: ['--request', '--head', '--pause-file', '--queue'] });
-  if (bad) return fail(bad.message);
+  if (bad) return fail(bad.message, { json: jsonFlag });
   const json = rest.includes('--json');
   const queuePath = valueOf(rest, '--queue');
-  if (queuePath !== undefined && !queuePath.startsWith('/')) return fail('--queue must be an absolute path');
+  if (queuePath !== undefined && !queuePath.startsWith('/')) return fail('--queue must be an absolute path', { json: jsonFlag });
 
   const requestPath = valueOf(rest, '--request');
-  if (!requestPath) return fail('--request <file> is required');
+  if (!requestPath) return fail('--request <file> is required', { json: jsonFlag });
   const requestText = readBoundedFile(requestPath);
-  if (requestText === null) return fail('the request file is missing or unreadable');
+  if (requestText === null) return fail('the request file is missing or unreadable', { code: 'rejected', json: jsonFlag });
   let raw: unknown;
-  try { raw = JSON.parse(requestText); } catch { return fail('the request file is not valid JSON'); }
+  try { raw = JSON.parse(requestText); } catch { return fail('the request file is not valid JSON', { code: 'rejected', json: jsonFlag }); }
   const parsed = parseCrossReviewRequest(raw);
-  if (!parsed.ok) return fail(`invalid request: ${parsed.errors.join('; ')}`);
+  if (!parsed.ok) return fail(`invalid request: ${parsed.errors.join('; ')}`, { code: 'rejected', json: jsonFlag });
   const policy = loadCrossReviewPolicy();
-  if (!policy.ok) return fail(`invalid policy: ${policy.errors.join('; ')}`);
+  if (!policy.ok) return fail(`invalid policy: ${policy.errors.join('; ')}`, { code: 'rejected', json: jsonFlag });
 
   if (verb === 'run') {
     const { review, decision } = await runCrossReview(parsed.request, policy.policy);
@@ -78,9 +93,9 @@ export async function cmdFleetCrossReview(args: string[]): Promise<number> {
     return 0;
   }
   const head = valueOf(rest, '--head');
-  if (!isCommitSha(head)) return fail('--head must be the full lowercase head SHA observed now');
+  if (!isCommitSha(head)) return fail('--head must be the full lowercase head SHA observed now', { json: jsonFlag });
   const pauseFile = valueOf(rest, '--pause-file');
-  if (pauseFile !== undefined && !pauseFile.startsWith('/')) return fail('--pause-file must be an absolute path');
+  if (pauseFile !== undefined && !pauseFile.startsWith('/')) return fail('--pause-file must be an absolute path', { json: jsonFlag });
   printDecision(await decideCrossReviewAtHead(parsed.request, policy.policy, head, pauseFile ? { pauseFile } : {}), null, json, queuePath);
   return 0;
 }
