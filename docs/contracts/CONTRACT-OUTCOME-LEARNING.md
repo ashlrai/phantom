@@ -230,14 +230,31 @@ reject recorded after the close cannot have caused it — and only CLOSED
 verdicts count: a MERGED verdict that landed after review iteration is
 not a failure, and a merge that later reverted is a different failure
 the reverted join already names. `reviewRejectRate` reports the count
-over the cell's attempts. `phm fleet outcomes` reads the journal's
-bounded tail by default (`--cross-review <file>` overrides) and
-`phm improve discover`'s fleet-learning items read the same default
+over the cell's attempts. A companion map joins the same verdicts'
+own recorded reason codes: `learnFleetOutcomes`'s optional tenth
+argument (`reviewRejectReasons`, `owner/repo#n` → the reject
+verdict's recorded codes or null) carries the codes
+`foldCrossReviewRejectEvidence` resolves from the same journal tail —
+the reviewer's closed-vocabulary labels on exactly the PRs
+`reviewRejects` stamps, so the two views can never disagree about
+membership. An attempt that resolves with `reviewReject` also carries
+the verdict's usable codes — bounded labels only, deduplicated —
+tallied per cell in `reviewRejectReasons` (count-descending, capped at
+the top eight, `null` when no member recorded a usable list) and named
+in the `review-reject` improvement job's task, so the recurring fix
+family — a logic defect, a missing test bar, an out-of-scope ask — is
+evidence the job text can point at instead of a generic "review keeps
+refusing". The map never marks an attempt on its own: it is read only
+where the stamp join already fired, an unrecorded or unusable code
+list leaves the mark but names nothing, and absent evidence changes
+nothing. `phm fleet outcomes` reads the journal's bounded tail by
+default (`--cross-review <file>` overrides) and `phm improve
+discover`'s fleet-learning items read the same default
 (`crossReviewPath` overrides); `phm select` and
-`learned-seat-evidence` pass nothing — the count feeds named-cause
-evidence and the pattern view, never the pooled seat score; the fleet
-context pack passes it through the shared reader for the same pattern
-view.
+`learned-seat-evidence` pass nothing — the count and code tallies feed
+named-cause evidence and the pattern view, never the pooled seat
+score; the fleet context pack passes them through the shared reader
+for the same pattern view.
 
 A seventh evidence source joins the same way when the caller supplies
 the per-PR resolved CI first-pass verdicts
@@ -353,7 +370,10 @@ keep their verdicts. `emptyFailureRate`/
 `launchDeathRate`/`publishDeathRate`/`poolCapRate`/`reviewRejectRate`/
 `wallDeathRate` report each count over the cell's attempts; all six are
 jobs-ledger evidence only — the dispatch log carries no such rows, so
-dispatch-dialect cells report 0.
+dispatch-dialect cells report 0. Beside `reviewRejectRate`, the cell's
+`reviewRejectReasons` tallies the recorded reason codes on those same
+reject verdicts per code — evidence for the pattern's task text, never
+a rate and never the pooled seat score.
 
 ## How it routes
 
@@ -475,7 +495,10 @@ newest recorded cross-review verdict was `reject` stamped at or before
 the close — so a seat whose pull requests keep dying in independent
 review surfaces as named work even though every affected attempt reads
 the same generic `closed`; its rate is the share of the cell's attempts
-carrying the flag. The `ci-failure` pattern counts the cell's recorded
+carrying the flag, and its task names the cell's recorded
+`reviewRejectReasons` codes — the reviewer's own recorded objections —
+when any were recorded, so the job points at the recurring fix family
+the codes imply. The `ci-failure` pattern counts the cell's recorded
 first-pass CI failures — `ciFirstPassKnown` minus `ciFirstPasses` — so
 a seat whose pull requests keep going red in the merge queue's own
 check observations surfaces as named work even when every affected

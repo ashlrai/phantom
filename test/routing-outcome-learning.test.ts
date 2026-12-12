@@ -22,7 +22,7 @@ import {
 import { routeSeat } from '../src/core/routing/router.js';
 import { defaultBudgetPolicy } from '../src/core/routing/policy.js';
 import type { SeatCapacity } from '../src/core/routing/headroom.js';
-import { foldCrossReviewRejects, type MergeQueueEvidence } from '../src/core/router/outcomes.js';
+import { foldCrossReviewRejectEvidence, foldCrossReviewRejects, type MergeQueueEvidence } from '../src/core/router/outcomes.js';
 
 const LOG_PATH = join(import.meta.dirname, 'fixtures/routing/outcome-events.txt');
 const LOG = readFileSync(LOG_PATH, 'utf8');
@@ -1376,6 +1376,71 @@ describe('outcome learning', () => {
       expect(job?.rate).toBeCloseTo(0.5);
       expect(job?.title).toContain('review-rejected');
       expect(job?.task).toContain('cross-review');
+    });
+
+    it('tallies the recorded review reason codes on review-rejected closes and names them in the improvement job', () => {
+      const ledger = [
+        // Four closed-unmerged verdicts whose PRs each drew a recorded
+        // cross-review reject: three cite usable reason codes, one
+        // cites only an unrecognized label — the mark counts, the code
+        // names nothing.
+        ...[1, 2, 3, 4].flatMap((n) => [
+          JSON.stringify({ event: 'launch', job: `J-R${n}`, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: `2026-11-01T0${n}:00:00+00:00` }),
+          JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: `J-R${n}`, prUrl: `https://github.com/ashlrai/phantom/pull/${300 + n}`, outcome: 'CLOSED', closedAt: `2026-11-01T0${n}:30:00+00:00`, ts: `2026-11-01T0${n}:31:00+00:00` }),
+        ]),
+      ].join('\n');
+      const review = (pr: number, outcome: string, at: string, reasons: string[]) => JSON.stringify({
+        schemaVersion: 1, kind: 'review', at,
+        repo: 'ashlrai/phantom', pr,
+        reviewedHeadSha: 'a'.repeat(40), diffSha256: 'b'.repeat(64),
+        producerPool: 'mac-a', producerFamily: 'openai',
+        reviewerPool: 'mac-b', reviewerFamily: 'claude',
+        outcome, reasons, failure: null, skippedFor: [],
+      });
+      const xreview = [
+        review(301, 'reject', '2026-11-01T01:10:00Z', ['incorrect-logic']),
+        review(302, 'reject', '2026-11-01T02:10:00Z', ['incorrect-logic', 'missing-tests']),
+        review(303, 'reject', '2026-11-01T03:10:00Z', ['missing-tests']),
+        review(304, 'reject', '2026-11-01T04:10:00Z', ['not-a-recorded-code']),
+      ].join('\n');
+      const evidence = foldCrossReviewRejectEvidence(xreview);
+      expect(evidence.get('ashlrai/phantom#301')).toMatchObject({ reasons: ['incorrect-logic'] });
+      expect(evidence.get('ashlrai/phantom#304')?.reasons).toBeNull();
+      const rejects = new Map([...evidence].map(([key, entry]) => [key, entry.at]));
+      const reasons = new Map([...evidence].map(([key, entry]) => [key, entry.reasons]));
+      const view = outcomeLearningView(learnFleetOutcomes(
+        null, ledger, undefined, undefined, undefined, undefined, undefined, rejects, undefined, reasons,
+      ));
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      expect(cell).toMatchObject({ attempts: 4, merges: 0, goodMerges: 0, reviewRejects: 4 });
+      // Each reject contributes its own recorded codes once: incorrect-logic
+      // on two verdicts, missing-tests on two — the unrecognized label on
+      // pull/304 tallies nothing.
+      expect(cell?.reviewRejectReasons).toEqual([
+        { reason: 'incorrect-logic', count: 2 },
+        { reason: 'missing-tests', count: 2 },
+      ]);
+      const job = view.improvementJobs.find((j) => j.pattern === 'review-reject');
+      expect(job?.task).toContain('recorded review reasons');
+      expect(job?.task).toContain('incorrect-logic (2)');
+      expect(job?.task).toContain('missing-tests (2)');
+      // The stamps alone still mark the attempts but name no recurring code.
+      const stampsOnly = outcomeLearningView(learnFleetOutcomes(
+        null, ledger, undefined, undefined, undefined, undefined, undefined, rejects,
+      ));
+      const stampsCell = stampsOnly.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      expect(stampsCell).toMatchObject({ reviewRejects: 4 });
+      expect(stampsCell?.reviewRejectReasons).toBeNull();
+      const stampsOnlyJob = stampsOnly.improvementJobs.find((j) => j.pattern === 'review-reject');
+      expect(stampsOnlyJob?.task).not.toContain('recorded review reasons');
+      // The reasons map alone never marks an attempt — causality still
+      // needs the stamp join.
+      const reasonsOnly = outcomeLearningView(learnFleetOutcomes(
+        null, ledger, undefined, undefined, undefined, undefined, undefined, undefined, undefined, reasons,
+      ));
+      const reasonsCell = reasonsOnly.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      expect(reasonsCell).toMatchObject({ reviewRejects: 0 });
+      expect(reasonsCell?.reviewRejectReasons).toBeNull();
     });
 
     it('folds cross-review reject rows into the view through --cross-review', async () => {

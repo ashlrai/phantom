@@ -11767,7 +11767,7 @@ export async function fleetLearningBacklogItems(opts: FleetLearningItemsOptions)
     const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs');
     const terminationRows = await readTerminationOutcomeRows(runsDir, ledgerText, now.getTime());
     const jobsText = terminationRows === null ? ledgerText : ledgerText === null ? terminationRows : `${terminationRows}\n${ledgerText}`;
-    const learning = learnFleetOutcomes(eventsText, jobsText, censor, standingRevertedPrKeys(), evidence.mergeQueue, evidence.breakagePrKeys, evidence.emptyTags, evidence.reviewRejects, evidence.ciFirstPass);
+    const learning = learnFleetOutcomes(eventsText, jobsText, censor, standingRevertedPrKeys(), evidence.mergeQueue, evidence.breakagePrKeys, evidence.emptyTags, evidence.reviewRejects, evidence.ciFirstPass, evidence.reviewRejectReasons);
     const limit = Math.max(1, Math.min(opts.limit ?? FLEET_LEARNING_MAX_ITEMS, FLEET_LEARNING_ITEM_HARD_MAX));
     const items: CloudBacklogItem[] = [];
     for (const job of outcomeLearningView(learning).improvementJobs) {
