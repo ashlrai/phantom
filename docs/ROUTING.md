@@ -5146,3 +5146,48 @@ comparison by hand. Each record's `lane_stats` entries also carry
 `empty_error_known`/`empty_error_rate` for every policy, so the
 per-lane error-class evidence rides the journal whatever pick the
 record names.
+
+A fourteenth registered policy, `pool-throttle-rate`, ranks the same
+eligible candidates by the recorded slot-throttle rate: for each lane
+it computes the share of run-evidenced cohort outcomes whose standing
+`pool` receipt recorded a provider-limit class over the cohort
+outcomes whose retained window records the job ran — a surviving
+claim or `batch_claim` receipt (`claimed`), a provider-wall hold
+receipt (`provider_wall_pattern`), or a pool receipt itself
+(`pool_kind`), which is detection-time proof the `ratelimited()` scan
+only writes for a launched job's error-log tail, so the job
+demonstrably ran even when its claim row aged out of the retained
+tail. This is the scan-time provider-pressure signal
+`provider-wall-rate` cannot isolate: that policy counts only the
+confirmed `autobackoff_hold` walls the dispatcher already reacted to,
+while this counts every throttle detection the per-tick
+`ratelimited()` scan recorded — the recovered runs that never earned
+a hold, the in-flight runs mid-detection, and the finished runs whose
+finish row never recorded `pool_error` all carry the same `pool`
+receipt in the producer's closed CLS vocabulary
+(`credits_exhausted`, `usage_limit`, `model_capacity`, `rate_limit`).
+The outcome fold already joins each job's standing pool receipt onto
+`RouterOutcome` (`pool_kind`/`pool_mem_free_pct`/`pool_swap_gb`) and
+`pool-throttle-outcomes.ts` already folds the same receipts per
+(state, cohort) as advisory context; the tally runs over every member
+outcome like the sibling evidence fields — a provider throttle is
+recorded on the job regardless of its merge resolution, so a
+throttled run that recovered and merged still burned the limit window
+the merge verdict cannot see — and an outcome carrying none of the
+three run markers never reached a recorded run in the retained
+window, so it contributes nothing either: unknown throttle behavior is
+never scored as clean or throttled. A lane is evidenced only when at
+least `minSupport` (3) of its cohort outcomes carry recorded run
+evidence; lanes below that bar stay unranked, and the policy reports
+`insufficient_support` (`no_pool_throttle_evidence`) when no eligible
+lane reaches the bar, never a guessed pick. The lowest recorded rate
+wins, live keeps ties, and a disagreement means an evidenced lane
+strictly undercut the live lane's recorded slot throttles. Its
+evidence is the outcome fold the sync already reads, so
+`route-shadow-eval-sync` evaluates it beside `class-failure-avoidance`
+on every request — no separate journal — and `phm route shadow eval
+--policy pool-throttle-rate` runs the same comparison by hand. Each
+record's `lane_stats` entries also carry
+`pool_throttle_known`/`pool_throttle_rate` for every policy, so the
+per-lane slot-throttle evidence rides the journal whatever pick the
+record names.
