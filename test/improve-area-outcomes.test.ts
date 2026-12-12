@@ -1,7 +1,8 @@
 /**
  * improve/area-outcomes.ts — per-backlog-area merge/revert outcomes.
- * Hermetic: tasks, items and both evidence reads are injected; no HOME,
- * ledger or fleet state is touched.
+ * Hermetic: tasks, items and the evidence reads (revert journal, fleet
+ * merge state, standing revert set) are injected; no HOME, ledger or
+ * fleet state is touched.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -217,6 +218,96 @@ describe('backlogAreaOutcomes', () => {
       outcome: { mergeSha: M1 },
     };
     const cells = backlogAreaOutcomes([narrow], [item('b1', 'fleet-fixes')], { reverts: noReverts, fleetState: missingFleet });
+    expect(cells.get('fleet-fixes')).toEqual({ held: 1, reverted: 0 });
+  });
+
+  it('counts a carrier PR named only by the standing revert set as reverted', () => {
+    // The authority ledger's chain-verified revert:landed or the daemon's
+    // post-merge observation can name a standing revert the scan journal
+    // and task fields never saw — every sibling outcome consumer joins
+    // that set, so this fold does too.
+    const cells = backlogAreaOutcomes(
+      [cloudTask()],
+      [item('b1', 'fleet-fixes')],
+      { reverts: noReverts, fleetState: missingFleet, revertedKeys: () => new Set([prKey(REPO, 5)]) },
+    );
+    expect(cells.get('fleet-fixes')).toEqual({ held: 0, reverted: 1 });
+  });
+
+  it('a recorded re-land keeps the held verdict even when the standing set names the PR', () => {
+    // Journal wins, same rule observe-sync applies: a relandedBy record
+    // resolves the merge as standing again, so the union's stale key
+    // cannot demote the area.
+    const cells = backlogAreaOutcomes(
+      [cloudTask()],
+      [item('b1', 'fleet-fixes')],
+      {
+        reverts: () => revertRead([revertRecord({ relandedBy: L1 })]),
+        fleetState: missingFleet,
+        revertedKeys: () => new Set([prKey(REPO, 5)]),
+      },
+    );
+    expect(cells.get('fleet-fixes')).toEqual({ held: 1, reverted: 0 });
+  });
+
+  it('consults the standing set under the fleet carrier PR for a superseded task', () => {
+    // The task's own PR (3) closed unmerged; the fleet carrier PR (9)
+    // holds the merge evidence. The union must be keyed the same way —
+    // a key naming the superseded PR, not the carrier, changes nothing.
+    const superseded = cloudTask({
+      pr: { number: 3, url: 'u', state: 'closed', draft: false, title: 't' },
+      supersededBy: { repo: REPO, number: 9 },
+      outcome: { mergeSha: M1 },
+    });
+    const cells = backlogAreaOutcomes(
+      [superseded],
+      [item('b1', 'fleet-fixes')],
+      { reverts: noReverts, fleetState: missingFleet, revertedKeys: () => new Set([prKey(REPO, 9)]) },
+      );
+    expect(cells.get('fleet-fixes')).toEqual({ held: 0, reverted: 1 });
+    const wrongKey = backlogAreaOutcomes(
+      [superseded],
+      [item('b1', 'fleet-fixes')],
+      { reverts: noReverts, fleetState: missingFleet, revertedKeys: () => new Set([prKey(REPO, 3)]) },
+    );
+    expect(wrongKey.get('fleet-fixes')).toEqual({ held: 1, reverted: 0 });
+  });
+
+  it('does not consult the standing set when the carrier evidence already resolved', () => {
+    let calls = 0;
+    const counted = () => { calls += 1; return new Set<string>(); };
+    // Journal revert verdict: revertSha is set, the union adds nothing.
+    backlogAreaOutcomes(
+      [cloudTask()],
+      [item('b1', 'fleet-fixes')],
+      { reverts: () => revertRead([revertRecord()]), fleetState: missingFleet, revertedKeys: counted },
+    );
+    // Journal re-land verdict: relandSha is set, held without the union.
+    backlogAreaOutcomes(
+      [cloudTask({ id: 'ct_rl', createdAt: '2026-11-19T00:00:00Z' })],
+      [item('b1', 'fleet-fixes')],
+      { reverts: () => revertRead([revertRecord({ relandedBy: L1 })]), fleetState: missingFleet, revertedKeys: counted },
+    );
+    // No resolved carrier evidence at all: nothing to consult for.
+    backlogAreaOutcomes(
+      [cloudTask({ id: 't_open', state: 'pr-open', pr: { number: 11, url: 'u', state: 'open', draft: false, title: 't' }, outcome: null })],
+      [item('b1', 'fleet-fixes')],
+      { reverts: noReverts, fleetState: missingFleet, revertedKeys: counted },
+    );
+    expect(calls).toBe(0);
+  });
+
+  it('a throwing standing-set read contributes nothing, never a failed fold', () => {
+    const cells = backlogAreaOutcomes(
+      [cloudTask()],
+      [item('b1', 'fleet-fixes')],
+      {
+        reverts: noReverts, fleetState: missingFleet,
+        revertedKeys: () => { throw new Error('ledger exploded'); },
+      },
+    );
+    // The fold's own merge evidence still applies; the unreadable set
+    // withholds its verdicts rather than failing the whole fold.
     expect(cells.get('fleet-fixes')).toEqual({ held: 1, reverted: 0 });
   });
 });
