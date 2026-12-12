@@ -18,9 +18,9 @@ import { rememberEmailPair } from '../fleet/operator-glance-read.js';
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   emailChannelMessage,
   parseEmlMessage,
@@ -237,6 +237,62 @@ describe('recordEmailToInbox + runEmailDropOnce', () => {
     const parsed = parseEmlMessage(eml({ id: null, body: 'x'.repeat(16 * 1024) }));
     expect(parsed).not.toBeNull();
     expect(Buffer.byteLength(parsed!.body, 'utf8')).toBeLessThanOrEqual(8 * 1024);
+  });
+});
+
+describe('email-drop seen journal', () => {
+  const seenFile = () => join(runsDir, 'queue', 'email-drop-seen.jsonl');
+  // ~235-byte rows (`{"id":"old-<i>-<200 x's>@pad.example"}`), the same order of
+  // magnitude a real Message-ID row takes once ids run long.
+  function seedSeenJournal(fillerRows: number, newestIds: string[] = []): void {
+    mkdirSync(dirname(seenFile()), { recursive: true });
+    const pad = 'x'.repeat(200);
+    const lines: string[] = [];
+    for (let i = 0; i < fillerRows; i++) {
+      lines.push(`${JSON.stringify({ id: `old-${i}-${pad}@pad.example` })}\n`);
+    }
+    for (const id of newestIds) lines.push(`${JSON.stringify({ id })}\n`);
+    writeFileSync(seenFile(), lines.join(''), 'utf8');
+  }
+
+  it('still dedupes a Message-ID once the journal passes the old 2 MiB whole-file bound', async () => {
+    seedSeenJournal(10_000, ['msg-old-1@mail.example.com']); // ~2.4 MiB
+    expect(statSync(seenFile()).size).toBeGreaterThan(2 * 1024 * 1024);
+    const result = await recordEmailToInbox(eml({ id: '<msg-old-1@mail.example.com>' }),
+      { allowedSenders: ALLOWED, runsDir, now, outboxDir });
+    expect(result).toMatchObject({ ok: true, ack: { channel: 'email', status: 'duplicate' } });
+    expect(inboxReceipts()).toHaveLength(0);
+  });
+
+  it('still dedupes when the journal is larger than the whole tail window', async () => {
+    seedSeenJournal(28_000, ['msg-old-2@mail.example.com']); // ~6.6 MiB > 6 MiB read window
+    const result = await recordEmailToInbox(eml({ id: '<msg-old-2@mail.example.com>' }),
+      { allowedSenders: ALLOWED, runsDir, now, outboxDir });
+    expect(result).toMatchObject({ ok: true, ack: { status: 'duplicate' } });
+    expect(inboxReceipts()).toHaveLength(0);
+  });
+
+  it('compacts the journal to its kept window on the next accepted mail', async () => {
+    seedSeenJournal(10_000, ['keep-me-1@mail.example.com']);
+    const accepted = await recordEmailToInbox(eml({ id: '<msg-new@mail.example.com>' }),
+      { allowedSenders: ALLOWED, runsDir, now, outboxDir });
+    expect(accepted).toMatchObject({ ok: true, ack: { status: 'accepted' } });
+
+    const size = statSync(seenFile()).size;
+    expect(size).toBeLessThan(2 * 1024 * 1024);
+    const text = readFileSync(seenFile(), 'utf8');
+    const rows = text.trimEnd().split('\n');
+    expect(rows).toHaveLength(5_000);
+    expect(rows.at(-1)).toBe(JSON.stringify({ id: 'msg-new@mail.example.com' }));
+    expect(rows.at(-2)).toBe(JSON.stringify({ id: 'keep-me-1@mail.example.com' }));
+    expect(text).not.toContain('old-0-');
+    expect(readdirSync(dirname(seenFile())).filter((name) => name.includes('.compact-'))).toEqual([]);
+
+    // The compacted file still answers dedupe for a kept id.
+    const again = await recordEmailToInbox(eml({ id: '<keep-me-1@mail.example.com>' }),
+      { allowedSenders: ALLOWED, runsDir, now, outboxDir });
+    expect(again).toMatchObject({ ok: true, ack: { status: 'duplicate' } });
+    expect(inboxReceipts()).toHaveLength(1);
   });
 });
 
