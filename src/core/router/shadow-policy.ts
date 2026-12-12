@@ -32,17 +32,18 @@ export const PUBLISH_YIELD_SHADOW_POLICY = 'publish-yield' as const;
 export const EMPTY_STARVATION_RATE_SHADOW_POLICY = 'empty-starvation-rate' as const;
 export const POOL_PCT_PER_MERGE_SHADOW_POLICY = 'pool-pct-per-merge' as const;
 export const PUBLISH_WAIT_SHADOW_POLICY = 'publish-wait' as const;
+export const DIFF_SIZE_SHADOW_POLICY = 'diff-size' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -551,6 +552,43 @@ export interface ShadowLaneStats {
    * zero. Absent on records written before the field existed.
    */
   publish_wait_s_mean?: number | null;
+  /**
+   * Cohort outcomes carrying a recorded diff_lines — the finish
+   * row's job_diff_metrics additions-plus-deletions total for the
+   * job's final tracked tree against its launch base (tracked diff
+   * paths union untracked files, BRIDGE_NOTES.md excluded), kept
+   * newest-explicit-wins — the diff-size policy's evidence count,
+   * tallied over every member outcome like the sibling evidence
+   * fields (held merges, resolved failures and in-flight claims
+   * alike): the size is measured when the job's last recorded
+   * finish ran, before its merge resolution, so a finished-then-
+   * failed job still counts, and a job that never reached a finish
+   * — or whose probe left the line total unmeasurable under
+   * untracked files — contributes nothing, never a guessed size.
+   * Absent on records written before the field existed.
+   */
+  diff_lines_known?: number;
+  /**
+   * Mean recorded diff_lines over diff_lines_known — the recorded
+   * change size per finished job in this lane's cohort, re-scoped
+   * per (repo, work_class, lane): the output-economy signal merge
+   * rate, launch churn, wall time, the wait family and the
+   * cost/token burn structurally cannot see — two lanes can post
+   * identical merge rates while one routinely ships several times
+   * the diff for the same class of work, and the review burden,
+   * CI runtime, conflict surface and revert risk that size carries
+   * surface only as downstream latency and friction everywhere
+   * else. Recorded zeros count: an empty finish's measured 0-line
+   * tree is real size evidence (empty-finish-rate carries the
+   * waste verdict separately — the two policies read the same
+   * rows differently on purpose). Correlational cohort evidence,
+   * never a causal claim — diff size reflects the task's scope as
+   * much as the lane's discipline, and a work_class cohort's task
+   * mix is uncontrolled. Null when diff_lines_known is 0 —
+   * unknown, never zero. Absent on records written before the
+   * field existed.
+   */
+  diff_lines_mean?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -703,7 +741,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -1025,6 +1063,26 @@ export function evaluateShadowPolicy(
       cell.emptyStarvationKnown += 1;
       if (o.empty_tag === 'pool_cap') cell.emptyStarvationHits += 1;
     }
+    // The diff-size evidence accumulates under the same coverage
+    // rule queue-wait and publish-wait apply: every member outcome
+    // carrying a recorded diff_lines counts — held merges, resolved
+    // failures and in-flight claims alike, because the size is
+    // measured when the job's last recorded finish ran
+    // (job_diff_metrics on the finish row, newest-explicit-wins),
+    // before its merge resolution — a retried-then-merged job still
+    // burned the recorded size the merge verdict cannot see, and a
+    // job that never reached a finish contributes nothing. The
+    // recorded 0 an empty finish's measured tree carries counts as
+    // real size evidence — empty-finish-rate holds the waste
+    // verdict, this tally holds the size. An outcome whose retained
+    // window recorded no usable line total — pre-field rows, a
+    // probe that never ran, or untracked files that left the total
+    // unmeasurable (diff_lines null while diff_files still
+    // recorded) — contributes nothing, never a guessed size.
+    if (o.diff_lines !== null && o.diff_lines >= 0) {
+      cell.diffLinesKnown += 1;
+      cell.diffLinesSum += o.diff_lines;
+    }
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -1052,6 +1110,7 @@ export function evaluateShadowPolicy(
       empty_starvation_known: c.emptyStarvationKnown, empty_starvation_rate: c.emptyStarvationKnown > 0 ? round4(c.emptyStarvationHits / c.emptyStarvationKnown) : null,
       pool_pct_known: c.poolPctKnown, pool_pct_per_merged: c.poolPctKnown > 0 ? round4(c.poolPctSum / c.poolPctKnown) : null,
       publish_wait_known: c.publishWaitKnown, publish_wait_s_mean: c.publishWaitKnown > 0 ? round4(c.publishWaitSum / c.publishWaitKnown) : null,
+      diff_lines_known: c.diffLinesKnown, diff_lines_mean: c.diffLinesKnown > 0 ? round4(c.diffLinesSum / c.diffLinesKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -1995,6 +2054,64 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['publish_wait_preference', 'no_escalation']
         : winners.length > 1 ? ['top_publish_wait_tie'] : ['live_publish_wait_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === DIFF_SIZE_SHADOW_POLICY) {
+    // diff-size ranks the same eligible candidates by the mean
+    // recorded diff_lines over each lane's cohort outcomes in
+    // this (repo, work_class) — the finish row's job_diff_metrics
+    // additions-plus-deletions total for the job's final tracked
+    // tree against its launch base (tracked diff paths union
+    // untracked files, BRIDGE_NOTES.md excluded), kept
+    // newest-explicit-wins. This is the output-economy signal
+    // merge rate, launch churn, wall time, the queue/publish wait
+    // family, CI cleanliness and the token/cost burn structurally
+    // cannot see: two lanes can post identical merge rates while
+    // one routinely ships several times the diff for the same
+    // class of work — the review burden, CI runtime, conflict
+    // surface and revert risk that size carries surface only as
+    // downstream latency and friction everywhere else, and the
+    // fleet's own tier-scaled scope budgets (docs/QUEUE.md) exist
+    // precisely because unbounded diffs are the expensive failure
+    // mode. The tally runs over every member outcome like the
+    // sibling evidence fields: the size is recorded when the
+    // job's last finish ran, before its merge resolution, so a
+    // finished-then-failed job still counts and a recorded 0 —
+    // an empty finish's measured tree — counts as real size
+    // evidence (empty-finish-rate carries the waste verdict; the
+    // two policies read the same rows differently on purpose).
+    // Diff size is correlational cohort evidence, never a causal
+    // claim — it reflects the task's scope as much as the lane's
+    // discipline, and a work_class cohort's task mix is
+    // uncontrolled, so the mean reads "what this lane's recorded
+    // work averaged", not "what this lane would do to this job".
+    // A lane is evidenced only when at least minSupport of its
+    // cohort outcomes carry a recorded diff_lines; lanes below
+    // that bar stay unranked — unknown size is never scored as
+    // small or large. The lowest mean wins, live keeps ties, and
+    // a disagreement means an evidenced lane strictly undercut
+    // the live lane's recorded mean diff size. 'supported'
+    // requires at least one eligible lane reaching the evidence
+    // bar — anything less is the same honest absence the sibling
+    // policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.diff_lines_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_diff_evidence'], lane_stats: laneStats };
+    }
+    let bestSize = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.diff_lines_mean!;
+      if (v < bestSize) { bestSize = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestSize) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['diff_size_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_diff_size_tie'] : ['live_diff_size_best'],
       lane_stats: laneStats,
     };
   }

@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
+  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
@@ -3003,6 +3003,173 @@ describe('evaluateShadowPolicy publish-wait', () => {
       mkOutcome('a1', 'alpha', true, { publish_wait_s: 10 }),
       mkOutcome('a2', 'alpha', true, { publish_wait_s: 20 }),
       mkOutcome('a3', 'alpha', true, { publish_wait_s: 30 }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy diff-size', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the diff-size ranking over the same outcome fold.
+  const POLICY = { policy: DIFF_SIZE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane with the lowest recorded mean diff size and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three outcomes carrying recorded diff_lines —
+      // the tally counts every member outcome, so the in-flight
+      // claim's size counts the same as a held merge's: the size is
+      // recorded when the job's last finish ran, before its merge
+      // resolution, and a finished-then-failed job still burned the
+      // recorded size.
+      mkOutcome('a1', 'alpha', true, { diff_lines: 1000 }),
+      mkOutcome('a2', 'alpha', true, { diff_lines: 2000 }),
+      mkOutcome('a3', 'alpha', false, { diff_lines: 3000 }),
+      // beta: three recorded sizes averaging far lower — strictly
+      // undercutting alpha's 2000-line mean.
+      mkOutcome('b1', 'beta', true, { diff_lines: 100 }),
+      mkOutcome('b2', 'beta', true, { diff_lines: 200 }),
+      mkOutcome('b3', 'beta', false, { diff_lines: 300 }),
+      // An outcome whose retained window recorded no usable line
+      // total contributes nothing, never a guessed size — including
+      // the untracked-files case where diff_files stands but
+      // diff_lines stayed unmeasurable.
+      mkOutcome('a4', 'alpha', true),
+      mkOutcome('a5', 'alpha', true, { diff_files: 4, diff_lines: null }),
+      // Diff-size evidence in another repo and another work class
+      // must not leak into this request's 'standard'/'phantom'
+      // cohort — beta's small records there stay out.
+      mkOutcome('x1', 'beta', true, { diff_lines: 1, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { diff_lines: 1, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { diff_lines: 1, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { diff_lines: 1, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { diff_lines: 1, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { diff_lines: 1, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'diff-size', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['diff_size_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', diff_lines_known: 3, diff_lines_mean: 2000 }),
+      expect.objectContaining({ lane: 'beta', diff_lines_known: 3, diff_lines_mean: 200 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded mean diff size, ties included', () => {
+    const req = mkRequest();
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { diff_lines: 100 }),
+      mkOutcome('a2', 'alpha', true, { diff_lines: 200 }),
+      mkOutcome('a3', 'alpha', true, { diff_lines: 300 }),
+      mkOutcome('b1', 'beta', true, { diff_lines: 1000 }),
+      mkOutcome('b2', 'beta', true, { diff_lines: 2000 }),
+      mkOutcome('b3', 'beta', true, { diff_lines: 3000 }),
+    ], POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_diff_size_best'],
+    });
+    // Equal recorded means tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { diff_lines: 100 }),
+      mkOutcome('a2', 'alpha', true, { diff_lines: 200 }),
+      mkOutcome('a3', 'alpha', true, { diff_lines: 300 }),
+      mkOutcome('b1', 'beta', true, { diff_lines: 200 }),
+      mkOutcome('b2', 'beta', true, { diff_lines: 200 }),
+      mkOutcome('b3', 'beta', true, { diff_lines: 200 }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_diff_size_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the diff-size evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but no retained row recorded a diff_lines —
+    // diff size is unknown, never a guessed size.
+    const noSize = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noSize).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_diff_evidence'],
+    });
+    expect(noSize.lane_stats[0]).toMatchObject({ diff_lines_known: 0, diff_lines_mean: null });
+    // Thin coverage stays unranked: beta's two recorded sizes are
+    // under the support bar even though both were small.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { diff_lines: 1000 }),
+      mkOutcome('a2', 'alpha', true, { diff_lines: 2000 }),
+      mkOutcome('a3', 'alpha', true, { diff_lines: 3000 }),
+      mkOutcome('b1', 'beta', true, { diff_lines: 50 }),
+      mkOutcome('b2', 'beta', true, { diff_lines: 50 }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_diff_size_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ diff_lines_known: 2, diff_lines_mean: 50 });
+  });
+
+  it('counts a recorded zero-line finish as real size evidence', () => {
+    const req = mkRequest();
+    // beta's cohort recorded two measured empty finishes (0 lines)
+    // beside one real diff — the mean counts the zeros: an empty
+    // finish's measured tree is recorded size evidence, and
+    // empty-finish-rate carries the waste verdict separately.
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { diff_lines: 900 }),
+      mkOutcome('a2', 'alpha', true, { diff_lines: 900 }),
+      mkOutcome('a3', 'alpha', true, { diff_lines: 900 }),
+      mkOutcome('b1', 'beta', true, { diff_lines: 0, empty: true }),
+      mkOutcome('b2', 'beta', true, { diff_lines: 0, empty: true }),
+      mkOutcome('b3', 'beta', true, { diff_lines: 300 }),
+    ], POLICY);
+    expect(shadow).toMatchObject({
+      shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['diff_size_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', diff_lines_known: 3, diff_lines_mean: 100 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { diff_lines: 1000 }),
+      mkOutcome('a2', 'alpha', true, { diff_lines: 2000 }),
+      mkOutcome('a3', 'alpha', true, { diff_lines: 3000 }),
+      // Perfect beta size records in another repo and another work
+      // class must not leak into this request's 'standard'/'phantom'
+      // cohort.
+      mkOutcome('x1', 'beta', true, { diff_lines: 1, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { diff_lines: 1, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { diff_lines: 1, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { diff_lines: 1, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { diff_lines: 1, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { diff_lines: 1, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_diff_size_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', diff_lines_known: 0, diff_lines_mean: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking diff sizes', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { diff_lines: 100 }),
+      mkOutcome('a2', 'alpha', true, { diff_lines: 200 }),
+      mkOutcome('a3', 'alpha', true, { diff_lines: 300 }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });
