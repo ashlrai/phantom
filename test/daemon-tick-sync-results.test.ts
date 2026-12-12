@@ -36,6 +36,7 @@ const mocks = vi.hoisted(() => ({
   promptEvalSync: vi.fn(async () => ({ state: 'ok' })),
   judgePlaybookSync: vi.fn(async () => ({ state: 'read' })),
   experimentStamp: vi.fn(async () => ({ journalState: 'read', queueState: 'read', jobsState: 'read' })),
+  experimentRoutingApply: vi.fn(async (): Promise<Record<string, unknown>> => ({ state: 'applied', applied: false, journalState: 'read', queueState: 'read', readyState: 'missing', storeState: 'missing', storeCorrupt: false, attempts: 1 })),
   routeShadowSync: vi.fn(async () => ({ state: 'read' })),
   retroSweepSync: vi.fn(async () => ({ state: 'swept' })),
   evalPrsExport: vi.fn(async (): Promise<{ state: string; detail?: string }> => ({ state: 'written' })),
@@ -67,6 +68,7 @@ vi.mock('../src/core/router/tune-weights-sync.js', async (importOriginal) => ({ 
 vi.mock('../src/core/eval/prompt-eval-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/eval/prompt-eval-sync.js')>()), syncPromptArmEval: mocks.promptEvalSync }));
 vi.mock('../src/core/fleet/judge-playbook-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/fleet/judge-playbook-sync.js')>()), syncJudgePlaybookLessons: mocks.judgePlaybookSync }));
 vi.mock('../src/core/improve/experiment-stamp.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/improve/experiment-stamp.js')>()), syncExperimentStamps: mocks.experimentStamp }));
+vi.mock('../src/core/improve/experiment-routing-apply.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/improve/experiment-routing-apply.js')>()), syncExperimentRoutingPolicies: mocks.experimentRoutingApply }));
 vi.mock('../src/core/router/shadow-request-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/router/shadow-request-sync.js')>()), syncRouteShadowEvaluations: mocks.routeShadowSync }));
 vi.mock('../src/core/learn/retro/sweep-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/learn/retro/sweep-sync.js')>()), runRetroSweepSync: mocks.retroSweepSync }));
 vi.mock('../src/core/fleet/eval-prs-export.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/fleet/eval-prs-export.js')>()), exportEvalPrs: mocks.evalPrsExport }));
@@ -103,6 +105,7 @@ beforeEach(() => {
   mocks.promptEvalSync.mockResolvedValue({ state: 'ok' });
   mocks.judgePlaybookSync.mockResolvedValue({ state: 'read' });
   mocks.experimentStamp.mockResolvedValue({ journalState: 'read', queueState: 'read', jobsState: 'read' });
+  mocks.experimentRoutingApply.mockResolvedValue({ state: 'applied', applied: false, journalState: 'read', queueState: 'read', readyState: 'missing', storeState: 'missing', storeCorrupt: false, attempts: 1 });
   mocks.routeShadowSync.mockResolvedValue({ state: 'read' });
   mocks.retroSweepSync.mockResolvedValue({ state: 'swept' });
   mocks.evalPrsExport.mockResolvedValue({ state: 'written' });
@@ -183,6 +186,7 @@ it('keeps a healthy reported state settling ok', async () => {
   const promptEvalRows = (await readFile(promptEvalJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
   expect(promptEvalRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
   expect(await settled('experiment-stamp')).toMatchObject({ lastStatus: 'ok' });
+  expect(await settled('experiment-routing-apply')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('route-shadow-eval-sync')).toMatchObject({ lastStatus: 'ok' });
   // ...and the completed pass journaled its heartbeat row — the pass
   // verdict is recorded evidence, not silence.
@@ -260,6 +264,7 @@ it('records degraded when the remaining syncs report failure states', async () =
   mocks.routeShadowSync.mockResolvedValue({ state: 'deferred' });
   mocks.retroSweepSync.mockResolvedValue({ state: 'error' });
   mocks.experimentStamp.mockResolvedValue({ journalState: 'corrupt', queueState: 'not-read', jobsState: 'not-read' });
+  mocks.experimentRoutingApply.mockResolvedValue({ state: 'not-run', reason: 'no-routing-experiments', applied: false, journalState: 'corrupt', queueState: 'read', readyState: 'read', storeState: 'read', storeCorrupt: false, attempts: 1 });
   mocks.evalPrsExport.mockResolvedValue({ state: 'degraded', detail: 'one or more repo reads failed' });
   mocks.scorecard.mockReturnValue({ wrote: false, state: 'append-failed', failedWindows: ['30d'] });
 
@@ -291,6 +296,7 @@ it('records degraded when the remaining syncs report failure states', async () =
   const retroRows = (await readFile(retroJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
   expect(retroRows.at(-1)).toMatchObject({ state: 'error', signals: ['pass-error'] });
   expect(await settled('experiment-stamp')).toMatchObject({ lastStatus: 'degraded', lastError: 'experiment-stamp: journal=corrupt queue=not-read jobs=not-read' });
+  expect(await settled('experiment-routing-apply')).toMatchObject({ lastStatus: 'degraded', lastError: 'experiment-routing-apply: journal=corrupt queue=read ready=read' });
   // 'degraded'/'error' export reports are failures, not designed absences.
   expect(await settled('eval-prs-export')).toMatchObject({ lastStatus: 'degraded', lastError: 'one or more repo reads failed' });
   // ...and the journaled pass row carries the export-degraded signal.
@@ -311,6 +317,7 @@ it('records skipped when the remaining syncs report designed absences', async ()
   mocks.routeShadowSync.mockResolvedValue({ state: 'missing' });
   mocks.retroSweepSync.mockResolvedValue({ state: 'fresh' });
   mocks.experimentStamp.mockResolvedValue({ journalState: 'missing', queueState: 'not-read', jobsState: 'not-read' });
+  mocks.experimentRoutingApply.mockResolvedValue({ state: 'not-run', reason: 'no-routing-experiments', applied: false, journalState: 'missing', queueState: 'read', readyState: 'missing', storeState: 'missing', storeCorrupt: false, attempts: 0 });
   mocks.evalPrsExport.mockResolvedValue({ state: 'missing', detail: 'gh not available' });
 
   const result = await tickWithLedger();
@@ -330,6 +337,7 @@ it('records skipped when the remaining syncs report designed absences', async ()
   expect(await settled('route-shadow-eval-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'route-shadow-eval-sync: missing' });
   expect(await settled('retro-sweep-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'retro-sweep-sync: fresh' });
   expect(await settled('experiment-stamp')).toMatchObject({ lastStatus: 'skipped', lastError: 'experiment-stamp: journal missing' });
+  expect(await settled('experiment-routing-apply')).toMatchObject({ lastStatus: 'skipped', lastError: 'experiment-routing-apply: journal missing' });
   expect(await settled('eval-prs-export')).toMatchObject({ lastStatus: 'skipped', lastError: 'gh not available' });
   // 'fresh' (both windows inside the 24h interval) is a designed absence.
   expect(await settled('scorecard-snapshot')).toMatchObject({ lastStatus: 'skipped', lastError: 'scorecard-snapshot: fresh' });

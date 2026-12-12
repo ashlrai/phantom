@@ -498,6 +498,7 @@ const EXPERIMENT_USAGE = `Usage:
   phm improve experiment assign <id> (--task <taskId> | --tasks <task-ids.json>) [--json]
   phm improve experiment observe <id> [--runs-dir <dir>] [--json]
   phm improve experiment stamp [--apply] [--runs-dir <dir>] [--json]
+  phm improve experiment routing-apply [--apply] [--runs-dir <dir>] [--json]
   phm improve experiment policy put <doc.json> [--json]
   phm improve experiment policy list [--json]
   phm improve experiment policy get <digest> [--json]
@@ -562,6 +563,7 @@ async function experiment(args: string[]): Promise<number> {
     case 'assign': return experimentAssignCmd(rest);
     case 'observe': return experimentObserveCmd(rest);
     case 'stamp': return experimentStampCmd(rest);
+    case 'routing-apply': return experimentRoutingApplyCmd(rest);
     case 'policy': return experimentPolicyCmd(rest);
     default: return experimentUsageError(verb ? `unknown experiment verb: ${verb}` : undefined);
   }
@@ -866,6 +868,56 @@ async function experimentStampCmd(args: string[]): Promise<number> {
     }
     if (res.plan.edits.length > 20) console.log(`  … ${res.plan.edits.length - 20} more`);
     console.log(apply ? `applied=${res.applied} attempts=${res.attempts}` : 'dry run — pass --apply to stamp router-queue.md');
+  }
+  if (res.error !== undefined) console.error(`! ${res.error}`);
+  return res.error !== undefined || degraded ? 1 : 0;
+}
+
+/**
+ * Routing-kind dispatch consumer (src/core/improve/experiment-routing-apply.ts):
+ * the sibling of the prompt-kind fragment appender — every READY/CLAIMED
+ * router-queue line carrying ab=/arm= labels resolves its arm's
+ * policyDigest through the document store, and a kind:'routing' document
+ * declaring {"apply":"queue-attrs","attrs":{…}} rewrites the bounded
+ * tier=/preferred_lane= routing attrs on the queue envelope AND the
+ * matching ready.tsv rows dispatchd reads live. Read-only plan by
+ * default; --apply rewrites both files under ready.lock.
+ */
+async function experimentRoutingApplyCmd(args: string[]): Promise<number> {
+  const json = args.includes('--json');
+  const apply = args.includes('--apply');
+  const bad = rejectUnknownOptions(args, { flags: ['--apply', '--json'], values: ['--runs-dir'] });
+  if (bad) return experimentUsageError(bad.message);
+  const positional = experimentPositionals(args, ['--runs-dir']);
+  const runsDir = experimentFlagValue(args, '--runs-dir');
+  if (positional.length !== 0 || (runsDir !== undefined && runsDir.trim() === '')) {
+    return experimentUsageError('Usage: phm improve experiment routing-apply [--apply] [--runs-dir <dir>] [--json]');
+  }
+  const { syncExperimentRoutingPolicies } = await import('../core/improve/experiment-routing-apply.js');
+  const res = await syncExperimentRoutingPolicies({ apply, ...(runsDir !== undefined ? { runsDir } : {}) });
+  const degraded = ['corrupt', 'unreadable', 'not-file', 'too-large', 'error'].includes(res.journalState) ||
+    ['unreadable', 'not-file', 'too-large', 'error'].includes(res.queueState) ||
+    ['unreadable', 'not-file', 'too-large', 'error'].includes(res.readyState) ||
+    ['unreadable', 'not-file', 'too-large', 'error'].includes(res.storeState);
+  if (json) {
+    console.log(JSON.stringify(res, null, 2));
+    return res.error !== undefined || degraded ? 1 : 0;
+  }
+  console.log(`journal=${res.journalState} store=${res.storeState}${res.storeCorrupt ? ` corrupt=${res.storeCorrupt}` : ''} queue=${res.queueState} ready=${res.readyState}`);
+  if (res.plan === null) {
+    if (res.journalState === 'missing') console.log('no experiment journal — nothing to apply');
+    else if (res.journalState !== 'read') console.log(`journal ${res.journalState} — unverifiable exposure applies nothing`);
+    else if (res.reason === 'no-routing-experiments') console.log('no live routing experiments — nothing to apply');
+    else console.log(`queue=${res.queueState} — nothing to apply`);
+  } else {
+    const p = res.plan;
+    const skipped = Object.values(p.skipped).reduce((n, v) => n + v, 0);
+    console.log(`  live=${p.liveRoutingExperiments} labeled=${p.labeledLines} targets=${p.targets} compliant=${p.compliant} queueEdits=${p.queueEdits.length} readyEdits=${p.readyEdits.length}${p.readyRowsWithoutSpec ? ` spec-less=${p.readyRowsWithoutSpec}` : ''}${skipped ? ` skipped=${skipped}` : ''}${p.truncated ? ' (edit cap reached; rerun to continue)' : ''}`);
+    for (const e of p.edits.slice(0, 20)) {
+      console.log(`  ${e.jobId} -> ${e.experimentId} arm=${e.arm} queue=${e.queue ? 'y' : 'n'} readyRows=${e.readyRows}`);
+    }
+    if (p.edits.length > 20) console.log(`  … ${p.edits.length - 20} more`);
+    console.log(apply ? `applied=${res.applied} attempts=${res.attempts}` : 'dry run — pass --apply to rewrite queue attrs and ready rows');
   }
   if (res.error !== undefined) console.error(`! ${res.error}`);
   return res.error !== undefined || degraded ? 1 : 0;

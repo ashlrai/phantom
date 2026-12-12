@@ -158,9 +158,14 @@ content-addressed store (`policy-documents.ts`,
 `policyDigest` fields a canonical referent: `put` publishes a document
 and prints the digest a record or pointer pins, `resolve <id>` reports
 which arm policies a journaled experiment's digests actually resolve
-to. The store binds content to digest only — per-kind dispatch
-consumers that turn a resolved document into job behavior remain the
-open application work. The daemon uses the same
+to. The store binds content to digest only; per-kind dispatch
+consumers turn a resolved document into job behavior — the routing
+kind's is `experiment-routing-apply.ts` (`phm improve
+experiment routing-apply`, also a resident off-tick job), which rewrites the
+bounded `tier`/`preferred_lane` attrs a `{"apply":"queue-attrs"}`
+document names onto `ab=`/`arm=`-labeled queue lines and their
+`ready.tsv` rows. The remaining kinds' consumers are the open
+application work. The daemon uses the same
 guard, not shell wrappers around the CLI. Example private projection:
 
 ```json
