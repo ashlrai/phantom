@@ -229,7 +229,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   rights labelled `phantom`, evidence-backed proposals, the fleet's own
   outcome learning — recurring breakage, revert, dirty, fixup,
   empty-failure, launch-death, publish-death, pool-cap, provider-wall,
-  empty-cause, review-reject and low-merge
+  empty-cause, review-reject, ci-failure and low-merge
   patterns the
   jobs ledger and dispatch log already prove become items
   whose ids embed the stable `improve-<hash>` job id, so refreshes add only new

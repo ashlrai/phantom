@@ -23,7 +23,7 @@ export const OUTCOME_LEARNING_SCHEMA = 'routing.outcome-learning.v1' as const;
 /** Three failures is the smallest run that is more than a pair of coincidences. */
 const RECURRING_FAILURES = 3;
 
-export type ImprovementPattern = 'breakage' | 'revert' | 'dirty' | 'fixup' | 'empty-failure' | 'launch-death' | 'publish-death' | 'pool-cap' | 'provider-wall' | 'empty-cause' | 'review-reject' | 'low-merge';
+export type ImprovementPattern = 'breakage' | 'revert' | 'dirty' | 'fixup' | 'empty-failure' | 'launch-death' | 'publish-death' | 'pool-cap' | 'provider-wall' | 'empty-cause' | 'review-reject' | 'ci-failure' | 'low-merge';
 export type LearnedPriority = 'critical' | 'normal';
 export type LearnedAction = 'dispatch' | 'wait' | 'nowhere';
 
@@ -210,6 +210,23 @@ export interface OutcomeCellView {
   reviewRejectRate: number;
   /** wallDeaths over attempts; 0 when no attempt recorded one. */
   wallDeathRate: number;
+  /**
+   * Attempts whose verdict row's unambiguously claimed pull request
+   * carried a resolved merge-queue CI first-pass verdict — the same
+   * `foldMergeEventsCiFirstPass` rule the router outcome fold applies:
+   * a recorded check failure reads false, a clean `checks_passed`
+   * boundary on uncut evidence reads true, and absent, cut or
+   * unproven coverage records nothing. Evidence beside the failure
+   * counts, never the pooled seat score. Jobs-ledger only.
+   */
+  ciFirstPassKnown: number;
+  /**
+   * Of `ciFirstPassKnown`, the attempts whose pull request's checks
+   * passed first try with no recorded failure, retry or recut.
+   */
+  ciFirstPasses: number;
+  /** ciFirstPasses over ciFirstPassKnown; null when no verdict was recorded — unknown stays unknown. */
+  ciFirstPassRate: number | null;
   meanUsage: number;
   meanMinutesToMerge: number | null;
 }
@@ -423,6 +440,15 @@ interface OutcomeEvent {
    * `failureReasons` tally.
    */
   emptyCause?: string;
+  /**
+   * The attempt's verdict row's unambiguously claimed pull request
+   * carried a resolved merge-queue CI first-pass verdict — true when
+   * the recorded checks passed first try, false when a check failure
+   * was observed. Set only through the caller-supplied `ciFirstPass`
+   * join; jobs-ledger only; counted in the cell's
+   * `ciFirstPassKnown`/`ciFirstPasses`.
+   */
+  ciFirstPass?: boolean;
 }
 
 type ParsedEvent = AssignEvent | OutcomeEvent;
@@ -469,7 +495,8 @@ const PATTERN_ORDER: Readonly<Record<ImprovementPattern, number>> = {
   'provider-wall': 8,
   'empty-cause': 9,
   'review-reject': 10,
-  'low-merge': 11,
+  'ci-failure': 11,
+  'low-merge': 12,
 };
 
 function ident(value: unknown): value is string {
@@ -642,7 +669,7 @@ function blankCell(resource: string, model: string, jobType: string, repo: strin
     usage: 0, usageAllowance: 0, usageAllowanceKnown: 0, mergeMinutes: 0, timedMerges: 0, usageAttempts: 0,
     mergeRate: 0, goodMergeRate: 0, breakageRate: 0, dirtyRate: 0, fixupRate: 0,
     emptyFailureRate: 0, launchDeathRate: 0, publishDeathRate: 0, poolCapRate: 0, reviewRejectRate: 0,
-    wallDeathRate: 0,
+    wallDeathRate: 0, ciFirstPassKnown: 0, ciFirstPasses: 0, ciFirstPassRate: null,
     meanUsage: 0, meanMinutesToMerge: null,
   };
 }
@@ -691,6 +718,7 @@ function publish(cell: Cell): OutcomeCellView {
     poolCapRate: attempts > 0 ? cell.poolCaps / attempts : 0,
     reviewRejectRate: attempts > 0 ? cell.reviewRejects / attempts : 0,
     wallDeathRate: attempts > 0 ? cell.wallDeaths / attempts : 0,
+    ciFirstPassRate: cell.ciFirstPassKnown > 0 ? cell.ciFirstPasses / cell.ciFirstPassKnown : null,
     meanUsage: attempts > 0 ? cell.usage / attempts : 0,
     meanMinutesToMerge: timedMerges > 0 ? mergeMinutes / timedMerges : null,
   };
@@ -814,6 +842,15 @@ function fold(events: readonly ParsedEvent[], malformed: number, censor?: Censor
     // deliberately skips.
     if (event.emptyCause !== undefined) {
       cell.failureReasonCounts.set(event.emptyCause, (cell.failureReasonCounts.get(event.emptyCause) ?? 0) + 1);
+    }
+    // A resolved merge-queue CI verdict is additive evidence like the
+    // named-cause flags: the attempt keeps its state while the cell's
+    // known/passed tallies record whether its pull request's checks
+    // went green on the first try — verdicts the merge-queue friction
+    // flags cannot see (unrelated check failures, clean passes).
+    if (event.ciFirstPass !== undefined) {
+      cell.ciFirstPassKnown += 1;
+      if (event.ciFirstPass) cell.ciFirstPasses += 1;
     }
     if (!Number.isSafeInteger(cell.attempts) || !Number.isFinite(cell.usage)) {
       malformed += 1;
@@ -1252,6 +1289,7 @@ function parseJobsLedgerEvents(
   breakagePrKeys?: ReadonlySet<string> | null,
   emptyTags?: ReadonlyMap<string, string> | null,
   reviewRejects?: ReadonlyMap<string, number> | null,
+  ciFirstPass?: ReadonlyMap<string, boolean> | null,
 ): { events: ParsedEvent[]; malformed: number } {
   const events: ParsedEvent[] = [];
   let malformed = 0;
@@ -1325,6 +1363,7 @@ function parseJobsLedgerEvents(
     || (mergeQueue !== undefined && mergeQueue !== null && mergeQueue.size > 0)
     || (breakagePrKeys !== undefined && breakagePrKeys !== null && breakagePrKeys.size > 0)
     || (reviewRejects !== undefined && reviewRejects !== null && reviewRejects.size > 0)
+    || (ciFirstPass !== undefined && ciFirstPass !== null && ciFirstPass.size > 0)
     ? prUrlClaims(lines)
     : null;
   // Newest ledger line carrying positive revert evidence per job id. Every
@@ -1575,11 +1614,20 @@ function parseJobsLedgerEvents(
     let mergeFixup = false;
     let brokeMain = false;
     let reviewReject = false;
+    let ciVerdict: boolean | undefined;
     if (urlToJob !== null) {
       const verdictUrl = rowPrUrl(row);
       if (verdictUrl !== null && urlToJob.get(verdictUrl) === job) {
         const key = pullRequestKey(verdictUrl);
         if (key !== null) {
+          // The merge queue's own recorded CI verdict for this pull
+          // request — resolved upstream by foldMergeEventsCiFirstPass
+          // under the same unambiguous-claim rule the friction flags
+          // follow, so a contested or foreign claim never borrows it.
+          // State-independent like the friction flags: a merged,
+          // closed or reverted attempt's pull request went through the
+          // same recorded checks.
+          ciVerdict = ciFirstPass?.get(key);
           prReverted = revertedPrKeys?.has(key) === true;
           // Breakage is a property of a merge: only a MERGED verdict can
           // carry it, so a CLOSED row whose URL happens to name a recorded
@@ -1624,6 +1672,7 @@ function parseJobsLedgerEvents(
       minutes, breakage: brokeMain ? 1 : 0,
       mergeDirty, mergeFixup,
       ...(reviewReject ? { reviewReject: true } : {}),
+      ...(ciVerdict !== undefined ? { ciFirstPass: ciVerdict } : {}),
     };
     events.push(verdict);
     trackWallCandidate(verdict);
@@ -1772,6 +1821,27 @@ function parseJobsLedgerEvents(
  * that landed after review iteration is not a failure), and
  * approve/failed/skipped newest verdicts are absent from the map
  * upstream. Absent, empty or unmatched evidence changes nothing.
+ *
+ * `ciFirstPass` is the optional per-PR resolved CI verdict map
+ * (`owner/repo#n` → boolean) `foldMergeEventsCiFirstPass` produces
+ * from `metrics/merge-events.jsonl` — the merge queue's own record of
+ * each watched pull request's check observations, the same verdict the
+ * router outcome fold applies to `outcome.ci_first_pass`. Only
+ * resolved verdicts appear upstream: a recorded check failure reads
+ * false, a clean `checks_passed` boundary on uncut, retry-free,
+ * recut-free coverage reads true, and absent, truncated or unproven
+ * coverage has no entry — unknown stays unknown. A verdict whose own
+ * PR URL is unambiguously claimed by its job resolves with the
+ * attempt's `ciFirstPass` flag regardless of merge state — merged,
+ * closed and reverted attempts' pull requests all went through the
+ * same recorded checks — counted in the cell's `ciFirstPassKnown` and
+ * `ciFirstPasses` tallies and read by the `ci-failure` improvement
+ * pattern when recorded first-pass failures recur. Verdicts the
+ * merge-queue friction flags cannot see join here: unrelated check
+ * failures count a failed first pass, and clean passes give the cell
+ * its only positive CI evidence. Absent, empty or unmatched evidence
+ * changes nothing — `ciFirstPassRate` stays null, never a zeroed
+ * guess.
  */
 export function learnFleetOutcomes(
   dispatchLog: string | null,
@@ -1782,13 +1852,14 @@ export function learnFleetOutcomes(
   breakagePrKeys?: ReadonlySet<string> | null,
   emptyTags?: ReadonlyMap<string, string> | null,
   reviewRejects?: ReadonlyMap<string, number> | null,
+  ciFirstPass?: ReadonlyMap<string, boolean> | null,
 ): OutcomeLearning {
   const dispatch = dispatchLog === null
     ? { events: [] as ParsedEvent[], malformed: 0 }
     : parseEvents(dispatchLog);
   const ledger = jobsLedger === null
     ? { events: [] as ParsedEvent[], malformed: 0 }
-    : parseJobsLedgerEvents(jobsLedger, revertedPrKeys, mergeQueue, breakagePrKeys, emptyTags, reviewRejects);
+    : parseJobsLedgerEvents(jobsLedger, revertedPrKeys, mergeQueue, breakagePrKeys, emptyTags, reviewRejects, ciFirstPass);
   return fold([...dispatch.events, ...ledger.events], dispatch.malformed + ledger.malformed, censor);
 }
 
@@ -1873,6 +1944,10 @@ function patternRate(cell: OutcomeCellView, pattern: ImprovementPattern): number
       return cause !== null && cell.attempts > 0 ? cause.count / cell.attempts : 0;
     }
     case 'review-reject': return cell.reviewRejectRate;
+    case 'ci-failure':
+      return cell.ciFirstPassKnown > 0
+        ? (cell.ciFirstPassKnown - cell.ciFirstPasses) / cell.ciFirstPassKnown
+        : 0;
     case 'low-merge': return 1 - cell.goodMergeRate;
     default: {
       const neverPattern: never = pattern;
@@ -1950,6 +2025,13 @@ function patternCopy(cell: OutcomeCellView, pattern: ImprovementPattern): { titl
         title: `Stop the review-rejected closes from ${who} on ${where}`,
         task: `${who} closed ${cell.reviewRejects} of ${cell.attempts} ${where} unmerged after the fleet's recorded cross-review verdict rejected the pull request — each named pull request drew independent rejection and then closed without merging. Find what those jobs changed that review keeps refusing — the prompt's scope or test bar, a repo convention the brief never states, or a systematic mismatch between the ask and the diff — and add the check that catches it before the pull request opens.`,
       };
+    case 'ci-failure': {
+      const fails = cell.ciFirstPassKnown - cell.ciFirstPasses;
+      return {
+        title: `Stop the first-pass CI failures from ${who} on ${where}`,
+        task: `${who} recorded ${fails} of ${cell.ciFirstPassKnown} ${where} pull requests whose merge-queue checks went red at least once — the merge queue's own check observations, including failures on pull requests that never merged. Find what those jobs changed that CI keeps catching after the fact — a missing local check, a repo convention the brief never states, or work that only fails under the real pipeline — and add the check that catches it before the pull request opens.`,
+      };
+    }
     case 'low-merge':
       return {
         title: `Raise the merge rate of ${who} on ${where}`,
@@ -1977,6 +2059,7 @@ function recurringPatterns(cell: OutcomeCellView): ImprovementPattern[] {
   const emptyCause = dominantEmptyCause(cell);
   if (emptyCause !== null && emptyCause.count >= RECURRING_FAILURES) patterns.push('empty-cause');
   if (cell.reviewRejects >= RECURRING_FAILURES) patterns.push('review-reject');
+  if (cell.ciFirstPassKnown - cell.ciFirstPasses >= RECURRING_FAILURES) patterns.push('ci-failure');
   if (failures >= RECURRING_FAILURES && cell.goodMerges * 2 < cell.attempts) patterns.push('low-merge');
   return patterns;
 }
@@ -2037,6 +2120,8 @@ function evidenceFor(learning: OutcomeLearning, resource: string, model: string,
     sum.emptyNoops += cell.emptyNoops;
     sum.reviewRejects += cell.reviewRejects;
     sum.wallDeaths += cell.wallDeaths;
+    sum.ciFirstPassKnown += cell.ciFirstPassKnown;
+    sum.ciFirstPasses += cell.ciFirstPasses;
     for (const { cause, count } of cell.wallCauses ?? []) {
       sum.wallCauseCounts.set(cause, (sum.wallCauseCounts.get(cause) ?? 0) + count);
     }
@@ -2417,6 +2502,7 @@ function cellSentence(cell: OutcomeCellView): string {
     ...(cell.emptyNoops > 0 ? [`${cell.emptyNoops} recorded no-op`] : []),
     ...(cell.wallDeaths > 0 ? [`${cell.wallDeaths} provider-walled`] : []),
     ...(cell.reviewRejects > 0 ? [`${cell.reviewRejects} review-rejected`] : []),
+    ...(cell.ciFirstPassKnown - cell.ciFirstPasses > 0 ? [`${cell.ciFirstPassKnown - cell.ciFirstPasses} CI-red`] : []),
   ];
   return `${resourceWords(cell.resource)} (${modelWords(cell.model)}) on ${cell.repo} ${cell.jobType} jobs: `
     + `${Math.round(cell.mergeRate * 100)}% merge, ${time}, usage ${formatUsage(cell.meanUsage)}, `

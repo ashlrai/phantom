@@ -265,11 +265,14 @@ describe('fleet outcome-learning items', () => {
       JSON.stringify({ repo: 'ashlrai/phantom', pr, type: 'check_observed', conclusion: 'failure', required: true, at: FTS }),
     ]).join('\n') + '\n';
 
-  it('turns recurring merge-queue friction into dirty and fixup backlog items', async () => {
+  it('turns recurring merge-queue friction into dirty, fixup and ci-failure backlog items', async () => {
     const ledgerPath = fleetFile('.ashlr-runs/metrics/jobs.jsonl', frictionLedger());
     const mergePath = fleetFile('.ashlr-runs/metrics/merge-events.jsonl', frictionEvents());
     const items = await fleetLearningBacklogItems({ repo: 'ashlrai/phantom', ledgerPath, mergeEventsPath: mergePath });
-    expect(items.map((i) => i.area)).toEqual(['fleet-dirty', 'fleet-fixup']);
+    // The same recorded check failures that feed fixup also resolve each
+    // PR's ciFirstPass verdict false — three recurring first-pass CI
+    // failures surface as their own named item beside the friction pair.
+    expect(items.map((i) => i.area)).toEqual(['fleet-dirty', 'fleet-fixup', 'fleet-ci-failure']);
     for (const item of items) {
       expect(item.id).toMatch(/^fleet-learn-improve-[0-9a-f]{8}$/);
       expect(validBacklogItem(item)).not.toBeNull();
@@ -277,6 +280,25 @@ describe('fleet outcome-learning items', () => {
     }
     expect(items[0]!.prompt).toContain('dirty or merge-conflicted pull requests');
     expect(items[1]!.prompt).toContain('needed a fix-up');
+    expect(items[2]!.prompt).toContain('merge-queue checks');
+  });
+
+  it('turns recurring unrelated check failures into a ci-failure item the friction flags cannot see', async () => {
+    // Non-required check failures never feed the fixup pattern (only
+    // required-check failures and failed retries do) and no conflicts or
+    // recuts feed dirty — yet each PR's resolved ciFirstPass verdict is
+    // false, so the ci-failure pattern is the only item that can name
+    // the recurring red CI.
+    const ledgerPath = fleetFile('.ashlr-runs/metrics/jobs.jsonl', frictionLedger());
+    const mergePath = fleetFile('.ashlr-runs/metrics/merge-events.jsonl',
+      [201, 202, 203].flatMap((pr) => [
+        JSON.stringify({ repo: 'ashlrai/phantom', pr, type: 'check_observed', conclusion: 'failure', required: false, at: FTS }),
+        JSON.stringify({ repo: 'ashlrai/phantom', pr, type: 'checks_passed', at: FTS }),
+      ]).join('\n') + '\n');
+    const items = await fleetLearningBacklogItems({ repo: 'ashlrai/phantom', ledgerPath, mergeEventsPath: mergePath });
+    expect(items.map((i) => i.area)).toEqual(['fleet-ci-failure']);
+    expect(items[0]!.prompt).toContain('merge-queue checks');
+    expect(items[0]!.prompt).toContain('3 of 3');
   });
 
   it('emits no friction items when the merge-events ledger is absent or unreadable', async () => {

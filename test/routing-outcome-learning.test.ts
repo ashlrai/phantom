@@ -1358,6 +1358,115 @@ describe('outcome learning', () => {
       expect(view.cells[0]!.reviewRejectRate).toBeCloseTo(1);
     });
 
+    it('joins resolved merge-queue CI verdicts through each verdict\'s own PR claim', () => {
+      const ledger = [
+        // J-C1 merged pull/401 — a recorded first-pass success.
+        JSON.stringify({ event: 'launch', job: 'J-C1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-C1', prUrl: 'https://github.com/ashlrai/phantom/pull/401', outcome: 'MERGED', mergedAt: '2026-11-01T01:00:00+00:00', ts: '2026-11-01T01:01:00+00:00' }),
+        // J-C2 merged pull/402 — a recorded check failure: CI was red.
+        JSON.stringify({ event: 'launch', job: 'J-C2', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-C2', prUrl: 'https://github.com/ashlrai/phantom/pull/402', outcome: 'MERGED', mergedAt: '2026-11-01T03:00:00+00:00', ts: '2026-11-01T03:01:00+00:00' }),
+        // J-C3 closed pull/403 unmerged — CI evidence is state-independent:
+        // the closed attempt's pull request still went through checks.
+        JSON.stringify({ event: 'launch', job: 'J-C3', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T04:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-C3', prUrl: 'https://github.com/ashlrai/phantom/pull/403', outcome: 'CLOSED', closedAt: '2026-11-01T04:30:00+00:00', ts: '2026-11-01T04:31:00+00:00' }),
+        // J-C4 and J-C5 both claim pull/404 — a contested claim never
+        // joins the PR's failed verdict to either attempt.
+        JSON.stringify({ event: 'launch', job: 'J-C4', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T05:00:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: 'J-C5', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T05:30:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-C4', prUrl: 'https://github.com/ashlrai/phantom/pull/404', outcome: 'MERGED', mergedAt: '2026-11-01T06:00:00+00:00', ts: '2026-11-01T06:01:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-C5', prUrl: 'https://github.com/ashlrai/phantom/pull/404', outcome: 'CLOSED', closedAt: '2026-11-01T06:30:00+00:00', ts: '2026-11-01T06:31:00+00:00' }),
+        // J-C6 merged pull/406 — merge-events coverage exists for other
+        // PRs but this one is unproven: no entry, never a guessed verdict.
+        JSON.stringify({ event: 'launch', job: 'J-C6', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T07:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-C6', prUrl: 'https://github.com/ashlrai/phantom/pull/406', outcome: 'MERGED', mergedAt: '2026-11-01T08:00:00+00:00', ts: '2026-11-01T08:01:00+00:00' }),
+      ].join('\n');
+      const ci = new Map<string, boolean>([
+        ['ashlrai/phantom#401', true],
+        ['ashlrai/phantom#402', false],
+        ['ashlrai/phantom#403', false],
+        ['ashlrai/phantom#404', false],
+        ['ashlrai/phantom#405', true],
+      ]);
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, undefined, undefined, undefined, undefined, undefined, ci));
+      expect(view.finished).toBe(6);
+      expect(view.malformed).toBe(0);
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      // Three resolved verdicts joined — one pass, two failures — and the
+      // contested pull/404 claim plus the uncovered pull/406 join nothing.
+      expect(cell).toMatchObject({ attempts: 6, merges: 4, ciFirstPassKnown: 3, ciFirstPasses: 1, censored: 0 });
+      expect(cell?.ciFirstPassRate).toBeCloseTo(1 / 3);
+      // Without the join the same ledger records no CI evidence at all.
+      const plain = outcomeLearningView(learnFleetOutcomes(null, ledger));
+      expect(plain.cells.find((c) => c.resource === 'devin' && c.jobType === 'work'))
+        .toMatchObject({ attempts: 6, ciFirstPassKnown: 0, ciFirstPasses: 0 });
+      expect(plain.cells[0]?.ciFirstPassRate).toBeNull();
+      const empty = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, undefined, undefined, undefined, undefined, undefined, new Map()));
+      expect(empty.cells.find((c) => c.resource === 'devin' && c.jobType === 'work'))
+        .toMatchObject({ attempts: 6, ciFirstPassKnown: 0, ciFirstPassRate: null });
+    });
+
+    it('surfaces recurring first-pass CI failures as a ci-failure improvement job', () => {
+      const ledger = [
+        // Three merged pull requests whose recorded checks went red, beside
+        // one clean first pass: ciFirstPass names the recurring cause the
+        // merge-rate posterior cannot see — every attempt still merged.
+        ...[1, 2, 3].flatMap((n) => [
+          JSON.stringify({ event: 'launch', job: `J-G${n}`, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: `2026-11-01T0${n}:00:00+00:00` }),
+          JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: `J-G${n}`, prUrl: `https://github.com/ashlrai/phantom/pull/${301 + n}`, outcome: 'MERGED', mergedAt: `2026-11-01T0${n}:30:00+00:00`, ts: `2026-11-01T0${n}:31:00+00:00` }),
+        ]),
+        JSON.stringify({ event: 'launch', job: 'J-G4', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T04:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-G4', prUrl: 'https://github.com/ashlrai/phantom/pull/305', outcome: 'MERGED', mergedAt: '2026-11-01T04:30:00+00:00', ts: '2026-11-01T04:31:00+00:00' }),
+      ].join('\n');
+      const ci = new Map<string, boolean>([
+        ['ashlrai/phantom#302', false],
+        ['ashlrai/phantom#303', false],
+        ['ashlrai/phantom#304', false],
+        ['ashlrai/phantom#305', true],
+      ]);
+      const view = outcomeLearningView(learnFleetOutcomes(null, ledger, undefined, undefined, undefined, undefined, undefined, undefined, ci));
+      const cell = view.cells.find((c) => c.resource === 'devin' && c.jobType === 'work');
+      expect(cell).toMatchObject({ attempts: 4, merges: 4, goodMerges: 4, ciFirstPassKnown: 4, ciFirstPasses: 1 });
+      expect(cell?.ciFirstPassRate).toBeCloseTo(0.25);
+      const job = view.improvementJobs.find((j) => j.pattern === 'ci-failure');
+      expect(job).toMatchObject({
+        pattern: 'ci-failure', resource: 'devin', model: 'swe-2-max', jobType: 'work', repo: 'phantom', attempts: 4,
+      });
+      expect(job?.rate).toBeCloseTo(0.75);
+      expect(job?.title).toContain('first-pass CI');
+      expect(job?.task).toContain('merge-queue checks');
+      // The merges still count: CI evidence feeds improvement jobs, never
+      // the merge-rate posterior routing samples.
+      expect(cell?.mergeRate).toBe(1);
+      expect(cell?.goodMergeRate).toBe(1);
+    });
+
+    it('folds merge-queue CI verdicts into the view through --merge-events', async () => {
+      home = mkdtempSync(join(tmpdir(), 'outcome-cifirst-'));
+      const ledgerPath = join(home, 'jobs.jsonl');
+      writeFileSync(ledgerPath, [
+        JSON.stringify({ event: 'launch', job: 'J-I1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-I1', prUrl: 'https://github.com/ashlrai/phantom/pull/501', outcome: 'MERGED', mergedAt: '2026-11-01T01:00:00+00:00', ts: '2026-11-01T01:01:00+00:00' }),
+        JSON.stringify({ event: 'launch', job: 'J-I2', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T02:00:00+00:00' }),
+        JSON.stringify({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: 'J-I2', prUrl: 'https://github.com/ashlrai/phantom/pull/502', outcome: 'MERGED', mergedAt: '2026-11-01T03:00:00+00:00', ts: '2026-11-01T03:01:00+00:00' }),
+      ].join('\n'));
+      const mergePath = join(home, 'merge-events.jsonl');
+      writeFileSync(mergePath, [
+        // pull/501 recorded a check failure: CI was red at least once.
+        JSON.stringify({ repo: 'ashlrai/phantom', pr: 501, type: 'check_observed', conclusion: 'failure', required: false, at: '2026-11-01T00:20:00+00:00' }),
+        JSON.stringify({ repo: 'ashlrai/phantom', pr: 501, type: 'checks_passed', at: '2026-11-01T00:40:00+00:00' }),
+        // pull/502's clean checks_passed boundary with no failures, retries
+        // or recuts is the recorded first-pass success.
+        JSON.stringify({ repo: 'ashlrai/phantom', pr: 502, type: 'checks_passed', at: '2026-11-01T02:20:00+00:00' }),
+      ].join('\n') + '\n');
+      const res = await run(['--ledger', ledgerPath, '--merge-events', mergePath, '--json']);
+      expect(res.code).toBe(0);
+      const view = JSON.parse(res.out) as { cells: Array<{ resource?: string; ciFirstPassKnown?: number; ciFirstPasses?: number; ciFirstPassRate?: number | null }> };
+      expect(view.cells).toHaveLength(1);
+      expect(view.cells[0]).toMatchObject({ resource: 'devin', ciFirstPassKnown: 2, ciFirstPasses: 1 });
+      expect(view.cells[0]!.ciFirstPassRate).toBeCloseTo(0.5);
+    });
+
     it('counts recorded provider-wall deaths as named cell evidence', () => {
       const launch = (job: string, ts: string) =>
         JSON.stringify({ event: 'launch', job, repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts });
