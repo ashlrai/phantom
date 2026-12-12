@@ -22,6 +22,9 @@ import {
   readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE, type LedgerReadState,
   type LedgerTailRead, type LedgerTailState,
 } from '../router/outcomes.js';
+import {
+  MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE,
+} from '../improve/merge-bisect-backlog.js';
 import type { SkillNudgeSourceName, SkillNudgeSourceRead } from './skill-nudge-sources.js';
 
 /** The source contract lives in skill-nudge-sources.ts — a leaf module so discovery feeds can name the sources without this module's graph; re-exported here for consumers. */
@@ -29,7 +32,17 @@ export { SKILL_NUDGE_SOURCE_NAMES } from './skill-nudge-sources.js';
 export type { SkillNudgeSourceName, SkillNudgeSourceRead } from './skill-nudge-sources.js';
 
 export type SkillNudgeJob = Pick<MetricsJob,
-  'id' | 'lane' | 'outcome' | 'reverted' | 'retries' | 'recuts' | 'failureClass'>;
+  'id' | 'lane' | 'outcome' | 'reverted' | 'retries' | 'recuts' | 'failureClass'> & {
+  /**
+   * Recorded red-master breakage on the standing merged verdict's PR —
+   * the merge is journaled as having broken the default branch, the
+   * post-merge failure mode the reverted flag cannot see (the same
+   * `breakage` evidence outcome-learning counts). Absent unless proven;
+   * a merged job can carry it beside `reverted` when the incident was
+   * later undone too.
+   */
+  brokeMaster?: boolean;
+};
 
 const validId = (value: string): boolean => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value);
 const positiveCount = (value: number | undefined): boolean =>
@@ -38,7 +51,9 @@ const positiveCount = (value: number | undefined): boolean =>
 /**
  * Input order is oldest first. Duplicate job ids count once; conflicting rows
  * are ignored. A recurring class needs three distinct failed jobs before
- * a successful recovery. Only merged, non-reverted jobs seed drafts.
+ * a successful recovery. Only merged, non-reverted, unbroken jobs seed
+ * drafts — a merge the revert ledger or the red-master journal recorded
+ * as not holding is not evidence the recovery worked.
  */
 export function draftSkillNudges(jobs: readonly SkillNudgeJob[], ts: string): SkillCard[] {
   const byId = new Map<string, SkillNudgeJob>();
@@ -59,7 +74,7 @@ export function draftSkillNudges(jobs: readonly SkillNudgeJob[], ts: string): Sk
     const sources = seen.get(key) ?? [];
     if (failureClass && job.outcome === 'failed') sources.push(job.id);
     seen.set(key, sources);
-    if (job.outcome !== 'merged' || job.reverted === true) continue;
+    if (job.outcome !== 'merged' || job.reverted === true || job.brokeMaster === true) continue;
     const retry = positiveCount(job.retries), recut = positiveCount(job.recuts);
     if (!retry && !recut && !(failureClass && sources.length >= 3)) continue;
     const trigger = failureClass
@@ -205,6 +220,14 @@ export function nudgeSkillsFromJobs(jobs: readonly SkillNudgeJob[], ts = new Dat
 //     verdict row's pull URL is claimed by exactly that job and whose
 //     `owner/repo#n` key stands in the set, the unambiguous-claim join
 //     outcome-learning applies.
+//   - brokeMaster: the parallel join on the caller's red-master breakage
+//     keys (`breakagePrKeys`: the merge-bisect pipeline's recorded
+//     culprit_pr set from metrics/red-master.jsonl, folded by
+//     redMasterBreakageKeys). The same unambiguous claim marks the
+//     standing merged verdict `brokeMaster` — the merge is recorded as
+//     having broken the default branch whether it was later reverted or
+//     fixed forward, the post-merge failure mode `reverted` cannot see.
+//     Both flags discount the draft seed; they stay distinct evidence.
 //   - retries: dispatch attempts beyond the first (launch, batch_claim, and
 //     claim rows not flagged launch_dedupe — dedupe claims pair with their
 //     launch and are one attempt) plus launch_failed rows whose action is
@@ -280,14 +303,17 @@ function rowPrKeys(row: Record<string, unknown>): Set<string> {
 }
 
 /**
- * The standing revert-set join: a merged job whose standing verdict row's
+ * The standing key-set join: a merged job whose standing verdict row's
  * pull URL is claimed by exactly that job and whose `owner/repo#n` key
- * stands in the supplied set counts as reverted — git-history reverts the
- * jobs ledger never spelled still discount the draft. Absent, empty or
- * unmatched keys change nothing, and a contested or foreign claim never
- * resolves, the same rule outcome-learning applies.
+ * stands in the supplied set matches — the same unambiguous-claim rule
+ * outcome-learning applies to its revert and breakage joins. The revert
+ * set discounts the draft; the red-master breakage set marks the merge
+ * `brokeMaster` — git-history reverts and recorded default-branch
+ * breakage the jobs ledger never spelled are both evidence the merge
+ * did not hold. Absent, empty or unmatched keys change nothing, and a
+ * contested or foreign claim never resolves.
  */
-function standingReverted(
+function standingKeyJoin(
   id: string,
   acc: NudgeJobAccum,
   claims: ReadonlyMap<string, ReadonlySet<string>> | null,
@@ -473,17 +499,29 @@ function failureClassOf(row: Record<string, unknown>, event: string | null): str
  * ordered by each job's latest terminal outcome position (last ledger
  * position for unresolved jobs). Pure; never throws; malformed lines and
  * rows without a usable job id are ignored.
+ *
+ * `revertedPrKeys` is the caller's standing revert set (`owner/repo#n`
+ * keys, the same shape revertedPrKeys() and redMasterBreakageKeys()
+ * produce): a merged job whose standing verdict PR is claimed by exactly
+ * that job and stands in the set folds `reverted: true`. `breakagePrKeys`
+ * is the parallel red-master breakage set: the same unambiguous claim
+ * folds `brokeMaster: true` — the merge is recorded as having broken the
+ * default branch, evidence the revert set cannot see. Both joins are
+ * merged-verdict-only and absent, empty or unmatched keys change
+ * nothing.
  */
 export function skillNudgeJobsFromLedger(
   text: string, revertedPrKeys?: ReadonlySet<string> | null, nowMs = Date.now(),
+  breakagePrKeys?: ReadonlySet<string> | null,
 ): SkillNudgeJob[] {
   const jobs = new Map<string, NudgeJobAccum>();
   const recoveryReceipts = new Set<string>();
   // PR key -> claiming job ids, collected only when the caller supplied
-  // standing revert keys — the same unambiguous-claim evidence pass
+  // either standing key set — the same unambiguous-claim evidence pass
   // outcome-learning runs, so a contested or foreign PR never resolves.
-  const claims = revertedPrKeys === undefined || revertedPrKeys === null || revertedPrKeys.size === 0
-    ? null : new Map<string, Set<string>>();
+  const claims = [revertedPrKeys, breakagePrKeys]
+    .some((keys) => keys !== undefined && keys !== null && keys.size > 0)
+    ? new Map<string, Set<string>>() : null;
   let lineNo = 0;
   for (const line of text.split('\n')) {
     lineNo += 1;
@@ -604,12 +642,14 @@ export function skillNudgeJobsFromLedger(
       const retries = Math.max(0, evidence.attempts - 1) + evidence.retryReceipts;
       const reverted = acc.reverted
         || (acc.verdictPrKey !== null && acc.revertedPrKeys.has(acc.verdictPrKey))
-        || standingReverted(id, acc, claims, revertedPrKeys);
+        || standingKeyJoin(id, acc, claims, revertedPrKeys);
+      const brokeMaster = standingKeyJoin(id, acc, claims, breakagePrKeys);
       return {
         id,
         lane: evidence.lane ?? 'unknown',
         ...(acc.outcome !== undefined ? { outcome: acc.outcome } : {}),
         ...(reverted ? { reverted: true } : {}),
+        ...(brokeMaster ? { brokeMaster: true } : {}),
         ...(retries > 0 ? { retries } : {}),
         ...(evidence.recuts > 0 ? { recuts: evidence.recuts } : {}),
         ...(evidence.failureClass !== null ? { failureClass: evidence.failureClass } : {}),
@@ -637,6 +677,21 @@ export interface SkillNudgeSyncOptions {
    * nothing.
    */
   revertedPrKeys?: ReadonlySet<string> | null;
+  /**
+   * Standing red-master breakage keys (`owner/repo#n` culprit PRs from
+   * <runsDir>/metrics/red-master.jsonl, the same set
+   * redMasterBreakageKeys folds and learned-seat-evidence consumes). A
+   * merged job whose standing verdict row's pull URL is claimed by
+   * exactly that job and whose key stands in the set folds
+   * `brokeMaster: true` — recorded default-branch breakage the revert
+   * set cannot see, so the merge stops seeding drafts and the jobs
+   * tally stops counting it held. Unset reads the journal's bounded
+   * tail (MERGE_BISECT_TAIL_BYTES, the same bound the canonical fold
+   * applies); an explicit set uses it verbatim; explicit null or an
+   * unreadable/missing journal contributes nothing — recorded culprits
+   * are never guessed.
+   */
+  breakagePrKeys?: ReadonlySet<string> | null;
   now?: () => Date;
   signal?: AbortSignal;
 }
@@ -724,11 +779,26 @@ export async function syncSkillNudgesFromJobsLedger(
       readSource(opts.stopsText, () => readLedgerTail(join(runsDir, JOB_STOPS_LEDGER))),
       readSource(opts.ghostsText, () => readLedgerTail(join(runsDir, STUCK_JOBS_LEDGER))),
     ]);
+    // The red-master breakage join reads its own journal — the merge-bisect
+    // pipeline's recorded post-merge incidents — under the same bounded
+    // tail the canonical fold applies. Auxiliary join evidence like the
+    // standing revert keys: a dark journal contributes nothing, never a
+    // guessed set, and the read never fails the pass.
+    let breakageKeys = opts.breakagePrKeys;
+    if (breakageKeys === undefined) {
+      try {
+        const read = await readLedgerTail(join(runsDir, RED_MASTER_JOURNAL_RELATIVE), MERGE_BISECT_TAIL_BYTES);
+        breakageKeys = read.state === 'read' ? redMasterBreakageKeys(read.text) : null;
+      } catch {
+        breakageKeys = null;
+      }
+    }
     const synthesized = terminationOutcomeLedgerRows(jobs.text, eventsRead.text, stopsRead.text, ghostsRead.text, nowMs);
     const folded = skillNudgeJobsFromLedger(
       synthesized === null ? jobs.text : `${synthesized}\n${jobs.text}`,
       opts.revertedPrKeys,
       nowMs,
+      breakageKeys,
     );
     const candidates = nudgeSkillsFromJobs(folded, now.toISOString());
     return {

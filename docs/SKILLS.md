@@ -62,8 +62,13 @@ supported URL field (`url`, `pr_url`, `prUrl`, `pr`, and `html_url`).
 Repository case and a trailing slash do not distinguish claims on the same
 PR. A verdict with links to multiple PRs cannot establish which PR was
 reverted, and each link still counts when checking whether another job
-uniquely claims that PR. A merged,
-non-reverted job that needed a retry, a
+uniquely claims that PR. A parallel breakage set (`breakagePrKeys` — the
+red-master journal's recorded culprit PRs, `metrics/red-master.jsonl`
+folded by `redMasterBreakageKeys` under both repository labels) joins the
+same way and marks the job `brokeMaster`: the merge is recorded as having
+broken the default branch, the post-merge failure mode a later revert
+cannot see. The marks stay distinct when a PR stands in both sets, and a
+merged, non-reverted, unbroken job that needed a retry, a
 recut, or recovered a failure class seen on three earlier failed jobs seeds
 one bounded draft card.
 Each draft lists up to 16 source job IDs and always includes the latest
@@ -299,10 +304,14 @@ The flag folds the same jobs-ledger tail the daemon's
 `skill-nudge` job reads (`<runs>/metrics/jobs.jsonl`, bounded to its
 newest bytes, `--runs-dir` overrides the runs dir) through the same
 `skillNudgeJobsFromLedger`, including the termination journals'
-synthesized outcome rows and the standing revert-set join. Each
+synthesized outcome rows, the standing revert-set join and the red-master
+breakage join (the same `metrics/red-master.jsonl` culprit set the daemon's
+sync reads). Each
 card that recorded source jobs receives a `jobs` tally: `cited` distinct
 ids, `resolved` terminal outcomes partitioned into `held` merges,
-`reverted` merges, `failed`, `empty` and `cancelled`, plus `pending`
+`reverted` merges, `brokeMaster` merges (merged, un-reverted and recorded
+as a red-master culprit — held-merge evidence that did not hold),
+`failed`, `empty` and `cancelled`, plus `pending`
 jobs with no terminal outcome yet and `unseen` ids the retained tail
 never saw — coverage, not failure, so `cited` always equals
 `resolved + pending + unseen`. The report's `jobsLedger` records the
@@ -350,8 +359,9 @@ dormant it is the only outcome evidence the corpus carries, so
 `phm improve discover` reads the same `readSkillJobsEvidence` fold and
 queues a priority-3 backlog item for `ashlrai/phantom` (same repository
 gate as the trajectory feed) when a live card revision's cited merge
-evidence has fully reverted — `held` at zero with at least one recorded
-`reverted` merge. Failed, empty and cancelled finishes are the drafting
+evidence has fully collapsed — `held` at zero with at least one recorded
+`reverted` or `brokeMaster` merge. Failed, empty and cancelled finishes
+are the drafting
 evidence itself and never count toward the bar; `pending` and `unseen`
 coverage is quoted in the item, never counted. Only the corpus's newest
 revision in a `candidate` or `verified` status qualifies, a non-`read`

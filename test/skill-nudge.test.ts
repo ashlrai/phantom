@@ -42,6 +42,7 @@ describe('shadow skill nudges', () => {
   it('ignores clean first passes, unresolved failures and reverted successes', () => {
     expect(draftSkillNudges([job('clean'), ...repeated.slice(0, 2)], ts)).toEqual([]);
     expect(draftSkillNudges([job('revert', { retries: 1, reverted: true })], ts)).toEqual([]);
+    expect(draftSkillNudges([job('broke', { retries: 1, brokeMaster: true })], ts)).toEqual([]);
   });
   it('learns from retries and recuts only after success', () => {
     expect(draftSkillNudges([job('retry', { retries: 1 }), job('recut', { recuts: 1 })], ts)).toHaveLength(2);

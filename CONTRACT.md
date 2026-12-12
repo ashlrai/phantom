@@ -10208,13 +10208,24 @@ read, distinct from 'missing' (no journal yet) and the degraded states.
 
 ## Recovery skill ledger fold
 
-`skillNudgeJobsFromLedger(text, revertedPrKeys?, nowMs?)` accepts an
-observation cutoff in Unix milliseconds, defaulting to the current time.
-Rows with a recognized receipt timestamp or effective merge or close timestamp
-after the cutoff are excluded from the fold and from PR claim attribution.
-Receipts at the cutoff are included. Exact replays of dated terminal
-receipts preserve the first occurrence's position and evidence snapshot.
-Undated receipts retain ledger order.
+`skillNudgeJobsFromLedger(text, revertedPrKeys?, nowMs?, breakagePrKeys?)`
+accepts an observation cutoff in Unix milliseconds, defaulting to the
+current time. Rows with a recognized receipt timestamp or effective merge
+or close timestamp after the cutoff are excluded from the fold and from PR
+claim attribution. Receipts at the cutoff are included. Exact replays of
+dated terminal receipts preserve the first occurrence's position and
+evidence snapshot. Undated receipts retain ledger order.
+
+The two optional key sets join a merged job's standing verdict PR through
+the same unambiguous-claim rule the outcome learners apply: a verdict row's
+pull URL claimed by exactly that job and canonicalizing to an
+`owner/repo#n` key in `revertedPrKeys` marks the job `reverted`, and the
+same claim against `breakagePrKeys` — the red-master journal's recorded
+culprit set — marks it `brokeMaster`, the merge recorded as having broken
+the default branch. Both marks are merged-verdict-only, stay distinct when
+a PR stands in both sets, and absent, empty or unmatched keys change
+nothing; a contested or foreign claim never resolves. Only merged,
+non-reverted, unbroken jobs seed drafts.
 
 A job's terminal outcome resolves from the phase fields first, then the
 verdict event names (`merged`/`closed`/`revert`/`reverted`), then the
