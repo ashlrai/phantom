@@ -1,0 +1,352 @@
+/**
+ * Agent-derived test-supply candidates → self-improvement backlog items.
+ *
+ * WHY THIS FEED. Phantom's regression-test supply is a DRIVER-3 seam:
+ * src/core/driver/test-supply.ts generateTestSupply mints
+ * RQ-TESTSUPPLY-<digest> P1 queue lines — batches of 4-8 missing test
+ * cases for one .test.* file — only from caller-supplied {repo, file,
+ * title} candidates. Exactly one machine producer exists:
+ * `phm fleet test-supply --emit-candidates` derives candidates from the
+ * checkout's own todo-mode vitest declarations. Every other evidence
+ * class the supply exists to cover — review findings, flake reports,
+ * coverage gaps an agent names — has no producer at all: an agent must
+ * derive each missing case from evidence it can name and append it to
+ * metrics/test-supply-candidates.jsonl (one test-supply-candidate.v1 row
+ * per line, src/core/driver/test-supply-candidates.ts), the journal the
+ * scheduled probe folds into its measured plan and
+ * `phm fleet test-supply --candidates-journal` merges into the reviewed
+ * plan. Until the first valid row lands, nothing tells an agent WHERE to
+ * point that derivation — the journal convention exists but no reader
+ * connects the fleet's own outcome evidence to it.
+ *
+ * The fleet already records exactly the evidence that says where
+ * regression coverage is thin: src/core/router/outcomes.ts folds
+ * metrics/jobs.jsonl into one router.outcome.v1 per job carrying `area`
+ * (the batch's recorded source-area label), `reverted` (merged then
+ * undone), `task_outcome` (the member's end-of-session word) and
+ * `failure_class` (the recorded failure classification). An area whose
+ * outcomes keep landing reverted, task-failed or failure-classed is
+ * where a missing regression test lets bad work hold — the highest-
+ * value place to derive candidates. testSupplyDeriveBacklogItems folds
+ * that evidence into discoverBacklog, so `phm improve discover` and the
+ * scheduler's autoDiscover queue the derivation prompt like every
+ * sibling evidence feed.
+ *
+ * This feed is deliberately the bootstrap half only. It fires while the
+ * candidates journal holds ZERO valid agent-derived rows — the clean,
+ * honest line between "no agent has fed the journal yet" and "the
+ * convention is established". The moment any valid row lands the feed
+ * retires permanently (the journal is append-only and never shrinks),
+ * because measuring "thin but nonzero" supply would need an arbitrary
+ * coverage threshold the evidence cannot support. It is also
+ * complementary to, not a twin of, testSupplyBacklogItems: that feed
+ * owns total supply dormancy (zero RQ-TESTSUPPLY- ids in the retained
+ * queue window); this one owns the producer gap — pointing agent
+ * derivation at the adverse outcome areas once the seam is understood.
+ *
+ * Honesty rules, same as every other backlog source:
+ *  - Read-only. metrics/jobs.jsonl is read through readRouterOutcomes'
+ *    own bounded no-follow tail; the candidates journal through
+ *    readTestSupplyCandidatesFile's stat-checked regular-file read; the
+ *    queue is never touched. Nothing is written and no network is used.
+ *  - Degraded evidence yields no items. A jobs ledger that is not
+ *    'read' is an unknown outcome set — never a guessed adverse cell.
+ *    A candidates journal that is 'unreadable', 'not-file' or
+ *    'too-large' cannot establish thinness, so the source stays quiet
+ *    rather than claiming a producer gap it cannot see; 'absent' is the
+ *    designed empty source and 'read' with zero valid rows is the same
+ *    gap stated explicitly.
+ *  - Recurring means recorded. An area names itself only at
+ *    TEST_SUPPLY_DERIVE_MIN_ADVERSE adverse outcomes inside the
+ *    retained window, and the unlabeled cohort (adverse outcomes whose
+ *    job carried no batch source-area label — solo work records none)
+ *    needs its own higher bar before it can stand without a "where".
+ *    One-off failures never queue a session.
+ *  - The recorded window is stated. The jobs ledger is read through a
+ *    bounded tail; when it truncates, the item says the census covers
+ *    the retained window only — a lower bound, not a full history.
+ *  - Adverse is a closed, recorded predicate — never inferred. An
+ *    outcome counts adverse only on `reverted === true` (merged then
+ *    undone), `task_outcome === 'failed'` (the member's recorded final
+ *    word), or a recorded `failure_class` on a job that did not merge
+ *    (a failed-then-recovered job is not adverse). `empty`, `merged:
+ *    false` and `ci_first_pass === false` are deliberately excluded:
+ *    empty finishes are usually healthy no-ops, closed-unmerged work is
+ *    often superseded rather than failed, and a failed first CI pass is
+ *    CI doing its job, not missing coverage.
+ *  - Emitted only for the fleet's own repository. The runs dir's
+ *    ledgers describe this install's phantom checkout — self-improvement
+ *    pointed at another repository never inherits evidence it cannot
+ *    attribute (the same fleetRepoName rule the sibling feeds apply).
+ *  - Dedup is downstream, keyed on the evidence. The item id hashes the
+ *    sorted qualifying area set (plus an unlabeled marker), so an
+ *    unchanged adverse picture re-derives the same id and
+ *    appendUserBacklogItems adds only what is new, while a materially
+ *    different area set mints a fresh prompt naming the current
+ *    evidence rather than re-asserting a stale one.
+ *  - The prompt keeps the evidence framing: counts are quoted only as
+ *    recorded, "unknown" stays unknown, and the brief tells the session
+ *    to derive candidates ONLY from evidence it can name — never
+ *    invented titles — with the usual no-change escape.
+ */
+import { createHash } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import type { CloudBacklogItem } from '../cloud/types.js';
+import { readRouterOutcomes, type RouterOutcome, type RouterOutcomeEvidenceRow } from '../router/outcomes.js';
+import {
+  readTestSupplyCandidatesFile,
+  TEST_SUPPLY_CANDIDATES_JOURNAL_RELATIVE,
+} from '../driver/test-supply-candidates.js';
+
+/** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
+const MAX_TITLE_CHARS = 200;
+/** The fleet's own repository label: the ledgers are this install's machinery, never another target's. */
+const FLEET_REPO_NAME = 'phantom';
+/**
+ * Per-area adverse bar: a source area names itself as a derivation
+ * target only with at least this many adverse outcomes inside the
+ * retained window — recurring evidence, so a single bad job or a
+ * one-off revert never queues a session.
+ */
+export const TEST_SUPPLY_DERIVE_MIN_ADVERSE = 2;
+/**
+ * Unlabeled-cohort bar: adverse outcomes whose job carried no batch
+ * source-area label (solo `claim` rows record none) can stand as a
+ * derivation signal only at this higher count — without an area the
+ * prompt cannot name a "where", so the evidence must be stronger.
+ */
+export const TEST_SUPPLY_DERIVE_UNLABELED_MIN = 3;
+/** Most adverse areas one item names, ranked by adverse count then area. */
+export const TEST_SUPPLY_DERIVE_MAX_AREAS = 6;
+
+const NO_CHANGE = 'If the candidates journal has since gained valid agent-derived rows (the feed retires on the first one), the adverse area picture has recovered on its own, the recorded adverse rows trace to a one-off incident the fleet already absorbed, the cause is owner-side state this repo does not own, or the evidence is noise the bars should have refused — report no-change and name the evidence.';
+
+/** The repository name both vocabularies record: the last path segment, lowercased. */
+function fleetRepoName(repo: string): string {
+  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
+}
+
+// ---------------------------------------------------------------------------
+// Adverse fold — the recorded predicate and per-area tallies
+// ---------------------------------------------------------------------------
+
+/**
+ * The mutually-exclusive adverse bucket an outcome lands in, or null.
+ * Priority order keeps the buckets non-overlapping so their sum equals
+ * the area's adverse count exactly: a merged-then-reverted outcome is
+ * 'reverted' even if it also recorded a failure word; a task_outcome of
+ * 'failed' outranks a bare failure_class; a failure_class counts only
+ * when the job did not merge (a failed-then-recovered job is not
+ * adverse). `empty`, `merged:false` and `ci_first_pass` never qualify —
+ * see the module header for why each is excluded.
+ */
+export type TestSupplyDeriveBucket = 'reverted' | 'task_failed' | 'failure_class';
+
+export function testSupplyDeriveBucket(o: RouterOutcome): TestSupplyDeriveBucket | null {
+  if (o.reverted === true) return 'reverted';
+  if (o.task_outcome === 'failed') return 'task_failed';
+  if (o.failure_class !== null && o.merged !== true) return 'failure_class';
+  return null;
+}
+
+/** One source area's recorded adverse tally inside the retained window. */
+export interface TestSupplyDeriveArea {
+  /** The batch's recorded source-area label (`src/<a>/<b>`, `<top>/<a>`, `test/<a>` or `family:<PFX>`). */
+  area: string;
+  /** Outcomes carrying this area label — the denominator context. */
+  jobs: number;
+  /** Outcomes landing an adverse bucket — reverted + task_failed + failure_class. */
+  adverse: number;
+  reverted: number;
+  taskFailed: number;
+  failureClass: number;
+}
+
+export interface TestSupplyDeriveFold {
+  /** Qualifying areas (adverse >= TEST_SUPPLY_DERIVE_MIN_ADVERSE), adverse-desc then area-asc, capped. */
+  areas: TestSupplyDeriveArea[];
+  /** Adverse outcomes whose job carried no area label — the unlabeled cohort. */
+  unlabeledAdverse: number;
+  /** Every adverse outcome in the window, labeled or not — context for the prompt. */
+  totalAdverse: number;
+  /** Labeled outcomes folded — context for the prompt. */
+  labeledJobs: number;
+}
+
+/**
+ * Pure fold: bucket each outcome's adverse signal and tally per recorded
+ * area. Outcomes with `area === null` join no cell (solo work records no
+ * label) but still count toward the unlabeled cohort when adverse.
+ */
+export function foldTestSupplyDeriveAreas(outcomes: readonly RouterOutcome[]): TestSupplyDeriveFold {
+  const cells = new Map<string, TestSupplyDeriveArea>();
+  let unlabeledAdverse = 0;
+  let totalAdverse = 0;
+  let labeledJobs = 0;
+  for (const o of outcomes) {
+    const bucket = testSupplyDeriveBucket(o);
+    if (bucket !== null) totalAdverse += 1;
+    const area = o.area;
+    if (area === null) {
+      if (bucket !== null) unlabeledAdverse += 1;
+      continue;
+    }
+    labeledJobs += 1;
+    let cell = cells.get(area);
+    if (cell === undefined) {
+      cell = { area, jobs: 0, adverse: 0, reverted: 0, taskFailed: 0, failureClass: 0 };
+      cells.set(area, cell);
+    }
+    cell.jobs += 1;
+    if (bucket === 'reverted') { cell.adverse += 1; cell.reverted += 1; }
+    else if (bucket === 'task_failed') { cell.adverse += 1; cell.taskFailed += 1; }
+    else if (bucket === 'failure_class') { cell.adverse += 1; cell.failureClass += 1; }
+  }
+  const areas = [...cells.values()]
+    .filter((c) => c.adverse >= TEST_SUPPLY_DERIVE_MIN_ADVERSE)
+    .sort((a, b) => b.adverse - a.adverse || a.area.localeCompare(b.area))
+    .slice(0, TEST_SUPPLY_DERIVE_MAX_AREAS);
+  return { areas, unlabeledAdverse, totalAdverse, labeledJobs };
+}
+
+// ---------------------------------------------------------------------------
+// Item
+// ---------------------------------------------------------------------------
+
+const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
+
+/**
+ * The item id hashes the sorted qualifying-area set plus an unlabeled
+ * marker — count-independent, so an unchanged adverse picture re-derives
+ * the same id (dedup) while a materially different set mints a fresh
+ * prompt. When only the unlabeled cohort qualifies the signature is the
+ * marker alone.
+ */
+function deriveItemId(areas: readonly TestSupplyDeriveArea[], unlabeledQualifies: boolean): string {
+  const names = areas.map((a) => a.area).sort();
+  if (unlabeledQualifies) names.push('*unlabeled*');
+  return `test-supply-derive-${sha(names.join('|'))}`;
+}
+
+function areaLine(cell: TestSupplyDeriveArea): string {
+  return `- ${cell.area}: adverse=${cell.adverse} of ${cell.jobs} labeled outcome(s) (reverted=${cell.reverted}, task_failed=${cell.taskFailed}, failure_class=${cell.failureClass})`;
+}
+
+function derivePrompt(fold: TestSupplyDeriveFold, journalIgnored: number, truncated: boolean): string {
+  const lines: string[] = [];
+  lines.push('Phantom\'s regression-test supply has an agent-producer gap the fleet\'s own outcome evidence can close. src/core/driver/test-supply.ts generateTestSupply mints RQ-TESTSUPPLY-<digest> P1 lines only from caller-supplied {repo, file, title} candidates; the one machine producer, `phm fleet test-supply --emit-candidates`, covers only the checkout\'s todo-mode vitest declarations. Every other evidence class — review findings, flake reports, coverage gaps an agent names — must be derived into metrics/test-supply-candidates.jsonl, one test-supply-candidate.v1 row per line appended through appendTestSupplyCandidate (src/core/driver/test-supply-candidates.ts). That journal currently holds no valid agent-derived rows, while the jobs ledger records ${fold.totalAdverse} adverse outcome(s) in the retained window concentrated in the source areas below — merged-then-reverted work, members whose recorded end word was failed, and jobs carrying a failure_class that never merged. Those are exactly the places a missing regression test lets bad work hold.');
+  lines.push('');
+  lines.push('The clusters below are the recorded adverse evidence — src/core/router/outcomes.ts folds metrics/jobs.jsonl into one router.outcome.v1 per job over the retained tail window, and `area` is the batch\'s recorded source-area label (solo claim rows record none, so they join no named cell). Counts are recorded floors.');
+  if (fold.areas.length > 0) {
+    lines.push('');
+    lines.push(`The qualifying areas (adverse >= ${TEST_SUPPLY_DERIVE_MIN_ADVERSE}):`);
+    lines.push('');
+    for (const cell of fold.areas) lines.push(areaLine(cell));
+  }
+  if (fold.unlabeledAdverse >= TEST_SUPPLY_DERIVE_UNLABELED_MIN) {
+    lines.push('');
+    lines.push(`A further ${fold.unlabeledAdverse} adverse outcome(s) carry no source-area label — solo work records none — so they cannot be named as an area; fold them into the same derivation pass by inspecting the involved jobs' PRs and review evidence directly.`);
+  }
+  lines.push('');
+  lines.push('For each named area — and for the unlabeled cohort when present — derive candidate {repo, file, title} triples ONLY from evidence you can actually name: the area\'s merged-then-reverted or failed jobs\' diffs and pull-request review findings, review-signals.jsonl findings, and CI flake journals that name real tests. NEVER invent titles. Append each as a test-supply-candidate.v1 row (appendTestSupplyCandidate, or a hand-written {"v":1,"repo","file","title","at","source"} line) to <runs>/metrics/test-supply-candidates.jsonl; the scheduled probe folds valid rows into its measured plan and `phm fleet test-supply --candidates-journal <file>` merges them into the reviewed plan before --apply. See docs/TEST-SUPPLY.md.');
+  if (journalIgnored > 0) {
+    lines.push('');
+    lines.push(`The journal file exists but holds ${journalIgnored} malformed line(s) and zero valid rows — fix or ignore those lines as you append; the reader counts them, never guesses.`);
+  }
+  lines.push('');
+  lines.push(NO_CHANGE);
+  lines.push('');
+  lines.push(truncated
+    ? 'The jobs ledger was read through a bounded tail, so this census covers only the retained window — a lower bound, not the full history.'
+    : 'The jobs ledger read covered its full retained window.');
+  return lines.join('\n');
+}
+
+function deriveItem(
+  fold: TestSupplyDeriveFold,
+  journalIgnored: number,
+  truncated: boolean,
+  repo: string,
+): CloudBacklogItem {
+  const unlabeledQualifies = fold.unlabeledAdverse >= TEST_SUPPLY_DERIVE_UNLABELED_MIN;
+  const named = fold.areas.length;
+  const title = named > 0
+    ? `Derive test-supply candidates for ${named} adverse-outcome area(s)`
+    : 'Derive test-supply candidates from unlabeled adverse outcomes';
+  return {
+    id: deriveItemId(fold.areas, unlabeledQualifies),
+    title: title.slice(0, MAX_TITLE_CHARS),
+    prompt: derivePrompt(fold, journalIgnored, truncated),
+    area: 'test-supply',
+    priority: 3,
+    ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Feed entry point
+// ---------------------------------------------------------------------------
+
+export interface TestSupplyDeriveBacklogOptions {
+  /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
+  repo: string;
+  /** Runs dir holding metrics/jobs.jsonl and the candidates journal; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
+  runsDir?: string;
+  /** Home for the default runs dir (default: os.homedir()). */
+  homeDir?: string;
+  /** ASHLR home root override for the ashlarDir-rooted ledger joins (tests). */
+  ashlarDir?: string;
+  /** Authority-ledger evidence override forwarded to readRouterOutcomes (tests). */
+  authorityEvidence?: readonly RouterOutcomeEvidenceRow[] | null;
+}
+
+/**
+ * Backlog item pointing agent-derived regression-test candidates at the
+ * fleet's adverse outcome areas. Total: any read or fold failure yields
+ * no items rather than throwing into discovery.
+ */
+export async function testSupplyDeriveBacklogItems(
+  opts: TestSupplyDeriveBacklogOptions,
+): Promise<CloudBacklogItem[]> {
+  try {
+    const repo = opts.repo.trim();
+    if (repo === '' || fleetRepoName(repo) !== FLEET_REPO_NAME) return [];
+    const home = opts.homeDir ?? homedir();
+    // Same precedence the sibling jobs-ledger feeds apply: explicit dir,
+    // then an absolute ASHLR_RUNS_DIR, then ~/.ashlr-runs — a relative or
+    // empty env value is no dir at all, never the process cwd.
+    const envRuns = process.env['ASHLR_RUNS_DIR'];
+    const runsDir = opts.runsDir ?? (envRuns !== undefined && envRuns.startsWith('/') ? envRuns : join(home, '.ashlr-runs'));
+
+    // The producer-gap gate: the journal must hold zero valid
+    // agent-derived rows. 'absent' is the designed empty source and
+    // 'read' with no valid cases is the same gap stated explicitly;
+    // every other state either means supply exists (read with rows) or
+    // thinness cannot be established (unreadable/not-file/too-large) —
+    // all stay quiet.
+    const journal = readTestSupplyCandidatesFile(join(runsDir, TEST_SUPPLY_CANDIDATES_JOURNAL_RELATIVE));
+    const journalThin = journal.state === 'absent'
+      || (journal.state === 'read' && journal.cases.length === 0);
+    if (!journalThin) return [];
+
+    const read = await readRouterOutcomes({
+      runsDir,
+      ...(opts.ashlarDir !== undefined ? { ashlarDir: opts.ashlarDir } : {}),
+      ...(opts.authorityEvidence !== undefined ? { authorityEvidence: opts.authorityEvidence } : {}),
+    });
+    // 'read' is the only trustworthy state: every other ledger state is
+    // an unknown outcome set, and unknown never becomes a cell.
+    if (read.state !== 'read') return [];
+
+    const fold = foldTestSupplyDeriveAreas(read.outcomes);
+    const unlabeledQualifies = fold.unlabeledAdverse >= TEST_SUPPLY_DERIVE_UNLABELED_MIN;
+    if (fold.areas.length === 0 && !unlabeledQualifies) return [];
+
+    return [deriveItem(fold, journal.state === 'read' ? journal.ignored : 0, read.truncated, repo)];
+  } catch {
+    return [];
+  }
+}

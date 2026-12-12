@@ -255,7 +255,14 @@ journal records missing-case `{repo, file, title}` evidence an agent
 can replay wholesale (`review-signals.jsonl` journals finding counts
 only, never bodies or paths, and the CI flake journals name tests that
 already exist — so each candidate still needs an agent to name the
-missing case from evidence it can cite, never invented titles). The
+missing case from evidence it can cite, never invented titles). To point
+that derivation at the fleet's own evidence, `testSupplyDeriveBacklogItems`
+(`src/core/improve/test-supply-derive-backlog.ts`) folds the jobs ledger's
+per-area adverse outcomes — merged-then-reverted, `task_outcome=failed`,
+and `failure_class` on unmerged jobs — and emits a `phm improve discover`
+backlog item naming the recurring areas while the candidates journal
+holds zero valid agent-derived rows; the feed retires on the first
+appended row. The
 apply-time consumer now exists but is opt-in: the same scheduled probe
 persists the minted lines only while `foundry.testSupplyApply` is
 armed, because queue writes spend dispatch capacity and unattended
@@ -302,7 +309,9 @@ holds a scanned row.
 Until a minted id lands, `phm improve discover` keeps reporting the gap:
 `src/core/improve/test-supply-backlog.ts` reads the runs dir's retained
 `queue/router-queue.md` window and emits a backlog item while zero
-`RQ-TESTSUPPLY-` ids appear.
+`RQ-TESTSUPPLY-` ids appear, and `src/core/improve/test-supply-derive-backlog.ts`
+emits a second item naming the adverse outcome areas while the
+agent-derived candidates journal holds no valid rows.
 
 ## Exit codes
 
