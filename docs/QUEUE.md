@@ -2345,7 +2345,7 @@ project's community agent-pickable labels (`good first issue` and
 `help wanted` — the maintainer-applied starter-queue marks CONTRIBUTING.md
 names for new contributors — or `agent-ready`, the triage lane's mark that
 the expected outcome and a way to verify it are clear),
-unchecked root `ROADMAP.md` items and `// TODO(owner)` source comments. The
+unchecked `ROADMAP.md` and `docs/ROADMAP*.md` items and `// TODO(owner)` source comments. The
 checkout-local sources resolve the `@ashlr/phantom` checkout containing the
 working directory — a subdirectory of the checkout works the same — and report
 `unknown` outside one, so a foreign repository's files are never emitted as
@@ -2364,9 +2364,8 @@ the in-flight skips described below. An
 unavailable source is `unknown` and carries a `fix` naming what would let it
 read — the same remediation `--contributor` prints, `checkoutElsewhere`
 field included when the elsewhere probe finds a conventional-location
-clone — though an absent root
-`ROADMAP.md` is not
-unavailable: it is a positive read of zero unchecked items (`ok`, count 0),
+clone — though absent roadmap files are not
+unavailable: they are a positive read of zero unchecked items (`ok`, count 0),
 the same missing-file split an absent `router-queue.md` gets below; if the
 queue file exists but cannot be read — unreadable or over the 32 MiB
 read bound — no lines are emitted because deduplication cannot
@@ -2485,7 +2484,7 @@ which reads `metrics/jobs.jsonl` under the same resolved runs dir.
 `--contributor` is the same scan aimed at an outside contributor's agent
 instead of an idle lane: `phm fleet supply --contributor [--n <n>] [--skip <n>] [--json]`
 lists the deduplicated candidates as items — `kind` (`issue`, `roadmap` or
-`todo`), `ref` (the issue number, `ROADMAP.md` line or `file:line`), `title`,
+`todo`), `ref` (the issue number, a `ROADMAP*.md` file:line or `file:line`), `title`,
 the producing scan's `guidance` when it attached one, a fetchable `url`
 (the issue's page for issue items, the file's `blob/master` URL `#L<n>`
 anchored to the ref's line for checkout-local `file:line` refs — absent when

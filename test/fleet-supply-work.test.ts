@@ -32,11 +32,54 @@ describe('fleet supply work', () => {
   it('reads unchecked roadmap items and real TODO comment lines', async () => {
     const root = mkdtempSync(join(tmpdir(), 'supply-'));
     mkdirSync(join(root, 'src'));
+    mkdirSync(join(root, 'docs'));
     writeFileSync(join(root, 'ROADMAP.md'), '- [ ] Do the thing\n- [x] Done\n');
+    writeFileSync(join(root, 'docs', 'ROADMAP.md'), '- [ ] Docs roadmap item\n');
+    writeFileSync(join(root, 'docs', 'ROADMAP-NEXT.md'), '- [ ] Next roadmap item\n- [x] Shipped\n');
+    writeFileSync(join(root, 'docs', 'OTHER.md'), '- [ ] Not a roadmap file\n');
     writeFileSync(join(root, 'src', 'a.ts'), '// TODO(owner): Fix a thing\nconst s = "// TODO(owner): fake";\n');
-    expect(await readRoadmap(root)).toEqual([{ title: 'Do the thing', source: 'ROADMAP.md:1' }]);
+    // The root file keeps its ROADMAP.md:N spelling; docs/ROADMAP*.md files
+    // emit repo-relative docs/<name>:N refs — the same basename set
+    // bets-propose's roadmap source scans, so a `- [ ]` item where the
+    // project keeps its roadmap surfaces here too. Docs files sort by name,
+    // so ROADMAP-NEXT.md precedes ROADMAP.md.
+    expect(await readRoadmap(root)).toEqual([
+      { title: 'Do the thing', source: 'ROADMAP.md:1' },
+      { title: 'Next roadmap item', source: 'docs/ROADMAP-NEXT.md:1' },
+      { title: 'Docs roadmap item', source: 'docs/ROADMAP.md:1' },
+    ]);
     expect(await readTodos(root)).toEqual([{ title: 'Fix a thing', source: 'src/a.ts:1' }]);
     expect(typeof (await FLEET_SUBCOMMAND_LOADERS.supply!()).cmdFleetSupply).toBe('function');
+  });
+
+  it('reads docs/ROADMAP*.md items when no root ROADMAP.md exists', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-'));
+    try {
+      // This checkout's own layout: the roadmap lives under docs/, so the
+      // root file's absence is not the source's verdict — the docs scan
+      // still answers.
+      mkdirSync(join(root, 'docs'));
+      writeFileSync(join(root, 'docs', 'ROADMAP.md'), '- [ ] Verify the milestone index\n');
+      expect(await readRoadmap(root)).toEqual([
+        { title: 'Verify the milestone index', source: 'docs/ROADMAP.md:1' },
+      ]);
+      // A docs/ROADMAP*.md directory is not absence — the same
+      // missing-vs-degraded split the root file keeps.
+      rmSync(join(root, 'docs', 'ROADMAP.md'));
+      mkdirSync(join(root, 'docs', 'ROADMAP.md'));
+      await expect(readRoadmap(root)).rejects.toThrow();
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('classifies docs/ROADMAP*.md refs as roadmap items', () => {
+    const items = supplyContributorItems([
+      { title: 'Docs roadmap work', source: 'docs/ROADMAP.md:3' },
+      { title: 'Root roadmap work', source: 'ROADMAP.md:2' },
+      { title: 'Source todo work', source: 'src/core/x.ts:9' },
+    ], 5);
+    expect(items.map(i => i.kind)).toEqual(['roadmap', 'roadmap', 'todo']);
+    // The docs ref resolves to the same blob-URL shape the root ref does.
+    expect(items[0]!.url).toBe('https://github.com/ashlrai/phantom/blob/master/docs/ROADMAP.md#L3');
   });
 
   it('reads an absent ROADMAP.md as an empty source, not an unknown one', async () => {
@@ -672,7 +715,7 @@ describe('fleet supply work', () => {
       // The same remediation block --contributor prints: the failed roadmap
       // read inside a checkout names the file remedy, matching its JSON fix.
       expect(text).toContain('A source that reports unknown could not be read — it is not empty:');
-      expect(text).toContain('roadmap: could not read ROADMAP.md inside the phantom checkout — check it is readable');
+      expect(text).toContain('roadmap: could not read the roadmap files (ROADMAP.md or docs/ROADMAP*.md) inside the phantom checkout — check it is readable');
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
@@ -4039,7 +4082,7 @@ describe('fleet supply work', () => {
         // todos never ran; prs hit the GitHub transport failure.
         expect(text).toContain('A source that reports unknown could not be read — it is not empty:');
         expect(text).toContain('prs: the GitHub scan could not be read');
-        expect(text).toContain('roadmap: reads ROADMAP.md inside the phantom checkout — run the command from the clone');
+        expect(text).toContain('roadmap: reads the roadmap files (ROADMAP.md or docs/ROADMAP*.md) inside the phantom checkout — run the command from the clone');
         expect(text).toContain('todos: reads the src/ TODO comments inside the phantom checkout');
         // Sources that read fine carry no fix line.
         const fixSection = text.slice(text.indexOf('could not be read — it is not empty:'));
