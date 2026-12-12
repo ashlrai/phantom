@@ -22,7 +22,8 @@
  * envelope's own `from`/`excludeFrom`/`to`/`with`/`channel`/`topic`
  * routing dims every sibling bus read applies, the leased envelope's own
  * `priority` band and body-citation `thread`/`inReplyTo`/`result` dims
- * the same sibling reads apply, `since`/`before`
+ * the same sibling reads apply, `diverged` the shared feed-reconciliation
+ * verdict over the resolved message's `job` annotation, `since`/`before`
  * receivedAt window, `contains` row-text search and
  * `limit` honest page the CLI flags apply, with `source` keeping a
  * missing table verified-empty and an unreadable one `unavailable` —
@@ -93,7 +94,7 @@ const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 const ENVELOPE_ID = /^[\x21-\x7e]{1,128}$/;
 
 const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'job', 'key', 'bodyKind', 'repo', 'from', 'excludeFrom', 'to', 'with',
-  'channel', 'topic', 'priority', 'thread', 'inReplyTo', 'result', 'since', 'before', 'contains', 'limit']);
+  'channel', 'topic', 'priority', 'thread', 'inReplyTo', 'result', 'diverged', 'since', 'before', 'contains', 'limit']);
 
 export interface AgentBusWorkClaimsArgs {
   /** Keep only journal rows in this lifecycle state — live (lease still held), completed (settled with completedAt) or expired (lease lapsed unsettled); absent lists every retained row. */
@@ -132,6 +133,8 @@ export interface AgentBusWorkClaimsArgs {
   inReplyTo?: string;
   /** Keep only rows whose leased envelope's body is a work.result reporting this outcome — the same kind-scoped `busBodyResultOutcome` match every bus read's result filter applies; every other body kind and a work.result carrying no outcome never matches. */
   result?: WorkResultOutcome;
+  /** Keep only rows whose leased envelope's resolved `job` feed annotation reports `feed:'ok'` with a job `busWorkJobDivergedResult` flags diverged — the same reconciliation verdict `work feed --diverged`, `work statuses --diverged`, `claim list --diverged`, `work claim-next --diverged` and `work mine --diverged` apply, decided over the primary job citation's live feed state the row already carries; a row whose message cannot be resolved, names no primary job citation, or whose feed state cannot prove the verdict never matches. */
+  diverged?: boolean;
   /** Keep only rows whose `receivedAt` — the claimed envelope's arrival stamp — is at or after this cutoff: 15m, 2h, 1d, epoch ms or an ISO time, the same grammar `work claims --since` takes. */
   since?: number;
   /** Keep only rows whose `receivedAt` is strictly before this cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window, the same rule `work claims --before` applies. */
@@ -253,6 +256,13 @@ export function parseAgentBusWorkClaimsArgs(args: Record<string, unknown>): Agen
     if (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
     parsed.result = result as WorkResultOutcome;
   }
+  // `diverged` is the shared boolean reconciliation filter every sibling
+  // work read takes — a non-boolean is refused before the store is touched.
+  const diverged = args.diverged;
+  if (diverged !== undefined) {
+    if (typeof diverged !== 'boolean') return null;
+    parsed.diverged = diverged;
+  }
   const since = args.since;
   if (since !== undefined) {
     if (typeof since !== 'string') return null;
@@ -331,6 +341,7 @@ export async function readAgentBusWorkClaims(
     ...(args.thread === undefined ? {} : { thread: args.thread }),
     ...(args.inReplyTo === undefined ? {} : { inReplyTo: args.inReplyTo }),
     ...(args.result === undefined ? {} : { result: args.result }),
+    ...(args.diverged === undefined ? {} : { diverged: args.diverged }),
     ...(args.since === undefined ? {} : { since: args.since }),
     ...(args.before === undefined ? {} : { before: args.before }),
     ...(args.contains === undefined ? {} : { contains: args.contains }),

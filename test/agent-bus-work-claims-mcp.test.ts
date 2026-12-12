@@ -148,6 +148,7 @@ describe('ashlr_agent_bus_work_claims registration', () => {
         priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] },
         thread: { type: 'string' }, inReplyTo: { type: 'string' },
         result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] },
+        diverged: { type: 'boolean' },
       },
     });
   });
@@ -187,6 +188,7 @@ describe('ashlr_agent_bus_work_claims argument gates', () => {
       // printable routing-label bound `id`/`job`/`bodyKind` validate under.
       { priority: 'P9' }, { priority: 'p1' }, { priority: '' }, { priority: 5 }, { priority: null },
       { result: 'bogus' }, { result: 'COMPLETE' }, { result: '' }, { result: 5 }, { result: null },
+      { diverged: 'yes' }, { diverged: 1 }, { diverged: 0 }, { diverged: null }, { diverged: {} },
       { thread: 'has space' }, { thread: '' }, { thread: 'x'.repeat(129) }, { thread: 5 }, { thread: null },
       { inReplyTo: 'has space' }, { inReplyTo: '' }, { inReplyTo: 'x'.repeat(129) }, { inReplyTo: 5 }, { inReplyTo: null },
     ];
@@ -396,6 +398,33 @@ describe('ashlr_agent_bus_work_claims read', () => {
     }
     // A well-formed slug nothing scopes to is an honest empty match.
     expect((await read({ repo: 'other/repo' })).claims).toEqual([]);
+  });
+
+  it('filters by diverged on the leased envelope\'s resolved job feed state', async () => {
+    // RQ-DIV announces then reports a terminal result newer than the
+    // announcement — the reconciliation verdict the sibling diverged
+    // filters apply; RQ-OK never reported and the plain claim names no
+    // job, so only the two RQ-DIV rows match.
+    const post = (jobId: string) => ({ kind: 'work.post', jobId, title: 'T', repo: 'a/b',
+      claimKeys: [`queue:${jobId}`], provider: 'devin' });
+    const append = (id: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from: 'planner', to: 'worker', priority: 'P1',
+        ttl: 3_600_000, body }, { root: fleetRoot, now: () => at });
+    expect(append('env-post-div', post('RQ-DIV'), NOW - 30_000).status).toBe('posted');
+    expect(append('env-result-div', { kind: 'work.result', jobId: 'RQ-DIV', claimKey: 'queue:RQ-DIV',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome: 'complete' }, NOW - 20_000).status).toBe('posted');
+    expect(append('env-post-ok', post('RQ-OK'), NOW - 30_000).status).toBe('posted');
+    for (const id of ['env-post-div', 'env-result-div', 'env-post-ok']) acquire(id, 'worker');
+    seedClaim('env-plain', 'worker', { receivedAt: NOW - 4_000 });
+    const page = await read({ diverged: true });
+    expect(page.claims.map(row => row.id).sort()).toEqual(['env-post-div', 'env-result-div']);
+    // The verdict composes with the citation filter under the same read.
+    expect((await read({ diverged: true, job: 'RQ-DIV' })).claims.map(row => row.id).sort())
+      .toEqual(['env-post-div', 'env-result-div']);
+    expect((await read({ diverged: true, job: 'RQ-OK' })).claims).toEqual([]);
+    // diverged:false parses but applies no filter — every retained row lists.
+    expect((await read({ diverged: false })).claims).toHaveLength(4);
   });
 
   it('keeps unavailable honest — a damaged journal never reads as an empty list', async () => {

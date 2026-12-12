@@ -5963,13 +5963,19 @@ applies — a `note`/`context` body's own `thread` field, every other body
 kind and a note declaring none never matching — `inReplyTo` one
 printable routing label matched under the shared own-property
 `inReplyTo` exact match every bus read's `--in-reply-to` applies, never
-the `replyTo` alias or a substring — and `result` one
+the `replyTo` alias or a substring — `result` one
 `WORK_RESULT_OUTCOMES` member matched under the shared
 `busBodyResultOutcome` rule every bus read's `--result` applies — a
 `work.result` body's own outcome, every other body kind and a result
-carrying no outcome never matching — a row whose message cannot be
-resolved, or whose body carries no such field, naming no provable value
-and never matching —
+carrying no outcome never matching — and `diverged` a boolean keeping
+only rows whose leased envelope's resolved `job` feed annotation — the
+live feed state of the body's primary job citation the row already
+carries — reports `feed:'ok'` with a job `busWorkJobDivergedResult`
+flags diverged, the same reconciliation verdict `work feed --diverged`,
+`work statuses --diverged`, `claim list --diverged`, `work claim-next
+--diverged` and `work mine --diverged` apply — a row whose message
+cannot be resolved, names no primary job citation, or whose feed state
+cannot prove the verdict never matching —
 `state` one `BUS_WORK_CLAIM_STATES`
 member, `since`/`before` bound `receivedAt` as the same `[since, before)`
 window every bus read's time filters share. A set `owner`/`excludeOwner`
@@ -5996,7 +6002,7 @@ pair `claim list --limit` and `work statuses --limit` report;
 [--job] [--key] [--body-kind <kind>] [--repo <owner/name>] [--from <agent>]
 [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>]
 [--topic <topic>] [--priority] [--thread] [--in-reply-to] [--result]
-[--since] [--before] [--contains] [--limit] [--frame <cli>]`
+[--diverged] [--since] [--before] [--contains] [--limit] [--frame <cli>]`
 prints it —
 one line per row (`id owner=… state=… cursor=… received=<iso>
 leaseUntil=<iso> [completed=<iso>]` plus the `msg=<id> <kind> "<summary>"

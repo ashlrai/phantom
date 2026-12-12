@@ -70,7 +70,15 @@
  * "which of my claims leased P0 mail, a reply to envelope X, or a
  * failed result receipt" is one filtered journal read; a row whose
  * message cannot be resolved, or whose body carries no such field,
- * names no provable value and never matches either.
+ * names no provable value and never matches either. The resolved
+ * message's `job` feed annotation feeds the same reconciliation verdict
+ * every sibling work read's `--diverged` applies —
+ * `busWorkJobDivergedResult` over the feed job the leased body's primary
+ * job citation resolves to — so "which of my claimed envelopes concern
+ * work that reported a terminal outcome but was never reconciled" is
+ * one filtered journal read; a row whose message cannot be resolved,
+ * names no primary job citation, or whose feed state cannot prove the
+ * verdict never matches — unknown stays out, never a widened match.
  *
  * Rows sort newest `receivedAt` first (the claimed envelope's arrival, id
  * then cursor breaking ties), the recency order a claim-journal read
@@ -88,7 +96,7 @@ import { busBodyFallbackSummary, busBodyInReplyTo, busBodyJobId, busBodyJobIds, 
   busReadContainsMatch, jobAnnotationFromFeed, type BusEnvelopeLookupJob } from './bus-unified.js';
 import { WORK_RESULT_OUTCOMES, busBodyClaimKeys, busBodyKind, busBodyRepo, busBodyResultOutcome, busBodyThread,
   claimKeyRepoMatch, claimKeysOverlap, parseClaimKey, type WorkResultOutcome } from './bus-v2-schema.js';
-import { busWorkFeedRepoKey, readBusWorkFeed, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
+import { busWorkFeedRepoKey, busWorkJobDivergedResult, readBusWorkFeed, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** The lifecycle state one journal row reports, computed against the read clock. */
@@ -358,6 +366,26 @@ export interface BusWorkClaimsListOptions {
    */
   result?: WorkResultOutcome;
   /**
+   * When true, keep only rows whose leased envelope's resolved `job`
+   * annotation — the live feed state of the body's primary job citation,
+   * the same `BusEnvelopeLookupJob` `agents bus show` resolves — reports
+   * `feed:'ok'` with a job `busWorkJobDivergedResult` flags diverged: the
+   * job's newest retained terminal `work.result` citation postdates its
+   * last status move while it still reads open, the same reconciliation
+   * verdict `work feed --diverged`, `work statuses --diverged`,
+   * `claim list --diverged`, `work claim-next --diverged` and
+   * `work mine --diverged` apply. "Which of my claimed envelopes concern
+   * work that reported an outcome but was never reconciled" is one
+   * filtered journal read instead of a `work feed --diverged` page
+   * cross-referenced against this list by hand. The verdict reads only
+   * the annotation the row already carries, so it costs no extra store
+   * read; a row whose message cannot be resolved, names no primary job
+   * citation, or whose feed state is refused/unavailable/absent names no
+   * provable divergence and never matches — unknown stays out of the
+   * verdict, the same rule every sibling `--diverged` read keeps.
+   */
+  diverged?: boolean;
+  /**
    * When set, only rows whose `receivedAt` — the claimed envelope's arrival
    * stamp — lands at or after this epoch-ms cutoff: the inclusive lower
    * bound every bus read's `--since` applies.
@@ -575,6 +603,21 @@ function busWorkClaimRowResult(row: BusWorkClaimRow, result: WorkResultOutcome):
   return row.message.status === 'resolved' && row.message.resultOutcome === result;
 }
 
+/**
+ * The `--diverged` verdict: only a resolved message's `job` feed
+ * annotation can prove the reconciliation divergence — `feed:'ok'` with
+ * a live feed job `busWorkJobDivergedResult` flags. An unresolved row,
+ * a body naming no primary job citation (`job` absent), a feed that
+ * projects no such job (`job:null`) and a refused/unavailable feed state
+ * all name no provable divergence, so they never match — the same
+ * "unknown stays out" rule `--job`'s citation match keeps.
+ */
+function busWorkClaimRowDiverged(row: BusWorkClaimRow): boolean {
+  const job = row.message.status === 'resolved' ? row.message.job : undefined;
+  return job !== undefined && job.feed === 'ok' && job.job !== null &&
+    busWorkJobDivergedResult(job.job) !== undefined;
+}
+
 /** The matchers the leased-envelope routing filters share, built once per read. */
 interface BusWorkClaimRouteMatch {
   from?: (value: string) => boolean;
@@ -760,6 +803,7 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   if (thread !== undefined) rows = rows.filter(row => busWorkClaimRowThread(row, thread));
   if (inReplyTo !== undefined) rows = rows.filter(row => busWorkClaimRowInReplyTo(row, inReplyTo));
   if (result !== undefined) rows = rows.filter(row => busWorkClaimRowResult(row, result));
+  if (options.diverged === true) rows = rows.filter(busWorkClaimRowDiverged);
   if (routeFiltered) rows = rows.filter(row => busWorkClaimRowRoute(row, route));
   if (containsNeedle !== undefined) rows = rows.filter(row => busWorkClaimRowContains(row, containsNeedle));
   if (since !== undefined || before !== undefined) {
