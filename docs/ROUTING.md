@@ -5473,3 +5473,47 @@ comparison by hand. Each record's `lane_stats` entries also carry
 `publish_wait_known`/`publish_wait_s_mean` for every policy, so
 the per-lane station-latency evidence rides the journal whatever
 pick the record names.
+
+A twenty-second registered policy, `diff-size`, ranks the same
+eligible candidates by the mean recorded `diff_lines` over each
+lane's cohort outcomes in this (repo, work_class) — the finish
+row's `job_diff_metrics` additions-plus-deletions total for the
+job's final tracked tree against its launch base (tracked diff
+paths union untracked files, `BRIDGE_NOTES.md` excluded), kept
+newest-explicit-wins: the recorded change size per finished job.
+This is the output-economy signal merge rate, launch churn, wall
+time, the queue/publish wait family, CI cleanliness and the
+token/cost burn structurally cannot see: two lanes can post
+identical merge rates while one routinely ships several times
+the diff for the same class of work — the review burden, CI
+runtime, conflict surface and revert risk that size carries
+surface only as downstream latency and friction everywhere else,
+and the fleet's own tier-scaled scope budgets (docs/QUEUE.md)
+exist precisely because unbounded diffs are the expensive failure
+mode. The tally runs over every member outcome like the sibling
+evidence fields — the size is recorded when the job's last finish
+ran, before its merge resolution, so a finished-then-failed job
+still counts, and a recorded `0` — an empty finish's measured
+tree — counts as real size evidence (`empty-finish-rate` carries
+the waste verdict; the two policies read the same rows
+differently on purpose) — and an outcome whose retained window
+recorded no usable line total (pre-field rows, a probe that never
+ran, or untracked files that left the total unmeasurable)
+contributes nothing, never a guessed size. Diff size is
+correlational cohort evidence, never a causal claim: it reflects
+the task's scope as much as the lane's discipline, and a
+work_class cohort's task mix is uncontrolled. A lane is evidenced
+only when at least `minSupport` (3) of its cohort outcomes carry
+a recorded `diff_lines`; lanes below that bar stay unranked, and
+the policy reports `insufficient_support` (`no_diff_evidence`)
+when no eligible lane reaches the bar, never a guessed pick. The
+lowest mean wins, live keeps ties, and a disagreement means an
+evidenced lane strictly undercut the live lane's recorded mean
+diff size. Its evidence is the outcome fold the sync already
+reads, so `route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no separate journal —
+and `phm route shadow eval --policy diff-size` runs the same
+comparison by hand. Each record's `lane_stats` entries also carry
+`diff_lines_known`/`diff_lines_mean` for every policy, so the
+per-lane output-size evidence rides the journal whatever pick the
+record names.
