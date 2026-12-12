@@ -4329,6 +4329,25 @@
  *     signal identity so refreshes re-derive rather than twin, and
  *     items emit only for the fleet's own repository since the
  *     ledgers describe this install's dispatch machinery;
+ *   - the merge-queue blocker outcome evidence the outcome fold now
+ *     carries: the merge-events ledger's `blocked` rows record the
+ *     queue's own five-value blocker vocabulary per standing PR and
+ *     the fold joins it as router.outcome.v1 `merge_queue`, so
+ *     "which recorded merge-queue blockers precede weak merge
+ *     outcomes" finally has recorded evidence
+ *     (mergeQueueBlockBacklogItems below). A reason cell emits only
+ *     at the feed's bars — >=4 blocked jobs and either the cell's
+ *     held-merge rate trailing the same repository's queue-observed
+ *     unblocked cohort by >=0.25 over >=6 resolved verdicts each
+ *     side, or >=2 standing reverts covering >=a third of >=6
+ *     resolved — cells overlap by design since one PR carries
+ *     several reasons, merged:null unknowns never count, every rate
+ *     stays null on a zero denominator, repo attribution is the
+ *     outcome's recorded target repo under the fleet repo-name rule,
+ *     truncated tails and degraded merge-events/revert/authority
+ *     joins are named as recorded floors, and item ids hash the
+ *     (repo, reason) identity so refreshes re-derive rather than
+ *     twin;
  *   - the task-attempt churn evidence the outcome fold now carries:
  *     dispatchd's claim_identity spreads launch_precheck's attempt
  *     identity onto `claim` rows and empty-gate `skipped_empty`
@@ -4727,6 +4746,7 @@ import { frictionItemBacklogItems } from './friction-item-backlog.js';
 import { routerWeightBacklogItems } from './router-weights-backlog.js';
 import { batchAreaBacklogItems } from './batch-area-backlog.js';
 import { batchCohortBacklogItems } from './batch-cohort-backlog.js';
+import { mergeQueueBlockBacklogItems } from './merge-queue-block-backlog.js';
 import { launchPressureBacklogItems } from './launch-pressure-backlog.js';
 import { taskChurnBacklogItems } from './task-churn-backlog.js';
 import { weightReplayBacklogItems } from './weight-replay-backlog.js';
@@ -9642,6 +9662,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository since the ledgers describe this
   // install's dispatch machinery.
   await feed('batchCohortBacklogItems', () => batchCohortBacklogItems({ repo }));
+
+  // Merge-queue blocker outcome evidence (mergeQueueBlockBacklogItems
+  // below): the merge-events ledger's `blocked` rows record the queue's
+  // own five-value blocker vocabulary per standing PR, the outcome fold
+  // joins it as router.outcome.v1 `merge_queue`, and
+  // foldMergeQueueReasonOutcomes rolls each distinct recorded reason
+  // against realized merge/CI/empty verdicts — but until now the rollup
+  // only ever reached `phm router outcomes`' printed cells, so "which
+  // recorded merge-queue blockers precede weak merge outcomes" stayed a
+  // report someone had to run and read. A reason cell emits only at the
+  // feed's bars (>=4 blocked jobs, and either the cell's held-merge rate
+  // trailing the same repository's queue-observed unblocked cohort by
+  // >=0.25 over >=6 resolved verdicts each side, or >=2 standing reverts
+  // covering >=a third of >=6 resolved); cells overlap by design since
+  // one PR carries several reasons, merged:null unknowns never count,
+  // every rate stays null on a zero denominator, repo attribution is
+  // the outcome's recorded target repo under the fleet repo-name rule,
+  // truncated tails and degraded merge-events/revert/authority joins
+  // are named as recorded floors, item ids hash the (repo, reason)
+  // identity so refreshes re-derive rather than twin.
+  await feed('mergeQueueBlockBacklogItems', () => mergeQueueBlockBacklogItems({ repo }));
 
   // Task-attempt churn evidence (taskChurnBacklogItems below):
   // dispatchd's claim_identity spreads launch_precheck's attempt

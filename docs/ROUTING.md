@@ -2824,7 +2824,21 @@ covers the whole retained window, not just the `--limit` page, and
 stays empty when no retained outcome's standing PR recorded a
 merge-queue block — including when the merge-events ledger was not
 read, which leaves every `merge_queue` null
-(`merge_events_state` reports the coverage).
+(`merge_events_state` reports the coverage). The same per-reason
+cells feed a backlog source: `mergeQueueBlockBacklogItems`
+(`src/core/improve/merge-queue-block-backlog.ts`, registered in
+`discoverBacklog`) emits a self-improvement item when a reason
+cohort is recurring (>=4 blocked jobs on the target repository's
+outcomes) AND measurably worse than the same repository's
+queue-observed unblocked cohort — either the cell's held-merge rate
+trailing the no-block cohort's by >=0.25 over >=6 resolved verdicts
+each side, or >=2 standing reverts covering >=a third of >=6
+resolved — so a blocker reason whose blocked PRs keep failing to
+hold merges becomes queued work instead of a report someone had to
+run and read. Repo attribution is the outcome's recorded target
+repo under the fleet repo-name rule, cells overlap by design, and
+item ids hash the (repo, reason) identity so refreshes re-derive
+rather than twin.
 The report's `usage_gaps` block is the same rollup for the finish
 row's recorded usage-capture gap: `foldUsageGapOutcomes`
 (`src/core/router/usage-gap-outcomes.ts`) tallies every
