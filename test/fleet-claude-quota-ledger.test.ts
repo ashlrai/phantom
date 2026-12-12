@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { readResourceLedger } from '../src/core/fleet/runs-resource-ledger.js';
 import { readClaudeQuotaReading } from '../src/core/fleet/claude-quota-reading.js';
+import { claudeQuotaFromLedger } from '../src/core/fleet/claude-quota-refresh.js';
 
 const fixture = join(process.cwd(), 'test/fixtures/runs-resource-ledger');
 const now = Date.parse('2026-11-02T12:00:00Z');
@@ -142,5 +143,41 @@ describe('claude native quota in the resource ledger', () => {
     const after = await claudeLane(root);
     expect(after.lane).toEqual(before.lane);
     expect(after.ledger.sources).toEqual(before.ledger.sources);
+  });
+});
+
+describe('claudeQuotaFromLedger fallback', () => {
+  const statusWith = (budget: Record<string, unknown>) => JSON.stringify({
+    last_tick: '2026-11-02T11:59:00Z', lanes: {}, budget,
+  });
+  it('returns the ledger weekly percentage while its window is live', async () => {
+    const root = await setup();
+    // The fixture's claude budget carries weekly_used_pct with no reset_at:
+    // no boundary is reported, so nothing proves the window expired.
+    expect(await claudeQuotaFromLedger({ runsDir: root, now: () => now }))
+      .toMatchObject({ state: 'ledger', source: 'ledger', weeklyPct: 70, reason: 'live probe unavailable; using the ledger reading' });
+  });
+  it('reports unknown, never the dead window percentage, once reset passed', async () => {
+    const root = await setup();
+    await writeFile(join(root, 'queue/status.json'), statusWith({
+      claude: { weekly_used_pct: 70, reset_at: '2026-11-02T00:00:00Z', observed_at: '2026-11-02T11:00:00Z' },
+    }));
+    const report = await claudeQuotaFromLedger({ runsDir: root, now: () => now });
+    expect(report).toMatchObject({ state: 'ledger', source: 'ledger', weeklyPct: null });
+    expect(report?.reason).toContain('no reading for the new window');
+  });
+  it('still reports a fresh native reading when it overwrote an expired status window', async () => {
+    const root = await setup();
+    await writeFile(join(root, 'queue/status.json'), statusWith({
+      claude: { weekly_used_pct: 100, reset_at: '2026-11-02T00:00:00Z', observed_at: '2026-11-02T11:59:00Z' },
+    }));
+    await put(root, reading());
+    expect(await claudeQuotaFromLedger({ runsDir: root, now: () => now }))
+      .toMatchObject({ state: 'ledger', weeklyPct: 61, reason: 'live probe unavailable; using the ledger reading' });
+  });
+  it('returns null when the ledger has no claude lane', async () => {
+    const root = await setup();
+    await writeFile(join(root, 'queue/status.json'), statusWith({}));
+    expect(await claudeQuotaFromLedger({ runsDir: root, now: () => now })).toBeNull();
   });
 });
