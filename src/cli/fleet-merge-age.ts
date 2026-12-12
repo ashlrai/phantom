@@ -23,12 +23,20 @@ export function validMergeAgeInput(value: unknown): value is MergeAgeInput {
 export async function cmdFleetMergeAge(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
   let path: string | undefined, json = false;
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the unfed/lane-starve report family
+  // follows. The report envelope is the one the sibling read reports emit.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.merge-age.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage);
+    return 2;
+  };
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json' && !json) json = true;
     else if (args[i] === '--input' && !path && args[i + 1] && !args[i + 1]!.startsWith('-')) path = args[++i];
-    else { console.error(usage); return 2; }
+    else return usageFail();
   }
-  if (!path) { console.error(usage); return 2; }
+  if (!path) return usageFail();
   try {
     const input: unknown = JSON.parse(await readFile(path, 'utf8'));
     if (!validMergeAgeInput(input)) throw new Error('Invalid snapshot');

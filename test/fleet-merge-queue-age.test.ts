@@ -190,6 +190,21 @@ it('offers registered JSON and plain output, validates snapshots and flags, and 
     for (const args of [[], ['--input'], ['--admin'], ['--json', '--json'], ['--input', path, '--input', path]]) {
       expect(await cmdFleetMergeQueueAge(args)).toBe(2);
     }
+    // --json usage refusals answer with the report envelope on stdout —
+    // --json can sit after the flag that fails, so it is read off raw argv.
+    for (const args of [['--json'], ['--admin', '--json'], ['--input', path, '--json', '--json'], ['--input', path, '--input', path, '--json']]) {
+      log.mockClear(); err.mockClear();
+      expect(await cmdFleetMergeQueueAge(args)).toBe(2);
+      expect(JSON.parse(log.mock.calls[0]![0] as string)).toEqual({
+        schema: 'fleet.merge-queue-age.v1', readOnly: true, error: 'Usage: phm fleet merge-queue-age --input <snapshot.json> [--json]',
+      });
+      expect(String(err.mock.calls[0]![0])).toContain('Usage: phm fleet merge-queue-age');
+    }
+    // Text mode keeps the refusal on stderr and prints nothing to stdout.
+    log.mockClear(); err.mockClear();
+    expect(await cmdFleetMergeQueueAge(['--admin'])).toBe(2);
+    expect(log).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalled();
     expect(await cmdFleetMergeQueueAge(['--help'])).toBe(0);
     expect(typeof (await FLEET_SUBCOMMAND_LOADERS['merge-queue-age']!()).cmdFleetMergeQueueAge).toBe('function');
   } finally { await rm(dir, { recursive: true, force: true }); }
