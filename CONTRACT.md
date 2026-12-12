@@ -2025,7 +2025,14 @@ same tail to the `owner/repo#n` → epoch-ms map of each PR's newest
 `reject` verdict — `approve`/`failed`/`skipped` newest verdicts,
 conflict-withheld evidence and undated rejects stay absent — the
 evidence `learnFleetOutcomes`'s optional `reviewRejects` argument joins
-into outcome-learning cells (see CONTRACT-OUTCOME-LEARNING.md).
+into outcome-learning cells (see CONTRACT-OUTCOME-LEARNING.md). A
+second sibling, `foldCrossReviewRejectEvidence(text)`, folds the same
+tail once to the `owner/repo#n` → `{at, reasons}` map — the reject
+stamp plus the verdict's own recorded reason codes (`null` when the
+row carried no recognizable list) under the same membership rule —
+which `foldCrossReviewRejects` now derives from and
+`learnFleetOutcomes`'s optional `reviewRejectReasons` argument joins
+as the cells' per-code reject-reason tally.
 `review_load` is the standing pull request's newest recorded
 Devin review-gate observation — the `v:1` rows of
 `<ashlr>/devin/review-signals.jsonl`, the journal

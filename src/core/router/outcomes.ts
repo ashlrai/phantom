@@ -4984,6 +4984,45 @@ function latestCrossReview(
 }
 
 /**
+ * The per-PR newest cross-review `reject` verdict's joinable evidence —
+ * the reject record's own `at` stamp parsed to epoch milliseconds plus
+ * its recorded `reasons` codes (the reviewer's closed-vocabulary reason
+ * list, or null when the row carried no recognizable list — unrecorded,
+ * never a guessed set). Same membership rule `foldCrossReviewRejects`
+ * keeps: only a PR whose latest recorded verdict is `reject` with a
+ * parseable timestamp appears.
+ */
+export interface CrossReviewRejectEvidence {
+  at: number;
+  reasons: readonly string[] | null;
+}
+
+/**
+ * The per-PR newest cross-review `reject` verdicts folded from
+ * cross-review.jsonl text into the `owner/repo#n` → evidence map the
+ * outcome-learning review-reject join reads — the reject stamp for
+ * causality ordering and the verdict's own recorded reason codes for
+ * the cell's per-cause tally. Only a PR whose latest recorded verdict
+ * is `reject` appears — `approve`, `failed` and `skipped` newest
+ * verdicts, conflict-withheld evidence and undated rejects (which
+ * cannot order causality against a verdict timestamp) stay absent, so
+ * an unmatched or absent map entry never marks an attempt. The `at`
+ * value is the reject record's own `at` parsed to epoch milliseconds;
+ * the consumer compares it against a verdict's own timestamp the way
+ * the standing-revert join compares standing reverts, so a reject
+ * recorded after the close cannot have caused it.
+ */
+export function foldCrossReviewRejectEvidence(text: string): Map<string, CrossReviewRejectEvidence> {
+  const rejects = new Map<string, CrossReviewRejectEvidence>();
+  for (const [key, review] of foldCrossReviews(text)) {
+    if (review.outcome !== 'reject' || review.at === null) continue;
+    const atMs = Date.parse(review.at);
+    if (Number.isFinite(atMs)) rejects.set(key, { at: atMs, reasons: review.reasons });
+  }
+  return rejects;
+}
+
+/**
  * The per-PR newest cross-review `reject` verdicts folded from
  * cross-review.jsonl text into the `owner/repo#n` → epoch-ms map the
  * outcome-learning review-reject join reads. Only a PR whose latest
@@ -4998,10 +5037,8 @@ function latestCrossReview(
  */
 export function foldCrossReviewRejects(text: string): Map<string, number> {
   const rejects = new Map<string, number>();
-  for (const [key, review] of foldCrossReviews(text)) {
-    if (review.outcome !== 'reject' || review.at === null) continue;
-    const atMs = Date.parse(review.at);
-    if (Number.isFinite(atMs)) rejects.set(key, atMs);
+  for (const [key, evidence] of foldCrossReviewRejectEvidence(text)) {
+    rejects.set(key, evidence.at);
   }
   return rejects;
 }

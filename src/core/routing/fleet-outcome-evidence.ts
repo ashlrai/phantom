@@ -17,8 +17,9 @@
  *    bound (the breakage pattern's fix-forward evidence).
  *  - `<runsDir>/metrics/empty-tags.jsonl` — `foldEmptyTags`' per-job WHY
  *    tag map (the pool-cap named-cause evidence).
- *  - `<ashlr home>/fleet/cross-review.jsonl` — `foldCrossReviewRejects`'
- *    per-PR newest reject stamps (the review-reject pattern's evidence).
+ *  - `<ashlr home>/fleet/cross-review.jsonl` — `foldCrossReviewRejectEvidence`'
+ *    per-PR newest reject stamps and recorded reason codes (the
+ *    review-reject pattern's evidence).
  *    The journal lives under the ASHLR home root, not the runs dir, so
  *    its default follows `ashlrHome()` — `$ASHLR_HOME` honored, resolved
  *    per call — exactly like `phm fleet outcomes --cross-review`.
@@ -48,7 +49,7 @@ import {
   RED_MASTER_JOURNAL_RELATIVE,
 } from '../improve/merge-bisect-backlog.js';
 import {
-  foldCrossReviewRejects,
+  foldCrossReviewRejectEvidence,
   foldEmptyTags,
   foldMergeEvents,
   foldMergeEventsCiFirstPass,
@@ -85,8 +86,10 @@ export interface FleetOutcomeEvidence {
   breakagePrKeys: ReadonlySet<string>;
   /** `foldEmptyTags` per-job WHY tags; null when the journal is missing or unreadable. */
   emptyTags: ReadonlyMap<string, string> | null;
-  /** `foldCrossReviewRejects` per-PR newest reject stamps; null when the journal is missing or unreadable. */
+  /** Per-PR newest cross-review reject stamps (`owner/repo#n` → epoch ms); null when the journal is missing or unreadable. */
   reviewRejects: ReadonlyMap<string, number> | null;
+  /** The same rejects' recorded reason codes per PR (`owner/repo#n` → codes or null); null under the same unreadable condition. */
+  reviewRejectReasons: ReadonlyMap<string, readonly string[] | null> | null;
 }
 
 /**
@@ -123,6 +126,12 @@ export async function readFleetOutcomeEvidence(
     crossReviewPath === null ? Promise.resolve(null) : readLedgerTail(crossReviewPath),
   ]);
   const throughMs = opts.nowMs ?? Date.now();
+  // One fold of the cross-review tail yields both review-reject maps —
+  // the causality stamp and the verdict's own recorded reason codes —
+  // so the two views can never disagree about which PRs rejected.
+  const rejectEvidence = crossReview !== null && crossReview.state === 'read'
+    ? foldCrossReviewRejectEvidence(crossReview.text)
+    : null;
   return {
     mergeQueue: mergeEvents.state === 'read' ? foldMergeEvents(mergeEvents.text) : null,
     ciFirstPass: mergeEvents.state === 'read'
@@ -130,6 +139,11 @@ export async function readFleetOutcomeEvidence(
       : null,
     breakagePrKeys: redMaster.state === 'read' ? redMasterBreakageKeys(redMaster.text) : new Set<string>(),
     emptyTags: emptyTags.state === 'read' ? foldEmptyTags(emptyTags.text) : null,
-    reviewRejects: crossReview !== null && crossReview.state === 'read' ? foldCrossReviewRejects(crossReview.text) : null,
+    reviewRejects: rejectEvidence === null
+      ? null
+      : new Map([...rejectEvidence].map(([key, evidence]): [string, number] => [key, evidence.at])),
+    reviewRejectReasons: rejectEvidence === null
+      ? null
+      : new Map([...rejectEvidence].map(([key, evidence]): [string, readonly string[] | null] => [key, evidence.reasons])),
   };
 }

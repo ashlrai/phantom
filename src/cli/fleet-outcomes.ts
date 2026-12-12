@@ -241,7 +241,7 @@ export async function cmdFleetOutcomes(args: string[]): Promise<number> {
   const terminationRows = await readTerminationOutcomeRows(runsDir, ledger, Date.now());
   const jobsText = terminationRows === null ? ledger : ledger === null ? terminationRows : `${terminationRows}\n${ledger}`;
   const { loadConfigReadOnly } = await import('../core/config.js');
-  const learning = learnFleetOutcomes(text, jobsText, censorFromConfig(loadConfigReadOnly().router, Date.now()), standingRevertedPrKeys(), evidence.mergeQueue, evidence.breakagePrKeys, evidence.emptyTags, evidence.reviewRejects, evidence.ciFirstPass);
+  const learning = learnFleetOutcomes(text, jobsText, censorFromConfig(loadConfigReadOnly().router, Date.now()), standingRevertedPrKeys(), evidence.mergeQueue, evidence.breakagePrKeys, evidence.emptyTags, evidence.reviewRejects, evidence.ciFirstPass, evidence.reviewRejectReasons);
   const view = outcomeLearningView(learning);
   let route: LearnedRoute | null = null;
   if (parsed.mode === 'route') {

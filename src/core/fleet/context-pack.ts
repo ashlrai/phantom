@@ -299,6 +299,7 @@ export async function buildContextPack(options: ContextPackOptions): Promise<str
     outcomeEvidence?.emptyTags,
     outcomeEvidence?.reviewRejects,
     outcomeEvidence?.ciFirstPass,
+    outcomeEvidence?.reviewRejectReasons,
   ));
   const pins = pinnedContextRows(10, { home: options.home });
   const json = compactContext(job, lane, [
