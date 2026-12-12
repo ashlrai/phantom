@@ -142,6 +142,29 @@ describe('testSupplyProbePassBacklogItems', () => {
     expect(items[0]!.prompt).toContain('1 MiB');
   });
 
+  it('emits a src-candidates item naming the journal read verdict', async () => {
+    const row = (at: string) => JSON.stringify({
+      v: 1, at, state: 'degraded', scanned: true,
+      signals: ['src-candidates-too-large'], detail: 'jState=too-large jCand=0',
+      supply: {
+        filesScanned: 10, filesSkipped: 0, cases: 50, todos: 0, todoFiles: 0,
+        truncatedFiles: false, truncatedBytes: false, queueState: 'read',
+        journalState: 'too-large', journalCandidates: 0, journalIgnored: 0,
+      },
+    });
+    await writeRaw([
+      row('2026-12-10T08:00:00.000Z'),
+      row('2026-12-09T08:00:00.000Z'),
+      row('2026-12-08T08:00:00.000Z'),
+    ]);
+    const items = await testSupplyProbePassBacklogItems(base());
+    expect(items).toHaveLength(1);
+    expect(items[0]!.id).toContain('test-supply-probe-src-candidates-too-large-');
+    expect(items[0]!.prompt).toContain('too-large');
+    expect(items[0]!.prompt).toContain('test-supply-candidates.jsonl');
+    expect(validBacklogItem(items[0]!)).not.toBeNull();
+  });
+
   it('emits a scan-truncated item when the inventory keeps hitting its bounds', async () => {
     const row = (at: string) => JSON.stringify({
       v: 1, at, state: 'degraded', scanned: true,

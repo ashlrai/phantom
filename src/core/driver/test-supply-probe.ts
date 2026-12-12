@@ -13,10 +13,14 @@
  *
  * runTestSupplyProbe is that scheduled consumer's dry-run: it scans the
  * fleet checkout once through the same inventoryTestCases the emit flags
- * use, reads the queue through the same bounded contract the gate's
- * dry-run uses, and folds both through the same pure planTestSupply —
- * then reports what the gate WOULD do, without writing a queue line,
- * taking the queue lock, or touching the checkout. The daemon's
+ * use, folds the agent-derived candidates journal
+ * (metrics/test-supply-candidates.jsonl — test-supply-candidate.v1 rows
+ * agents append for evidence classes no scan can see) in after the todo
+ * declarations, reads the queue through the same bounded contract the
+ * gate's dry-run uses, and folds both through the same pure
+ * planTestSupply — then reports what the gate WOULD do, without writing
+ * a queue line, taking the queue lock, or touching the checkout. The
+ * daemon's
  * 'test-supply-probe' off-tick job runs it in a child process (the scan
  * is a synchronous ~7s parse of every .test.* file — it must never block
  * the tick loop) on the self-improvement cadence, self-throttled to one
@@ -44,6 +48,11 @@ import { constants as fsConstants, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 
+import {
+  defaultTestSupplyCandidatesPath,
+  readTestSupplyCandidatesFile,
+  type TestSupplyCandidatesState,
+} from './test-supply-candidates.js';
 import {
   defaultTestSupplyCasesRoot,
   inventoryTestCases,
@@ -101,6 +110,18 @@ export interface TestSupplyProbeSupply {
   droppedInvalidInput?: number;
   /** Distinct RQ-TESTSUPPLY- ids inside the queue text. */
   queueIds?: number;
+  /**
+   * The agent-derived candidates journal read verdict
+   * (test-supply-candidates.jsonl under the runs dir's metrics/).
+   * 'absent' is the designed empty source — most installs have no
+   * agent-derived supply yet. Absent only on supply blocks journaled
+   * before the field existed.
+   */
+  journalState?: TestSupplyCandidatesState;
+  /** Valid v:1 journal rows folded into the plan after the todo candidates. */
+  journalCandidates?: number;
+  /** Journal lines that failed the row contract — counted, never guessed. */
+  journalIgnored?: number;
 }
 
 export type TestSupplyProbeState =
@@ -131,7 +152,9 @@ export interface TestSupplyProbeOptions {
   repo?: string;
   /** Queue markdown the plan reads (default: defaultTestSupplyQueuePath()). */
   queuePath?: string;
-  /** Home for the default root/queue resolution (default: os.homedir()). */
+  /** Agent-derived candidates journal the plan folds in (default: defaultTestSupplyCandidatesPath() — the runs dir's metrics/test-supply-candidates.jsonl). */
+  candidatesPath?: string;
+  /** Home for the default root/queue/candidates resolution (default: os.homedir()). */
   homeDir?: string;
   /** Inventory bound overrides (tests); production uses the module defaults. */
   maxFiles?: number;
@@ -251,6 +274,13 @@ export async function runTestSupplyProbe(opts: TestSupplyProbeOptions = {}): Pro
     });
     const queuePath = opts.queuePath ?? defaultTestSupplyQueuePath(home);
     const queue = await readProbeQueue(queuePath);
+    // The agent-derived journal is the second candidate class: valid
+    // v:1 rows merge after the todo declarations so checkout-declared
+    // supply wins dedup ties, and its read verdict rides the supply
+    // block — 'absent' is designed, degraded states are counts only.
+    const journal = readTestSupplyCandidatesFile(
+      opts.candidatesPath ?? defaultTestSupplyCandidatesPath(home),
+    );
     const supply: TestSupplyProbeSupply = {
       filesScanned: inventory.filesScanned,
       filesSkipped: inventory.filesSkipped,
@@ -260,12 +290,15 @@ export async function runTestSupplyProbe(opts: TestSupplyProbeOptions = {}): Pro
       truncatedFiles: inventory.truncated.files,
       truncatedBytes: inventory.truncated.totalBytes,
       queueState: queue.state,
+      journalState: journal.state,
+      journalCandidates: journal.cases.length,
+      journalIgnored: journal.ignored,
     };
     if (queue.state !== 'read' || queue.text === undefined) {
       return { state: 'queue-dark', root, supply };
     }
     const plan = planTestSupply({
-      candidates: inventory.todos,
+      candidates: [...inventory.todos, ...journal.cases],
       existing: inventory.cases,
       activeFiles: [],
       queue: queue.text,

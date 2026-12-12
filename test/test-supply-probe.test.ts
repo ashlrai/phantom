@@ -44,6 +44,16 @@ async function seedQueue(text: string): Promise<string> {
   return queuePath;
 }
 
+async function seedCandidates(lines: string[]): Promise<string> {
+  const candidatesPath = join(runsDir, 'metrics', 'test-supply-candidates.jsonl');
+  await mkdir(join(runsDir, 'metrics'), { recursive: true });
+  await writeFile(candidatesPath, lines.join('\n') + '\n');
+  return candidatesPath;
+}
+
+const candidateRow = (title: string, file = 'src/agent-derived.test.ts') =>
+  JSON.stringify({ v: 1, repo: 'phantom', file, title, source: 'review-signals' });
+
 describe('runTestSupplyProbe', () => {
   it('reports missing when the checkout root does not exist', async () => {
     const result = await runTestSupplyProbe({ root: join(dir, 'no-such-checkout'), homeDir: dir });
@@ -121,6 +131,61 @@ describe('runTestSupplyProbe', () => {
     const result = await runTestSupplyProbe({ root, homeDir: dir, queuePath });
     expect(result.state).toBe('queue-dark');
     expect(result.supply?.queueState).toBe('too-large');
+  });
+
+  it('reports the candidates journal absent when no file exists — designed, not zeroed evidence', async () => {
+    await seedCheckout();
+    const queuePath = await seedQueue('');
+    const result = await runTestSupplyProbe({
+      root, homeDir: dir, queuePath,
+      candidatesPath: join(runsDir, 'metrics', 'test-supply-candidates.jsonl'),
+    });
+    expect(result.state).toBe('probed');
+    expect(result.supply).toMatchObject({
+      journalState: 'absent',
+      journalCandidates: 0,
+      journalIgnored: 0,
+    });
+  });
+
+  it('folds journaled agent candidates into the plan after the todo declarations', async () => {
+    await seedCheckout();
+    const queuePath = await seedQueue('');
+    const candidatesPath = await seedCandidates([
+      candidateRow('agent case one'),
+      candidateRow('agent case two'),
+      candidateRow('agent case three'),
+      candidateRow('agent case four'),
+      'garbage line',
+      JSON.stringify({ v: 2, repo: 'phantom', file: 'src/x.test.ts', title: 'wrong version' }),
+    ]);
+    const result = await runTestSupplyProbe({ root, homeDir: dir, queuePath, candidatesPath });
+    expect(result.state).toBe('probed');
+    expect(result.supply).toMatchObject({
+      todos: 5,
+      journalState: 'read',
+      journalCandidates: 4,
+      journalIgnored: 2,
+      // The 5 todo cases mint one batch; the 4 journaled cases in their
+      // own file clear the minimum and mint a second.
+      batches: 2,
+    });
+  });
+
+  it('still plans on todo supply alone when the journal read is degraded', async () => {
+    await seedCheckout();
+    const queuePath = await seedQueue('');
+    await mkdir(join(runsDir, 'metrics'), { recursive: true });
+    const result = await runTestSupplyProbe({
+      root, homeDir: dir, queuePath,
+      candidatesPath: join(runsDir, 'metrics'), // a directory, not the file
+    });
+    expect(result.state).toBe('probed');
+    expect(result.supply).toMatchObject({
+      journalState: 'not-file',
+      journalCandidates: 0,
+      batches: 1,
+    });
   });
 
   it('never leaks titles or paths into the result — counts only', async () => {

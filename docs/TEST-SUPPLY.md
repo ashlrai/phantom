@@ -37,6 +37,14 @@ invents candidates:
   objects naming files targeted by other active jobs, including claims
   outside the queue. The planner also treats any `READY`/`CLAIMED`/`RUNNING`
   queue row mentioning a `.test.*` path (scoped to its `repo=`) as busy.
+- `--candidates-journal <candidates.jsonl>` — optional. The agent-derived
+  candidates journal (see
+  [The agent-derived candidates journal](#the-agent-derived-candidates-journal)):
+  its valid `test-supply-candidate.v1` rows merge into the plan after the
+  `--candidates` rows. The read is tolerant — a missing file reports
+  `candidatesJournalState: "absent"` and contributes nothing, malformed
+  lines are counted in `counts.candidatesJournalIgnored`, and the run
+  never fails on the journal alone.
 - `--queue <queue.md>` — optional. The queue file to plan against and,
   with `--apply`, rewrite. Default: the runs dir's `queue/router-queue.md`
   (`$ASHLR_RUNS_DIR` when absolute, else `~/.ashlr-runs`).
@@ -67,7 +75,13 @@ The report — text or `--json` (`fleet.test-supply.v1`) — shows every
 minted batch (id, repo, file, case count, titles, the exact line) plus
 every `dropped` candidate with its reason and every `withheld` group with
 its case count and reason, so a reviewer sees what the evidence failed to
-produce, not only what would queue.
+produce, not only what would queue. `inputs.candidatesJournal` names the
+journal path when `--candidates-journal` was passed, `counts.candidates`
+counts only the `--candidates` file rows, `counts.candidatesJournal`
+counts the valid journal rows merged in, `counts.candidatesJournalIgnored`
+counts malformed journal lines, and `candidatesJournalState` carries the
+read verdict (`absent` | `read` | `unreadable` | `not-file` | `too-large`,
+`null` when no journal was passed).
 
 ## Review gate and queueing
 
@@ -188,16 +202,62 @@ rule — dedup against `existing`, `below-minimum` withholding,
 `file-busy` drops — so a file needs at least four todo declarations
 before a batch mints.
 
+## The agent-derived candidates journal
+
+Every evidence class no checkout scan can see — review findings, flake
+reports, coverage gaps an agent names — still has to be derived by an
+agent into `{repo, file, title}` rows. The journal is the standard
+drop point for those rows:
+
+- **Path**: `<runsDir>/metrics/test-supply-candidates.jsonl`
+  (`$ASHLR_RUNS_DIR` when absolute, else `~/.ashlr-runs`), one
+  `test-supply-candidate.v1` row per line:
+
+  ```json
+  {"v":1,"repo":"phantom","file":"src/x.test.ts","title":"handles y","at":"2026-12-01T10:00:00.000Z","source":"review-signals"}
+  ```
+
+  `repo`, `file` and `title` carry the same triple `--candidates` rows
+  do; `at` and `source` are optional provenance fields readers ignore
+  (the writer stamps `at` when omitted and caps `source` at 128 chars).
+- **Writer**: `appendTestSupplyCandidate`
+  (`src/core/driver/test-supply-candidates.ts`) appends one row
+  atomically (`O_APPEND`, mode `0600`, creates `metrics/` as needed) —
+  race-safe between producers. Hand-written rows in the same shape are
+  equally valid.
+- **Reader**: `readTestSupplyCandidatesFile` bounds the file at the
+  gate's own 1 MiB, reads it no-follow through the stable-file reader,
+  and validates only the row shape — semantic validity (the `.test.*`
+  pattern, title bounds) stays `planTestSupply`'s job exactly as for
+  `--candidates` rows, so a bad row drops `invalid-input` in the plan
+  rather than being second-guessed at read time. A line that is not a
+  `v:1` object with string `repo`/`file`/`title` counts `ignored`;
+  missing file is `absent`, a designed empty source — never an error
+  and never a fabricated zero.
+- **Consumers**: `phm fleet test-supply --candidates-journal <file>`
+  merges the rows into the reviewed plan after the `--candidates`
+  rows (an explicit caller file wins dedup ties), and the scheduled
+  `test-supply-probe` folds the default-path journal into its dry-run
+  plan so `improve discover` can see whether agent-derived supply
+  exists and whether it would mint — counts only, never titles or
+  paths. Rows stay harmless until the case they name exists: dedup
+  drops them `already-known`, and the planner's `below-minimum`,
+  `file-busy` and `already-queued` rules apply unchanged.
+
 ## What is still missing
 
 Both snapshot inputs now have checkout producers covering the
-vitest-declared evidence class. What remains agent-derived is every
-other evidence class: no journal records missing-case `{repo, file,
-title}` evidence — `review-signals.jsonl` journals finding counts only,
-never bodies or paths, and the CI flake journals name tests that
-already exist — so candidates beyond todo declarations must still be
-derived by an agent from evidence it can name and written to the JSON
-inputs above.
+vitest-declared evidence class, and the agent-derived classes have a
+journal contract with two consumers (the reviewed gate's
+`--candidates-journal` flag and the scheduled probe's supply block).
+What remains missing is producers actually writing rows — no existing
+journal records missing-case `{repo, file, title}` evidence an agent
+can replay wholesale (`review-signals.jsonl` journals finding counts
+only, never bodies or paths, and the CI flake journals name tests that
+already exist — so each candidate still needs an agent to name the
+missing case from evidence it can cite, never invented titles) — and
+an apply-time consumer: nothing turns a reviewed plan into queued
+`RQ-TESTSUPPLY-` lines unattended.
 
 A scheduled consumer now exists but only half-closes the loop: the
 daemon's `test-supply-probe` off-tick job (self-improvement cadence,
@@ -212,12 +272,17 @@ self-throttles to once per `TEST_SUPPLY_PROBE_MIN_INTERVAL_MS` (24h)
 against the journal's newest scanned row; cadence passes inside the
 interval journal a `fresh` heartbeat without spawning. The supply block
 carries counts only — files scanned/skipped, implemented and todo-mode
-cases, todo files, truncation flags, the queue read state, and (when the
-queue read landed) the plan's batch/withhold/drop tallies and live
-`RQ-TESTSUPPLY-` id count — never titles, paths or queue text. What it
+cases, todo files, truncation flags, the queue read state, the
+candidates journal's read verdict with its valid/ignored row counts,
+and (when the queue read landed) the plan's batch/withhold/drop tallies
+and live `RQ-TESTSUPPLY-` id count — never titles, paths or queue text.
+The plan's candidate pool is the todo declarations plus whatever valid
+`test-supply-candidate.v1` rows the journal holds, so its tallies
+measure the full known supply, not just the scan's share. What it
 does not do is apply: nothing turns a reviewed plan into queued
 `RQ-TESTSUPPLY-` lines unattended, and recurring adverse signals
-(`pass-error`, `src-queue-<state>`, `scan-truncated`) surface through
+(`pass-error`, `src-queue-<state>`, `src-candidates-<state>`,
+`scan-truncated`) surface through
 `testSupplyProbePassBacklogItems` in `phm improve discover` while they
 are still occurring. The starvation item itself now quotes the probe's
 newest measured supply when the journal holds a scanned row.
