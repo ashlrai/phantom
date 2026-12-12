@@ -748,7 +748,12 @@ reported only when `ghAuth` reads `ok`; `absent` names the fork command
 in text),
 `providerSignIn` (the codex/claude sign-in verdicts a bare join advertises
 lanes from — `ok`/`signed-out`/`unknown`/`absent` per provider, with the
-login fix in text) and `checkout` (whether the working directory sits
+login fix in text) and `providerLogin` (the same login command keyed per
+provider, emitted only for the `signed-out`/`unknown` verdicts a login
+answers — `ok` needs none and `absent` needs the install first — so a
+`--json` consumer fixes the verdict without re-deriving the command, and
+absent when no reported provider needs one) and `checkout` (whether the
+working directory sits
 inside a phantom clone — `{present, root}` naming the resolved checkout,
 `root` null when absent — the same ancestor walk `fleet supply
 --contributor` uses for its checkout-local sources, so the verdict answers
