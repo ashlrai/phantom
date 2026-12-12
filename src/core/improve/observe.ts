@@ -28,7 +28,14 @@ function onBranch(exec: ObserveExec, cwd: string, sha: string, ref: string): boo
 /** Whether one commit body reverts `mergeSha` (or, with a repository, its PR `number`). */
 export function revertsCommitBody(body: string, mergeSha: string, repository: string, number: number): boolean {
   const byPr = repository === '' ? null : new RegExp(`\\bReverts ${repository.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}#${number}\\b`, 'i');
-  return body.includes(`This reverts commit ${mergeSha}`) || byPr?.test(body) === true;
+  // GitHub's revert-PR body names the full `owner/repo#n`; hand-written and
+  // tool-generated reverts in the same repo-scoped log shorten it to `#n`.
+  // The scanned log is one repository's default-branch history, so `#n` is
+  // unambiguous here — the same claim the full form already makes.
+  const byShortPr = Number.isSafeInteger(number) && number >= 1
+    ? new RegExp(`\\bReverts #${number}\\b`, 'i')
+    : null;
+  return body.includes(`This reverts commit ${mergeSha}`) || byPr?.test(body) === true || byShortPr?.test(body) === true;
 }
 
 /** The first commit in `log` that reverts `mergeSha` (or, with a repository, its PR `number`). */
