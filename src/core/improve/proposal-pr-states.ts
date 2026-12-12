@@ -48,6 +48,21 @@
  *    yields null tallies, a recorded-but-unresolved PR reports
  *    'unresolved' (never 'open', never zeroed), and per-kind cells
  *    count only recorded evidence.
+ *  - GitHub's 'merged' is a lifecycle verdict, not proof the change
+ *    held: a merged draft later reverted on the default branch still
+ *    reads 'merged' forever. Both consumers of these journals — this
+ *    report and proposal-pr-backlog.ts's fold — therefore resolve each
+ *    'merged' through the shared standing revert set
+ *    (improve/reverted.ts's standingRevertedPrKeys: outcome ledger,
+ *    cloud tasks, the revert-outcomes scan, post-merge observations
+ *    and the authority index, the same union every sibling outcome
+ *    consumer joins) and report 'reverted' when the merge did not
+ *    hold. A reverted merge is post-merge harm — it is neither held
+ *    acceptance nor review rejection, so it feeds neither the
+ *    rejection cell's closed bar nor its merged counter-evidence; it
+ *    is counted and quoted as its own tally. A row whose URL never
+ *    parsed to repo+number cannot form a key and keeps its journaled
+ *    verdict — unjoinable claims stay as recorded.
  */
 import { constants } from 'node:fs';
 import { mkdir, open, stat } from 'node:fs/promises';
@@ -57,6 +72,8 @@ import { dirname, join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
 import { readLedgerTail, type LedgerTailState } from '../router/outcomes.js';
 import { kindOf } from './outcomes.js';
+import { prKey } from './lesson-trial.js';
+import { standingRevertedPrKeys } from './reverted.js';
 import {
   parsePullRequestUrl,
   proposalPrJournalPath,
@@ -244,6 +261,60 @@ export function proposalPrOpenedState(journalPath: string = proposalPrJournalPat
 }
 
 // ---------------------------------------------------------------------------
+// The standing-verdict join — GitHub's lifecycle read plus the shared
+// revert set every sibling outcome consumer already trusts
+// ---------------------------------------------------------------------------
+
+/**
+ * The verdict a recorded proposal PR resolves to once post-merge
+ * evidence joins the GitHub lifecycle read: the journaled state, except
+ * a 'merged' whose PR key (`prKey(repo, number)` — owner/name lowercased,
+ * `#n`) stands in the shared revert set, which resolves 'reverted' —
+ * the merge did not hold. Every other journaled state passes through,
+ * and a row whose repo or number never parsed cannot form a key, so it
+ * keeps its recorded verdict — unjoinable claims stay as recorded, the
+ * same rule the sibling outcome folds apply. `revertedKeys` is invoked
+ * only for a joinable 'merged' row, so a fold over open/closed/unresolved
+ * evidence never pays for the standing-set read.
+ */
+export type ProposalPrStandingState = ProposalPrLifecycle | 'unresolved' | 'reverted';
+
+export function proposalPrStandingState(
+  state: ProposalPrLifecycle | 'unresolved',
+  repo: string | null,
+  number: number | null,
+  revertedKeys: () => ReadonlySet<string>,
+): ProposalPrStandingState {
+  if (state !== 'merged' || repo === null || number === null) return state;
+  return revertedKeys().has(prKey(repo, number)) ? 'reverted' : state;
+}
+
+/**
+ * The standing-revert key reader both proposal-PR folds share: the
+ * injected read or standingRevertedPrKeys()'s live union (outcome
+ * ledger, cloud tasks, revert-outcomes scan, post-merge observations,
+ * authority index), memoized and evaluated at most once per fold — and
+ * only when a joinable 'merged' row asks for it. A throwing read
+ * contributes an empty set: the fold's own journaled evidence still
+ * stands, never a fabricated verdict and never a stalled fold.
+ * standingRevertedPrKeys itself never throws; the guard covers
+ * injected readers.
+ */
+export function proposalPrStandingReverts(read?: () => ReadonlySet<string>): () => ReadonlySet<string> {
+  let cached: ReadonlySet<string> | null = null;
+  return () => {
+    if (cached === null) {
+      try {
+        cached = (read ?? (() => standingRevertedPrKeys()))();
+      } catch {
+        cached = new Set<string>();
+      }
+    }
+    return cached;
+  };
+}
+
+// ---------------------------------------------------------------------------
 // The outcomes fold — what `phm improve outcomes` reports
 // ---------------------------------------------------------------------------
 
@@ -256,8 +327,12 @@ export interface ProposalPrOutcomeRow {
   repo: string | null;
   number: number | null;
   url: string;
-  /** The newest journaled state; 'unresolved' when no state row exists yet — never guessed. */
-  state: ProposalPrLifecycle | 'unresolved';
+  /**
+   * The newest journaled state — 'reverted' when that state is 'merged'
+   * and the standing revert set names the PR (the merge did not hold);
+   * 'unresolved' when no state row exists yet — never guessed.
+   */
+  state: ProposalPrStandingState;
   /** When the PR was opened (the opened row's stamp). */
   openedAt: string;
   /** When the newest state row was journaled; null while unresolved. */
@@ -269,6 +344,8 @@ export interface ProposalPrKindOutcome {
   kind: string;
   opened: number;
   merged: number;
+  /** Journaled 'merged' verdicts the standing revert set names — merges that did not hold. */
+  reverted: number;
   closed: number;
   open: number;
   unresolved: number;
@@ -293,10 +370,13 @@ export interface ProposalPrOutcomeReport {
    * Lifecycle tallies over EVERY recorded PR url — a proposal reopened
    * as a new draft contributes each PR's own verdict, so a rejection
    * stays counted evidence even after the proposal's latest row moves
-   * on. Sums to the number of recorded urls, which `opened.rows`
-   * reports (proposals can carry several PRs over time).
+   * on. `reverted` counts journaled 'merged' verdicts the standing
+   * revert set names — merges that did not hold, reported as their own
+   * bucket rather than folded into merged or closed. Sums to the number
+   * of recorded urls, which `opened.rows` reports (proposals can carry
+   * several PRs over time).
    */
-  byState: { open: number; merged: number; closed: number; unresolved: number } | null;
+  byState: { open: number; merged: number; reverted: number; closed: number; unresolved: number } | null;
   byKind: ProposalPrKindOutcome[] | null;
 }
 
@@ -305,14 +385,18 @@ export interface ProposalPrOutcomeReport {
  * `phm improve outcomes` prints: every recorded proposal PR — one row
  * per distinct url, so a proposal reopened as a new draft keeps each
  * PR's own verdict — joined to its newest journaled GitHub state
- * ('unresolved' until the scheduled sync lands a row), per-state
- * totals and per-kind tallies over the same per-PR set. Total: an
+ * ('unresolved' until the scheduled sync lands a row), with each
+ * 'merged' reclassified 'reverted' when the standing revert set names
+ * the merge (opts.revertedKeys overrides the live
+ * standingRevertedPrKeys read; the read is lazy, memoized and
+ * fail-closed), per-state totals and per-kind tallies over the same
+ * per-PR set. Total: an
  * unreadable opened journal yields null evidence blocks rather than a
  * throw, and an unreadable states journal still reports every PR as
  * 'unresolved' — the opened rows are real, the verdicts are honestly
  * absent.
  */
-export async function proposalPrOutcomeReport(opts: { openedPath?: string; statesPath?: string } = {}): Promise<ProposalPrOutcomeReport> {
+export async function proposalPrOutcomeReport(opts: { openedPath?: string; statesPath?: string; revertedKeys?: () => ReadonlySet<string> } = {}): Promise<ProposalPrOutcomeReport> {
   const openedPath = opts.openedPath ?? proposalPrJournalPath();
   const openedState = proposalPrOpenedState(openedPath);
   const statesRead = await readProposalPrStates({ journalPath: opts.statesPath ?? proposalPrStatesJournalPath() });
@@ -333,6 +417,7 @@ export async function proposalPrOutcomeReport(opts: { openedPath?: string; state
   for (const row of openedRows) byUrl.set(row.url, row);
   const latest = [...byUrl.values()];
   const byStateLatest = latestProposalPrStates(statesRead.records);
+  const standingReverts = proposalPrStandingReverts(opts.revertedKeys);
   const rows: ProposalPrOutcomeRow[] = latest.map((opened) => {
     const st = byStateLatest.get(opened.url);
     return {
@@ -342,19 +427,19 @@ export async function proposalPrOutcomeReport(opts: { openedPath?: string; state
       repo: opened.repo,
       number: opened.number,
       url: opened.url,
-      state: st?.state ?? 'unresolved',
+      state: proposalPrStandingState(st?.state ?? 'unresolved', opened.repo, opened.number, standingReverts),
       openedAt: opened.at,
       stateAt: st?.at ?? null,
     };
   });
   rows.sort((a, b) => b.openedAt.localeCompare(a.openedAt) || a.proposalId.localeCompare(b.proposalId));
-  const byState = { open: 0, merged: 0, closed: 0, unresolved: 0 };
+  const byState = { open: 0, merged: 0, reverted: 0, closed: 0, unresolved: 0 };
   const kinds = new Map<string, ProposalPrKindOutcome>();
   for (const row of rows) {
     byState[row.state] += 1;
     let cell = kinds.get(row.kind);
     if (!cell) {
-      cell = { kind: row.kind, opened: 0, merged: 0, closed: 0, open: 0, unresolved: 0 };
+      cell = { kind: row.kind, opened: 0, merged: 0, reverted: 0, closed: 0, open: 0, unresolved: 0 };
       kinds.set(row.kind, cell);
     }
     cell.opened += 1;
