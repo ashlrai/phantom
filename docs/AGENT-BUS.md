@@ -4467,7 +4467,11 @@ own read state — `missing`/`available`/`unavailable` for claims,
 `ok`/`refused`/`unavailable`/`retryable`/`invalid` for the feed,
 `unavailable`/`retryable`/`invalid` for the claimable-envelope walk — so one
 unreadable dependency degrades only its own section. Exit 0 on a completed
-read, 2 on an invalid agent ref. `fleet_agent_work` (the isolated fleet
+read, 2 on an invalid agent ref. `phm fleet work-mine [<agent>]` serves
+the same read on the fleet CLI — the agent operand optional with the
+same `PHM_AGENT_ID` fallback, every filter flag the same grammar and
+`--no-seats` the same seat-plan opt-out — while `fleet_agent_work` (the
+isolated fleet
 MCP tool) and `ashlr_agent_bus_work` (the native `phm mcp` gateway, read)
 serve the same `readBusWorkMineWithSeats` projection off one shared
 parser — `agent`
