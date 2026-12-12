@@ -10,7 +10,7 @@
  */
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { planFleetAutopilot, readFleetAutopilotState, type AutopilotReport, type FleetAutopilotState } from '../core/fleet/autopilot.js';
+import { FLEET_AUTOPILOT_SCHEMA, planFleetAutopilot, readFleetAutopilotState, type AutopilotReport, type FleetAutopilotState } from '../core/fleet/autopilot.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 const USAGE = `Usage: phm fleet autopilot [--once] [--json] [--runs-dir <abs>] [--repo <owner/name>]...
@@ -58,6 +58,17 @@ export function formatAutopilotReport(report: AutopilotReport): string {
 
 export async function cmdFleetAutopilot(args: string[], deps: FleetAutopilotDeps = {}): Promise<number> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { console.log(USAGE); return 0; }
+  // --json answers a usage refusal with the same fleet.autopilot.v1 envelope
+  // the report itself carries — {schema, readOnly, error} — the shape fleet
+  // unfed and fleet held already emit, read off raw argv because the failing
+  // token can precede the flag. stderr keeps the prose usage for text
+  // consumers; the refusal precedes the state read, so readOnly is always
+  // true here and the exit stays 2.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: FLEET_AUTOPILOT_SCHEMA, readOnly: true, error: USAGE }));
+    console.error(USAGE);
+    return 2;
+  };
   let json = false;
   let once = false;
   let runsDir: string | undefined;
@@ -72,7 +83,7 @@ export async function cmdFleetAutopilot(args: string[], deps: FleetAutopilotDeps
       repoNames.add(args[++i]!.split('/')[1]!.toLowerCase());
       repos.push(args[i]!);
     }
-    else { console.error(USAGE); return 2; }
+    else return usageFail();
   }
   const state = await (deps.loadState ?? ((o) => readFleetAutopilotState({ ...o, localWorkers: async () => (await (await import('../core/fleet/local-capacity.js')).readLocalCapacity({ runsDir: o.runsDir })).workers })))({ runsDir: runsDir ?? join(homedir(), '.ashlr-runs'), repos });
   const report = sanitizePublicJson(planFleetAutopilot(state)) as AutopilotReport;

@@ -108,10 +108,18 @@ export async function cmdFleetAborts(
     console.log(USAGE);
     return 0;
   }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+  // --json answers a usage refusal with the same fleet.aborts.v1 envelope the
+  // report and the ledger-read failure already emit — {schema, readOnly,
+  // error} — read off raw argv because the failing token can precede the
+  // flag, the shape fleet unfed and fleet held print for the same refusal.
+  // stderr keeps the prose usage for text consumers; the refusal precedes
+  // the ledger read, so readOnly is always true here and the exit stays 2.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: FLEET_ABORTS_SCHEMA, readOnly: true, error: USAGE }));
     console.error(USAGE);
     return 2;
-  }
+  };
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) return usageFail();
   const json = args[0] === '--json';
   let report: FleetAbortsReport;
   try {
