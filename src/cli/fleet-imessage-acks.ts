@@ -12,6 +12,18 @@ export async function cmdFleetImessageAcks(args: string[], deps: FleetImessageAc
   const output = deps.output ?? console.log;
   const error = deps.error ?? console.error;
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { output(HELP); return 0; }
+  // A refused read answers --json with the standard command envelope on
+  // stdout — {schemaVersion, command, readOnly, error:{code,message,fix}} —
+  // the same shape the dispatcher-gated fleet verbs print, so a --json
+  // consumer never parses prose on stderr for the verdict. --json is read
+  // off raw argv because the failing token can precede it; the usage text
+  // still goes to stderr and the exit code stays 2.
+  const refuse = (): number => {
+    if (args.includes('--json')) output(JSON.stringify({ schemaVersion: 1, command: 'imessage-acks', readOnly: true,
+      error: { code: 'usage', message: USAGE, fix: 'Run: phm fleet imessage-acks --help' } }));
+    error(USAGE);
+    return 2;
+  };
   let limit = 20;
   let json = false;
   let seenLimit = false;
@@ -21,13 +33,13 @@ export async function cmdFleetImessageAcks(args: string[], deps: FleetImessageAc
     else if (args[i] === '--limit' && !seenLimit) {
       seenLimit = true;
       const value = args[++i];
-      if (!value || !/^[1-9]\d{0,2}$/.test(value) || Number(value) > 100) { error(USAGE); return 2; }
+      if (!value || !/^[1-9]\d{0,2}$/.test(value) || Number(value) > 100) return refuse();
       limit = Number(value);
     } else if (args[i] === '--rowid' && rowid === undefined) {
       const value = args[++i];
-      if (!value || !/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) { error(USAGE); return 2; }
+      if (!value || !/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) return refuse();
       rowid = Number(value);
-    } else { error(USAGE); return 2; }
+    } else return refuse();
   }
   const report = await readImessageAckEvidence(limit, deps.runsDir, rowid);
   if (json) output(JSON.stringify(report));

@@ -54,6 +54,17 @@ function badUsage(message?: string): number {
   return 2;
 }
 
+/** status/map are read-only, so a refused read answers --json with the same
+ * {v: 1, readOnly, error} envelope family the other v:1 fleet reports print —
+ * a parser never reads prose on stderr for the verdict. --json is read off
+ * raw argv because the failing token can precede it; the usage text still
+ * goes to stderr and the exit code stays 2. probe/run are not read-only and
+ * keep the text refusal. */
+function refuseRead(args: string[], message: string): number {
+  if (args.includes('--json')) console.log(JSON.stringify({ v: 1, readOnly: true, error: message }));
+  return badUsage(message);
+}
+
 function cell(value: string | number | boolean | null): string {
   if (value === null) return '-';
   if (value === true) return 'yes';
@@ -92,7 +103,7 @@ function printStatus(status: SlackBridgeStatus): void {
 
 async function cmdSlackStatus(args: string[]): Promise<number> {
   const bad = rejectUnknownOptions(args, { flags: ['--json'] });
-  if (bad) return badUsage(bad.message);
+  if (bad) return refuseRead(args, bad.message);
   const status = buildSlackBridgeStatus();
   if (args.includes('--json')) {
     console.log(JSON.stringify(status, null, 2));
@@ -120,7 +131,7 @@ function readSnapshot(path: string): SlackAudienceSnapshot | null {
 
 async function cmdSlackMap(args: string[]): Promise<number> {
   const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--topic', '--snapshot'] });
-  if (bad) return badUsage(bad.message);
+  if (bad) return refuseRead(args, bad.message);
   let topic: string | undefined;
   let snapshotPath: string | undefined;
   let json = false;
@@ -131,10 +142,10 @@ async function cmdSlackMap(args: string[]): Promise<number> {
     else if (arg === '--topic') topic = args[++i];
     else if (arg === '--snapshot') snapshotPath = args[++i];
     else if (!arg.startsWith('-')) positional.push(arg);
-    else return badUsage(`unexpected argument: ${arg}`);
+    else return refuseRead(args, `unexpected argument: ${arg}`);
   }
-  if (positional.length > 0) return badUsage(`unexpected argument: ${positional[0]}`);
-  if (topic !== undefined && topic.trim() === '') return badUsage('--topic needs a bus topic label');
+  if (positional.length > 0) return refuseRead(args, `unexpected argument: ${positional[0]}`);
+  if (topic !== undefined && topic.trim() === '') return refuseRead(args, '--topic needs a bus topic label');
 
   let snapshot: SlackAudienceSnapshot | undefined;
   if (snapshotPath !== undefined) {

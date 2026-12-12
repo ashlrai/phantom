@@ -9,6 +9,13 @@ export async function cmdFleetChannelHealth(args: string[], deps: ChannelHealthD
     return 0;
   }
   if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    // A refused read answers --json with the standard command envelope on
+    // stdout — {schemaVersion, command, readOnly, error:{code,message,fix}} —
+    // the same shape the dispatcher-gated fleet verbs print, so a --json
+    // consumer never parses prose on stderr for the verdict. --json is read
+    // off raw argv because the failing token can precede it.
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'channel-health', readOnly: true,
+      error: { code: 'usage', message: usage, fix: 'Run: phm fleet channel-health --help' } }));
     console.error(usage);
     return 2;
   }

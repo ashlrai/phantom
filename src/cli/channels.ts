@@ -35,7 +35,7 @@ import {
   type ChannelAddResult,
   type ChannelStatusRow,
 } from '../core/fleet/channels.js';
-import { readChannelsOverview, type ChannelOverviewState, type ChannelsReader } from '../core/fleet/channels-overview.js';
+import { readChannelsOverview, CHANNELS_OVERVIEW_SCHEMA, type ChannelOverviewState, type ChannelsReader } from '../core/fleet/channels-overview.js';
 import { INBOUND_CHANNELS, type InboundChannel } from '../core/fleet/channel-envelope.js';
 import { rejectUnknownOptions } from './args.js';
 
@@ -55,6 +55,16 @@ function badUsage(message?: string): number {
   if (message) console.error(message);
   console.error(USAGE);
   return 2;
+}
+
+/** A refused read answers --json with the typed envelope its success payload
+ * names — {schema, readOnly, error} or the {v: 1} family's {v, readOnly,
+ * error} — so a parser never reads prose on stderr for the verdict. --json is
+ * read off raw argv because the failing token can precede it; the usage text
+ * still goes to stderr and the exit code stays 2. */
+function refuseRead(args: string[], envelope: Record<string, unknown>, message: string): number {
+  if (args.includes('--json')) console.log(JSON.stringify(envelope));
+  return badUsage(message);
 }
 
 function cell(value: string | number | boolean | null | 'unknown'): string {
@@ -104,7 +114,7 @@ const STATE_WORDS: Record<ChannelOverviewState, string> = {
 /** `phm channels [--json]` — the overview; reader injectable for tests. */
 export async function cmdChannelsOverview(args: string[], reader?: ChannelsReader): Promise<number> {
   const bad = rejectUnknownOptions(args, { flags: ['--json'] });
-  if (bad) return badUsage(bad.message);
+  if (bad) return refuseRead(args, { schema: CHANNELS_OVERVIEW_SCHEMA, readOnly: true, error: bad.message }, bad.message);
   const overview = await readChannelsOverview(reader);
   if (args.includes('--json')) {
     console.log(JSON.stringify(overview, null, 2));
@@ -139,7 +149,7 @@ export async function cmdChannelsOverview(args: string[], reader?: ChannelsReade
 
 async function cmdStatus(args: string[]): Promise<number> {
   const bad = rejectUnknownOptions(args, { flags: ['--json'] });
-  if (bad) return badUsage(bad.message);
+  if (bad) return refuseRead(args, { v: 1, readOnly: true, error: bad.message }, bad.message);
   const status = await buildChannelsStatus();
   if (args.includes('--json')) {
     console.log(JSON.stringify(status, null, 2));
