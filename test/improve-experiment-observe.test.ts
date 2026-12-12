@@ -16,11 +16,17 @@ import {
   experimentJournalPath,
   experimentRecordDigest,
   experimentStates,
+  experimentStateDir,
   parseExperimentRecord,
   readExperimentJournal,
   registerExperiment,
   type ExperimentRecord,
 } from '../src/core/improve/experiments.js';
+import {
+  POLICY_DOCUMENT_SCHEMA,
+  policyDocumentStorePath,
+  putPolicyDocument,
+} from '../src/core/improve/policy-documents.js';
 
 const H = (c: string) => c.repeat(40).slice(0, 40);
 const D = (c: string) => c.repeat(64).slice(0, 64);
@@ -624,5 +630,87 @@ describe('observeExperiment metric column resolution', () => {
     const out = logs.join('\n');
     expect(out).toContain('column=unresolved');
     expect(out).not.toContain('observedDelta candidate');
+  });
+});
+
+describe('observeExperiment policy document resolution', () => {
+  function policyDoc(kind: string, surface: string, revision: string, content: unknown): Record<string, unknown> {
+    return { schema: POLICY_DOCUMENT_SCHEMA, kind, surface, revision, content };
+  }
+
+  it('reports store missing and both arms unknown when no document was ever published', async () => {
+    journalCanary();
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const pd = res.report.policy_documents;
+    expect(pd.store_state).toBe('missing');
+    expect(pd.corrupt).toBe(0);
+    expect(pd.base.state).toBe('unknown');
+    expect(pd.candidate.state).toBe('unknown');
+    expect(pd.base.policyDigest).toBe(D('1'));
+    expect(pd.candidate.policyDigest).toBe(D('2'));
+  });
+
+  it('resolves stored arm documents with their kind, surface and revision', async () => {
+    const basePut = putPolicyDocument(policyDoc('routing', 'router.weights.v1', 'rev-base', { weights: { work: 0.5 } }));
+    const candPut = putPolicyDocument(policyDoc('routing', 'router.weights.v1', 'rev-cand', { weights: { work: 0.7 } }));
+    expect(basePut.ok && candPut.ok).toBe(true);
+    if (!basePut.ok || !candPut.ok) return;
+    journalCanary({
+      base: { headSha: H('a'), policyDigest: basePut.digest },
+      candidate: { headSha: H('b'), policyDigest: candPut.digest, author: 'candidate-writer' },
+    });
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const pd = res.report.policy_documents;
+    expect(pd.store_state).toBe('read');
+    expect(pd.corrupt).toBe(0);
+    expect(pd.base).toEqual({ policyDigest: basePut.digest, state: 'stored', kind: 'routing', surface: 'router.weights.v1', revision: 'rev-base' });
+    expect(pd.candidate).toEqual({ policyDigest: candPut.digest, state: 'stored', kind: 'routing', surface: 'router.weights.v1', revision: 'rev-cand' });
+  });
+
+  it('reports missing when the store reads but neither pinned digest resolves', async () => {
+    const put = putPolicyDocument(policyDoc('prompt', 'system.fragment', 'rev-1', { fragment: 'unrelated' }));
+    expect(put.ok).toBe(true);
+    journalCanary();
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const pd = res.report.policy_documents;
+    expect(pd.store_state).toBe('read');
+    expect(pd.base.state).toBe('missing');
+    expect(pd.candidate.state).toBe('missing');
+  });
+
+  it('counts corrupt store lines while still resolving the verifiable documents', async () => {
+    const put = putPolicyDocument(policyDoc('routing', 'router.weights.v1', 'rev-1', { weights: {} }));
+    expect(put.ok).toBe(true);
+    if (!put.ok) return;
+    // One torn append after the valid row: the read keeps the verifiable
+    // document, counts the corrupt line and still resolves its digest.
+    writeFileSync(policyDocumentStorePath(experimentStateDir()), '{"v":1,"at":"not-a-date"}\n', { flag: 'a' });
+    journalCanary({
+      base: { headSha: H('a'), policyDigest: put.digest },
+      candidate: { headSha: H('b'), policyDigest: D('2'), author: 'candidate-writer' },
+    });
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const pd = res.report.policy_documents;
+    expect(pd.store_state).toBe('read');
+    expect(pd.corrupt).toBe(1);
+    expect(pd.base.state).toBe('stored');
+    expect(pd.candidate.state).toBe('missing');
+  });
+
+  it('prints the per-arm policy resolution line', async () => {
+    journalCanary();
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
+    const out = logs.join('\n');
+    expect(out).toContain('policy docs store=missing base=unknown candidate=unknown');
   });
 });

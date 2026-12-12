@@ -395,7 +395,14 @@ export type ExperimentPolicyResolutionResult =
   | { ok: true; resolution: ExperimentPolicyResolution }
   | { ok: false; reason: string };
 
-function resolveDigest(store: PolicyDocumentStoreRead, digest: string): PolicyArmResolution {
+/**
+ * Resolve one policyDigest against an already-read store — the per-arm
+ * half of experimentPolicyResolution for callers that already hold the
+ * record and the store read (experiment-observe folds it into the
+ * observe report without a second journal pass). A store that did not
+ * read leaves the digest 'unknown', never guessed.
+ */
+export function resolvePolicyDigest(store: PolicyDocumentStoreRead, digest: string): PolicyArmResolution {
   if (store.state !== 'read') return { policyDigest: digest, state: 'unknown' };
   const entry = store.entries.find((e) => e.digest === digest);
   if (!entry) return { policyDigest: digest, state: 'missing' };
@@ -434,8 +441,8 @@ export function experimentPolicyResolution(
       kind: record.kind,
       journal: { state: 'read', rows: journal.rows.length },
       store: { state: store.state, corrupt: store.corrupt },
-      base: resolveDigest(store, record.base.policyDigest),
-      candidate: resolveDigest(store, record.candidate.policyDigest),
+      base: resolvePolicyDigest(store, record.base.policyDigest),
+      candidate: resolvePolicyDigest(store, record.candidate.policyDigest),
     },
   };
 }
