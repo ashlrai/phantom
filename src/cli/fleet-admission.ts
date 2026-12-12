@@ -240,9 +240,15 @@ export async function cmdFleetAdmission(
     console.log(USAGE);
     return 0;
   }
-  if (new Set(args).size !== args.length || args.some(arg => !['--json', '--details'].includes(arg))) {
+  // A refused invocation answers --json with the same typed envelope the
+  // status-read failure below emits, so a parser never sees bare usage text.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: FLEET_ADMISSION_SCHEMA, readOnly: true, error: USAGE.split('\n')[0] }));
     console.error(USAGE);
     return 2;
+  };
+  if (new Set(args).size !== args.length || args.some(arg => !['--json', '--details'].includes(arg))) {
+    return usageFail();
   }
   if (!args.includes('--details')) {
     const report = await readFleetStartStatus({ read: reader, now });

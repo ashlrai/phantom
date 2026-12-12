@@ -35,6 +35,15 @@ it('offers read-only JSON and plain output through the fleet registry', async ()
   expect(await cmdFleetQueueAge(['--help'])).toBe(0);
   expect(await cmdFleetQueueAge([])).toBe(2);
   expect(await cmdFleetQueueAge(['--events', fixture, '--json', '--json'])).toBe(2);
+  // --json refusals and unreadable-events failures answer with the typed envelope on stdout.
+  let body = JSON.parse(log.mock.calls.at(-1)![0] as string);
+  expect(body).toMatchObject({ schema: 'fleet.queue-age.v1', readOnly: true });
+  expect(body.error).toContain('Usage: phm fleet queue-age');
+  expect(await cmdFleetQueueAge(['--events', '/missing', '--json'])).toBe(1);
+  body = JSON.parse(log.mock.calls.at(-1)![0] as string);
+  expect(body).toMatchObject({ schema: 'fleet.queue-age.v1', readOnly: true });
+  expect(body.error).toContain('unable to read valid PR events');
+  expect(await cmdFleetQueueAge(['--events', 'package.json', '--json'])).toBe(1);
   expect(await cmdFleetQueueAge(['--events', '/missing'])).toBe(1);
   expect(await cmdFleetQueueAge(['--events', 'package.json'])).toBe(1);
   expect(typeof (await FLEET_SUBCOMMAND_LOADERS['queue-age']!()).cmdFleetQueueAge).toBe('function');

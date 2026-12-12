@@ -195,6 +195,15 @@ function idleSlotsFailureMessage(path: string, failure: 'missing' | 'unreadable'
 
 export async function cmdFleetIdleSlots(args: string[], opts: FleetIdleSlotsOptions = {}): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
+  // A refused invocation answers --json with the same typed envelope the
+  // dispatchd.log read failure below emits, so a parser never sees bare
+  // usage text — the raw argv check catches --json even when it follows the
+  // flag that broke parsing.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.idle-slots.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage);
+    return 2;
+  };
   let hours = 2, json = false, seenHours = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -209,7 +218,7 @@ export async function cmdFleetIdleSlots(args: string[], opts: FleetIdleSlotsOpti
       if (inline === undefined) i++; // skip the separate value token
       continue;
     }
-    console.error(usage); return 2;
+    return usageFail();
   }
   const report = await readFleetIdleSlots({ ...opts, hours });
   if (!report) {

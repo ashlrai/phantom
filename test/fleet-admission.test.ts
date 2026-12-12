@@ -368,6 +368,10 @@ describe('ashlr fleet admission', () => {
     expect(await cmdFleetAdmission(['--json', '--json'], reader)).toBe(2);
     expect(await cmdFleetAdmission(['--other'], reader)).toBe(2);
     expect(error).toHaveBeenCalledWith(expect.stringContaining('Usage: ashlr fleet admission [--json]'));
+    // A --json refusal answers with the typed envelope on stdout, not bare usage.
+    const envelope = JSON.parse(String(log.mock.calls.at(-1)![0]));
+    expect(envelope).toMatchObject({ schema: 'fleet.admission.v1', readOnly: true });
+    expect(envelope.error).toContain('Usage: ashlr fleet admission');
     expect(reader).not.toHaveBeenCalled();
   });
 });

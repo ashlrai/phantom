@@ -359,6 +359,10 @@ describe('ashlr fleet lane-share', () => {
     expect(await cmdFleetLaneShare(['--json', '--json'], reader)).toBe(2);
     expect(await cmdFleetLaneShare(['--other'], reader)).toBe(2);
     expect(error).toHaveBeenCalledWith(expect.stringContaining('Usage: ashlr fleet lane-share [--json]'));
+    // A --json refusal answers with the typed envelope on stdout, not bare usage.
+    const envelope = JSON.parse(String(log.mock.calls.at(-1)![0]));
+    expect(envelope).toMatchObject({ schema: 'fleet.lane-share.v1', readOnly: true });
+    expect(envelope.error).toContain('Usage: ashlr fleet lane-share');
     expect(reader).not.toHaveBeenCalled();
   });
 });
