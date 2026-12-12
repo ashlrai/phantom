@@ -80,10 +80,20 @@
  *    repository name is 'phantom' — the same last-segment rule the
  *    sibling fleet-evidence sources apply.
  *  - Dedup is downstream: the item id hashes the (area, signal)
- *    identity — never counts, rates or timestamps — so a refresh
- *    re-derives the same id while the cell stays material, a
+ *    identity — never counts, rates, job ids or timestamps — so a
+ *    refresh re-derives the same id while the cell stays material, a
  *    recovered cell simply stops re-adding, and quoted tallies never
  *    spawn twin items.
+ *  - Each prompt also quotes up to BATCH_AREA_MAX_EXAMPLES recorded
+ *    adverse job_id values for its signal — foldBatchAreaJobExamples
+ *    names the same outcomes the tallies count (`empty === true` for
+ *    the no-diff cell, `merged === true` with `reverted === true` for
+ *    the reverted cell) under the same prompt-safe id shape the
+ *    sibling job-id quoting feeds apply. The pointers are recorded
+ *    job_ids only — a session greps the jobs ledger straight to each
+ *    one's claim, launch, finish and publish rows and its `batch`
+ *    session instead of re-scanning the retained tail; counts are
+ *    unchanged and unknown stays unknown.
  *  - Every emitted prompt keeps the evidence framing: tallies quote
  *    only recorded values with their denominators, the batch_claim
  *    provenance and the reproduce command are named, degraded side
@@ -98,6 +108,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   readRouterOutcomes,
+  type RouterOutcome,
   type RouterOutcomeEvidenceRow,
   type RouterOutcomeRead,
 } from '../router/outcomes.js';
@@ -134,6 +145,23 @@ export const BATCH_AREA_MIN_EMPTY = 3;
  */
 export const BATCH_AREA_MIN_RESOLVED = 6;
 export const BATCH_AREA_MIN_REVERTED = 2;
+/**
+ * Adverse job ids quoted per (area, signal) — recorded pointers the
+ * prompt hands the session so it can grep <runs>/metrics/jobs.jsonl
+ * straight to each adverse job's claim, launch, finish and publish rows
+ * (and the `batch` session id its rows carry) instead of re-scanning the
+ * retained tail for candidates. First-seen order; more adverse jobs than
+ * this still count in the cell tallies, only the named examples cap.
+ */
+export const BATCH_AREA_MAX_EXAMPLES = 3;
+/**
+ * Job ids are quoted verbatim into the agent-facing prompt, so only the
+ * bounded identifier shape the sibling job-id quoting feeds apply
+ * (disk-guard-backlog's SAFE_JOB_ID, test-supply-derive-backlog's) may
+ * become a pointer — a ledger row carrying anything else still counts in
+ * the tallies, it just is never named.
+ */
+const SAFE_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: outcome evidence is this install's machinery, never another target's. */
@@ -165,6 +193,55 @@ export function batchAreaSignals(cell: BatchAreaOutcomeTally): BatchAreaSignals 
       && cell.reverted >= BATCH_AREA_MIN_REVERTED
       && cell.reverted * 3 >= cell.resolved,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Adverse job-id pointers — recorded examples each prompt quotes
+// ---------------------------------------------------------------------------
+
+/** The recorded job_id pointers one area cell's prompts quote, split by signal. */
+export interface BatchAreaJobExamples {
+  /** job_ids of this area's recorded no-diff finish outcomes (`empty === true`), first-seen order, capped. */
+  empty: string[];
+  /** job_ids of this area's recorded merged-then-reverted outcomes (`merged === true` with `reverted === true`), first-seen order, capped. */
+  reverted: string[];
+}
+
+/**
+ * Pure: collect the recorded adverse job_ids per area the prompts quote
+ * as pointers — the same outcomes the cell tallies count, named so the
+ * session reaches each one's ledger rows directly. An outcome joins a
+ * list only under the signal's own recorded predicate (`empty === true`
+ * for the no-diff cell, `merged === true && reverted === true` for the
+ * reverted cell), only when its job_id fits the prompt-safe shape, and
+ * only until the per-signal cap — a malformed or repeated id still counts
+ * in the tallies, it is just never named. Areas with no adverse outcome
+ * record no entry; outcomes with `area === null` join no list, the same
+ * unbatched exclusion the cell fold applies.
+ */
+export function foldBatchAreaJobExamples(
+  outcomes: readonly RouterOutcome[],
+): Map<string, BatchAreaJobExamples> {
+  const byArea = new Map<string, BatchAreaJobExamples>();
+  const push = (list: string[], jobId: string): void => {
+    if (list.length < BATCH_AREA_MAX_EXAMPLES && SAFE_JOB_ID.test(jobId) && !list.includes(jobId)) {
+      list.push(jobId);
+    }
+  };
+  for (const o of outcomes) {
+    if (o.area === null) continue;
+    const isEmpty = o.empty === true;
+    const isReverted = o.merged === true && o.reverted === true;
+    if (!isEmpty && !isReverted) continue;
+    let ex = byArea.get(o.area);
+    if (ex === undefined) {
+      ex = { empty: [], reverted: [] };
+      byArea.set(o.area, ex);
+    }
+    if (isEmpty) push(ex.empty, o.job_id);
+    if (isReverted) push(ex.reverted, o.job_id);
+  }
+  return byArea;
 }
 
 // ---------------------------------------------------------------------------
@@ -225,46 +302,58 @@ function taskText(cell: BatchAreaOutcomeTally): string {
   return ` The same members' recorded task_outcome words: done ${cell.task_done}, skipped ${cell.task_skipped}, failed ${cell.task_failed}, deferred ${cell.task_deferred}, unreported ${cell.task_unreported} of ${cell.task_known} recorded.`;
 }
 
-function emptyPrompt(cell: BatchAreaOutcomeTally, read: RouterOutcomeRead, partial: boolean): string {
+/**
+ * The recorded adverse job ids as prompt pointers — each names a
+ * job_id in the same jobs ledger, so the session greps straight to that
+ * job's claim, launch, finish and publish rows (and the `batch` session
+ * id its rows carry) instead of re-scanning the retained tail. Empty
+ * when the fold recorded none, never a guessed pointer.
+ */
+function examplesText(examples: readonly string[]): string {
+  if (examples.length === 0) return '';
+  return ` Recorded adverse job ids: ${examples.join(', ')} — each is a job_id in the same jobs ledger; grep metrics/jobs.jsonl for one to reach that job's claim, launch, finish and publish rows and its recorded \`batch\` session.`;
+}
+
+function emptyPrompt(cell: BatchAreaOutcomeTally, read: RouterOutcomeRead, partial: boolean, examples: readonly string[]): string {
   const area = scrubSecrets(cell.area).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, 200);
   const lead = `Batched jobs keep finishing with no diff in ${area} — ${cell.empty} recorded no-diff finish(es) across ${cell.empty_known} recorded finish verdict(s) inside the retained outcome window, the self-improvement work this backlog exists for.`;
   const scope = `The empty finishes are evidence, not the defect — what is in scope is why this area's batched work keeps yielding nothing: prompts that name already-landed or unimplementable scope (check the ready lines and prompt files the area's jobs carried), batcher.area_of grouping unrelated tiny tasks into sessions whose members skip or produce nothing, stale ready lines the empty-gate should have caught earlier, or member specs too coupled for one session to finish. Check whether the area's recent batches correlate with particular lanes, tiers or job families before changing anything; the batch machinery itself is contrib/mac pinned ops code — report rather than edit live. Run the affected suite. ` + NO_CHANGE;
   const lines = [lead, '',
-    `Recorded tallies for ${area}: ${talliesText(cell)}.${taskText(cell)}${partial ? ' (The outcome tail was truncated or a side ledger was degraded, so every count above is a recorded floor, not a total.)' : ''}${coverageText(read)}`,
+    `Recorded tallies for ${area}: ${talliesText(cell)}.${examplesText(examples)}${taskText(cell)}${partial ? ' (The outcome tail was truncated or a side ledger was degraded, so every count above is a recorded floor, not a total.)' : ''}${coverageText(read)}`,
     '', EVIDENCE, '', REPRO, '', scope];
   return lines.join('\n');
 }
 
-function revertedPrompt(cell: BatchAreaOutcomeTally, read: RouterOutcomeRead, partial: boolean): string {
+function revertedPrompt(cell: BatchAreaOutcomeTally, read: RouterOutcomeRead, partial: boolean, examples: readonly string[]): string {
   const area = scrubSecrets(cell.area).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, 200);
   const lead = `Merges from ${area} keep coming back reverted — ${cell.reverted} standing reverts across ${cell.resolved} resolved merge verdict(s) inside the retained outcome window, the self-improvement work this backlog exists for.`;
   const scope = `The reverts are evidence, not the defect — what is in scope is why this area's merged work does not hold: area-local flaky or over-strict tests the merged change breaks, edits that conflict with concurrent merges landing in the same files, prompts that produce subtly-wrong changes the revert pass keeps catching, or ready lines whose scope sprawls past what one review can verify. Check whether the area's reverts cluster on particular lanes, tiers or job families and whether the reverted PRs share files or themes before changing anything; the merge and revert machinery is contrib/mac and fleet pinned ops code — report rather than edit live. Run the affected suite. ` + NO_CHANGE;
   const lines = [lead, '',
-    `Recorded tallies for ${area}: ${talliesText(cell)}.${taskText(cell)}${partial ? ' (The outcome tail was truncated or a side ledger was degraded, so every count above is a recorded floor, not a total.)' : ''}${coverageText(read)}`,
+    `Recorded tallies for ${area}: ${talliesText(cell)}.${examplesText(examples)}${taskText(cell)}${partial ? ' (The outcome tail was truncated or a side ledger was degraded, so every count above is a recorded floor, not a total.)' : ''}${coverageText(read)}`,
     '', EVIDENCE, '', REPRO, '', scope];
   return lines.join('\n');
 }
 
-function emptyItem(cell: BatchAreaOutcomeTally, repo: string, read: RouterOutcomeRead, partial: boolean): CloudBacklogItem {
+function emptyItem(cell: BatchAreaOutcomeTally, repo: string, read: RouterOutcomeRead, partial: boolean, examples: readonly string[]): CloudBacklogItem {
   const title = `Batched jobs keep finishing with no diff in ${cell.area}`;
   const id = `batch-area-empty-${sha(`batch-area:${cell.area}:empty`)}`;
   return {
     id,
     title: title.slice(0, MAX_TITLE_CHARS),
-    prompt: emptyPrompt(cell, read, partial),
+    prompt: emptyPrompt(cell, read, partial, examples),
     area: 'batch-area-outcomes',
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
 }
 
-function revertedItem(cell: BatchAreaOutcomeTally, repo: string, read: RouterOutcomeRead, partial: boolean): CloudBacklogItem {
+function revertedItem(cell: BatchAreaOutcomeTally, repo: string, read: RouterOutcomeRead, partial: boolean, examples: readonly string[]): CloudBacklogItem {
   const title = `Merges from ${cell.area} keep coming back reverted`;
   const id = `batch-area-reverted-${sha(`batch-area:${cell.area}:reverted`)}`;
   return {
     id,
     title: title.slice(0, MAX_TITLE_CHARS),
-    prompt: revertedPrompt(cell, read, partial),
+    prompt: revertedPrompt(cell, read, partial, examples),
     area: 'batch-area-outcomes',
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
@@ -321,10 +410,14 @@ export async function batchAreaBacklogItems(opts: BatchAreaBacklogOptions): Prom
       || read.review_signal_state !== 'read';
     const limit = Math.max(1, Math.min(opts.limit ?? BATCH_AREA_BACKLOG_MAX_ITEMS, BATCH_AREA_ITEM_HARD_MAX));
     const items: CloudBacklogItem[] = [];
+    // The same retained outcomes, folded a second time for the recorded
+    // adverse job ids each qualifying cell's prompt quotes as pointers.
+    const examplesByArea = foldBatchAreaJobExamples(read.outcomes);
     for (const cell of cells) {
       const signals = batchAreaSignals(cell);
-      if (signals.empty) items.push(emptyItem(cell, repo, read, partial));
-      if (signals.reverted) items.push(revertedItem(cell, repo, read, partial));
+      const examples = examplesByArea.get(cell.area);
+      if (signals.empty) items.push(emptyItem(cell, repo, read, partial, examples?.empty ?? []));
+      if (signals.reverted) items.push(revertedItem(cell, repo, read, partial, examples?.reverted ?? []));
       if (items.length >= limit) break;
     }
     return items.slice(0, limit);
