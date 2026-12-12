@@ -23,6 +23,7 @@ import {
   policyDocumentDigest,
   policyDocumentStorePath,
   putPolicyDocument,
+  readExperimentStatusWithPolicyDocuments,
   readPolicyDocument,
   readPolicyDocumentStore,
 } from '../src/core/improve/policy-documents.js';
@@ -259,6 +260,82 @@ describe('experimentPolicyResolution', () => {
   });
 });
 
+describe('readExperimentStatusWithPolicyDocuments', () => {
+  function statusRecord(id: string, baseDigest: string, candDigest: string): Record<string, unknown> {
+    return {
+      schema: 'improve.experiment.v1',
+      id,
+      ownerScope: 'phantom-fleet',
+      dataClass: 'public',
+      kind: 'routing',
+      state: 'proposed',
+      base: { headSha: H('a'), policyDigest: baseDigest },
+      candidate: { headSha: H('b'), policyDigest: candDigest, author: 'candidate-writer' },
+      eval: { datasetDigest: null, verifierDigest: null, reportId: null },
+      metric: { name: 'merge-rate', direction: 'increase', predictedDelta: 0.05 },
+      allocation: { candidatePermille: 0, holdoutPermille: 100, minCompletedPerArm: 40, canaryPermille: 50, expandedPermille: 900 },
+      outcome: { observedDelta: null, reason: null },
+    };
+  }
+
+  it('resolves every experiment\'s pinned arm digests against the store', () => {
+    const baseDoc = canonicalPolicyDocument(doc({ surface: 'base.weights' }))!;
+    const candDoc = canonicalPolicyDocument(doc({ surface: 'cand.weights', revision: 'rev-9' }))!;
+    const basePut = putPolicyDocument(baseDoc, { dir });
+    const candPut = putPolicyDocument(candDoc, { dir });
+    expect(basePut.ok && candPut.ok).toBe(true);
+    if (!basePut.ok || !candPut.ok) return;
+
+    const journalPath = experimentJournalPath(dir);
+    const pointerPath = join(dir, 'active-policy.json');
+    registerExperiment(journalPath, statusRecord('exp-status-a', basePut.digest, candPut.digest));
+    // A second experiment pinning digests the store cannot name.
+    registerExperiment(journalPath, statusRecord('exp-status-b', D('1'), D('2')));
+
+    const report = readExperimentStatusWithPolicyDocuments({ journalPath, pointerPath });
+    expect(report.schema).toBe('improve.experiment-status.v1');
+    expect(report.journal.state).toBe('read');
+    expect(report.policy_document_store.state).toBe('read');
+    expect(report.policy_document_store.documents).toBe(2);
+    expect(report.policy_document_store.corrupt).toBe(0);
+    expect(report.experiments).toHaveLength(2);
+
+    const stored = report.experiments.find((e) => e.id === 'exp-status-a')!;
+    expect(stored.policyDigests).toEqual({ base: basePut.digest, candidate: candPut.digest });
+    expect(stored.policy_documents.base.state).toBe('stored');
+    expect(stored.policy_documents.base.surface).toBe('base.weights');
+    expect(stored.policy_documents.candidate.state).toBe('stored');
+    expect(stored.policy_documents.candidate.revision).toBe('rev-9');
+
+    const unbacked = report.experiments.find((e) => e.id === 'exp-status-b')!;
+    expect(unbacked.policy_documents.base.state).toBe('missing');
+    expect(unbacked.policy_documents.candidate.state).toBe('missing');
+  });
+
+  it('leaves every arm unknown when the store did not read, and reports an empty journal honestly', () => {
+    const journalPath = experimentJournalPath(dir);
+    const pointerPath = join(dir, 'active-policy.json');
+    registerExperiment(journalPath, statusRecord('exp-status-a', D('1'), D('2')));
+
+    const report = readExperimentStatusWithPolicyDocuments({ journalPath, pointerPath });
+    expect(report.journal.state).toBe('read');
+    expect(report.policy_document_store.state).toBe('missing');
+    expect(report.policy_document_store.documents).toBe(0);
+    expect(report.experiments).toHaveLength(1);
+    expect(report.experiments[0]!.policy_documents.base.state).toBe('unknown');
+    expect(report.experiments[0]!.policy_documents.candidate.state).toBe('unknown');
+
+    const emptyDir = join(root, 'empty');
+    const empty = readExperimentStatusWithPolicyDocuments({
+      journalPath: experimentJournalPath(emptyDir),
+      pointerPath: join(emptyDir, 'active-policy.json'),
+    });
+    expect(empty.journal.state).toBe('missing');
+    expect(empty.experiments).toEqual([]);
+    expect(empty.policy_document_store.state).toBe('missing');
+  });
+});
+
 describe('phm improve experiment policy', () => {
   it('puts, lists, gets and resolves through the CLI', async () => {
     const file = writeJson('policy.json', doc());
@@ -306,6 +383,18 @@ describe('phm improve experiment policy', () => {
     expect(res.candidate.state).toBe('stored');
     expect(res.candidate.surface).toBe('router.weights.v1');
     expect(res.base.state).toBe('missing');
+
+    // The status overview resolves the same pinned digests for every experiment.
+    expect(await cmdImprove(['experiment', 'status', '--json'])).toBe(0);
+    const status = lastJson();
+    expect(status.schema).toBe('improve.experiment-status.v1');
+    expect(status.policy_document_store.state).toBe('read');
+    expect(status.policy_document_store.documents).toBe(1);
+    const entry = status.experiments.find((e: any) => e.id === 'exp-cli-policy');
+    expect(entry.policyDigests.candidate).toBe(put.digest);
+    expect(entry.policy_documents.candidate.state).toBe('stored');
+    expect(entry.policy_documents.candidate.surface).toBe('router.weights.v1');
+    expect(entry.policy_documents.base.state).toBe('missing');
   });
 
   it('refuses bad usage and unknown policy verbs', async () => {

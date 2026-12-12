@@ -86,8 +86,11 @@ import {
   experimentStateDir,
   experimentStates,
   readExperimentJournal,
+  readExperimentStatus,
   type ExperimentKind,
   type ExperimentRecord,
+  type ExperimentStatusEntry,
+  type ExperimentStatusReport,
 } from './experiments.js';
 
 export const POLICY_DOCUMENT_SCHEMA = 'improve.policy-document.v1' as const;
@@ -444,5 +447,60 @@ export function experimentPolicyResolution(
       base: resolvePolicyDigest(store, record.base.policyDigest),
       candidate: resolvePolicyDigest(store, record.candidate.policyDigest),
     },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Status overview — every experiment's pinned digests resolved at once
+// ---------------------------------------------------------------------------
+
+export interface ExperimentStatusPolicyEntry extends ExperimentStatusEntry {
+  /** Per-arm resolution of the entry's pinned policyDigests against the store. */
+  policy_documents: {
+    base: PolicyArmResolution;
+    candidate: PolicyArmResolution;
+  };
+}
+
+export type ExperimentStatusWithPolicies = Omit<ExperimentStatusReport, 'experiments'> & {
+  /** Health of the store every policy_documents resolution read. */
+  policy_document_store: {
+    state: PolicyDocumentStoreRead['state'];
+    path: string;
+    corrupt: number;
+    documents: number;
+  };
+  experiments: ExperimentStatusPolicyEntry[];
+};
+
+/**
+ * readExperimentStatus plus the per-arm policy-document resolution
+ * experiment-observe folds for one experiment — the overview answer to
+ * "which experiments pin digests the store can name". One store read
+ * serves every entry; a store that did not read leaves every arm
+ * 'unknown', never guessed. The store sits beside the journal, resolved
+ * from the same journalPath override tests and callers pass. Read-only.
+ */
+export function readExperimentStatusWithPolicyDocuments(
+  opts: { journalPath?: string; pointerPath?: string } = {},
+): ExperimentStatusWithPolicies {
+  const journalPath = opts.journalPath ?? experimentJournalPath();
+  const report = readExperimentStatus({ journalPath, pointerPath: opts.pointerPath });
+  const store = readPolicyDocumentStore({ dir: dirname(journalPath) });
+  return {
+    ...report,
+    policy_document_store: {
+      state: store.state,
+      path: store.path,
+      corrupt: store.corrupt,
+      documents: store.entries.length,
+    },
+    experiments: report.experiments.map((entry) => ({
+      ...entry,
+      policy_documents: {
+        base: resolvePolicyDigest(store, entry.policyDigests.base),
+        candidate: resolvePolicyDigest(store, entry.policyDigests.candidate),
+      },
+    })),
   };
 }

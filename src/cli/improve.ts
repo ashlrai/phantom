@@ -571,17 +571,19 @@ async function experimentStatusCmd(args: string[]): Promise<number> {
   const json = args.includes('--json');
   const bad = rejectUnknownOptions(args, { flags: ['--json'] });
   if (bad) return experimentUsageError(bad.message);
-  const { readExperimentStatus } = await import('../core/improve/experiments.js');
-  const report = readExperimentStatus();
+  const { readExperimentStatusWithPolicyDocuments } = await import('../core/improve/policy-documents.js');
+  const report = readExperimentStatusWithPolicyDocuments();
   if (json) { console.log(JSON.stringify(report, null, 2)); }
   else {
     const j = report.journal;
     console.log(`journal ${j.state} rows=${j.rows} ${j.path}${j.head ? ` head=${j.head.slice(0, 12)}` : ''}`);
     const p = report.pointer;
     console.log(`pointer file=${p.file} verified=${p.verified}${p.experimentId ? ` experiment=${p.experimentId} by=${p.activatedBy}` : ''} ${p.path}`);
+    const s = report.policy_document_store;
+    console.log(`policy-documents ${s.state} docs=${s.documents} corrupt=${s.corrupt} ${s.path}`);
     if (!report.experiments.length) console.log('no experiments');
     for (const e of report.experiments) {
-      console.log(`  ${e.id} ${e.state} ${e.kind} permille=${e.candidatePermille} eval=${e.evalBound ? 'bound' : 'unbound'} digest=${e.digest.slice(0, 12)} rows=${e.journalRows}`);
+      console.log(`  ${e.id} ${e.state} ${e.kind} permille=${e.candidatePermille} eval=${e.evalBound ? 'bound' : 'unbound'} digest=${e.digest.slice(0, 12)} rows=${e.journalRows} policy=${e.policy_documents.base.state}/${e.policy_documents.candidate.state}`);
     }
   }
   return ['missing', 'read'].includes(report.journal.state) ? 0 : 1;

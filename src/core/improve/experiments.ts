@@ -1184,6 +1184,8 @@ export interface ExperimentStatusEntry {
   outcome: ExperimentRecord['outcome'];
   journalRows: number;
   lastTransitionAt: string | null;
+  /** The policyDigests the record's base and candidate arms pin — the referents store resolution answers for. */
+  policyDigests: { base: string; candidate: string };
 }
 
 export interface ExperimentStatusReport {
@@ -1252,6 +1254,7 @@ export function readExperimentStatus(opts: ExperimentStatusOptions = {}): Experi
         outcome: { ...record.outcome },
         journalRows: seen.rows,
         lastTransitionAt: seen.lastAt,
+        policyDigests: { base: record.base.policyDigest, candidate: record.candidate.policyDigest },
       };
     })
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
