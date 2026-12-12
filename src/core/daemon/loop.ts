@@ -171,7 +171,7 @@ import type { DaemonCapabilityKind } from '../authority/types.js';
 // Pure (routing + local-only policy only): which fleet lane a backend is.
 import { supportsRoleExecution } from '../run/role-invocation.js';
 import { grantEngineOfLane } from '../fleet/fleet-types.js';
-import { fleetLaneOf, routingRequestFor } from '../fleet/dispatch-router.js';
+import { countOf, fleetLaneOf, routingRequestFor } from '../fleet/dispatch-router.js';
 import { routeSeat } from '../routing/router.js';
 import { readCapacitySnapshot } from '../routing/budget-store.js';
 import { engineOfSeatId } from '../routing/policy.js';
@@ -10238,7 +10238,7 @@ export async function tick(
           limiter: 'config',
           reason:
             `concurrent dispatch is on and foundry.fabric.maxSlotsPerBackend=${maxSlotsPerBackend} ` +
-            `is below the runtime's ${fleetConcurrency.slots} slot(s)`,
+            `is below the runtime's ${countOf(fleetConcurrency.slots, 'slot')}`,
         };
         fleetMonitor.setConcurrency(fleetConcurrency);
         fleetMonitor.publish();

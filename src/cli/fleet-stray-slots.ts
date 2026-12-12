@@ -5,6 +5,7 @@ import {
   STRAY_ID_PATTERN,
   type StrayReaders,
 } from '../core/fleet/stray-slots.js';
+import { countOf } from '../core/fleet/dispatch-router.js';
 import { scrubSecrets } from '../core/util/scrub.js';
 
 export {
@@ -46,9 +47,9 @@ export async function cmdFleetStraySlots(args: string[], readers: StrayReaders =
     const slotsLost = report.lanes.reduce((sum, lane) => sum + lane.slotsLost, 0);
     const summary = { slotsLost, selectedLanes: [...selectedLanes].sort().map(scrubSecrets), passed: slotsLost === 0 };
     const details = report.lanes.map(lane =>
-      `${lane.lane}: ${lane.slotsLost} slots lost\n${lane.strays.map(p => `  ${p.job} pid=${p.pid} age=${p.ageSeconds ?? 'unknown'}s`).join('\n')}`).join('\n');
+      `${lane.lane}: ${countOf(lane.slotsLost, 'slot')} lost\n${lane.strays.map(p => `  ${p.job} pid=${p.pid} age=${p.ageSeconds ?? 'unknown'}s`).join('\n')}`).join('\n');
     console.log(json ? JSON.stringify(check ? { ...report, summary } : report) : check
-      ? `${details}${details ? '\n' : ''}Observed ${slotsLost} lost slot(s): ${summary.passed ? 'PASS' : 'FAIL'}.\nNo matching jobs means no observed stray slots, not proof a provider is available.`
+      ? `${details}${details ? '\n' : ''}Observed ${countOf(slotsLost, 'lost slot')}: ${summary.passed ? 'PASS' : 'FAIL'}.\nNo matching jobs means no observed stray slots, not proof a provider is available.`
       : details);
     return check && slotsLost > 0 ? 1 : 0;
   } catch {
