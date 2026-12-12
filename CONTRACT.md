@@ -1457,8 +1457,13 @@ filters, proposal deduplication and persistence always run again. Without a
 snapshot all reads are fresh. `runGhAsync`, `listIssuesAsync` and
 `githubCiStatusAsync` are abortable, never-throw read APIs; synchronous GitHub
 APIs retain their existing behavior. `runGhAsync` takes an optional per-call
-timeout (default unchanged) for reads that legitimately outlast it. CI-only
-reads do not fetch PR/issue counts.
+timeout (default unchanged) for reads that legitimately outlast it.
+`runGhAsyncOutcome` is the same read with the failure kept (`kind` exit /
+timeout / spawn / signal, exit status, bounded stderr tail) so a caller can
+tell gh's own API verdict — e.g. an HTTP 404 for an absent ref — from a
+transport failure that must not be reported as "the resource does not
+exist"; it is not snapshot-cached. CI-only reads do not fetch PR/issue
+counts.
 
 `SelfHealCycleResult.checkedRepos` lists repos whose detector ran or whose
 self-heal queue projections were pruned during the cycle. Both cycle entry
