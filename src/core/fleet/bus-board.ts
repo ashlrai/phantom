@@ -31,7 +31,7 @@ import { agentRefAddressMatcher, readAgentRegistry, type AgentRegistry } from '.
 
 interface BoardThread { id: string; title: string; members: string[] }
 interface BoardTask { id: string; threadId: string; itemId: string; title: string; claim?: QueueClaimRef }
-interface BoardReceipt { deliveryId: string; recipient: string; receivedAt: string }
+export interface BoardReceipt { deliveryId: string; recipient: string; receivedAt: string }
 interface BoardState { schemaVersion: 1; threads: BoardThread[]; tasks: BoardTask[]; deliveries: BusBoardDelivery[]; receipts?: BoardReceipt[] }
 
 /** Public task projection: the capability token and owner key never leave the store. */

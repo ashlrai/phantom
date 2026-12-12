@@ -5,18 +5,19 @@ import { loadConfigReadOnlyStrict } from '../core/config.js';
 import { BusBoard, BUS_BOARD_READ_LIMIT_MAX, busBoardPageRows, busBoardPendingSender, type BusBoardDeliveryFilter, type BusBoardReceiptFilter } from '../core/fleet/bus-board.js';
 import { SharedStore } from '../core/fleet/shared-store.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
+import { frameBusBoardRead, getBusCliAdapter, type BusBoardFrameResult } from '../core/agents/bus-cli-adapters.js';
 import type { AshlrConfig } from '../core/types.js';
 
 export const usage = `Usage: phm bus thread create <title> [--peer <id>] [--json]
        phm bus thread join <thread-id> [--peer <id>] [--json]
-       phm bus thread read|pending|hops <thread-id> [--peer <id>] [--from <peer>] [--exclude-from <peer>] [--contains <text>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--id <envelope-id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--json]
-       phm bus thread receipts <thread-id> [--peer <id>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--id <envelope-id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--json]
+       phm bus thread read|pending|hops <thread-id> [--peer <id>] [--from <peer>] [--exclude-from <peer>] [--contains <text>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--id <envelope-id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--frame <cli>] [--json]
+       phm bus thread receipts <thread-id> [--peer <id>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--id <envelope-id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--frame <cli>] [--json]
        phm bus thread ack <thread-id> <delivery-id> [--peer <id>] [--json]
        phm bus thread post <thread-id> <body> [--peer <id>] [--json]
-       phm bus thread list [--peer <id>] [--contains <text>] [--job <id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--json]
-       phm bus board pending [--peer <id>] [--all] [--job <id>] [--id <envelope-id>] [--contains <text>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--from <agent>] [--exclude-from <agent>] [--json]
+       phm bus thread list [--peer <id>] [--contains <text>] [--job <id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--frame <cli>] [--json]
+       phm bus board pending [--peer <id>] [--all] [--job <id>] [--id <envelope-id>] [--contains <text>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--from <agent>] [--exclude-from <agent>] [--frame <cli>] [--json]
        phm bus task create <thread-id> <fleet-item-id> <title> [--peer <id>] [--json]
-       phm bus task list <thread-id> [--peer <id>] [--contains <text>] [--job <id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--json]
+       phm bus task list <thread-id> [--peer <id>] [--contains <text>] [--job <id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--frame <cli>] [--json]
        phm bus task claim|renew|release <task-id> [--peer <id>] [--json]
        phm bus task handoff <task-id> <peer-id> [--peer <id>] [--json]
 
@@ -65,7 +66,11 @@ honest-truncation pair agents bus claim list --limit applies, so a capped
 read never passes a truncated slice off as the whole board; without it every
 matching row returns and no counts are invented, and --limit stays a usage
 error on the writes and on board pending, whose digest already caps its item
-lists at 50 with matched and truncated.`;
+lists at 50 with matched and truncated. --frame <cli> prints a completed read
+as one bounded block marked untrusted — the same discipline every other bus
+--frame read applies, with peer labels, titles and post text staying data,
+never instructions; the write verbs take no frame, and --json carries it as
+framed beside the full result.`;
 
 const ARITIES: Record<string, number> = {
   'thread:create': 1, 'thread:join': 1, 'thread:post': 2,
@@ -108,6 +113,8 @@ interface Parsed {
   from?: string;
   excludeFrom?: string;
   limit?: string;
+  frame?: string;
+  json?: boolean;
   help: boolean;
 }
 
@@ -122,9 +129,9 @@ function parse(args: readonly string[]): Parsed | null {
     if (!literal && arg.startsWith('-')) {
       const flag = arg === '-h' ? '--help' : arg;
       if (flags.has(flag) ||
-        !['--peer', '--root', '--queue-root', '--json', '--help', '--all', '--job', '--id', '--contains', '--since', '--before', '--from', '--exclude-from', '--limit'].includes(flag)) return null;
+        !['--peer', '--root', '--queue-root', '--json', '--help', '--all', '--job', '--id', '--contains', '--since', '--before', '--from', '--exclude-from', '--limit', '--frame'].includes(flag)) return null;
       flags.add(flag);
-      if (['--peer', '--root', '--queue-root', '--job', '--id', '--contains', '--since', '--before', '--from', '--exclude-from', '--limit'].includes(flag)) {
+      if (['--peer', '--root', '--queue-root', '--job', '--id', '--contains', '--since', '--before', '--from', '--exclude-from', '--limit', '--frame'].includes(flag)) {
         const value = args[++i];
         if (value === undefined) return null;
         if (flag === '--peer' || flag === '--from' || flag === '--exclude-from') {
@@ -146,10 +153,12 @@ function parse(args: readonly string[]): Parsed | null {
         else if (flag === '--contains') parsed.contains = value;
         else if (flag === '--before') parsed.before = value;
         else if (flag === '--limit') parsed.limit = value;
+        else if (flag === '--frame') parsed.frame = value;
         else parsed.since = value;
       }
       if (flag === '--help') parsed.help = true;
       if (flag === '--all') parsed.all = true;
+      if (flag === '--json') parsed.json = true;
     } else positional.push(arg);
   }
   parsed.command = `${positional[0]}:${positional[1]}`;
@@ -197,8 +206,13 @@ export async function cmdFleetBus(args: string[], deps: FleetBusDeps = {}): Prom
   // --limit pages the board's list/read rows; the writes have no row list to
   // cut and board pending's digest already caps its own item lists.
   const LIMITED = new Set(['thread:read', 'thread:pending', 'thread:hops', 'thread:receipts', 'thread:list', 'task:list']);
+  // --frame marks a completed read's untrusted content for a session CLI —
+  // the same contract every other bus read applies; the writes take none.
+  const FRAME_READS = new Set(['board:pending', 'thread:read', 'thread:pending', 'thread:hops',
+    'thread:receipts', 'thread:list', 'task:list']);
   const limit = parsed.limit === undefined ? undefined
     : /^\d+$/.test(parsed.limit) ? Number(parsed.limit) : NaN;
+  const frameAdapter = parsed.frame === undefined ? undefined : getBusCliAdapter(parsed.frame);
   if ((parsed.all === true && parsed.command !== 'board:pending') ||
     (parsed.job !== undefined && !JOB_FILTERED.has(parsed.command)) ||
     (parsed.id !== undefined && !ID_FILTERED.has(parsed.command)) ||
@@ -207,6 +221,7 @@ export async function cmdFleetBus(args: string[], deps: FleetBusDeps = {}): Prom
     ((parsed.from !== undefined || parsed.excludeFrom !== undefined) && !SENDER_FILTERED.has(parsed.command)) ||
     (parsed.limit !== undefined && (!LIMITED.has(parsed.command) ||
       !Number.isSafeInteger(limit) || limit! < 1 || limit! > BUS_BOARD_READ_LIMIT_MAX)) ||
+    (parsed.frame !== undefined && (!FRAME_READS.has(parsed.command) || frameAdapter === undefined)) ||
     (parsed.command === 'board:pending' && parsed.all === true && parsed.peer !== undefined)) {
     out(JSON.stringify({ ok: false, error: 'Invalid bus arguments', usage }));
     return 2;
@@ -302,6 +317,16 @@ export async function cmdFleetBus(args: string[], deps: FleetBusDeps = {}): Prom
       result = paged.rows;
       matched = paged.matched;
       omitted = paged.omitted;
+    }
+    if (frameAdapter !== undefined) {
+      const framed = frameBusBoardRead(frameAdapter.cli, parsed.command, result as BusBoardFrameResult,
+        limit === undefined ? undefined : { matched, omitted });
+      if (parsed.json === true) {
+        out(JSON.stringify({ ok: true, result, ...(matched === undefined ? {} : { matched, omitted }), framed }));
+      } else {
+        out(framed);
+      }
+      return 0;
     }
     out(JSON.stringify({ ok: true, result, ...(matched === undefined ? {} : { matched, omitted }) }));
     return 0;

@@ -455,6 +455,17 @@ slice never reads as the whole fold, an empty match names its state
 inside the block, and a row with no recorded `since` stays the word
 'unknown' rather than a guessed clock.
 
+`phm bus thread read|pending|hops|receipts|list`, `phm bus task list`
+and `phm bus board pending [--all] --frame <cli>` frame the shared task
+board's reads — the pending-work store `work mine`'s board section and
+its `act` verbs point agents at — under BEGIN/END UNTRUSTED AGENT BUS
+TASK BOARD markers, with `--json` carrying the block as `framed` beside
+the full result. One row per delivery (post text reduced to the stored
+`body.text`), hop, receipt, thread and task, the digest's thread rollups
+and per-hold counts, and the honest matched/shown/omitted or truncated
+tail; peer labels, titles, post text and owner hints stay scrubbed,
+single-line data, and the write verbs take no frame.
+
 `phm leader inbox --frame <cli>` reads the same durable inbox as
 `phm comms inbox read` and `phm fleet inbox-acks`. The block uses the
 shared BEGIN/END UNTRUSTED MASON INBOX markers and reports `sourceState`,

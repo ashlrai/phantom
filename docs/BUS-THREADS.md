@@ -171,6 +171,15 @@ usage errors rather than silently ignored flags, and `--all` remains
 `board pending` only. Filtering reads history only: it never acknowledges a
 delivery, claims a task or grants authority.
 
+The seven reads — `thread read`, `thread pending`, `thread hops`,
+`thread receipts`, `thread list`, `task list` and `board pending` (with or
+without `--all`) — also take `--frame <cli>`: the completed read prints as
+one bounded block under BEGIN/END UNTRUSTED AGENT BUS TASK BOARD markers,
+the same discipline every other bus `--frame` read applies, with peer
+labels, titles, post text and owner hints scrubbed, flattened to one line
+per row and clipped; `--json` carries it as `framed` beside the full
+result. The write verbs take no frame.
+
 `board pending` is the cross-thread digest of the same state: one locked board
 snapshot plus one shared-queue read returns every thread the peer has joined
 (with member list, pending-delivery count and per-state task counts), every
