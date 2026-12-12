@@ -8,7 +8,7 @@ import {
   BUS_HOPS_FRAME_BEGIN, BUS_HOPS_FRAME_END,
   BUS_INBOX_FRAME_BEGIN, BUS_INBOX_FRAME_END,
   BUS_INBOX_FRAME_MAX, COMMS_AGENT_ARCHIVE_FRAME_BEGIN, COMMS_AGENT_ARCHIVE_FRAME_END,
-  FLEET_EDGES_FRAME_BEGIN, FLEET_EDGES_FRAME_END,
+  FLEET_EDGES_FRAME_BEGIN, FLEET_EDGES_FRAME_END, FLEET_SESSION_FRAME_BEGIN, FLEET_SESSION_FRAME_END,
   COMMS_AGENT_RUNS_FRAME_BEGIN, COMMS_AGENT_RUNS_FRAME_END,
   COMMS_DRAFTS_FRAME_BEGIN, COMMS_DRAFTS_FRAME_END,
   COMMS_INBOX_FRAME_BEGIN, COMMS_INBOX_FRAME_END,
@@ -32,7 +32,7 @@ import {
   TRAIL_FRAME_BEGIN, TRAIL_FRAME_END,
   frameAgentChat, frameAgentMesh, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
   frameBusStatus, frameCommsArchive, frameCommsBusRead, frameCommsDrafts, frameCommsInbox, frameCommsLeaderNetwork, frameCommsRequests, frameCommsRuns, frameFleetBusHops, frameFleetClaimDrift, frameFleetEdges, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
-  frameFleetNeedsTriage, frameFleetWorkBoard, frameFleetWorkState, frameFleetWorkStatus, frameJobLog, frameJobLogTail, frameLeaderInbox, frameMasonInboxRead, frameNeedsYouList,
+  frameFleetNeedsTriage, frameFleetSession, frameFleetWorkBoard, frameFleetWorkState, frameFleetWorkStatus, frameJobLog, frameJobLogTail, frameLeaderInbox, frameMasonInboxRead, frameNeedsYouList,
   frameOutboundDraft, frameOutboundDraftList,
   frameOwnerThread, framePeerMail, framePhantomBot,
   framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan,
@@ -169,6 +169,14 @@ describe('bus frame UTF-8 byte budget', () => {
     ['job-log-tail', JOB_LOG_TAIL_FRAME_BEGIN, JOB_LOG_TAIL_FRAME_END,
       (text: string) => frameJobLogTail('codex',
         Array(200).fill(`[event 2026-01-01T00:00:00.000Z] ${text}`))],
+    // One journal-field head row plus 199 snapshot log lines make the 200
+    // rows — the same fleet.session.v1 shape `phantom fleet session
+    // --frame` emits; the head carries the text through its repo field so
+    // the lines[1] assertion sees it.
+    ['fleet-session', FLEET_SESSION_FRAME_BEGIN, FLEET_SESSION_FRAME_END, (text: string) => frameFleetSession('codex', {
+      job: 'RQ-X', lane: null, status: 'RUNNING', repo: text, tier: null, at: null, prUrl: null,
+      log: Array(199).fill(text).join('\n'), finished: false,
+    })],
     ['leader-board', LEADER_BOARD_FRAME_BEGIN, LEADER_BOARD_FRAME_END,
       (text: string) => frameFleetLeaderBoard('codex',
         Array(200).fill(`  nm-000000000000  ${text}`))],

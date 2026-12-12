@@ -9321,6 +9321,22 @@ since it holds no log text to mark, `--json` carries the block as
 the status record of the tail's JSONL page while the per-event records
 still stream as data — and `--follow` refuses the flag since a frame
 renders one bounded page, never a stream.
+`frameFleetSession(cli, snapshot)` renders the fleet-namespace sibling
+of those log-tail reads — `phantom fleet session <job> --frame <cli>` —
+through the same shared line renderer under BEGIN/END UNTRUSTED FLEET
+SESSION LOG markers, a pair kept distinct from the JOB LOG TAIL markers
+so a session-snapshot block can never pass for a `phm job tail` page.
+The input is the `fleet.session.v1` snapshot itself: a head line
+rendering the queue-journal fields as data — an absent lane, status,
+repo, tier, timestamp or PR link stays `unknown`, never an invented
+value — followed by every line of the snapshot's `log` tail verbatim,
+secret-scrubbed but otherwise whatever the worker printed, the same
+least-filtered agent-authored text the job-tail reads frame. The read
+prints JSONL only, so `--json` carries the block as `framed` beside each
+emitted snapshot and every bounded page the stream delivers, `--follow`
+included, is marked exactly like a comms watch page; an unknown job
+keeps its own not-found verdict unframed, and the same 32 KiB clip
+bound states the cut.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the thirty-one dependencies the unified verbs touch — the
