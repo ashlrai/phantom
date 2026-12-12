@@ -33,17 +33,18 @@ export const EMPTY_STARVATION_RATE_SHADOW_POLICY = 'empty-starvation-rate' as co
 export const POOL_PCT_PER_MERGE_SHADOW_POLICY = 'pool-pct-per-merge' as const;
 export const PUBLISH_WAIT_SHADOW_POLICY = 'publish-wait' as const;
 export const DIFF_SIZE_SHADOW_POLICY = 'diff-size' as const;
+export const SESSION_HANDOFF_RATE_SHADOW_POLICY = 'session-handoff-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -589,6 +590,53 @@ export interface ShadowLaneStats {
    * field existed.
    */
   diff_lines_mean?: number | null;
+  /**
+   * Cohort outcomes whose retained window proves at least one
+   * session-handoff advisory channel was live for the job — a
+   * surviving claim or batch_claim receipt (claimed: the run
+   * existed, so the rate-limit verdict's once-per-job scan had a
+   * log tail to read, and the job passed the pending market
+   * evaluation where the quota check ran each tick), a recorded
+   * session_handoff_advisory itself (handoff_trigger — the
+   * quota-exhausted verdict lands on pending jobs that may never
+   * launch, so the advisory is its own evidence), or a joined
+   * market view (market_view — the newest route_decision carried
+   * ranking_inputs, proof the job reached work_market.choose
+   * while pending and dispatchd's per-tick zero-quota check ran
+   * on it) — the session-handoff-rate policy's evidence count,
+   * tallied over every member outcome like the sibling evidence
+   * fields (held merges, resolved failures and in-flight claims
+   * alike): a provider wall is recorded on the job regardless of
+   * its merge resolution. An outcome with none of the three
+   * markers never reached a recorded wall-check opportunity in
+   * the retained window — filtered before market evaluation,
+   * parked, or evidence that aged out — and contributes nothing,
+   * never a guessed clean or walled job. Absent on records
+   * written before the field existed.
+   */
+  handoff_known?: number;
+  /**
+   * Recorded session-handoff advisory share over handoff_known —
+   * the outcomes whose standing session_handoff_advisory named a
+   * trigger (rate-limit: a run attempt died on a usage-limit
+   * wall; quota-exhausted: a pending job's lane measured zero
+   * quota), re-scoped per (repo, work_class, lane) cohort: the
+   * provider-wall signal merge rate, launch churn, the
+   * autobackoff hold receipts and the scan-time pool throttle
+   * structurally cannot fully see — a walled run that recovered
+   * and merged reads a clean held merge and a hold-free usage
+   * wall or a pre-launch quota verdict reads nothing at all,
+   * while this rate counts the advisories themselves, the same
+   * session-failover.v1 rows the outcome fold joins as
+   * handoff_trigger/handoff_lane/handoff_target. Correlational
+   * cohort evidence, never a causal claim — the advisory names
+   * the lane that walled, which can differ from the outcome's
+   * standing lane after a market move, and a fleet-wide quota
+   * squeeze hits every lane alike. Null when handoff_known is 0 —
+   * unknown, never zero. Absent on records written before the
+   * field existed.
+   */
+  handoff_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -741,7 +789,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -1083,6 +1131,38 @@ export function evaluateShadowPolicy(
       cell.diffLinesKnown += 1;
       cell.diffLinesSum += o.diff_lines;
     }
+    // The session-handoff evidence accumulates over every member
+    // outcome whose retained window proves at least one advisory
+    // channel was live for the job: a surviving claim or
+    // batch_claim receipt (claimed — the run existed, so the
+    // rate-limit verdict's once-per-job scan had a log tail to
+    // read, and the job passed the pending market evaluation
+    // where dispatchd's per-tick zero-quota check ran), a
+    // recorded session_handoff_advisory itself
+    // (handoff_trigger — the quota-exhausted verdict lands on
+    // pending jobs that may never launch, so the advisory is its
+    // own evidence), or a joined market view (market_view — the
+    // newest route_decision carried ranking_inputs, proof the
+    // job reached work_market.choose while pending and the
+    // quota check ran on it each tick it stayed in cand). Held
+    // merges, resolved failures and in-flight claims all count:
+    // a provider wall is recorded on the job regardless of its
+    // merge resolution — a walled run that recovered and merged
+    // still burned the wall the merge verdict cannot see, and a
+    // pending job the market routed around still burned the
+    // queue time. Of those, the standing advisory's recorded
+    // trigger — rate-limit or quota-exhausted alike — marks the
+    // penalized share: both are the fleet's recorded provider-wall
+    // verdicts that named a lane and pushed work elsewhere. An
+    // outcome with none of the three markers never reached a
+    // recorded wall-check opportunity in the retained window —
+    // filtered before market evaluation, parked, or evidence
+    // that aged out — and contributes nothing, never a guessed
+    // clean or walled job.
+    if (o.claimed === true || o.handoff_trigger != null || o.market_view != null) {
+      cell.handoffKnown += 1;
+      if (o.handoff_trigger != null) cell.handoffHits += 1;
+    }
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -1111,6 +1191,7 @@ export function evaluateShadowPolicy(
       pool_pct_known: c.poolPctKnown, pool_pct_per_merged: c.poolPctKnown > 0 ? round4(c.poolPctSum / c.poolPctKnown) : null,
       publish_wait_known: c.publishWaitKnown, publish_wait_s_mean: c.publishWaitKnown > 0 ? round4(c.publishWaitSum / c.publishWaitKnown) : null,
       diff_lines_known: c.diffLinesKnown, diff_lines_mean: c.diffLinesKnown > 0 ? round4(c.diffLinesSum / c.diffLinesKnown) : null,
+      handoff_known: c.handoffKnown, handoff_rate: c.handoffKnown > 0 ? round4(c.handoffHits / c.handoffKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -2112,6 +2193,64 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['diff_size_preference', 'no_escalation']
         : winners.length > 1 ? ['top_diff_size_tie'] : ['live_diff_size_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === SESSION_HANDOFF_RATE_SHADOW_POLICY) {
+    // session-handoff-rate ranks the same eligible candidates by
+    // the recorded session-handoff advisory rate over each lane's
+    // cohort outcomes in this (repo, work_class) — outcomes
+    // carrying a standing session_handoff_advisory (handoff_
+    // trigger in the producer's closed rate-limit/quota-exhausted
+    // vocabulary) over the outcomes whose retained window proves
+    // at least one advisory channel was live (claimed, the
+    // advisory itself, or a joined market view — the
+    // work_market.choose evaluation whose per-tick zero-quota
+    // check the advisory reports). This is the provider-wall
+    // signal merge rate, launch churn, the autobackoff hold
+    // receipts and the scan-time pool throttle structurally
+    // cannot fully see: a walled run that recovered and merged
+    // reads a clean held merge everywhere else, a usage-limit
+    // wall whose attempt still produced work earns no hold
+    // receipt at all, and the quota-exhausted verdict lands on
+    // pending jobs that never launched — invisible to every
+    // run-conditioned policy — while this rate counts the
+    // advisories themselves, the same session-failover.v1 rows
+    // dispatchd writes through metric() and market_metric() and
+    // the outcome fold joins as handoff_trigger/handoff_lane/
+    // handoff_target. Handoff rate is correlational cohort
+    // evidence, never a causal claim — the advisory names the
+    // lane that walled, which can differ from the outcome's
+    // standing lane after a market move, per-lane model, quota
+    // pool and account differences are the attributable residue,
+    // and a fleet-wide quota squeeze hits every lane alike. A
+    // lane is evidenced only when at least minSupport of its
+    // cohort outcomes carry a live wall-check channel; lanes
+    // below that bar stay unranked — unknown wall behavior is
+    // never scored as clean or walled. The lowest recorded rate
+    // wins, live keeps ties, and a disagreement means an
+    // evidenced lane strictly undercut the live lane's recorded
+    // session handoffs. 'supported' requires at least one
+    // eligible lane reaching the evidence bar — anything less is
+    // the same honest absence the sibling policies return,
+    // never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.handoff_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_handoff_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.handoff_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['session_handoff_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_session_handoff_tie'] : ['live_session_handoff_best'],
       lane_stats: laneStats,
     };
   }
