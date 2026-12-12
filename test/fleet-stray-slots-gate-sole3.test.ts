@@ -52,17 +52,17 @@ describe('fleet stray-slots check', () => {
       lanes: [], summary: { slotsLost: 0, selectedLanes: ['DevIn'], passed: true },
     });
     expect(await cmdFleetStraySlots(['--lane', 'missing', '--check'], readers())).toBe(0);
-    expect(log.mock.calls[1][0]).toContain('Observed 0 lost slot(s): PASS');
+    expect(log.mock.calls[1][0]).toContain('Observed 0 lost slots: PASS');
     expect(log.mock.calls[1][0]).toContain('not proof a provider is available');
   });
 
   it('explains the count and the job and PID evidence in text check mode', async () => {
     const { log } = output();
     expect(await cmdFleetStraySlots(['--check', '--lane', 'devin'], readers())).toBe(1);
-    expect(log.mock.calls[0][0]).toContain('devin: 1 slots lost');
+    expect(log.mock.calls[0][0]).toContain('devin: 1 slot lost');
     expect(log.mock.calls[0][0]).toContain('fake-finished pid=101');
     expect(log.mock.calls[0][0]).toContain('fake-finished pid=102');
-    expect(log.mock.calls[0][0]).toContain('Observed 1 lost slot(s): FAIL');
+    expect(log.mock.calls[0][0]).toContain('Observed 1 lost slot: FAIL');
     expect(log.mock.calls[0][0]).not.toContain('fake-active');
     expect(log.mock.calls[0][0]).not.toContain('fake-launch');
   });
@@ -78,7 +78,7 @@ describe('fleet stray-slots check', () => {
       ] },
     ] });
     expect(await cmdFleetStraySlots([], readers())).toBe(0);
-    expect(log.mock.calls[1][0]).toBe('codex: 1 slots lost\n  fake-other pid=106 age=120s\ndevin: 1 slots lost\n  fake-finished pid=101 age=120s\n  fake-finished pid=102 age=120s');
+    expect(log.mock.calls[1][0]).toBe('codex: 1 slot lost\n  fake-other pid=106 age=120s\ndevin: 1 slot lost\n  fake-finished pid=101 age=120s\n  fake-finished pid=102 age=120s');
     expect(await cmdFleetStraySlots(['--lane', 'devin', '--json'], readers())).toBe(0);
     expect(JSON.parse(log.mock.calls[2][0])).toEqual({ lanes: [JSON.parse(log.mock.calls[0][0]).lanes[1]] });
   });

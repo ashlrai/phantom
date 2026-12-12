@@ -1961,7 +1961,7 @@ describe('phm fleet unfed', () => {
     const body = text.lines.join('\n');
     expect(body).toContain('codex-cmp  1/4 running (25%), 1 hinted here  UNFED: 3 free, 3 rows waiting elsewhere');
     expect(body).toContain('devin  0/3 running (0%), 0 hinted here  HELD');
-    expect(body).toContain('Up to 3 unfed slot(s) across codex-cmp; 4 rows waiting.');
+    expect(body).toContain('Up to 3 unfed slots across codex-cmp; 4 rows waiting.');
     expect(body).toContain('Last 24h: 2 tick(s) left capacity unfed.');
     expect(body).toContain('codex-cmp: 2 tick(s), 3 slot-tick(s) lost (missing_capability 4)');
     expect(body).toContain('Last 24h: 2 job(s) decided, 1 left their hinted lane.');
@@ -2038,7 +2038,7 @@ describe('phm fleet unfed', () => {
     const text = await run([]);
     expect(text.code).toBe(2);
     expect(text.lines.join('\n')).toContain(`Status snapshot is stale: last dispatcher tick ${staleTick}`);
-    expect(text.lines.join('\n')).toContain('Up to 3 unfed slot(s) across codex-cmp');
+    expect(text.lines.join('\n')).toContain('Up to 3 unfed slots across codex-cmp');
   });
 
   it.each([
@@ -2527,7 +2527,7 @@ describe('derived market reasons', () => {
     const text = renderUnfed(fullReport(report)).join('\n');
     expect(text).toContain('codex-personal  0/2 running (0%), 0 hinted here  UNFED: 2 free, 4 rows waiting elsewhere (deferred_after_selection 2, local_execution_required 1, missing_capability 1), 2 feedable');
     expect(text).toContain('cursor  0/2 running (0%), 0 hinted here  UNFED: 2 free, 4 rows waiting elsewhere (cost_class_unknown 4, tier_unavailable 2, local_execution_required 1), 0 feedable');
-    expect(text).toContain('Up to 4 unfed slot(s) across codex-local, codex-personal, cursor; 4 rows waiting. Up to 2 feedable slot(s) across codex-personal.');
+    expect(text).toContain('Up to 4 unfed slots across codex-local, codex-personal, cursor; 4 rows waiting. Up to 2 feedable slots across codex-personal.');
   });
 
   it('says when unfed lanes reject every row waiting elsewhere', () => {
@@ -2537,7 +2537,7 @@ describe('derived market reasons', () => {
     }), '');
     const text = renderUnfed(fullReport(report)).join('\n');
     expect(text).toContain('a  0/2 running (0%), 0 hinted here  UNFED: 2 free, 2 rows waiting elsewhere (quota_exhausted 2), 0 feedable');
-    expect(text).toContain('Up to 2 unfed slot(s) across a; 2 rows waiting. Unfed lanes reject every row waiting elsewhere.');
+    expect(text).toContain('Up to 2 unfed slots across a; 2 rows waiting. Unfed lanes reject every row waiting elsewhere.');
   });
 
   it('does not claim lane rejection when a fleet stop kept the rows from running', () => {
@@ -2546,7 +2546,7 @@ describe('derived market reasons', () => {
     }), row('RQ-A', 'b'));
     expect(report).toMatchObject({ fleetStop: 'admission_stopped', feedableSlots: 0 });
     const text = renderUnfed(fullReport(report)).join('\n');
-    expect(text).toContain('Up to 1 unfed slot(s) across a; 1 rows waiting.');
+    expect(text).toContain('Up to 1 unfed slot across a; 1 rows waiting.');
     expect(text).not.toContain('reject every row');
   });
 
@@ -2899,7 +2899,7 @@ describe('derived market reasons', () => {
       new Set(['RQ-F1', 'RQ-F2']));
     const text = renderUnfed(fullReport(report)).join('\n');
     expect(text).toContain('codex-personal  0/2 running (0%), 0 hinted here  UNFED: 2 free, 4 rows waiting elsewhere (disk_guarded 2, local_execution_required 1, missing_capability 1), 0 feedable');
-    expect(text).toContain('Up to 4 unfed slot(s) across codex-local, codex-personal, cursor; 4 rows waiting. Every row waiting elsewhere is lane-rejected or disk-guarded.');
+    expect(text).toContain('Up to 4 unfed slots across codex-local, codex-personal, cursor; 4 rows waiting. Every row waiting elsewhere is lane-rejected or disk-guarded.');
     expect(text).toContain('Disk guard: 2 waiting row(s) carry queue/run/*.diskguard — dispatchd\'s disk reuse-only gate deferred them before market selection; the mark clears when the job launches.');
   });
 
