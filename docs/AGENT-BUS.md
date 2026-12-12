@@ -2313,7 +2313,7 @@ passes a degraded source through untouched.
 [--to <agent>]
 [--with <agent>] [--channel <name>] [--topic <topic>]
 [--priority P0..P3] [--thread <t>] [--in-reply-to <id>]
-[--result <reserved|admitted|complete|failed>]
+[--result <reserved|admitted|complete|failed>] [--diverged]
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
 [--contains <text>] [--limit <1-1024>] [--frame <cli>]` reads the durable
 per-envelope
@@ -2405,6 +2405,18 @@ that one `WORK_RESULT_OUTCOMES` outcome under the same kind-scoped
 whose message cannot be resolved, or whose body carries no such field,
 naming no provable value and never matching, the same "unknown stays
 out" rule `--job`, `--key`, `--body-kind` and `--repo` keep.
+`--diverged` keeps rows whose leased envelope's resolved `job` feed
+annotation — the live feed state of the body's primary job citation the
+row already carries — reports `feed:'ok'` with a job the shared
+`busWorkJobDivergedResult` verdict flags diverged: the job's newest
+retained terminal `work.result` citation postdates its last status move
+while it still reads open, the same reconciliation verdict `work feed
+--diverged`, `work statuses --diverged`, `claim list --diverged`,
+`work claim-next --diverged` and `work mine --diverged` apply, so "which
+of my claimed envelopes concern work that reported an outcome but was
+never reconciled" is one filtered journal read — a row whose message
+cannot be resolved, names no primary job citation, or whose feed state
+cannot prove the verdict never matching.
 `--since`/`--before` bound `receivedAt` as the same
 `[since, before)` window every bus read applies, and
 `--owner`/`--exclude-owner` resolve through the identity registry under
@@ -2426,7 +2438,7 @@ unknown, never an invented empty journal. `fleet_work_claims` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_claims` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkClaims` projection
 off one shared parser — `state`/`owner`/`excludeOwner`/`id`/`job`/`key`/`bodyKind`/`repo`/`from`/
-`excludeFrom`/`to`/`with`/`channel`/`topic`/`priority`/`thread`/`inReplyTo`/`result`/`since`/
+`excludeFrom`/`to`/`with`/`channel`/`topic`/`priority`/`thread`/`inReplyTo`/`result`/`diverged`/`since`/
 `before`/`contains`/`limit` the same filters under the same validation —
 so an MCP-connected agent audits its own claim history on either surface
 without shelling out to `phm`; it accepts no caller root or path and

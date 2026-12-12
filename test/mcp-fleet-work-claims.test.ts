@@ -62,7 +62,7 @@ describe('fleet_work_claims argument parsing', () => {
       job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post', repo: 'AshlrAI/Phantom',
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
-      priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete',
+      priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete', diverged: true,
       since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
       contains: 'worker', limit: 25,
     })).toEqual({
@@ -70,7 +70,7 @@ describe('fleet_work_claims argument parsing', () => {
       job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post', repo: 'ashlrai/phantom',
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
-      priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete',
+      priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete', diverged: true,
       since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
       contains: 'worker', limit: 25,
     });
@@ -114,6 +114,7 @@ describe('fleet_work_claims argument parsing', () => {
       // printable routing-label bound `id`/`job` validate under.
       { priority: 'P9' }, { priority: 'p1' }, { priority: '' }, { priority: 5 }, { priority: null },
       { result: 'bogus' }, { result: 'COMPLETE' }, { result: '' }, { result: 5 }, { result: null },
+      { diverged: 'yes' }, { diverged: 1 }, { diverged: 0 }, { diverged: null }, { diverged: {} },
       { thread: 'has space' }, { thread: '' }, { thread: 'x'.repeat(129) }, { thread: 5 }, { thread: null },
       { inReplyTo: 'has space' }, { inReplyTo: '' }, { inReplyTo: 'x'.repeat(129) }, { inReplyTo: 5 }, { inReplyTo: null },
     ]) expect(parseFleetWorkClaimsArgs(bad)).toBeNull();
@@ -219,6 +220,7 @@ describe('fleet_work_claims MCP tool', () => {
         thread: { type: 'string' },
         inReplyTo: { type: 'string' },
         result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] },
+        diverged: { type: 'boolean' },
       },
       additionalProperties: false,
     });
@@ -240,6 +242,7 @@ describe('fleet_work_claims MCP tool', () => {
     [{ topic: 'has space' }], [{ topic: 'Bad Topic' }], [{ topic: '' }], [{ topic: 5 }],
     [{ priority: 'P9' }], [{ priority: 'p1' }], [{ priority: '' }], [{ priority: 5 }],
     [{ result: 'bogus' }], [{ result: 'COMPLETE' }], [{ result: '' }], [{ result: 5 }],
+    [{ diverged: 'yes' }], [{ diverged: 1 }], [{ diverged: 0 }], [{ diverged: null }],
     [{ thread: 'has space' }], [{ thread: '' }], [{ thread: 'x'.repeat(129) }], [{ thread: 5 }],
     [{ inReplyTo: 'has space' }], [{ inReplyTo: '' }], [{ inReplyTo: 'x'.repeat(129) }], [{ inReplyTo: 5 }],
     [{ since: 'bogus' }], [{ before: 5 }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
@@ -266,7 +269,7 @@ describe('fleet_work_claims MCP tool', () => {
       job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post',
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
-      priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete',
+      priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete', diverged: true,
       since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
       contains: 'worker', limit: 7,
     });
@@ -275,7 +278,7 @@ describe('fleet_work_claims MCP tool', () => {
       job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post',
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
-      priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete',
+      priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete', diverged: true,
       since: 1_800_000_000_000,
       before: Date.parse('2026-06-01T00:00:00.000Z'), contains: 'worker', limit: 7,
     });

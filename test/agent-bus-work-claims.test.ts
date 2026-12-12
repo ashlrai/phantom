@@ -621,6 +621,67 @@ describe('listBusWorkClaims', () => {
     expect(listBusWorkClaims({ root, now: NOW, result: 'bogus' as never })).toMatchObject({ status: 'invalid' });
   });
 
+  it('filters by --diverged on the leased body\'s resolved job feed state', () => {
+    const root = tempDir('bus-claims-');
+    /** Post one envelope carrying `body` at `receivedAt` and claim it for worker-a. */
+    const claimed = (id: string, body: unknown, receivedAt = NOW - 5_000): void => {
+      const res = appendBusInbox({ id, from: 'planner', to: 'worker', priority: 'P1', ttl: 3_600_000, body },
+        { root, now: () => receivedAt });
+      expect(res.status).toBe('posted');
+      now = NOW;
+      acquire(root, id, 'worker-a');
+      now = NOW;
+    };
+    // RQ-DIV announces then reports a terminal result newer than the
+    // announcement — the reported-done-but-unreconciled verdict every
+    // sibling --diverged read applies. RQ-DONE reconciled the same outcome
+    // into a terminal status, RQ-OK never reported, and RQ-GONE's result
+    // cites no announced job — none of them diverge.
+    const post = (jobId: string) => ({ kind: 'work.post', jobId, title: 'T', repo: 'a/b',
+      claimKeys: [`queue:${jobId}`], provider: 'devin' });
+    const result = (jobId: string, receiptId: string) => ({ kind: 'work.result', jobId,
+      claimKey: `queue:${jobId}`,
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId, outcome: 'complete' });
+    claimed('env-post-div', post('RQ-DIV'), NOW - 30_000);
+    claimed('env-result-div', result('RQ-DIV', 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'), NOW - 20_000);
+    claimed('env-post-done', post('RQ-DONE'), NOW - 30_000);
+    claimed('env-status-done', { kind: 'work.status', jobId: 'RQ-DONE', status: 'done' }, NOW - 25_000);
+    claimed('env-result-done', result('RQ-DONE', 'pw-cccccccccccccccccccccccccccccccc'), NOW - 15_000);
+    claimed('env-post-ok', post('RQ-OK'), NOW - 30_000);
+    claimed('env-result-gone', result('RQ-GONE', 'pw-dddddddddddddddddddddddddddddddd'), NOW - 10_000);
+    claimed('env-plain', 'work');
+    // Only the rows whose leased envelope's primary job citation resolves
+    // to the diverged feed job match — the announcement and the result
+    // receipt itself both name RQ-DIV; every other row names no provable
+    // divergence and stays out.
+    const diverged = listBusWorkClaims({ root, now: NOW, diverged: true });
+    if (diverged.status !== 'ok') throw new Error('expected ok');
+    expect(diverged.claims.map(row => row.id).sort()).toEqual(['env-post-div', 'env-result-div']);
+    // The verdict composes with the citation filter: --job RQ-DIV keeps
+    // the same two rows, --job RQ-OK proves nothing diverged there.
+    const scoped = listBusWorkClaims({ root, now: NOW, diverged: true, job: 'RQ-DIV' });
+    if (scoped.status !== 'ok') throw new Error('expected ok');
+    expect(scoped.claims.map(row => row.id).sort()).toEqual(['env-post-div', 'env-result-div']);
+    expect(listBusWorkClaims({ root, now: NOW, diverged: true, job: 'RQ-OK' }))
+      .toMatchObject({ status: 'ok', claims: [] });
+    // Without the filter every retained row still lists.
+    const plain = listBusWorkClaims({ root, now: NOW });
+    if (plain.status !== 'ok') throw new Error('expected ok');
+    expect(plain.claims).toHaveLength(8);
+    // A row whose pinned generation is gone names no provable feed state
+    // and never satisfies the filter — unknown stays out, even though its
+    // retained body cited the diverged job.
+    const gone = appendBusInbox({ id: 'env-gone-div', from: 'planner', to: 'worker', priority: 'P1',
+      ttl: 1_000, body: post('RQ-DIV') }, { root, now: () => NOW - 5_000 });
+    expect(gone.status).toBe('posted');
+    now = NOW - 4_500;
+    acquire(root, 'env-gone-div', 'worker-a');
+    now = NOW;
+    const withGone = listBusWorkClaims({ root, now: NOW, diverged: true });
+    if (withGone.status !== 'ok') throw new Error('expected ok');
+    expect(withGone.claims.map(row => row.id)).not.toContain('env-gone-div');
+  });
+
   it('degrades message annotations to unavailable when the bus store cannot be read', () => {
     const root = tempDir('bus-claims-');
     seedClaim(root, 'msg-1', 'worker', { receivedAt: NOW - 5_000 });
@@ -844,6 +905,42 @@ describe('agents bus work claims', () => {
     expect(await cli(['work', 'claims', '--thread', 'has space'])).toMatchObject({ code: 2 });
     expect(await cli(['work', 'claims', '--in-reply-to', 'has space'])).toMatchObject({ code: 2 });
     expect(await cli(['work', 'claims', '--result', 'bogus'])).toMatchObject({ code: 2 });
+  });
+
+  it('filters by --diverged on the leased envelope\'s resolved job feed state', async () => {
+    // RQ-DIV announces then reports a terminal result newer than the
+    // announcement — the reconciliation verdict --diverged narrows to;
+    // the plain claim names no job and stays out.
+    const posted = appendBusInbox({ id: 'msg-post-div', from: 'planner', to: 'worker', priority: 'P1',
+      ttl: 3_600_000, body: { kind: 'work.post', jobId: 'RQ-DIV', title: 'T', repo: 'a/b',
+        claimKeys: ['queue:RQ-DIV'], provider: 'devin' } },
+      { root, now: () => NOW - 30_000 });
+    expect(posted.status).toBe('posted');
+    const reported = appendBusInbox({ id: 'msg-result-div', from: 'worker', to: 'planner', priority: 'P1',
+      ttl: 3_600_000, body: { kind: 'work.result', jobId: 'RQ-DIV', claimKey: 'queue:RQ-DIV',
+        queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome: 'complete' } },
+      { root, now: () => NOW - 20_000 });
+    expect(reported.status).toBe('posted');
+    now = NOW;
+    for (const id of ['msg-post-div', 'msg-result-div']) {
+      expect(mutateBusWorkClaim({ action: 'acquire', id, owner: 'worker-cli',
+        leaseMs: 60_000, root }).status).toBe('acquired');
+    }
+    seedClaim(root, 'msg-plain-cli', 'worker-cli', { receivedAt: NOW - 3_000 });
+    const diverged = await cli(['work', 'claims', '--diverged']);
+    expect(diverged.code).toBe(0);
+    expect(diverged.json.claims.map((row: { id: string }) => row.id).sort())
+      .toEqual(['msg-post-div', 'msg-result-div']);
+    // The verdict composes with --job: RQ-OK was never announced, so
+    // nothing diverged under it.
+    const scoped = await cli(['work', 'claims', '--diverged', '--job', 'RQ-DIV']);
+    expect(scoped.code).toBe(0);
+    expect(scoped.json.claims.map((row: { id: string }) => row.id).sort())
+      .toEqual(['msg-post-div', 'msg-result-div']);
+    const absent = await cli(['work', 'claims', '--diverged', '--job', 'RQ-OK']);
+    expect(absent.code).toBe(0);
+    expect(absent.json.claims).toEqual([]);
   });
 
   it('frames the list as untrusted data and reports usage errors', async () => {
