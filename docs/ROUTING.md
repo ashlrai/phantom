@@ -5624,3 +5624,49 @@ the same comparison by hand. Each record's `lane_stats` entries
 also carry `launch_giveup_known`/`launch_giveup_rate` for every
 policy, so the per-lane launch-severity evidence rides the journal
 whatever pick the record names.
+
+A twenty-fifth registered policy, `break-master-rate`, ranks the
+same eligible candidates by the recorded default-branch breakage
+rate over each lane's merged cohort outcomes in this (repo,
+work_class) — `red_master != null` over the outcomes whose merge
+verdict resolved to a held-or-reverted merge (`merged === true`,
+the only state that reached main), the same merged-cohort gate
+`revert-rate` applies so the two durability rates share a
+denominator. This is the post-merge failure mode `revert-rate`
+cannot see: a merge that observably broke the default branch and
+was then fixed forward — no revert recorded — reads a clean held
+merge on every merge-conditioned tally, while the red-master
+incident journal (`metrics/red-master.jsonl`, the merge pipeline's
+ops-side record of detected default-branch breakage) still recorded
+the culprit PR and the outcome fold joins it as `o.red_master`
+through the same standing-PR claim the merge-queue, cross-review
+and review-load joins use. The tally runs over every member
+outcome like the sibling evidence fields — a recorded culprit is
+proof the merge landed, so held merges, resolved failures and
+in-flight claims all count — and an outcome with no merge verdict
+(closed unmerged, in-flight, or merge evidence that aged out of
+the retained tail) contributes nothing, never a guessed held or
+reverted merge. The rate is correlational cohort evidence, never
+a causal claim: it reflects per-lane model, prompt and repo-mix
+differences as much as lane choice, a repo-wide breakage wave hits
+every lane alike, and the journal records only detected incidents
+— a dark or truncated red-master tail reads as recorded-clean,
+never as proven-clean; the outcome read's `red_master_state`
+reports the ledger's own health beside it. tune.ts's red_master
+block, weight-proposals' `red_master_known` tally and the
+skill-nudge `brokeMaster` mark already fold the same evidence as
+advisory context; nothing routes on it. A lane is evidenced only
+when at least `minSupport` (3) of its cohort outcomes reached a
+merge verdict; lanes below that bar stay unranked, and the policy
+reports `insufficient_support` (`no_break_master_evidence`) when
+no eligible lane reaches the bar, never a guessed pick. The lowest
+recorded rate wins, live keeps ties, and a disagreement means an
+evidenced lane strictly undercut the live lane's recorded
+breakage. Its evidence is the outcome fold the sync already reads,
+so `route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no separate journal —
+and `phm route shadow eval --policy break-master-rate` runs the
+same comparison by hand. Each record's `lane_stats` entries also
+carry `break_master_known`/`break_master_rate` for every policy,
+so the per-lane breakage evidence rides the journal whatever pick
+the record names.
