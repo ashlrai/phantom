@@ -5912,7 +5912,8 @@ STATUSES markers, carried as `framed` beside the JSON result.
 `listBusWorkClaims(BusWorkClaimsListOptions)` (`root?`, `now?`, `state?`,
 `id?`, `owner?`, `excludeOwner?`, `job?`, `key?`, `bodyKind?`, `repo?`,
 `from?`, `excludeFrom?`, `to?`, `with?`, `channel?`, `topic?`,
-`priority?`, `thread?`, `inReplyTo?`, `result?`, `since?`,
+`priority?`, `thread?`, `inReplyTo?`, `result?`, `diverged?`, `provider?`,
+`status?`, `tier?`, `since?`,
 `before?`, `contains?`, `limit?`) is the read-side companion over the
 `bus-work-claims` journal —
 the durable per-envelope table `mutateBusWorkClaim` writes one row per
@@ -5964,7 +5965,8 @@ arrival, id then cursor breaking ties — with `source` of `missing`
 (verified empty), `available` or `unavailable` (claims unknown, not
 absent), plus `asOf`. A malformed `id`, `owner`, `excludeOwner`, `job`,
 `key`, `bodyKind`, `repo`, `from`, `excludeFrom`, `to`, `with`, `channel`,
-`topic`, `priority`, `thread`, `inReplyTo`, `result`, `state`,
+`topic`, `priority`, `thread`, `inReplyTo`, `result`, `diverged`,
+`provider`, `status`, `tier`, `state`,
 `contains`, `since`, `before` or `limit` answers `invalid`; a set `id`
 keeps one exact bus envelope id, `job` one printable routing label
 matched against the leased body's job citations — a row whose message
@@ -6009,7 +6011,17 @@ flags diverged, the same reconciliation verdict `work feed --diverged`,
 `work statuses --diverged`, `claim list --diverged`, `work claim-next
 --diverged` and `work mine --diverged` apply — a row whose message
 cannot be resolved, names no primary job citation, or whose feed state
-cannot prove the verdict never matching —
+cannot prove the verdict never matching — `provider` one `PROVIDERS`
+member, `status` one `WORK_STATUSES` member and `tier` one
+`WORK_TIERS` member, each keeping only rows whose leased envelope's
+resolved `job` feed annotation reports `feed:'ok'` with a job carrying
+that attribute — the same closed-enum verdicts `work feed
+--provider/--status/--tier` and `work statuses
+--provider/--status/--tier` apply over the primary job citation's live
+feed state, a job announcing no dispatch spec declaring no tier and
+never matching and a row whose message cannot be resolved, names no
+primary job citation, or whose feed state cannot prove the attribute
+never matching —
 `state` one `BUS_WORK_CLAIM_STATES`
 member, `since`/`before` bound `receivedAt` as the same `[since, before)`
 window every bus read's time filters share. A set `owner`/`excludeOwner`
@@ -6036,7 +6048,8 @@ pair `claim list --limit` and `work statuses --limit` report;
 [--job] [--key] [--body-kind <kind>] [--repo <owner/name>] [--from <agent>]
 [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>]
 [--topic <topic>] [--priority] [--thread] [--in-reply-to] [--result]
-[--diverged] [--since] [--before] [--contains] [--limit] [--frame <cli>]`
+[--diverged] [--provider] [--status] [--tier] [--since] [--before]
+[--contains] [--limit] [--frame <cli>]`
 prints it —
 one line per row (`id owner=… state=… cursor=… received=<iso>
 leaseUntil=<iso> [completed=<iso>]` plus the `msg=<id> <kind> "<summary>"

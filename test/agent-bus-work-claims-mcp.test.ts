@@ -149,6 +149,11 @@ describe('ashlr_agent_bus_work_claims registration', () => {
         thread: { type: 'string' }, inReplyTo: { type: 'string' },
         result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] },
         diverged: { type: 'boolean' },
+        provider: { type: 'string', enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal',
+          'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'] },
+        status: { type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled',
+          'blocked', 'done', 'failed', 'terminated'] },
+        tier: { type: 'string', enum: ['fast', 'mid', 'work', 'frontier'] },
       },
     });
   });
@@ -189,6 +194,12 @@ describe('ashlr_agent_bus_work_claims argument gates', () => {
       { priority: 'P9' }, { priority: 'p1' }, { priority: '' }, { priority: 5 }, { priority: null },
       { result: 'bogus' }, { result: 'COMPLETE' }, { result: '' }, { result: 5 }, { result: null },
       { diverged: 'yes' }, { diverged: 1 }, { diverged: 0 }, { diverged: null }, { diverged: {} },
+      // `provider`/`status`/`tier` are the cited feed job's closed-enum
+      // attributes — PROVIDERS, WORK_STATUSES and WORK_TIERS, the same
+      // vocabularies every sibling work read's feed-job filters take.
+      { provider: 'bogus' }, { provider: 'Claude' }, { provider: '' }, { provider: 5 }, { provider: null },
+      { status: 'bogus' }, { status: 'RUNNING' }, { status: '' }, { status: 5 }, { status: null },
+      { tier: 'bogus' }, { tier: 'FRONTIER' }, { tier: '' }, { tier: 5 }, { tier: null },
       { thread: 'has space' }, { thread: '' }, { thread: 'x'.repeat(129) }, { thread: 5 }, { thread: null },
       { inReplyTo: 'has space' }, { inReplyTo: '' }, { inReplyTo: 'x'.repeat(129) }, { inReplyTo: 5 }, { inReplyTo: null },
     ];
@@ -425,6 +436,44 @@ describe('ashlr_agent_bus_work_claims read', () => {
     expect((await read({ diverged: true, job: 'RQ-OK' })).claims).toEqual([]);
     // diverged:false parses but applies no filter — every retained row lists.
     expect((await read({ diverged: false })).claims).toHaveLength(4);
+  });
+
+  it('filters by provider, status and tier on the leased envelope\'s resolved job feed state', async () => {
+    // RQ-CLAUDE announces for claude at frontier tier then moves to
+    // running; RQ-DEVIN stays a queued devin mid-tier job; RQ-NODISP a
+    // devin job announcing no dispatch spec declares no tier; the plain
+    // claim names no job and stays out of every filter.
+    const post = (jobId: string, provider: string, tier?: 'fast' | 'mid' | 'work' | 'frontier') => ({
+      kind: 'work.post', jobId, title: 'T', repo: 'a/b', claimKeys: [`queue:${jobId}`], provider,
+      ...(tier === undefined ? {} : { dispatch: { tier, scope: 's', acceptance: 'a' } }) });
+    const append = (id: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from: 'planner', to: 'worker', priority: 'P1',
+        ttl: 3_600_000, body }, { root: fleetRoot, now: () => at });
+    expect(append('env-post-claude', post('RQ-CLAUDE', 'claude', 'frontier'), NOW - 40_000).status).toBe('posted');
+    expect(append('env-status-claude', { kind: 'work.status', jobId: 'RQ-CLAUDE', status: 'running' },
+      NOW - 35_000).status).toBe('posted');
+    expect(append('env-post-devin', post('RQ-DEVIN', 'devin', 'mid'), NOW - 30_000).status).toBe('posted');
+    expect(append('env-post-nodisp', post('RQ-NODISP', 'devin'), NOW - 25_000).status).toBe('posted');
+    for (const id of ['env-post-claude', 'env-status-claude', 'env-post-devin', 'env-post-nodisp']) {
+      acquire(id, 'worker');
+    }
+    seedClaim('env-plain', 'worker', { receivedAt: NOW - 4_000 });
+    const ids = (page: ClaimsPage) => page.claims.map(row => row.id).sort();
+    expect(ids(await read({ provider: 'claude' }))).toEqual(['env-post-claude', 'env-status-claude']);
+    expect(ids(await read({ provider: 'devin' }))).toEqual(['env-post-devin', 'env-post-nodisp']);
+    expect(ids(await read({ status: 'running' }))).toEqual(['env-post-claude', 'env-status-claude']);
+    expect(ids(await read({ status: 'queued' }))).toEqual(['env-post-devin', 'env-post-nodisp']);
+    expect(ids(await read({ tier: 'frontier' }))).toEqual(['env-post-claude', 'env-status-claude']);
+    expect(ids(await read({ tier: 'mid' }))).toEqual(['env-post-devin']);
+    // A job announcing no dispatch spec declares no tier — 'work' is an
+    // honest empty, and the filters compose conjunctively with --job.
+    expect((await read({ tier: 'work' })).claims).toEqual([]);
+    expect(ids(await read({ provider: 'claude', status: 'running', tier: 'frontier' })))
+      .toEqual(['env-post-claude', 'env-status-claude']);
+    expect(ids(await read({ provider: 'devin', job: 'RQ-DEVIN' }))).toEqual(['env-post-devin']);
+    expect((await read({ provider: 'claude', job: 'RQ-DEVIN' })).claims).toEqual([]);
+    // Every retained row still lists without the filters.
+    expect((await read({})).claims).toHaveLength(5);
   });
 
   it('keeps unavailable honest — a damaged journal never reads as an empty list', async () => {

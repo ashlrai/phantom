@@ -23,7 +23,9 @@
  * routing dims every sibling bus read applies, the leased envelope's own
  * `priority` band and body-citation `thread`/`inReplyTo`/`result` dims
  * the same sibling reads apply, `diverged` the shared feed-reconciliation
- * verdict over the resolved message's `job` annotation, `since`/`before`
+ * verdict over the resolved message's `job` annotation, `provider`,
+ * `status` and `tier` the cited feed job's own closed-enum attributes
+ * under the same verdicts every sibling work read applies, `since`/`before`
  * receivedAt window, `contains` row-text search and
  * `limit` honest page the CLI flags apply, with `source` keeping a
  * missing table verified-empty and an unreadable one `unavailable` —
@@ -81,7 +83,8 @@ import {
 import { agentChannelNameSchema } from './bus-identity.js';
 import { BUS_READ_CONTAINS_MAX } from './bus-unified.js';
 import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
-import { WORK_RESULT_OUTCOMES, parseClaimKey, type WorkResultOutcome } from './bus-v2-schema.js';
+import { WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS, parseClaimKey, providerSchema,
+  type WorkDispatch, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { parseSince } from '../fleet/agent-messages.js';
 
@@ -94,7 +97,7 @@ const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 const ENVELOPE_ID = /^[\x21-\x7e]{1,128}$/;
 
 const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'job', 'key', 'bodyKind', 'repo', 'from', 'excludeFrom', 'to', 'with',
-  'channel', 'topic', 'priority', 'thread', 'inReplyTo', 'result', 'diverged', 'since', 'before', 'contains', 'limit']);
+  'channel', 'topic', 'priority', 'thread', 'inReplyTo', 'result', 'diverged', 'provider', 'status', 'tier', 'since', 'before', 'contains', 'limit']);
 
 export interface AgentBusWorkClaimsArgs {
   /** Keep only journal rows in this lifecycle state — live (lease still held), completed (settled with completedAt) or expired (lease lapsed unsettled); absent lists every retained row. */
@@ -135,6 +138,12 @@ export interface AgentBusWorkClaimsArgs {
   result?: WorkResultOutcome;
   /** Keep only rows whose leased envelope's resolved `job` feed annotation reports `feed:'ok'` with a job `busWorkJobDivergedResult` flags diverged — the same reconciliation verdict `work feed --diverged`, `work statuses --diverged`, `claim list --diverged`, `work claim-next --diverged` and `work mine --diverged` apply, decided over the primary job citation's live feed state the row already carries; a row whose message cannot be resolved, names no primary job citation, or whose feed state cannot prove the verdict never matches. */
   diverged?: boolean;
+  /** Keep only rows whose leased envelope's resolved `job` feed annotation reports feed:'ok' with a job whose provider is this PROVIDERS member — the same verdict `work feed --provider`/`work statuses --provider` apply over the primary job citation's live feed state; a row whose message cannot be resolved, names no primary job citation, or whose feed state cannot prove the provider never matches. */
+  provider?: string;
+  /** Keep only rows whose leased envelope's resolved `job` feed annotation reports feed:'ok' with a job whose status is this WORK_STATUSES member — the same verdict `work feed --status`/`work statuses --status` apply over the primary job citation's live feed state; a row whose message cannot be resolved, names no primary job citation, or whose feed state cannot prove the status never matches. */
+  status?: string;
+  /** Keep only rows whose leased envelope's resolved `job` feed annotation reports feed:'ok' with a job whose announcement declared this WORK_TIERS dispatch tier — the same verdict `work feed --tier`/`work statuses --tier` apply; a job announcing no dispatch spec declares no tier and never matches, and a row whose message cannot be resolved, names no primary job citation, or whose feed state cannot prove the tier never matches either. */
+  tier?: string;
   /** Keep only rows whose `receivedAt` — the claimed envelope's arrival stamp — is at or after this cutoff: 15m, 2h, 1d, epoch ms or an ISO time, the same grammar `work claims --since` takes. */
   since?: number;
   /** Keep only rows whose `receivedAt` is strictly before this cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window, the same rule `work claims --before` applies. */
@@ -263,6 +272,24 @@ export function parseAgentBusWorkClaimsArgs(args: Record<string, unknown>): Agen
     if (typeof diverged !== 'boolean') return null;
     parsed.diverged = diverged;
   }
+  // `provider`/`status`/`tier` are the cited feed job's closed-enum
+  // attributes — PROVIDERS, WORK_STATUSES and WORK_TIERS, the same
+  // vocabularies every sibling work read's feed-job filters validate.
+  const provider = args.provider;
+  if (provider !== undefined) {
+    if (typeof provider !== 'string' || !providerSchema.safeParse(provider).success) return null;
+    parsed.provider = provider;
+  }
+  const status = args.status;
+  if (status !== undefined) {
+    if (typeof status !== 'string' || !(WORK_STATUSES as readonly string[]).includes(status)) return null;
+    parsed.status = status;
+  }
+  const tier = args.tier;
+  if (tier !== undefined) {
+    if (typeof tier !== 'string' || !(WORK_TIERS as readonly string[]).includes(tier)) return null;
+    parsed.tier = tier;
+  }
   const since = args.since;
   if (since !== undefined) {
     if (typeof since !== 'string') return null;
@@ -342,6 +369,9 @@ export async function readAgentBusWorkClaims(
     ...(args.inReplyTo === undefined ? {} : { inReplyTo: args.inReplyTo }),
     ...(args.result === undefined ? {} : { result: args.result }),
     ...(args.diverged === undefined ? {} : { diverged: args.diverged }),
+    ...(args.provider === undefined ? {} : { provider: args.provider as WorkJob['provider'] }),
+    ...(args.status === undefined ? {} : { status: args.status as WorkJob['status'] }),
+    ...(args.tier === undefined ? {} : { tier: args.tier as WorkDispatch['tier'] }),
     ...(args.since === undefined ? {} : { since: args.since }),
     ...(args.before === undefined ? {} : { before: args.before }),
     ...(args.contains === undefined ? {} : { contains: args.contains }),
