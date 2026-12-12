@@ -14,6 +14,16 @@ const LABEL = /^[\x21-\x7e]{1,128}(?![\s\S])/;
 
 export async function cmdFleetWorkFeed(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
+  // --json can sit after the flag that fails — or be consumed as its value —
+  // so the usage refusal reads it off raw argv, the same rule the comms read
+  // verbs follow: a --json consumer gets the standard command envelope on
+  // stdout while stderr keeps the usage text.
+  const refuse = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'work-feed', readOnly: true,
+      error: { code: 'usage', message: usage, fix: 'Run: phm fleet work-feed --help' } }));
+    console.error(usage);
+    return 2;
+  };
   let root: string | undefined, status: WorkJob['status'] | undefined, to: string | undefined,
     withPeer: string | undefined, owner: string | undefined, excludeOwner: string | undefined, holder: string | undefined, jobId: string | undefined, repo: string | undefined, channel: string | undefined,
     topic: string | undefined,
@@ -30,13 +40,13 @@ export async function cmdFleetWorkFeed(args: string[]): Promise<number> {
     if (key === '--open' && !open) { open = true; continue; }
     if (key === '--claimable' && !claimable) { claimable = true; continue; }
     if (key === '--diverged' && !diverged) { diverged = true; continue; }
-    if (!['--root', '--status', '--to', '--with', '--owner', '--exclude-owner', '--holder', '--job', '--repo', '--provider', '--priority', '--tier', '--channel', '--topic', '--result', '--id', '--key', '--since', '--before', '--contains', '--limit', '--frame'].includes(key)) { console.error(usage); return 2; }
+    if (!['--root', '--status', '--to', '--with', '--owner', '--exclude-owner', '--holder', '--job', '--repo', '--provider', '--priority', '--tier', '--channel', '--topic', '--result', '--id', '--key', '--since', '--before', '--contains', '--limit', '--frame'].includes(key)) { return refuse(); }
     const value = args[++i];
-    if (!value || value.startsWith('--')) { console.error(usage); return 2; }
+    if (!value || value.startsWith('--')) { return refuse(); }
     if (key === '--limit' && limit === undefined && /^[0-9]+$/.test(value)) {
       const parsed = Number(value);
       if (Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= BUS_WORK_FEED_LIMIT_MAX) limit = parsed;
-      else { console.error(usage); return 2; }
+      else { return refuse(); }
       continue;
     }
     if (key === '--root' && root === undefined) root = value;
@@ -60,7 +70,7 @@ export async function cmdFleetWorkFeed(args: string[]): Promise<number> {
       jobId = value;
     } else if (key === '--repo' && repo === undefined) {
       const normalized = busWorkFeedRepoKey(value);
-      if (normalized === undefined) { console.error(usage); return 2; }
+      if (normalized === undefined) { return refuse(); }
       repo = normalized;
     } else if (key === '--provider' && provider === undefined && providerSchema.safeParse(value).success) {
       provider = value as WorkJob['provider'];
@@ -82,20 +92,20 @@ export async function cmdFleetWorkFeed(args: string[]): Promise<number> {
       claimKey = value;
     } else if (key === '--frame' && frame === undefined && (BUS_CLIS as readonly string[]).includes(value)) {
       frame = value as BusCli;
-    } else { console.error(usage); return 2; }
+    } else { return refuse(); }
   }
-  if (root !== undefined && (!isAbsolute(root) || root.includes('\0'))) { console.error(usage); return 2; }
+  if (root !== undefined && (!isAbsolute(root) || root.includes('\0'))) { return refuse(); }
   // `with`+`to` is the exchange read: with no addressed agent there is no
   // exchange for the peer to pair with — the same rule every bus `--with`
   // surface enforces before any store read.
-  if (withPeer !== undefined && to === undefined) { console.error(usage); return 2; }
+  if (withPeer !== undefined && to === undefined) { return refuse(); }
   // The same --since/--before grammar agents bus inbox --since and phm messages
   // --since take — 15m, 2h, 1d, epoch ms or an ISO time — resolved once at read
   // start; --before is the exclusive upper bound on the same updatedAt field.
   const since = sinceRaw === undefined ? undefined : parseSince(sinceRaw);
-  if (sinceRaw !== undefined && since === null) { console.error(usage); return 2; }
+  if (sinceRaw !== undefined && since === null) { return refuse(); }
   const before = beforeRaw === undefined ? undefined : parseSince(beforeRaw);
-  if (beforeRaw !== undefined && before === null) { console.error(usage); return 2; }
+  if (beforeRaw !== undefined && before === null) { return refuse(); }
   const result = projectBusWorkFeedView(readBusWorkFeed({ root, claims: claims || claimable || open || holder !== undefined }), {
     status, jobId, repo, provider, priority, tier, open: open || undefined, claimable: claimable || undefined, since: since ?? undefined,
     before: before ?? undefined,

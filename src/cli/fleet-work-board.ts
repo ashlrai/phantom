@@ -68,6 +68,16 @@ function timeBound(value: string): number | null {
 
 export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
+  // --json can sit after the flag that fails — or be consumed as its value —
+  // so the usage refusal reads it off raw argv, the same rule the comms read
+  // verbs follow: a --json consumer gets the standard command envelope on
+  // stdout while stderr keeps the usage text.
+  const refuse = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'work-board', readOnly: true,
+      error: { code: 'usage', message: usage, fix: 'Run: phm fleet work-board --help' } }));
+    console.error(usage);
+    return 2;
+  };
   let root: string | undefined, thread: string | undefined, limit: number | undefined, state: WorkItemState | undefined,
     since: number | undefined, before: number | undefined, channel: string | undefined, topic: string | undefined,
     id: string | undefined, to: string | undefined, withPeer: string | undefined, from: string | undefined, excludeFrom: string | undefined,
@@ -80,10 +90,10 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
       && key !== '--since' && key !== '--before' && key !== '--channel' && key !== '--topic' && key !== '--id'
       && key !== '--to' && key !== '--with' && key !== '--from' && key !== '--exclude-from' && key !== '--priority'
       && key !== '--job' && key !== '--body-kind' && key !== '--result' && key !== '--key' && key !== '--contains' && key !== '--frame') {
-      console.error(usage); return 2;
+      return refuse();
     }
     const value = args[++i];
-    if (!value || value.startsWith('--')) { console.error(usage); return 2; }
+    if (!value || value.startsWith('--')) { return refuse(); }
     if (key === '--root' && root === undefined) root = value;
     else if (key === '--thread' && thread === undefined) thread = value;
     else if (key === '--channel' && channel === undefined && agentChannelNameSchema.safeParse(value).success) channel = value;
@@ -105,23 +115,23 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
       && Number(value) >= 1 && Number(value) <= 100) limit = Number(value);
     else if (key === '--since' && since === undefined) {
       const ms = timeBound(value);
-      if (ms === null) { console.error(usage); return 2; }
+      if (ms === null) { return refuse(); }
       since = ms;
     }
     else if (key === '--before' && before === undefined) {
       const ms = timeBound(value);
-      if (ms === null) { console.error(usage); return 2; }
+      if (ms === null) { return refuse(); }
       before = ms;
     }
-    else { console.error(usage); return 2; }
+    else { return refuse(); }
   }
-  if (root !== undefined && (!isAbsolute(root) || root.includes('\0'))) { console.error(usage); return 2; }
+  if (root !== undefined && (!isAbsolute(root) || root.includes('\0'))) { return refuse(); }
   // `with`+`to` is the exchange read: with no addressed agent there is no
   // exchange for the peer to pair with — the same rule every bus `--with`
   // surface enforces before any store read.
-  if (withPeer !== undefined && to === undefined) { console.error(usage); return 2; }
+  if (withPeer !== undefined && to === undefined) { return refuse(); }
   const adapter = frame === undefined ? undefined : getBusCliAdapter(frame);
-  if (frame !== undefined && adapter === undefined) { console.error(usage); return 2; }
+  if (frame !== undefined && adapter === undefined) { return refuse(); }
   const now = Date.now();
   const board = listWorkBoard({ root: root ?? join(ashlrHome(), 'fleet'), now, limit, channelRef: thread, state,
     ...(since === undefined ? {} : { since }), ...(before === undefined ? {} : { before }),

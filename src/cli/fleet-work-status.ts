@@ -14,26 +14,36 @@ const usage = 'Usage: ashlr fleet work-status <id> [--json] [--frame <cli>]\n'
 
 export async function cmdFleetWorkStatus(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
+  // --json can sit after the flag that fails — or be consumed as its value —
+  // so the usage refusal reads it off raw argv, the same rule the comms read
+  // verbs follow: a --json consumer gets the standard command envelope on
+  // stdout while stderr keeps the usage text.
+  const refuse = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'work-status', readOnly: true,
+      error: { code: 'usage', message: usage, fix: 'Run: phm fleet work-status --help' } }));
+    console.error(usage);
+    return 2;
+  };
   let id: string | undefined, json = false, frame: BusCli | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (arg === '--json') { if (json) { console.error(usage); return 2; } json = true; continue; }
+    if (arg === '--json') { if (json) { return refuse(); } json = true; continue; }
     // --frame takes the same bare `--flag value` form the other framed
     // reads use: the `--frame=<cli>` spelling stays a usage error.
     if (arg === '--frame') {
-      if (frame !== undefined) { console.error(usage); return 2; }
+      if (frame !== undefined) { return refuse(); }
       const value = args[++i];
       if (value === undefined || value.startsWith('-') ||
-          !(BUS_CLIS as readonly string[]).includes(value)) { console.error(usage); return 2; }
+          !(BUS_CLIS as readonly string[]).includes(value)) { return refuse(); }
       frame = value as BusCli;
       continue;
     }
     if (id !== undefined || arg.startsWith('-') || !/^[\x21-\x7e]{1,256}$/.test(arg)) {
-      console.error(usage); return 2;
+      return refuse();
     }
     id = arg;
   }
-  if (id === undefined) { console.error(usage); return 2; }
+  if (id === undefined) { return refuse(); }
   const now = Date.now();
   const { evidence, sources } = collectBusWorkItemEvidence(id, { root: join(ashlrHome(), 'fleet'), now });
   const journal = readSlackJournal({ limit: 4096 });
