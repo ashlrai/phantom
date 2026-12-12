@@ -676,6 +676,10 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   /** nodeId -> the --probe-auth beat re-reporting a live gh-advertising
    * node's login verdict; only 'missing'/'unknown' auth records qualify. */
   authBeats?: ReadonlyMap<string, string>;
+  /** status/list text: nodeIds the router's unscoped plan assigns work — the
+   * same planRoutes read the --json `pull` field and `phm node pull` run, so a
+   * node line names its claim command exactly when pull returns work. */
+  pullNodes?: ReadonlySet<string>;
   /** jobId -> declared secret NAMES for queued jobs that carry them; plan routes
    * lack per-job secrets, so text mode looks them up here. Only jobIds already
    * in the scope-filtered routes are ever read. */
@@ -1294,6 +1298,17 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         ? ` — gh auth missing: gh jobs will not route here until \`gh auth login\` runs and ${cmd} reports ok`
         : ` — gh auth unverified: gh jobs route only while ${cmd} reports ok; install gh from https://cli.github.com and run \`gh auth login\` if needed`;
     };
+    // The --json `pull` field's text twin: a live standalone node the router
+    // assigns work names the exact `phm node pull` claim command — the same
+    // unscoped planRoutes read pull itself runs. session marks the live record
+    // a claim needs, openJobs is the standalone-only marker (absent on a pool
+    // witness, whose work claims through the pool worker), and pullNodes is
+    // the plan's assigned-node set — the same three gates the --json field
+    // applies, so the clause appears exactly when the command returns work
+    // rather than an empty answer. Text only like the other notes.
+    const pullFor = (n: { nodeId: string; session?: number; openJobs?: number }): string =>
+      n.session !== undefined && n.openJobs !== undefined && notes?.pullNodes?.has(n.nodeId) === true
+        ? ` — pull: phm node pull --node ${n.nodeId} --session ${n.session}` : '';
     // A node whose advertised caps carry only the phm-<version> build stamp —
     // or none — has no work lane: only jobs with no --requires can route to
     // it. caps= stays the raw advertisement (the version pin is a real
@@ -1357,7 +1372,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         + `${fleetLive.reduce((s, n) => s + n.routerSlots!.running, 0)} running, `
         + `${fleetLive.reduce((s, n) => s + n.routerSlots!.reserved, 0)} reserved`;
     const lines = [`Owner scope: ${scope}`,
-      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${usageText(n.usage)} auth=${n.auth} slots=${slotsText(n)}${n.live && n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`}${fencedFor(n)} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${suggestFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${endpointFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}`),
+      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${usageText(n.usage)} auth=${n.auth} slots=${slotsText(n)}${n.live && n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`}${fencedFor(n)} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${suggestFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${endpointFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}${pullFor(n)}`),
       ...(fleet === null ? [] : [fleet]),
       ...jobs.map(j => {
         // A secrets job awaiting a taker — pending, or running on a claim no
@@ -2771,6 +2786,16 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // staleBeatHints makes. Text only, like rejoin/drift: --json consumers
     // already get auth per node.
     const authBeats = !json && (verb === 'status' || verb === 'list') ? authBeatHints(diagSnapshot, out) : undefined;
+    // status/list text names the runnable `phm node pull` for a live standalone
+    // node the router assigns — the same unscoped planRoutes read the --json
+    // `pull` field's pullSet runs below, so the clause appears exactly when the
+    // command returns work. Text only like the other per-node command hints;
+    // --json consumers already get `pull` per node. Skipped on an empty fleet —
+    // no node line could carry the clause, so the plan read buys nothing.
+    const pullNodes = !json && (verb === 'status' || verb === 'list')
+        && Array.isArray(out['nodes']) && (out['nodes'] as unknown[]).length > 0
+      ? new Set(drive.plan().flatMap(r => r.nodeId === null ? [] : [r.nodeId]))
+      : undefined;
     // plan routes carry no per-job secrets, so a routed secrets job would read
     // as ordinary automation work; the text note names the manual pull it
     // actually needs. One snapshot read, text only — the --json routes stay
@@ -2826,7 +2851,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // the same via joinWatchEverySeconds; a bare join emits no watch key.
       ...(joinWatch !== null ? { watch: { everySeconds: joinWatch.everySeconds } } : {}),
       ...(NODE_FLEET_READ_ONLY.has(verb) ? { readOnly: true } : {}) })
-      : text(verb, out, { rejoin, drift, knownScopes, unknownScopes, planEmpty, unverifiedCaps, signedOutCaps, capSuggestions, laneStale, laneEndpoint, staleBeats, authBeats, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
+      : text(verb, out, { rejoin, drift, knownScopes, unknownScopes, planEmpty, unverifiedCaps, signedOutCaps, capSuggestions, laneStale, laneEndpoint, staleBeats, authBeats, pullNodes, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
     if (joinWatch !== null) {
       // The join printed its session; now hold it live exactly like
       // `phm node beat --watch` — same loop, same fresh capacity/host-stats
