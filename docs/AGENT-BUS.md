@@ -360,8 +360,13 @@ an intact receipt is still found, a truly unreadable store stays
 `unavailable`, and anything unverifiable stays `unknown` — never a guess.
 A read that finds no
 answer keeps its plain `unknown`/`unavailable` status output, since there
-is no reply to mark, and the `needs-answer-feed`/`needs-answer-follow`
-NDJSON streams stay JSON-only and take no frame. The fleet ledger and
+is no reply to mark. The `needs-answer-feed`/`needs-answer-follow`
+NDJSON streams carry the same marking per record: with `--frame <cli>`
+each `type:"answer"` line gains a `framed` field holding the identical
+BEGIN/END UNTRUSTED NEEDS ANSWER block the single-id read prints for the
+same answer, while the `type:"end"` terminal record — and every record
+emitted without `--frame` — stays plain JSON with no `framed` key, since
+it holds no answer prose to mark. The fleet ledger and
 leader-board reads that print agent-authored text carry the same frame:
 `phm worklog --frame <cli>` wraps its rows — leader plan-log replies and
 the job wording every ledger row embeds — under BEGIN/END UNTRUSTED
