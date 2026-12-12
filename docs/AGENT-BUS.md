@@ -713,11 +713,20 @@ the identities the same way on the runtime's CLI (`claude`, `codex`,
 `devin`, `cursor` or `grok`): an identity stays when any runtime it
 recorded ran on that CLI — again the whole card — while seat participants
 carry no CLI and pass through unfiltered as context, the same
-registry-context rule the channels follow. The two filters compose
-conjunctively on identities. A filter nothing matches is an honest empty
-roster rather than an error, a malformed value is a
-usage error before the store is read, and the JSON result echoes the applied
-`provider`/`cli` beside the filtered `identities` and `participants`. `--frame <cli>` on the registry reads prints the same lines as one
+registry-context rule the channels follow. `--contains <text>` narrows the
+roster by name under the same bounded `busReadContains` text every bus
+`--contains` applies, matched case-insensitively against the names each
+section carries — an identity's labels (its `agent:` address, handle,
+stable id and aliases) and display name, a seat participant's
+`participantId` and `displayName`, a channel's `name` under the same rule
+`channel list --contains` applies — so every section narrows by what it
+carries rather than passing whole. All three filters compose
+conjunctively. A filter nothing matches is an honest empty
+roster rather than an error, a malformed `provider`/`cli` is a
+usage error and a `contains` the shared rule rejects an `invalid`
+verdict — both before the store is read — and the JSON result echoes the applied
+`provider`/`cli`/`contains` beside the filtered `identities`, `channels`
+and `participants`. `--frame <cli>` on the registry reads prints the same lines as one
 bounded block marked untrusted: `id list` and `id show` under BEGIN/END
 UNTRUSTED AGENT BUS IDENTITIES markers — handles, `agt_` ids, aliases,
 display names, runtime strings, member channels and the seat-participant
@@ -752,24 +761,31 @@ with its `agt_` id, handle, display name, aliases, runtimes and creation
 time, the registry channels with member handles, and the bot-seat
 participant projection — under the identical `readAgentRegistry` +
 `seatParticipants` read, so an MCP-connected agent learns which identities
-exist and which labels they answer to before it addresses anyone; its two
+exist and which labels they answer to before it addresses anyone; its three
 optional arguments apply the same narrowings `id list` runs — `provider`
 the `agentIdentityRunsOnProvider`/participant rule (identities whose
-runtimes include that provider and participants reporting it) and `cli`
+runtimes include that provider and participants reporting it), `cli`
 the `agentIdentityRunsOnCli` rule (identities whose runtimes include that
 cli, composing conjunctively on identities while participants, which carry
-no cli, and channels stay whole either way) — while every other key is
-refused, `source` keeps missing-vs-unreadable honest and the tool never
-registers, aliases, joins channels or writes.
+no cli, and channels stay whole either way) and `contains` the
+`agentIdentityContainsMatch`/`agentParticipantContainsMatch`/channel-name
+rule (every section narrows by the names it carries — an identity's labels
+and display name, a participant's participantId and displayName, a
+channel's name — composing conjunctively with the enum filters, a rejected
+needle answering `invalid` before either store is read) — while every
+other key is refused, `source` keeps missing-vs-unreadable honest and the
+tool never registers, aliases, joins channels or writes.
 `ashlr_agent_bus_identities` (the native `phm mcp` gateway tool) serves
 the identical roster and argument rule on the gateway's own surface —
 both run the one shared adapter in
 `src/core/agents/bus-identities-mcp.ts`, which the
 `src/mcp/fleet-agent-identities.ts` shim re-exports for the isolated
 fleet server — so a native-MCP agent reads the same identities, channels
-and seat participants, sees the same `source` provenance, `provider`/`cli`
-echo and `unavailable` verdicts and never reaches for the isolated fleet
-server; it likewise accepts only `provider` and `cli`, keeps every store
+and seat participants, sees the same `source` provenance, `provider`/`cli`/
+`contains` echo and `unavailable`/`invalid` verdicts and never reaches for
+the isolated fleet
+server; it likewise accepts only `provider`, `cli` and `contains`, keeps
+every store
 root server-owned and never registers, aliases, joins channels or writes.
 
 `ashlr_agent_bus_join` (the native `phm mcp` gateway tool) is the

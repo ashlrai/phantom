@@ -8234,6 +8234,15 @@ unfiltered context),
 list --cli` read predicate: true when any runtime the identity recorded ran
 on the CLI — the same whole-card rule — while seat participants carry no
 cli and stay unfiltered context beside the channels),
+`agentIdentityContainsMatch(identity, needle)` and
+`agentParticipantContainsMatch(participant, needle)` (the `phm agents bus
+id list --contains` read predicates: `needle` arrives already normalized
+by `busReadContains` and each name field is normalized the same way — an
+identity matches when the needle is a case-insensitive substring of any
+label `agentLabels` reports or its display name, a participant when it is
+a substring of its participantId or displayName; the CLI narrows the
+channels section by channel name under the same `channel list --contains`
+rule, and a rejected needle answers `invalid` before the store is read),
 `agentIdentityKeys(options?)`, `agentAddressMatcher(identityOf, label)`,
 `agentRefAddressMatcher(ref, registry, identityOf?)` (the read-filter
 predicate every caller-supplied agent ref shares — `inbox`/`channel read`

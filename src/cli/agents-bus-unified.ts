@@ -1,11 +1,11 @@
 /** Thin argv adapter for the unified agent bus (src/core/agents/bus-unified.ts). Exit 0 ok, 1 refused, 2 usage. */
 import { isAbsolute } from 'node:path';
 import {
-  agentChannelNameSchema, agentIdentityRunsOnCli, agentIdentityRunsOnProvider, BUS_CLIS, createAgentChannel, joinAgentChannel, leaveAgentChannel, readAgentRegistry, registerAgentIdentity,
+  agentChannelNameSchema, agentIdentityContainsMatch, agentIdentityRunsOnCli, agentIdentityRunsOnProvider, agentParticipantContainsMatch, BUS_CLIS, createAgentChannel, joinAgentChannel, leaveAgentChannel, readAgentRegistry, registerAgentIdentity,
   type BusCli, type BusProvider,
 } from '../core/agents/bus-identity.js';
 import {
-  agentWakeClaimHolderSuffix, agentWakeMessageSuffix, announceWork, busBodyFallbackSummary, busBodySummary, busInboxJobMarker, busPageResumeCursor, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
+  agentWakeClaimHolderSuffix, agentWakeMessageSuffix, announceWork, busBodyFallbackSummary, busBodySummary, busInboxJobMarker, busPageResumeCursor, busReadContains, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
   readAgentBusHops, readAgentChannel, readAgentChannelPresence, readAgentInbox, readAgentWakes, readAllWakes, readBusEnvelopeById, sendDirectMessage, sendHandoff, sendWakeRequest,
   updateWorkStatus, AGENT_BUS_HOPS_MAX_LIMIT, INBOX_KINDS, WAKE_REFERENT_STATES, type AllWakesPage, type BusEnvelopeLookupJob, type InboxKind, type UnifiedBusOptions, type WakePage, type WakeReferentState, type WorkStatusInput,
 } from '../core/agents/bus-unified.js';
@@ -42,7 +42,7 @@ import { seatParticipants } from '../core/bots/seats.js';
 export const AGENTS_BUS_UNIFIED_VERBS = new Set(['id', 'dm', 'post', 'channel', 'handoff', 'wake', 'send', 'inbox', 'follow', 'wakes', 'hops', 'show', 'thread', 'adapters', 'claim', 'work', 'status', 'dead-letters']);
 
 export const AGENTS_BUS_UNIFIED_HELP = `ashlr agents bus id register [<handle>] [--cli <cli>] [--provider <p>] [--model <m>] [--alias <label>]... [--display <name>]
-ashlr agents bus id list [--provider <p>] [--cli <cli>] [--frame <cli>]
+ashlr agents bus id list [--provider <p>] [--cli <cli>] [--contains <text>] [--frame <cli>]
 ashlr agents bus id show [<ref>] [--frame <cli>]
 ashlr agents bus dm --to <agent> --text <text> [--kind note|context] [--from <agent>] [--priority P0..P3] [--thread <t>] [--ref <ref>]... [--reply-to <id>] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus post --to <label> --text <text> [--kind note|context] [--from <agent>] [--priority P0..P3] [--thread <t>] [--ref <ref>]... [--reply-to <id>] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
@@ -2067,6 +2067,12 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         throw new UsageError(`--cli must be one of ${BUS_CLIS.join(', ')}.`);
       }
       const cli = cliArg as BusCli | undefined;
+      // --contains takes the same bounded busReadContains text every bus
+      // read's --contains applies: a value it rejects answers invalid
+      // before the registry is read, the normalized needle narrowing each
+      // roster section by the names it carries.
+      const contains = busReadContains(one('--contains'));
+      if (contains === null) return finish({ status: 'invalid', reason: 'Invalid contains filter.' }, '');
       const read = readAgentRegistry(options);
       if (read.status !== 'ok') return finish(read, '');
       const roster = await seatParticipants();
@@ -2074,18 +2080,28 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       // a provider); --cli narrows only identities — a seat participant has
       // no cli to match, so it stays as unfiltered context like the channels
       // the roster always lists. Both compose conjunctively on identities.
+      // --contains narrows every section by the names it carries — an
+      // identity's labels and display name, a participant's participantId
+      // and displayName, a channel's name — composing conjunctively with
+      // the enum filters.
       const identities = read.registry.identities
         .filter(identity => (provider === undefined || agentIdentityRunsOnProvider(identity, provider)) &&
-          (cli === undefined || agentIdentityRunsOnCli(identity, cli)));
-      const participants = provider === undefined ? roster
-        : roster.filter(participant => participant.provider === provider);
+          (cli === undefined || agentIdentityRunsOnCli(identity, cli)) &&
+          (contains === undefined || agentIdentityContainsMatch(identity, contains)));
+      const participants = (provider === undefined ? roster
+        : roster.filter(participant => participant.provider === provider))
+        .filter(participant => contains === undefined || agentParticipantContainsMatch(participant, contains));
+      const channels = contains === undefined ? read.registry.channels
+        : read.registry.channels.filter(channel => channel.name.includes(contains));
       const lines = [
         ...identities.map(i => `${i.handle.padEnd(16)} ${i.id}  runtimes=${i.runtimes.map(r => `${r.cli}/${r.provider}${r.model ? `/${r.model}` : ''}`).join(',') || '-'}${i.aliases.length ? `  aliases=${i.aliases.join(',')}` : ''}`),
         ...participants.map(p => `${p.participantId.padEnd(16)} ${p.provider}  seat=${p.status}`),
       ];
-      const payload = { status: 'ok', identities, channels: read.registry.channels, participants,
-        ...(provider === undefined ? {} : { provider }), ...(cli === undefined ? {} : { cli }) };
-      const filters = [provider === undefined ? '' : ` provider ${provider}`, cli === undefined ? '' : ` cli ${cli}`].join('');
+      const payload = { status: 'ok', identities, channels, participants,
+        ...(provider === undefined ? {} : { provider }), ...(cli === undefined ? {} : { cli }),
+        ...(contains === undefined ? {} : { contains }) };
+      const filters = [provider === undefined ? '' : ` provider ${provider}`, cli === undefined ? '' : ` cli ${cli}`,
+        contains === undefined ? '' : ` contains ${contains}`].join('');
       const shown = lines.length ? lines : [filters === '' ? 'No identities registered.' : `No agents on${filters}.`];
       const framed = frame === undefined ? undefined : frameBusIdentities(frame as BusCli, shown);
       out(json ? JSON.stringify(framed === undefined ? payload : { ...payload, framed })

@@ -149,6 +149,68 @@ describe('phm agents bus (unified)', () => {
       expect(await run(['id', 'list', '--cli', 'CLAUDE'])).toMatchObject({ code: 2 });
     } finally { read.mockRestore(); }
   });
+  it('narrows the id list roster by name needle', async () => {
+    const reviewSeat = { participantId: 'review-seat', provider: 'devin' as const, displayName: 'Review seat', capabilities: ['code'],
+      status: 'idle' as const, wake: { kind: 'poll' as const, target: 'review-seat' } };
+    const opsSeat = { participantId: 'ops-seat', provider: 'claude' as const, displayName: 'Ops seat', capabilities: ['code'],
+      status: 'idle' as const, wake: { kind: 'poll' as const, target: 'ops-seat' } };
+    const read = vi.spyOn(seats, 'seatParticipants').mockResolvedValue([reviewSeat, opsSeat]);
+    try {
+      // atlas answers to a display name and an alias beyond its handle.
+      expect((await run(['id', 'register', 'atlas', '--cli', 'devin', '--display', 'Atlas Prime', '--alias', 'prime-minister'])).json)
+        .toMatchObject({ status: 'created' });
+      expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+      expect((await run(['id', 'register', 'orion', '--alias', 'review-bot'])).json).toMatchObject({ status: 'created' });
+      expect((await run(['channel', 'create', 'ops', '--from', 'atlas', '--member', 'nova'])).json).toMatchObject({ status: 'created' });
+      expect((await run(['channel', 'create', 'review-board', '--from', 'atlas'])).json).toMatchObject({ status: 'created' });
+
+      // 'prime' hits atlas's display name and alias — no channel or seat carries it.
+      const prime = await run(['id', 'list', '--contains', 'PRIME']);
+      expect(prime.code).toBe(0);
+      expect(prime.json).toMatchObject({ status: 'ok', contains: 'prime' });
+      expect(prime.json.identities.map((i: { handle: string }) => i.handle)).toEqual(['atlas']);
+      expect(prime.json.channels).toEqual([]);
+      expect(prime.json.participants).toEqual([]);
+
+      // 'review' hits orion's alias, the review-board channel name and the
+      // review seat's participantId/displayName — every section narrows by
+      // the names it carries.
+      const review = await run(['id', 'list', '--contains', 'review']);
+      expect(review.json.identities.map((i: { handle: string }) => i.handle)).toEqual(['orion']);
+      expect(review.json.channels.map((c: { name: string }) => c.name)).toEqual(['review-board']);
+      expect(review.json.participants).toEqual([reviewSeat]);
+
+      // The needle composes conjunctively with the enum filters.
+      const both = await run(['id', 'list', '--provider', 'devin', '--contains', 'prime']);
+      expect(both.json).toMatchObject({ provider: 'devin', contains: 'prime' });
+      expect(both.json.identities.map((i: { handle: string }) => i.handle)).toEqual(['atlas']);
+      expect(both.json.participants).toEqual([]);
+      const cliBoth = await run(['id', 'list', '--cli', 'devin', '--contains', 'review']);
+      expect(cliBoth.json.identities).toEqual([]);
+      expect(cliBoth.json.participants).toEqual([reviewSeat]);
+      expect(cliBoth.json.channels.map((c: { name: string }) => c.name)).toEqual(['review-board']);
+
+      // A needle nothing carries is an honest empty roster — and the
+      // unfiltered read still reports every row with no contains echo.
+      const none = await run(['id', 'list', '--contains', 'zzz']);
+      expect(none.code).toBe(0);
+      expect(none.json).toMatchObject({ status: 'ok', contains: 'zzz', identities: [], channels: [], participants: [] });
+      const all = await run(['id', 'list']);
+      expect(all.json.identities.map((i: { handle: string }) => i.handle)).toEqual(['atlas', 'nova', 'orion']);
+      expect(all.json).not.toHaveProperty('contains');
+      expect(all.json.channels.map((c: { name: string }) => c.name).sort()).toEqual(['ops', 'review-board']);
+      expect(all.json.participants).toEqual([reviewSeat, opsSeat]);
+
+      // A needle the shared busReadContains rule rejects is an invalid
+      // verdict before the store is read — never a usage error.
+      expect(await run(['id', 'list', '--contains', '   '])).toMatchObject({ code: 1, json: { status: 'invalid' } });
+
+      // Human output names the applied filters on an honest empty roster.
+      const text: string[] = [];
+      expect(await runAgentsBusUnified(['id', 'list', '--root', root, '--contains', 'zzz'], t => text.push(t), () => {}, {})).toBe(0);
+      expect(text.join('\n')).toContain('No agents on contains zzz.');
+    } finally { read.mockRestore(); }
+  });
   it('registers, messages, hands off and reads an inbox end to end', async () => {
     expect((await run(['id', 'register', 'atlas', '--cli', 'claude', '--model', 'opus'])).json).toMatchObject({ status: 'created', identity: { handle: 'atlas' } });
     expect((await run(['id', 'register'], { PHM_AGENT_ID: 'nova', CODEX_SANDBOX: 'seatbelt' })).json)
