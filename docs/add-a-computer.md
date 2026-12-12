@@ -759,6 +759,11 @@ since `gh api` cannot answer under any other gh verdict; `absent` names
 the fork command in text), `providerSignIn`
 (the codex/claude sign-in verdicts a bare `phm node join` advertises lanes
 from — `ok`, `signed-out`, `unknown` or `absent` per provider) and
+`providerLogin` (the same login command keyed per provider, emitted only
+for the `signed-out`/`unknown` verdicts a login answers — `ok` needs none
+and `absent` needs the install first — so a `--json` consumer fixes the
+verdict without re-deriving the command, and absent when no reported
+provider needs one) and
 `checkout` (whether the working directory sits inside a phantom clone,
 plus that checkout's dependency state — and, when the working directory
 sits outside one, `foundElsewhere` names a phantom clone discovered at a

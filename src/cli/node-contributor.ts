@@ -3083,6 +3083,20 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const providerSignIn = v === 'status'
     ? deps.providerSignIn !== undefined ? deps.providerSignIn() : await readProviderSignIn(deps.cliBinaryDeps ?? {})
     : undefined;
+  // providerLogin is providerSignIn's action half for --json consumers: the
+  // same login command providerSignInLine's text clause names inline, keyed
+  // per reported provider so a scripted contributor fixes a 'signed-out' or
+  // 'unknown' verdict without re-deriving the command (claude's is
+  // `claude auth login`, not the `claude login` a guess would try). Emitted
+  // only beside providerSignIn and only for the verdicts a login answers —
+  // 'signed-out' (installed, refused) and 'unknown' (the check could not
+  // complete) — since 'ok' needs none and 'absent' needs the install first.
+  // Advisory like providerSignIn: it reports the fix, never gates nextStep.
+  const providerLoginEntries = providerSignIn === undefined ? []
+    : Object.entries(providerSignIn)
+        .filter(([, verdict]) => verdict === 'signed-out' || verdict === 'unknown')
+        .map(([provider]) => [provider, PROVIDER_LOGIN_COMMANDS[provider as NodeProvider] ?? `${provider} login`] as const);
+  const providerLogin = providerLoginEntries.length === 0 ? undefined : Object.fromEntries(providerLoginEntries);
   // status alone also pays the local-model lane probe a bare join runs to
   // merge omlx caps: local-lanes.json's plan — config parse, RAM class and
   // live headroom — plus, only when the plan advertises caps, the same
@@ -3444,6 +3458,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(ghScopes === undefined ? {} : { ghScopes }),
     ...(fork === undefined ? {} : { ghFork: fork }),
     ...(providerSignIn === undefined ? {} : { providerSignIn }),
+    ...(providerLogin === undefined ? {} : { providerLogin }),
     ...(runtime === undefined ? {} : { runtime }),
     ...(phm === undefined ? {} : { phm }),
     ...(checkout === undefined ? {} : { checkout }),

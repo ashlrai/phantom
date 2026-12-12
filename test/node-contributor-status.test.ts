@@ -1810,6 +1810,37 @@ describe('phm node contributor status reads the local registry', () => {
     expect(out['providerSignIn']).toEqual({ codex: 'unknown', claude: 'absent' });
   });
 
+  it('reports providerLogin — the per-provider sign-in command — beside providerSignIn on status --json', async () => {
+    // providerLogin is providerSignIn's action half: each 'signed-out' or
+    // 'unknown' provider maps to the login command its own CLI documents, so
+    // a scripted contributor fixes the verdict without re-deriving the
+    // command (claude's is `claude auth login`, not `claude login`). 'ok'
+    // needs no login and 'absent' needs the install first, so neither gets
+    // an entry — and a provider the probe never reported gets none either.
+    const { out } = await statusJson({
+      providerSignIn: () => ({ codex: 'signed-out', claude: 'ok' }),
+    });
+    expect(out['providerSignIn']).toEqual({ codex: 'signed-out', claude: 'ok' });
+    expect(out['providerLogin']).toEqual({ codex: 'codex login' });
+
+    const absent = await statusJson({
+      providerSignIn: () => ({ codex: 'absent', claude: 'unknown' }),
+    });
+    // 'unknown' still names its login command — the check could not complete,
+    // so signing in is the fix to try — while 'absent' waits on the install.
+    expect(absent.out['providerLogin']).toEqual({ claude: 'claude auth login' });
+  });
+
+  it('omits providerLogin when no reported provider needs a login', async () => {
+    // An empty verdict map — or one whose every provider reads 'ok' or
+    // 'absent' — leaves nothing a login command answers, so the field stays
+    // absent rather than emitting an empty object a consumer must special-case.
+    const { out } = await statusJson({ providerSignIn: () => ({}) });
+    expect(out).not.toHaveProperty('providerLogin');
+    const allServed = await statusJson({ providerSignIn: () => ({ codex: 'ok', claude: 'absent' }) });
+    expect(allServed.out).not.toHaveProperty('providerLogin');
+  });
+
   it('prints the provider clause per verdict in text mode', async () => {
     const run = async (providerSignIn: Record<string, 'ok' | 'signed-out' | 'unknown' | 'absent'>) => {
       const lines: string[] = [];
@@ -5963,6 +5994,10 @@ describe('phm node contributor status --json verdict coverage in the contributor
       // file-presence probe finds whatever the host happens to have, so the
       // fixture stubs one CLI to keep the emitted field set deterministic.
       installedClis: () => ['cursor'],
+      // providerLogin emits only beside a providerSignIn verdict a login
+      // answers — the default empty map leaves it absent, so the fixture
+      // stubs one signed-out provider to carry the field like the rest.
+      providerSignIn: () => ({ codex: 'signed-out' }),
     });
     expect(code).toBe(0);
     // schemaVersion/command wrap the answer; the rest of the non-verdict
@@ -5975,7 +6010,7 @@ describe('phm node contributor status --json verdict coverage in the contributor
       'blockers', 'capacity', 'capsHint', 'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
       'git', 'gitIdentity', 'gitRepo', 'gitSigning', 'gitVersion', 'githubApi', 'githubGit',
       'installedClis', 'localNodes', 'memory', 'nextStep', 'npm', 'npmRegistry',
-      'originSync', 'phm', 'pnpm', 'pnpmVersion', 'providerSignIn', 'pushAuth', 'runtime', 'tree', 'upstreamRemote',
+      'originSync', 'phm', 'pnpm', 'pnpmVersion', 'providerLogin', 'providerSignIn', 'pushAuth', 'runtime', 'tree', 'upstreamRemote',
     ]);
     for (const doc of ['add-a-computer.md', 'CONTRIBUTE-WITH-AN-AGENT.md']) {
       const text = readFileSync(new URL(`../docs/${doc}`, import.meta.url), 'utf8');
