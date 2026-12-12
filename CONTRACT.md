@@ -10575,7 +10575,8 @@ these lanes while retaining their measured utilization and queue counts.
 `followUpRate` use `durability.resolved` as their denominator. Per-merge
 routing and finish attribution uses the latest dated evidence at or before
 the merge. When that evidence is absent, the corresponding fields are null.
-Group rollups cover lane, tier, lane+tier, repo, model and work_class; the
+Group rollups cover lane, tier, lane+tier, repo, model, work_class, batch
+area and author; the
 model dimension joins the same routing-row `model` field lane and tier use,
 with 'unattributed' for jobs whose routing rows never recorded one. The
 work_class dimension joins the market-recorded class: jobs.jsonl rows never
@@ -10604,6 +10605,21 @@ zero, and merges with no usable author group under `unknown`. The login
 is never inferred from job ids, branch names or commit text. Ranked
 entries gain kind `author`. `phm fleet eval-prs-export` requests `author`
 on its scalar field set so the live export carries the login.
+
+The area dimension groups merges by the producing job's standing recorded
+batch source-area label — the `area` field dispatchd's `batch_claim` rows
+stamp on each member's claim receipt, validated by the shared `prAreaLabel`
+alphabet so a malformed value records no label. `JobFold.area` resolves
+newest-claim-wins: a later solo `claim` row clears it, matching the router
+outcome fold. Member publish/outcome rows key on the shared batch-session
+id (`RQ-BATCH-*`), whose own claim/launch rows carry no `area`, so the
+fold propagates each batch's recorded label onto the session fold before
+stamping activity events and cohort entries. `batch_claim` rows count as
+ledger events. `EvalPullRequest.area` and the `byArea` group rows carry
+the label ('unattributed' when the standing claim recorded none — solo
+work and pre-label batches); windowed activity counters attribute through
+the same per-job label, and merges with no producing job never enter the
+dimension. Ranked entries gain kind `area`.
 
 Each `ci` bucket (`clean`, `failedChecks`, `jobFinishFailed`) retains its total
 `merged` count and exposes `resolved`, the number of stable or adverse

@@ -6,12 +6,14 @@
  * decisions against frozen job lines. This module extends the same honesty
  * stance to fleet outcomes: every merged PR is scored for what happened
  * after the merge — reverts, regressions and follow-up fixes — then rolled
- * up by lane, tier, lane+tier, repo, model, work_class and author so the
- * weekly report can say which parts of the fleet produce durable work.
+ * up by lane, tier, lane+tier, repo, model, work_class, batch area and
+ * author so the weekly report can say which parts of the fleet produce
+ * durable work.
  *
  * Inputs (all read-only):
  *   - the metrics jobs ledger (`~/.ashlr-runs/metrics/jobs.jsonl`):
- *     dispatchd's enqueue/claim/launch/finish/publish/outcome rows. Outcome
+ *     dispatchd's enqueue/claim/batch_claim/launch/finish/publish/outcome
+ *     rows. Outcome
  *     rows keyed by PR URL carry `state` MERGED|CLOSED|OPEN, `mergedAt` and
  *     `ttm_s`; publish rows bind a job to its PR URLs. The ledger is
  *     append-only, so readers take its newest bounded tail; a cut window is
@@ -57,6 +59,7 @@
 import { wilsonInterval } from '../eval/router-eval.js';
 import { ONE_ASK_REWARD_WINDOW_MS } from './one-ask-reward.js';
 import { foldRouteDecisionWorkClasses } from '../router/market-work-class.js';
+import { prAreaLabel } from '../metrics/telemetry.js';
 // Type-only: the caller supplies the already-folded read, so this leaf pulls
 // in no router/outcomes runtime closure for every eval-report importer.
 import type {
@@ -194,6 +197,15 @@ export interface EvalPullRequest {
    * was not read; never guessed from the job's other fields.
    */
   workClass: string | null;
+  /**
+   * The producing job's standing recorded batch source-area label — the
+   * `area` field dispatchd's batch_claim rows stamp, propagated onto the
+   * shared batch-session fold that member publish/outcome rows key on.
+   * Null when the standing claim recorded no usable label (solo work,
+   * pre-label batches) or the merge has no producing job — unknown,
+   * never guessed.
+   */
+  area: string | null;
   /**
    * The PR's recorded GitHub author login from the gh export — the
    * agent/contributor identity (`<app>[bot]` for bot accounts, a user
@@ -351,6 +363,18 @@ export interface FleetEvalReport {
    */
   byWorkClass: EvalGroupRow[];
   /**
+   * Same rollup keyed by the producing job's standing recorded batch
+   * source-area label — the `area` field dispatchd's batch_claim rows
+   * stamp, validated by the shared prAreaLabel alphabet and resolved
+   * newest-claim-wins (a later solo claim clears it). The batch's shared
+   * session id carries the label for member publishes and outcomes,
+   * which key on the session rather than the member job. Jobs whose
+   * standing claim recorded no usable area — solo work and batches from
+   * before the label existed — land under 'unattributed'; merges with no
+   * producing job never enter this dimension, matching lane/tier/model.
+   */
+  byArea: EvalGroupRow[];
+  /**
    * Merged-cohort durability grouped by the PR's recorded GitHub author
    * login (lowercased — GitHub logins are case-insensitive). Every merged
    * PR lands in exactly one group: fleet-attributed and community merges
@@ -361,7 +385,7 @@ export interface FleetEvalReport {
    */
   byAuthor: EvalGroupRow[];
   /** Groups with resolved merges, ranked by Wilson lower bound (most durable first). */
-  ranked: { kind: 'lane' | 'tier' | 'lane+tier' | 'repo' | 'model' | 'work-class' | 'author'; name: string; resolved: number; durabilityRate: number; lowerBound: number }[];
+  ranked: { kind: 'lane' | 'tier' | 'lane+tier' | 'repo' | 'model' | 'work-class' | 'area' | 'author'; name: string; resolved: number; durabilityRate: number; lowerBound: number }[];
   pullRequests: EvalPullRequest[];
   /**
    * Community-seat outcome tallies from the outside-PR outcome journal —
@@ -462,6 +486,16 @@ export interface JobFold {
   routes: RoutingRow[];
   finishes: FinishRow[];
   urls: Set<string>;
+  /**
+   * The job's standing recorded batch source-area label — the `area`
+   * field dispatchd's batch_claim rows stamp, validated by the shared
+   * prAreaLabel alphabet. Newest claim wins: a later solo `claim` row
+   * clears it, matching the router outcome fold. For a batch session id
+   * (`RQ-BATCH-*`) the label its members' batch_claim rows recorded is
+   * propagated on, since session claim/launch rows carry no `area` of
+   * their own while member publish/outcome rows key on the session.
+   */
+  area: string | null;
 }
 
 export interface OutcomeRow {
@@ -473,13 +507,15 @@ export interface OutcomeRow {
   mergeCommit: string | null;
 }
 
-/** A windowed activity event attributed to a lane/tier/model when the row or its job carries one. */
+/** A windowed activity event attributed to a lane/tier/model/area when the row or its job carries one. */
 export interface ActivityEvent {
   kind: 'launch' | 'finish' | 'publish' | 'merged' | 'closed';
   jobId: string | null;
   lane: string | null;
   tier: string | null;
   model: string | null;
+  /** The producing job's standing recorded batch area label; null when none. */
+  area: string | null;
   failed: boolean;
   empty: boolean;
 }
@@ -523,9 +559,14 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
   const jobs = new Map<string, JobFold>();
   const outcomes = new Map<string, OutcomeRow>();
   const activity: { event: ActivityEvent; atMs: number }[] = [];
+  // batch id -> recorded area label, from members' batch_claim rows. The
+  // shared session's own claim/launch rows carry no `area`, so this map is
+  // how the session fold (the id publish/outcome/activity rows key on)
+  // learns the label its batch worked.
+  const batchAreas = new Map<string, string>();
   const jobFold = (id: string): JobFold => {
     let fold = jobs.get(id);
-    if (!fold) { fold = { routes: [], finishes: [], urls: new Set() }; jobs.set(id, fold); }
+    if (!fold) { fold = { routes: [], finishes: [], urls: new Set(), area: null }; jobs.set(id, fold); }
     return fold;
   };
   const recordActivity = (atMs: number, event: ActivityEvent): void => {
@@ -547,10 +588,28 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
         lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'),
         repo: str(row, 'repo'), model: str(row, 'model'),
       };
-      if (job) jobFold(job).routes.push(route);
-      if (inWindow && event === 'launch') {
-        recordActivity(atMs, { kind: 'launch', jobId: job, lane: route.lane, tier: route.tier, model: route.model, failed: false, empty: false });
+      if (job) {
+        const jf = jobFold(job);
+        jf.routes.push(route);
+        // A solo claim supersedes any earlier batch claim: the standing
+        // verdict is "no recorded area", same as the router outcome fold.
+        if (event === 'claim') jf.area = null;
       }
+      if (inWindow && event === 'launch') {
+        recordActivity(atMs, { kind: 'launch', jobId: job, lane: route.lane, tier: route.tier, model: route.model, area: null, failed: false, empty: false });
+      }
+      continue;
+    }
+    if (event === 'batch_claim') {
+      counts.events++;
+      // The member's own claim receipt: its `area` label (validated by the
+      // shared prAreaLabel alphabet — malformed stays unknown, never a
+      // guess) is the job's standing area, and the batch id it names lets
+      // the session fold inherit the same label below.
+      const area = prAreaLabel(row['area']);
+      if (job) jobFold(job).area = area;
+      const batch = str(row, 'batch', 'batch_id', 'batchId');
+      if (batch !== null && area !== null) batchAreas.set(batch, area);
       continue;
     }
     if (FINISH_EVENTS.has(event)) {
@@ -561,7 +620,7 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
       const empty = row['empty'] === true;
       if (job && atMs !== null) jobFold(job).finishes.push({ atMs, failed, empty });
       if (inWindow) {
-        recordActivity(atMs, { kind: 'finish', jobId: job, lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), model: str(row, 'model'), failed, empty });
+        recordActivity(atMs, { kind: 'finish', jobId: job, lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), model: str(row, 'model'), area: null, failed, empty });
       }
       continue;
     }
@@ -569,7 +628,7 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
       counts.events++;
       if (job && pr) jobFold(job).urls.add(pr.key);
       if (inWindow) {
-        recordActivity(atMs, { kind: 'publish', jobId: job, lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), model: str(row, 'model'), failed: false, empty: false });
+        recordActivity(atMs, { kind: 'publish', jobId: job, lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), model: str(row, 'model'), area: null, failed: false, empty: false });
       }
       continue;
     }
@@ -591,7 +650,7 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
         });
       }
       if (inWindow && (phase === 'MERGED' || phase === 'CLOSED')) {
-        recordActivity(atMs, { kind: phase === 'MERGED' ? 'merged' : 'closed', jobId: job ?? (pr ? jobByUrl.get(pr.key) ?? null : null), lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), model: str(row, 'model'), failed: false, empty: false });
+        recordActivity(atMs, { kind: phase === 'MERGED' ? 'merged' : 'closed', jobId: job ?? (pr ? jobByUrl.get(pr.key) ?? null : null), lane: str(row, 'lane', 'pool', 'arm'), tier: str(row, 'tier'), model: str(row, 'model'), area: null, failed: false, empty: false });
       }
       continue;
     }
@@ -611,6 +670,17 @@ export function foldJobsLedger(text: string, sinceMs: number, untilMs: number): 
     event.lane ??= route?.lane ?? null;
     event.tier ??= route?.tier ?? null;
     event.model ??= route?.model ?? null;
+  }
+  // Propagate each batch's recorded area label onto its shared session
+  // fold, then stamp every activity event with its producing job's
+  // standing label — the same newest-claim-wins value the merged cohort
+  // reads off fold.jobs.
+  for (const [batchId, area] of batchAreas) {
+    const session = jobs.get(batchId);
+    if (session !== undefined && session.area === null) session.area = area;
+  }
+  for (const { event } of activity) {
+    if (event.jobId !== null) event.area = jobs.get(event.jobId)?.area ?? null;
   }
   return { jobByUrl, jobs, outcomes, activity: activity.map(({ event }) => event), counts };
 }
@@ -668,7 +738,7 @@ function parseAuthorLogin(value: unknown): string | null {
   return GITHUB_LOGIN_RE.test(login) ? login : null;
 }
 
-type GroupDim = 'lane' | 'tier' | 'laneTier' | 'repo' | 'model' | 'workClass' | 'author';
+type GroupDim = 'lane' | 'tier' | 'laneTier' | 'repo' | 'model' | 'workClass' | 'area' | 'author';
 
 function rankKind(dim: GroupDim): FleetEvalReport['ranked'][number]['kind'] {
   switch (dim) {
@@ -680,6 +750,7 @@ function rankKind(dim: GroupDim): FleetEvalReport['ranked'][number]['kind'] {
     case 'tier':
     case 'repo':
     case 'model':
+    case 'area':
     case 'author':
       return dim;
     default: {
@@ -843,6 +914,8 @@ interface CohortEntry {
   repo: string;
   model: string;
   workClass: string;
+  /** The producing job's standing recorded batch area label, or 'unattributed'. */
+  area: string;
   /** Lowercased recorded author login, or 'unknown' when the export carried none. */
   author: string;
 }
@@ -1076,6 +1149,7 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
       jobRepo: route?.repo ?? merged.outcomeRepo,
       model: route?.model ?? null,
       workClass: merged.jobId !== null ? workClassByJob.get(merged.jobId) ?? null : null,
+      area: foldJob?.area ?? null,
       authorLogin: merged.gh?.authorLogin ?? null,
       mergedAt: merged.mergedAtMs !== null ? new Date(merged.mergedAtMs).toISOString() : null,
       ttm_s: ttmLedger ?? derivedLead,
@@ -1096,6 +1170,7 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
       repo: merged.repo,
       model: route?.model ?? 'unattributed',
       workClass: pr.workClass ?? 'unattributed',
+      area: foldJob?.area ?? 'unattributed',
       author: merged.gh?.authorLogin?.toLowerCase() ?? 'unknown',
     });
   }
@@ -1103,7 +1178,7 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
   // --- groups ---------------------------------------------------------------------
   const adverseOf = (d: MergeDurability): boolean => d === 'reverted' || d === 'regressed' || d === 'followed-up';
   const groups: Record<GroupDim, Map<string, GroupAcc>> = {
-    lane: new Map(), tier: new Map(), laneTier: new Map(), repo: new Map(), model: new Map(), workClass: new Map(), author: new Map(),
+    lane: new Map(), tier: new Map(), laneTier: new Map(), repo: new Map(), model: new Map(), workClass: new Map(), area: new Map(), author: new Map(),
   };
   const bump = (dim: keyof typeof groups, name: string): GroupAcc => {
     const map = groups[dim];
@@ -1116,15 +1191,17 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
   // or from the producing job's latest routing row for publish/outcome rows.
   // work_class has no jobs-ledger field — it joins through the job's newest
   // market route_decision receipt, the same per-job map the cohort uses.
+  // area resolves through the job's standing batch_claim label the same way.
   for (const a of fold.activity) {
     const lane = a.lane ?? 'unattributed';
     const tier = a.tier ?? 'unattributed';
     const model = a.model ?? 'unattributed';
     const workClass = (a.jobId !== null ? workClassByJob.get(a.jobId) : undefined) ?? 'unattributed';
+    const area = a.area ?? 'unattributed';
     // 'merged' rows are cohort evidence, not group counters — bumping
     // dims for them would mint all-zero group rows.
     if (a.kind === 'merged') continue;
-    const dims = [bump('lane', lane), bump('tier', tier), bump('laneTier', `${lane}:${tier}`), bump('model', model), bump('workClass', workClass)];
+    const dims = [bump('lane', lane), bump('tier', tier), bump('laneTier', `${lane}:${tier}`), bump('model', model), bump('workClass', workClass), bump('area', area)];
     if (a.kind === 'launch') {
       for (const g of dims) g.launched++;
     }
@@ -1147,11 +1224,11 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
   for (const entry of entries) {
     const { pr } = entry;
     const attributed = pr.jobId !== null;
-    for (const dim of ['lane', 'tier', 'laneTier', 'repo', 'model', 'workClass', 'author'] as const) {
-      // Lane, tier, model and work class describe fleet executor machinery
-      // and skip merges with no jobs-ledger job. Repo and author cover the
-      // whole cohort — community PRs carry author evidence the ledger never
-      // records.
+    for (const dim of ['lane', 'tier', 'laneTier', 'repo', 'model', 'workClass', 'area', 'author'] as const) {
+      // Lane, tier, model, work class and batch area describe fleet
+      // executor machinery and skip merges with no jobs-ledger job. Repo
+      // and author cover the whole cohort — community PRs carry author
+      // evidence the ledger never records.
       if (dim !== 'repo' && dim !== 'author' && !attributed) continue;
       const name = {
         lane: entry.lane,
@@ -1160,6 +1237,7 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
         repo: entry.repo,
         model: entry.model,
         workClass: entry.workClass,
+        area: entry.area,
         author: entry.author,
       }[dim];
       const g = bump(dim, name);
@@ -1235,7 +1313,7 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
     : failedRate < cleanRate ? 'clean-more-adverse'
     : 'even';
 
-  const ranked = (['lane', 'tier', 'laneTier', 'repo', 'model', 'workClass', 'author'] as const).flatMap((dim) =>
+  const ranked = (['lane', 'tier', 'laneTier', 'repo', 'model', 'workClass', 'area', 'author'] as const).flatMap((dim) =>
     sortedGroups(dim)
       .filter((g) => g.durability.resolved > 0)
       .map((g) => ({
@@ -1312,6 +1390,7 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
     byRepo: sortedGroups('repo'),
     byModel: sortedGroups('model'),
     byWorkClass: sortedGroups('workClass'),
+    byArea: sortedGroups('area'),
     byAuthor: sortedGroups('author'),
     ranked,
     pullRequests: entries.map((e) => e.pr).sort((a, b) => a.url.localeCompare(b.url)),
@@ -1348,7 +1427,7 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
   const ci = report.ci;
   lines.push(`CI correlation: ${ci.measured ? `clean ${pct(ci.clean.adverseRate)} adverse (${ci.clean.resolved}/${ci.clean.merged} resolved), failed-checks ${pct(ci.failedChecks.adverseRate)} adverse (${ci.failedChecks.resolved}/${ci.failedChecks.merged} resolved) — ${ci.direction}` : 'no check data'}; unknown ${ci.unknown}; ` +
     `job-finish-failed ${pct(ci.jobFinishFailed.adverseRate)} adverse (${ci.jobFinishFailed.resolved}/${ci.jobFinishFailed.merged} resolved)`);
-  for (const [label, rows] of [['By lane', report.byLane], ['By tier', report.byTier], ['By model', report.byModel], ['By work class', report.byWorkClass], ['By author', report.byAuthor]] as const) {
+  for (const [label, rows] of [['By lane', report.byLane], ['By tier', report.byTier], ['By model', report.byModel], ['By work class', report.byWorkClass], ['By area', report.byArea], ['By author', report.byAuthor]] as const) {
     if (rows.length === 0) continue;
     lines.push(label + ':');
     for (const g of rows) {
