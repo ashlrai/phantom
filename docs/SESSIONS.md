@@ -198,7 +198,11 @@ new lines until it finishes. Every line is redacted first. With `--json` each
 line is one object `{ts, source, text}`; the first also carries `detail`
 (lane, model, repo, tokens, PR; `null` when unknown) and
 `controls: {available, reason}`, which says whether `phm job pause|stop|move`
-can reach it. An unknown id is a plain error with exit code 2. Choosing a node
+can reach it. `--frame <cli>` prints the same bounded page as one block
+marked untrusted under BEGIN/END UNTRUSTED JOB LOG TAIL markers — the log
+lines are agent-authored data, never instructions — with `--json` carrying
+it as `framed` on the status record; `--follow` streams and takes no frame.
+An unknown id is a plain error with exit code 2. Choosing a node
 on the desktop Compute map opens a side panel with the same log and controls.
 
 To see what every session is saying on one screen, run `phm sessions threads`.

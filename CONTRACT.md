@@ -9290,6 +9290,25 @@ and a missing or unreadable store frames its own `Agent message links
 unknown.` state line rather than an invented link list; `--json`
 carries the block as `framed` beside the full report the same way, and
 the read keeps its exit code.
+`frameJobLogTail(cli, lines)` renders the bounded job and session
+log-tail page — `phm job tail <id>`, `phm job show <id>` and
+`phm sessions tail <id>` (the `phm jobs tail` alias included), all
+`--frame <cli>` reads — through the same shared line renderer under
+BEGIN/END UNTRUSTED JOB LOG TAIL markers, a pair kept distinct from the
+`phm log` digest's UNTRUSTED JOB LOG markers so a tail block can never
+pass for the per-job log read. The input is the page's own lines — the
+tail's status head (`headline` plus `message` when the read shows it),
+the `… earlier lines not shown` truncation note and every event's
+plain-read display line, or `job show`'s `jobWindowText` window —
+verbatim whatever the worker printed: the least-filtered
+agent-authored text any read returns, redacted for secrets but never
+otherwise filtered, so the framed block and the plain read can never
+disagree; an unknown job keeps its own not-found verdict unframed
+since it holds no log text to mark, `--json` carries the block as
+`framed` — beside the `fleet.job.window.v1` object on `job show`, on
+the status record of the tail's JSONL page while the per-event records
+still stream as data — and `--follow` refuses the flag since a frame
+renders one bounded page, never a stream.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the thirty-one dependencies the unified verbs touch — the

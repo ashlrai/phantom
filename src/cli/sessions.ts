@@ -32,7 +32,7 @@ const USAGE = `Usage:
                                       spoke (quiet after 10 min) and its last message.
                                       Finished ones stay an hour; --live shows only running
                                       ones. Read only.
-  phm sessions tail <id> [--follow] [--lines N] [--json]
+  phm sessions tail <id> [--follow] [--lines N] [--json] [--frame <cli>]
                                       What one session is doing now: its last 200 log lines,
                                       redacted; --follow streams new ones (one JSON object
                                       per line with --json). Exit 2 for an unknown id.
@@ -72,7 +72,10 @@ bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT SESSION
 TRANSCRIPT markers — the same frame the bus reads produce, under its own
 markers so a session block can never pass for a bus page — with --json
 carrying it as framed beside the full projection and the cut stated when the
-32 KiB bound clips the page. <cli> is claude, codex, devin, cursor or grok.
+32 KiB bound clips the page. tail takes --frame too: the same bounded page
+its plain read prints, under BEGIN/END UNTRUSTED JOB LOG TAIL markers with
+--json carrying it as framed on the status record; --follow streams and
+takes no frame. <cli> is claude, codex, devin, cursor or grok.
 Agent session statuses: idle, running, rescheduling, terminated. See docs/SESSIONS.md.
 `;
 
