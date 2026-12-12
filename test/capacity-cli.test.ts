@@ -23,6 +23,23 @@ describe('capacity publish', () => {
     expect(h.cycle).not.toHaveBeenCalled();
   });
   it.each([
+    ['--help'],
+    ['-h'],
+    ['publish', '--help'],
+    ['publish', '-h'],
+    ['publish', '--json', '--help'],
+    ['--json', '--help'],
+    ['--help', '--json'],
+    ['publish', '--help', '--json'],
+  ])('prints usage for %j and never collects', async (...args: string[]) => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdCapacity(args)).toBe(0);
+    expect(out).toHaveBeenCalledTimes(1);
+    expect(out.mock.calls[0]![0]).toContain('Usage: phm capacity publish');
+    expect(h.cycle).not.toHaveBeenCalled();
+    expect(h.stop).not.toHaveBeenCalled();
+  });
+  it.each([
     ['publish', '--force', '--json'],
     ['publish', '--json', '--json'],
     ['status', '--json'],
