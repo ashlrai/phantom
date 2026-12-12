@@ -87,7 +87,13 @@
  *  - The prompt keeps the evidence framing: counts are quoted only as
  *    recorded, "unknown" stays unknown, and the brief tells the session
  *    to derive candidates ONLY from evidence it can name — never
- *    invented titles — with the usual no-change escape.
+ *    invented titles — with the usual no-change escape. Each named
+ *    area also quotes up to TEST_SUPPLY_DERIVE_MAX_EXAMPLES recorded
+ *    adverse job_id values — pointers into the same jobs ledger, so the
+ *    session reaches the jobs' PR evidence directly instead of
+ *    re-scanning the tail — and states plainly that the pointer
+ *    journals (review-signals.jsonl counts, CI flake journals naming
+ *    existing tests) cannot supply a {file, title} on their own.
  */
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -121,6 +127,27 @@ export const TEST_SUPPLY_DERIVE_MIN_ADVERSE = 2;
 export const TEST_SUPPLY_DERIVE_UNLABELED_MIN = 3;
 /** Most adverse areas one item names, ranked by adverse count then area. */
 export const TEST_SUPPLY_DERIVE_MAX_AREAS = 6;
+/**
+ * Adverse job ids quoted per area — recorded pointers the prompt hands
+ * the session so it can grep the jobs ledger straight to each adverse
+ * job's launch/publish/PR rows instead of re-scanning the whole tail
+ * for candidates. First-seen order; more adverse jobs than this still
+ * count in `adverse`, only the named examples cap.
+ */
+export const TEST_SUPPLY_DERIVE_MAX_EXAMPLES = 3;
+/**
+ * Job ids are quoted verbatim into the agent-facing prompt, so only the
+ * bounded identifier shape the sibling job-id quoting feeds apply
+ * (disk-guard-backlog's SAFE_JOB_ID) may become a pointer — a ledger row
+ * carrying anything else still counts in `adverse`, it just is never
+ * named.
+ */
+const SAFE_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** Append a recorded adverse job id as a prompt pointer when it is safe-shaped and under the cap. */
+function pushExample(list: string[], jobId: string): void {
+  if (list.length < TEST_SUPPLY_DERIVE_MAX_EXAMPLES && SAFE_JOB_ID.test(jobId)) list.push(jobId);
+}
 
 const NO_CHANGE = 'If the candidates journal has since gained valid agent-derived rows (the feed retires on the first one), the adverse area picture has recovered on its own, the recorded adverse rows trace to a one-off incident the fleet already absorbed, the cause is owner-side state this repo does not own, or the evidence is noise the bars should have refused — report no-change and name the evidence.';
 
@@ -163,6 +190,14 @@ export interface TestSupplyDeriveArea {
   reverted: number;
   taskFailed: number;
   failureClass: number;
+  /**
+   * Up to TEST_SUPPLY_DERIVE_MAX_EXAMPLES recorded `job_id`s of adverse
+   * outcomes in this area, first-seen order — pointers the prompt quotes
+   * so the session can reach each job's PR evidence in the ledger
+   * directly. Adverse jobs only; healthy jobs are not derivation
+   * evidence.
+   */
+  examples: string[];
 }
 
 export interface TestSupplyDeriveFold {
@@ -170,6 +205,13 @@ export interface TestSupplyDeriveFold {
   areas: TestSupplyDeriveArea[];
   /** Adverse outcomes whose job carried no area label — the unlabeled cohort. */
   unlabeledAdverse: number;
+  /**
+   * Up to TEST_SUPPLY_DERIVE_MAX_EXAMPLES recorded `job_id`s of the
+   * unlabeled cohort's adverse outcomes, first-seen order — the same
+   * ledger pointers the area cells carry, quoted on the cohort line
+   * because an unlabeled job has no area cell to hang them on.
+   */
+  unlabeledExamples: string[];
   /** Every adverse outcome in the window, labeled or not — context for the prompt. */
   totalAdverse: number;
   /** Labeled outcomes folded — context for the prompt. */
@@ -183,6 +225,7 @@ export interface TestSupplyDeriveFold {
  */
 export function foldTestSupplyDeriveAreas(outcomes: readonly RouterOutcome[]): TestSupplyDeriveFold {
   const cells = new Map<string, TestSupplyDeriveArea>();
+  const unlabeledExamples: string[] = [];
   let unlabeledAdverse = 0;
   let totalAdverse = 0;
   let labeledJobs = 0;
@@ -191,25 +234,30 @@ export function foldTestSupplyDeriveAreas(outcomes: readonly RouterOutcome[]): T
     if (bucket !== null) totalAdverse += 1;
     const area = o.area;
     if (area === null) {
-      if (bucket !== null) unlabeledAdverse += 1;
+      if (bucket !== null) {
+        unlabeledAdverse += 1;
+        pushExample(unlabeledExamples, o.job_id);
+      }
       continue;
     }
     labeledJobs += 1;
     let cell = cells.get(area);
     if (cell === undefined) {
-      cell = { area, jobs: 0, adverse: 0, reverted: 0, taskFailed: 0, failureClass: 0 };
+      cell = { area, jobs: 0, adverse: 0, reverted: 0, taskFailed: 0, failureClass: 0, examples: [] };
       cells.set(area, cell);
     }
     cell.jobs += 1;
     if (bucket === 'reverted') { cell.adverse += 1; cell.reverted += 1; }
     else if (bucket === 'task_failed') { cell.adverse += 1; cell.taskFailed += 1; }
     else if (bucket === 'failure_class') { cell.adverse += 1; cell.failureClass += 1; }
+    else continue; // healthy outcome: counted in jobs, never an example pointer
+    pushExample(cell.examples, o.job_id);
   }
   const areas = [...cells.values()]
     .filter((c) => c.adverse >= TEST_SUPPLY_DERIVE_MIN_ADVERSE)
     .sort((a, b) => b.adverse - a.adverse || a.area.localeCompare(b.area))
     .slice(0, TEST_SUPPLY_DERIVE_MAX_AREAS);
-  return { areas, unlabeledAdverse, totalAdverse, labeledJobs };
+  return { areas, unlabeledAdverse, unlabeledExamples, totalAdverse, labeledJobs };
 }
 
 // ---------------------------------------------------------------------------
@@ -232,14 +280,15 @@ function deriveItemId(areas: readonly TestSupplyDeriveArea[], unlabeledQualifies
 }
 
 function areaLine(cell: TestSupplyDeriveArea): string {
-  return `- ${cell.area}: adverse=${cell.adverse} of ${cell.jobs} labeled outcome(s) (reverted=${cell.reverted}, task_failed=${cell.taskFailed}, failure_class=${cell.failureClass})`;
+  const examples = cell.examples.length > 0 ? `; adverse jobs ${cell.examples.join(', ')}` : '';
+  return `- ${cell.area}: adverse=${cell.adverse} of ${cell.jobs} labeled outcome(s) (reverted=${cell.reverted}, task_failed=${cell.taskFailed}, failure_class=${cell.failureClass})${examples}`;
 }
 
 function derivePrompt(fold: TestSupplyDeriveFold, journalIgnored: number, truncated: boolean): string {
   const lines: string[] = [];
   lines.push('Phantom\'s regression-test supply has an agent-producer gap the fleet\'s own outcome evidence can close. src/core/driver/test-supply.ts generateTestSupply mints RQ-TESTSUPPLY-<digest> P1 lines only from caller-supplied {repo, file, title} candidates; the one machine producer, `phm fleet test-supply --emit-candidates`, covers only the checkout\'s todo-mode vitest declarations. Every other evidence class — review findings, flake reports, coverage gaps an agent names — must be derived into metrics/test-supply-candidates.jsonl, one test-supply-candidate.v1 row per line appended through appendTestSupplyCandidate (src/core/driver/test-supply-candidates.ts). That journal currently holds no valid agent-derived rows, while the jobs ledger records ${fold.totalAdverse} adverse outcome(s) in the retained window concentrated in the source areas below — merged-then-reverted work, members whose recorded end word was failed, and jobs carrying a failure_class that never merged. Those are exactly the places a missing regression test lets bad work hold.');
   lines.push('');
-  lines.push('The clusters below are the recorded adverse evidence — src/core/router/outcomes.ts folds metrics/jobs.jsonl into one router.outcome.v1 per job over the retained tail window, and `area` is the batch\'s recorded source-area label (solo claim rows record none, so they join no named cell). Counts are recorded floors.');
+  lines.push('The clusters below are the recorded adverse evidence — src/core/router/outcomes.ts folds metrics/jobs.jsonl into one router.outcome.v1 per job over the retained tail window, and `area` is the batch\'s recorded source-area label (solo claim rows record none, so they join no named cell). Each area\'s `adverse jobs` are recorded job_id values: grep <runs>/metrics/jobs.jsonl for one to reach that job\'s launch, publish and pull-request rows, then read the PR\'s diff and review threads for the file/title evidence. Counts are recorded floors.');
   if (fold.areas.length > 0) {
     lines.push('');
     lines.push(`The qualifying areas (adverse >= ${TEST_SUPPLY_DERIVE_MIN_ADVERSE}):`);
@@ -248,10 +297,11 @@ function derivePrompt(fold: TestSupplyDeriveFold, journalIgnored: number, trunca
   }
   if (fold.unlabeledAdverse >= TEST_SUPPLY_DERIVE_UNLABELED_MIN) {
     lines.push('');
-    lines.push(`A further ${fold.unlabeledAdverse} adverse outcome(s) carry no source-area label — solo work records none — so they cannot be named as an area; fold them into the same derivation pass by inspecting the involved jobs' PRs and review evidence directly.`);
+    const ids = fold.unlabeledExamples.length > 0 ? ` (recorded jobs ${fold.unlabeledExamples.join(', ')})` : '';
+    lines.push(`A further ${fold.unlabeledAdverse} adverse outcome(s) carry no source-area label — solo work records none${ids} — so they cannot be named as an area; fold them into the same derivation pass by inspecting the involved jobs' PRs and review evidence directly.`);
   }
   lines.push('');
-  lines.push('For each named area — and for the unlabeled cohort when present — derive candidate {repo, file, title} triples ONLY from evidence you can actually name: the area\'s merged-then-reverted or failed jobs\' diffs and pull-request review findings, review-signals.jsonl findings, and CI flake journals that name real tests. NEVER invent titles. Append each as a test-supply-candidate.v1 row (appendTestSupplyCandidate, or a hand-written {"v":1,"repo","file","title","at","source"} line) to <runs>/metrics/test-supply-candidates.jsonl; the scheduled probe folds valid rows into its measured plan and `phm fleet test-supply --candidates-journal <file>` merges them into the reviewed plan before --apply. See docs/TEST-SUPPLY.md.');
+  lines.push('For each named area — and for the unlabeled cohort when present — derive candidate {repo, file, title} triples ONLY from evidence you can actually name. The journals point, they do not supply the triple: review-signals.jsonl rows carry per-PR finding counts (never bodies or paths — the count is the evidence), so use them to pick which pull requests to open and read the actual review comments on those PRs; the CI flake journals name tests that already exist and flake — context for where coverage is thin, never a missing case by themselves. The file and title must come from evidence you open and read: the adverse jobs\' pull-request diffs and review threads, a flaky test\'s own source when the flake is the signal, the failed job\'s recorded error. NEVER invent titles — a row whose file or title you cannot point at named evidence for does not get appended. Append each kept candidate as a test-supply-candidate.v1 row (appendTestSupplyCandidate, or a hand-written {"v":1,"repo","file","title","at","source"} line) to <runs>/metrics/test-supply-candidates.jsonl; the scheduled probe folds valid rows into its measured plan and `phm fleet test-supply --candidates-journal <file>` merges them into the reviewed plan before --apply. See docs/TEST-SUPPLY.md.');
   if (journalIgnored > 0) {
     lines.push('');
     lines.push(`The journal file exists but holds ${journalIgnored} malformed line(s) and zero valid rows — fix or ignore those lines as you append; the reader counts them, never guesses.`);
