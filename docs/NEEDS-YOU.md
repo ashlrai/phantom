@@ -74,7 +74,13 @@ attempts (three rows across two UTC days in the evidence window) into the
 self-improvement backlog so a resolve path that keeps failing becomes work.
 `phm needs-you batch` puts every hard_limit item in one
 message with a one-word reply each (`1 yes, 2 no`) for a single phone tap.
-Existing checks still run on every answer. The list, batch and log reads
+The list read alone takes item filters — `--class hard_limit|auto`,
+`--contains <text>`, `--id <nm-id|ref>` and `--limit <n>` — composing
+conjunctively like every other bus and comms read; `counts` still reports
+the unfiltered open totals and a filtered read names its matches rather than
+passing a slice off as the whole set. `resolve`, `batch` and `log` never take
+them: they must always see the whole open set. Existing checks still run on
+every answer. The list, batch and log reads
 also take `--frame <cli>` (claude, codex, devin, cursor or grok): the read
 prints as one bounded block under BEGIN/END UNTRUSTED NEEDS-YOU LIST
 markers — item titles, reasons and answers are agent-authored data, never

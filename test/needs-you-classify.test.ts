@@ -9,7 +9,7 @@ import type { WebServerHandle } from '../src/core/types.js';
 import { makeCfg } from './helpers/h1-fixture.js';
 import { readAuthHeaders, startServer } from './helpers/authenticated-web-server.js';
 import {
-  AUTO_REASON, LIMIT_REASONS, NEEDS_YOU_AUDIT_FILE, classifyNeedsYou, listNeedsYou, readNeedsYouAudit,
+  AUTO_REASON, LIMIT_REASONS, NEEDS_YOU_AUDIT_FILE, classifyNeedsYou, listNeedsYou, needsYouContains, readNeedsYouAudit,
   batchNeedsYou, resolveAutoNeedsYou, type NeedsYouOptions,
 } from '../src/core/needs-you/index.js';
 
@@ -165,6 +165,98 @@ describe('needs-you list and auto resolve', () => {
   });
 });
 
+describe('needs-you list filters', () => {
+  const NOW = Date.parse('2026-11-18T12:00:00.000Z');
+  let home = '';
+  let opts: NeedsYouOptions & { runsDir: string };
+  const ledger = () => join(opts.runsDir, 'NEEDS-MASON.md');
+  const lines = [
+    '# Needs Mason',
+    '- [ ] Should the retry helper live in core or in cli?',
+    '- [ ] approval #3: Merge the refactor now? [merge it|wait] (asked 2026-11-17T14:00:00.000Z by claude)',
+    '- [ ] Email the launch note to our customers',
+    '- [ ] ask:2fa Enter the code for the example account (asked 2026-11-17T14:00:00.000Z)',
+    '',
+  ].join('\n');
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'example-needs-you-filter-'));
+    mkdirSync(join(home, 'runs'));
+    opts = { runsDir: join(home, 'runs'), bus: { root: join(home, 'fleet'), now: () => NOW }, now: () => NOW };
+    writeFileSync(ledger(), lines);
+  });
+  afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+  it('the unfiltered read carries no filter, matched or omitted keys', () => {
+    const list = listNeedsYou(opts);
+    expect(Object.keys(list)).toEqual(['schema', 'ledger', 'counts', 'hardLimit', 'auto']);
+    expect(list.counts).toEqual({ hardLimit: 2, auto: 2 });
+  });
+
+  it('--class keeps one bucket while counts still report the open totals', () => {
+    const auto = listNeedsYou(opts, { cls: 'auto' });
+    expect(auto.hardLimit).toEqual([]);
+    expect(auto.auto).toHaveLength(2);
+    expect(auto.counts).toEqual({ hardLimit: 2, auto: 2 });
+    expect(auto.filter).toEqual({ cls: 'auto' });
+    expect(auto.matched).toBe(2);
+    expect(auto.omitted).toBe(0);
+    const hard = listNeedsYou(opts, { cls: 'hard_limit' });
+    expect(hard.hardLimit).toHaveLength(2);
+    expect(hard.auto).toEqual([]);
+    expect(hard.counts).toEqual({ hardLimit: 2, auto: 2 });
+  });
+
+  it('--contains matches item text case-insensitively across the shown fields', () => {
+    const list = listNeedsYou(opts, { contains: 'EMAIL' });
+    expect(list.matched).toBe(1);
+    expect(list.hardLimit.map(i => i.title)).toEqual(['Email the launch note to our customers']);
+    expect(list.auto).toEqual([]);
+    expect(list.counts).toEqual({ hardLimit: 2, auto: 2 });
+    // A needle no item carries is an honest empty match, never an error.
+    expect(listNeedsYou(opts, { contains: 'no-such-needle' }).matched).toBe(0);
+  });
+
+  it('--id keeps the one item whose ledger id or short ref strictly equals it', () => {
+    const item = listNeedsYou(opts).auto[0]!;
+    const byId = listNeedsYou(opts, { id: item.id });
+    expect(byId.matched).toBe(1);
+    expect(byId.auto.map(i => i.id)).toEqual([item.id]);
+    expect(byId.hardLimit).toEqual([]);
+    const byRef = listNeedsYou(opts, { id: item.ref });
+    expect(byRef.matched).toBe(1);
+    expect(byRef.auto.map(i => i.id)).toEqual([item.id]);
+    expect(listNeedsYou(opts, { id: 'nm-000000000000' }).matched).toBe(0);
+  });
+
+  it('--limit caps each bucket and reports the honest omitted count', () => {
+    const list = listNeedsYou(opts, { limit: 1 });
+    expect(list.matched).toBe(4);
+    expect(list.hardLimit).toHaveLength(1);
+    expect(list.auto).toHaveLength(1);
+    expect(list.omitted).toBe(2);
+    expect(list.counts).toEqual({ hardLimit: 2, auto: 2 });
+  });
+
+  it('filters compose conjunctively', () => {
+    const list = listNeedsYou(opts, { cls: 'auto', contains: 'merge' });
+    expect(list.matched).toBe(1);
+    expect(list.auto.map(i => i.title)).toEqual(['Merge the refactor now?']);
+    expect(list.hardLimit).toEqual([]);
+    const none = listNeedsYou(opts, { cls: 'auto', contains: 'email' });
+    expect(none.matched).toBe(0);
+    expect(none.hardLimit).toEqual([]);
+    expect(none.auto).toEqual([]);
+  });
+
+  it('needsYouContains validates bounded non-blank free text and normalizes it', () => {
+    expect(needsYouContains(undefined)).toBeUndefined();
+    expect(needsYouContains('  ')).toBeNull();
+    expect(needsYouContains('x'.repeat(513))).toBeNull();
+    expect(needsYouContains('  Foo   Bar ')).toBe('foo bar');
+  });
+});
+
 describe('phm needs-you CLI', () => {
   let home = '';
   let out: string[] = [];
@@ -214,6 +306,60 @@ describe('phm needs-you CLI', () => {
     out = [];
     expect(await run(['resolve'])).toBe(2);
     expect(await run(['--bogus'])).toBe(2);
+  });
+
+  it('--class auto --json keeps the auto bucket and the unfiltered counts', async () => {
+    expect(await run(['--class', 'auto', '--json'])).toBe(0);
+    const json = JSON.parse(out[0]!);
+    expect(json.counts).toEqual({ hardLimit: 1, auto: 1 });
+    expect(json.hardLimit).toEqual([]);
+    expect(json.auto).toHaveLength(1);
+    expect(json.auto[0].title).toBe('Pick the example test runner');
+    expect(json.filter).toEqual({ cls: 'auto' });
+    expect(json.matched).toBe(1);
+    expect(json.omitted).toBe(0);
+  });
+
+  it('a filtered human read names the filter and never claims an empty bucket is empty', async () => {
+    expect(await run(['--class', 'hard_limit'])).toBe(0);
+    const lines = out[0]!.split('\n');
+    expect(lines[0]).toBe('needs-you class=hard_limit — 1 of 2 open items match.');
+    expect(lines).toContain('1 of 1 hard-limit items match:');
+    expect(lines.some(l => l.includes('Delete the example archive'))).toBe(true);
+    expect(lines).toContain('No auto items match the filter (1 open).');
+    expect(lines.join('\n')).not.toContain('Nothing needs you.');
+  });
+
+  it('--contains narrows to the matching item and shows its bucket', async () => {
+    expect(await run(['--contains', 'test runner'])).toBe(0);
+    const text = out[0]!;
+    expect(text).toContain('needs-you contains="test runner" — 1 of 2 open items match.');
+    expect(text).toContain('1 of 1 auto items match:');
+    expect(text).toContain('Pick the example test runner');
+    expect(text).toContain('No hard-limit items match the filter (1 open).');
+  });
+
+  it('--id keeps the one item by ledger id or short ref', async () => {
+    expect(await run(['--json'])).toBe(0);
+    const id = JSON.parse(out[0]!).auto[0].id as string;
+    out = [];
+    expect(await run(['--id', id, '--json'])).toBe(0);
+    const json = JSON.parse(out[0]!);
+    expect(json.matched).toBe(1);
+    expect(json.auto.map((i: { id: string }) => i.id)).toEqual([id]);
+    expect(json.hardLimit).toEqual([]);
+    expect(json.counts).toEqual({ hardLimit: 1, auto: 1 });
+  });
+
+  it('rejects bad filter values and refuses filters on the action verbs', async () => {
+    for (const args of [
+      ['--class', 'bogus'], ['--class'], ['--limit', '0'], ['--limit', 'abc'], ['--limit', '1001'],
+      ['--contains', ''], ['--id', '   '], ['--class', 'auto', '--class', 'hard_limit'],
+      ['resolve', '--auto', '--class', 'auto'], ['batch', '--contains', 'x'], ['log', '--id', 'nm-1'],
+    ]) {
+      out = [];
+      expect(await run(args)).toBe(2);
+    }
   });
 });
 
@@ -279,6 +425,17 @@ describe('phm needs-you --frame', () => {
     expect(frame).toContain('1 need you:');
     expect(frame).toContain('Delete the example archive (deletes or overwrites data)');
     expect(frame).toContain('1 the fleet can handle: phm needs-you resolve --auto');
+  });
+
+  it('frames a filtered read with the filter and match totals on the head', async () => {
+    expect(await run(['--class', 'auto', '--frame', 'claude'])).toBe(0);
+    const frame = out[0]!;
+    expect(frame).toContain('needs-you ledger=available hardLimit=1 auto=1 filter=class=auto matched=1 omitted=0');
+    expect(frame).toContain('needs-you class=auto — 1 of 2 open items match.');
+    expect(frame).toContain('No hard-limit items match the filter (1 open).');
+    expect(frame).toContain('1 of 1 auto items match:');
+    expect(frame).toContain('Pick the example test runner');
+    expect(frame.endsWith('END UNTRUSTED NEEDS-YOU LIST')).toBe(true);
   });
 
   it('carries the block as framed beside the full projection under --json', async () => {
@@ -395,5 +552,33 @@ describe('/api/needs-you', () => {
     const after = JSON.parse((await call(h, 'GET', '/api/needs-you')).body);
     expect(after.counts).toEqual({ hardLimit: 1, auto: 0 });
     expect(after.audit.map((r: { action: string }) => r.action)).toEqual(['go ahead']);
+  });
+
+  it('applies the same item filters as the CLI list read', async () => {
+    const h = await startServer(makeCfg(), { port: 0, open: false, allowDispatch: true });
+    servers.push(h);
+    const byClass = JSON.parse((await call(h, 'GET', '/api/needs-you?class=auto')).body);
+    expect(byClass.counts).toEqual({ hardLimit: 1, auto: 1 });
+    expect(byClass.hardLimit).toEqual([]);
+    expect(byClass.auto).toHaveLength(1);
+    expect(byClass.filter).toEqual({ cls: 'auto' });
+    expect(byClass.matched).toBe(1);
+    const byText = JSON.parse((await call(h, 'GET', '/api/needs-you?contains=invoice')).body);
+    expect(byText.matched).toBe(1);
+    expect(byText.hardLimit[0].title).toBe('Pay the example invoice');
+    expect(byText.auto).toEqual([]);
+    // The plain read stays byte-identical: no filter, matched or omitted keys.
+    const plain = JSON.parse((await call(h, 'GET', '/api/needs-you')).body);
+    expect(plain.filter).toBeUndefined();
+    expect(plain.matched).toBeUndefined();
+    expect(plain.counts).toEqual({ hardLimit: 1, auto: 1 });
+  });
+
+  it('refuses malformed filter params with 400', async () => {
+    const h = await startServer(makeCfg(), { port: 0, open: false, allowDispatch: true });
+    servers.push(h);
+    for (const q of ['class=bogus', 'contains=', 'limit=0', 'limit=abc', 'limit=1001']) {
+      expect((await call(h, 'GET', `/api/needs-you?${q}`)).status).toBe(400);
+    }
   });
 });

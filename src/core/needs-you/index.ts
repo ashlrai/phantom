@@ -34,8 +34,13 @@ export const NEEDS_YOU_SCHEMA = 'phantom.needs-you.v1';
 export const NEEDS_YOU_RESOLVE_SCHEMA = 'phantom.needs-you.resolve.v1';
 export const NEEDS_YOU_BATCH_SCHEMA = 'phantom.needs-you.batch.v1';
 export const NEEDS_YOU_AUDIT_FILE = 'needs-you-auto.jsonl';
+/** `--limit` caps the items shown in each class bucket on every surface; the
+ *  list is a short distilled set, so the bound only guards a runaway ledger. */
+export const NEEDS_YOU_LIMIT_MAX = 1000;
 const TITLE_MAX = 80;
 const AUDIT_READ_MAX = 256 * 1024;
+/** `--contains` bound, the same 512 the shared bus read rule applies. */
+const NEEDS_YOU_CONTAINS_MAX = 512;
 /** Failed-attempt error text is journaled bounded, like every other audit field. */
 const AUDIT_ERROR_MAX = 200;
 
@@ -57,15 +62,39 @@ export interface NeedsYouItem {
   answer: string;
 }
 
+/** The read filter `phm needs-you` narrows the open set by; every field is
+ * optional and they compose conjunctively, the same rule every other bus and
+ * comms read's filters follow. `resolve --auto`, `batch` and the audit log
+ * never take one — they must always see the whole open set. */
+export interface NeedsYouListFilter {
+  /** Keep only this class's items; absent keeps both buckets. */
+  cls?: NeedsYouClass;
+  /** Case-insensitive substring matched against the item's id, ref, title,
+   *  reason, forward action and answer command (already normalized). */
+  contains?: string;
+  /** Keep the one item whose ledger id or short ref strictly equals this. */
+  id?: string;
+  /** Cap the items shown in each class bucket; absent shows every match. */
+  limit?: number;
+}
+
 export interface NeedsYouList {
   schema: typeof NEEDS_YOU_SCHEMA;
   /** missing = no ledger yet; unavailable = unreadable, so the list is unknown. */
   ledger: 'available' | 'missing' | 'unavailable';
+  /** Open items by class BEFORE any filter — the store's true totals, so a
+   *  filtered read can never pass a narrowed slice off as the whole set. */
   counts: { hardLimit: number; auto: number };
-  /** Only these wait on Mason. */
+  /** Only these wait on Mason (the filtered view when a filter applied). */
   hardLimit: NeedsYouItem[];
-  /** These resolve themselves with `phm needs-you resolve --auto`. */
+  /** These resolve themselves with `phm needs-you resolve --auto` (filtered view). */
   auto: NeedsYouItem[];
+  /** Echo of the applied filter; absent on the unfiltered read. */
+  filter?: NeedsYouListFilter;
+  /** Filtered items across both buckets before `limit`. */
+  matched?: number;
+  /** Filtered items `limit` left out across both buckets. */
+  omitted?: number;
 }
 
 export interface NeedsYouAuditRecord {
@@ -123,17 +152,60 @@ function itemOf(id: string, ref: string, text: string): NeedsYouItem {
   };
 }
 
-/** Open items split by class, ledger order kept. Never throws. */
-export function listNeedsYou(options: NeedsYouOptions = {}): NeedsYouList {
+/** The normalized form of a `--contains` value: lowercase, whitespace
+ * collapsed, trimmed — the same normalization every bus read applies, so a
+ * needs-you `--contains` can never disagree about what names a match. */
+function needsYouContainsNeedle(value: string): string {
+  return value.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/** `--contains` validation shared with the CLI: bounded non-blank free text.
+ * Answers the normalized needle, or `null` when the value is unusable — the
+ * same contract `busReadContains` gives every bus read. */
+export function needsYouContains(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.trim() === '' || value.length > NEEDS_YOU_CONTAINS_MAX) return null;
+  return needsYouContainsNeedle(value);
+}
+
+/** Open items split by class, ledger order kept. Never throws. `filter`
+ * narrows the reported `hardLimit`/`auto` views only — `counts` always reports
+ * the unfiltered open totals, and `resolve --auto`/`batch` (which call this
+ * without a filter) always see the whole open set. */
+export function listNeedsYou(options: NeedsYouOptions = {}, filter?: NeedsYouListFilter): NeedsYouList {
   const ledger = readNeedsMasonLedger({ runsDir: runsDirOf(options) });
   const open = ledger.items.filter(item => !item.resolved);
   const refs = shortIds(open);
   const items = open.map(item => itemOf(item.id, refs.get(item.id) ?? item.id.slice(3), item.text));
   const hardLimit = items.filter(item => item.class === 'hard_limit');
   const auto = items.filter(item => item.class === 'auto');
+  const counts = { hardLimit: hardLimit.length, auto: auto.length };
+  if (filter === undefined) {
+    return { schema: NEEDS_YOU_SCHEMA, ledger: ledger.status, counts, hardLimit, auto };
+  }
+  const needle = filter.contains === undefined ? undefined : needsYouContainsNeedle(filter.contains);
+  const keep = (item: NeedsYouItem): boolean => {
+    if (filter.cls !== undefined && item.class !== filter.cls) return false;
+    if (filter.id !== undefined && item.id !== filter.id && item.ref !== filter.id) return false;
+    if (needle !== undefined) {
+      const haystack = `${item.id} ${item.ref} ${item.title} ${item.reason} ${item.forward} ${item.answer}`
+        .toLowerCase().replace(/\s+/g, ' ');
+      if (!haystack.includes(needle)) return false;
+    }
+    return true;
+  };
+  let shownHard = hardLimit.filter(keep);
+  let shownAuto = auto.filter(keep);
+  const matched = shownHard.length + shownAuto.length;
+  if (filter.limit !== undefined) {
+    shownHard = shownHard.slice(0, filter.limit);
+    shownAuto = shownAuto.slice(0, filter.limit);
+  }
+  const shown = shownHard.length + shownAuto.length;
   return {
-    schema: NEEDS_YOU_SCHEMA, ledger: ledger.status,
-    counts: { hardLimit: hardLimit.length, auto: auto.length }, hardLimit, auto,
+    schema: NEEDS_YOU_SCHEMA, ledger: ledger.status, counts,
+    hardLimit: shownHard, auto: shownAuto,
+    filter, matched, omitted: matched - shown,
   };
 }
 
