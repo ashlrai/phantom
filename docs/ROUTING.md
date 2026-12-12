@@ -5570,3 +5570,43 @@ the same comparison by hand. Each record's `lane_stats` entries
 also carry `handoff_known`/`handoff_rate` for every policy, so
 the per-lane wall-check evidence rides the journal whatever pick
 the record names.
+
+A twenty-fourth registered policy, `launch-give-up-rate`, ranks
+the same eligible candidates by the recorded launch give-up share
+over each lane's severity-resolved launch-attempt cohort outcomes
+in this (repo, work_class) — `launch_fail_action==='give_up'`
+outcomes over the outcomes whose standing `launch_failed` receipt
+recorded a `give_up` or `retry` verdict, plus the claimed outcomes
+whose receipt recorded no launch failure at all. This is the
+unrecoverable-churn slice `launch-failure-rate` cannot isolate:
+that policy scores every classified `launch_failed` receipt alike
+— a first-launch retryable death that recovered and merged reads
+the same failure there as a launch the bounded retry budget
+abandoned — while `failure_class` joins only the give_up deaths
+that never resolved, and here the give_up share of the attempts
+themselves is measured, the same `launch_fail_action` tally
+weight-proposals publishes per cohort as unresolved-reason
+diagnostics and nothing routes on. A `launch_failed` receipt
+carrying no action — pre-field rows or a foreign producer — stays
+out of both sides: unknown severity is never scored as recovered
+or abandoned. Give-up rate is correlational cohort evidence,
+never a causal claim: a lane whose launches die on a saturated
+host, a provider outage or shared launch infrastructure reads
+give-ups no routing choice removes, per-lane launcher, model and
+precheck-path differences are the attributable residue, and a
+fleet-wide launch outage hits every lane alike. A lane is
+evidenced only when at least `minSupport` (3) of its cohort
+outcomes reached the severity-resolved launch-attempt bar; lanes
+below that bar stay unranked, and the policy reports
+`insufficient_support` (`no_launch_giveup_evidence`) when no
+eligible lane reaches the bar, never a guessed pick. The lowest
+recorded rate wins, live keeps ties, and a disagreement means an
+evidenced lane strictly undercut the live lane's recorded launch
+give-ups. Its evidence is the outcome fold the sync already
+reads, so `route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no separate journal —
+and `phm route shadow eval --policy launch-give-up-rate` runs
+the same comparison by hand. Each record's `lane_stats` entries
+also carry `launch_giveup_known`/`launch_giveup_rate` for every
+policy, so the per-lane launch-severity evidence rides the journal
+whatever pick the record names.

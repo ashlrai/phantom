@@ -34,17 +34,18 @@ export const POOL_PCT_PER_MERGE_SHADOW_POLICY = 'pool-pct-per-merge' as const;
 export const PUBLISH_WAIT_SHADOW_POLICY = 'publish-wait' as const;
 export const DIFF_SIZE_SHADOW_POLICY = 'diff-size' as const;
 export const SESSION_HANDOFF_RATE_SHADOW_POLICY = 'session-handoff-rate' as const;
+export const LAUNCH_GIVE_UP_RATE_SHADOW_POLICY = 'launch-give-up-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY | typeof LAUNCH_GIVE_UP_RATE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -637,6 +638,47 @@ export interface ShadowLaneStats {
    * field existed.
    */
   handoff_rate?: number | null;
+  /**
+   * Cohort outcomes whose launch-attempt evidence resolved to a
+   * recorded severity verdict — the launch-give-up-rate policy's
+   * evidence count, tallied over every member outcome under the
+   * same dispatch gate launch_known applies (a surviving claim or
+   * batch_claim receipt, or a launch_failed receipt): the standing
+   * launch_failed receipt's recorded `launch_fail_action` verdict
+   * (give_up or retry — the dispatcher's bounded-retry-budget
+   * outcome) plus the claimed outcomes whose standing receipt
+   * recorded no launch failure at all (every recorded launch
+   * succeeded — the failure-free share of the same denominator).
+   * A launch_failed receipt carrying no action — pre-field rows or
+   * a foreign producer — stays out of both sides: unknown severity
+   * is never scored as recovered or abandoned, the same honest
+   * absence the sibling evidence fields apply. Tallied over every
+   * member outcome like the sibling fields (held merges, resolved
+   * failures and in-flight claims alike): launch give-up verdicts
+   * are recorded on the job regardless of its merge resolution —
+   * a job whose first launch gave up and whose retry later merged
+   * still burned the abandoned attempt the merge verdict cannot
+   * see, and launch-failure-rate's presence count cannot isolate
+   * the give_up slice from the retryable churn sharing its
+   * denominator. Absent on records written before the field
+   * existed.
+   */
+  launch_giveup_known?: number;
+  /**
+   * launch_fail_action==='give_up' over launch_giveup_known — the
+   * recorded give-up share of severity-resolved launch attempts:
+   * the unrecoverable slice of launch churn launch-failure-rate
+   * counts but cannot separate — that policy scores every
+   * classified launch_failed receipt alike while this measures
+   * only the deaths the fleet's bounded retry budget abandoned or
+   * judged permanent (precheck 'permanent' class verdicts and
+   * exhausted budgets alike), the same launch_fail_action tally
+   * weight-proposals publishes per cohort as unresolved-reason
+   * diagnostics and nothing routes on. Null when
+   * launch_giveup_known is 0 — unknown, never zero. Absent on
+   * records written before the field existed.
+   */
+  launch_giveup_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -789,7 +831,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -917,6 +959,23 @@ export function evaluateShadowPolicy(
     if (o.claimed === true || o.launch_fail_reason != null) {
       cell.launchKnown += 1;
       if (o.launch_fail_reason != null) cell.launchFailures += 1;
+      // The launch give-up evidence resolves the same dispatch
+      // gate's standing receipt to its recorded severity verdict:
+      // give_up marks the launch deaths the fleet's bounded retry
+      // budget abandoned or judged permanent — the unrecoverable
+      // churn launch-failure-rate's presence count cannot isolate —
+      // while retry and the claimed outcomes whose standing receipt
+      // recorded no launch failure at all are the recorded
+      // non-give-up share. A launch_failed receipt carrying no
+      // action (pre-field rows or a foreign producer) contributes
+      // to launch_known but stays out of both sides here: unknown
+      // severity is never scored as recovered or abandoned.
+      if (o.launch_fail_action === 'give_up') {
+        cell.launchGiveupKnown += 1;
+        cell.launchGiveupCount += 1;
+      } else if (o.launch_fail_action === 'retry' || o.launch_fail_reason == null) {
+        cell.launchGiveupKnown += 1;
+      }
     }
     // The provider-wall evidence accumulates over every member
     // outcome whose retained window records the job ran — a surviving
@@ -1192,6 +1251,7 @@ export function evaluateShadowPolicy(
       publish_wait_known: c.publishWaitKnown, publish_wait_s_mean: c.publishWaitKnown > 0 ? round4(c.publishWaitSum / c.publishWaitKnown) : null,
       diff_lines_known: c.diffLinesKnown, diff_lines_mean: c.diffLinesKnown > 0 ? round4(c.diffLinesSum / c.diffLinesKnown) : null,
       handoff_known: c.handoffKnown, handoff_rate: c.handoffKnown > 0 ? round4(c.handoffHits / c.handoffKnown) : null,
+      launch_giveup_known: c.launchGiveupKnown, launch_giveup_rate: c.launchGiveupKnown > 0 ? round4(c.launchGiveupCount / c.launchGiveupKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -2251,6 +2311,60 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['session_handoff_preference', 'no_escalation']
         : winners.length > 1 ? ['top_session_handoff_tie'] : ['live_session_handoff_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === LAUNCH_GIVE_UP_RATE_SHADOW_POLICY) {
+    // launch-give-up-rate ranks the same eligible candidates by
+    // the recorded give-up share of each lane's severity-resolved
+    // launch-attempt cohort outcomes in this (repo, work_class) —
+    // launch_fail_action==='give_up' outcomes over the outcomes
+    // whose standing launch_failed receipt recorded a give_up or
+    // retry verdict, plus the claimed outcomes whose receipt
+    // recorded no launch failure at all. This is the
+    // unrecoverable-churn slice launch-failure-rate cannot
+    // isolate: that policy scores every classified launch_failed
+    // receipt alike — a first-launch retryable death that
+    // recovered and merged reads the same failure there as a
+    // launch the bounded retry budget abandoned — while failure_
+    // class joins only the give_up deaths that never resolved,
+    // and here the give_up share of the attempts themselves is
+    // measured, the same launch_fail_action tally
+    // weight-proposals publishes per cohort as unresolved-reason
+    // diagnostics. Give-up rate is correlational cohort evidence,
+    // never a causal claim — a lane whose launches die on a
+    // saturated host, a provider outage or shared launch
+    // infrastructure reads give-ups no routing choice removes;
+    // per-lane launcher, model and precheck-path differences are
+    // the attributable residue, and a fleet-wide launch outage
+    // hits every lane alike. A lane is evidenced only when at
+    // least minSupport of its cohort outcomes reached the
+    // severity-resolved launch-attempt bar; lanes below that bar
+    // stay unranked — unknown launch severity is never scored as
+    // recovered or abandoned. The lowest recorded rate wins,
+    // live keeps ties, and a disagreement means an evidenced
+    // lane strictly undercut the live lane's recorded launch
+    // give-ups. 'supported' requires at least one eligible lane
+    // reaching the evidence bar — anything less is the same
+    // honest absence the sibling policies return, never a
+    // guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.launch_giveup_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_launch_giveup_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.launch_giveup_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['launch_giveup_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_launch_giveup_tie'] : ['live_launch_giveup_best'],
       lane_stats: laneStats,
     };
   }
