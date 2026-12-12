@@ -703,6 +703,40 @@ describe('pull session honesty', () => {
       expect(text).toContain(`phm node beat --node box --session ${session.session} --watch`);
     } finally { vi.restoreAllMocks(); }
   });
+  it('names a --probe-auth beat for a stale-heartbeat gh node, so gh jobs are not left fenced', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      let now = 1_000_000;
+      const deps = { store, now: () => now };
+      const nodes = () => new DriveNodes(store, { now: () => now });
+      // A gh-advertising node kept alive only by claim renewals goes
+      // heartbeat-stale the same way; its restoring beat must re-check the
+      // login verdict every pass — a bare `beat --watch` refreshes the
+      // heartbeat but leaves gh jobs fenced on a stale auth verdict, the same
+      // --probe-auth join's `next` keep-alive and status/list's staleBeats add.
+      const session = executeNodeFleet('join', ['--node', 'ghbox', '--owner', 'acme', '--caps', 'build,gh'], nodes()) as { session: number };
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      const pulled = executeNodeFleet('pull', ['--node', 'ghbox', '--session', String(session.session)], nodes()) as
+        { claim: { token: number; leaderToken: number } };
+      const lease = ['--job', 'j1', '--node', 'ghbox', '--session', String(session.session),
+        '--token', String(pulled.claim.token), '--leader-token', String(pulled.claim.leaderToken)];
+      for (let i = 0; i < 13; i++) {
+        now += 25_000;
+        expect(executeNodeFleet('renew', lease, nodes())['expiresAt']).toEqual(expect.any(Number));
+      }
+      // caps ride the stale reply so the beat fix can carry --probe-auth.
+      const empty = executeNodeFleet('pull', ['--node', 'ghbox', '--session', String(session.session)], nodes());
+      expect(empty).toMatchObject({ pulled: false, nodeId: 'ghbox', session: session.session, heartbeatStale: true });
+      expect(empty['caps']).toEqual(expect.arrayContaining(['gh']));
+      await cmdNodeFleet('pull', ['--node', 'ghbox', '--session', String(session.session)], deps);
+      const text = lines.at(-1)!;
+      expect(text).toContain('heartbeat is stale');
+      expect(text).toContain(`phm node beat --node ghbox --session ${session.session} --probe-auth --watch`);
+      expect(text).not.toContain(`--session ${session.session} --watch`);
+    } finally { vi.restoreAllMocks(); }
+  });
   it('does not report a replaced session\'s claim as held by the new one', () => {
     const f = fixture();
     const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;

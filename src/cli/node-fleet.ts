@@ -1563,9 +1563,15 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       // A live session kept by claim renewals alone stops being routed new
       // work once its last real heartbeat ages out — the reply says so and
       // names the beat that restores it, since "routed to other nodes" would
-      // misread an ineligible node as an unlucky one.
+      // misread an ineligible node as an unlucky one. A gh-advertising node's
+      // restoring beat carries --probe-auth, the same flag join's `next`
+      // keep-alive and status/list's staleBeats add: a bare `beat --watch`
+      // refreshes the heartbeat but never re-checks the login verdict, so gh
+      // jobs would stay fenced on a stale auth even after routing returns.
+      const staleCaps = Array.isArray(out['caps']) ? out['caps'] as string[] : [];
+      const staleProbe = staleCaps.includes('gh') ? ' --probe-auth' : '';
       const staleBeat = out['heartbeatStale'] === true
-        ? `this node's heartbeat is stale — claim renewals keep the session live but do not refresh it, so the router offers no new work; run: phm node beat --node ${String(out['nodeId'])} --session ${String(out['session'])} --watch`
+        ? `this node's heartbeat is stale — claim renewals keep the session live but do not refresh it, so the router offers no new work; run: phm node beat --node ${String(out['nodeId'])} --session ${String(out['session'])}${staleProbe} --watch`
         : null;
       const holds = heldClaims.length === 0 ? null
         : heldClaims.length === 1
