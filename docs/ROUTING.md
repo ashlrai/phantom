@@ -6003,3 +6003,55 @@ Each record's `lane_stats` entries also carry
 `launch_proc_known`/`launch_proc_mean` for every policy,
 so the per-lane launch-probe evidence rides the journal
 whatever pick the record names.
+
+A thirty-third registered policy, `cpu-footprint`, ranks
+the same eligible candidates by the recorded first-minute
+launch CPU footprint over each lane's probe-evidenced
+cohort outcomes in this (repo, work_class) — the mean
+`launch_mean_cpu_pct` over the outcomes whose standing
+launch-cost row recorded the figure. It reads the same
+fleet.launch-cost.v1 probe launch-footprint does — the
+first-minute `cpuPercentOneCore` sample mean, percent of
+one core — but scores the compute-burn axis the
+process-count figure cannot see: a lane whose cohort
+launches sustain heavy first-minute CPU burns shared-host
+cycles the process count, the merge verdict, the billed
+`cost_usd` and the launch-attempt tallies each read only
+their own slice of. The ranking reads the sustained
+first-minute mean rather than the single-sample
+`launch_peak_cpu_pct` maximum: a sustained burn is the
+stabler cohort signal and the more faithful footprint of
+how much CPU the launch actually consumes, while the peak
+stays available to the launch-cost backlog's storm bands.
+The tally accumulates under the same coverage rule the
+sibling evidence fields apply: every member outcome
+carrying a recorded figure counts — held merges, resolved
+failures and in-flight claims alike, because the probe is
+launch-time evidence recorded on the job before its merge
+resolution — while an outcome whose retained window
+resolved no probe row (never launched, an `unknown` probe
+whose metrics are null by contract, or a ledger read that
+was not 'read') contributes nothing, never a guessed
+footprint. The mean is correlational cohort evidence,
+never a causal claim: it reflects the lane's launch shape
+— agent harness, MCP surface, model and task-mix
+differences — as much as lane choice, and a repo-wide
+prompt-shape change that fattens every lane's launches
+hits them alike. A lane is evidenced only when at least
+`minSupport` (3) of its cohort outcomes carry probe
+evidence; lanes below that bar stay unranked — unknown
+footprint is never scored as light or heavy — and the
+policy reports `insufficient_support`
+(`no_cpu_footprint_evidence`) when no eligible lane
+reaches the bar, never a guessed pick. The lowest recorded
+mean wins, live keeps ties, and a disagreement means an
+evidenced lane strictly undercut the live lane's recorded
+launch CPU footprint. Its evidence is the outcome fold
+the sync already reads, so `route-shadow-eval-sync`
+evaluates it beside `class-failure-avoidance` on every
+request — no separate journal — and `phm route shadow
+eval --policy cpu-footprint` runs the same comparison by
+hand. Each record's `lane_stats` entries also carry
+`launch_cpu_known`/`launch_cpu_mean` for every policy,
+so the per-lane launch-CPU evidence rides the journal
+whatever pick the record names.

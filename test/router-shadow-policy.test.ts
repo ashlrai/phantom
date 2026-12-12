@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
+  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
@@ -4700,6 +4700,145 @@ describe('evaluateShadowPolicy launch-footprint', () => {
       mkOutcome('a1', 'alpha', true, { launch_cost_status: 'measured', launch_peak_processes: 10 }),
       mkOutcome('a2', 'alpha', true, { launch_cost_status: 'measured', launch_peak_processes: 20 }),
       mkOutcome('a3', 'alpha', true, { launch_cost_status: 'measured', launch_peak_processes: 30 }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy cpu-footprint', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the cpu-footprint ranking over the same outcome fold.
+  // A probe-evidenced outcome carries a recorded launch_mean_cpu_pct
+  // figure — non-null only on measured/partial launch-cost rows, null by
+  // contract on `unknown` probes and on jobs whose retained window
+  // resolved no probe row — so a footprint-evidenced outcome always
+  // lands inside its own denominator. The rank is the mean recorded
+  // first-minute mean CPU (percent of one core) over the lane's
+  // evidenced cohort outcomes; the lowest mean wins. The ranking reads
+  // the sustained first-minute mean, never the single-sample
+  // launch_peak_cpu_pct maximum.
+  const POLICY = { policy: CPU_FOOTPRINT_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose cohort recorded the lowest mean launch CPU and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four probe-evidenced outcomes, mean 130 — one a
+      // resolved failure and one still in flight, both still launch-time
+      // evidence the merge verdict cannot see.
+      mkOutcome('a1', 'alpha', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 100, launch_peak_cpu_pct: 200 }),
+      mkOutcome('a2', 'alpha', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 120, launch_peak_cpu_pct: 220 }),
+      mkOutcome('a3', 'alpha', false, { launch_cost_status: 'partial', launch_mean_cpu_pct: 140, launch_peak_cpu_pct: 240 }),
+      mkOutcome('a4', 'alpha', null, { launch_cost_status: 'measured', launch_mean_cpu_pct: 160, launch_peak_cpu_pct: 260 }),
+      // beta: four probe-evidenced outcomes, mean 70 — strictly lighter on
+      // the sustained figure even though its single-sample peaks run far
+      // higher than alpha's, proving the rank reads the mean, never the
+      // peak maximum.
+      mkOutcome('b1', 'beta', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 40, launch_peak_cpu_pct: 700 }),
+      mkOutcome('b2', 'beta', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 60, launch_peak_cpu_pct: 800 }),
+      mkOutcome('b3', 'beta', true, { launch_cost_status: 'partial', launch_mean_cpu_pct: 80, launch_peak_cpu_pct: 900 }),
+      mkOutcome('b4', 'beta', false, { launch_cost_status: 'measured', launch_mean_cpu_pct: 100, launch_peak_cpu_pct: 1000 }),
+      // An `unknown` probe carries null metrics by contract and a job
+      // with no resolved probe row leaves every launch_cost_* field
+      // null — neither contributes a footprint guess.
+      mkOutcome('u1', 'alpha', true, { launch_cost_status: 'unknown', launch_mean_cpu_pct: null, launch_peak_cpu_pct: null }),
+      mkOutcome('u2', 'beta', true),
+      // Launch evidence in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort — the heavy
+      // figures would visibly raise beta's mean if they did.
+      mkOutcome('x1', 'beta', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 2000, launch_peak_cpu_pct: 2000, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 2000, launch_peak_cpu_pct: 2000, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 2000, launch_peak_cpu_pct: 2000, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 2000, launch_peak_cpu_pct: 2000, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 2000, launch_peak_cpu_pct: 2000, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 2000, launch_peak_cpu_pct: 2000, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'cpu-footprint', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['cpu_footprint_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', launch_cpu_known: 4, launch_cpu_mean: 130 }),
+      expect.objectContaining({ lane: 'beta', launch_cpu_known: 4, launch_cpu_mean: 70 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded launch CPU, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 40 }),
+      mkOutcome('a2', 'alpha', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 50 }),
+      mkOutcome('a3', 'alpha', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 60 }),
+      mkOutcome('b1', 'beta', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 70 }),
+      mkOutcome('b2', 'beta', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 80 }),
+      mkOutcome('b3', 'beta', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 90 }),
+    ], POLICY);
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_cpu_footprint_best'],
+    });
+    // Equal recorded means tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 50 }),
+      mkOutcome('a2', 'alpha', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 50 }),
+      mkOutcome('a3', 'alpha', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 50 }),
+      mkOutcome('b1', 'beta', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 50 }),
+      mkOutcome('b2', 'beta', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 50 }),
+      mkOutcome('b3', 'beta', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 50 }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_cpu_footprint_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the probe-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none resolved a launch-cost probe row —
+    // queued, claimed-not-launched, parked and pre-field rows can
+    // never carry one, and an `unknown` probe's null metrics are not
+    // evidence — so the CPU footprint is unknown, never a guessed
+    // light pick.
+    const noProbe = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true),
+      mkOutcome('a2', 'alpha', true),
+      mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true),
+      mkOutcome('b2', 'beta', true),
+      mkOutcome('b3', 'beta', true, { launch_cost_status: 'unknown', launch_mean_cpu_pct: null, launch_peak_cpu_pct: null }),
+    ], POLICY);
+    expect(noProbe).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_cpu_footprint_evidence'],
+    });
+    expect(noProbe.lane_stats[0]).toMatchObject({ launch_cpu_known: 0, launch_cpu_mean: null });
+    // Thin coverage stays unranked: beta's two probe-evidenced
+    // outcomes are under the support bar even though they record the
+    // lowest mean.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 150 }),
+      mkOutcome('a2', 'alpha', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 160 }),
+      mkOutcome('a3', 'alpha', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 170 }),
+      mkOutcome('b1', 'beta', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 20 }),
+      mkOutcome('b2', 'beta', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 20 }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_cpu_footprint_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ launch_cpu_known: 2, launch_cpu_mean: 20 });
+  });
+
+  it('still honors the shared no_candidates gate before ranking the launch CPU footprint', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 40 }),
+      mkOutcome('a2', 'alpha', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 50 }),
+      mkOutcome('a3', 'alpha', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 60 }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });

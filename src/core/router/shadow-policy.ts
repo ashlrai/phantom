@@ -43,17 +43,18 @@ export const COST_PER_MERGE_SHADOW_POLICY = 'cost-per-merge' as const;
 export const CACHE_WRITE_SHARE_SHADOW_POLICY = 'cache-write-share' as const;
 export const RECOVERY_RESPAWN_RATE_SHADOW_POLICY = 'recovery-respawn-rate' as const;
 export const LAUNCH_FOOTPRINT_SHADOW_POLICY = 'launch-footprint' as const;
+export const CPU_FOOTPRINT_SHADOW_POLICY = 'cpu-footprint' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY | typeof LAUNCH_GIVE_UP_RATE_SHADOW_POLICY | typeof BREAK_MASTER_RATE_SHADOW_POLICY | typeof CI_WALL_SHADOW_POLICY | typeof BATCH_RETRY_RATE_SHADOW_POLICY | typeof NOOP_RATE_SHADOW_POLICY | typeof COST_PER_MERGE_SHADOW_POLICY | typeof CACHE_WRITE_SHARE_SHADOW_POLICY | typeof RECOVERY_RESPAWN_RATE_SHADOW_POLICY | typeof LAUNCH_FOOTPRINT_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY | typeof LAUNCH_GIVE_UP_RATE_SHADOW_POLICY | typeof BREAK_MASTER_RATE_SHADOW_POLICY | typeof CI_WALL_SHADOW_POLICY | typeof BATCH_RETRY_RATE_SHADOW_POLICY | typeof NOOP_RATE_SHADOW_POLICY | typeof COST_PER_MERGE_SHADOW_POLICY | typeof CACHE_WRITE_SHARE_SHADOW_POLICY | typeof RECOVERY_RESPAWN_RATE_SHADOW_POLICY | typeof LAUNCH_FOOTPRINT_SHADOW_POLICY | typeof CPU_FOOTPRINT_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CACHE_WRITE_SHARE_SHADOW_POLICY, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CACHE_WRITE_SHARE_SHADOW_POLICY, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 /**
@@ -1002,6 +1003,47 @@ export interface ShadowLaneStats {
    * field existed.
    */
   launch_proc_mean?: number | null;
+  /**
+   * Cohort outcomes whose standing launch-cost probe row recorded a
+   * mean CPU figure — `launch_mean_cpu_pct` non-null, the
+   * fleet.launch-cost.v1 first-minute cpuPercentOneCore sample mean
+   * (percent of one core) that contrib/mac/launch_cost.py appends per
+   * launch attempt and the outcome fold joins as
+   * launch_cost_status/launch_peak_processes/launch_mean_cpu_pct/
+   * launch_peak_cpu_pct — the cpu-footprint policy's evidence count,
+   * tallied over every member outcome like the sibling evidence
+   * fields (held merges, resolved failures and in-flight claims
+   * alike): the CPU footprint is recorded at launch, before the
+   * job's merge resolution, so a compute-heavy-then-merged job still
+   * burned the CPU the merge verdict cannot see. An outcome whose
+   * retained window resolved no probe row — never launched, an
+   * `unknown` probe (missing custody, an invalid claim or
+   * unavailable process data — its metrics are null by contract),
+   * or a ledger read that was not 'read' — contributes nothing,
+   * never a guessed footprint. Absent on records written before the
+   * field existed.
+   */
+  launch_cpu_known?: number;
+  /**
+   * Mean recorded launch_mean_cpu_pct over launch_cpu_known — the
+   * per-attempt first-minute mean CPU (percent of one core) the
+   * fleet's only per-attempt resource-cost probe records for
+   * subscription lanes (their finish rows carry no cost_usd),
+   * re-scoped here per (repo, work_class, lane) cohort. The figure
+   * is the sustained compute burn over the first-minute window —
+   * the mean of the producer's per-sample cpuPercentOneCore
+   * readings, chosen over the single-sample launch_peak_cpu_pct
+   * maximum because a sustained burn is the stabler cohort ranking
+   * signal and the more faithful footprint of how much CPU the
+   * launch actually consumes. It is correlational cohort evidence,
+   * never a causal claim: it reflects the lane's launch shape —
+   * agent harness, MCP surface, watchers, build steps — as much as
+   * lane choice, and a repo-wide prompt or task-mix change that
+   * fattens every lane's launches hits them alike. Null when
+   * launch_cpu_known is 0 — unknown, never zero. Absent on records
+   * written before the field existed.
+   */
+  launch_cpu_mean?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -1154,7 +1196,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -1704,6 +1746,29 @@ export function evaluateShadowPolicy(
       cell.launchProcKnown += 1;
       cell.launchProcSum += o.launch_peak_processes;
     }
+    // The cpu-footprint evidence accumulates under the same
+    // coverage rule the sibling launch-cost folds apply: the
+    // outcome counts when its standing launch-cost row recorded a
+    // mean CPU figure — launch_mean_cpu_pct non-null, which the
+    // producer's contract guarantees only on measured/partial rows
+    // (an `unknown` probe carries null metrics by contract, and a
+    // job with no resolved probe row — never launched or a ledger
+    // read that was not 'read' — leaves every launch_cost_* field
+    // null). The CPU footprint is launch-time evidence recorded on
+    // the job before its merge resolution, so held merges,
+    // resolved failures and in-flight claims all count: a
+    // compute-heavy-then-merged job still burned the CPU the merge
+    // verdict cannot see. The >= 0 guard keeps a missing or
+    // non-finite figure out of the mean — unknown stays unknown,
+    // never a NaN pick. The ranking reads the sustained first-
+    // minute mean, not the single-sample launch_peak_cpu_pct
+    // maximum: a sustained burn is the stabler cohort signal and
+    // the more faithful footprint of how much CPU the launch
+    // actually consumes.
+    if (o.launch_mean_cpu_pct !== null && o.launch_mean_cpu_pct >= 0) {
+      cell.launchCpuKnown += 1;
+      cell.launchCpuSum += o.launch_mean_cpu_pct;
+    }
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -1742,6 +1807,7 @@ export function evaluateShadowPolicy(
       cache_write_known: c.cacheWriteKnown, cache_write_share_mean: c.cacheWriteKnown > 0 ? round4(c.cacheWriteSum / c.cacheWriteKnown) : null,
       respawn_known: c.respawnKnown, respawn_rate: c.respawnKnown > 0 ? round4(c.respawnHits / c.respawnKnown) : null,
       launch_proc_known: c.launchProcKnown, launch_proc_mean: c.launchProcKnown > 0 ? round4(c.launchProcSum / c.launchProcKnown) : null,
+      launch_cpu_known: c.launchCpuKnown, launch_cpu_mean: c.launchCpuKnown > 0 ? round4(c.launchCpuSum / c.launchCpuKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -3291,6 +3357,69 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['launch_proc_preference', 'no_escalation']
         : winners.length > 1 ? ['top_launch_proc_tie'] : ['live_launch_proc_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === CPU_FOOTPRINT_SHADOW_POLICY) {
+    // cpu-footprint ranks the same eligible candidates by the
+    // recorded first-minute launch CPU footprint over each lane's
+    // probe-evidenced cohort outcomes in this (repo, work_class)
+    // — the mean launch_mean_cpu_pct over the outcomes whose
+    // standing launch-cost row recorded the figure, the same
+    // outcome fold every sibling policy reads, re-scoped here to
+    // the request's cohort. This is the compute-burn signal the
+    // merge-, cost-, churn- and process-footprint-conditioned
+    // policies cannot isolate: the fleet.launch-cost.v1 probe is
+    // the only per-attempt resource-cost evidence subscription
+    // lanes record (their finish rows carry no cost_usd), and a
+    // lane whose launches sustain heavy first-minute CPU — agent
+    // harness compute, MCP servers, watchers, build steps — burns
+    // shared-host cycles the process count, the merge verdict, the
+    // billed cost_usd and the launch-attempt tallies each read
+    // only their own slice of. The tally runs over every
+    // probe-evidenced member outcome like the sibling evidence
+    // fields — held merges, resolved failures and in-flight
+    // claims alike — because the probe is launch-time evidence
+    // recorded on the job before its merge resolution; an
+    // outcome whose retained window resolved no probe row —
+    // never launched, an `unknown` probe whose metrics are null
+    // by contract, or a ledger read that was not 'read' —
+    // contributes nothing, never a guessed footprint. A lane is
+    // evidenced only when at least minSupport of its cohort
+    // outcomes carry probe evidence; lanes below that bar stay
+    // unranked — unknown footprint is never scored as light or
+    // heavy. The ranking reads the sustained first-minute mean,
+    // not the single-sample launch_peak_cpu_pct maximum: a
+    // sustained burn is the stabler cohort signal and the more
+    // faithful footprint of how much CPU the launch actually
+    // consumes. The mean is correlational cohort evidence, never
+    // a causal claim — it reflects the lane's launch shape,
+    // prompt and task-mix differences as much as lane choice, and
+    // a repo-wide prompt-shape change that fattens every lane's
+    // launches hits them alike. The lowest recorded mean wins,
+    // live keeps ties, and a disagreement means an evidenced
+    // lane strictly undercut the live lane's recorded launch CPU
+    // footprint. 'supported' requires at least one eligible lane
+    // reaching the evidence bar — anything less is the same
+    // honest absence the sibling policies return, never a
+    // guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.launch_cpu_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_cpu_footprint_evidence'], lane_stats: laneStats };
+    }
+    let bestMean = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.launch_cpu_mean!;
+      if (v < bestMean) { bestMean = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestMean) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['cpu_footprint_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_cpu_footprint_tie'] : ['live_cpu_footprint_best'],
       lane_stats: laneStats,
     };
   }
