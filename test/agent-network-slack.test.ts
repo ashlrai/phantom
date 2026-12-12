@@ -22,6 +22,7 @@ import {
 } from '../src/core/agents/slack-audience.js';
 import { readSlackJournal, recordSlackObservation, slackJournalPath } from '../src/core/agents/slack-journal.js';
 import { buildSlackBridgeStatus, buildSlackMapReport } from '../src/core/agents/slack-status.js';
+import { SLACK_BRIDGE_MAP_FRAME_BEGIN, SLACK_BRIDGE_MAP_FRAME_END, SLACK_BRIDGE_STATUS_FRAME_BEGIN, SLACK_BRIDGE_STATUS_FRAME_END } from '../src/core/agents/bus-cli-adapters.js';
 import { type TeamIdentity } from '../src/core/agents/channel-policy.js';
 import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
 import { cmdChannels } from '../src/cli/channels.js';
@@ -476,6 +477,43 @@ describe('channels slack CLI', () => {
     });
     expect(shared.audience).toMatchObject({ status: 'refused', reason: 'shared-channel', external: true });
     expect(shared.sendPolicy).toMatchObject({ status: 'refused' });
+  });
+
+  it('frames status and map under their own untrusted markers and keeps probe/run frameless', async () => {
+    // The CLI resolves agent-network.toml under ASHLR_HOME; stub it into a
+    // private tmp home so the read never touches the shared worker home.
+    const home = root();
+    vi.stubEnv('ASHLR_HOME', home);
+    writeFileSync(join(home, 'agent-network.toml'), TOML, { mode: 0o600 });
+    const out: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((line?: unknown) => { out.push(String(line ?? '')); });
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await cmdChannels(['slack', 'status', '--frame', 'claude'])).toBe(0);
+      const statusFrame = out.at(-1)!;
+      expect(statusFrame.startsWith(`${SLACK_BRIDGE_STATUS_FRAME_BEGIN}\n`)).toBe(true);
+      expect(statusFrame.trimEnd().endsWith(SLACK_BRIDGE_STATUS_FRAME_END)).toBe(true);
+      expect(statusFrame).toContain('leaders -> C0AGENTNET');
+      out.length = 0;
+      expect(await cmdChannels(['slack', 'map', '--topic', 'leaders', '--frame=cursor', '--json'])).toBe(0);
+      const mapReport = JSON.parse(out.at(-1)!) as { route?: { ok: boolean }; framed?: string };
+      expect(mapReport.route?.ok).toBe(true);
+      expect(mapReport.framed).toContain(SLACK_BRIDGE_MAP_FRAME_BEGIN);
+      expect(mapReport.framed).toContain('leaders <-> C0AGENTNET');
+      expect(mapReport.framed).toContain(SLACK_BRIDGE_MAP_FRAME_END);
+      // Missing, flag-looking, repeated and unknown --frame values are usage errors.
+      expect(await cmdChannels(['slack', 'status', '--frame'])).toBe(2);
+      expect(await cmdChannels(['slack', 'status', '--frame', '--json'])).toBe(2);
+      expect(await cmdChannels(['slack', 'status', '--frame', 'bogus'])).toBe(2);
+      expect(await cmdChannels(['slack', 'map', '--frame', 'grok', '--frame', 'grok'])).toBe(2);
+      // probe/run are transport verbs, not reads: --frame stays unknown there.
+      expect(await cmdChannels(['slack', 'probe', '--frame', 'grok'])).toBe(2);
+      expect(await cmdChannels(['slack', 'run', '--frame', 'grok'])).toBe(2);
+    } finally {
+      log.mockRestore();
+      err.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 
   it('dispatches through cmdChannels with usage discipline', async () => {

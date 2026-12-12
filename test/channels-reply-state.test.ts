@@ -4,11 +4,13 @@ import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appendBusInbox, type BusEnvelope } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
+import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
 import { mutateBusWorkClaim } from '../src/core/fleet/bus-work-claims.js';
 import { postBusReply } from '../src/core/fleet/bus-reply-post.js';
 import { readReplyState, REPLY_STATE_SCHEMA } from '../src/core/comms/reply-state.js';
 import { cmdChannelsReplyState } from '../src/cli/channels-reply-state.js';
+import { CHANNELS_REPLY_STATE_FRAME_BEGIN, CHANNELS_REPLY_STATE_FRAME_END } from '../src/core/agents/bus-cli-adapters.js';
 
 let root: string, now: number;
 const REF = 'T0FAKEWS/C0FAKECH/1700000000.000001';
@@ -117,6 +119,43 @@ describe('phm channels reply-state', { timeout: 60_000 }, () => {
     expect(err).toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith(expect.stringContaining('reply-state'));
   });
+
+  it('frames the read under its own untrusted markers and --json carries it as framed', async () => {
+    // The CLI reads <ASHLR_HOME>/fleet; stub the env into this test's tmp
+    // root so the seeded stores never touch the shared worker home.
+    vi.stubEnv('ASHLR_HOME', root);
+    const fleet = join(root, 'fleet');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(appendBusInbox(request('fake-frame', REF), { root: fleet, now: () => now }).status).toBe('posted');
+      now += 1_000;
+      expect(postBusReply('fake-frame', 'fake-reply-frame',
+        { verified: { pr: 7, head: 'fakehead', tests: 'pass', artifact: 'fake-artifact' } },
+        { root: fleet, now: () => now }).outcome).toBe('posted');
+      expect(await cmdChannelsReplyState(['fake-frame', '--frame', 'claude'])).toBe(0);
+      const framed = String(log.mock.calls.at(-1)![0]);
+      expect(framed.startsWith(`${CHANNELS_REPLY_STATE_FRAME_BEGIN}\n`)).toBe(true);
+      expect(framed.trimEnd().endsWith(CHANNELS_REPLY_STATE_FRAME_END)).toBe(true);
+      expect(framed).toContain('VERIFIED');
+      expect(framed).toContain('Head: fakehead');
+      log.mockClear();
+      expect(await cmdChannelsReplyState(['fake-frame', '--frame=cursor', '--json'])).toBe(0);
+      const report = JSON.parse(String(log.mock.calls.at(-1)![0])) as { state: string; framed: string };
+      expect(report.state).toBe('VERIFIED');
+      expect(report.framed).toContain(CHANNELS_REPLY_STATE_FRAME_BEGIN);
+      expect(report.framed).toContain('Head: fakehead');
+      // Missing, flag-looking, repeated and unknown --frame values are usage errors.
+      expect(await cmdChannelsReplyState(['fake-frame', '--frame'])).toBe(2);
+      expect(await cmdChannelsReplyState(['fake-frame', '--frame', '--json'])).toBe(2);
+      expect(await cmdChannelsReplyState(['fake-frame', '--frame', 'bogus'])).toBe(2);
+      expect(await cmdChannelsReplyState(['fake-frame', '--frame', 'claude', '--frame', 'codex'])).toBe(2);
+    } finally {
+      log.mockRestore();
+      err.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe('phm work state', () => {
@@ -131,5 +170,21 @@ describe('phm work state', () => {
     expect(await cmdWork(['state', 'fake-plain-id'])).toBe(0);
     expect(log).toHaveBeenCalledWith(expect.stringMatching(/^RECEIVED \(as of .*\)\nno owner yet/));
     expect(err).toHaveBeenCalled();
+  });
+
+  it('frames through the same reply-state read', async () => {
+    vi.stubEnv('ASHLR_HOME', root);
+    const { cmdWork } = await import('../src/cli/work.js');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdWork(['state', 'fake-alias-frame', '--frame', 'devin'])).toBe(0);
+      const framed = String(log.mock.calls.at(-1)![0]);
+      expect(framed).toContain('BEGIN UNTRUSTED CHANNEL REPLY STATE');
+      expect(framed).toContain('RECEIVED');
+      expect(framed).toContain('END UNTRUSTED CHANNEL REPLY STATE');
+    } finally {
+      log.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 });

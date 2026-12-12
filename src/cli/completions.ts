@@ -239,7 +239,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
   connectors: ['add', 'list', 'remove', 'show', 'import', 'run', 'exec', 'config', 'mesh', 'tool', '--json', '--help'],
   agentnet: ['peers', 'channels', 'identity', '--json', '--help'],
   amplify: ['status', 'tick', 'goal', '--json', '--help'],
-  channels: ['add', 'status', 'slack', 'map', 'probe', 'run', '--seconds', '--json', '--help'],
+  channels: ['add', 'status', 'reply-state', 'slack', 'map', 'probe', 'run', '--seconds', '--json', '--help'],
   forum: ['channels', 'read', 'commitments', 'post', 'reply', 'invite', 'bridge', 'sweep', 'standup', 'tick',
     '--channel', '--thread', '--limit', '--done', '--id', '--author', '--kind', '--body', '--parent', '--title',
     '--payload', '--client-id', '--signature', '--member', '--adapter', '--disabled', '--metrics', '--json', '--help'],
