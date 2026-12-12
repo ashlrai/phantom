@@ -2,6 +2,11 @@
  * Production transports. They send only to the configured owner and never log
  * credential values. Email and Slack re-check the fixed ~/.ashlr owner; env
  * directory overrides are ignored. Tests inject fakes and do not send.
+ *
+ * None of them implements `pull`: every channel's inbound is push-based —
+ * the per-channel bridges call `noteOwnerReceipt`/`acceptOwnerInbound`
+ * directly — so a transport that claimed a pull would only ever return an
+ * invented empty batch.
  */
 import { parseSlackThreadRef, isSlackUserId, isSlackBotId, isSlackAuthorId, isSlackTeamId } from '../agents/slack-network.js';
 import { loadConfigAt } from '../config.js';
@@ -85,13 +90,11 @@ export async function proveOwnerDirectMessage(call: SlackProbe, channelRef: stri
 export function liveOwnerTransports(settings: OwnerThreadSettings, _runsDir: string, deps: LiveTransportDeps = {}): Partial<Record<OwnerChannel, OwnerChannelTransport>> {
   return {
     desktop: {
-      async pull() { return []; },
       async deliver(input) {
         return input.ownerId === settings.owners.desktop ? { status: 'sent', reason: 'sent' } : refused();
       },
     },
     telegram: {
-      async pull() { return []; },
       async deliver(input) {
         const fixed = loadOwnerThreadSettings(fixedOwnerConfigDir());
         if (fixed.secretHandles.telegram !== OWNER_SECRET_HANDLES.telegram || input.ownerId !== fixed.owners.telegram) return refused();
@@ -109,7 +112,6 @@ export function liveOwnerTransports(settings: OwnerThreadSettings, _runsDir: str
       },
     },
     email: {
-      async pull() { return []; },
       async deliver(input) {
         const address = await resolveLiveEmailRecipient(input.ownerId);
         if (!address) return refused();
@@ -122,7 +124,6 @@ export function liveOwnerTransports(settings: OwnerThreadSettings, _runsDir: str
       },
     },
     imessage: {
-      async pull() { return []; },
       async deliver(input) {
         const handle = resolveLiveIMessageHandle();
         const fixed = loadOwnerThreadSettings(fixedOwnerConfigDir());
@@ -134,7 +135,6 @@ export function liveOwnerTransports(settings: OwnerThreadSettings, _runsDir: str
       },
     },
     slack: {
-      async pull() { return []; },
       async deliver(input) {
         const owner = resolveLiveSlackOwnerId();
         const fixed = loadOwnerThreadSettings(fixedOwnerConfigDir());

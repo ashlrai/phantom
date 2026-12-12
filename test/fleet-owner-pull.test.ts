@@ -15,7 +15,7 @@ function fixture() {
   roots.push(runsDir);
   const makeTransport = (senderId: string, idempotencyKey: string): OwnerChannelTransport => ({
     pull: vi.fn(async () => [{ senderId, idempotencyKey, text: `private ${idempotencyKey}`, at: 1_700_000_000_000 }]),
-    deliver: vi.fn(async () => ({ status: 'sent', reason: 'ok' })),
+    deliver: vi.fn(async () => ({ status: 'sent' as const, reason: 'ok' })),
   });
   const transports = {
     telegram: makeTransport('owner-test-1', 'telegram-message-1'),
@@ -54,6 +54,19 @@ it('pulls sequentially, skips unconfigured channels, and deduplicates on retry',
   expect(JSON.parse(f.output[1]!).channels.slice(0, 2).map((row: { duplicate: number }) => row.duplicate)).toEqual([1, 1]);
 });
 
+it('reports a channel whose transport has no pull source instead of claiming a pull', async () => {
+  const f = fixture();
+  f.options.transports = { ...f.options.transports, slack: { deliver: f.transports.slack.deliver } };
+  expect(await f.run(['--json'])).toBe(0);
+  const rows = JSON.parse(f.output[0]!).channels;
+  const slack = rows.find((row: { channel: string }) => row.channel === 'slack');
+  expect(slack.pulled).toBe(false);
+  expect(slack.accepted).toBe(0);
+  expect(slack.reason).toContain('pull source');
+  expect(slack.nextStep).toContain('channels slack run');
+  expect(rows.find((row: { channel: string }) => row.channel === 'telegram').accepted).toBe(1);
+});
+
 it('restricts the pass to the selected channel and emits counts', async () => {
   const f = fixture();
   expect(await f.run(['--channel', 'telegram'])).toBe(0);
@@ -63,7 +76,7 @@ it('restricts the pass to the selected channel and emits counts', async () => {
 
 it('continues after an unavailable transport', async () => {
   const f = fixture();
-  vi.mocked(f.transports.telegram.pull).mockRejectedValueOnce(new Error('private transport error'));
+  vi.mocked(f.transports.telegram.pull!).mockRejectedValueOnce(new Error('private transport error'));
   expect(await f.run(['--json'])).toBe(1);
   const rows = JSON.parse(f.output[0]!).channels;
   expect(rows[0].unavailable).toBe(1);
