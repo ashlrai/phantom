@@ -1,7 +1,7 @@
 import { dirname, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
-import { readUnifiedInbox, isUnifiedInboxItemId, isUnifiedInboxKind, isUnifiedInboxPriority, isUnifiedInboxSeverity, isUnifiedInboxSource, UNIFIED_INBOX_CONTAINS_MAX, UNIFIED_INBOX_MAX_ITEMS,
+import { readUnifiedInbox, unifiedViewLines, isUnifiedInboxItemId, isUnifiedInboxKind, isUnifiedInboxPriority, isUnifiedInboxSeverity, isUnifiedInboxSource, UNIFIED_INBOX_CONTAINS_MAX, UNIFIED_INBOX_MAX_ITEMS,
   type UnifiedInbox, type UnifiedInboxFilter, type UnifiedInboxKind, type UnifiedInboxSeverity, type UnifiedInboxSource } from '../core/comms/unified-inbox.js';
 import type { NeedsYouPriority } from '../core/decide/needs-you.js';
 import '../core/comms/unified-inbox-apps-recovery.js';
@@ -201,48 +201,6 @@ type CommandOptions = {
 
 /** The `--job` value rule every bus read surface shares: a printable label, 1-128 chars. */
 const JOB_ID = /^[\x21-\x7e]{1,128}$/;
-
-/** Human one-line description of an applied view filter, e.g. `source=bus severity=warn blocking job=RQ-1 since=2026-11-07T11:45:00.000Z`. */
-function describeUnifiedFilter(filter: UnifiedInboxFilter): string {
-  return [
-    ...(filter.source === undefined ? [] : [`source=${filter.source}`]),
-    ...(filter.kind === undefined ? [] : [`kind=${filter.kind}`]),
-    ...(filter.severity === undefined ? [] : [`severity=${filter.severity}`]),
-    ...(filter.priority === undefined ? [] : [`priority=${filter.priority}`]),
-    ...(filter.blocking === undefined ? [] : [filter.blocking ? 'blocking' : 'blocking=false']),
-    ...(filter.id === undefined ? [] : [`id=${filter.id}`]),
-    ...(filter.job === undefined ? [] : [`job=${filter.job}`]),
-    ...(filter.key === undefined ? [] : [`key=${filter.key}`]),
-    ...(filter.repo === undefined ? [] : [`repo=${filter.repo}`]),
-    ...(filter.since === undefined ? [] : [`since=${new Date(filter.since).toISOString()}`]),
-    ...(filter.before === undefined ? [] : [`before=${new Date(filter.before).toISOString()}`]),
-    ...(filter.contains === undefined ? [] : [`contains=${filter.contains}`]),
-    ...(filter.channel === undefined ? [] : [`channel=${filter.channel}`]),
-    ...(filter.topic === undefined ? [] : [`topic=${filter.topic}`]),
-  ].join(' ');
-}
-
-/** The human view's lines: priority-ordered items, their deep links, degraded-source notes and the counts summary. */
-function unifiedViewLines(report: UnifiedInbox): string[] {
-  const lines: string[] = [];
-  const degraded = Object.entries(report.sources).filter(([, s]) => s.state === 'degraded' || s.state === 'unavailable');
-  for (const item of report.items) {
-    lines.push(`[${item.priority}] ${item.source}  ${item.title}`);
-    if (item.detail) lines.push(`         ${item.detail}`);
-    for (const act of item.act) lines.push(`         → ${act}`);
-  }
-  for (const [name, s] of degraded) lines.push(`note: ${name} source ${s.state}`);
-  const counts = Object.entries(report.sources).map(([name, s]) => `${name} ${s.pending === null ? 'unknown' : s.pending}`).join(' · ');
-  const filter = report.filter;
-  const match = filter === undefined ? '' : ` matching ${describeUnifiedFilter(filter)}`;
-  // Per-source counts are the unfiltered store reports; under a filter they
-  // are labelled so a narrowed total is never read against them directly.
-  const scope = filter === undefined ? '' : 'unfiltered: ';
-  lines.push(report.total === 0
-    ? filter === undefined ? 'Nothing pending.' : `Nothing pending${match}.`
-    : `${report.total} pending${match} (${scope}${counts})${report.omitted > 0 ? ` · ${report.omitted} omitted` : ''}`);
-  return lines;
-}
 
 /** Human view of the unified report: priority-ordered items and their deep links. */
 function printUnified(report: UnifiedInbox): void {
