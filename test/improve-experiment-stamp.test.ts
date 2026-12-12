@@ -334,11 +334,13 @@ describe('syncExperimentStamps', () => {
     expect(res.plan!.counts.executed).toBe(1);
     expect(res.plan!.edits.map((e) => e.jobId).sort()).toEqual(['RQ-STAMP-1', 'RQ-STAMP-7', 'RQ-STAMP-8']);
 
-    // Missing queue: honest state, no plan edits, no throw.
+    // Missing queue: honest state, no plan edits, no throw. The jobs
+    // ledger was never reached — 'not-read', not a phantom 'error'.
     const missingQueue = await syncExperimentStamps({
       journalPath, queuePath: join(dir, 'queue', 'absent.md'), jobsPath,
     });
     expect(missingQueue.queueState).toBe('missing');
+    expect(missingQueue.jobsState).toBe('not-read');
     expect(missingQueue.plan).toBeNull();
 
     // Missing jobs ledger: no execution evidence — every candidate is stampable.
