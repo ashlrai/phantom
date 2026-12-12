@@ -6,7 +6,9 @@ import {
   BOT_RECORDS_FRAME_BEGIN, BOT_RECORDS_FRAME_END, BOT_SEATS_FRAME_BEGIN, BOT_SEATS_FRAME_END,
   BUS_FEED_FRAME_BEGIN, BUS_FEED_FRAME_END,
   BUS_INBOX_FRAME_BEGIN, BUS_INBOX_FRAME_END,
-  BUS_INBOX_FRAME_MAX, COMMS_DRAFTS_FRAME_BEGIN, COMMS_DRAFTS_FRAME_END,
+  BUS_INBOX_FRAME_MAX, COMMS_AGENT_ARCHIVE_FRAME_BEGIN, COMMS_AGENT_ARCHIVE_FRAME_END,
+  COMMS_AGENT_RUNS_FRAME_BEGIN, COMMS_AGENT_RUNS_FRAME_END,
+  COMMS_DRAFTS_FRAME_BEGIN, COMMS_DRAFTS_FRAME_END,
   COMMS_INBOX_FRAME_BEGIN, COMMS_INBOX_FRAME_END,
   COMMS_REQUESTS_FRAME_BEGIN, COMMS_REQUESTS_FRAME_END,
   JOB_LOG_FRAME_BEGIN, JOB_LOG_FRAME_END,
@@ -25,7 +27,7 @@ import {
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
   TRAIL_FRAME_BEGIN, TRAIL_FRAME_END,
   frameAgentChat, frameAgentMesh, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
-  frameBusStatus, frameCommsBusRead, frameCommsDrafts, frameCommsInbox, frameCommsLeaderNetwork, frameCommsRequests, frameFleetClaimDrift, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
+  frameBusStatus, frameCommsArchive, frameCommsBusRead, frameCommsDrafts, frameCommsInbox, frameCommsLeaderNetwork, frameCommsRequests, frameCommsRuns, frameFleetClaimDrift, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
   frameFleetNeedsTriage, frameFleetWorkBoard, frameJobLog, frameLeaderInbox, frameMasonInboxRead, frameNeedsYouList,
   frameOutboundDraft, frameOutboundDraftList,
   frameOwnerThread, framePeerMail, framePhantomBot,
@@ -33,6 +35,7 @@ import {
   frameSessionHandoff, frameTeammateTexts, frameTrailClaims, frameTrailResume, frameWorklog,
 } from '../src/core/agents/bus-cli-adapters.js';
 import type { AgentWakeRow, ChannelReadMessage, InboxMessage } from '../src/core/agents/bus-unified.js';
+import type { CommsRunSummary } from '../src/core/comms-agent/run.js';
 import type { Draft as OutboundDraft } from '../src/core/cos/drafts.js';
 import type { BotSeatsRoster, SeatHandoff, SeatHandoffPlanEntry, SeatHandoffsApplySeat } from '../src/core/bots/seats.js';
 import type { PhantomBot } from '../src/core/agents/phantom-bot.js';
@@ -95,6 +98,29 @@ describe('bus frame UTF-8 byte budget', () => {
         subject: `Subject ${index}`, class: 'person' as const, labels: [],
         receivedAt: null, excerpt: text,
       })),
+    })],
+    // The archive frame renders the same CommsInboxMessage rows under its
+    // own markers — 199 rows plus the archived/matched/shown/truncated/
+    // skipped/approvals tail make the same 200-row shape.
+    ['comms-archive', COMMS_AGENT_ARCHIVE_FRAME_BEGIN, COMMS_AGENT_ARCHIVE_FRAME_END, (text: string) => frameCommsArchive('codex', {
+      ok: true, schema: 'comms-agent.archive.v1', archived: 199, matched: 199, truncated: false, skipped: 0,
+      standingApprovals: null,
+      messages: Array.from({ length: 199 }, (_, index) => ({
+        id: `m-${index}`, transport: 'email' as const, from: 'sender@example.com',
+        subject: `Subject ${index}`, class: 'person' as const, labels: [],
+        receivedAt: null, excerpt: text,
+      })),
+    })],
+    // 99 passes carrying one triage summary each plus one summary-less
+    // pass: 99 headers + 99 summaries + 1 header = 199 rows, then the
+    // matched/shown/truncated/skipped tail — the same 200-row shape.
+    ['comms-runs', COMMS_AGENT_RUNS_FRAME_BEGIN, COMMS_AGENT_RUNS_FRAME_END, (text: string) => frameCommsRuns('codex', {
+      ok: true, schema: 'comms-agent.runs.v1', matched: 100, truncated: false, skipped: 0,
+      runs: [
+        ...Array.from({ length: 99 }, (_, index) => commsRunSummary(index, text)),
+        { at: '2026-01-09T00:00:00.000Z', lane: 'local', laneReason: text, kept: 0, archived: 0, drafted: 0,
+          sendOutcomes: { sent: 0, drafted: 0, refused: 0 }, summaries: [] },
+      ],
     })],
     ['comms-requests', COMMS_REQUESTS_FRAME_BEGIN, COMMS_REQUESTS_FRAME_END,
       (text: string) => frameCommsRequests('codex',
@@ -264,6 +290,14 @@ describe('bus frame UTF-8 byte budget', () => {
     return { id: `d-${i.toString(16).padStart(16, '0')}`, status: 'pending', channel: 'email',
       to: 'reader@example.com', subject: `Draft ${i} ${text}`, body: body ?? text, source: `s${i}.eml`,
       digest: 'a'.repeat(64), createdAt: '2026-01-01T00:00:00.000Z' };
+  }
+
+  /** One run-journal summary — only the fields the frame renders need real values. */
+  function commsRunSummary(i: number, text: string): CommsRunSummary {
+    return { at: `2026-01-0${(i % 9) + 1}T00:00:00.000Z`, lane: 'local', laneReason: text,
+      kept: 1, archived: 0, drafted: 0,
+      sendOutcomes: { sent: 0, drafted: 0, refused: 0 },
+      summaries: [{ id: `m-${i}`, class: 'person', summary: text }] };
   }
 
   /** One leader-network route row — only the fields the frame renders need real values. */
