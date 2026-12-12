@@ -26,11 +26,9 @@
  * launch-failure-rate, provider-wall-rate, empty-error-rate,
  * pool-throttle-rate, queue-wait, nonzero-exit-rate, revert-rate,
  * publish-yield, empty-starvation-rate, pool-pct-per-merge,
- * publish-wait and diff-size
- * always — all twenty-one rank
- * on the outcome fold the
- * run already reads —
- * and tune-weights whenever the router.weights.v1 journal
+ * publish-wait, diff-size and session-handoff-rate always — all
+ * twenty-two rank on the outcome fold the run already reads — and
+ * tune-weights whenever the router.weights.v1 journal
  * (metrics/router-weights.jsonl, read through readTuneWeightTable)
  * retains at least one class-scoped
  * proposal — the first consumer that journal ever had. Each policy's
@@ -298,9 +296,8 @@ export async function syncRouteShadowEvaluations(opts: {
           // pool-throttle-rate, queue-wait, nonzero-exit-rate,
           // revert-rate, publish-yield, empty-starvation-rate,
           // pool-pct-per-merge, publish-wait, diff-size and
-          // session-handoff-rate rank on the same
-          // outcome
-          // fold the class-failure-avoidance policy already requires, so
+          // session-handoff-rate rank on the same outcome fold the
+          // class-failure-avoidance policy already requires, so
           // they evaluate unconditionally beside it; tune-weights joins
           // only while the weights journal retains a usable proposal.
           policies: weightTable === null
