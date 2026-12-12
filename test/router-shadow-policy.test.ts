@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
+  BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
@@ -3508,6 +3508,163 @@ describe('evaluateShadowPolicy launch-give-up-rate', () => {
       mkOutcome('a1', 'alpha', true, { claimed: true, launch_fail_reason: 'precheck', launch_fail_action: 'give_up' }),
       mkOutcome('a2', 'alpha', true, { claimed: true }),
       mkOutcome('a3', 'alpha', true, { claimed: true }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy break-master-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the break-master-rate ranking over the same outcome fold.
+  // A red_master-carrying outcome is merged===true with red_master!=null —
+  // the merge reached main and the incident journal recorded the PR as a
+  // culprit, the fix-forward breakage a revert verdict cannot see; a
+  // never-merged outcome (merged===false) never enters the merged cohort
+  // the rate divides by.
+  const POLICY = { policy: BREAK_MASTER_RATE_SHADOW_POLICY } as const;
+  const brk = () => ({ detected_at: '2024-01-01T00:00:00.000Z', culprit_sha: 'abc1234', fix_pr: null, fixed_at: null, minutes_to_fix: null });
+
+  it('picks the eligible lane with the lowest recorded break-master rate and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three outcomes that reached main, two of them
+      // recorded as red-master culprits — a 2/3 breakage rate, including
+      // one the revert verdict reads clean: the fix-forward breakage
+      // revert-rate cannot see.
+      mkOutcome('a1', 'alpha', true, { red_master: brk() }),
+      mkOutcome('a2', 'alpha', true, { red_master: brk() }),
+      mkOutcome('a3', 'alpha', true),
+      // beta: three outcomes that reached main and none recorded as a
+      // culprit — a strictly lower breakage rate than alpha's 0.6667.
+      mkOutcome('b1', 'beta', true),
+      mkOutcome('b2', 'beta', true),
+      mkOutcome('b3', 'beta', true),
+      // A never-merged outcome contributes nothing to the merged
+      // cohort — it never reached main, so it can neither hold nor
+      // break it. An in-flight (merged:null) row counts nothing either.
+      mkOutcome('a4', 'alpha', false),
+      mkOutcome('b4', 'beta', null),
+      // Breakage evidence in another repo and another work class must
+      // not leak into this request's 'standard'/'phantom' cohort —
+      // beta's culprit records there stay out.
+      mkOutcome('x1', 'beta', true, { red_master: brk(), repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { red_master: brk(), repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { red_master: brk(), repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { red_master: brk(), work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { red_master: brk(), work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { red_master: brk(), work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'break-master-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['break_master_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', break_master_known: 3, break_master_rate: 0.6667 }),
+      expect.objectContaining({ lane: 'beta', break_master_known: 3, break_master_rate: 0 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded break-master rate, ties included', () => {
+    const req = mkRequest();
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true),
+      mkOutcome('a2', 'alpha', true),
+      mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true, { red_master: brk() }),
+      mkOutcome('b2', 'beta', true, { red_master: brk() }),
+      mkOutcome('b3', 'beta', true, { red_master: brk() }),
+    ], POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_break_master_best'],
+    });
+    // Equal recorded rates tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true),
+      mkOutcome('a2', 'alpha', true, { red_master: brk() }),
+      mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true),
+      mkOutcome('b2', 'beta', true, { red_master: brk() }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_break_master_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the merge-verdict bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none reached a merge verdict — merge
+    // durability is unknown, never a guessed held or broken merge.
+    const noMerge = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', false), mkOutcome('a2', 'alpha', false), mkOutcome('a3', 'alpha', false),
+      mkOutcome('b1', 'beta', false), mkOutcome('b2', 'beta', false), mkOutcome('b3', 'beta', false),
+    ], POLICY);
+    expect(noMerge).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_break_master_evidence'],
+    });
+    expect(noMerge.lane_stats[0]).toMatchObject({ break_master_known: 0, break_master_rate: null });
+    // Thin coverage stays unranked: beta's two merged outcomes are
+    // under the support bar even though both recorded clean.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { red_master: brk() }),
+      mkOutcome('a2', 'alpha', true, { red_master: brk() }),
+      mkOutcome('a3', 'alpha', true, { red_master: brk() }),
+      mkOutcome('b1', 'beta', true),
+      mkOutcome('b2', 'beta', true),
+      mkOutcome('b3', 'beta', false),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_break_master_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ break_master_known: 2, break_master_rate: 0 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { red_master: brk() }),
+      mkOutcome('a2', 'alpha', true, { red_master: brk() }),
+      mkOutcome('a3', 'alpha', true, { red_master: brk() }),
+      // Clean beta held-merge records in another repo and another
+      // work class must not leak into this request's
+      // 'standard'/'phantom' cohort — beta stays the clean pick only
+      // inside the joined cohort.
+      mkOutcome('x1', 'beta', true, { repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { work_class: 'judgment' }),
+      // And beta's in-cohort merges are what clear the bar.
+      mkOutcome('b1', 'beta', true),
+      mkOutcome('b2', 'beta', true),
+      mkOutcome('b3', 'beta', true),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'beta', disagreed: true,
+      support_status: 'supported', reason_codes: ['break_master_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', break_master_known: 3, break_master_rate: 1 }),
+      expect.objectContaining({ lane: 'beta', break_master_known: 3, break_master_rate: 0 }),
+    ]);
+  });
+
+  it('still honors the shared no_candidates gate before ranking breakage rates', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { red_master: brk() }),
+      mkOutcome('a2', 'alpha', true),
+      mkOutcome('a3', 'alpha', true),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });

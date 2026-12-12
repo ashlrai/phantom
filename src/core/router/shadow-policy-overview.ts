@@ -16,7 +16,8 @@
  * provider-wall-rate, empty-error-rate, pool-throttle-rate,
  * queue-wait, nonzero-exit-rate, revert-rate, publish-yield,
  * empty-starvation-rate, pool-pct-per-merge, publish-wait,
- * diff-size, session-handoff-rate and launch-give-up-rate — accrue
+ * diff-size, session-handoff-rate, launch-give-up-rate and
+ * break-master-rate — accrue
  * the same prospective matched evidence on the same journal, but an
  * operator had to already know each policy's name and run its report
  * separately before any of it was visible. A report with no --policy
