@@ -146,7 +146,16 @@ export async function cmdRoute(args: string[]): Promise<number> {
   if (args[0] === 'fit') return routeFit(args.slice(1));
   if (args[0] === 'shadow') return routeShadow(args.slice(1));
   if (args[0] !== 'explain' || args.slice(1).some(a => a !== '--json') || args.length > 2) {
-    console.error(ROUTE_USAGE);
+    // A --json consumer never parses the prose usage dump for the verdict, so
+    // an unresolved verb answers the same typed envelope the fleet/node verbs
+    // print on a usage failure. No readOnly marker: which subcommand was meant
+    // is unprovable, the same rule fleet's unknown-subcommand error follows.
+    if (args.includes('--json')) {
+      console.log(JSON.stringify({ schemaVersion: 1, command: 'route',
+        error: { code: 'usage', message: ROUTE_USAGE, fix: 'Run: phm route --help' } }));
+    } else {
+      console.error(ROUTE_USAGE);
+    }
     return 2;
   }
   const report = await explainRoutes();
@@ -230,19 +239,25 @@ async function routeShadow(args: string[]): Promise<number> {
   }
 }
 
+const FAILOVER_USAGE = 'Usage: phm route failover --input <file|-> --failed-lane <lane> --failure <quota|5xx|timeout|near_reset> [--attempted a,b] [--root <directory>] [--record] --json';
+
 async function routeFailover(args: string[]): Promise<number> {
   const values = new Map<string, string>();
   const seen = new Set<string>();
+  // Every sibling sub-verb answers a usage failure with a JSON {error} on
+  // stderr; failover is --json-only, so its parse refusals must too — a bare
+  // exit 2 leaves a --json consumer with nothing to read.
+  const usageFail = (): number => { console.error(JSON.stringify({ error: FAILOVER_USAGE })); return 2; };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (seen.has(arg) || !['--input', '--failed-lane', '--failure', '--attempted', '--root', '--record', '--json'].includes(arg)) return 2;
+    if (seen.has(arg) || !['--input', '--failed-lane', '--failure', '--attempted', '--root', '--record', '--json'].includes(arg)) return usageFail();
     seen.add(arg);
     if (arg === '--record' || arg === '--json') continue;
     const value = args[++i];
-    if (!value || value.startsWith('--')) return 2;
+    if (!value || value.startsWith('--')) return usageFail();
     values.set(arg, value);
   }
-  if (!seen.has('--json') || !values.has('--input') || !values.has('--failed-lane') || !values.has('--failure')) return 2;
+  if (!seen.has('--json') || !values.has('--input') || !values.has('--failed-lane') || !values.has('--failure')) return usageFail();
   try {
     const { routeRequestSchema, routeFailureKindSchema, routeIdSchema } = await import('../core/routing/decision-schema.js');
     const { loadRouteSources } = await import('../core/routing/decision-candidates.js');

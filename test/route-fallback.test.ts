@@ -125,4 +125,22 @@ describe('provider-neutral fallback chains', () => {
       expect(await cmdRoute([...args, '--attempted', 'b,c,d,e'])).toBe(2);
     } finally { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); }
   });
+
+  it('answers a failover usage failure with JSON instead of a silent exit 2', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      // failover is --json-only; every sibling sub-verb reports a parse
+      // refusal as {error} on stderr, so a --json consumer always has a body
+      // to read — a bare exit 2 used to print nothing at all.
+      for (const args of [['failover', '--json'], ['failover', '--input', 'x'],
+        ['failover', '--input', 'x', '--failed-lane', 'a', '--failure', 'quota'],
+        ['failover', '--bogus', '--json'], ['failover', '--input']]) {
+        expect(await cmdRoute(args), args.join(' ')).toBe(2);
+        expect(JSON.parse(error.mock.calls.at(-1)![0] as string).error).toContain('Usage: phm route failover');
+        error.mockClear();
+      }
+      expect(log).not.toHaveBeenCalled();
+    } finally { vi.restoreAllMocks(); }
+  });
 });
