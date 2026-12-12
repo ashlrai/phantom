@@ -12,6 +12,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import {
+  ashlrHome,
   ashlrHomePath,
   cloudBudgetPath,
   cloudHome,
@@ -88,6 +89,25 @@ describe('paths', () => {
     process.env['ASHLR_HOME'] = path.join(path.dirname(home), 'elsewhere');
     expect(ashlrHomePath('local-lanes.json'))
       .toBe(path.join(path.dirname(home), 'elsewhere', 'local-lanes.json'));
+  });
+
+  it('falls back to the account home when HOME cannot name an absolute directory', () => {
+    // $HOME empty or relative makes os.homedir() echo it verbatim; joining
+    // '.ashlr' onto that resolves the state root against the caller's cwd —
+    // node/contributor state would scatter per-directory. The account home
+    // (userInfo, env-independent) is the fallback; in this harness it is the
+    // isolated worker home, never the real one.
+    const account = os.userInfo().homedir;
+    for (const bad of ['', 'relative/dir']) {
+      process.env['HOME'] = bad;
+      try {
+        expect(ashlrHome()).toBe(path.join(account, '.ashlr'));
+        expect(cloudHome()).toBe(path.join(account, '.ashlr', 'cloud'));
+        expect(path.isAbsolute(ashlrHome())).toBe(true);
+      } finally {
+        process.env['HOME'] = home;
+      }
+    }
   });
 
   it('still spells the absolute path when no home resolves', () => {
