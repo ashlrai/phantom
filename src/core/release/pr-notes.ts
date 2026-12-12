@@ -5,7 +5,7 @@
  * plain-words description lives in each PR's title and body, so this reads those.
  * The GitHub call sits behind `PrSource`; tests pass fixtures, the CLI passes `ghPrSource`.
  */
-import { runGhAsync } from '../integrations/github.js';
+import { runGhAsync, runGhAsyncOutcome, type GhRunFailure } from '../integrations/github.js';
 import { asReleaseRecord, isValidReleaseDate, releaseCount } from './cadence.js';
 import { escapeReleaseMarkdown, internal } from './notes.js';
 
@@ -193,6 +193,20 @@ async function mergedPrsViaSearch(cwd: string, slug: string, stamp: string): Pro
   return { items, complete: total !== null && items.length >= total };
 }
 
+/** Short honest reason a gh read produced no answer, for error text. Names the
+ *  failure kind and gh's HTTP status when it gave one — never raw stderr. */
+function describeGhReadFailure(failure: GhRunFailure): string {
+  switch (failure.kind) {
+    case 'timeout': return 'the gh read timed out';
+    case 'spawn': return 'gh could not start (is it installed?)';
+    case 'signal': return 'the gh read was aborted';
+    case 'exit': {
+      const http = /HTTP (\d{3})/.exec(failure.stderr)?.[1];
+      return http ? `gh answered HTTP ${http}` : `gh exited ${failure.status ?? 'with an error'}`;
+    }
+  }
+}
+
 /** The real reader: the `gh` CLI, which owns its own credentials. Read-only. */
 export const ghPrSource: PrSource = {
   async mergedSince(repo, since) {
@@ -206,20 +220,38 @@ export const ghPrSource: PrSource = {
     // unreadable tag. Every other value resolves as a git ref (tag or
     // branch) through the commits endpoint.
     let stamp: string | null;
+    // Why the tag lookup produced no date, kept only for the error path:
+    // `absent` is gh's own "not found" answer (an HTTP 404 exit); `why`
+    // describes every other way the read failed.
+    let tagRead: { absent: boolean; why: string } | null = null;
     if (DATE_ONLY.test(since)) {
       if (Number.isNaN(Date.parse(since))) throw new Error('Invalid date; use YYYY-MM-DD');
       stamp = since;
     } else {
-      stamp = await runGhAsync(cwd, ['api', `repos/${slug}/commits/${since}`, '--jq', '.commit.committer.date'], undefined, GH_READ_TIMEOUT_MS);
+      const tagOutcome = await runGhAsyncOutcome(cwd, ['api', `repos/${slug}/commits/${since}`, '--jq', '.commit.committer.date'], undefined, GH_READ_TIMEOUT_MS);
+      stamp = tagOutcome.ok ? tagOutcome.stdout : null;
+      if (!isValidReleaseDate(stamp)) {
+        tagRead = tagOutcome.ok
+          ? { absent: false, why: 'gh returned no commit date' }
+          : {
+              // Only a gh 'exit' carrying a 404 is an answer about the ref. A
+              // timeout, spawn or abort means gh never answered, and a
+              // non-404 exit (rate limit, 5xx) is a read failure — none of
+              // them may be reported as a missing tag.
+              absent: tagOutcome.failure.kind === 'exit' && /HTTP 404|\bNot Found\b/i.test(tagOutcome.failure.stderr),
+              why: describeGhReadFailure(tagOutcome.failure),
+            };
+      }
     }
     if (!isValidReleaseDate(stamp)) {
-      // A null answer conflates "gh cannot run or read" with "the ref is
+      // A missing stamp conflates "gh cannot run or read" with "the ref is
       // missing". Probe the repo itself: an unreadable repo means the gh
       // transport failed (missing binary, sign-in, network), while a readable
-      // repo with an unreadable commit means the tag is the problem.
+      // repo narrows it to the tag read — absent only when gh answered 404.
       const repoProbe = await runGhAsync(cwd, ['api', `repos/${slug}`, '--jq', '.full_name'], undefined, GH_READ_TIMEOUT_MS);
       if (repoProbe === null) throw new Error('Cannot reach the repo through gh; check that gh is installed, signed in (`gh auth status`) and the repo is readable');
-      throw new Error('Cannot read the release tag from GitHub; check the repo and tag');
+      if (tagRead?.absent) throw new Error('Cannot read the release tag from GitHub; check the repo and tag');
+      throw new Error(`Cannot read the release tag from GitHub; the repo is readable but ${tagRead?.why ?? 'the tag lookup failed'} — retry, or check the repo and tag`);
     }
     const raw = await runGhAsync(cwd, ['pr', 'list', ...(repo ? ['--repo', repo] : []), '--state', 'merged', '--search', `merged:>=${stamp.slice(0, 10)}`, '--limit', String(PAGE), '--json', 'number,title,body,mergedAt,files'], undefined, GH_READ_TIMEOUT_MS);
     let list: unknown;

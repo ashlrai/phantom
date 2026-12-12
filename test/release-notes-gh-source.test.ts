@@ -1,62 +1,94 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const gh = vi.hoisted(() => ({ runGhAsync: vi.fn() }));
-vi.mock('../src/core/integrations/github.js', () => ({ runGhAsync: gh.runGhAsync }));
+const gh = vi.hoisted(() => ({ runGhAsync: vi.fn(), runGhAsyncOutcome: vi.fn() }));
+vi.mock('../src/core/integrations/github.js', () => ({ runGhAsync: gh.runGhAsync, runGhAsyncOutcome: gh.runGhAsyncOutcome }));
 
 import { ghPrSource } from '../src/core/release/pr-notes.js';
+import type { GhRunOutcome } from '../src/core/integrations/github.js';
+
+const ok = (stdout: string): GhRunOutcome => ({ ok: true, stdout });
+const failed = (kind: 'exit' | 'timeout' | 'spawn' | 'signal', stderr = '', status: number | null = null): GhRunOutcome =>
+  ({ ok: false, failure: { kind, status, stderr } });
 
 /**
- * The real `gh` reader behind `phm release notes --repo`. Hermetic: runGhAsync
- * is the only seam, so no test touches GitHub or spawns a process.
+ * The real `gh` reader behind `phm release notes --repo`. Hermetic: the two gh
+ * seams are the only ones, so no test touches GitHub or spawns a process.
  */
 describe('ghPrSource.mergedSince', () => {
-  beforeEach(() => gh.runGhAsync.mockReset());
+  beforeEach(() => { gh.runGhAsync.mockReset(); gh.runGhAsyncOutcome.mockReset(); });
 
   it('rejects an invalid tag without calling gh', async () => {
     await expect(ghPrSource.mergedSince('ashlrai/phantom', 'bad tag!')).rejects.toThrow('Invalid release tag');
     expect(gh.runGhAsync).not.toHaveBeenCalled();
+    expect(gh.runGhAsyncOutcome).not.toHaveBeenCalled();
   });
 
   it('reads the tag stamp, then lists merged PRs after it', async () => {
-    gh.runGhAsync
-      .mockResolvedValueOnce('2026-11-22T17:14:53Z')
-      .mockResolvedValueOnce(JSON.stringify([
-        { number: 1, title: 'feat: add search', body: '', mergedAt: '2026-11-23T00:00:00Z', files: [] },
-        { number: 2, title: 'fix: old', body: '', mergedAt: '2026-11-01T00:00:00Z', files: [] },
-      ]));
+    gh.runGhAsyncOutcome.mockResolvedValueOnce(ok('2026-11-22T17:14:53Z'));
+    gh.runGhAsync.mockResolvedValueOnce(JSON.stringify([
+      { number: 1, title: 'feat: add search', body: '', mergedAt: '2026-11-23T00:00:00Z', files: [] },
+      { number: 2, title: 'fix: old', body: '', mergedAt: '2026-11-01T00:00:00Z', files: [] },
+    ]));
     const out = await ghPrSource.mergedSince('ashlrai/phantom', 'v3.30.71');
     expect(out.prs.map(pr => pr.number)).toEqual([1]);
     expect(out.complete).toBe(true);
     // The tag-stamp read is the command's first gh call: it gets the same
     // extended budget as the list read so a cold CLI cannot time out into a
     // false "cannot read the tag".
-    expect(gh.runGhAsync).toHaveBeenNthCalledWith(1, expect.any(String),
+    expect(gh.runGhAsyncOutcome).toHaveBeenCalledWith(expect.any(String),
       ['api', 'repos/ashlrai/phantom/commits/v3.30.71', '--jq', '.commit.committer.date'], undefined, 60_000);
     // The files-bearing list read opts into a longer timeout than the 8 s default.
-    expect(gh.runGhAsync).toHaveBeenNthCalledWith(2, expect.any(String),
+    expect(gh.runGhAsync).toHaveBeenNthCalledWith(1, expect.any(String),
       expect.arrayContaining(['pr', 'list', '--repo', 'ashlrai/phantom', '--state', 'merged']), undefined, 60_000);
   });
 
   it('reports a gh transport failure instead of blaming the tag', async () => {
-    // Every call answers null: gh is missing, signed out or offline. The repo
+    // gh never answers: the outcome read reports a spawn failure and the repo
     // probe fails too, so the error names the transport, not the tag.
+    gh.runGhAsyncOutcome.mockResolvedValue(failed('spawn'));
     gh.runGhAsync.mockResolvedValue(null);
     await expect(ghPrSource.mergedSince('ashlrai/phantom', 'v3.30.71'))
       .rejects.toThrow('Cannot reach the repo through gh');
-    expect(gh.runGhAsync).toHaveBeenCalledTimes(2);
+    expect(gh.runGhAsyncOutcome).toHaveBeenCalledTimes(1);
+    expect(gh.runGhAsync).toHaveBeenCalledTimes(1);
     // The repo probe shares the extended budget: a slow probe must not read as
     // a dead transport either.
-    expect(gh.runGhAsync).toHaveBeenNthCalledWith(2, expect.any(String),
+    expect(gh.runGhAsync).toHaveBeenNthCalledWith(1, expect.any(String),
       ['api', 'repos/ashlrai/phantom', '--jq', '.full_name'], undefined, 60_000);
   });
 
-  it('keeps the tag message when the repo reads but the ref does not', async () => {
-    gh.runGhAsync
-      .mockResolvedValueOnce(null)                    // commits/<tag> unreadable
-      .mockResolvedValueOnce('ashlrai/phantom');      // repo itself readable
+  it('keeps the tag message only when gh answers 404 and the repo reads', async () => {
+    gh.runGhAsyncOutcome.mockResolvedValue(failed('exit', 'gh: Not Found (HTTP 404)', 1));
+    gh.runGhAsync.mockResolvedValue('ashlrai/phantom');      // repo itself readable
     await expect(ghPrSource.mergedSince('ashlrai/phantom', 'v9.9.9'))
-      .rejects.toThrow('Cannot read the release tag from GitHub');
-    expect(gh.runGhAsync).toHaveBeenCalledTimes(2);
+      .rejects.toThrow('Cannot read the release tag from GitHub; check the repo and tag');
+    expect(gh.runGhAsyncOutcome).toHaveBeenCalledTimes(1);
+    expect(gh.runGhAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('names a timed-out tag read instead of blaming the tag', async () => {
+    // The repo probe succeeds, so gh works — but the tag lookup itself timed
+    // out. The error must say the read failed, not that the tag is missing.
+    gh.runGhAsyncOutcome.mockResolvedValue(failed('timeout'));
+    gh.runGhAsync.mockResolvedValue('ashlrai/phantom');
+    await expect(ghPrSource.mergedSince('ashlrai/phantom', 'v3.30.71'))
+      .rejects.toThrow('the gh read timed out');
+    expect(gh.runGhAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('names a rate-limited tag read with its HTTP status', async () => {
+    gh.runGhAsyncOutcome.mockResolvedValue(failed('exit', 'gh: API rate limit exceeded (HTTP 403)', 1));
+    gh.runGhAsync.mockResolvedValue('ashlrai/phantom');
+    await expect(ghPrSource.mergedSince('ashlrai/phantom', 'v3.30.71'))
+      .rejects.toThrow('gh answered HTTP 403');
+  });
+
+  it('does not call an unreadable gh answer a missing tag', async () => {
+    // gh exited 0 but printed no date — a read failure, never "tag absent".
+    gh.runGhAsyncOutcome.mockResolvedValue(ok('not-a-date'));
+    gh.runGhAsync.mockResolvedValue('ashlrai/phantom');
+    await expect(ghPrSource.mergedSince('ashlrai/phantom', 'v3.30.71'))
+      .rejects.toThrow('gh returned no commit date');
   });
 
   it('reads a YYYY-MM-DD date as the merged bound with no tag lookup', async () => {
@@ -69,6 +101,7 @@ describe('ghPrSource.mergedSince', () => {
     // One gh call only: the date is already the merged:>= bound, so no
     // commits/<ref> lookup runs — a date can never read as a missing tag.
     expect(gh.runGhAsync).toHaveBeenCalledTimes(1);
+    expect(gh.runGhAsyncOutcome).not.toHaveBeenCalled();
     expect(gh.runGhAsync).toHaveBeenNthCalledWith(1, expect.any(String),
       expect.arrayContaining(['pr', 'list', '--repo', 'ashlrai/phantom', '--state', 'merged',
         '--search', 'merged:>=2026-11-20']), undefined, 60_000);
@@ -78,6 +111,7 @@ describe('ghPrSource.mergedSince', () => {
     await expect(ghPrSource.mergedSince('ashlrai/phantom', '2026-13-45'))
       .rejects.toThrow('Invalid date; use YYYY-MM-DD');
     expect(gh.runGhAsync).not.toHaveBeenCalled();
+    expect(gh.runGhAsyncOutcome).not.toHaveBeenCalled();
   });
 
   // `gh pr list` speaks GraphQL, which needs a token even for public repos.
