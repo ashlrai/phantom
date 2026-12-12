@@ -3,7 +3,7 @@ import { readTaskCheckJobs, skipKindOf, taskBatch, type TaskCheckReader } from '
 import { ledgerEventName, ledgerPhase, ledgerPrUrl, ledgerRows } from '../core/fleet/empty-cause.js';
 import { FLEET_SUPPLY_DESCRIPTION } from '../core/fleet/supply-help.js';
 
-const usage = 'Usage: ashlr fleet supply [--json] | fleet supply --lane <lane> --n <N> [--json] | fleet supply --contributor [--n <N>] [--skip <n>] [--json]';
+const usage = 'Usage: ashlr fleet supply [--json] | fleet supply --lane <lane> --n <N> [--json] | fleet supply --contributor [--n <N>] [--skip <n>] [--good-first] [--json]';
 const HOUR_MS = 3_600_000;
 const WINDOW_HOURS = 24;
 const COUNTS = ['launch', 'skipped_empty', 'precheck_skip', 'pr_opened', 'merged'] as const;
@@ -134,14 +134,15 @@ export function formatSupply(report: SupplyReport): string {
 }
 
 export async function cmdFleetSupply(args: string[], read: SupplyReader = readTaskCheckJobs, now = Date.now()): Promise<number> {
-  // --lane=<v>, --n=<v>, --contributor=<v> and --skip=<v> spell the same
-  // flags as their space forms — the form the node, org, nodes, pool and
-  // unfed parsers already take. The '=' suffix keeps lookalikes (--lanes,
-  // --node, --nonsense, --skipjack) out. --skip routes too so an orphaned
-  // one reaches the work parser's "--skip needs --contributor" refusal
-  // instead of the batch report's generic argument error.
-  if (args.some(arg => arg === '--lane' || arg === '--n' || arg === '--contributor' || arg === '--skip' ||
-      arg.startsWith('--lane=') || arg.startsWith('--n=') || arg.startsWith('--contributor=') || arg.startsWith('--skip='))) {
+  // --lane=<v>, --n=<v>, --contributor=<v>, --skip=<v> and --good-first=<v>
+  // spell the same flags as their space forms — the form the node, org,
+  // nodes, pool and unfed parsers already take. The '=' suffix keeps
+  // lookalikes (--lanes, --node, --nonsense, --skipjack, --good-firstly)
+  // out. --skip and --good-first route too so an orphaned one reaches the
+  // work parser's "needs --contributor" refusal instead of the batch
+  // report's generic argument error.
+  if (args.some(arg => arg === '--lane' || arg === '--n' || arg === '--contributor' || arg === '--skip' || arg === '--good-first' ||
+      arg.startsWith('--lane=') || arg.startsWith('--n=') || arg.startsWith('--contributor=') || arg.startsWith('--skip=') || arg.startsWith('--good-first='))) {
     const { cmdFleetSupplyWork } = await import('../core/fleet/supply-command.js');
     return cmdFleetSupplyWork(args);
   }

@@ -133,7 +133,11 @@ possibly-landed and tracker-flagged work never leads the list. In
 own case-insensitive verdict rather than a spelling a consumer must
 re-derive from `labels`, which keeps tracker casing: an issue labelled
 `Good First Issue` promotes identically, and a case-sensitive label check
-would miss it.
+would miss it. To see only that starter work, `--good-first` narrows the
+same ranked list to items carrying the mark — the plain issues and the
+checkout-local `ROADMAP.md`/`TODO` items (which carry no labels) drop out,
+`available`/`emitted`/`gap`/`nextSkip` count the filtered supply, and the
+report's `goodFirst` field names the narrowed scope.
 Each issue item also carries its tracker activity — when it was opened,
 when it was last touched and how many comments it has — so a fresh,
 discussed issue reads differently from one untouched since it was filed;

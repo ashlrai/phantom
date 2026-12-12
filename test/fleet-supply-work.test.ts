@@ -2204,6 +2204,8 @@ describe('fleet supply work', () => {
         [['--n', 'abc', '--lane', 'build', '--json'], 'phm fleet supply'],
         [['--contributor', '--skip', 'x', '--json'], 'phm fleet supply'],
         [['--lane', 'build', '--skip', '2', '--json'], '--skip'],
+        [['--good-first', '--json'], '--good-first'],
+        [['--lane', 'build', '--good-first', '--json'], '--good-first'],
         [['--lane', '9bad', '--n', '5', '--json'], 'lane id'],
         [['--lane', 'build', '--n', '500', '--json'], 'phm fleet supply'],
         [['--contributor', '--bogus', '--json'], 'phm fleet supply'],
@@ -2257,7 +2259,7 @@ describe('fleet supply work', () => {
       return { code, report: JSON.parse(out[0]!) as {
         schema: string; readOnly: true; repo: string; repoUrl: string; guide: string; guideUrl: string; readiness: string; nodeJoin: string;
         checkoutElsewhere?: string; checkoutRemotes?: string[]; checkoutRemoteFix?: string;
-        requested: number; skip: number; emitted: number; available: number; gap: number; nextSkip?: number;
+        requested: number; skip: number; emitted: number; available: number; gap: number; nextSkip?: number; goodFirst?: true;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
         items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; locked?: boolean; goodFirstIssue?: true; triageHold?: string[]; notWorkable?: string[]; authorAssociation?: string; reactionCount?: number; inFlightPrs?: number[]; claimActivity?: string; landedRefs?: number[]; unmergedRefs?: number[]; mergedRefsUnknown?: boolean }[];
         inFlight: { issue: number; prs: number[]; claimActivity?: string }[];
@@ -3010,6 +3012,49 @@ describe('fleet supply work', () => {
         const text = out.join('\n');
         expect(text).toContain('Items labelled "good first issue" list first');
         expect(text.indexOf('GitHub issue #9001')).toBeLessThan(text.indexOf('GitHub issue #9002'));
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('filters the contributor list to maintainer-marked starter work with --good-first', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // --good-first narrows the ranked pool to candidates carrying the
+        // maintainer's starter mark before dedupe/rank/page, so a contributor
+        // asking for only starter work sees how much of it exists — the plain
+        // issue and the two checkout-local sources (which carry no labels)
+        // never survive the filter, and available/emitted count starter work
+        // alone. The mark matches case-insensitively, the same normalization
+        // the ranking applies.
+        const guidanceFor = (n: number) => `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`;
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            { title: 'General work', source: 'GitHub issue #9002', dataClass: 'public' as const, labels: ['agent-ready'], guidance: guidanceFor(9002) },
+            { title: 'Small first win', source: 'GitHub issue #9001', dataClass: 'public' as const, labels: ['good first issue'], guidance: guidanceFor(9001) },
+            { title: 'Another starter', source: 'GitHub issue #9003', dataClass: 'public' as const, labels: ['Good First Issue'], guidance: guidanceFor(9003) },
+          ],
+        };
+        const { code, report } = await runContributor(['--contributor', '--good-first', '--n', '2', '--json'], deps);
+        expect(code).toBe(0);
+        // The report names the narrowed scope so a --json consumer reads the
+        // filtered view off the envelope, not off every item happening to
+        // carry the mark.
+        expect(report.goodFirst).toBe(true);
+        expect(report.items.map(i => i.ref)).toEqual(['GitHub issue #9001', 'GitHub issue #9003']);
+        expect(report.requested).toBe(2);
+        expect(report.available).toBe(2);
+        expect(report.emitted).toBe(2);
+        expect(report.gap).toBe(0);
+        // Text mode names the filter once so "found 2 of 2" never reads as
+        // the whole supply the scan saw.
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        expect(await cmdFleetSupplyWork(['--contributor', '--good-first'], deps)).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('Only items labelled "good first issue" are listed');
+        expect(text).toContain('GitHub issue #9001');
+        expect(text).not.toContain('GitHub issue #9002');
+        expect(text).not.toContain('ROADMAP.md:4');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
