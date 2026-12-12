@@ -593,6 +593,10 @@ export async function cmdFleetRouterWeights(
   }
   const parsed = parseArgs(args);
   if (!parsed) {
+    // --json can sit after the flag that fails, so the usage refusal reads it
+    // off raw argv — the same rule the unfed/lane-starve report family
+    // follows. The report envelope is the one the sibling read reports emit.
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'router.weight-proposals.v1', readOnly: true, error: FLEET_ROUTER_WEIGHTS_USAGE.split('\n')[0] }));
     console.error(FLEET_ROUTER_WEIGHTS_USAGE);
     return 2;
   }
