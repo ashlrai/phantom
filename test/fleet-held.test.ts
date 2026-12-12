@@ -186,6 +186,8 @@ describe('phm fleet held', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdFleetHeld(['--help'])).toBe(0);
     expect(log.mock.calls[0]![0]).toMatch(/^Usage: phm fleet held /);
+    expect(await cmdFleetHeld(['--json', '--help'])).toBe(0);
+    expect(await cmdFleetHeld(['--kind', 'idle_lane', '--help'])).toBe(0);
     expect(await cmdFleetHeld(['--bad'])).toBe(2);
     expect(await cmdFleetHeld(['--json', '--json'])).toBe(2);
     expect(await cmdFleetHeld([], async () => { throw new Error('x'); })).toBe(1);

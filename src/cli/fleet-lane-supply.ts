@@ -9,7 +9,7 @@ export async function cmdFleetLaneSupply(
   args: string[],
   read: () => Promise<LaneSupplyReport> = async () => (await import('../core/fleet/lane-supply-read.js')).readLaneSupply(),
 ): Promise<number> {
-  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { console.log(HELP); return 0; }
+  if (args.includes('--help') || args.includes('-h')) { console.log(HELP); return 0; }
   if (args.some(a => a !== '--json') || args.length > 1) {
     // --json still answers with the report envelope — read off raw argv since
     // the failing token can precede the --json flag — so a --json consumer

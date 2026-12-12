@@ -33,6 +33,8 @@ it('offers read-only JSON and plain output through the fleet registry', async ()
   expect(await cmdFleetQueueAge(['--events', fixture])).toBe(0);
   expect(log).toHaveBeenCalledWith('ashlrai/phantom#1: creation to merge took 120s');
   expect(await cmdFleetQueueAge(['--help'])).toBe(0);
+  expect(await cmdFleetQueueAge(['--events', fixture, '--help'])).toBe(0);
+  expect(await cmdFleetQueueAge(['--help', '--json'])).toBe(0);
   expect(await cmdFleetQueueAge([])).toBe(2);
   expect(await cmdFleetQueueAge(['--events', fixture, '--json', '--json'])).toBe(2);
   // --json refusals and unreadable-events failures answer with the typed envelope on stdout.

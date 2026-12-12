@@ -316,6 +316,10 @@ describe('ashlr fleet starved', () => {
     const reader = vi.fn();
     expect(await cmdFleetStarved(['--help'], reader)).toBe(0);
     expect(await cmdFleetStarved(['-h'], reader)).toBe(0);
+    // --help/-h answer wherever they sit in argv — `--json --help` prints
+    // usage instead of the usage-error envelope.
+    expect(await cmdFleetStarved(['--json', '--help'], reader)).toBe(0);
+    expect(await cmdFleetStarved(['--help', '--json'], reader)).toBe(0);
     expect(log.mock.calls[0]![0]).toContain('Usage: ashlr fleet starved [--json]');
     expect(log.mock.calls[0]![0]).toContain('10 or more queued');
     expect(await cmdFleetStarved(['--json', '--json'], reader)).toBe(2);

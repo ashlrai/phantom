@@ -61,7 +61,7 @@ export async function cmdFleetIdleLanes(
   reader: IdleLaneReader = readBounded,
   now: number = Date.now(),
 ): Promise<number> {
-  if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
+  if (args.includes('--help') || args.includes('-h')) {
     console.log(usage);
     return 0;
   }

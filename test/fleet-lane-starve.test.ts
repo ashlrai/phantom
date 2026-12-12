@@ -1007,6 +1007,8 @@ describe('cmdFleetLaneStarve', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     expect((await run(['--bogus'])).code).toBe(2);
     expect((await run(['--help'])).code).toBe(0);
+    expect((await run(['--json', '--help'])).code).toBe(0);
+    expect((await run(['--help', '--json'])).code).toBe(0);
   });
   it('answers --json usage refusals with the report envelope on stdout', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);

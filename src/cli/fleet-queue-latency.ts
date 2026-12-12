@@ -17,7 +17,7 @@ export interface QueueLatencyDeps { gh?: CloudGh; now?: number; output?: (text: 
 
 export async function cmdFleetQueueLatency(args: string[], deps: QueueLatencyDeps = {}): Promise<number> {
   const output = deps.output ?? console.log;
-  if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { output(usage); return 0; }
+  if (args.includes('--help') || args.includes('-h')) { output(usage); return 0; }
   let path: string | undefined, json = false, live = false, recover = false, apply = false, repoList: string | undefined;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json' && !json) json = true;
