@@ -612,7 +612,9 @@ The renew watch keeps the claim, this node's session and the leader lease
 alive, but it is not a heartbeat: about five minutes after the last
 `phm node beat` the router stops offering the node new jobs even though its
 session and claim stay live — an empty `pull` then reports `heartbeatStale`
-and names the beat that restores it. A node that should keep taking work
+and names the beat that restores it (text prints the command; `--json`
+carries it as `next`, `--probe-auth` included on a `gh`-advertising node).
+A node that should keep taking work
 runs `phm node beat --watch` alongside `renew --watch` (or `join --watch`,
 which already beats); the renew watch alone is for working one claim at a
 time. `phm node plan`, `status` and `result` name the same recovery: when a

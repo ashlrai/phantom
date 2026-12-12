@@ -2606,6 +2606,21 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       out['next'] = `phm node renew --job ${claim.jobId} --node ${claim.nodeId} --session ${claim.session}`
         + ` --token ${claim.token} --leader-token ${claim.leaderToken}` + (hasWork ? ' --watch' : '');
     }
+    // An empty pull that finds the session live but the heartbeat stale is the
+    // one reply that names the problem (`heartbeatStale`) yet handed a --json
+    // consumer no runnable fix — join's `next`, pull's own success `next`,
+    // complete's and release's all name theirs. The restoring beat is the same
+    // command join prints and status/list's staleBeats name, --probe-auth
+    // included for a gh-advertising node: the reply's `caps` field carries the
+    // advertisement, the same signal join reads off its own reply. Stays in
+    // the CLI layer like the other `next` fields: runNodeFleet is shared with
+    // the SSH endpoint, where a pool worker beats on its own loop.
+    if (verb === 'pull' && out['pulled'] === false && out['heartbeatStale'] === true) {
+      const caps = out['caps'];
+      const advertisesGh = Array.isArray(caps) && caps.includes('gh');
+      const probe = advertisesGh ? ' --probe-auth' : '';
+      out['next'] = `phm node beat --node ${String(out['nodeId'])} --session ${String(out['session'])}${probe} --watch`;
+    }
     if (verb === 'enqueue' && out['enqueued'] === true) {
       try {
         const planned = runNodeFleet('plan', flags, drive, nodeAuthProbe, { rejoinWatch: true })['routes'] as RouteAssignment[] | undefined;
