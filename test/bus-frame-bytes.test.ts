@@ -26,11 +26,13 @@ import {
   SESSION_HANDOFF_FRAME_BEGIN, SESSION_HANDOFF_FRAME_END,
   TEAMMATE_ROSTER_FRAME_BEGIN, TEAMMATE_ROSTER_FRAME_END,
   TEAMMATE_TEXTS_FRAME_BEGIN, TEAMMATE_TEXTS_FRAME_END,
-  WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
+  WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORK_ITEM_STATE_FRAME_BEGIN, WORK_ITEM_STATE_FRAME_END,
+  WORK_ITEM_STATUS_FRAME_BEGIN, WORK_ITEM_STATUS_FRAME_END,
+  WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
   TRAIL_FRAME_BEGIN, TRAIL_FRAME_END,
   frameAgentChat, frameAgentMesh, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
   frameBusStatus, frameCommsArchive, frameCommsBusRead, frameCommsDrafts, frameCommsInbox, frameCommsLeaderNetwork, frameCommsRequests, frameCommsRuns, frameFleetBusHops, frameFleetClaimDrift, frameFleetEdges, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
-  frameFleetNeedsTriage, frameFleetWorkBoard, frameJobLog, frameLeaderInbox, frameMasonInboxRead, frameNeedsYouList,
+  frameFleetNeedsTriage, frameFleetWorkBoard, frameFleetWorkState, frameFleetWorkStatus, frameJobLog, frameLeaderInbox, frameMasonInboxRead, frameNeedsYouList,
   frameOutboundDraft, frameOutboundDraftList,
   frameOwnerThread, framePeerMail, framePhantomBot,
   framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan,
@@ -263,6 +265,17 @@ describe('bus frame UTF-8 byte budget', () => {
     ['fleet-edges', FLEET_EDGES_FRAME_BEGIN, FLEET_EDGES_FRAME_END,
       (text: string) => frameFleetEdges('codex',
         Array(200).fill(`${text} → agent:b: 3`))],
+    // 200 verdict rows — the same `<id> <state> as-of=… source=… missing=…`
+    // shape `fleet work-state` prints per evidence item.
+    ['work-item-state', WORK_ITEM_STATE_FRAME_BEGIN, WORK_ITEM_STATE_FRAME_END,
+      (text: string) => frameFleetWorkState('codex',
+        Array(200).fill(`RQ-X ${text} RECEIVED as-of=t source=s missing=${text}`))],
+    // The work-status read frames its single verdict line — 200 copies
+    // still exercise the same clip bound and honest omission count, under
+    // its own markers so a status block never passes for a state one.
+    ['work-item-status', WORK_ITEM_STATUS_FRAME_BEGIN, WORK_ITEM_STATUS_FRAME_END,
+      (text: string) => frameFleetWorkStatus('codex',
+        Array(200).fill(`VERIFIED · owner · as of t · source s · missing: ${text}`))],
   ] as const;
 
   function envelope(text: string): BusEnvelope {
