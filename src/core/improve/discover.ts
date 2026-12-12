@@ -4459,7 +4459,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AutomationGh } from '../automations/github.js';
-import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { loadConfigReadOnly } from '../config.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
@@ -4469,16 +4469,10 @@ import {
   outcomeLearningView,
   type ImprovementJob,
 } from '../routing/outcome-learning.js';
+import { readFleetOutcomeEvidence } from '../routing/fleet-outcome-evidence.js';
 import {
-  foldCrossReviewRejects,
-  foldEmptyTags,
-  foldMergeEvents,
-  foldMergeEventsCiFirstPass,
   readLedgerTail,
   readTerminationOutcomeRows,
-  ROUTER_CROSS_REVIEW_LEDGER_RELATIVE,
-  ROUTER_EMPTY_TAGS_LEDGER_RELATIVE,
-  ROUTER_MERGE_EVENTS_LEDGER_RELATIVE,
   ROUTER_OUTCOME_LEDGER_RELATIVE,
 } from '../router/outcomes.js';
 import { kindOf } from './outcomes.js';
@@ -4784,7 +4778,7 @@ import { toolCalledBacklogItems } from './tool-called-backlog.js';
 import { decisionBacklogItems } from './decision-backlog.js';
 import { sessionOutcomeBacklogItems } from './session-outcome-backlog.js';
 import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
-import { mergeBisectBacklogItems, MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from './merge-bisect-backlog.js';
+import { mergeBisectBacklogItems } from './merge-bisect-backlog.js';
 import { checkFlapBacklogItems } from './check-flap-backlog.js';
 import { proposalPrBacklogItems } from './proposal-pr-backlog.js';
 import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
@@ -11679,66 +11673,6 @@ async function readFleetLedgerText(opts: FleetLearningItemsOptions, home: string
   return tail.state === 'read' ? tail.text : null;
 }
 
-/**
- * Bounded tail of the merge-events ledger folded per PR — the same
- * foldMergeEvents output `phm fleet outcomes --merge-events` reads,
- * plus the resolved CI first-pass verdicts its ci-failure pattern
- * consumes (a cut tail withholds true verdicts, never guesses them).
- * Null when the file is missing or unreadable; the outcome fold then
- * runs on the jobs ledger's own evidence alone.
- */
-async function readFleetMergeQueue(opts: FleetLearningItemsOptions, home: string): Promise<{ mergeQueue: ReturnType<typeof foldMergeEvents>; ciFirstPass: ReturnType<typeof foldMergeEventsCiFirstPass> } | null> {
-  const path = opts.mergeEventsPath
-    ?? join(opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs'), ROUTER_MERGE_EVENTS_LEDGER_RELATIVE);
-  const tail = await readLedgerTail(path);
-  if (tail.state !== 'read') return null;
-  return {
-    mergeQueue: foldMergeEvents(tail.text),
-    ciFirstPass: foldMergeEventsCiFirstPass(tail.text, { truncated: tail.truncated, throughMs: Date.now() }),
-  };
-}
-
-/**
- * Standing breakage keys from the red-master incident journal — the same
- * bounded tail `mergeBisectBacklogItems` reads, folded to the
- * `owner/repo#n` culprit set `learnFleetOutcomes`'s breakage join consumes.
- * An empty set when the journal is missing or unreadable; the outcome fold
- * then runs without breakage evidence, exactly like `phm fleet outcomes`.
- */
-async function readFleetBreakageKeys(opts: FleetLearningItemsOptions, home: string): Promise<ReadonlySet<string>> {
-  const path = opts.redMasterPath
-    ?? join(opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs'), RED_MASTER_JOURNAL_RELATIVE);
-  const tail = await readLedgerTail(path, MERGE_BISECT_TAIL_BYTES);
-  return tail.state === 'read' ? redMasterBreakageKeys(tail.text) : new Set<string>();
-}
-
-/**
- * Per-job WHY tags folded from the empty-tags ledger — the same
- * foldEmptyTags map `phm fleet outcomes` joins. Null when the file is
- * missing or unreadable; the outcome fold then runs on the jobs ledger's
- * own evidence alone, exactly like the merge-queue join.
- */
-async function readFleetEmptyTags(opts: FleetLearningItemsOptions, home: string): Promise<ReadonlyMap<string, string> | null> {
-  const path = opts.emptyTagsPath
-    ?? join(opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs'), ROUTER_EMPTY_TAGS_LEDGER_RELATIVE);
-  const tail = await readLedgerTail(path);
-  return tail.state === 'read' ? foldEmptyTags(tail.text) : null;
-}
-
-/**
- * Per-PR newest cross-review reject stamps folded from the cross-review
- * verdict journal — the same foldCrossReviewRejects map `phm fleet
- * outcomes --cross-review` joins. Null when the file is missing or
- * unreadable; the outcome fold then runs without review evidence,
- * exactly like the merge-queue join. The journal lives under the ASHLR
- * home root, not the runs dir, so the default follows ashlrHome().
- */
-async function readFleetCrossReviewRejects(opts: FleetLearningItemsOptions): Promise<ReadonlyMap<string, number> | null> {
-  const path = opts.crossReviewPath ?? join(ashlrHome(), ROUTER_CROSS_REVIEW_LEDGER_RELATIVE);
-  const tail = await readLedgerTail(path);
-  return tail.state === 'read' ? foldCrossReviewRejects(tail.text) : null;
-}
-
 /** The repository name both vocabularies record: the last path segment, lowercased. */
 function fleetRepoName(repo: string): string {
   return (repo.split('/').pop() ?? repo).trim().toLowerCase();
@@ -11775,13 +11709,17 @@ export async function fleetLearningBacklogItems(opts: FleetLearningItemsOptions)
     const repo = opts.repo.trim();
     if (repo === '') return [];
     const home = opts.homeDir ?? homedir();
-    const [eventsText, ledgerText, mergeQueueEvidence, breakagePrKeys, emptyTags, reviewRejects] = await Promise.all([
+    const [eventsText, ledgerText, evidence] = await Promise.all([
       readFleetEventsText(opts, home),
       readFleetLedgerText(opts, home),
-      readFleetMergeQueue(opts, home),
-      readFleetBreakageKeys(opts, home),
-      readFleetEmptyTags(opts, home),
-      readFleetCrossReviewRejects(opts),
+      readFleetOutcomeEvidence({
+        runsDir: opts.runsDir,
+        homeDir: home,
+        mergeEventsPath: opts.mergeEventsPath,
+        redMasterPath: opts.redMasterPath,
+        emptyTagsPath: opts.emptyTagsPath,
+        crossReviewPath: opts.crossReviewPath,
+      }),
     ]);
     if (eventsText === null && ledgerText === null) return [];
     const now = opts.now ?? new Date();
@@ -11793,7 +11731,7 @@ export async function fleetLearningBacklogItems(opts: FleetLearningItemsOptions)
     const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs');
     const terminationRows = await readTerminationOutcomeRows(runsDir, ledgerText, now.getTime());
     const jobsText = terminationRows === null ? ledgerText : ledgerText === null ? terminationRows : `${terminationRows}\n${ledgerText}`;
-    const learning = learnFleetOutcomes(eventsText, jobsText, censor, readStandingRevertKeys(), mergeQueueEvidence?.mergeQueue, breakagePrKeys, emptyTags, reviewRejects, mergeQueueEvidence?.ciFirstPass);
+    const learning = learnFleetOutcomes(eventsText, jobsText, censor, readStandingRevertKeys(), evidence.mergeQueue, evidence.breakagePrKeys, evidence.emptyTags, evidence.reviewRejects, evidence.ciFirstPass);
     const limit = Math.max(1, Math.min(opts.limit ?? FLEET_LEARNING_MAX_ITEMS, FLEET_LEARNING_ITEM_HARD_MAX));
     const items: CloudBacklogItem[] = [];
     for (const job of outcomeLearningView(learning).improvementJobs) {

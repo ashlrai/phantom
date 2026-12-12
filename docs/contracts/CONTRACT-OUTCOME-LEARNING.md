@@ -113,10 +113,14 @@ resolved from `$ASHLR_HOME/improve/revert-outcomes.jsonl` — the detections
 `syncRevertOutcomes` pass append for merges only git history proves,
 which the jobs ledger and dispatch log never record. `learnFleetOutcomes`
 takes them as an optional fourth argument (`revertedPrKeys`,
-`owner/repo#n`); both CLI callers (`phm fleet outcomes`, `phm select`)
-resolve them through `readStandingRevertKeys`, which contributes an empty
-set unless the ledger reads whole — corrupt evidence never discounts a
-merge. A `MERGED` verdict whose own PR URL is claimed by exactly that job
+`owner/repo#n`); the CLI callers (`phm fleet outcomes`, `phm select`)
+and the fleet-learning/seat-evidence readers resolve them through
+`readStandingRevertKeys`, which contributes an empty set unless the
+ledger reads whole — corrupt evidence never discounts a
+merge. The fleet context pack resolves the same keys through its
+failure-safe wrapper and feeds them to both the merges section's
+`reverted` flag and this join, so a merge the pack marks reverted can
+never read as a clean ship in its own outcome fold. A `MERGED` verdict whose own PR URL is claimed by exactly that job
 (the same unambiguous-claim rule the router outcome fold applies) and
 whose key stands in the set resolves `reverted` instead of a held merge.
 Because the check reads the verdict row's own URL, a recut relaunch's
@@ -143,9 +147,10 @@ ledger's bounded tail by default (`--merge-events <file>` overrides) and
 passes the fold; `phm improve discover`'s fleet-learning backlog items read
 the same bounded tail (`mergeEventsPath` overrides the
 `<runsDir>/metrics/merge-events.jsonl` default) so the dirty/fixup
-improvement patterns reach the self-improvement backlog. `phm select` and
-the fleet context pack do not consume the friction fields and pass
-nothing.
+improvement patterns reach the self-improvement backlog. `phm select`
+does not consume the friction fields and passes nothing; the fleet
+context pack passes the same fold through the shared evidence reader
+(`readFleetOutcomeEvidence`) so its recurring-pattern digest sees them.
 
 A fourth evidence source joins the same way when the caller supplies the
 standing `owner/repo#n` keys of PRs a red-master incident recorded as the
@@ -173,8 +178,9 @@ breakage — and absent, empty or unmatched keys change nothing.
 (`--red-master <file>` overrides), `phm select` and
 `learned-seat-evidence` (the seat router's pooled penalty) read the same
 default path, and `phm improve discover`'s fleet-learning items read it
-through `redMasterPath`. The fleet context pack passes nothing — it
-consumes only the finished count.
+through `redMasterPath`. The fleet context pack passes the same keys
+through the shared evidence reader — its recurring-pattern digest, not
+the finished count, is what consumes them.
 
 A fifth evidence source joins the same way when the caller supplies the
 per-job WHY tags folded from `metrics/empty-tags.jsonl` —
@@ -195,9 +201,10 @@ tags set neither flag, and absent, empty or unmatched evidence changes
 nothing. `phm fleet outcomes` reads the ledger's bounded tail by
 default, and `phm improve discover`'s fleet-learning items read it
 through `emptyTagsPath` so the `pool-cap` pattern reaches the
-self-improvement backlog. `phm select`, `learned-seat-evidence` and the
-fleet context pack pass nothing — the tag only feeds named-cause counts
-and the pattern view, never the pooled seat score.
+self-improvement backlog. `phm select` and `learned-seat-evidence`
+pass nothing — the tag only feeds named-cause counts and the pattern
+view, never the pooled seat score; the fleet context pack passes it
+through the shared reader for the same pattern view.
 
 A sixth evidence source joins the same way when the caller supplies the
 per-PR newest cross-review reject stamps `foldCrossReviewRejects`
@@ -222,9 +229,11 @@ the reverted join already names. `reviewRejectRate` reports the count
 over the cell's attempts. `phm fleet outcomes` reads the journal's
 bounded tail by default (`--cross-review <file>` overrides) and
 `phm improve discover`'s fleet-learning items read the same default
-(`crossReviewPath` overrides); `phm select`, `learned-seat-evidence`
-and the fleet context pack pass nothing — the count feeds named-cause
-evidence and the pattern view, never the pooled seat score.
+(`crossReviewPath` overrides); `phm select` and
+`learned-seat-evidence` pass nothing — the count feeds named-cause
+evidence and the pattern view, never the pooled seat score; the fleet
+context pack passes it through the shared reader for the same pattern
+view.
 
 A seventh evidence source joins the same way when the caller supplies
 the per-PR resolved CI first-pass verdicts
@@ -252,9 +261,10 @@ pull requests keep going red in CI surfaces as named work even when
 every affected attempt still reads merged. `phm fleet outcomes` and
 `phm improve discover`'s fleet-learning items build the map from the
 same bounded merge-events tail they already read (`--merge-events`
-overrides the path); `phm select`, `learned-seat-evidence` and the
-fleet context pack pass nothing — the tallies feed named-cause
-evidence and the pattern view, never the pooled seat score.
+overrides the path); `phm select` and `learned-seat-evidence` pass
+nothing — the tallies feed named-cause evidence and the pattern view,
+never the pooled seat score; the fleet context pack passes them
+through the shared reader for the same pattern view.
 
 An eighth evidence source joins without any caller argument — the jobs
 ledger's own provider-wall receipts are rows of the same text
@@ -485,11 +495,25 @@ module does not enqueue them, spend, or merge.
 `phm fleet outcomes` and `phm fleet outcomes route` print the view. `--json`
 is the same object the desktop imports from
 `desktop/outcome-learning-view.ts`. The fleet context pack
-(`phm fleet context-pack build`) folds the same two sources through
-`learnFleetOutcomes` for its `finished` count — the dispatch log alone
-carries no stamped outcome lines, so the jobs-ledger tail is what makes the
-count real; a missing or unreadable ledger degrades to dispatch-log
-evidence and `sources.metrics` reports the ledger's health. Its `merges`
+(`phm fleet context-pack build`) folds the same sources through
+`learnFleetOutcomes` — the dispatch log plus the jobs-ledger tail (the
+dispatch log alone carries no stamped outcome lines, so the ledger is
+what makes the count real; a missing or unreadable ledger degrades to
+dispatch-log evidence and `sources.metrics` reports the ledger's
+health), the standing revert keys its merges section already resolves,
+and the same side-ledger evidence bundle `phm fleet outcomes` and
+`phm improve discover` read through the shared
+`readFleetOutcomeEvidence` helper (merge-queue friction and CI
+first-pass verdicts, red-master breakage keys, empty-tag WHY tags and
+cross-review rejects — each degrading to absent evidence independently,
+never a failed pack). Its fleet row reports the fold's `finished`
+count and a bounded `patterns` digest: up to three of the view's
+improvement jobs — the recurring failure patterns the fleet's own
+recorded evidence keeps producing — with patterns recorded on the
+pack's own lane leading and the view's severity order filling the
+rest. Each pattern row names `pattern`, `resource`, `model`, `repo`,
+`jobType` and `attempts` (the recurrence count); rates stay with
+`phm fleet outcomes`, whose units differ per pattern. Its `merges`
 section reads the same ledger tail for MERGED verdicts (reconciler terminal
 rows and the merged/outcome dialects, newest first, one row per job with
 job, PR, repo, lane and stamp) ahead of any stamped merge lines still

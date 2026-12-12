@@ -70,3 +70,68 @@ it('still folds stamped dispatch-log outcomes and degrades honestly without the 
   expect(row['finished']).toBe(1);
   expect((row['sources'] as Record<string, unknown>)['metrics']).toBe('missing');
 });
+
+// Three merged jobs on one cell whose own PRs each broke the default
+// branch — the red-master journal's standing culprit keys are the only
+// breakage evidence, so the pattern exists only when the pack feeds the
+// same side-ledger bundle `phm fleet outcomes` reads.
+const breakageLedger = (): string =>
+  [1, 2, 3].flatMap((n) => [
+    row({ event: 'launch', job: `B-${n}`, repo: 'phantom', lane: 'claude', tier: 'work', model: 'sonnet', ts: '2026-11-01T04:00:00+00:00' }),
+    row({ event: 'finish', job: `B-${n}`, lane: 'claude', tokens_total: 900, wall_s: 400, ts: '2026-11-01T04:30:00+00:00' }),
+    row({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: `B-${n}`, prUrl: `https://github.com/ashlrai/phantom/pull/${300 + n}`, outcome: 'MERGED', mergedAt: '2026-11-01T05:00:00+00:00', ts: '2026-11-01T05:01:00+00:00' }),
+  ]).join('\n') + '\n';
+const redMaster = (): string =>
+  [301, 302, 303].map((pr) => row({
+    detected_et: '2026-11-01 01:00:00 EST', culprit_sha: null, culprit_pr: pr,
+    fix_pr: null, fixed_et: null, minutes_to_fix: null,
+  })).join('\n') + '\n';
+// Three closed-unmerged jobs on a second lane — a low-merge cell whose
+// pattern is milder than breakage, so lane-familiar ordering is observable.
+const closedLedger = (): string =>
+  [1, 2, 3].flatMap((n) => [
+    row({ event: 'launch', job: `C-${n}`, repo: 'phantom', lane: 'claude', tier: 'work', model: 'haiku', ts: '2026-11-01T06:00:00+00:00' }),
+    row({ event: 'finish', job: `C-${n}`, lane: 'claude', tokens_total: 500, wall_s: 200, ts: '2026-11-01T06:20:00+00:00' }),
+    row({ event: 'publish', source: 'metrics-outcomes-reconciler', jobId: `C-${n}`, prUrl: `https://github.com/ashlrai/phantom/pull/${400 + n}`, outcome: 'CLOSED', closedAt: '2026-11-01T07:00:00+00:00', ts: '2026-11-01T07:01:00+00:00' }),
+  ]).join('\n') + '\n';
+interface PackPattern { pattern: string; resource: string; model: string; repo: string; jobType: string; attempts: number }
+const patterns = async (): Promise<PackPattern[]> => {
+  const pack = JSON.parse(await buildContextPack(options())) as Pack;
+  const found: unknown = pack.sections.find(section => section.name === 'fleet')!.rows[0]!['patterns'];
+  return Array.isArray(found) ? found as PackPattern[] : [];
+};
+
+it('reports no recurring patterns when the bounded window holds none', async () => {
+  expect(await patterns()).toEqual([]);
+});
+
+it('surfaces the breakage pattern the red-master evidence alone produces', async () => {
+  await writeFile(join(root, 'metrics', 'jobs.jsonl'), breakageLedger());
+  await writeFile(join(root, 'metrics', 'red-master.jsonl'), redMaster());
+  const found = await patterns();
+  expect(found.map((p) => p.pattern)).toContain('breakage');
+  expect(found.find((p) => p.pattern === 'breakage')).toMatchObject({
+    resource: 'claude', model: 'sonnet', repo: 'phantom', jobType: 'work', attempts: 3,
+  });
+});
+
+it('stays silent on breakage when the red-master journal is absent', async () => {
+  await writeFile(join(root, 'metrics', 'jobs.jsonl'), breakageLedger());
+  const found = await patterns();
+  // Three clean held merges are not a failure pattern — without the
+  // red-master evidence the same ledger records no recurring problem.
+  expect(found).toEqual([]);
+});
+
+it('leads with the pack lane\'s own recurring patterns before fleet-wide ones', async () => {
+  const devinBreakage = breakageLedger()
+    .replaceAll('"lane":"claude"', '"lane":"devin"')
+    .replaceAll('"model":"sonnet"', '"model":"swe-2-flash"');
+  await writeFile(join(root, 'metrics', 'jobs.jsonl'), `${devinBreakage}${closedLedger()}`);
+  await writeFile(join(root, 'metrics', 'red-master.jsonl'), redMaster());
+  const found = await patterns();
+  // claude's low-merge is milder than devin's breakage, yet the pack's
+  // own lane warns first — then severity order fills the remaining slots.
+  expect(found[0]).toMatchObject({ pattern: 'low-merge', resource: 'claude', model: 'haiku', attempts: 3 });
+  expect(found.map((p) => p.pattern)).toContain('breakage');
+});

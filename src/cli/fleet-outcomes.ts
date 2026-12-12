@@ -14,10 +14,9 @@ import {
   type OutcomeLearningView,
   type ResourceOffer,
 } from '../core/routing/outcome-learning.js';
-import { ashlrHome } from '../core/cloud/store.js';
 import { readStandingRevertKeys } from '../core/improve/revert-ledger.js';
-import { MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../core/improve/merge-bisect-backlog.js';
-import { foldCrossReviewRejects, foldEmptyTags, foldMergeEvents, foldMergeEventsCiFirstPass, readLedgerTail, readTerminationOutcomeRows, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE, ROUTER_EMPTY_TAGS_LEDGER_RELATIVE, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../core/router/outcomes.js';
+import { readFleetOutcomeEvidence } from '../core/routing/fleet-outcome-evidence.js';
+import { readLedgerTail, readTerminationOutcomeRows, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../core/router/outcomes.js';
 
 const usage = `Usage: phm fleet outcomes --lane <lane|all> [--hours 24] [--json]
        phm fleet outcomes [--events <file>] [--ledger <file>] [--merge-events <file>] [--red-master <file>] [--cross-review <file>] [--json]
@@ -75,63 +74,10 @@ function defaultJobsLedger(): string {
   return join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE);
 }
 
-function defaultMergeEvents(): string {
-  const runsDir = process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
-  return join(runsDir, ROUTER_MERGE_EVENTS_LEDGER_RELATIVE);
-}
-
-function defaultRedMaster(): string {
-  const runsDir = process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
-  return join(runsDir, RED_MASTER_JOURNAL_RELATIVE);
-}
-
-function defaultEmptyTags(): string {
-  const runsDir = process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
-  return join(runsDir, ROUTER_EMPTY_TAGS_LEDGER_RELATIVE);
-}
-
 /** Bounded tail of the jobs ledger; null when the file is missing or unreadable. */
 async function readJobsLedger(path: string | undefined): Promise<string | null> {
   const tail = await readLedgerTail(path ?? defaultJobsLedger());
   return tail.state === 'read' ? tail.text : null;
-}
-
-/**
- * Bounded tail of the merge-events ledger folded per PR — the friction
- * map the dirty/fixup patterns read plus the resolved CI first-pass
- * verdicts the ci-failure pattern reads, both under the same
- * foldMergeEvents family rules (a cut tail withholds true verdicts,
- * never guesses them). Null when unreadable.
- */
-async function readMergeQueue(path: string | undefined): Promise<{ mergeQueue: ReturnType<typeof foldMergeEvents>; ciFirstPass: ReturnType<typeof foldMergeEventsCiFirstPass> } | null> {
-  const tail = await readLedgerTail(path ?? defaultMergeEvents());
-  if (tail.state !== 'read') return null;
-  return {
-    mergeQueue: foldMergeEvents(tail.text),
-    ciFirstPass: foldMergeEventsCiFirstPass(tail.text, { truncated: tail.truncated, throughMs: Date.now() }),
-  };
-}
-
-/** Standing breakage keys from the red-master journal's bounded tail; empty when unreadable. */
-async function readBreakageKeys(path: string | undefined): Promise<ReadonlySet<string>> {
-  const tail = await readLedgerTail(path ?? defaultRedMaster(), MERGE_BISECT_TAIL_BYTES);
-  return tail.state === 'read' ? redMasterBreakageKeys(tail.text) : new Set<string>();
-}
-
-/** Per-job WHY tags from the empty-tags ledger's bounded tail; null when unreadable. */
-async function readEmptyTags(): Promise<ReadonlyMap<string, string> | null> {
-  const tail = await readLedgerTail(defaultEmptyTags());
-  return tail.state === 'read' ? foldEmptyTags(tail.text) : null;
-}
-
-function defaultCrossReview(): string {
-  return join(ashlrHome(), ROUTER_CROSS_REVIEW_LEDGER_RELATIVE);
-}
-
-/** Per-PR newest cross-review reject stamps from the verdict journal's bounded tail; null when unreadable. */
-async function readCrossReviewRejects(path: string | undefined): Promise<ReadonlyMap<string, number> | null> {
-  const tail = await readLedgerTail(path ?? defaultCrossReview());
-  return tail.state === 'read' ? foldCrossReviewRejects(tail.text) : null;
 }
 
 function isOffer(value: unknown): value is ResourceOffer {
@@ -277,8 +223,9 @@ export async function cmdFleetOutcomes(args: string[]): Promise<number> {
     process.stderr.write(`${usage}\n`);
     return 2;
   }
-  const [text, ledger, mergeQueueEvidence, breakagePrKeys, emptyTags, reviewRejects] = await Promise.all([
-    readEvents(parsed.events), readJobsLedger(parsed.ledger), readMergeQueue(parsed.mergeEvents), readBreakageKeys(parsed.redMaster), readEmptyTags(), readCrossReviewRejects(parsed.crossReview),
+  const [text, ledger, evidence] = await Promise.all([
+    readEvents(parsed.events), readJobsLedger(parsed.ledger),
+    readFleetOutcomeEvidence({ mergeEventsPath: parsed.mergeEvents, redMasterPath: parsed.redMaster, crossReviewPath: parsed.crossReview }),
   ]);
   if (text === null && ledger === null) {
     const empty = payload({ schema: 'routing.outcome-learning.v1', finished: 0, malformed: 0, cells: [], improvementJobs: [] }, null);
@@ -294,7 +241,7 @@ export async function cmdFleetOutcomes(args: string[]): Promise<number> {
   const terminationRows = await readTerminationOutcomeRows(runsDir, ledger, Date.now());
   const jobsText = terminationRows === null ? ledger : ledger === null ? terminationRows : `${terminationRows}\n${ledger}`;
   const { loadConfigReadOnly } = await import('../core/config.js');
-  const learning = learnFleetOutcomes(text, jobsText, censorFromConfig(loadConfigReadOnly().router, Date.now()), readStandingRevertKeys(), mergeQueueEvidence?.mergeQueue, breakagePrKeys, emptyTags, reviewRejects, mergeQueueEvidence?.ciFirstPass);
+  const learning = learnFleetOutcomes(text, jobsText, censorFromConfig(loadConfigReadOnly().router, Date.now()), readStandingRevertKeys(), evidence.mergeQueue, evidence.breakagePrKeys, evidence.emptyTags, evidence.reviewRejects, evidence.ciFirstPass);
   const view = outcomeLearningView(learning);
   let route: LearnedRoute | null = null;
   if (parsed.mode === 'route') {

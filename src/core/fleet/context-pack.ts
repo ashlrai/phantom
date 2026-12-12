@@ -7,7 +7,8 @@ import { readFleetRunsDirState } from './runs-dir-state.js';
 import { dispatchEventsCandidates } from './dispatch-events-path.js';
 import { sanitizePublicJson } from '../util/public-json.js';
 import { scrubSecrets } from '../util/scrub.js';
-import { learnFleetOutcomes, outcomeLearningView } from '../routing/outcome-learning.js';
+import { learnFleetOutcomes, outcomeLearningView, type ImprovementJob } from '../routing/outcome-learning.js';
+import { readFleetOutcomeEvidence } from '../routing/fleet-outcome-evidence.js';
 import { readLedgerTail, readTerminationOutcomeRows, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { ledgerPhase, ledgerPrUrl, ledgerLane } from './empty-cause.js';
 import { isNodePoolLedgerRow, ledgerEventTs, ledgerJobId, ledgerLifecycleEvent, ledgerOutcomeState } from './jobs-ledger-dialect.js';
@@ -107,6 +108,35 @@ function standingRevertKeysSafe(): ReadonlySet<string> {
   }
 }
 
+/** Most recurring outcome patterns one pack carries — enough to warn, never a report. */
+const PACK_PATTERN_LIMIT = 3;
+
+/**
+ * The fleet section's bounded digest of the outcome fold's improvement
+ * jobs — the recurring failure patterns the fleet's own recorded
+ * evidence keeps producing (reverts, breakages, review rejects, first-pass
+ * CI failures, dead launches, ...). Patterns recorded on the pack's own
+ * lane lead, the view's severity order filling the rest, so the agent
+ * about to run there sees the warnings its lane earned first. Each row
+ * names the pattern and the cell it recurs on — attempts is the
+ * recurrence count, never a rate: pattern rates carry pattern-specific
+ * units (a failure share versus mean merge minutes) that one field
+ * cannot honestly flatten, and `phm fleet outcomes` prints them.
+ */
+function packOutcomePatterns(jobs: readonly ImprovementJob[], lane: string): Record<string, unknown>[] {
+  const own = jobs.filter((job) => job.resource === lane);
+  const ownSet = new Set(own);
+  const rest = jobs.filter((job) => !ownSet.has(job));
+  return [...own, ...rest].slice(0, PACK_PATTERN_LIMIT).map((job) => ({
+    pattern: job.pattern,
+    resource: job.resource,
+    model: job.model,
+    repo: job.repo,
+    jobType: job.jobType,
+    attempts: job.attempts,
+  }));
+}
+
 /**
  * Newest-first MERGED verdicts from the jobs-ledger tail, one row per job.
  * The reconciler's terminal rows are the merge evidence dispatch-events.log
@@ -192,10 +222,17 @@ export async function buildContextPack(options: ContextPackOptions): Promise<str
     throw new Error('Use safe job/lane IDs, --max-tokens 256..2000, and --merges 0..100.');
   }
   const now = (options.now ?? Date.now)();
-  const [state, events, ledger] = await Promise.all([
+  const [state, events, ledger, outcomeEvidence] = await Promise.all([
     readFleetRunsDirState({ runsDir, now: () => now }),
     eventsFile(runsDir),
     jobsLedgerTail(runsDir),
+    // The same optional side-ledger evidence every sibling outcome
+    // consumer feeds — merge-queue friction and CI first-pass verdicts,
+    // red-master breakage keys, empty-tag WHY tags and cross-review
+    // rejects — so the recurring patterns below see the full recorded
+    // picture `phm fleet outcomes` and `phm improve discover` fold. Any
+    // read failure degrades to absent evidence, never a failed pack.
+    readFleetOutcomeEvidence({ runsDir, nowMs: now }).catch(() => null),
   ]);
   if (state.sources.status !== 'healthy') throw new Error('Fleet status missing or unreadable. Restore queue/status.json and retry.');
   if (inspectBusInbox(options).source !== 'available') throw new Error('Bus missing or unreadable. Restore private bus storage and retry.');
@@ -237,8 +274,9 @@ export async function buildContextPack(options: ContextPackOptions): Promise<str
   // verdict's stamp, or a standing improve/revert-outcomes.jsonl key claimed
   // by exactly that job — so a reverted merge never reads as landed work.
   const ledgerSource = join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE);
+  const standingRevertKeys = standingRevertKeysSafe();
   const mergeRows = [
-    ...recentLedgerMerges(ledger, count, standingRevertKeysSafe()).map(({ at, row, reverted }) => ({
+    ...recentLedgerMerges(ledger, count, standingRevertKeys).map(({ at, row, reverted }) => ({
       source: ledgerSource,
       job: ledgerJobId(row),
       pr: ledgerPrUrl(row),
@@ -255,10 +293,27 @@ export async function buildContextPack(options: ContextPackOptions): Promise<str
   // pipeline still counts as a finished attempt here.
   const terminationRows = await readTerminationOutcomeRows(runsDir, ledger, Date.now());
   const jobsText = terminationRows === null ? ledger : ledger === null ? terminationRows : `${terminationRows}\n${ledger}`;
-  const learning = outcomeLearningView(learnFleetOutcomes(events.text, jobsText));
+  // The fold gets the same evidence bundle its siblings pass — the
+  // standing revert keys this pack already resolves for the merges
+  // section, plus the side-ledger maps — so a merged-then-reverted job
+  // cannot read as a clean ship here while the merges rows mark it
+  // reverted, and the improvement patterns see every recorded failure
+  // class. The pack never passed a censor: finished stays the raw
+  // resolved-attempt count it has always reported.
+  const learning = outcomeLearningView(learnFleetOutcomes(
+    events.text,
+    jobsText,
+    undefined,
+    standingRevertKeys,
+    outcomeEvidence?.mergeQueue,
+    outcomeEvidence?.breakagePrKeys,
+    outcomeEvidence?.emptyTags,
+    outcomeEvidence?.reviewRejects,
+    outcomeEvidence?.ciFirstPass,
+  ));
   const pins = pinnedContextRows(10, { home: options.home });
   const json = compactContext(job, lane, [
-    { name: 'fleet', rows: [{ lastTick: state.lastTick, sources: state.sources, paused: state.paused, lanes: state.lanes.sort((a, b) => a.lane.localeCompare(b.lane)).map(({ lane, running, target, queued, held }) => ({ lane, running, target, queued, held })), finished: learning.finished }] },
+    { name: 'fleet', rows: [{ lastTick: state.lastTick, sources: state.sources, paused: state.paused, lanes: state.lanes.sort((a, b) => a.lane.localeCompare(b.lane)).map(({ lane, running, target, queued, held }) => ({ lane, running, target, queued, held })), finished: learning.finished, patterns: packOutcomePatterns(learning.improvementJobs, lane) }] },
     { name: 'blockers', rows: [...state.lanes.filter(row => row.held).map(row => ({ lane: row.lane, reason: row.heldReason })),
       ...threads.filter(row => row.body && typeof row.body === 'object' && !Array.isArray(row.body) && row.body['status'] === 'blocked' &&
         !projectBusThread(rows, row.id).some(reply => reply.cursor > row.cursor && reply.envelope.body && typeof reply.envelope.body === 'object' && !Array.isArray(reply.envelope.body) &&
