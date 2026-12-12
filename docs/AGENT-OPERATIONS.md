@@ -1298,8 +1298,11 @@ standing enrolled checkouts (the enrollment registry's repos, scanned in
 the budget the active set leaves and rotated across passes so every
 enrolled repo is covered over time), it lists
 recently-merged PRs whose head is not `codex-bridge/*` and whose author is not
-the fleet App, joins each `owner/name#N` against the standing revert ledger
-(`improve/revert-outcomes.jsonl`), and rolls up per-author and per-agent
+the fleet App, joins each `owner/name#N` against the standing revert set (the
+`improve/revert-outcomes.jsonl` scan journal plus the authority ledger's
+chain-verified `merge:landed`/`revert:landed` landing evidence — the join a
+community PR carries when it lands and is reverted through the sanctioned
+pipeline), and rolls up per-author and per-agent
 merged counts split by revert verdict — `reverted`, `kept` (a 'no'
 standing verdict) and `unknown` (the ledger could not support a verdict,
 never counted as kept; `reverted + kept + unknown === prs`). `--author`
@@ -1344,7 +1347,9 @@ recorded merge size — `additions`, `deletions` and `changedFiles`,
 frozen at merge; `null` when gh returned no parseable triple, an honest
 unknown distinct from a real empty diff). An
 unreadable revert ledger
-marks every verdict `unknown`, never "not reverted"; a missing `gh` reports
+keeps every verdict without positive authority-ledger evidence `unknown`,
+never "not reverted" (a chain-verified `revert:landed` record still reports
+`yes` — recorded evidence is not a guess); a missing `gh` reports
 `sourceState: 'missing'`. Read-only — `gh pr list`, bounded `gh pr view`
 and the local ledger
 only; see
