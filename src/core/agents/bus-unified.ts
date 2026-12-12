@@ -2562,6 +2562,24 @@ export function listBusChannels(agent: string | undefined, options: UnifiedBusOp
     ...(containsNeedle === undefined ? {} : { contains: containsNeedle }) };
 }
 
+/**
+ * The shared human rendering of an `ok` `listBusChannels` page — one
+ * `#<name>  members=…  createdBy=…  createdAt=…` row per channel in the
+ * read's name order, then the `channels=… source=… agent=… contains=…`
+ * footer that keeps a verified-missing registry (`source: 'missing'`),
+ * the resolved-handle narrow and the applied needle honest inside the
+ * same text — an empty roster still prints its footer, never a blank
+ * page. `agents bus channel list`, `phm fleet channel-list` and both
+ * `--frame <cli>` wrappers print this same list, so the spellings can
+ * never disagree.
+ */
+export function formatBusChannelList(result: Extract<ChannelList, { status: 'ok' }>): string[] {
+  return [
+    ...result.channels.map(c => `#${c.name}  members=${c.members.join(',') || '-'}  createdBy=${c.createdBy}  createdAt=${new Date(c.createdAt).toISOString()}`),
+    `channels=${result.channels.length} source=${result.source}${result.agent === null ? '' : ` agent=${result.agent}`}${result.contains === undefined ? '' : ` contains=${result.contains}`}`,
+  ];
+}
+
 export interface ChannelReadMessage {
   cursor: number;
   receivedAt: number;
