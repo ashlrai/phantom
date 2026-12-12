@@ -4893,7 +4893,8 @@ mine`'s trail section and the unified inbox trail source resolve, a
 host-enrolled store the bus `root` override never relocates — holding
 the environment claims (`repo:`/`path:`/`queue:`/`pr:` keys) an agent
 holds or abandoned that `phm trail` verbs write and `work mine`'s trail
-section, the unified inbox trail source and `phm trail list` read, the
+section, the unified inbox trail source, `phm trail list` and its fleet
+spelling `phm fleet trail` read, the
 stalled-work pickup surface the probe used to leave unreported so a
 sick claims dir left status green while those reads reported
 unavailable. The probe runs the same `readTrailClaims` scan those

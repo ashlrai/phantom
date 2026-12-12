@@ -118,6 +118,10 @@ const READ_ONLY_HELPERS = new Set([
   // (bus-v2-schema, bus-work-feed-read) — they compute a verdict, never mutate.
   'parseClaimKey', 'claimKeysOverlap', 'busBodyClaimKeyMatch', 'claimKeyRepoMatch',
   'busBodyClaimKeys',
+  // Stigmergy trail read + renderers (trail-claims-list, bus-cli-adapters):
+  // the filtered marker scan and its text/frame projections only read.
+  'listTrailClaimsFiltered', 'formatTrailClaimsListText', 'formatTrailClaimRow',
+  'frameTrailClaims',
   // Read-prefixed store/ledger readers: the read* prefix is the read contract.
   'readClaims', 'readClaimsState', 'readSlackTraceClaims', 'readSlackTraceClaimsState',
   'readClaimedTsv', 'readQueuedClaims', 'readQueuedPathClaims', 'readReadyRetryBlocks',
