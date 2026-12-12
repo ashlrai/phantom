@@ -247,6 +247,84 @@ describe('deriveTuning', () => {
     expect(hit).toBeDefined();
   });
 
+  it('flags a per-swarm cost regression vs the prior snapshot', () => {
+    const r = baseReport({
+      swarmsAnalyzed: 6,
+      delta: {
+        previousAt: '2026-05-27T00:00:00.000Z',
+        effectivenessPct: 0,
+        costPct: 80,
+        localSharePct: 0,
+        headline: 'cost up',
+      },
+    });
+    const hit = deriveTuning(r).find((t) => t.key === 'policy.cost-regression');
+    expect(hit).toBeDefined();
+  });
+
+  it('does not flag a mild cost move or a cost drop', () => {
+    for (const costPct of [10, -40]) {
+      const r = baseReport({
+        swarmsAnalyzed: 6,
+        delta: {
+          previousAt: '2026-05-27T00:00:00.000Z',
+          effectivenessPct: 0,
+          costPct,
+          localSharePct: 0,
+          headline: 'cost move',
+        },
+      });
+      expect(deriveTuning(r).find((t) => t.key === 'policy.cost-regression')).toBeUndefined();
+    }
+  });
+
+  it('flags a local-share regression vs the prior snapshot', () => {
+    const r = baseReport({
+      swarmsAnalyzed: 6,
+      delta: {
+        previousAt: '2026-05-27T00:00:00.000Z',
+        effectivenessPct: 0,
+        costPct: 0,
+        localSharePct: -25,
+        headline: 'local share down',
+      },
+    });
+    const hit = deriveTuning(r).find((t) => t.key === 'policy.local-share-regression');
+    expect(hit).toBeDefined();
+  });
+
+  it('does not flag a local-share gain or a sub-threshold dip', () => {
+    for (const localSharePct of [15, -4]) {
+      const r = baseReport({
+        swarmsAnalyzed: 6,
+        delta: {
+          previousAt: '2026-05-27T00:00:00.000Z',
+          effectivenessPct: 0,
+          costPct: 0,
+          localSharePct,
+          headline: 'local share move',
+        },
+      });
+      expect(deriveTuning(r).find((t) => t.key === 'policy.local-share-regression')).toBeUndefined();
+    }
+  });
+
+  it('stays quiet on cost/local-share regressions below the sample floor', () => {
+    const r = baseReport({
+      swarmsAnalyzed: 2,
+      delta: {
+        previousAt: '2026-05-27T00:00:00.000Z',
+        effectivenessPct: 0,
+        costPct: 200,
+        localSharePct: -50,
+        headline: 'big moves, tiny sample',
+      },
+    });
+    const keys = deriveTuning(r).map((t) => t.key);
+    expect(keys).not.toContain('policy.cost-regression');
+    expect(keys).not.toContain('policy.local-share-regression');
+  });
+
   it('is deterministic: identical reports produce identical output', () => {
     const r = richReport();
     expect(deriveTuning(r)).toEqual(deriveTuning(r));
