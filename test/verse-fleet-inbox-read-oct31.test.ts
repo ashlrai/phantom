@@ -32,11 +32,12 @@ describe('inbox read query and projection', () => {
       .toEqual({ limit: 50, source: null, contains: 'ship it', priority: 'P1',
         after: { seconds: Date.parse('2026-10-31T04:12:00Z') / 1000, fraction: '' },
         before: { seconds: Date.parse('2026-10-31T04:17:00Z') / 1000, fraction: '5' } });
+    expect(parseInboxReadQuery('id=slack-abc123')).toEqual({ limit: 50, source: null, id: 'slack-abc123' });
   });
   it.each(['limit=0', 'limit=201', 'limit=abc', 'limit=1.5', 'limit=', 'limit=1&limit=2', 'source=', 'source=a%2Fb', 'source=' + 'x'.repeat(41), 'other=x',
     'contains=%20%20', 'contains=' + 'x'.repeat(513), 'priority=P4', 'priority=p1', 'priority=',
     'after=not-a-date', 'after=2026-13-40T99:99:99Z', 'before=2026-10-31', 'after=2026-10-31T04:17:00Z&before=2026-10-31T04:12:00Z',
-    'after=2026-10-31T04:12:00Z&after=2026-10-31T04:13:00Z'])('rejects %s', search => {
+    'after=2026-10-31T04:12:00Z&after=2026-10-31T04:13:00Z', 'id=', 'id=a%20b', 'id=' + 'x'.repeat(129)])('rejects %s', search => {
     expect(parseInboxReadQuery(search)).toHaveProperty('error');
   });
   it('validates, filters, limits, reverses and projects only declared fields', () => {
@@ -57,6 +58,16 @@ describe('inbox read query and projection', () => {
       { ...entry('near', 'phone-extra (phone-2)'), channel: 'phone-extra', id: 'phone-2' },
     ] }, { limit: 50, source: 'PHONE' });
     expect(result?.entries).toEqual([entry('valid', 'phone (phone-1)')]);
+  });
+  it('keeps only the entry whose own id strictly equals the filter', () => {
+    const result = projectInboxRead({ sourceState: 'healthy', entries: [
+      { ...entry('newest'), channel: 'slack', id: 'slack-aaa', source: 'slack (slack-aaa)' },
+      { ...entry('middle'), channel: 'imessage', id: 'imsg-bbb', source: 'imessage (imsg-bbb)' },
+      entry('oldest'),
+    ] }, { limit: 50, source: null, id: 'imsg-bbb' });
+    expect(result?.entries).toEqual([{ ...entry('middle'), source: 'imessage (imsg-bbb)' }]);
+    // An id no entry owns — and entries carrying none — is an honest empty page.
+    expect(projectInboxRead({ sourceState: 'healthy', entries: [entry('only')] }, { limit: 50, source: null, id: 'missing' })?.entries).toEqual([]);
   });
   it('applies the contains, priority and exclusive window filters before limiting', () => {
     const parsed = parseInboxReadQuery('source=mobile&priority=P0&contains=match&after=2026-10-31T04:12:00Z&before=2026-10-31T04:17:00Z&limit=5');

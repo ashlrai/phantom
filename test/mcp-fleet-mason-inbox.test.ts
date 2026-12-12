@@ -154,6 +154,8 @@ describe('fleet_mason_inbox MCP tool', () => {
       .toMatchObject({ type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] });
     expect(tool?.inputSchema.properties?.['after']).toMatchObject({ type: 'string' });
     expect(tool?.inputSchema.properties?.['before']).toMatchObject({ type: 'string' });
+    expect(tool?.inputSchema.properties?.['id'])
+      .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
   });
 
   it.each([
@@ -161,6 +163,7 @@ describe('fleet_mason_inbox MCP tool', () => {
     [{ limit: 0 }], [{ limit: 201 }], [{ limit: '5' }], [{ limit: null }],
     [{ source: 'has/slash' }], [{ contains: '' }], [{ contains: '   ' }], [{ contains: 'x'.repeat(513) }],
     [{ priority: 'P9' }], [{ priority: 'p0' }], [{ after: 'never' }], [{ after: '15m' }], [{ before: '2h' }],
+    [{ id: '' }], [{ id: 'has space' }], [{ id: 'x'.repeat(129) }], [{ id: 7 }],
     [{ after: '2026-01-02T00:00:00Z', before: '2026-01-01T00:00:00Z' }],
     [{ extra: 1 }], [{ watch: true }], [{ newOnly: true }], [{ frame: 'claude' }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {

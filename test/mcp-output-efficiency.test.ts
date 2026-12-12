@@ -749,8 +749,10 @@ describe('native MCP tool inventory', () => {
     expect(commsRequestsBytes).toBeLessThanOrEqual(4440);
     const commsMasonInbox = addedTools.find(tool => tool.name === 'ashlr_comms_mason_inbox')!;
     const commsMasonInboxBytes = Buffer.byteLength(JSON.stringify(commsMasonInbox)) + 1;
-    // ashlr_comms_mason_inbox measured 4,443 bytes with its comma; no headroom.
-    expect(commsMasonInboxBytes).toBeLessThanOrEqual(4443);
+    // ashlr_comms_mason_inbox measured 4,872 bytes with its comma after its
+    // exact entry-`id` filter joined the argument set on top of the window
+    // bounds; no headroom.
+    expect(commsMasonInboxBytes).toBeLessThanOrEqual(4872);
     // ashlr_comms_health measured 2,289 bytes with its comma; no headroom.
     expect(commsHealthBytes).toBeLessThanOrEqual(2302);
     const commsStatus = addedTools.find(tool => tool.name === 'ashlr_comms_status')!;

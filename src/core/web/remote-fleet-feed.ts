@@ -23,6 +23,7 @@ export interface RemoteFleetInboxOptions extends RemoteFleetReadOptions {
   priority?: string;
   after?: string;
   before?: string;
+  id?: string;
 }
 
 // These match the remote gateway's body grammar; the Hub also checks known
@@ -33,7 +34,8 @@ const FLEET_SWITCH_ID = /^[A-Za-z][A-Za-z0-9_-]{1,40}$/;
 const INBOX_PRIORITY = /^P[0-3]$/;
 const INBOX_INSTANT = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$/;
 const INBOX_CONTAINS_MAX = 512;
-const INBOX_FILTER_KEYS = new Set(['source', 'contains', 'priority', 'after', 'before']);
+const INBOX_ID = /^[\x21-\x7e]{1,128}$/;
+const INBOX_FILTER_KEYS = new Set(['source', 'contains', 'priority', 'after', 'before', 'id']);
 
 function validateLane(lane: string): void {
   if (typeof lane !== 'string' || !FLEET_LANE_ID.test(lane)) throw new TypeError('invalid lane');
@@ -64,6 +66,9 @@ function validateOptions(options: RemoteFleetInboxOptions, inboxFilters: boolean
     const value = options[key];
     if (value !== undefined && (typeof value !== 'string' || !INBOX_INSTANT.test(value))) throw new TypeError(`invalid inbox ${key}`);
   }
+  if (options.id !== undefined && (typeof options.id !== 'string' || !INBOX_ID.test(options.id))) {
+    throw new TypeError('invalid inbox id');
+  }
 }
 
 function limitedPath(path: string, options: RemoteFleetReadOptions): string {
@@ -74,7 +79,7 @@ function limitedPath(path: string, options: RemoteFleetReadOptions): string {
 function inboxPath(options: RemoteFleetInboxOptions): string {
   validateOptions(options, true);
   const parts = [`limit=${options.limit ?? 50}`];
-  for (const key of ['source', 'contains', 'priority', 'after', 'before'] as const) {
+  for (const key of ['source', 'contains', 'priority', 'after', 'before', 'id'] as const) {
     const value = options[key];
     if (value !== undefined) parts.push(`${key}=${encodeURIComponent(value)}`);
   }

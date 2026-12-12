@@ -15,7 +15,7 @@ import { readStableRegularFile } from '../core/util/stable-file-read.js';
 import { entryInstant, parseInboxReadQuery, projectInboxRead } from '../core/verse/fleet-inbox-read.js';
 
 const HELP = `phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]
-phm comms inbox read [--source <label>] [--contains <text>] [--priority <P0|P1|P2|P3>] [--after <RFC3339-with-zone>] [--before <RFC3339-with-zone>] [--limit <1..200>] [--frame <cli>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--json]
+phm comms inbox read [--source <label>] [--contains <text>] [--priority <P0|P1|P2|P3>] [--after <RFC3339-with-zone>] [--before <RFC3339-with-zone>] [--id <entry-id>] [--limit <1..200>] [--frame <cli>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--json]
 phm comms inbox post --file <text-file|-> [--receipt-only] [--json]
 With no verb, lists every pending comms item — unresolved needs-you lines
 (hard-limit items block the owner; auto items are fleet work cleared by
@@ -144,6 +144,7 @@ read and post read and write the owner's local inbox file. Output is JSON; post 
 Read options select the newest matching entries (default limit 50), returned oldest first; source is metadata, not identity.
 --contains <text> is a literal case-insensitive substring match on message text (not regex) over the same bounded inbox tail, applied before the limit.
 --priority selects entries with exactly that priority; entries without a priority do not match.
+--id keeps only the entry whose own id strictly equals the value — the stable channel-entry id inbox-ack replies on; entries carrying no id never match.
 --after and --before select timestamps strictly inside the supplied bounds and report omittedUndated; inbox local times are Eastern.
 When both are supplied, --after must be earlier than --before.
 Ambiguous or nonexistent Eastern times and unparseable timestamps count as undated.
@@ -534,7 +535,7 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
     let frame: string | undefined;
     let intervalMs: number | undefined, maxSamples: number | undefined;
     const queryParams = new URLSearchParams();
-    const valueFlags = ['--source', '--limit', '--contains', '--priority', '--after', '--before'];
+    const valueFlags = ['--source', '--limit', '--contains', '--priority', '--after', '--before', '--id'];
     const flagNames = [...valueFlags, '--watch', '--new-only', '--interval-ms', '--max-samples', '--json', '--receipt-only', '--file', '--frame', '--help', '-h'];
     for (let i = 0; i < rest.length; i++) {
       const arg = rest[i];
