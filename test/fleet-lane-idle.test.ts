@@ -141,6 +141,8 @@ it('validates arguments and prints help without reading', async () => {
   const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   const reader = vi.fn();
   expect(await cmdFleetLaneIdle(['--help'], reader)).toBe(0);
+  expect(await cmdFleetLaneIdle(['--json', '--help'], reader)).toBe(0);
+  expect(await cmdFleetLaneIdle(['--help', '--json'], reader)).toBe(0);
   expect(await cmdFleetLaneIdle(['--bogus'], reader)).toBe(2);
   expect(await cmdFleetLaneIdle(['--json', '--json'], reader)).toBe(2);
   expect(reader).not.toHaveBeenCalled();

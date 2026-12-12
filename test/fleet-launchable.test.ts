@@ -598,6 +598,8 @@ describe('fleet launchable', () => {
     expect(report().error).toContain('not a valid dispatchd status document');
     expect(await cmdFleetLaunchable(['--bad'])).toBe(2);
     expect(await cmdFleetLaunchable(['--help'])).toBe(0);
+    expect(await cmdFleetLaunchable(['--json', '--help'])).toBe(0);
+    expect(await cmdFleetLaunchable(['--help', '--json'])).toBe(0);
     expect(FLEET_SUBCOMMAND_LOADERS.launchable).toBeTypeOf('function');
   });
   it('answers --json usage refusals with the report envelope on stdout', async () => {

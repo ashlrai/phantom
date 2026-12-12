@@ -174,7 +174,7 @@ export async function cmdFleetStarved(
   lanes: FleetStarvedLanesReader = defaultLanesReader,
   now: number = Date.now(),
 ): Promise<number> {
-  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
+  if (args.includes('--help') || args.includes('-h')) {
     console.log(USAGE);
     return 0;
   }
