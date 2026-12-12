@@ -46,7 +46,7 @@ describe('remote fleet read adapter', () => {
       feed.queue(), feed.queue({}), feed.queue({ limit: 1 }), feed.queue({ limit: 200 }),
       feed.bus(), feed.bus({}), feed.bus({ limit: 1 }), feed.bus({ limit: 200 }),
     ]);
-    expect(results.every((result) => result === response)).toBe(true);
+    expect(results.every((result) => result === (response as unknown))).toBe(true);
     expect(calls.map((call) => call.path)).toEqual([
       '/api/verse/fleet/runs', '/api/verse/fleet/control/lanes', '/api/verse/fleet/control/switches',
       '/api/verse/fleet/runs/inbox?limit=50', '/api/verse/fleet/runs/inbox?limit=50',
@@ -72,12 +72,14 @@ describe('remote fleet read adapter', () => {
       feed.inbox({ after: '2026-10-31T04:12:00Z', before: '2026-10-31T04:17:00.250-04:00' }),
       feed.inbox({ limit: 5, source: 'mobile', contains: 'a&b', priority: 'P0',
         after: '2026-10-31T04:12:00Z', before: '2026-10-31T04:17:00Z' }),
+      feed.inbox({ id: 'tg-aaa111' }),
     ]);
-    expect(results.every((result) => result === response)).toBe(true);
+    expect(results.every((result) => result === (response as unknown))).toBe(true);
     expect(calls.map((call) => call.path)).toEqual([
       '/api/verse/fleet/runs/inbox?limit=50&contains=ship%20it&priority=P1',
       '/api/verse/fleet/runs/inbox?limit=50&after=2026-10-31T04%3A12%3A00Z&before=2026-10-31T04%3A17%3A00.250-04%3A00',
       '/api/verse/fleet/runs/inbox?limit=5&source=mobile&contains=a%26b&priority=P0&after=2026-10-31T04%3A12%3A00Z&before=2026-10-31T04%3A17%3A00Z',
+      '/api/verse/fleet/runs/inbox?limit=50&id=tg-aaa111',
     ]);
     for (const call of calls) {
       expect(call.method).toBe('GET');
@@ -105,6 +107,9 @@ describe('remote fleet read adapter', () => {
     for (const bound of ['soon', '2026-10-31', '2026-10-31 04:12', 5, null]) {
       expect(() => feed.inbox({ after: bound } as RemoteFleetInboxOptions)).toThrow();
       expect(() => feed.inbox({ before: bound } as RemoteFleetInboxOptions)).toThrow();
+    }
+    for (const id of ['', 'has space', 'x'.repeat(129), 1, null]) {
+      expect(() => feed.inbox({ id } as RemoteFleetInboxOptions)).toThrow();
     }
     for (const options of [null, [], 'bad', { extra: 1 }, { body: 'fake' }]) {
       for (const read of [feed.inbox, feed.queue, feed.bus]) {

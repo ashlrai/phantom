@@ -3788,6 +3788,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "minLength": 1,
           "type": "string",
         },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
         "limit": {
           "default": 50,
           "description": "<description>",

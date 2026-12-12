@@ -23,13 +23,13 @@
  *
  * Every argument maps onto the same fields the CLI flags fill, so an
  * MCP client can never disagree with `phm comms inbox read` about what
- * a value means: the six keys are exactly the read verb's
- * `--source`/`--contains`/`--priority`/`--after`/`--before`/`--limit`
+ * a value means: the seven keys are exactly the read verb's
+ * `--source`/`--contains`/`--priority`/`--after`/`--before`/`--id`/`--limit`
  * set, serialized into the same `URLSearchParams` the CLI builds and
  * validated by the one `parseInboxReadQuery` grammar both the CLI and
  * the Verse route share — `source` the bounded label regex, `contains`
  * the non-blank 512-char needle, `priority` the exact P0–P3 band,
- * `after`/`before` strict RFC3339-with-zone bounds composing into one
+ * `id` the exact entry-id match, `after`/`before` strict RFC3339-with-zone bounds composing into one
  * `(after, before)` window (never the 15m/2h/1d shorthand other bus
  * reads take), and `limit` the 1–200 page cap defaulting to 50.
  * `--watch`, `--new-only` and `--frame` stay CLI-side like every other
@@ -76,8 +76,8 @@ export const COMMS_MASON_INBOX_LIMIT_DEFAULT = 50;
 /** The parsed read query — `parseInboxReadQuery`'s success shape, never its `{ error }` arm. */
 type InboxReadQuery = Exclude<ReturnType<typeof parseInboxReadQuery>, { error: string }>;
 
-const INBOX_READ_KEYS = new Set(['limit', 'source', 'contains', 'priority', 'after', 'before']);
-const INBOX_READ_VALUE_KEYS = ['source', 'contains', 'priority', 'after', 'before'] as const;
+const INBOX_READ_KEYS = new Set(['limit', 'source', 'contains', 'priority', 'after', 'before', 'id']);
+const INBOX_READ_VALUE_KEYS = ['source', 'contains', 'priority', 'after', 'before', 'id'] as const;
 
 export interface CommsMasonInboxArgs {
   /** The validated read query — limit, source and every optional filter, exactly what the CLI's flags resolve to. */

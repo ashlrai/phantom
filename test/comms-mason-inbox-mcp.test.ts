@@ -105,6 +105,7 @@ describe('ashlr_comms_mason_inbox registration', () => {
         priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'], description: expect.any(String) },
         after: { type: 'string', description: expect.any(String) },
         before: { type: 'string', description: expect.any(String) },
+        id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: expect.any(String) },
       },
       additionalProperties: false,
     });
@@ -312,6 +313,14 @@ describe('ashlr_comms_mason_inbox read', () => {
     expect(capped).toMatchObject({ matched: 4, omitted: 2, limit: 2 });
     expect((capped.entries as Array<Record<string, unknown>>).map(row => row.text))
       .toEqual(['gamma urgent cli note', 'delta imessage note']);
+    // --id resolves exactly the channel entry whose stable id was cited —
+    // the same exact-id match every bus read applies; the legacy heading
+    // entries carry no id and an unmatched id is an honest empty page.
+    const byId = payload(await callNativeTool(TOOL_NAME, { id: 'tg-aaa111' }));
+    expect((byId.entries as Array<Record<string, unknown>>).map(row => row.text))
+      .toEqual(['beta telegram note']);
+    const noId = payload(await callNativeTool(TOOL_NAME, { id: 'desk-none' }));
+    expect(noId.entries).toEqual([]);
   });
 
   it('drops path-shaped entry content and counts it in dropped, never serving it', async () => {

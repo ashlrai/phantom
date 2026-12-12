@@ -130,6 +130,9 @@ function inboxReadParams(params: URLSearchParams): boolean {
     priority: (v) => FLEET_INBOX_PRIORITY.test(v),
     after: (v) => FLEET_INBOX_INSTANT.test(v),
     before: (v) => FLEET_INBOX_INSTANT.test(v),
+    // The entry-id exact match the Hub's parseInboxReadQuery owns; the Hub
+    // re-validates the printable-label grammar authoritatively.
+    id: (v) => /^[\x21-\x7e]{1,128}$/.test(v),
   };
   const keys = [...params.keys()];
   return keys.includes('limit')
