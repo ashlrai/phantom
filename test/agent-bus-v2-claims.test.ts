@@ -919,6 +919,137 @@ describe('listBusClaims', () => {
     expect(listed.resultJobs).toBeUndefined();
   });
 
+  it('keeps only live claims blocking feed jobs carrying the announced provider, status or tier', () => {
+    const root = tempDir('v2claim-attr-');
+    const post = (jobId: string, provider: string, claimKeys: string[], dispatch?: unknown) =>
+      ({ kind: 'work.post', jobId, title: 'T', repo: 'a/b', claimKeys, provider, ...(dispatch === undefined ? {} : { dispatch }) });
+    const status = (jobId: string, value: string) => ({ kind: 'work.status', jobId, status: value });
+    const append = (id: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from: 'agent-1', to: 'leaders', priority: 'P2',
+        ttl: 86_400_000, body }, { root, now: () => at });
+    const spec = (tier: string) => ({ tier, scope: 'the scope', acceptance: 'the check' });
+    // RQ-DEV announces devin at work tier and moves to running; RQ-CLAUDE
+    // announces claude at fast tier and stays queued; RQ-NODISP announces
+    // codex-cmp with no dispatch spec at all and reports done; RQ-GROK
+    // announces grokbot at frontier tier and reports blocked. Each
+    // attribute names exactly one job, so each filter keeps exactly one
+    // claim — and RQ-NODISP's claim can never match a tier filter.
+    expect(append('w-post-dev', post('RQ-DEV', 'devin', ['queue:RQ-DEV'], spec('work')), NOW).status).toBe('posted');
+    expect(append('w-post-claude', post('RQ-CLAUDE', 'claude', ['queue:RQ-CLAUDE'], spec('fast')), NOW).status).toBe('posted');
+    expect(append('w-post-nodisp', post('RQ-NODISP', 'codex-cmp', ['queue:RQ-NODISP']), NOW).status).toBe('posted');
+    expect(append('w-post-grok', post('RQ-GROK', 'grokbot', ['queue:RQ-GROK'], spec('frontier')), NOW).status).toBe('posted');
+    expect(append('w-status-dev', status('RQ-DEV', 'running'), NOW + 30_000).status).toBe('posted');
+    expect(append('w-status-nodisp', status('RQ-NODISP', 'done'), NOW + 30_000).status).toBe('posted');
+    expect(append('w-status-grok', status('RQ-GROK', 'blocked'), NOW + 30_000).status).toBe('posted');
+    acquire('queue:RQ-DEV', 'worker-1', 600_000, 'op-1', root);
+    acquire('queue:RQ-CLAUDE', 'worker-2', 600_000, 'op-2', root);
+    acquire('queue:RQ-NODISP', 'worker-3', 600_000, 'op-3', root);
+    acquire('queue:RQ-GROK', 'worker-4', 600_000, 'op-4', root);
+    acquire('repo:other/repo', 'worker-5', 600_000, 'op-5', root);
+
+    const keys = (listed: ReturnType<typeof listBusClaims>) => {
+      if (listed.status !== 'ok') throw new Error(`expected ok, got ${JSON.stringify(listed)}`);
+      return listed.claims.map(row => row.key).sort();
+    };
+    // Each attribute is an independent "blocks at least one job in its
+    // set" scope over the same feed read --job/--diverged/--result share.
+    expect(listBusClaims({ root, now: NOW, provider: 'devin' }))
+      .toMatchObject({ status: 'ok', feed: 'ok', providerJobs: 1 });
+    expect(keys(listBusClaims({ root, now: NOW, provider: 'devin' }))).toEqual(['queue:RQ-DEV']);
+    expect(listBusClaims({ root, now: NOW, provider: 'claude' }))
+      .toMatchObject({ status: 'ok', providerJobs: 1 });
+    expect(keys(listBusClaims({ root, now: NOW, provider: 'claude' }))).toEqual(['queue:RQ-CLAUDE']);
+    expect(listBusClaims({ root, now: NOW, status: 'running' }))
+      .toMatchObject({ status: 'ok', statusJobs: 1 });
+    expect(keys(listBusClaims({ root, now: NOW, status: 'running' }))).toEqual(['queue:RQ-DEV']);
+    // A job that never reported a status sits queued — the feed's own
+    // default state, the same verdict work feed --status applies.
+    expect(listBusClaims({ root, now: NOW, status: 'queued' }))
+      .toMatchObject({ status: 'ok', statusJobs: 1 });
+    expect(keys(listBusClaims({ root, now: NOW, status: 'queued' }))).toEqual(['queue:RQ-CLAUDE']);
+    expect(keys(listBusClaims({ root, now: NOW, status: 'done' }))).toEqual(['queue:RQ-NODISP']);
+    expect(listBusClaims({ root, now: NOW, tier: 'work' }))
+      .toMatchObject({ status: 'ok', tierJobs: 1 });
+    expect(keys(listBusClaims({ root, now: NOW, tier: 'work' }))).toEqual(['queue:RQ-DEV']);
+    expect(keys(listBusClaims({ root, now: NOW, tier: 'fast' }))).toEqual(['queue:RQ-CLAUDE']);
+    expect(keys(listBusClaims({ root, now: NOW, tier: 'frontier' }))).toEqual(['queue:RQ-GROK']);
+    // The attributes compose conjunctively: a claim must overlap a job
+    // carrying every requested attribute, and --job narrows the same way.
+    expect(listBusClaims({ root, now: NOW, provider: 'devin', status: 'running', tier: 'work' }))
+      .toMatchObject({ status: 'ok', providerJobs: 1, statusJobs: 1, tierJobs: 1 });
+    expect(keys(listBusClaims({ root, now: NOW, provider: 'devin', status: 'queued' }))).toEqual([]);
+    expect(listBusClaims({ root, now: NOW, provider: 'devin', status: 'queued' }))
+      .toMatchObject({ providerJobs: 1, statusJobs: 1 });
+    expect(listBusClaims({ root, now: NOW, provider: 'claude', job: 'RQ-DEV' }))
+      .toMatchObject({ status: 'ok', claims: [], providerJobs: 1,
+        job: { id: 'RQ-DEV', announced: true, claimKeys: 1 } });
+    // The same claims carry no feed read or attribute counts at all
+    // without one of the filters.
+    const plain = listBusClaims({ root, now: NOW });
+    if (plain.status !== 'ok') throw new Error('expected ok');
+    expect(plain.feed).toBeUndefined();
+    expect(plain.providerJobs).toBeUndefined();
+    expect(plain.statusJobs).toBeUndefined();
+    expect(plain.tierJobs).toBeUndefined();
+    expect(plain.claims).toHaveLength(5);
+  });
+
+  it('rejects malformed provider, status or tier on claim list', () => {
+    const root = tempDir('v2claim-attr-');
+    expect(listBusClaims({ root, now: NOW, provider: 'bogus' as never })).toMatchObject({ status: 'invalid' });
+    expect(listBusClaims({ root, now: NOW, provider: 'DEVIN' as never })).toMatchObject({ status: 'invalid' });
+    expect(listBusClaims({ root, now: NOW, status: 'DONE' as never })).toMatchObject({ status: 'invalid' });
+    expect(listBusClaims({ root, now: NOW, status: 'bogus' as never })).toMatchObject({ status: 'invalid' });
+    expect(listBusClaims({ root, now: NOW, tier: 'bogus' as never })).toMatchObject({ status: 'invalid' });
+    expect(listBusClaims({ root, now: NOW, tier: 'WORK' as never })).toMatchObject({ status: 'invalid' });
+  });
+
+  it('reports a proven-empty attribute list when no feed job carries it', () => {
+    const root = tempDir('v2claim-attr-');
+    const post = { kind: 'work.post', jobId: 'RQ-OK', title: 'T', repo: 'a/b',
+      claimKeys: ['queue:RQ-OK'], provider: 'devin',
+      dispatch: { tier: 'work', scope: 'the scope', acceptance: 'the check' } };
+    expect(appendBusInbox({ id: 'w-post-ok4', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: post }, { root, now: () => NOW }).status).toBe('posted');
+    acquire('queue:RQ-OK', 'worker-1', 600_000, 'op-1', root);
+
+    // The feed reads ok and announced jobs exist, but none is announced for
+    // glm, sits idle or declared the mid tier — each empty page is proven
+    // and its count says why.
+    expect(listBusClaims({ root, now: NOW, provider: 'glm' }))
+      .toMatchObject({ status: 'ok', source: 'available', feed: 'ok', claims: [], providerJobs: 0 });
+    expect(listBusClaims({ root, now: NOW, status: 'idle' }))
+      .toMatchObject({ status: 'ok', feed: 'ok', claims: [], statusJobs: 0 });
+    expect(listBusClaims({ root, now: NOW, tier: 'mid' }))
+      .toMatchObject({ status: 'ok', feed: 'ok', claims: [], tierJobs: 0 });
+  });
+
+  it('answers unavailable under an attribute filter when the feed cannot complete', () => {
+    const root = tempDir('v2claim-attr-');
+    // A work.post with no provider and no registry hint refuses the whole feed.
+    const post = { kind: 'work.post', jobId: 'RQ-BAD', title: 'T', repo: 'a/b', claimKeys: ['queue:RQ-BAD'] };
+    expect(appendBusInbox({ id: 'w-post-bad7', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: post }, { root, now: () => NOW }).status).toBe('posted');
+    acquire('queue:RQ-BAD', 'worker-1', 600_000, 'op-1', root);
+
+    // The attribute set is as unknown as the named job's scope — never an
+    // unfiltered list or an invented empty one.
+    for (const options of [{ provider: 'devin' as const }, { status: 'queued' as const }, { tier: 'work' as const }]) {
+      expect(listBusClaims({ root, now: NOW, ...options }))
+        .toMatchObject({ status: 'unavailable', feed: 'refused' });
+    }
+
+    // With no claims at all the filtered list is proven empty regardless —
+    // the feed state still reports honestly.
+    const empty = tempDir('v2claim-attr-');
+    expect(appendBusInbox({ id: 'w-post-bad8', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: post }, { root: empty, now: () => NOW }).status).toBe('posted');
+    const listed = listBusClaims({ root: empty, now: NOW, provider: 'devin' });
+    expect(listed).toMatchObject({ status: 'ok', source: 'missing', claims: [], feed: 'refused' });
+    if (listed.status !== 'ok') throw new Error('expected ok');
+    expect(listed.providerJobs).toBeUndefined();
+  });
+
   it('rejects a malformed job id on claim list', () => {
     const root = tempDir('v2claim-job-');
     expect(listBusClaims({ root, now: NOW, job: 'bad job' })).toMatchObject({ status: 'invalid' });
@@ -2267,5 +2398,70 @@ describe('phm agents bus claim', () => {
 
     // A value outside WORK_RESULT_OUTCOMES is a usage error, like the feed's --result.
     expect(await cli(['claim', 'list', '--result', 'bogus'])).toMatchObject({ code: 2 });
+  });
+
+  it('filters claim list by --provider, --status and --tier to claims blocking matching jobs', async () => {
+    const now = Date.now();
+    const lease = { leaseMs: 600_000, leaseUntil: now + 600_000, now };
+    const spec = (tier: string) => ({ tier, scope: 'the scope', acceptance: 'the check' });
+    const post = (jobId: string, provider: string, claimKeys: string[], dispatch?: unknown) =>
+      ({ kind: 'work.post', jobId, title: 'T', repo: 'a/b', claimKeys, provider,
+        ...(dispatch === undefined ? {} : { dispatch }) });
+    const append = (id: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from: 'agent-1', to: 'leaders', priority: 'P2',
+        ttl: 86_400_000, body }, { root: cliRoot, now: () => at });
+    // RQ-DEV announces devin at work tier and moves to running; RQ-CLAUDE
+    // announces claude at fast tier and stays queued; RQ-NODISP announces
+    // codex-cmp with no dispatch spec and reports done — each attribute
+    // names exactly one job, and the no-spec job never matches a tier.
+    expect(append('w-post-dev', post('RQ-DEV', 'devin', ['queue:RQ-DEV'], spec('work')), now).status).toBe('posted');
+    expect(append('w-post-claude', post('RQ-CLAUDE', 'claude', ['queue:RQ-CLAUDE'], spec('fast')), now).status).toBe('posted');
+    expect(append('w-post-nodisp', post('RQ-NODISP', 'codex-cmp', ['queue:RQ-NODISP']), now).status).toBe('posted');
+    expect(append('w-status-dev', { kind: 'work.status', jobId: 'RQ-DEV', status: 'running' }, now + 30_000).status).toBe('posted');
+    expect(append('w-status-nodisp', { kind: 'work.status', jobId: 'RQ-NODISP', status: 'done' }, now + 30_000).status).toBe('posted');
+    for (const [key, owner, sourceId] of [
+      ['queue:RQ-DEV', 'dot-main', 'res-dev'],
+      ['queue:RQ-CLAUDE', 'nova', 'res-claude'],
+      ['queue:RQ-NODISP', 'worker', 'res-nodisp'],
+    ] as const) {
+      expect(acquireCoordination({ root: cliRoot, origin: 'resource', key, owner, sourceId, ...lease }).status)
+        .toBe('acquired');
+    }
+
+    const listed = await cli(['claim', 'list', '--provider', 'devin']);
+    expect(listed.code).toBe(0);
+    expect(listed.json.feed).toBe('ok');
+    expect(listed.json.providerJobs).toBe(1);
+    expect(listed.json.claims.map((row: { key: string }) => row.key)).toEqual(['queue:RQ-DEV']);
+
+    const byStatus = await cli(['claim', 'list', '--status', 'done']);
+    expect(byStatus.code).toBe(0);
+    expect(byStatus.json.statusJobs).toBe(1);
+    expect(byStatus.json.claims.map((row: { key: string }) => row.key)).toEqual(['queue:RQ-NODISP']);
+
+    const byTier = await cli(['claim', 'list', '--tier', 'fast']);
+    expect(byTier.code).toBe(0);
+    expect(byTier.json.tierJobs).toBe(1);
+    expect(byTier.json.claims.map((row: { key: string }) => row.key)).toEqual(['queue:RQ-CLAUDE']);
+
+    // The attributes compose conjunctively with each other and --job.
+    const composed = await cli(['claim', 'list', '--provider', 'devin', '--status', 'queued']);
+    expect(composed.code).toBe(0);
+    expect(composed.json.providerJobs).toBe(1);
+    expect(composed.json.statusJobs).toBe(1);
+    expect(composed.json.claims).toEqual([]);
+
+    const human = await cli(['claim', 'list', '--tier', 'work'], {}, false);
+    expect(human.code).toBe(0);
+    expect(human.text).toContain('claims=1');
+    expect(human.text).toContain('feed=ok');
+    expect(human.text).toContain('tierJobs=1');
+    expect(human.text).toContain('queue:RQ-DEV');
+    expect(human.text).not.toContain('queue:RQ-NODISP');
+
+    // Values outside the closed enums are usage errors, like the feed's.
+    expect(await cli(['claim', 'list', '--provider', 'bogus'])).toMatchObject({ code: 2 });
+    expect(await cli(['claim', 'list', '--status', 'bogus'])).toMatchObject({ code: 2 });
+    expect(await cli(['claim', 'list', '--tier', 'bogus'])).toMatchObject({ code: 2 });
   });
 });

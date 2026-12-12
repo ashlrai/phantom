@@ -5382,7 +5382,7 @@ from now and may not exceed the acquired length. `phm agents bus claim
 acquire|renew|release` runs the same core path locally with `--key`,
 `--lease-ms`, `--owner` (defaults to `PHM_AGENT_ID`), `--token`, `--outcome`
 and optional `--id`; exit 0 on success, 2 on invalid arguments, 1 otherwise.
-`phm agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--diverged] [--result <reserved|admitted|complete|failed>] [--limit <1..1024>] [--frame <cli>]` is
+`phm agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--diverged] [--result <reserved|admitted|complete|failed>] [--provider <p>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>] [--tier <fast|mid|work|frontier>] [--limit <1..1024>] [--frame <cli>]` is
 the read
 side: it prints the live coordination claims (owner, origin, lease end, source
 id — never tokens) across every origin, narrowed by `--key` to those that
@@ -5477,7 +5477,23 @@ one AND an outcome-reporting one), shares the same feed read so
 complete answers `unavailable` while claims remain listed — and the ok
 result's `resultJobs` counts how many feed jobs carry a newest result
 with the outcome, so an empty page distinguishes "nothing reported that
-outcome" from "outcome-reporting work no live claim blocks". A missing
+outcome" from "outcome-reporting work no live claim blocks". `--provider`,
+`--status` and `--tier` keep only the live claims that block at least one
+feed job carrying that one attribute — the announced job's resolved
+provider (one `PROVIDERS` member, the same grammar `work feed
+--provider` validates), its newest accepted `work.status` state (one
+`WORK_STATUSES` member) or the `work.post` body's own `dispatch.tier`
+(one `WORK_TIERS` member, a job announcing no dispatch spec declaring no
+tier and never matching) — the same closed-enum verdicts `work feed`,
+`work statuses` and `work claims`' attribute filters apply, each an
+independent "blocks at least one job in its set" scope composing
+conjunctively with `--job`, `--diverged` and `--result` over the same
+feed read, so "which live claims are still holding provider-X, blocked
+or frontier-tier work" is one filtered read instead of a `work feed`
+page followed by a `claim list --job` per hit; the ok result's
+`providerJobs`, `statusJobs` and `tierJobs` count the matching feed jobs
+so an empty page distinguishes "nothing announced with that attribute"
+from "matching work no live claim blocks". A missing
 table
 reads as a verified-empty list; an unreadable one stays `unavailable`, never
 zero. With `--jobs` each claim also names the announced work-feed jobs its
@@ -5505,14 +5521,16 @@ projection, and a read that cannot complete still answers its own status
 line rather than an invented claim list.
 `fleet_bus_claims` (the isolated fleet MCP tool) serves the same
 `listBusClaims` read with `key`, `owner`, `excludeOwner`, `contains`,
-`origin`, `repo`, `since`, `before`, `job`, `jobs`, `diverged`, `result` and `limit` as its only
+`origin`, `repo`, `since`, `before`, `job`, `jobs`, `diverged`, `result`,
+`provider`, `status`, `tier` and `limit` as its only
 arguments — the same `parseClaimKey` grammar, printable-label owner bound,
 shared `--contains` bound, `COORDINATION_ORIGINS` class filter, the
 `--repo` owner/name slug normalized through `busWorkFeedRepoKey`, feed
 `--job` printable-label grammar, shared
 `--since`/`--before` grammar resolved through `parseSince` onto the claim's
 recorded `started`, the job feed-scope filter, the `diverged`
-feed-divergence filter, the `result` feed-outcome filter and feed join
+feed-divergence filter, the `result` feed-outcome filter, the
+`provider`/`status`/`tier` feed-job attribute filters and feed join
 the CLI flags share, `limit` the same 1..1024 page bound
 `--limit` validates, under
 the identical validation — so an MCP-connected agent reads the claim table's

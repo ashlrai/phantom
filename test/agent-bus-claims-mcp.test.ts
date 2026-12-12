@@ -112,7 +112,11 @@ describe('ashlr_agent_bus_claims registration', () => {
         contains: { type: 'string' }, origin: { type: 'string', enum: ['resource', 'message', 'team', 'board'] },
         repo: { type: 'string' }, since: { type: 'string' }, before: { type: 'string' },
         job: { type: 'string' }, jobs: { type: 'boolean' }, diverged: { type: 'boolean' },
-        result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] }, limit: { type: 'integer' },
+        result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] },
+        provider: { type: 'string', enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'] },
+        status: { type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled', 'blocked', 'done', 'failed', 'terminated'] },
+        tier: { type: 'string', enum: ['fast', 'mid', 'work', 'frontier'] },
+        limit: { type: 'integer' },
       },
     });
   });
@@ -133,6 +137,9 @@ describe('ashlr_agent_bus_claims argument gates', () => {
       { jobs: 'yes' }, { jobs: 1 }, { jobs: null },
       { diverged: 'yes' }, { diverged: 1 }, { diverged: null },
       { result: 'bogus' }, { result: 'DONE' }, { result: '' }, { result: 5 }, { result: null },
+      { provider: 'bogus' }, { provider: 'DEVIN' }, { provider: '' }, { provider: 5 }, { provider: null },
+      { status: 'DONE' }, { status: 'bogus' }, { status: '' }, { status: 5 }, { status: null },
+      { tier: 'bogus' }, { tier: 'WORK' }, { tier: '' }, { tier: 5 }, { tier: null },
       { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 1025 },
     ];
     for (const args of bad) {
@@ -341,6 +348,55 @@ describe('ashlr_agent_bus_claims read', () => {
     expect(plain['feed']).toBeUndefined();
     expect(plain['resultJobs']).toBeUndefined();
     expect(plain.claims).toHaveLength(5);
+  });
+
+  it('keeps only claims blocking feed jobs carrying the announced provider, status or tier', async () => {
+    // RQ-DEV announces devin at work tier and moves to running; RQ-CLAUDE
+    // announces claude at fast tier and stays queued; RQ-NODISP announces
+    // codex-cmp with no dispatch spec at all and reports done — each
+    // attribute names exactly one job, and the no-spec job never matches a
+    // tier, the same verdicts the feed's own attribute filters apply.
+    const spec = (tier: string) => ({ tier, scope: 'the scope', acceptance: 'the check' });
+    const post = (jobId: string, provider: string, claimKeys: string[], dispatch?: unknown) =>
+      ({ kind: 'work.post', jobId, title: 'T', repo: 'a/b', claimKeys, provider,
+        ...(dispatch === undefined ? {} : { dispatch }) });
+    const append = (id: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from: 'agent-1', to: 'leaders', priority: 'P2',
+        ttl: 86_400_000, body }, { root: fleetRoot, now: () => at });
+    expect(append('w-post-dev', post('RQ-DEV', 'devin', ['queue:RQ-DEV'], spec('work')), NOW).status).toBe('posted');
+    expect(append('w-post-claude', post('RQ-CLAUDE', 'claude', ['queue:RQ-CLAUDE'], spec('fast')), NOW).status).toBe('posted');
+    expect(append('w-post-nodisp', post('RQ-NODISP', 'codex-cmp', ['queue:RQ-NODISP']), NOW).status).toBe('posted');
+    expect(append('w-status-dev', { kind: 'work.status', jobId: 'RQ-DEV', status: 'running' }, NOW + 30_000).status).toBe('posted');
+    expect(append('w-status-nodisp', { kind: 'work.status', jobId: 'RQ-NODISP', status: 'done' }, NOW + 30_000).status).toBe('posted');
+    claim('queue:RQ-DEV', 'worker');
+    claim('queue:RQ-CLAUDE', 'worker');
+    claim('queue:RQ-NODISP', 'worker');
+    claim('repo:other/repo', 'worker');
+
+    const page = await read({ provider: 'devin' });
+    expect(page['feed']).toBe('ok');
+    expect(page['providerJobs']).toBe(1);
+    expect(page.claims.map(row => row.key)).toEqual(['queue:RQ-DEV']);
+    const byStatus = await read({ status: 'done' });
+    expect(byStatus['statusJobs']).toBe(1);
+    expect(byStatus.claims.map(row => row.key)).toEqual(['queue:RQ-NODISP']);
+    const byTier = await read({ tier: 'fast' });
+    expect(byTier['tierJobs']).toBe(1);
+    expect(byTier.claims.map(row => row.key)).toEqual(['queue:RQ-CLAUDE']);
+    // The attributes compose conjunctively — a claim must overlap a job
+    // carrying every requested attribute.
+    const composed = await read({ provider: 'devin', status: 'queued' });
+    expect(composed['providerJobs']).toBe(1);
+    expect(composed['statusJobs']).toBe(1);
+    expect(composed.claims).toEqual([]);
+    // Without the filters the same table lists every live claim and
+    // reports no feed state or attribute counts — the reads never ran.
+    const plain = await read({});
+    expect(plain['feed']).toBeUndefined();
+    expect(plain['providerJobs']).toBeUndefined();
+    expect(plain['statusJobs']).toBeUndefined();
+    expect(plain['tierJobs']).toBeUndefined();
+    expect(plain.claims).toHaveLength(4);
   });
 
   it('keeps unavailable honest — a damaged store never reads as an empty list', async () => {

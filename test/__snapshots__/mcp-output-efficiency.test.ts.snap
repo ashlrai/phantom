@@ -4844,6 +4844,22 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[\\x21-\\x7e]{1,256}$",
           "type": "string",
         },
+        "provider": {
+          "description": "<description>",
+          "enum": [
+            "grokbot",
+            "openai-dot",
+            "codex-cmp",
+            "codex-personal",
+            "devin",
+            "cursor-cloud",
+            "claude",
+            "glm",
+            "stacksync",
+            "local",
+          ],
+          "type": "string",
+        },
         "repo": {
           "description": "<description>",
           "type": "string",
@@ -4860,6 +4876,30 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         },
         "since": {
           "description": "<description>",
+          "type": "string",
+        },
+        "status": {
+          "description": "<description>",
+          "enum": [
+            "queued",
+            "running",
+            "idle",
+            "rescheduled",
+            "blocked",
+            "done",
+            "failed",
+            "terminated",
+          ],
+          "type": "string",
+        },
+        "tier": {
+          "description": "<description>",
+          "enum": [
+            "fast",
+            "mid",
+            "work",
+            "frontier",
+          ],
           "type": "string",
         },
       },
@@ -4890,6 +4930,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "maxLength": 512,
           "minLength": 1,
           "type": "string",
+        },
+        "diverged": {
+          "description": "<description>",
+          "type": "boolean",
         },
         "excludeFrom": {
           "description": "<description>",
@@ -4946,6 +4990,22 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "provider": {
+          "description": "<description>",
+          "enum": [
+            "grokbot",
+            "openai-dot",
+            "codex-cmp",
+            "codex-personal",
+            "devin",
+            "cursor-cloud",
+            "claude",
+            "glm",
+            "stacksync",
+            "local",
+          ],
+          "type": "string",
+        },
         "repo": {
           "description": "<description>",
           "type": "string",
@@ -4973,9 +5033,33 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "status": {
+          "description": "<description>",
+          "enum": [
+            "queued",
+            "running",
+            "idle",
+            "rescheduled",
+            "blocked",
+            "done",
+            "failed",
+            "terminated",
+          ],
+          "type": "string",
+        },
         "thread": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "tier": {
+          "description": "<description>",
+          "enum": [
+            "fast",
+            "mid",
+            "work",
+            "frontier",
+          ],
           "type": "string",
         },
         "to": {
@@ -5006,6 +5090,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "channel": {
+          "description": "<description>",
+          "type": "string",
+        },
         "claims": {
           "description": "<description>",
           "type": "boolean",
@@ -5030,6 +5118,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[\\x21-\\x7e]{1,256}$",
           "type": "string",
         },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
         "job": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,128}$",
@@ -5048,6 +5141,16 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "owner": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,256}$",
+          "type": "string",
+        },
+        "priority": {
+          "description": "<description>",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+          ],
           "type": "string",
         },
         "provider": {
@@ -5097,6 +5200,30 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "failed",
             "terminated",
           ],
+          "type": "string",
+        },
+        "tier": {
+          "description": "<description>",
+          "enum": [
+            "fast",
+            "mid",
+            "work",
+            "frontier",
+          ],
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "topic": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "with": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
       },
