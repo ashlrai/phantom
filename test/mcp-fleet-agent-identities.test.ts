@@ -72,17 +72,22 @@ async function callIdentities(client: Client, args?: Record<string, unknown>) {
 }
 
 describe('fleet_agent_identities argument parsing', () => {
-  it('accepts an empty object or one PROVIDERS-member provider', () => {
+  it('accepts an empty object or one PROVIDERS-member provider and one BUS_CLIS-member cli', () => {
     expect(parseFleetAgentIdentitiesArgs({})).toEqual({});
     expect(parseFleetAgentIdentitiesArgs({ provider: 'devin' })).toEqual({ provider: 'devin' });
     expect(parseFleetAgentIdentitiesArgs({ provider: 'local' })).toEqual({ provider: 'local' });
+    expect(parseFleetAgentIdentitiesArgs({ cli: 'devin' })).toEqual({ cli: 'devin' });
+    expect(parseFleetAgentIdentitiesArgs({ cli: 'grok' })).toEqual({ cli: 'grok' });
+    expect(parseFleetAgentIdentitiesArgs({ provider: 'devin', cli: 'devin' }))
+      .toEqual({ provider: 'devin', cli: 'devin' });
   });
 
-  it('rejects every other key and every non-member provider before any read', () => {
+  it('rejects every other key and every non-member provider or cli before any read', () => {
     for (const bad of [
       { agent: 'devin' }, { channel: 'ops' }, { limit: 10 }, { extra: 1 },
       { provider: 'bogus' }, { provider: 'Devin' }, { provider: 7 }, { provider: null },
-      { provider: 'devin', agent: 'devin' },
+      { cli: 'bogus' }, { cli: 'Devin' }, { cli: 7 }, { cli: null },
+      { provider: 'devin', agent: 'devin' }, { cli: 'devin', agent: 'devin' },
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { runsDir: '/tmp' }, { home: '/tmp' },
     ]) expect(parseFleetAgentIdentitiesArgs(bad)).toBeNull();
   });
@@ -112,6 +117,47 @@ describe('fleet_agent_identities reader', () => {
     });
     expect(result).toMatchObject({ status: 'ok', source: 'available', provider: 'devin' });
     expect(result.identities).toEqual(registry.identities);
+    expect(result.participants).toEqual([participant]);
+    expect(result.channels).toEqual(registry.channels);
+  });
+
+  it('narrows identities to the cli while participants and channels stay whole', async () => {
+    const claudeIdentity: AgentRegistry['identities'][number] = {
+      ...registry.identities[0]!,
+      id: 'agt_abcdef0123456789abcd', handle: 'claude', displayName: 'Claude',
+      aliases: [], runtimes: [{ cli: 'claude', provider: 'claude', model: null, lastSeenAt: 1 }],
+      createdAt: 1,
+    };
+    const wide: AgentRegistry = { ...registry, identities: [...registry.identities, claudeIdentity] };
+    const result = await readFleetAgentIdentities({ cli: 'devin' }, {
+      registry: () => ({ status: 'ok', source: 'available', registry: wide }),
+      participants: async () => [participant],
+    });
+    expect(result).toMatchObject({ status: 'ok', source: 'available', cli: 'devin' });
+    expect(result.identities).toEqual(registry.identities);
+    // Seat participants carry no cli and channels carry none — both stay
+    // whole context exactly like the unfiltered read.
+    expect(result.participants).toEqual([participant]);
+    expect(result.channels).toEqual(registry.channels);
+  });
+
+  it('composes provider and cli conjunctively on identities', async () => {
+    const result = await readFleetAgentIdentities({ provider: 'devin', cli: 'claude' }, {
+      registry: () => ({ status: 'ok', source: 'available', registry }),
+      participants: async () => [participant],
+    });
+    expect(result).toMatchObject({ status: 'ok', provider: 'devin', cli: 'claude' });
+    expect(result.identities).toEqual([]);
+    expect(result.channels).toEqual(registry.channels);
+  });
+
+  it('reports an honest empty cli slice — never an invented roster', async () => {
+    const result = await readFleetAgentIdentities({ cli: 'grok' }, {
+      registry: () => ({ status: 'ok', source: 'available', registry }),
+      participants: async () => [participant],
+    });
+    expect(result).toMatchObject({ status: 'ok', source: 'available', cli: 'grok' });
+    expect(result.identities).toEqual([]);
     expect(result.participants).toEqual([participant]);
     expect(result.channels).toEqual(registry.channels);
   });
@@ -180,7 +226,7 @@ describe('fleet_agent_identities reader', () => {
 });
 
 describe('fleet_agent_identities MCP tool', () => {
-  it('is advertised read-only beside the bus reads with the provider filter', async () => {
+  it('is advertised read-only beside the bus reads with the provider and cli filters', async () => {
     const client = await connect();
     const { tools } = await client.listTools();
     expect(tools.map(tool => tool.name)).toEqual([...FLEET_MCP_TOOL_NAMES]);
@@ -190,6 +236,7 @@ describe('fleet_agent_identities MCP tool', () => {
     });
     expect(tool?.description).toContain('no caller root, path or cwd is accepted');
     expect(tool?.description).toContain('agents bus id list --provider');
+    expect(tool?.description).toContain('agents bus id list --cli');
     expect(tool?.inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
     expect(tool?.inputSchema.required).toBeUndefined();
     expect(tool?.inputSchema.properties).toEqual({
@@ -198,12 +245,18 @@ describe('fleet_agent_identities MCP tool', () => {
         enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'],
         description: expect.any(String),
       },
+      cli: {
+        type: 'string',
+        enum: ['claude', 'codex', 'devin', 'cursor', 'grok'],
+        description: expect.any(String),
+      },
     });
   });
 
   it.each([
     [{ agent: 'devin' }], [{ channel: 'ops' }], [{ limit: 10 }], [{ extra: 1 }],
     [{ provider: 'bogus' }], [{ provider: 7 }], [{ provider: 'devin', agent: 'devin' }],
+    [{ cli: 'bogus' }], [{ cli: 7 }], [{ cli: 'devin', agent: 'devin' }],
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }], [{ runsDir: '/tmp' }], [{ home: '/tmp' }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const agentIdentities = vi.fn();
