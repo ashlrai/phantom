@@ -13,7 +13,7 @@
  *     retention, team feedback), in their public form;
  *   - the fleet's own outcome learning: recurring breakage, revert, dirty,
  *     fixup, empty-failure, launch-death, publish-death, pool-cap,
- *     provider-wall, empty-cause, review-reject and
+ *     provider-wall, empty-cause, review-reject, ci-failure and
  *     low-merge patterns the jobs ledger and dispatch log already prove
  *     (fleetLearningBacklogItems below), so the fleet's self-diagnosed
  *     improvement work reaches the backlog that does it;
@@ -4453,6 +4453,7 @@ import {
   foldCrossReviewRejects,
   foldEmptyTags,
   foldMergeEvents,
+  foldMergeEventsCiFirstPass,
   readLedgerTail,
   readTerminationOutcomeRows,
   ROUTER_CROSS_REVIEW_LEDGER_RELATIVE,
@@ -11500,7 +11501,7 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
 // already computes the self-improvement work those statistics justify:
 // `improvementJobs` — recurring breakage, revert, dirty, fixup,
 // empty-failure, launch-death, publish-death, pool-cap, provider-wall,
-// empty-cause, review-reject and low-merge
+// empty-cause, review-reject, ci-failure and low-merge
 // patterns, each
 // with a concrete task ("add a regression check that fails before merge").
 // Until now those jobs only surfaced in `phm fleet outcomes`, a report
@@ -11621,15 +11622,21 @@ async function readFleetLedgerText(opts: FleetLearningItemsOptions, home: string
 
 /**
  * Bounded tail of the merge-events ledger folded per PR — the same
- * foldMergeEvents output `phm fleet outcomes --merge-events` reads. Null
- * when the file is missing or unreadable; the outcome fold then runs on
- * the jobs ledger's own evidence alone.
+ * foldMergeEvents output `phm fleet outcomes --merge-events` reads,
+ * plus the resolved CI first-pass verdicts its ci-failure pattern
+ * consumes (a cut tail withholds true verdicts, never guesses them).
+ * Null when the file is missing or unreadable; the outcome fold then
+ * runs on the jobs ledger's own evidence alone.
  */
-async function readFleetMergeQueue(opts: FleetLearningItemsOptions, home: string): Promise<ReturnType<typeof foldMergeEvents> | null> {
+async function readFleetMergeQueue(opts: FleetLearningItemsOptions, home: string): Promise<{ mergeQueue: ReturnType<typeof foldMergeEvents>; ciFirstPass: ReturnType<typeof foldMergeEventsCiFirstPass> } | null> {
   const path = opts.mergeEventsPath
     ?? join(opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs'), ROUTER_MERGE_EVENTS_LEDGER_RELATIVE);
   const tail = await readLedgerTail(path);
-  return tail.state === 'read' ? foldMergeEvents(tail.text) : null;
+  if (tail.state !== 'read') return null;
+  return {
+    mergeQueue: foldMergeEvents(tail.text),
+    ciFirstPass: foldMergeEventsCiFirstPass(tail.text, { truncated: tail.truncated, throughMs: Date.now() }),
+  };
 }
 
 /**
@@ -11709,7 +11716,7 @@ export async function fleetLearningBacklogItems(opts: FleetLearningItemsOptions)
     const repo = opts.repo.trim();
     if (repo === '') return [];
     const home = opts.homeDir ?? homedir();
-    const [eventsText, ledgerText, mergeQueue, breakagePrKeys, emptyTags, reviewRejects] = await Promise.all([
+    const [eventsText, ledgerText, mergeQueueEvidence, breakagePrKeys, emptyTags, reviewRejects] = await Promise.all([
       readFleetEventsText(opts, home),
       readFleetLedgerText(opts, home),
       readFleetMergeQueue(opts, home),
@@ -11727,7 +11734,7 @@ export async function fleetLearningBacklogItems(opts: FleetLearningItemsOptions)
     const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs');
     const terminationRows = await readTerminationOutcomeRows(runsDir, ledgerText, now.getTime());
     const jobsText = terminationRows === null ? ledgerText : ledgerText === null ? terminationRows : `${terminationRows}\n${ledgerText}`;
-    const learning = learnFleetOutcomes(eventsText, jobsText, censor, readStandingRevertKeys(), mergeQueue, breakagePrKeys, emptyTags, reviewRejects);
+    const learning = learnFleetOutcomes(eventsText, jobsText, censor, readStandingRevertKeys(), mergeQueueEvidence?.mergeQueue, breakagePrKeys, emptyTags, reviewRejects, mergeQueueEvidence?.ciFirstPass);
     const limit = Math.max(1, Math.min(opts.limit ?? FLEET_LEARNING_MAX_ITEMS, FLEET_LEARNING_ITEM_HARD_MAX));
     const items: CloudBacklogItem[] = [];
     for (const job of outcomeLearningView(learning).improvementJobs) {

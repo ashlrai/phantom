@@ -226,7 +226,37 @@ bounded tail by default (`--cross-review <file>` overrides) and
 and the fleet context pack pass nothing — the count feeds named-cause
 evidence and the pattern view, never the pooled seat score.
 
-A seventh evidence source joins without any caller argument — the jobs
+A seventh evidence source joins the same way when the caller supplies
+the per-PR resolved CI first-pass verdicts
+`foldMergeEventsCiFirstPass` produces from
+`metrics/merge-events.jsonl` — `learnFleetOutcomes`'s optional ninth
+argument (`ciFirstPass`, `owner/repo#n` → boolean), the merge queue's
+own record of each watched pull request's check observations and the
+same verdict the router outcome fold applies to `outcome.ci_first_pass`.
+Only resolved verdicts appear upstream: a recorded check failure reads
+false, a clean `checks_passed` boundary on uncut, retry-free,
+recut-free coverage reads true, and absent, truncated or unproven
+coverage has no entry — unknown stays unknown, never a guessed pass or
+fail. A verdict whose own PR URL is unambiguously claimed by its job
+resolves with the attempt's `ciFirstPass` flag whatever the merge
+state — merged, closed and reverted attempts' pull requests all went
+through the same recorded checks — counted in the cell's
+`ciFirstPassKnown` and `ciFirstPasses` tallies, with
+`ciFirstPassRate` reporting passes over known verdicts (`null` when
+none recorded). The evidence reaches verdicts the merge-queue friction
+flags cannot see: unrelated check failures count a failed first pass,
+and clean passes give the cell its only positive CI evidence. The
+`ci-failure` improvement pattern fires when recorded first-pass
+failures reach the same three-attempt recurring bar, so a seat whose
+pull requests keep going red in CI surfaces as named work even when
+every affected attempt still reads merged. `phm fleet outcomes` and
+`phm improve discover`'s fleet-learning items build the map from the
+same bounded merge-events tail they already read (`--merge-events`
+overrides the path); `phm select`, `learned-seat-evidence` and the
+fleet context pack pass nothing — the tallies feed named-cause
+evidence and the pattern view, never the pooled seat score.
+
+An eighth evidence source joins without any caller argument — the jobs
 ledger's own provider-wall receipts are rows of the same text
 `parseJobsLedgerEvents` already parses, the same join learn/propose.ts's
 `providerWallReceipt` makes: the session-handoff advisory's `rate-limit`
@@ -431,7 +461,12 @@ newest recorded cross-review verdict was `reject` stamped at or before
 the close — so a seat whose pull requests keep dying in independent
 review surfaces as named work even though every affected attempt reads
 the same generic `closed`; its rate is the share of the cell's attempts
-carrying the flag. All of these fire alongside the low-merge pattern
+carrying the flag. The `ci-failure` pattern counts the cell's recorded
+first-pass CI failures — `ciFirstPassKnown` minus `ciFirstPasses` — so
+a seat whose pull requests keep going red in the merge queue's own
+check observations surfaces as named work even when every affected
+attempt still reads merged; its rate is the failed share of the
+recorded verdicts. All of these fire alongside the low-merge pattern
 when good merges stay the minority. The jobs are data. This
 module does not enqueue them, spend, or merge.
 
