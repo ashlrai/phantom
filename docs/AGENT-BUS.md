@@ -472,7 +472,16 @@ in `missing`, never an invented state) and work-state exits 2 on a
 file the strict schema refuses before any block prints. `--json`
 carries the block as `framed` beside the full result — work-state's
 bare results array wrapping as `items` beside `framed`, the plain
-`--json` array unchanged without a frame. The approval inbox reads
+`--json` array unchanged without a frame. The org chart read carries
+the same marking under its own family: `phm fleet org-board --frame
+<cli>` wraps the role rows and pending-proposal lines — every role
+`title` and proposal `reason` is free text an agent authored into the
+org plane's `agents.json` — under BEGIN/END UNTRUSTED ORG BOARD
+markers, the same sanitized lines the plain read prints so the block
+and the text output can never disagree and `grantsExecutionAuthority`
+stays false inside the block's own head line; `--json` carries it as
+`framed` beside the full `org.board.v1` view, and an absent or invalid
+store keeps its exit-1 refusal unframed. The approval inbox reads
 carry the same
 marking under their own family: `phm inbox`/`phm inbox list --frame <cli>`
 and `phm inbox show <id> --frame <cli>` wrap the proposal rows and the
