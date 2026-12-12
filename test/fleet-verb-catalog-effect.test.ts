@@ -57,6 +57,48 @@ describe('fleet verb catalog effect inference', () => {
     expect(entries.find(e => e.verb === 'landed-sweep')?.effect).toBe('apply-gated');
   });
 
+  it('marks the bus/work-feed and fleet report reads as read over the real registry', () => {
+    // These verbs' only write-path signal was a data identifier or pure helper
+    // whose name opens with a mutating lead word — claimKey, launchGuard, runMs,
+    // readReadyRetryBlocks, parseClaimKey and the like. The catalog must report
+    // them 'read' so an agent can tell a report from a mutation.
+    const reads = [
+      'admission', 'bus-follow', 'bus-thread', 'caps-route', 'channel-health',
+      'coding-regret', 'coding-sample', 'defer-stale', 'dot-evidence', 'draft-check',
+      'edges', 'gmail-status', 'idle-slots', 'job-precheck', 'job-read', 'lane-stall',
+      'lane-starve', 'launch-stall', 'launch-wait', 'launchable', 'launches',
+      'message-graph', 'messages', 'needs', 'peer-ledger',
+      'queue-shape', 'recheck', 'returns-check', 'review-pick', 'route-pins',
+      'router-weights', 'run-events', 'runtime', 'session-economics', 'slack-trace',
+      'staging-inventory', 'staging-inventory-batch', 'stranded', 'surface-owner',
+      'trim', 'update-why', 'vitals', 'wakes', 'work-board', 'work-feed',
+      'work-mine', 'work-state', 'work-statuses', 'work-trace',
+    ];
+    const entries = buildFleetVerbCatalog(reads, realSource);
+    for (const entry of entries) {
+      expect(entry.effect, `${entry.verb} is a read-only report`).toBe('read');
+    }
+  });
+
+  it('keeps verbs that share allowlisted names but really mutate out of read', () => {
+    // The same claimKey/claimNotice*/resolve*/run*/archive* identifiers appear in
+    // mutating verbs; each carries a real write signal of its own and must stay
+    // non-read — the allowlist names are pure, never the write.
+    const writers = [
+      'needs-resolve', 'claim-drift', 'claim-notices', 'claim-bind', 'coordination',
+      'imessage-tasks', 'teammate-tasks', 'reserves', 'gmail-archive-plan',
+      'gmail-triage', 'staging-inventory-retry', 'cos-loop', 'session',
+      'post-merge-verify', 'chief-of-staff', 'rebase-plan', 'merge-batch-run',
+      'planner', 'local-gate', 'gate-run', 'config', 'usage', 'output-eval',
+      'reverts', 'guidance', 'leader-seat', 'leader-facts', 'roster', 'org-sync',
+      'app-ensure', 'self-tick-check',
+    ];
+    const entries = buildFleetVerbCatalog(writers, realSource);
+    for (const entry of entries) {
+      expect(entry.effect, `${entry.verb} must not classify as read`).not.toBe('read');
+    }
+  });
+
   it('resolves a coordination delegation shim to the delegated subcommand effect', () => {
     const shim = (sub: string) => `export const usage = 'Usage: ashlr fleet demo [--json]';\n`
       + `export async function cmdFleetDemo(args: string[]) { return cmdFleetCoordination(['${sub}', ...args]); }`;

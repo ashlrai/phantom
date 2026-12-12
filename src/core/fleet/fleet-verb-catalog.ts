@@ -81,6 +81,31 @@ const READ_ONLY_HELPERS = new Set([
   'startLine', 'startColumn', 'openPrs', 'openOver30m', 'sendArgs', 'scheduleDirectory',
   'retryOutputDir', 'retrySkipped', 'execPath', 'holdMinutes', 'holdArg', 'drainDeps', 'drainPaths',
   'observedClaims', 'unmatchedClaims',
+  // Bus claim-key / repo grammar: pure parsers and matchers every bus read shares
+  // (bus-v2-schema, bus-work-feed-read) — they compute a verdict, never mutate.
+  'parseClaimKey', 'claimKeysOverlap', 'busBodyClaimKeyMatch', 'claimKeyRepoMatch',
+  'busBodyClaimKeys',
+  // Read-prefixed store/ledger readers: the read* prefix is the read contract.
+  'readClaims', 'readClaimsState', 'readSlackTraceClaims', 'readSlackTraceClaimsState',
+  'readClaimedTsv', 'readQueuedClaims', 'readQueuedPathClaims', 'readReadyRetryBlocks',
+  'readClaimStoreDrift',
+  // Pure resolvers and projections: read-only git rev-parse probes, path/owner
+  // resolution, report-row builders and the read-only update-feed diagnosis.
+  'resolveJobPrecheckRef', 'resolveRef', 'resolveRegistryPath', 'resolveCosRunsDir',
+  'resolveDotBridgeOwner', 'reserveRows', 'archivePlan', 'updateFeedDiagnosis',
+  'runPrecheckBatch', 'runCodingEvidenceCli', 'runBranches', 'runHead', 'runEventLogPath',
+  // Claim-key, open/launch/run/retry and archive report fields — identifiers and
+  // parsed data, never calls, so they carry no write of their own.
+  'claimKey', 'claimKeys', 'claimReceipt', 'claimId', 'claimAt', 'claimTime', 'nClaims',
+  'claimKeyEvidence', 'claimSources', 'claimNoticeDir', 'claimNoticePaths',
+  'claimNoticeFileDeps', 'claimNoticePassDeps',
+  'openReady', 'openRepos', 'openRows', 'openReal', 'openFiller', 'openSupply',
+  'launchGuard', 'launchTarget', 'launchHolds', 'launchCost', 'launchId',
+  'launchRateHours', 'launchRateText', 'runMs', 'runDir', 'runLine', 'runLines',
+  'runEntries', 'retryAt', 'retryBlocks', 'startTime', 'activeClaims', 'liveClaims',
+  'expiredClaims', 'requestCoverage', 'replyTs', 'replyDeliveries',
+  'archiveCandidateCount', 'archiveCandidates', 'archiveCount', 'archivePlans',
+  'archiveStore', 'archiveExecution', 'cleanupEligibility', 'holdAllSeg',
 ]);
 
 export function inferVerbEffect(source: string | null): FleetVerbEffect {
