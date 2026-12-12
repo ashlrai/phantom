@@ -340,6 +340,44 @@ describe('listWorkBoard on real durable stores', { timeout: 60_000 }, () => {
     expect(listWorkBoard({ root, now }).matched).toBeUndefined();
   });
 
+  it('filters by the shared repo-scope rule with a true matched total', () => {
+    // A work.post body's own repo slug matches case-insensitively, and any
+    // repo-scoped claim key (repo:/path:/pr:) the body declares matches the
+    // same repo — a queue: key names no repo and every other body kind
+    // never matches.
+    post(filterRequest('req-repo-own', { body: { kind: 'work.post', repo: 'Fake-Org/Fake-Repo' } }));
+    now += 1_000;
+    post(filterRequest('req-repo-path', { body: { kind: 'work.post', claimKeys: ['path:fake-org/fake-repo:docs/**'] } }));
+    now += 1_000;
+    post(filterRequest('req-repo-claim', { body: { kind: 'work.claim', claimKey: 'pr:fake-org/fake-repo#42' } }));
+    now += 1_000;
+    post(filterRequest('req-repo-queue', { body: { kind: 'work.result', outcome: 'complete', claimKey: 'queue:fake-q-7' } }));
+    now += 1_000;
+    post(filterRequest('req-repo-other', { body: { kind: 'work.post', repo: 'fake-org/other-repo' } }));
+    now += 1_000;
+    post(filterRequest('req-repo-none', { body: { kind: 'work' } }));
+    now += 1_000;
+    const ids = (result: ReturnType<typeof listWorkBoard>) => result.items.map(item => item.id);
+    // The own repo slug and every repo-scoped claim key in that repo match —
+    // the queue: key, the other repo and the repo-less body never do; the
+    // board lists newest first.
+    expect(ids(listWorkBoard({ root, now, repo: 'fake-org/fake-repo' })))
+      .toEqual(['req-repo-claim', 'req-repo-path', 'req-repo-own']);
+    expect(listWorkBoard({ root, now, repo: 'fake-org/fake-repo' }).matched).toBe(3);
+    // The slug comparison is case-insensitive on both sides.
+    expect(ids(listWorkBoard({ root, now, repo: 'FAKE-ORG/FAKE-REPO' }))).toHaveLength(3);
+    expect(ids(listWorkBoard({ root, now, repo: 'fake-org/other-repo' }))).toEqual(['req-repo-other']);
+    // A well-formed repo nothing scopes to is an honest empty match, and a
+    // value no body can equal simply never matches — never an error.
+    expect(listWorkBoard({ root, now, repo: 'fake-org/absent' })).toMatchObject({ items: [], matched: 0 });
+    expect(listWorkBoard({ root, now, repo: 'not a repo' })).toMatchObject({ items: [], matched: 0 });
+    // The filter composes with the other own-field rules into one narrowed
+    // read: req-repo-claim is a work.claim, so bodyKind drops it.
+    const scoped = listWorkBoard({ root, now, repo: 'fake-org/fake-repo', bodyKind: 'work.post' });
+    expect(ids(scoped)).toEqual(['req-repo-path', 'req-repo-own']);
+    expect(scoped.matched).toBe(2);
+  });
+
   it('filters by the shared --with exchange: both legs of the to-agent and peer pair', () => {
     const exchangeReq = (id: string, from: string, to: string): BusEnvelope =>
       ({ ...busRequest(id), from, to });
@@ -574,6 +612,41 @@ describe('cmdFleetWorkBoard', { timeout: 60_000 }, () => {
     expect(await cmdFleetWorkBoard(['--root', root, '--key', 'has space'])).toBe(2);
     expect(await cmdFleetWorkBoard(['--root', root, '--key'])).toBe(2);
     expect(await cmdFleetWorkBoard(['--root', root, '--key', 'repo:a/b', '--key', 'queue:q'])).toBe(2);
+  });
+
+  it('--repo keeps requests whose body provably scopes to that owner/name repo', async () => {
+    post(filterRequest('req-repo-own', { body: { kind: 'work.post', repo: 'Fake-Org/Fake-Repo' } }));
+    now += 1_000;
+    post(filterRequest('req-repo-path', { body: { kind: 'work.post', claimKeys: ['path:fake-org/fake-repo:docs/**'] } }));
+    now += 1_000;
+    post(filterRequest('req-repo-queue', { body: { kind: 'work.result', outcome: 'complete', claimKey: 'queue:fake-q-7' } }));
+    now += 1_000;
+    post(filterRequest('req-repo-other', { body: { kind: 'work.post', repo: 'fake-org/other-repo' } }));
+    now += 1_000;
+    post(filterRequest('req-repo-none', { body: { kind: 'work' } }));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    // The own repo slug and the repo-scoped path: claim key match; the
+    // queue: key names no repo, the other repo and the repo-less body never
+    // do — newest first.
+    expect(await cmdFleetWorkBoard(['--root', root, '--repo', 'fake-org/fake-repo'])).toBe(0);
+    const lines = log.mock.calls.map(call => String(call[0]));
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain('req-repo-path RECEIVED');
+    expect(lines[1]).toContain('req-repo-own RECEIVED');
+    expect(lines[2]).toContain('items=2 matched=2');
+    expect(await cmdFleetWorkBoard(['--root', root, '--repo', 'fake-org/other-repo', '--json'])).toBe(0);
+    const parsed = JSON.parse(String(log.mock.calls.at(-1)![0]));
+    expect(parsed).toMatchObject({ items: [expect.objectContaining({ id: 'req-repo-other' })], matched: 1, inbox: 'ok' });
+    expect(await cmdFleetWorkBoard(['--root', root, '--repo', 'fake-org/absent'])).toBe(0);
+    expect(String(log.mock.calls.at(-1)![0])).toContain('items=0 matched=0');
+    // --repo takes the owner/name slug grammar busWorkFeedRepoKey owns —
+    // anything else, a repeat, or a missing value is a usage error before
+    // any read.
+    expect(await cmdFleetWorkBoard(['--root', root, '--repo', 'has space'])).toBe(2);
+    expect(await cmdFleetWorkBoard(['--root', root, '--repo', 'a/b/c'])).toBe(2);
+    expect(await cmdFleetWorkBoard(['--root', root, '--repo', 'noslash'])).toBe(2);
+    expect(await cmdFleetWorkBoard(['--root', root, '--repo'])).toBe(2);
+    expect(await cmdFleetWorkBoard(['--root', root, '--repo', 'a/b', '--repo', 'c/d'])).toBe(2);
   });
 
   it('exits 2 on bad or duplicate flags and prints nothing on stdout', async () => {

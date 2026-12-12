@@ -12,10 +12,11 @@ import { parseSince } from '../core/fleet/agent-messages.js';
 import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js';
 import { WORK_RESULT_OUTCOMES, parseClaimKey, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { busReadContains } from '../core/agents/bus-unified.js';
+import { busWorkFeedRepoKey } from '../core/agents/bus-work-feed-read.js';
 import { agentChannelNameSchema } from '../core/agents/bus-identity.js';
 import { frameFleetWorkBoard, getBusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 
-const usage = 'Usage: ashlr fleet work-board [--root <absolute>] [--thread <channel_ref>] [--state <RECEIVED|ASSIGNED|RUNNING|BLOCKED|VERIFIED>] [--since <15m|2h|1d|epoch-ms|ISO>] [--before <15m|2h|1d|epoch-ms|ISO>] [--channel <name>] [--topic <topic>] [--id <envelope-id>] [--to <ref>] [--with <ref>] [--from <ref>] [--exclude-from <ref>] [--priority P0..P3] [--job <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--contains <text>] [--limit <1..100>] [--frame <cli>] [--json]\n'
+const usage = 'Usage: ashlr fleet work-board [--root <absolute>] [--thread <channel_ref>] [--state <RECEIVED|ASSIGNED|RUNNING|BLOCKED|VERIFIED>] [--since <15m|2h|1d|epoch-ms|ISO>] [--before <15m|2h|1d|epoch-ms|ISO>] [--channel <name>] [--topic <topic>] [--id <envelope-id>] [--to <ref>] [--with <ref>] [--from <ref>] [--exclude-from <ref>] [--priority P0..P3] [--job <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--repo <owner/name>] [--contains <text>] [--limit <1..100>] [--frame <cli>] [--json]\n'
   + 'Prints one line per request: ID STATE as-of=... source=... owner-missing=... owner=... claim=... channel=... ref=...,\n'
   + 'BLOCKED and VERIFIED rows append their available dependency or proof fields.\n'
   + 'then a footer: items=N truncated=yes|no inbox=ok|unavailable as-of=<now>, plus claims=missing|unavailable\n'
@@ -35,7 +36,9 @@ const usage = 'Usage: ashlr fleet work-board [--root <absolute>] [--thread <chan
   + 'requires --to — while --from/--exclude-from keep or drop one sender identity, --priority one P0..P3 band,\n'
   + '--job requests naming one job, --body-kind one exact body discriminator, --result one work.result outcome,\n'
   + '--key requests whose body declares a claim key overlapping that v2 claim key — the same claimKeysOverlap\n'
-  + 'verdict every other bus read\'s key filter applies, a body declaring no key never matching — and\n'
+  + 'verdict every other bus read\'s key filter applies, a body declaring no key never matching — --repo\n'
+  + 'requests whose body provably scopes to that one owner/name repo — the same busBodyRepoMatch rule every\n'
+  + 'other bus read\'s repo filter applies, a body naming no repo never matching — and\n'
   + '--contains a case-insensitive substring of the scrubbed one-line summary — the same shared bus-read\n'
   + 'filters every other bus read applies, decided on each request envelope\'s own fields. The board lists\n'
   + 'requests only, so the reply-citation filter never applies — every listed request is by definition not a\n'
@@ -72,14 +75,16 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
     since: number | undefined, before: number | undefined, channel: string | undefined, topic: string | undefined,
     id: string | undefined, to: string | undefined, withPeer: string | undefined, from: string | undefined, excludeFrom: string | undefined,
     priority: BusPriority | undefined, job: string | undefined, bodyKind: string | undefined,
-    result: WorkResultOutcome | undefined, claimKey: string | undefined, contains: string | undefined, frame: string | undefined, json = false;
+    result: WorkResultOutcome | undefined, claimKey: string | undefined, repo: string | undefined,
+    contains: string | undefined, frame: string | undefined, json = false;
   for (let i = 0; i < args.length; i++) {
     const key = args[i]!;
     if (key === '--json' && !json) { json = true; continue; }
     if (key !== '--root' && key !== '--thread' && key !== '--limit' && key !== '--state'
       && key !== '--since' && key !== '--before' && key !== '--channel' && key !== '--topic' && key !== '--id'
       && key !== '--to' && key !== '--with' && key !== '--from' && key !== '--exclude-from' && key !== '--priority'
-      && key !== '--job' && key !== '--body-kind' && key !== '--result' && key !== '--key' && key !== '--contains' && key !== '--frame') {
+      && key !== '--job' && key !== '--body-kind' && key !== '--result' && key !== '--key' && key !== '--repo'
+      && key !== '--contains' && key !== '--frame') {
       console.error(usage); return 2;
     }
     const value = args[++i];
@@ -98,6 +103,11 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
     else if (key === '--priority' && priority === undefined && (BUS_PRIORITIES as readonly string[]).includes(value)) priority = value as BusPriority;
     else if (key === '--result' && result === undefined && (WORK_RESULT_OUTCOMES as readonly string[]).includes(value)) result = value as WorkResultOutcome;
     else if (key === '--key' && claimKey === undefined && parseClaimKey(value) !== undefined) claimKey = value;
+    else if (key === '--repo' && repo === undefined) {
+      const normalized = busWorkFeedRepoKey(value);
+      if (normalized === undefined) { console.error(usage); return 2; }
+      repo = normalized;
+    }
     else if (key === '--contains' && contains === undefined && busReadContains(value) !== null) contains = value;
     else if (key === '--frame' && frame === undefined) frame = value;
     else if (key === '--state' && state === undefined && (WORK_ITEM_STATES as readonly string[]).includes(value)) state = value as WorkItemState;
@@ -132,6 +142,7 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
     ...(priority === undefined ? {} : { priority }), ...(job === undefined ? {} : { job }),
     ...(bodyKind === undefined ? {} : { bodyKind }), ...(result === undefined ? {} : { result }),
     ...(claimKey === undefined ? {} : { key: claimKey }),
+    ...(repo === undefined ? {} : { repo }),
     ...(contains === undefined ? {} : { contains }) });
   const asOf = new Date(now).toISOString();
   if (adapter !== undefined) {
