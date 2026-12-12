@@ -689,7 +689,17 @@ exposure stamps nothing; queue rewrites go through the dispatcher's
 `ready.lock` plus a whole-file before-snapshot check. It is best-effort,
 never throws, and writes only `queue/router-queue.md` under the runs
 dir; `phm improve experiment stamp [--apply] [--json]` runs the same
-pass by hand.
+pass by hand. Every completed pass also journals one bounded row to
+`metrics/improve-experiment-stamp.jsonl`
+(`src/core/improve/experiment-stamp-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat the
+pass-cadence feed already watches — carrying the experiment-journal,
+queue and jobs-ledger read states, the live-experiment and plan tallies
+and the applied/attempts verdict; a corrupt experiment journal, an
+unreadable queue or jobs ledger, an apply that exhausted its rewrite
+attempts or a plan that hit its per-pass edit cap now leaves a
+degraded or error row instead of looking identical to a healthy pass
+over a fleet with no live exposure.
 A `weight-replay-sync` off-tick job on the same `selfImprove` cadence
 folds the same bounded outcome projection `phm eval dataset` uses into a
 router-eval.v1 dataset, replays the learned weight table

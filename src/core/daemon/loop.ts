@@ -5941,12 +5941,34 @@ export async function tick(
       // nothing. Best-effort; launchOffTickJob keeps it single-flight.
       launchOffTickJob('experiment-stamp', async signal => {
         const { syncExperimentStamps } = await import('../improve/experiment-stamp.js');
-        const result = await syncExperimentStamps({ signal, apply: true });
+        const { appendExperimentStampPass, appendExperimentStampPassError } = await import('../improve/experiment-stamp-pass-journal.js');
+        let result;
+        try {
+          result = await syncExperimentStamps({ signal, apply: true });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead stamp leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendExperimentStampPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
         // The sync reports per-source states instead of throwing; derive the
         // phase verdict the same way the ledger-fold syncs settle: an
         // unverifiable journal/queue/jobs read or an exhausted apply is
         // degraded, an absent journal or queue is a designed absence.
         if (signal.aborted) return skipTickPhase('experiment-stamp: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a degraded source
+        // read or exhausted apply stops looking identical to a healthy
+        // quiet window. A journal problem must never surface as a pass
+        // failure. Recorded before the verdict throws below so the
+        // degraded/error outcome lands its signals, not just the tick
+        // ledger's error bit.
+        try {
+          appendExperimentStampPass(result);
+        } catch { /* pass journal is observability only */ }
         if (result.error !== undefined) throw new Error(`experiment-stamp: ${result.error}`);
         const degraded = ['corrupt', 'unreadable', 'not-file', 'too-large', 'error'];
         if (degraded.includes(result.journalState) || degraded.includes(result.queueState) || degraded.includes(result.jobsState)) {
