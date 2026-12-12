@@ -83,6 +83,23 @@ describe('merged PR leverage mix', () => {
     expect(buildLeverageMix({ text: jobs, truncated: true }, null, now).sources).toMatchObject({ jobs: 'available', jobsTruncated: true });
     expect(buildLeverageMix(null, null, now).sources.jobsTruncated).toBe(false);
   });
+  it('excludes merges the standing revert set records and reports the count', () => {
+    const now = Date.parse('2026-11-09T12:00:00Z');
+    const jobs = fixtures.map((f, i) => JSON.stringify({ event: 'outcome', state: 'MERGED', ts: '2026-11-09T11:00:00Z', url: `https://github.com/ashlrai/phantom/pull/${i + 1}`, job: f.job })).join('\n');
+    const prs = JSON.stringify(fixtures.map((f, i) => ({ url: `https://github.com/ashlrai/phantom/pull/${i + 1}`, mergedAt: '2026-11-09T11:00:00Z', files: f.paths })));
+    // pull/1 (test-only) and pull/3 (docs) stand recorded as reverted.
+    const report = buildLeverageMix(jobs, prs, now, new Set(['ashlrai/phantom#1', 'ashlrai/phantom#3']));
+    expect(report.reverted).toBe(2);
+    expect(report.total).toBe(8);
+    expect(report.classes.map(c => c.count)).toEqual([1, 1, 2, 2, 1, 1]);
+    expect(report.improvedShare).toBe(0.625);
+    // No join supplied: every merge counts and reverted stays unreported.
+    expect(buildLeverageMix(jobs, prs, now).reverted).toBeNull();
+    expect(buildLeverageMix(jobs, prs, now, null).reverted).toBeNull();
+    expect(buildLeverageMix(jobs, prs, now, new Set()).reverted).toBe(0);
+    // A missing ledger measures nothing: reverted stays unreported, not zero.
+    expect(buildLeverageMix(null, prs, now, new Set(['ashlrai/phantom#1'])).reverted).toBeNull();
+  });
   it('reads the newest bounded tail of an oversized jobs ledger', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'leverage-mix-tail-'));
     mkdirSync(join(dir, 'metrics'));
@@ -115,6 +132,26 @@ describe('merged PR leverage mix', () => {
     const override = await readLeverageMix({ runsDir: dir, now, prsPath: join(dir, 'metrics', 'custom-prs.json') });
     expect(override.classes.find(c => c.name === 'feature')?.count).toBe(1);
     expect(override.classes.find(c => c.name === 'docs')?.count).toBe(0);
+  });
+  it('honors an injected standing revert set and reports reverted merges', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'leverage-mix-revert-'));
+    mkdirSync(join(dir, 'metrics'));
+    const now = Date.now();
+    const ts = new Date(now - 60_000).toISOString();
+    const jobs = [
+      JSON.stringify({ event: 'outcome', state: 'MERGED', ts, job: 'RQ-DVL-FLEET-7', url: 'https://github.com/ashlrai/phantom/pull/7' }),
+      JSON.stringify({ event: 'outcome', state: 'MERGED', ts, job: 'RQ-MISC-8', url: 'https://github.com/ashlrai/phantom/pull/8' }),
+    ].join('\n');
+    const joined = await readLeverageMix({ runsDir: dir, now, jobs, revertedPrKeys: new Set(['ashlrai/phantom#7']) });
+    expect(joined.reverted).toBe(1);
+    expect(joined.total).toBe(1);
+    // Default resolution in the hermetic home finds no recorded reverts.
+    const plain = await readLeverageMix({ runsDir: dir, now, jobs });
+    expect(plain.reverted).toBe(0);
+    expect(plain.total).toBe(2);
+    const off = await readLeverageMix({ runsDir: dir, now, jobs, revertedPrKeys: null });
+    expect(off.reverted).toBeNull();
+    expect(off.total).toBe(2);
   });
 });
 
