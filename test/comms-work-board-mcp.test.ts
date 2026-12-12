@@ -88,7 +88,7 @@ const claim = (id: string, leaseMs: number) =>
   expect(mutateBusWorkClaim({ action: 'acquire', id, owner: 'fake-owner', leaseMs, root: fleetRoot }).status).toBe('acquired');
 
 describe('ashlr_comms_work_board registration', () => {
-  it('is a read-class native tool with the shared eighteen-key argument set', () => {
+  it('is a read-class native tool with the shared nineteen-key argument set', () => {
     expect(nativeToolSafety(TOOL_NAME)).toBe('read');
     const tool = listNativeTools().find(candidate => candidate.name === TOOL_NAME);
     expect(tool).toBeDefined();
@@ -112,6 +112,7 @@ describe('ashlr_comms_work_board registration', () => {
         bodyKind: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: expect.any(String) },
         result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'], description: expect.any(String) },
         key: { type: 'string', description: expect.any(String) },
+        repo: { type: 'string', description: expect.any(String) },
         contains: { type: 'string', minLength: 1, maxLength: 512, description: expect.any(String) },
       },
       additionalProperties: false,
@@ -125,7 +126,8 @@ describe('adapter argument parsing', () => {
       limit: 5, thread: REF, state: 'BLOCKED', since: '15m', before: String(now + 60_000),
       channel: 'ops', topic: 'deploy', id: 'req-1', to: 'fake-lane', with: 'fake-peer',
       from: 'fake-sender', excludeFrom: 'fake-other', priority: 'P1', job: 'fake-job-7',
-      bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo', contains: '  Fake   Needle  ',
+      bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo', repo: 'Fake-Org/Fake-Repo',
+      contains: '  Fake   Needle  ',
     };
     const comms = parseCommsWorkBoardArgs(args);
     const fleet = parseFleetWorkBoardArgs(args);
@@ -135,7 +137,8 @@ describe('adapter argument parsing', () => {
       limit: 5, thread: REF, state: 'BLOCKED', channel: 'ops', topic: 'deploy',
       id: 'req-1', to: 'fake-lane', with: 'fake-peer', from: 'fake-sender',
       excludeFrom: 'fake-other', priority: 'P1', job: 'fake-job-7',
-      bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo', contains: 'fake needle',
+      bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo', repo: 'fake-org/fake-repo',
+      contains: 'fake needle',
     });
     expect(comms!.since).toBe(now - 900_000);
     expect(comms!.before).toBe(now + 60_000);
@@ -166,6 +169,7 @@ describe('adapter argument parsing', () => {
       { job: 'has space' }, { job: null }, { bodyKind: 'has space' }, { bodyKind: null },
       { result: 'bogus' }, { result: 'FAILED' }, { result: 5 }, { result: null },
       { key: 'bogus' }, { key: 'has space' }, { key: 5 }, { key: null },
+      { repo: 'has space' }, { repo: 'a/b/c' }, { repo: 'noslash' }, { repo: 5 }, { repo: null },
       { contains: 5 }, { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: null },
       { extra: 1 }, { root: '/tmp/fake-root' }, { path: '/tmp/x' }, { cwd: '/tmp' },
       { runsDir: '/tmp' }, { fleetRoot: '/tmp' }, { home: '/tmp' }, { now: 0 },
@@ -186,14 +190,16 @@ describe('adapter readers', () => {
     };
     const stamp = Date.parse('2026-06-01T12:00:00.000Z');
     const result = await readCommsWorkBoard(
-      parseCommsWorkBoardArgs({ limit: 5, state: 'BLOCKED', since: '1h', key: 'queue:fake-q-1', contains: 'needle' })!,
+      parseCommsWorkBoardArgs({ limit: 5, state: 'BLOCKED', since: '1h', key: 'queue:fake-q-1',
+        repo: 'Fake-Org/Fake-Repo', contains: 'needle' })!,
       { list, now: () => stamp });
     expect(seen).toHaveLength(1);
     // `since` resolves at parse time on the mocked wall clock; the read's
-    // own stamps come from the injected `now` dep.
+    // own stamps come from the injected `now` dep, and `repo` arrives as the
+    // normalized lowercase owner/name key `busWorkFeedRepoKey` returns.
     expect(seen[0]).toMatchObject({
       limit: 5, channelRef: undefined, state: 'BLOCKED',
-      since: now - 3_600_000, key: 'queue:fake-q-1', contains: 'needle',
+      since: now - 3_600_000, key: 'queue:fake-q-1', repo: 'fake-org/fake-repo', contains: 'needle',
     });
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
@@ -237,6 +243,7 @@ describe('ashlr_comms_work_board argument gates', () => {
       { id: 'has space' }, { to: 'has space' }, { with: 'peer-only' },
       { from: 'has space' }, { excludeFrom: null }, { priority: 'P9' },
       { job: 'has space' }, { bodyKind: null }, { result: 'bogus' }, { key: 'bogus' },
+      { repo: 'has space' }, { repo: 'a/b/c' }, { repo: 'noslash' }, { repo: null },
       { contains: '' }, { contains: 'x'.repeat(513) },
       { root: '/tmp/fake-root' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { runsDir: '/tmp' },
       { extra: 1 }, { limit: 1, fleetRoot: '/tmp' },
@@ -342,6 +349,26 @@ describe('ashlr_comms_work_board read', () => {
     const queue = payload(await callNativeTool(TOOL_NAME, { key: 'queue:fake-q-7' }));
     expect((queue['items'] as Array<Record<string, unknown>>).map(item => item['id'])).toEqual(['req-result']);
     const none = payload(await callNativeTool(TOOL_NAME, { key: 'pr:fake-org/fake-repo#1' }));
+    expect(none['items']).toEqual([]);
+    expect(none['matched']).toBe(0);
+  });
+
+  it('keeps requests whose body provably scopes to that owner/name repo', async () => {
+    post(request('req-own', { body: { kind: 'work.post', repo: 'Fake-Org/Fake-Repo' } }));
+    post(request('req-path', { body: { kind: 'work.post', claimKeys: ['path:fake-org/fake-repo:docs/**'] } }));
+    post(request('req-queue', { body: { kind: 'work.result', outcome: 'complete', claimKey: 'queue:fake-q-7' } }));
+    post(request('req-other', { body: { kind: 'work.post', repo: 'fake-org/other-repo' } }));
+    post(request('req-plain'));
+    // The own repo slug and the repo-scoped path: claim key match — the
+    // queue: key names no repo, the other repo and the repo-less body never
+    // do; the board lists newest first.
+    const page = payload(await callNativeTool(TOOL_NAME, { repo: 'fake-org/fake-repo' }));
+    const items = page['items'] as Array<Record<string, unknown>>;
+    expect(items.map(item => item['id'])).toEqual(['req-path', 'req-own']);
+    expect(page['matched']).toBe(2);
+    const other = payload(await callNativeTool(TOOL_NAME, { repo: 'fake-org/other-repo' }));
+    expect((other['items'] as Array<Record<string, unknown>>).map(item => item['id'])).toEqual(['req-other']);
+    const none = payload(await callNativeTool(TOOL_NAME, { repo: 'fake-org/absent' }));
     expect(none['items']).toEqual([]);
     expect(none['matched']).toBe(0);
   });

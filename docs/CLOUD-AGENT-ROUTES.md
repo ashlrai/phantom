@@ -24,7 +24,9 @@ own `to`/`id`), `to`/`from`/`excludeFrom` (the shared sender/recipient
 identity-label filters resolved through the bus registry), `priority`
 (one P0–P3 band), `job`, `bodyKind`, `result`, `key` (a v2 claim key —
 `repo:`, `path:`, `queue:` or `pr:` — the request body's declared claim
-keys must overlap under the shared claimKeysOverlap verdict) and
+keys must overlap under the shared claimKeysOverlap verdict), `repo`
+(one `owner/name` repo slug — the request body's repo scope must match it
+under the shared busBodyRepoMatch verdict) and
 `contains` (the shared bus body filters) query parameters; malformed
 values answer 400. Under
 `state` or any narrowing filter the response also reports `matched`, the
@@ -66,7 +68,7 @@ not automatically the host's state.
 | `fleet_bus_claims` | The live coordination claims — the same listBusClaims projection as `phm agents bus claim list`: `key`/`owner`/`origin`/`jobs`/`limit` apply the CLI's shared filters and page bound (`matched`/`omitted` report a cut page honestly) and `source` keeps missing verified-empty versus unavailable honest; read-only, no caller roots, never acquires or releases. |
 | `fleet_bus_board` | The shared task board's fleet-wide pending digest — the same readBusBoardPending/BusBoard.pendingAll read `phm comms inbox`'s board source projects: every unacknowledged delivery and every task whose observed hold is not `held`, with `job`/`id`/`contains`/`since`/`before`/`from`/`excludeFrom` the shared board-digest filters; `source` keeps missing verified-empty versus unavailable honest; read-only, no caller roots, never acknowledges or claims. |
 | `fleet_seat_handoffs` | The fleet-wide bot-seat handoff plan — the same readSeatHandoffsPlan projection as `phm bots handoffs`: every roster seat's projected lifecycle state, handoff eligibility and pending (unjournaled) handoff records; `seat`/`state`/`pending`/`eligible`/`job`/`key`/`repo`/`contains`/`since`/`before` apply the CLI's dry-run filters, `apply` stays false, and an unreadable plan reports `unavailable`, never an invented empty roster. |
-| `fleet_work_board` | The same bus work board; `limit`, `thread`, `state`, `since`/`before`, `channel`/`topic`/`id`, `to`/`from`/`excludeFrom`, `priority`, `job`, `bodyKind`, `result` and `contains` apply the shared bus-read filters. |
+| `fleet_work_board` | The same bus work board; `limit`, `thread`, `state`, `since`/`before`, `channel`/`topic`/`id`, `to`/`with`/`from`/`excludeFrom`, `priority`, `job`, `bodyKind`, `result`, `key`, `repo` and `contains` apply the shared bus-read filters. |
 | `fleet_coordination_claims` | Read-only fresh host advisory coordination claims, newest first — the same projectCoordinationClaims projection as `phm fleet coordination claims`: `agent`/`excludeAgent`/`repo`/`id`/`since`/`before`/`contains` apply the CLI's shared filters and `matched`/`omitted` keep the newest-50 truncation honest. Reading a claim never creates one. |
 | `fleet_claim_execution` | Read-only sanitized evidence of which live advisory claims have started executing. Grants no claim authority. |
 | `fleet_claim_notices` | Read-only Slack claim-notice evidence: bound threads, sent bus notes and a dry-run plan of pending notices. Authority none: it never sends, ledgers or writes. |

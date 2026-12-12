@@ -173,14 +173,16 @@ describe('fleet work-board api', () => {
       read: (opts) => { Object.assign(seen, opts); return board([]); }, now: () => NOW,
     });
     const r = await call(api, 'GET',
-      `${PATH}?to=fake-lane&with=fake-peer&from=fake-sender&excludeFrom=fake-other&priority=P1&job=fake-job-7&bodyKind=note&result=failed&key=repo:fake-org/fake-repo&contains=needle`);
+      `${PATH}?to=fake-lane&with=fake-peer&from=fake-sender&excludeFrom=fake-other&priority=P1&job=fake-job-7&bodyKind=note&result=failed&key=repo:fake-org/fake-repo&repo=Fake-Org/Fake-Repo&contains=needle`);
     expect(r.status).toBe(200);
     expect(seen).toMatchObject({ to: 'fake-lane', with: 'fake-peer', from: 'fake-sender', excludeFrom: 'fake-other',
-      priority: 'P1', job: 'fake-job-7', bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo', contains: 'needle' });
+      priority: 'P1', job: 'fake-job-7', bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo',
+      repo: 'fake-org/fake-repo', contains: 'needle' });
     for (const [param, bad] of [
       ['to', 'has space'], ['with', 'has space'], ['from', 'x'.repeat(129)], ['excludeFrom', 'has space'],
       ['job', 'has space'], ['bodyKind', ''], ['priority', 'P9'], ['priority', 'p1'],
       ['result', 'bogus'], ['result', 'FAILED'], ['key', 'bogus'], ['key', 'has space'], ['key', ''],
+      ['repo', 'has space'], ['repo', 'a/b/c'], ['repo', 'noslash'], ['repo', ''],
       ['contains', ''],
     ] as const) {
       const res = await call(api, 'GET', `${PATH}?${param}=${encodeURIComponent(bad)}`);
