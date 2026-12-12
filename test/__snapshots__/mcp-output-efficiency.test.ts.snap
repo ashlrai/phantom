@@ -4145,6 +4145,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "repo": {
+          "description": "<description>",
+          "pattern": "^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$",
+          "type": "string",
+        },
         "result": {
           "description": "<description>",
           "enum": [
