@@ -123,7 +123,11 @@ export async function cmdFleetHoldCheck(args: string[], opts: HoldCheckOptions =
       'Reads ASHLR_RUNS_DIR (default ~/.ashlr-runs). Exits 1 when HOLD is on or any lane is held.');
     return 0;
   }
+  // --json still answers with the report envelope — read off raw argv since
+  // the refusal can fire before a later --json token is consumed — so a
+  // --json consumer never parses the stderr usage text for the verdict.
   if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: FLEET_HOLD_CHECK_SCHEMA, readOnly: true, error: USAGE.split('\n')[0] }));
     console.error(`error: fleet hold-check: unexpected argument\n${USAGE}`);
     return 2;
   }

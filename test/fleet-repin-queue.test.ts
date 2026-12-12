@@ -14,6 +14,15 @@ describe('fleet re-pin queue', () => {
       expect(log).toHaveBeenLastCalledWith(expect.stringContaining('phm fleet repin-queue --json'));
       expect(await cmdFleet(['repin-queue', '--apply'])).toBe(2);
       expect(error).toHaveBeenCalledTimes(1);
+      // The verb speaks only --json, so even a bare refusal answers the
+      // report-schema envelope on stdout while stderr keeps the usage.
+      log.mockClear();
+      expect(await cmdFleet(['repin-queue'])).toBe(2);
+      expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+        schema: 'fleet.repin-queue.v1', readOnly: true, error: 'Usage: phm fleet repin-queue --json',
+      });
+      expect(await cmdFleet(['repin-queue', '--bogus', '--json'])).toBe(2);
+      expect(JSON.parse(String(log.mock.calls[1]![0]))).toMatchObject({ schema: 'fleet.repin-queue.v1', readOnly: true });
     } finally {
       log.mockRestore();
       error.mockRestore();
@@ -22,7 +31,10 @@ describe('fleet re-pin queue', () => {
 
   it('matches every PR, digest, and command in the operator documentation', () => {
     const doc = readFileSync(new URL('../docs/SECURITY-REPIN-QUEUE.md', import.meta.url), 'utf8');
-    const [, ...sections] = doc.split(/^## /m);
+    // Entry sections open with the PR link; the doc also carries a non-entry
+    // "Mac pool bridge re-pin packet" supplement that is not a queue row.
+    const [, ...all] = doc.split(/^## /m);
+    const sections = all.filter(section => section.startsWith('[#'));
     expect(queue.schema).toBe('fleet.repin-queue.v1');
     expect(doc).toContain(queue.snapshotCommit);
     expect(sections).toHaveLength(queue.entries.length);

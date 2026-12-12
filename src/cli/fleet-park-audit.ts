@@ -66,7 +66,14 @@ export async function readParkAudit(runsDir = process.env['ASHLR_RUNS_DIR'] || j
 
 export async function cmdFleetParkAudit(args: string[]): Promise<number> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { console.log(usage); return 0; }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) { console.error(usage); return 2; }
+  // --json still answers with the standard command envelope — read off raw
+  // argv since the failing token can precede the --json flag — so a --json
+  // consumer never parses the stderr usage text for the verdict.
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'park-audit', readOnly: true,
+      error: { code: 'usage', message: usage.split('\n')[0], fix: 'Run: phm fleet park-audit --help' } }));
+    console.error(usage); return 2;
+  }
   const report = await readParkAudit();
   if (args[0] === '--json') console.log(JSON.stringify(report));
   else if (report.parked === null) console.log(`Queue ${report.source}; parked jobs are unknown.`);

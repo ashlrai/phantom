@@ -55,7 +55,13 @@ export async function cmdFleetSlowPrs(
   readJobs: FleetSlowPrsReader = path => readFile(path, 'utf8'),
 ): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(USAGE); return 0; }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) { console.error(USAGE); return 2; }
+  // --json still answers with the report envelope — read off raw argv since
+  // the refusal can fire before a later --json token is consumed — so a
+  // --json consumer never parses the stderr usage text for the verdict.
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: FLEET_SLOW_PRS_SCHEMA, readOnly: true, error: USAGE.split('\n')[0] }));
+    console.error(USAGE); return 2;
+  }
   const json = args[0] === '--json';
   try {
     const report = summarizeFleetSlowPrs(await readJobs(join(homedir(), '.ashlr-runs', 'metrics', 'jobs.jsonl')));

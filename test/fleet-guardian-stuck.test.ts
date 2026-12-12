@@ -46,6 +46,15 @@ describe('fleet guardian-stuck', () => {
     expect((await run('{}', ['--bad'])).code).toBe(2);
     expect(buildGuardianStuck('{"repos":[]}', now, '/s')).toBeNull();
   });
+  it('answers a --json usage failure with the v1 envelope on stdout and usage on stderr', async () => {
+    const bad = await run('{}', ['--bogus', '--json']);
+    expect(bad.code).toBe(2);
+    expect(JSON.parse(bad.logs[0]!)).toEqual({ v: 1, readOnly: true, error: 'Usage: ashlr fleet guardian-stuck [--json]' });
+    expect(bad.errors[0]).toContain('Invalid arguments. Usage: ashlr fleet guardian-stuck [--json]');
+    const repeat = await run('{}', ['--json', '--json']);
+    expect(repeat.code).toBe(2);
+    expect(JSON.parse(repeat.logs[0]!)).toMatchObject({ v: 1, readOnly: true });
+  });
   it('uses ASHLR_RUNS_DIR and is registered', async () => {
     process.env.ASHLR_RUNS_DIR = '/tmp/guardian-test';
     expect((await run('{}')).path).toBe('/tmp/guardian-test/guardian/state.json');

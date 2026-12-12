@@ -65,3 +65,17 @@ test('CLI exposes the shared collector from the configured runs directory', asyn
   expect(report.snapshot.lanes).toEqual(expect.arrayContaining([{ lane: 'claude', merged: 0, medianTtmS: null }]));
   expect(report.lanes[0]).toMatchObject({ lane: 'codex', running: null, queued: null, merged24h: null });
 });
+
+test('answers usage and runtime failures with the report-schema envelope', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  // The verb speaks only --json, so every refusal answers the typed envelope.
+  for (const args of [[], ['--bogus'], ['--json', 'extra']]) {
+    log.mockClear();
+    expect(await cmdFleetStatusApi(args)).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+      schema: 'fleet.status-api.v1', readOnly: true, error: 'Usage: phm fleet status-api --json',
+    });
+  }
+  expect(err).toHaveBeenCalled();
+});

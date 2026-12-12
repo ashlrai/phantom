@@ -94,7 +94,11 @@ export async function cmdFleetRoutePins(args: string[], runsDir?: string): Promi
     console.log(USAGE);
     return 0;
   }
+  // --json still answers with the report envelope — read off raw argv since
+  // the refusal can fire before a later --json token is consumed — so a
+  // --json consumer never parses the stderr usage text for the verdict.
   if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: FLEET_ROUTE_PINS_SCHEMA, readOnly: true, error: USAGE.split('\n')[0] }));
     console.error(USAGE);
     return 2;
   }
