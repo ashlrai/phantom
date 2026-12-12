@@ -5152,7 +5152,12 @@ attempt log; read it with a file transport whose addresses include
 `ashlr agents bus dead-letters` — the unified bus's fleet-level list of the
 same live letters, each with its parsed delivery-failure report and the
 `exhausted`/`expired`/`no-route`/`other` classification `agents bus status`
-tallies. `fleet_bus_dead_letters` (the isolated fleet MCP tool) serves the
+tallies; `phm fleet bus-dead-letters` is the fleet-CLI spelling of the same
+read — the identical `readBusDeadLetters` projection, the identical filter
+grammar with the same usage-error-versus-`invalid` split, and the identical
+human lines through the shared `formatBusDeadLetters` renderer, so the two
+spellings can never disagree. `fleet_bus_dead_letters` (the isolated fleet
+MCP tool) serves the
 same read with the same filters as arguments — `reason`, `id`, the
 `from`/`excludeFrom`/`to` original-party matchers, the `with`↔`to`
 exchange pairwise, `channel`/`topic` on the
