@@ -546,6 +546,23 @@ line with its timestamp, source and optional priority. With `--json`,
 `framed` accompanies the full `leader.inbox.v1` result. The flag is
 available only on inbox reads.
 
+The Leader's own state reads carry the same marking under their own
+families: `phm leader show --frame <cli>` wraps the memo and run-state
+lines — bottleneck, move, kill list, questions for Mason, action
+summaries, run reasons and seat-health text are model- or
+seat-authored — under BEGIN/END UNTRUSTED LEADER STATE markers, and
+`phm leader brief --frame <cli>` wraps both spellings of the brief — the
+compact snapshot and the `--since`/`--stale-after` bets view, whose job
+titles, no-change gap sentences, VISION.md bottleneck bullet, gap
+titles, family names, stop reasons and pool verdicts are agent-authored
+text beside the lane, admission and pool machine rows — under BEGIN/END
+UNTRUSTED LEADER BRIEF markers, each with `--json` carrying the block as
+`framed` beside the full result at the same 32 KiB clip bound, an absent
+memo keeping its honest `No memo yet.` line inside the block, `--write`
+still writing its file beside the framed stdout, and the write and live
+verbs (`run`, `tick`, `veto`, `say`, `answer`, `approve`, `status`,
+`ask`, `org`, `assign`, `seat`, `directives`) taking no frame.
+
 ## Write
 
 POST `/api/verse/agent-bus` sends one envelope; the caller needs

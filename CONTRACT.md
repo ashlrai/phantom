@@ -9337,6 +9337,24 @@ stays false; an absent, unsafe or invalid store never reaches the
 block since the read exits 1 first, `--json` carries it as `framed`
 beside the full `org.board.v1` view, and the same 32 KiB clip bound
 states the cut.
+`frameLeaderState(cli, lines)` and `frameLeaderBrief(cli, lines)` render
+the two Leader state reads — `phm leader show --frame <cli>` and
+`phm leader brief --frame <cli>` (both the compact snapshot and the
+`--since`/`--stale-after` bets view) — through the same shared line
+renderer under BEGIN/END UNTRUSTED LEADER STATE and BEGIN/END UNTRUSTED
+LEADER BRIEF markers, pairs kept distinct from every bus, board, worklog
+and job-log marker so a leader block can never pass for one of those
+reads. The input is the already-formatted lines the plain reads print —
+the memo's bottleneck, move, kill list, questions for Mason and action
+summaries plus the run-state, hit-rate, health and veto-window rows on
+`show`, and the `jobBriefLines`/`compactBriefLines` output on `brief` —
+model- and agent-authored prose scrubbed but never authenticated, so the
+framed block and the plain read can never disagree; an absent memo keeps
+its honest `No memo yet.` line inside the block, `--write` still writes
+its file beside the framed stdout, `--json` carries the block as
+`framed` beside the full result, and the write and live verbs (`run`,
+`tick`, `veto`, `say`, `answer`, `approve`, `status`, `ask`, `org`,
+`assign`, `seat`, `directives`) take no frame.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the thirty-one dependencies the unified verbs touch — the
