@@ -5302,7 +5302,7 @@ from now and may not exceed the acquired length. `phm agents bus claim
 acquire|renew|release` runs the same core path locally with `--key`,
 `--lease-ms`, `--owner` (defaults to `PHM_AGENT_ID`), `--token`, `--outcome`
 and optional `--id`; exit 0 on success, 2 on invalid arguments, 1 otherwise.
-`phm agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--diverged] [--limit <1..1024>] [--frame <cli>]` is
+`phm agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--diverged] [--result <reserved|admitted|complete|failed>] [--limit <1..1024>] [--frame <cli>]` is
 the read
 side: it prints the live coordination claims (owner, origin, lease end, source
 id — never tokens) across every origin, narrowed by `--key` to those that
@@ -5377,7 +5377,28 @@ block the named job AND a diverged one), shares the same feed read so
 complete answers `unavailable` while claims remain listed — and the ok
 result's `divergedJobs` counts how many feed jobs the verdict flagged, so
 an empty page distinguishes "nothing diverged" from "diverged work no
-live claim blocks". A missing table
+live claim blocks". `--result` keeps only the live claims that block at
+least one feed job whose NEWEST retained `work.result` citation carries
+that one `WORK_RESULT_OUTCOMES` outcome — the same status-blind outcome
+match `work feed --result`, `work statuses --result`, `work claims
+--result`, `work claim-next --result` and `work mine --result` apply,
+read off each job's newest result citation so a reconciled terminal
+result and the in-flight `reserved`/`admitted` outcomes count exactly as
+the feed's own `--result` page counts them, answering "which live claims
+still hold work that already reported an outcome" — wider than
+`--diverged`, which names only the unreconciled terminal subset —
+instead of a `work feed --result` page followed by a `claim list --job`
+per hit. The filter narrows through the same `coordinationRowBlocks`
+overlap `--job` applies, decided over every claim key every matching
+job's `work.post` announcement declared, composes conjunctively with
+`--job` and `--diverged` (a claim must block the named job, a diverged
+one AND an outcome-reporting one), shares the same feed read so
+`feed`/`feedSkipped` report its state honestly — a feed that cannot
+complete answers `unavailable` while claims remain listed — and the ok
+result's `resultJobs` counts how many feed jobs carry a newest result
+with the outcome, so an empty page distinguishes "nothing reported that
+outcome" from "outcome-reporting work no live claim blocks". A missing
+table
 reads as a verified-empty list; an unreadable one stays `unavailable`, never
 zero. With `--jobs` each claim also names the announced work-feed jobs its
 keys block (`{id, owner, status, title, detail?, postId, statusId}` — the
@@ -5404,14 +5425,14 @@ projection, and a read that cannot complete still answers its own status
 line rather than an invented claim list.
 `fleet_bus_claims` (the isolated fleet MCP tool) serves the same
 `listBusClaims` read with `key`, `owner`, `excludeOwner`, `contains`,
-`origin`, `repo`, `since`, `before`, `job`, `jobs`, `diverged` and `limit` as its only
+`origin`, `repo`, `since`, `before`, `job`, `jobs`, `diverged`, `result` and `limit` as its only
 arguments — the same `parseClaimKey` grammar, printable-label owner bound,
 shared `--contains` bound, `COORDINATION_ORIGINS` class filter, the
 `--repo` owner/name slug normalized through `busWorkFeedRepoKey`, feed
 `--job` printable-label grammar, shared
 `--since`/`--before` grammar resolved through `parseSince` onto the claim's
 recorded `started`, the job feed-scope filter, the `diverged`
-feed-divergence filter and feed join
+feed-divergence filter, the `result` feed-outcome filter and feed join
 the CLI flags share, `limit` the same 1..1024 page bound
 `--limit` validates, under
 the identical validation — so an MCP-connected agent reads the claim table's

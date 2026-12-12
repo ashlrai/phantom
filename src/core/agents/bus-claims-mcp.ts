@@ -13,8 +13,8 @@
  * identity-label match and `excludeOwner` sender-exclusion, `contains`
  * row-text search, `origin` class filter, `repo` repo-scope filter,
  * `since`/`before` start-time
- * window, `job` feed-job scope filter, `diverged` feed-divergence filter
- * and `jobs` feed join the
+ * window, `job` feed-job scope filter, `diverged` feed-divergence filter,
+ * `result` feed-outcome filter and `jobs` feed join the
  * CLI flags apply, with `source` keeping a missing table verified-empty
  * and an unreadable one `unavailable` — never an invented empty list.
  *
@@ -48,7 +48,7 @@ import {
   BUS_CLAIMS_LIST_LIMIT_MAX, listBusClaims,
   type BusClaimsListOptions, type BusClaimsListResult,
 } from './bus-claims.js';
-import { parseClaimKey } from './bus-v2-schema.js';
+import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
 import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { BUS_READ_CONTAINS_MAX } from './bus-unified.js';
 import { parseSince } from '../fleet/agent-messages.js';
@@ -56,7 +56,7 @@ import { parseSince } from '../fleet/agent-messages.js';
 /** The claim store's own owner-label bound — printable ASCII, 1–256 chars. */
 const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 
-const CLAIMS_KEYS = new Set(['key', 'owner', 'excludeOwner', 'contains', 'origin', 'repo', 'since', 'before', 'job', 'jobs', 'diverged', 'limit']);
+const CLAIMS_KEYS = new Set(['key', 'owner', 'excludeOwner', 'contains', 'origin', 'repo', 'since', 'before', 'job', 'jobs', 'diverged', 'result', 'limit']);
 
 /** The feed `--job` grammar `claim list --job` shares: a printable routing label of 1-128 characters. */
 const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
@@ -84,6 +84,8 @@ export interface AgentBusClaimsArgs {
   jobs?: boolean;
   /** Keep only live claims that block at least one diverged feed job — the same `busWorkJobDivergedResult` verdict `claim list --diverged` and `work feed --diverged` apply, resolved through the same server-side work-feed read `job` shares; the ok result's `divergedJobs` counts how many feed jobs the verdict flagged. */
   diverged?: boolean;
+  /** Keep only live claims that block at least one feed job whose newest retained `work.result` citation carries this outcome — the same status-blind outcome match `claim list --result` and every sibling bus read's `--result` apply, resolved through the same server-side work-feed read `job` shares; the ok result's `resultJobs` counts how many feed jobs carry a newest result with the outcome. */
+  result?: WorkResultOutcome;
   /** Keep only the first `limit` claims of the filtered list in the store's own order; the result then reports `matched` (the filtered total before the slice) and `omitted` (the claims beyond the shown page) — the same page bound `phm agents bus claim list --limit` applies. */
   limit?: number;
 }
@@ -101,7 +103,8 @@ export interface AgentBusClaimsArgs {
  * grammar, `since`/`before` the shared bus time grammar
  * resolved through `parseSince` — `since` inclusive and `before` exclusive
  * on the claim's recorded `started`, one [since, before) window — `jobs` and
- * `diverged` JSON booleans and `limit` an integer page bound of
+ * `diverged` JSON booleans, `result` one WORK_RESULT_OUTCOMES member and
+ * `limit` an integer page bound of
  * 1..BUS_CLAIMS_LIST_LIMIT_MAX.
  * Unknown keys, wrong types, caller roots and malformed values are all
  * refused before the store is touched.
@@ -170,6 +173,11 @@ export function parseAgentBusClaimsArgs(args: Record<string, unknown>): AgentBus
     if (typeof diverged !== 'boolean') return null;
     parsed.diverged = diverged;
   }
+  const result = args.result;
+  if (result !== undefined) {
+    if (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
+    parsed.result = result as WorkResultOutcome;
+  }
   const limit = args.limit;
   if (limit !== undefined) {
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > BUS_CLAIMS_LIST_LIMIT_MAX) return null;
@@ -199,7 +207,7 @@ export type AgentBusClaimsResult = AgentBusClaimsMeta & BusClaimsListResult;
  * matching, origin classes, the `repo` scope filter, the `started` time
  * window,
  * the `job` feed-job scope filter, the `diverged` feed-divergence filter,
- * the `jobs` feed join and the
+ * the `result` feed-outcome filter, the `jobs` feed join and the
  * `missing`/`available`/`unavailable` source honesty can never diverge
  * between the surfaces. Non-ok results pass through untouched:
  * `invalid` and `unavailable` keep their own status, `asOf` and `feed`
@@ -225,6 +233,7 @@ export async function readAgentBusClaims(
     ...(args.job === undefined ? {} : { job: args.job }),
     ...(args.jobs === undefined ? {} : { jobs: args.jobs }),
     ...(args.diverged === undefined ? {} : { diverged: args.diverged }),
+    ...(args.result === undefined ? {} : { result: args.result }),
     ...(args.limit === undefined ? {} : { limit: args.limit }),
   });
   return {
