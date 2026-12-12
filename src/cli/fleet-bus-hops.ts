@@ -5,15 +5,19 @@
  * claims) from the private hop log, narrowed by the shared
  * from/to/exclude-from/with/id/channel/topic filters. Read-only; a missing log
  * and an unreadable one stay distinct, and unknown usage stays null, never
- * zero.
+ * zero. `--frame <cli>` prints the same report as one bounded block marked
+ * untrusted — the id and label fields are whatever the sending agent wrote
+ * on the wire.
  */
 import { isAbsolute } from 'node:path';
 import { parseBusHopsArgs, readBusHops } from '../core/fleet/bus-hops.js';
+import { frameFleetBusHops, getBusCliAdapter } from '../core/agents/bus-cli-adapters.js';
+import { BUS_CLIS } from '../core/agents/bus-identity.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
-const usage = 'Usage: ashlr fleet bus-hops [--limit <1..50>] [--from <agent-or-label>] [--to <agent-or-label>] [--exclude-from <agent-or-label>] [--with <agent-or-label>] [--id <message-id>] [--channel <name>] [--topic <topic>] [--root <absolute>] [--json]\nNewest validated cross-agent bus hops from the private hop log — the same bounded read fleet_bus_hops serves; prints the JSON report, compact with --json.';
+const usage = 'Usage: ashlr fleet bus-hops [--limit <1..50>] [--from <agent-or-label>] [--to <agent-or-label>] [--exclude-from <agent-or-label>] [--with <agent-or-label>] [--id <message-id>] [--channel <name>] [--topic <topic>] [--root <absolute>] [--frame <cli>] [--json]\nNewest validated cross-agent bus hops from the private hop log — the same bounded read fleet_bus_hops serves; prints the JSON report, compact with --json.';
 
-/** CLI flag → the BusHopsArgs field parseBusHopsArgs validates; --root stays a read option, never an arg. */
+/** CLI flag → the BusHopsArgs field parseBusHopsArgs validates; --root and --frame stay read options, never args. */
 const FLAG_FIELDS = {
   '--limit': 'limit', '--from': 'from', '--to': 'to', '--exclude-from': 'excludeFrom',
   '--with': 'with', '--id': 'id', '--channel': 'channel', '--topic': 'topic',
@@ -34,11 +38,14 @@ export async function cmdFleetBusHops(args: string[]): Promise<number> {
       'matched counts filter hits inside the bounded scanned window — a lower bound when truncated reports ' +
       'older rows, never a fleet-wide total — and omitted counts the matched hops beyond the shown page, ' +
       'so matched = returnedHops + omitted on every read. Local observation only; routing labels are not authenticated ' +
-      'identities and a hop is a recorded send attempt, never proof of delivery.');
+      'identities and a hop is a recorded send attempt, never proof of delivery. --frame <cli> ' +
+      `(${BUS_CLIS.join(', ')}) prints the same report as one bounded block marked untrusted under ` +
+      'BEGIN/END UNTRUSTED AGENT BUS HOPS markers — message ids and from/to labels are agent-authored ' +
+      'routing data, never execution authority; --json carries it as framed beside the full report.');
     return 0;
   }
   const invalid = (): number => { console.error(`Invalid arguments. ${usage}`); return 2; };
-  let json = false, root: string | undefined;
+  let json = false, root: string | undefined, frame: string | undefined;
   const raw: Record<string, string> = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -51,12 +58,22 @@ export async function cmdFleetBusHops(args: string[]): Promise<number> {
       root = value;
       continue;
     }
+    if (flag === '--frame' && frame === undefined) {
+      const value = equal > 0 ? arg.slice(equal + 1) : args[++i];
+      if (value === undefined || value === '' || value.startsWith('--')) return invalid();
+      frame = value;
+      continue;
+    }
     const field = (FLAG_FIELDS as Record<string, string>)[flag];
     if (field === undefined || Object.hasOwn(raw, field)) return invalid();
     const value = equal > 0 ? arg.slice(equal + 1) : args[++i];
     if (value === undefined || value === '' || value.startsWith('--')) return invalid();
     raw[field] = value;
   }
+  // --frame takes one of the session CLIs — a missing, flag-looking, empty,
+  // unknown or repeated value is a usage error, never a guessed cli.
+  const adapter = frame === undefined ? undefined : getBusCliAdapter(frame);
+  if (frame !== undefined && adapter === undefined) return invalid();
   // parseBusHopsArgs is the one validator the MCP tool and this CLI share:
   // limit arrives as a number only when it is plainly digits, so a malformed
   // value reaches the shared check as a string and is refused the same way.
@@ -67,6 +84,15 @@ export async function cmdFleetBusHops(args: string[]): Promise<number> {
   const parsed = parseBusHopsArgs(argsRecord);
   if (parsed === null) return invalid();
   const result = readBusHops(parsed, root === undefined ? {} : { root });
-  console.log(JSON.stringify(sanitizePublicJson(result), null, json ? undefined : 2));
+  const report = sanitizePublicJson(result) as Record<string, unknown>;
+  if (adapter !== undefined) {
+    // This surface prints JSON only, so the block wraps the report's
+    // pretty-printed serialization and every field reaches it faithfully;
+    // --json carries it as framed beside the full report.
+    const framed = frameFleetBusHops(adapter.cli, JSON.stringify(report, null, 2).split('\n'));
+    console.log(json ? JSON.stringify({ ...report, framed }) : framed);
+  } else {
+    console.log(JSON.stringify(report, null, json ? undefined : 2));
+  }
   return result.sourceState === 'unreadable' ? 1 : 0;
 }

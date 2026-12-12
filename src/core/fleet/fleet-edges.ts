@@ -6,6 +6,7 @@ import { busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agent
 import { busBodyClaimKeyMatch, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, busBodyThread, parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import { busWorkFeedRepoKey } from '../agents/bus-work-feed-read.js';
 import { BUS_PRIORITIES, type BusPriority } from './bus-envelope.js';
+import { sanitizePublicJson } from '../util/public-json.js';
 
 export interface FleetEdgeEndpoint { address: string; provider: string | null }
 export interface FleetEdge { from: FleetEdgeEndpoint; to: FleetEdgeEndpoint; messages: number; messagesLastHour: number; lastAt: number }
@@ -562,4 +563,26 @@ export function readFleetEdges(options: FleetEdgesOptions = {}): FleetEdges {
           ...(options.repo === undefined ? {} : { repo: options.repo }) };
   const { edges, messages } = projectFleetEdgesAggregate(scan.rows, now, options.windowMinutes, addressFilter, roomFilter, slice);
   return { schema: 'fleet.edges.v1', source: 'available', edges, messages, skipped: scan.skipped };
+}
+
+/**
+ * The human read's lines for one `fleet.edges.v1` result — one
+ * `<from> → <to>: <messages>` row per link with each routing address
+ * passed through the same public-JSON scrub the JSON surface applies,
+ * the honest `No live agent messages.` empty state, the
+ * `Agent message links unknown.` verdict a missing or unreadable store
+ * answers (its `edges`/`messages` stay null — unknown, never an invented
+ * empty list) and the damaged-record note `skipped` carries. Shared by
+ * `phm fleet edges` text output and the `--frame <cli>` block both
+ * `phm fleet edges` and `ashlr agents edges` print, so the framed block
+ * and the plain read can never disagree about what the links are.
+ */
+export function formatFleetEdgesLines(result: FleetEdges): string[] {
+  if (result.edges === null) return ['Agent message links unknown.'];
+  return [
+    ...result.edges.map(edge =>
+      `${String(sanitizePublicJson(edge.from.address))} → ${String(sanitizePublicJson(edge.to.address))}: ${edge.messages}`),
+    ...(result.edges.length === 0 ? ['No live agent messages.'] : []),
+    ...(result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : []),
+  ];
 }
