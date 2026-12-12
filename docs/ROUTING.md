@@ -4634,7 +4634,10 @@ same journal into backlog items (`weightReplayBacklogItems` in
 the newest in-window row shows the learned table rerouting at least
 eight recorded decisions — every one 'unobserved' because live folds
 carry no counterfactual arms — covering at least two percent of the
-folded dataset over a non-neutral weight table, and journal-health
+folded dataset over a non-neutral weight table, a control-breach cell
+when that row's hold-all negative-control slice records any observed
+outcome (the eval harness's integrity tripwire — a held decision can
+never resolve an outcome), and journal-health
 cells (unreadable or non-file journal, armed-but-never-recorded,
 all-lines-invalid, newest row future-dated) that emit only while
 `foundry.selfImprove === true`.

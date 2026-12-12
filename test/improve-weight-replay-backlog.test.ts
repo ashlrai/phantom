@@ -58,6 +58,7 @@ interface RowOpts {
   at?: string;
   coverage?: Record<string, unknown>;
   loggedCoverage?: Record<string, unknown>;
+  holdAllCoverage?: Record<string, unknown> | null;
   weightTable?: unknown;
   extra?: Record<string, unknown>;
 }
@@ -86,6 +87,11 @@ const replayRow = (opts: RowOpts = {}): string => JSON.stringify({
   policies: {
     weights: policySlice('weights', opts.coverage ?? { ...BASE_COVERAGE, changed: 12, unobserved: 12, observed: 80, resolved: 70 }),
     logged: policySlice('logged', opts.loggedCoverage ?? BASE_COVERAGE),
+    ...(opts.holdAllCoverage === null ? { hold_all: null } : {
+      hold_all: policySlice('hold-all', opts.holdAllCoverage ?? {
+        jobs: 100, changed: 12, rejected: 0, observed: 0, unobserved: 12, held: 88, pending: 0, resolved: 0,
+      }),
+    }),
   },
   bootstrap: { seed: 1, resamples: 200 },
   ...opts.extra,
@@ -253,6 +259,54 @@ describe('weightReplayBacklogItems', () => {
     expect(items[0]!.prompt).toContain('mergeRate unknown');
     expect(items[0]!.prompt).toContain('recorded floor');
     expect(items[0]!.prompt).not.toContain('mergeRate 0');
+  });
+
+  it('emits control-breach when the newest in-window hold-all slice records observed outcomes', async () => {
+    // weights coverage stays sub-bar so only the tripwire cell fires.
+    await writeJournal([replayRow({
+      coverage: { ...BASE_COVERAGE },
+      holdAllCoverage: { jobs: 100, changed: 12, rejected: 0, observed: 3, unobserved: 9, held: 88, pending: 0, resolved: 0 },
+    })]);
+    const items = await weightReplayBacklogItems({ repo: 'ashlrai/phantom', now: NOW_MS });
+    expect(items.map((i) => i.id)).toEqual(['weight-replay-control-breach']);
+    const item = items[0]!;
+    expect(item.area).toBe('weight-replay');
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.title).toContain('observed 3');
+    expect(item.prompt).toContain('hold-all');
+    expect(item.prompt).toContain('HOLD_ALL');
+    expect(item.prompt).toContain('router-weight-replay.jsonl');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('stays quiet on a clean hold-all slice, a null slice and a stale breach', async () => {
+    // observed=0 negative control: the designed verdict, no item.
+    await writeJournal([replayRow({
+      coverage: { ...BASE_COVERAGE },
+      holdAllCoverage: { jobs: 100, changed: 12, rejected: 0, observed: 0, unobserved: 12, held: 88, pending: 0, resolved: 0 },
+    })]);
+    expect(await weightReplayBacklogItems({ repo: 'ashlrai/phantom', now: NOW_MS })).toEqual([]);
+
+    // Explicit null slice (pre-field or journal-blocked row): unknown, never a breach.
+    await rm(journalPath(), { force: true });
+    await writeJournal([replayRow({ coverage: { ...BASE_COVERAGE }, holdAllCoverage: null })]);
+    expect(await weightReplayBacklogItems({ repo: 'ashlrai/phantom', now: NOW_MS })).toEqual([]);
+
+    // A breach older than the window is stale evidence; the newest clean row governs.
+    await rm(journalPath(), { force: true });
+    await writeJournal([
+      replayRow({
+        at: new Date(NOW_MS - 2 * DAY_MS).toISOString(),
+        coverage: { ...BASE_COVERAGE },
+        holdAllCoverage: { jobs: 100, changed: 12, rejected: 0, observed: 5, unobserved: 7, held: 88, pending: 0, resolved: 0 },
+      }),
+      replayRow({
+        at: new Date(NOW_MS - HOUR_MS).toISOString(),
+        coverage: { ...BASE_COVERAGE },
+        holdAllCoverage: { jobs: 100, changed: 12, rejected: 0, observed: 0, unobserved: 12, held: 88, pending: 0, resolved: 0 },
+      }),
+    ]);
+    expect(await weightReplayBacklogItems({ repo: 'ashlrai/phantom', now: NOW_MS })).toEqual([]);
   });
 
   it('derives stable ids across refreshes', async () => {
