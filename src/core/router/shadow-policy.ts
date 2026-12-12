@@ -37,19 +37,29 @@ export const SESSION_HANDOFF_RATE_SHADOW_POLICY = 'session-handoff-rate' as cons
 export const LAUNCH_GIVE_UP_RATE_SHADOW_POLICY = 'launch-give-up-rate' as const;
 export const BREAK_MASTER_RATE_SHADOW_POLICY = 'break-master-rate' as const;
 export const CI_WALL_SHADOW_POLICY = 'ci-wall' as const;
+export const BATCH_RETRY_RATE_SHADOW_POLICY = 'batch-retry-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY | typeof LAUNCH_GIVE_UP_RATE_SHADOW_POLICY | typeof BREAK_MASTER_RATE_SHADOW_POLICY | typeof CI_WALL_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY | typeof LAUNCH_GIVE_UP_RATE_SHADOW_POLICY | typeof BREAK_MASTER_RATE_SHADOW_POLICY | typeof CI_WALL_SHADOW_POLICY | typeof BATCH_RETRY_RATE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
+/**
+ * The batch member's requeue words — dispatchd's closed batcher.RETRY
+ * vocabulary. The outcome fold already validates task_outcome to the
+ * producer's closed batcher.OUTCOMES set (done/skipped/failed/deferred/
+ * unreported); of those, done and skipped hand the member to its own
+ * publish while the three retry words send it back to the queue — the
+ * recorded non-delivery share batch-retry-rate measures.
+ */
+const BATCH_RETRY_WORDS: ReadonlySet<string> = new Set(['failed', 'deferred', 'unreported']);
 
 export interface ShadowLaneStats {
   lane: string; resolved: number; good: number; failures: number; unknown: number;
@@ -765,6 +775,49 @@ export interface ShadowLaneStats {
    * written before the field existed.
    */
   ci_wall_s_mean?: number | null;
+  /**
+   * Cohort outcomes carrying a recorded batch-member end-of-session
+   * word — `task_outcome` non-null, the jobs-ledger `task_outcome`
+   * event row's `outcome` field in dispatchd's closed
+   * batcher.OUTCOMES vocabulary the outcome fold validates once per
+   * job — the batch-retry-rate policy's evidence count, tallied over
+   * every member outcome like the sibling evidence fields (held
+   * merges, resolved failures and in-flight claims alike): the word
+   * is the session's recorded verdict regardless of the job's merge
+   * resolution — a member whose session ended failed, deferred or
+   * unreported and whose requeued work later merged still burned
+   * the requeue the merge verdict cannot see. Solo jobs record no
+   * task_outcome (only batch members carry the field) and a member
+   * whose retained window recorded no word contributes nothing,
+   * never a guessed delivered or retried session — unknown stays
+   * unknown. Absent on records written before the field existed.
+   */
+  batch_retry_known?: number;
+  /**
+   * batcher.RETRY words (failed/deferred/unreported) over
+   * batch_retry_known — the recorded batch-member requeue share:
+   * the fraction of this lane's word-evidenced batch-member
+   * sessions that ended in a requeue rather than a publish
+   * handoff, re-scoped per (repo, work_class, lane) cohort. This
+   * is the batched-work non-delivery signal merge rate, launch
+   * churn and the wait family structurally cannot see — a member
+   * session that reported done whose publish later failed reads a
+   * clean outcome everywhere else while its batch siblings that
+   * reported failed, deferred or unreported burned a full session
+   * each and returned to the queue, and batch-area-outcomes and
+   * batch-cohort-backlog already fold the same words as advisory
+   * context; nothing routed on them per lane until now.
+   * Correlational cohort evidence, never a causal claim — it
+   * reflects per-lane model, prompt and batch-composition
+   * differences as much as lane choice, a repo-wide batch stall or
+   * dispatch outage hits every lane alike, and the tally counts
+   * only members whose session recorded a word: members whose
+   * evidence aged out of the retained tail shrink the denominator
+   * rather than guess. Null when batch_retry_known is 0 — unknown,
+   * never zero. Absent on records written before the field
+   * existed.
+   */
+  batch_retry_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -917,7 +970,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -1184,6 +1237,28 @@ export function evaluateShadowPolicy(
       cell.ciWallKnown += 1;
       cell.ciWallSum += o.ci_wall_s;
     }
+    // The batch-retry evidence accumulates under the same coverage
+    // rule the sibling session-verdict tallies apply: every member
+    // outcome carrying a recorded task_outcome word counts — held
+    // merges, resolved failures and in-flight claims alike, because
+    // the word is the member session's recorded end-of-session
+    // verdict regardless of the job's merge resolution — a member
+    // whose session ended failed, deferred or unreported and whose
+    // requeued work later merged still burned the requeue the merge
+    // verdict cannot see. The fold already validates the word to
+    // dispatchd's closed batcher.OUTCOMES vocabulary, so a non-null
+    // task_outcome is always a recognized word; of those, the three
+    // batcher.RETRY words (failed/deferred/unreported) mark the
+    // requeued share while done and skipped — the publish-handoff
+    // words — stay in the denominator as delivered-session evidence.
+    // An outcome whose retained window recorded no word — a solo
+    // job, a member whose session evidence aged out, or a
+    // pre-field row — contributes nothing, never a guessed
+    // delivered or retried session: unknown stays unknown.
+    if (o.task_outcome != null) {
+      cell.batchRetryKnown += 1;
+      if (BATCH_RETRY_WORDS.has(o.task_outcome)) cell.batchRetryHits += 1;
+    }
     // The nonzero-exit evidence accumulates under the same coverage
     // rule exit-code-outcomes.ts applies: every member outcome
     // carrying a recorded standing exit status counts — held merges,
@@ -1381,6 +1456,7 @@ export function evaluateShadowPolicy(
       launch_giveup_known: c.launchGiveupKnown, launch_giveup_rate: c.launchGiveupKnown > 0 ? round4(c.launchGiveupCount / c.launchGiveupKnown) : null,
       break_master_known: c.breakMasterKnown, break_master_rate: c.breakMasterKnown > 0 ? round4(c.breakMasterHits / c.breakMasterKnown) : null,
       ci_wall_known: c.ciWallKnown, ci_wall_s_mean: c.ciWallKnown > 0 ? round4(c.ciWallSum / c.ciWallKnown) : null,
+      batch_retry_known: c.batchRetryKnown, batch_retry_rate: c.batchRetryKnown > 0 ? round4(c.batchRetryHits / c.batchRetryKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -2605,6 +2681,60 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['ci_wall_preference', 'no_escalation']
         : winners.length > 1 ? ['top_ci_wall_tie'] : ['live_ci_wall_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === BATCH_RETRY_RATE_SHADOW_POLICY) {
+    // batch-retry-rate ranks the same eligible candidates by the
+    // recorded batch-member requeue share over each lane's cohort
+    // outcomes in this (repo, work_class) — the batcher.RETRY words
+    // (failed/deferred/unreported) over every outcome carrying a
+    // recorded task_outcome word, the jobs-ledger task_outcome
+    // event row's outcome field in dispatchd's closed
+    // batcher.OUTCOMES vocabulary the outcome fold validates once
+    // per job. This is the batched-work non-delivery signal every
+    // merge-conditioned and run-conditioned policy structurally
+    // cannot see: a member session that reported done whose publish
+    // later failed reads a clean outcome everywhere else, while its
+    // batch siblings that reported failed, deferred or unreported
+    // burned a full session each and returned to the queue — the
+    // same words batch-area-outcomes and batch-cohort-backlog
+    // already fold as advisory context; nothing routed on them per
+    // lane until now. Only batch members carry task_outcome — solo
+    // jobs record no word and contribute nothing, so the rate is
+    // honestly absent on lanes whose retained cohort ran no
+    // evidenced batch members. Retry rate is correlational cohort
+    // evidence, never a causal claim — it reflects per-lane model,
+    // prompt and batch-composition differences as much as lane
+    // choice, a repo-wide batch stall or dispatch outage hits
+    // every lane alike, and members whose evidence aged out of the
+    // retained tail shrink the denominator rather than guess. A
+    // lane is evidenced only when at least minSupport of its cohort
+    // outcomes carried a recorded task_outcome word; lanes below
+    // that bar stay unranked — unknown session outcomes are never
+    // scored as delivered or retried. The lowest recorded rate
+    // wins, live keeps ties, and a disagreement means an evidenced
+    // lane strictly undercut the live lane's recorded requeues.
+    // 'supported' requires at least one eligible lane reaching the
+    // evidence bar — anything less is the same honest absence the
+    // sibling policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.batch_retry_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_batch_retry_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.batch_retry_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['batch_retry_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_batch_retry_tie'] : ['live_batch_retry_best'],
       lane_stats: laneStats,
     };
   }

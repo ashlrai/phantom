@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
+  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
@@ -3823,6 +3823,166 @@ describe('evaluateShadowPolicy ci-wall', () => {
       mkOutcome('a1', 'alpha', true, { ci_wall_s: 600 }),
       mkOutcome('a2', 'alpha', true, { ci_wall_s: 600 }),
       mkOutcome('a3', 'alpha', true, { ci_wall_s: 600 }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy batch-retry-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the batch-retry ranking over the same outcome fold. A
+  // task_outcome-carrying outcome is any member outcome whose retained
+  // window recorded the batch member's end-of-session word in dispatchd's
+  // closed batcher.OUTCOMES vocabulary — held merges, resolved failures and
+  // in-flight claims all count, because the word is the session's recorded
+  // verdict regardless of the job's merge resolution — and an outcome with
+  // no recorded word (a solo job, or evidence that aged out) contributes
+  // nothing, never a guessed delivered or retried session.
+  const POLICY = { policy: BATCH_RETRY_RATE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane with the lowest batch-member requeue share and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three word-evidenced outcomes, all three batcher.RETRY
+      // words — every recorded session ended in a requeue, merge verdicts
+      // mixed the same way: a member whose session ended failed and whose
+      // requeued work later merged still burned the requeue the merge
+      // verdict cannot see.
+      mkOutcome('a1', 'alpha', true, { task_outcome: 'failed' }),
+      mkOutcome('a2', 'alpha', false, { task_outcome: 'deferred' }),
+      mkOutcome('a3', 'alpha', null, { task_outcome: 'unreported' }),
+      // beta: three word-evidenced outcomes, all publish-handoff words —
+      // done and skipped both hand the member to its own publish, so the
+      // recorded requeue share is strictly 0.
+      mkOutcome('b1', 'beta', true, { task_outcome: 'done' }),
+      mkOutcome('b2', 'beta', false, { task_outcome: 'skipped' }),
+      mkOutcome('b3', 'beta', null, { task_outcome: 'done' }),
+      // Outcomes whose retained window recorded no task_outcome word —
+      // solo jobs and members whose session evidence aged out —
+      // contribute nothing, never a guessed delivered or retried session.
+      mkOutcome('a4', 'alpha', true),
+      mkOutcome('b4', 'beta', true),
+      // Batch-retry evidence in another repo and another work class must
+      // not leak into this request's 'standard'/'phantom' cohort — beta's
+      // all-retry records there stay out.
+      mkOutcome('x1', 'beta', true, { task_outcome: 'failed', repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { task_outcome: 'failed', repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { task_outcome: 'failed', repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { task_outcome: 'failed', work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { task_outcome: 'failed', work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { task_outcome: 'failed', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'batch-retry-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['batch_retry_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', batch_retry_known: 3, batch_retry_rate: 1 }),
+      expect.objectContaining({ lane: 'beta', batch_retry_known: 3, batch_retry_rate: 0 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest batch-retry rate, ties included', () => {
+    const req = mkRequest();
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { task_outcome: 'done' }),
+      mkOutcome('a2', 'alpha', true, { task_outcome: 'done' }),
+      mkOutcome('a3', 'alpha', true, { task_outcome: 'skipped' }),
+      mkOutcome('b1', 'beta', true, { task_outcome: 'failed' }),
+      mkOutcome('b2', 'beta', true, { task_outcome: 'deferred' }),
+      mkOutcome('b3', 'beta', true, { task_outcome: 'unreported' }),
+    ], POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_batch_retry_best'],
+    });
+    // Equal recorded rates tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { task_outcome: 'done' }),
+      mkOutcome('a2', 'alpha', true, { task_outcome: 'done' }),
+      mkOutcome('a3', 'alpha', true, { task_outcome: 'failed' }),
+      mkOutcome('b1', 'beta', true, { task_outcome: 'done' }),
+      mkOutcome('b2', 'beta', true, { task_outcome: 'done' }),
+      mkOutcome('b3', 'beta', true, { task_outcome: 'failed' }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_batch_retry_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane carries a recorded task_outcome', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none recorded a batch-member session word —
+    // solo jobs carry no task_outcome, so requeue share is unknown,
+    // never a guessed clean lane.
+    const noWord = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noWord).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_batch_retry_evidence'],
+    });
+    expect(noWord.lane_stats[0]).toMatchObject({ batch_retry_known: 0, batch_retry_rate: null });
+    // Thin coverage stays unranked: beta's two recorded words are
+    // under the support bar even though both read delivered.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { task_outcome: 'failed' }),
+      mkOutcome('a2', 'alpha', true, { task_outcome: 'failed' }),
+      mkOutcome('a3', 'alpha', true, { task_outcome: 'failed' }),
+      mkOutcome('b1', 'beta', true, { task_outcome: 'done' }),
+      mkOutcome('b2', 'beta', true, { task_outcome: 'done' }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_batch_retry_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ batch_retry_known: 2, batch_retry_rate: 0 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { task_outcome: 'failed' }),
+      mkOutcome('a2', 'alpha', true, { task_outcome: 'failed' }),
+      mkOutcome('a3', 'alpha', true, { task_outcome: 'failed' }),
+      // All-retry beta records in another repo and another work class
+      // must not leak into this request's 'standard'/'phantom' cohort —
+      // beta stays the clean pick only inside the joined cohort.
+      mkOutcome('x1', 'beta', true, { task_outcome: 'failed', repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { task_outcome: 'failed', repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { task_outcome: 'failed', repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { task_outcome: 'failed', work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { task_outcome: 'failed', work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { task_outcome: 'failed', work_class: 'judgment' }),
+      // And beta's in-cohort words are what clear the bar.
+      mkOutcome('b1', 'beta', true, { task_outcome: 'done' }),
+      mkOutcome('b2', 'beta', true, { task_outcome: 'skipped' }),
+      mkOutcome('b3', 'beta', true, { task_outcome: 'done' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'beta', disagreed: true,
+      support_status: 'supported', reason_codes: ['batch_retry_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', batch_retry_known: 3, batch_retry_rate: 1 }),
+      expect.objectContaining({ lane: 'beta', batch_retry_known: 3, batch_retry_rate: 0 }),
+    ]);
+  });
+
+  it('still honors the shared no_candidates gate before ranking batch-retry rates', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { task_outcome: 'failed' }),
+      mkOutcome('a2', 'alpha', true, { task_outcome: 'failed' }),
+      mkOutcome('a3', 'alpha', true, { task_outcome: 'failed' }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });
