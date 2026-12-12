@@ -2586,11 +2586,19 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // A claimed job's lease slides 30 s from the last renew. Text output prints
     // the keep-alive; --json pullers get the same command as `next`, the way
     // join hands beat keepers theirs. Stays in the CLI layer: runNodeFleet is
-    // shared with the SSH endpoint.
+    // shared with the SSH endpoint. The --watch suffix follows text mode's
+    // hasWork rule: a job carrying a pack or embedded task text is real work
+    // that outlives the lease window, so its keep-alive is the watch renew; a
+    // bare connectivity ping finishes inside it and needs only the plain
+    // renew — prescribing --watch there would hold a watch for work that never
+    // arrives.
     if (verb === 'pull' && out['pulled'] === true) {
       const claim = out['claim'] as { jobId: string; nodeId: string; session: number; token: number; leaderToken: number };
+      const pulledJob = out['job'] as { pack?: unknown; task?: { text?: unknown } } | undefined;
+      const hasWork = pulledJob?.pack !== undefined ||
+        (typeof pulledJob?.task?.text === 'string' && pulledJob.task.text.length > 0);
       out['next'] = `phm node renew --job ${claim.jobId} --node ${claim.nodeId} --session ${claim.session}`
-        + ` --token ${claim.token} --leader-token ${claim.leaderToken} --watch`;
+        + ` --token ${claim.token} --leader-token ${claim.leaderToken}` + (hasWork ? ' --watch' : '');
     }
     if (verb === 'enqueue' && out['enqueued'] === true) {
       try {

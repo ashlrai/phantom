@@ -2297,7 +2297,10 @@ describe('result: read-only owner-scoped outcome', () => {
       const nodes = new DriveNodes(store);
       const joined = executeNodeFleet('join', ['--node', 'worker', '--owner', 'o'], nodes);
       const session = String(joined['session']);
-      executeNodeFleet('enqueue', ['--job', 'job', '--owner', 'o'], nodes);
+      // A pack makes this real work, so pull's `next` is the renew --watch
+      // keep-alive; a connectivity ping (no pack, no task) gets the plain
+      // renew instead — node-pull-next.test.ts pins both spellings.
+      executeNodeFleet('enqueue', ['--job', 'job', '--owner', 'o', '--pack', 'pack-1'], nodes);
       expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', session, '--json'], { store })).toBe(0);
       const pulled = JSON.parse(lines.at(-1)!) as { pulled: boolean; claim: { jobId: string; token: number; leaderToken: number }; next?: string };
       expect(pulled.pulled).toBe(true);
