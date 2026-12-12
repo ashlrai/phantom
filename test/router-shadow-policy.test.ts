@@ -10,7 +10,8 @@ import {
   BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
-  SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
+  SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA, SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT,
+  type ShadowLaneStats,
 } from '../src/core/router/shadow-policy.js';
 import { decideRoute } from '../src/core/routing/decision.js';
 import type { RouteSources } from '../src/core/routing/decision-candidates.js';
@@ -5132,6 +5133,69 @@ describe('buildShadowPolicyReport and CLI', () => {
     expect(report.by_task_class).toEqual([
       expect.objectContaining({ repo: 'phantom', task_class: 'bug-fix', work_class: 'standard', decisions: 2, agreed: 1, disagreed: 1 }),
     ]);
+  });
+
+  it('reports the freshest decision-time lane evidence per (repo, work_class) cohort', async () => {
+    const missing = await buildShadowPolicyReport({ runsDir: join(root, 'empty-runs') });
+    expect(missing.lane_evidence).toEqual([]);
+
+    const base = evaluateShadowPolicy(mkRequest({ job: 'RQ-LE' }), mkSources(), { lane: 'alpha' }, []);
+    const stats = (alphaCi: number, betaCi: number): ShadowLaneStats[] => ([
+      { lane: 'alpha', resolved: 4, good: 3, failures: 1, unknown: 0, failure_rate: 0.25, supported: true, controller_quality_score: null, ci_known: 4, ci_first_pass_rate: alphaCi },
+      { lane: 'beta', resolved: 4, good: 1, failures: 3, unknown: 0, failure_rate: 0.75, supported: true, controller_quality_score: null, ci_known: 4, ci_first_pass_rate: betaCi },
+    ]);
+    // Same (phantom, standard) cohort twice: the newer record's snapshot wins.
+    await recordShadowPolicyDecision(runs, { ...base, job: 'RQ-LE-1', live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported', at: '2026-01-01T00:00:00.000Z', lane_stats: stats(0.25, 0.75) });
+    await recordShadowPolicyDecision(runs, { ...base, job: 'RQ-LE-2', live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported', at: '2026-01-03T00:00:00.000Z', lane_stats: stats(0.5, 0.5) });
+    // A different work_class cohort stays its own cell.
+    await recordShadowPolicyDecision(runs, { ...base, job: 'RQ-LE-3', work_class: 'judgment', live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported', at: '2026-01-02T00:00:00.000Z', lane_stats: stats(0.9, 0.1) });
+    // A no_candidates row (empty lane_stats — nothing was ranked) never
+    // displaces the cohort's last real snapshot even though it is newer.
+    await recordShadowPolicyDecision(runs, { ...base, job: 'RQ-LE-4', live_lane: 'alpha', shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], at: '2026-01-04T00:00:00.000Z', lane_stats: [] });
+    // A pre-work_class record derives its cohort class from tier_hint
+    // ('frontier' -> 'judgment') exactly as its evaluation grouped.
+    const legacy: Record<string, unknown> = {
+      ...evaluateShadowPolicy(mkRequest({ job: 'RQ-LE-5', tier_hint: 'frontier' }), mkSources(), { lane: 'alpha' }, []),
+      job: 'RQ-LE-5', repo: 'other-repo', live_lane: 'alpha', shadow_lane: 'beta', disagreed: true,
+      support_status: 'supported', at: '2026-01-05T00:00:00.000Z', lane_stats: stats(0.7, 0.3),
+    };
+    delete legacy['work_class'];
+    appendFileSync(join(runs, SHADOW_POLICY_LEDGER_RELATIVE), JSON.stringify(legacy) + '\n');
+
+    const report = await buildShadowPolicyReport({ runsDir: runs });
+    expect(report.lane_evidence).toHaveLength(3);
+    // Ordered by record `at` descending — the freshest cohort evidence first.
+    expect(report.lane_evidence.map(c => [c.repo, c.work_class, c.at])).toEqual([
+      ['other-repo', 'judgment', '2026-01-05T00:00:00.000Z'],
+      ['phantom', 'standard', '2026-01-03T00:00:00.000Z'],
+      ['phantom', 'judgment', '2026-01-02T00:00:00.000Z'],
+    ]);
+    // The standard cell carries the 01-03 snapshot (ci 0.5/0.5), not the
+    // 01-01 one (0.25/0.75) and not the newer no_candidates row's empty stats.
+    const standard = report.lane_evidence[1]!;
+    expect(standard.lanes).toEqual(stats(0.5, 0.5));
+    expect(report.lane_evidence[0]!.lanes).toEqual(stats(0.7, 0.3));
+  });
+
+  it('caps lane_evidence at the freshest cohorts', async () => {
+    const base = evaluateShadowPolicy(mkRequest({ job: 'RQ-CAP' }), mkSources(), { lane: 'alpha' }, []);
+    const stats: ShadowLaneStats[] = [
+      { lane: 'alpha', resolved: 1, good: 1, failures: 0, unknown: 0, failure_rate: 0, supported: true, controller_quality_score: null },
+    ];
+    for (let i = 0; i < SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT + 2; i += 1) {
+      const day = String(i + 1).padStart(2, '0');
+      await recordShadowPolicyDecision(runs, {
+        ...base, job: `RQ-CAP-${i}`, repo: `cap-repo-${day}`, live_lane: 'alpha', shadow_lane: 'alpha',
+        disagreed: false, support_status: 'supported', at: `2026-02-${day}T00:00:00.000Z`, lane_stats: stats,
+      });
+    }
+    const report = await buildShadowPolicyReport({ runsDir: runs });
+    expect(report.lane_evidence).toHaveLength(SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT);
+    expect(report.lane_evidence[0]).toMatchObject({ repo: 'cap-repo-18', at: '2026-02-18T00:00:00.000Z' });
+    expect(report.lane_evidence.at(-1)).toMatchObject({ repo: 'cap-repo-03', at: '2026-02-03T00:00:00.000Z' });
+    const repos = report.lane_evidence.map(c => c.repo);
+    expect(repos).not.toContain('cap-repo-01');
+    expect(repos).not.toContain('cap-repo-02');
   });
 
   it('runs phm route shadow eval --record and report via CLI and degrades cleanly on symlinks', async () => {
