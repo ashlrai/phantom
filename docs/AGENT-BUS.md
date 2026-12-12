@@ -1444,14 +1444,15 @@ response with the
 follower's terminal `outcome`, the safe `cursor` resume point and a
 200-record bound reported as `limit`, so an MCP-connected agent waits for
 mail without a poll loop or a stdio stream.
+`fleet_bus_stream` (the isolated fleet MCP tool) and
 `ashlr_agent_bus_stream` (the native `phm mcp` gateway tool — the same
 `followBusStream` projection `fleet bus-follow` streams as JSONL and
 `phm comms bus watch` pages under its own checkpoint loop, served off the
-one shared adapter so the surfaces validate identically through
-`validBusFollowRequest`) serves the raw fleet-wide watch as one bounded
-call — there is no `agent` argument because the stream is fleet-wide by
-default and an addressed watch is `ashlr_agent_bus_follow`'s job; a
-required `durationMs` capped at 60000, optional `intervalMs` and
+one shared adapter so the two surfaces validate identically through
+`validBusFollowRequest`) serve the same bounded call — there is no
+`agent` argument because the stream is fleet-wide by default and an
+addressed watch is `fleet_agent_follow`/`ashlr_agent_bus_follow`'s job;
+a required `durationMs` capped at 60000, optional `intervalMs` and
 `untilReply`, `after` resuming at a persisted cursor, and the full
 raw-page filter set (`to`, `channel`, `groupTopic`, `job`, `key`,
 `from`/`excludeFrom`, `with`, `priority`, `thread`, the `[since, before)`
@@ -1462,8 +1463,8 @@ message records into a single response with the follower's terminal
 `skipped` counts and a 200-record bound reported as `limit`, so an
 MCP-connected agent waits on the raw stream — a `work.result` for a job
 it does not own, a post in a channel it does not belong to, the reply to
-an id it cited — without polling `ashlr_agent_bus_page` in a loop,
-dropping to a stdio stream or reaching for the isolated fleet server.
+an id it cited — without polling `ashlr_agent_bus_page`/`fleet_bus_inbox`
+in a loop or dropping to a stdio stream.
 `phm agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>]
 [--from <agent>] [--exclude-from <agent>] [--to <ref>] [--with <agent>] [--priority P0..P3]
 [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>]
