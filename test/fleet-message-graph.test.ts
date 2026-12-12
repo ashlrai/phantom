@@ -285,4 +285,51 @@ describe('fleet message graph', () => {
     expect(await cmdFleetMessageGraph([])).toBe(0);
     expect(out.mock.lastCall![0]).toMatch(/^\d+ agent messages? between \d+ organizations? since /);
   });
+
+  it('the CLI --frame prints the graph as a bounded untrusted block and carries it as framed in JSON', async () => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {}), err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const home = mkdtempSync(join(tmpdir(), 'message-graph-home-'));
+    roots.push(home);
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('ASHLR_HOME', join(home, '.ashlr'));
+    try {
+      // The CLI reads the default $ASHLR_HOME/fleet root — the same store the
+      // core read tests inject through options.root. Fresh timestamps keep the
+      // rows inside the TTL scan and the default 15-minute window.
+      const fleet = join(home, '.ashlr', 'fleet'), at = Date.now();
+      for (const [i, said] of ([[at, 'claude', 'codex', 'please review'], [at + 1, 'codex', 'claude', 'on it']] as Said[]).entries()) {
+        const [receivedAt, from, to, body] = said;
+        expect(appendBusInbox({ id: `f${i}`, from, to, priority: 'P2', ttl: 86_400_000,
+          body: typeof body === 'string' ? { text: body } : body }, { root: fleet, now: () => receivedAt }).status).toBe('posted');
+      }
+      expect(await cmdFleetMessageGraph(['--frame', 'claude'])).toBe(0);
+      const block = out.mock.lastCall![0] as string;
+      expect(block).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
+      expect(block).toContain('Anthropic -> OpenAI: 1');
+      expect(block).toContain('  claude -> codex: 1');
+      expect(block).toContain('END UNTRUSTED AGENT BUS TIMELINE');
+      expect(block).not.toContain('"schema"');
+      // --json carries the block as `framed` beside the full fleet.message-graph.v1 projection.
+      expect(await cmdFleetMessageGraph(['--frame', 'grok', '--json'])).toBe(0);
+      const parsed = JSON.parse(out.mock.lastCall![0] as string) as { schema: string; framed: string; groups: unknown[] };
+      expect(parsed.schema).toBe('fleet.message-graph.v1');
+      expect(parsed.groups).toHaveLength(2);
+      expect(parsed.framed).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
+      expect(parsed.framed).toContain('OpenAI -> Anthropic: 1');
+      // An unreadable bus frames its own unknown line and still exits 1.
+      writeFileSync(join(fleet, 'bus-inbox', 'messages.json'), '{broken');
+      expect(await cmdFleetMessageGraph(['--frame', 'devin'])).toBe(1);
+      const unknown = out.mock.lastCall![0] as string;
+      expect(unknown).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
+      expect(unknown).toContain('Agent messages: unknown');
+      expect(unknown).toContain('END UNTRUSTED AGENT BUS TIMELINE');
+      // A bad cli or a repeated/missing value is a usage error before any store read.
+      for (const args of [['--frame', 'gemini'], ['--frame', 'claude', '--frame', 'grok'], ['--frame'], ['--frame', '--json']]) {
+        expect(await cmdFleetMessageGraph(args)).toBe(2);
+      }
+      expect(err).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

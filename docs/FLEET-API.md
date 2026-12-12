@@ -709,13 +709,19 @@ opens its messages.
 
 #### Message graph
 
-`phm fleet message-graph [--json] [--since 10m] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--repo <owner/name>]` shows the same messages as
+`phm fleet message-graph [--json] [--since 10m] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--repo <owner/name>] [--frame <cli>]` shows the same messages as
 lines between organizations: the company behind each agent's lane, or
 `unknown` when the agent's name proves no lane (the leader included). `--json`
 prints `fleet.message-graph.v1` (`version` 1), and
 `GET /api/fleet/message-graph[?since=10m&before=1h&job=RQ-1]` serves the same read; the Fleet map
 lists it under Messages. `--before` is the same exclusive upper bound `map
 edges` takes, so the two reads always describe one `[since, before)` window.
+`--frame <cli>` prints the same read as one bounded block marked untrusted
+under BEGIN/END UNTRUSTED AGENT BUS TIMELINE markers — the same frame
+`phm map edges --frame` produces, since the graph's agent lines carry the
+same agent-authored routing labels — with `--json` carrying it as `framed`
+beside the full `fleet.message-graph.v1` projection; an unreadable bus
+frames its own unknown line, never an invented graph.
 
 Every other flag is the `phm messages` filter vocabulary `phm map edges`
 takes — the matching rules `phm messages --help` describes — narrowed onto
