@@ -709,9 +709,9 @@ describe('phm agentnet peers read filters', () => {
     expect(await cmdAgentnet(['peers', 'send', 'agent1', 'query', 'Status?', '--matched'], options(0), session(0))).toBe(2);
     expect(await cmdAgentnet(['peers', 'dispatch', '--matched'], options(0), session(0))).toBe(2);
     expect(await cmdAgentnet(['peers', 'mesh', '--matched'], options(0), session(0))).toBe(2);
-    // --frame is a read flag: read and work-feed accept a bus CLI, every
-    // other verb — mesh included — refuses it, and a value outside the
-    // BUS_CLIS vocabulary is a usage error on the reads too.
+    // --frame is a read flag: read, work-feed and mesh accept a bus CLI,
+    // every other verb refuses it, and a value outside the BUS_CLIS
+    // vocabulary is a usage error on the reads too.
     expect(await cmdAgentnet(['peers', 'read', '--frame', 'not-a-cli'], options(1), session(1))).toBe(2);
     expect(await cmdAgentnet(['peers', 'read', '--frame'], options(1), session(1))).toBe(2);
     expect(await cmdAgentnet(['peers', 'work-feed', '--frame', 'bogus'], options(0), session(0))).toBe(2);
@@ -725,7 +725,10 @@ describe('phm agentnet peers read filters', () => {
     expect(await cmdAgentnet(['peers', 'mesh', '--matched'], options(0), session(0))).toBe(2);
     expect(await cmdAgentnet(['peers', 'list', '--matched'], options(0), session(0))).toBe(2);
     expect(await cmdAgentnet(['peers', 'send', 'agent1', 'query', 'Status?', '--matched'], options(0), session(0))).toBe(2);
-    expect(await cmdAgentnet(['peers', 'mesh', '--frame', 'claude'], options(0), session(0))).toBe(2);
+    // mesh accepts --frame like the other reads — its framed page is covered
+    // in agentnet-peer-bus — while a value outside the vocabulary still
+    // refuses there and on every non-read verb.
+    expect(await cmdAgentnet(['peers', 'mesh', '--frame', 'bogus'], options(0), session(0))).toBe(2);
     expect(await cmdAgentnet(['peers', 'dispatch', '--frame', 'claude'], options(0), session(0))).toBe(2);
     // --matched is a peers read flag alone: every other verb refuses it, and
     // a repeated flag is a usage error rather than a silent second count.

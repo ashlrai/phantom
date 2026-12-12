@@ -694,16 +694,21 @@ the shared work-feed query instead —
 `--key`, `--since`, `--before`, `--contains` and `--limit` — the same
 `parseBusWorkFeedQuery` validation `phm fleet work-feed` and the feed
 HTTP/MCP surfaces apply, projected through `readPeerFleet`'s authenticated
-read. `peers mesh` takes no filters. `peers read --frame <cli>` and
-`peers work-feed --frame <cli>` attach the same bounded untrusted-data
+read. `peers mesh` takes no filters. `peers read --frame <cli>`,
+`peers work-feed --frame <cli>` and `peers mesh --frame <cli>` attach the
+same bounded untrusted-data
 block every bus read's `--frame` produces as `framed` on the JSON page —
 peer mail under BEGIN/END UNTRUSTED AGENTNET PEER MAIL markers, one
 `[priority id=… from … to …]` bracket and scrubbed summary per admitted
 envelope (the wire callsign/topic labels are routing labels the admission
 ledger proved were sent, never authenticated identity), the feed under the
-shared WORK FEED markers — so a host hands a CLI's next turn remote-authored
-peer content as marked-untrusted data in a single block. `peers mesh` and
-every other verb refuse `--frame`. `peers whoami` authenticates the session
+shared WORK FEED markers, the mesh under the shared AGENT BUS MESH markers
+`agents mesh status --frame` produces for the identical `agent-mesh.v1`
+rows — so a host hands a CLI's next turn remote-authored
+peer content as marked-untrusted data in a single block. A mesh read that
+cannot complete holds no observation fields and frames nothing, like the
+local read's own unavailable verdict. Every other verb refuses `--frame`.
+`peers whoami` authenticates the session
 against the same bindings file and reports the one identity it resolves to —
 callsign, lane, sessionId, `expiresAt`, `teamId`, `topic` — plus the
 enrolled/live peer counts, so an agent answers which callsign it speaks as
