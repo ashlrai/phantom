@@ -5354,3 +5354,45 @@ comparison by hand. Each record's `lane_stats` entries also carry
 `publish_known`/`publish_yield` for every policy, so the per-lane
 station-yield evidence rides the journal whatever pick the record
 names.
+
+A nineteenth registered policy, `empty-starvation-rate`, ranks the
+same eligible candidates by the recorded capacity-starvation share
+of tagged empty finishes over each lane's cohort outcomes in this
+(repo, work_class) — `empty_tag === 'pool_cap'` over the outcomes
+whose job carried a recorded empty-job WHY tag, the same per-tag
+evidence `empty-tag-outcomes.ts` folds over the retained window and
+the weight fold's `unknown_empty_tags` diagnostic names. This is
+the WHY dimension `empty-finish-rate` and `empty-error-rate`
+cannot isolate: those policies score every recorded empty finish
+(or every error-class one) alike while this measures only the
+empties the lane's own capacity state produced — a model limit or
+quota wall, or the lane's own hold (`usage-out`/`lane-held` in
+empty-final-reason's vocabulary) — versus the benign
+`already_done`/`no_change_needed` no-ops, the work-and-environment
+`blocked` causes and the classifier's `unknown` bucket that share
+the same tagged-empty denominator. The tally runs over every member
+outcome like the sibling evidence fields — the tag is episode
+evidence (the empty-tag-sync off-tick job writes it once per job
+and never removes it), so a job that once ended pool_cap-empty and
+then merged still counts the starvation episode the merge verdict
+cannot see — and an outcome whose retained window recorded no tag
+contributes nothing, never a guessed cause. The rate is
+correlational cohort evidence, never a causal claim: it reflects
+fleet-wide quota squeezes and shared provider outages as much as
+lane choice, and `provider-wall-rate`/`pool-throttle-rate` measure
+the same capacity pressure at hold-detection and scan-detection
+time while this counts the finished-run verdict they precede. A
+lane is evidenced only when at least `minSupport` (3) of its cohort
+outcomes carry a recorded empty tag; lanes below that bar stay
+unranked, and the policy reports `insufficient_support`
+(`no_empty_starvation_evidence`) when no eligible lane reaches the
+bar, never a guessed pick. The lowest rate wins, live keeps ties,
+and a disagreement means an evidenced lane strictly undercut the
+live lane's recorded starvation share. Its evidence is the outcome
+fold the sync already reads, so `route-shadow-eval-sync` evaluates
+it beside `class-failure-avoidance` on every request — no separate
+journal — and `phm route shadow eval --policy empty-starvation-rate`
+runs the same comparison by hand. Each record's `lane_stats`
+entries also carry `empty_starvation_known`/`empty_starvation_rate`
+for every policy, so the per-lane empty-cause evidence rides the
+journal whatever pick the record names.

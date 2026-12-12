@@ -29,17 +29,18 @@ export const QUEUE_WAIT_SHADOW_POLICY = 'queue-wait' as const;
 export const NONZERO_EXIT_RATE_SHADOW_POLICY = 'nonzero-exit-rate' as const;
 export const REVERT_RATE_SHADOW_POLICY = 'revert-rate' as const;
 export const PUBLISH_YIELD_SHADOW_POLICY = 'publish-yield' as const;
+export const EMPTY_STARVATION_RATE_SHADOW_POLICY = 'empty-starvation-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -449,6 +450,48 @@ export interface ShadowLaneStats {
    * written before the field existed.
    */
   publish_yield?: number | null;
+  /**
+   * Cohort outcomes carrying a recorded empty-job WHY tag —
+   * `empty_tag` non-null, the job.empty-tag.v1 receipt the
+   * empty-tag-sync off-tick job and `phm jobs empty --record` append
+   * to metrics/empty-tags.jsonl for each job whose newest in-window
+   * finish recorded empty — the empty-starvation-rate policy's
+   * evidence count, tallied over every member outcome like the
+   * sibling evidence fields (held merges, resolved failures and
+   * in-flight claims alike): the tag is episode evidence — the sync
+   * writes it once per job and never removes it — so a job tagged
+   * pool_cap that later retried into a merge still carries the tag,
+   * and a capacity-starved empty is recorded on the job regardless
+   * of its merge resolution. An outcome whose retained window
+   * recorded no tag — never finished empty inside it, tag evidence
+   * that aged out of the tags tail, or a tags ledger that was not
+   * read — contributes nothing, never a guessed cause: unknown
+   * stays unknown. Absent on records written before the field
+   * existed.
+   */
+  empty_starvation_known?: number;
+  /**
+   * empty_tag==='pool_cap' over empty_starvation_known — the recorded
+   * capacity-starvation share of tagged empty finishes: the share of
+   * this lane's diagnosed empty episodes the fleet's WHY classifier
+   * attributed to a model limit or quota wall, or to the lane's own
+   * hold (usage-out/lane-held in empty-final-reason's vocabulary)
+   * rather than to a benign already_done/no_change_needed no-op, an
+   * environmental blocked cause, or the classifier's own unknown
+   * bucket — all four other recorded labels stay in the denominator
+   * as tagged non-starvation evidence, the same split
+   * empty-error-rate keeps between its error class and the
+   * classified no_diff/unknown remainder. This is the WHY dimension
+   * empty-finish-rate and empty-error-rate cannot isolate: those
+   * policies score every recorded empty finish (or every error-class
+   * one) alike while this measures only the empties the lane's own
+   * capacity state produced — a lane whose empties are mostly quota
+   * walls reads a high rate, one whose empties are mostly
+   * already-shipped work reads a low one at the same empty_rate.
+   * Null when empty_starvation_known is 0 — unknown, never zero.
+   * Absent on records written before the field existed.
+   */
+  empty_starvation_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -601,7 +644,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -870,6 +913,33 @@ export function evaluateShadowPolicy(
       cell.publishKnown += 1;
       if (o.publish_class === 'pr') cell.publishPr += 1;
     }
+    // The empty-starvation evidence accumulates under the same
+    // coverage rule foldEmptyTagOutcomes and the weight fold's
+    // unknown_empty_tags diagnostic apply: every member outcome
+    // carrying a recorded empty-job WHY tag counts — held merges,
+    // resolved failures and in-flight claims alike, because the tag
+    // is episode evidence the fold keeps standing even after a later
+    // productive finish — a job that once ended pool_cap-empty and
+    // then merged still burned the starvation episode the merge
+    // verdict cannot see. The producer's closed five-tag vocabulary
+    // splits the tagged empties into `pool_cap` (a model limit or
+    // quota wall, or the lane's own hold — the capacity-starvation
+    // share this rate counts) beside `already_done` and
+    // `no_change_needed` (benign no-ops — the work was already
+    // shipped or genuinely nothing to change), `blocked` (a missing
+    // file, tool or permission — a cause the work and environment
+    // share across lanes) and `unknown` (the classifier's own
+    // could-not-classify bucket); only `pool_cap` marks the
+    // penalized share, while the other four recorded labels stay in
+    // the denominator as tagged non-starvation evidence, the same
+    // split empty-error-rate keeps between its error class and the
+    // classified remainder. An outcome whose retained window
+    // recorded no tag contributes nothing, never a guessed cause:
+    // unknown stays unknown.
+    if (o.empty_tag != null) {
+      cell.emptyStarvationKnown += 1;
+      if (o.empty_tag === 'pool_cap') cell.emptyStarvationHits += 1;
+    }
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -894,6 +964,7 @@ export function evaluateShadowPolicy(
       exit_known: c.exitKnown, nonzero_exit_rate: c.exitKnown > 0 ? round4(c.exitNonzero / c.exitKnown) : null,
       revert_known: c.revertKnown, revert_rate: c.revertKnown > 0 ? round4(c.revertHits / c.revertKnown) : null,
       publish_known: c.publishKnown, publish_yield: c.publishKnown > 0 ? round4(c.publishPr / c.publishKnown) : null,
+      empty_starvation_known: c.emptyStarvationKnown, empty_starvation_rate: c.emptyStarvationKnown > 0 ? round4(c.emptyStarvationHits / c.emptyStarvationKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -1682,6 +1753,61 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['publish_yield_preference', 'no_escalation']
         : winners.length > 1 ? ['top_publish_tie'] : ['live_publish_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === EMPTY_STARVATION_RATE_SHADOW_POLICY) {
+    // empty-starvation-rate ranks the same eligible candidates by the
+    // recorded capacity-starvation share of tagged empty finishes
+    // over each lane's cohort outcomes in this (repo, work_class) —
+    // empty_tag==='pool_cap' over the outcomes whose job carried a
+    // recorded empty-job WHY tag, the same per-tag evidence
+    // empty-tag-outcomes.ts folds over the retained window and the
+    // weight fold's unknown_empty_tags diagnostic names. This is the
+    // WHY dimension empty-finish-rate and empty-error-rate cannot
+    // isolate: those policies score every recorded empty finish (or
+    // every error-class one) alike while this measures only the
+    // empties the lane's own capacity state produced — a model
+    // limit or quota wall, or the lane's own hold, versus the benign
+    // already_done/no_change_needed no-ops, the work-and-environment
+    // blocked causes and the classifier's unknown bucket that share
+    // the same tagged-empty denominator. The tally runs over every
+    // member outcome like the sibling evidence fields: the tag is
+    // episode evidence — the sync writes it once per job and never
+    // removes it — so a job that once ended pool_cap-empty and then
+    // merged still counts the starvation episode the merge verdict
+    // cannot see. Starvation is correlational cohort evidence, never
+    // a causal claim — a lane whose runs die on a fleet-wide quota
+    // squeeze or a shared provider outage reads its recorded rate,
+    // and provider-wall-rate and pool-throttle-rate measure the same
+    // capacity pressure at hold-detection and scan-detection time
+    // while this counts the finished-run verdict they precede. A
+    // lane is evidenced only when at least minSupport of its cohort
+    // outcomes carry a recorded empty tag; lanes below that bar stay
+    // unranked — unknown empty cause is never scored as starved or
+    // benign. The lowest recorded rate wins, live keeps ties, and a
+    // disagreement means an evidenced lane strictly undercut the
+    // live lane's recorded starvation share. 'supported' requires at
+    // least one eligible lane reaching the evidence bar — anything
+    // less is the same honest absence the sibling policies return,
+    // never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.empty_starvation_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_empty_starvation_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.empty_starvation_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['empty_starvation_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_empty_starvation_tie'] : ['live_empty_starvation_best'],
       lane_stats: laneStats,
     };
   }
