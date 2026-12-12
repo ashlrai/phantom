@@ -147,7 +147,12 @@ A proposal earns credit only from a metric it declares up front:
   ranks on (`pickOrder` in `--json`): per area kind, the measured
   `kindLeverage` value (null = unmeasured, never zero) and the
   merge/revert cell `backlogAreaOutcomes` resolves from task outcomes,
-  fleet merge state and the revert journal — the two signals
+  fleet merge state, the revert journal and the standing revert set
+  (`revertedPrKeys`: outcome ledger, cloud-task revert flags, the scan
+  journal, post-merge observations and the authority ledger's verified
+  revert landings — consulted only for a merged carrier the journal and
+  task fields left unresolved, with a recorded re-land still winning) —
+  the two signals
   `cloud/backlog.ts`'s `ordered()` combines into its proven /
   unmeasured / last tiers, now computed by the shared `areaPickTier` so
   the report and the picker can never disagree. A kind with no evidence

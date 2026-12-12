@@ -2568,8 +2568,9 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   ledger). Most discovered items declare no metric, so their areas never
   leave "unmeasured"; for those, merge/revert evidence folded from the
   tasks' own post-merge records (merged task outcomes, fleet merge state,
-  the revert journal — the same checkout-free evidence `improve observe`
-  syncs) orders the unmeasured tier: areas whose carrier PRs still stand
+  the revert journal and the standing revert set `phm improve outcomes`
+  joins — the same checkout-free evidence `improve observe` syncs)
+  orders the unmeasured tier: areas whose carrier PRs still stand
   ahead of areas with none, and an area whose items keep ending in
   standing reverts drops behind the clean ones. Then built-in order.
 
