@@ -57,4 +57,44 @@ describe('fleet claude-quota', () => {
   it('exits 2 on a bad flag', async () => {
     expect(await cmdFleetClaudeQuota(['--bogus'], async () => result({}))).toBe(2);
   });
+  it('answers a --json usage failure with the typed envelope on stdout', async () => {
+    expect(await cmdFleetClaudeQuota(['--bogus', '--json'], async () => result({}))).toBe(2);
+    const envelope = JSON.parse(out.join('\n'));
+    expect(envelope).toMatchObject({ schemaVersion: 1, command: 'claude-quota', readOnly: true,
+      error: { code: 'usage', fix: 'Run: phm fleet claude-quota --help' } });
+    expect(envelope.error.message).toContain('unknown option --bogus');
+  });
+  it('reads --json off raw argv when the failing flag precedes it', async () => {
+    // --root consumes the next token as its value; '--json' starts with '-',
+    // so the parse fails on --root — and the --json the caller passed still
+    // selects the envelope, the same rule fleet unfed's usageFail follows.
+    expect(await cmdFleetClaudeQuota(['--root', '--json'], async () => result({}))).toBe(2);
+    const envelope = JSON.parse(out.join('\n'));
+    expect(envelope).toMatchObject({ schemaVersion: 1, command: 'claude-quota', readOnly: true,
+      error: { code: 'usage' } });
+    expect(envelope.error.message).toContain('--root needs a directory');
+  });
+  it('names a repeated flag and an empty --root= value under --json', async () => {
+    expect(await cmdFleetClaudeQuota(['--json', '--json'], async () => result({}))).toBe(2);
+    expect(JSON.parse(out.join('\n')).error.message).toContain(`'--json' was given more than once`);
+    out.length = 0;
+    expect(await cmdFleetClaudeQuota(['--root=', '--json'], async () => result({}))).toBe(2);
+    expect(JSON.parse(out.join('\n')).error.message).toContain('--root needs a directory');
+  });
+  it('accepts the --root=<dir> spelling like the sibling fleet parsers', async () => {
+    expect(await cmdFleetClaudeQuota([`--root=${root}`, '--write', '--json'], async () => result({}))).toBe(0);
+    const saved = JSON.parse(await readFile(file(), 'utf8'));
+    expect(saved).toMatchObject({ v: 1, fresh: false });
+  });
+  it('answers a --write failure under --json with the envelope minus readOnly', async () => {
+    // A regular file as --root makes <root>/metrics impossible to create.
+    const blocker = join(root, 'blocker');
+    await writeFile(blocker, 'x');
+    expect(await cmdFleetClaudeQuota(['--root', blocker, '--write', '--json'], async () => result({}))).toBe(1);
+    const envelope = JSON.parse(out.join('\n'));
+    expect(envelope).toMatchObject({ schemaVersion: 1, command: 'claude-quota',
+      error: { code: 'error', message: 'could not write the quota reading' } });
+    expect(envelope).not.toHaveProperty('readOnly');
+    expect(envelope.error.fix).toContain(`${blocker}/metrics`);
+  });
 });
