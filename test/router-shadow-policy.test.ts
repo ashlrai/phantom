@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
+  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
@@ -2428,6 +2428,151 @@ describe('evaluateShadowPolicy revert-rate', () => {
       mkOutcome('a1', 'alpha', true),
       mkOutcome('a2', 'alpha', true),
       mkOutcome('a3', 'alpha', true),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy publish-yield', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the publish-yield ranking over the same outcome fold.
+  const POLICY = { policy: PUBLISH_YIELD_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane with the highest recorded publish yield and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three outcomes carrying recorded publish verdicts —
+      // the tally counts every member outcome, so a refused publish on an
+      // unresolved job counts the same as a pr verdict on a held merge:
+      // the station's answer is recorded on the job before its merge
+      // resolves, and a finish that produced a diff and still ended
+      // denied at publish reads 'unknown' to every merge-conditioned
+      // policy while this rate counts the disposition. One of three
+      // opened a PR (denied, archived, pr).
+      mkOutcome('a1', 'alpha', null, { publish_class: 'denied' }),
+      mkOutcome('a2', 'alpha', null, { publish_class: 'archived' }),
+      mkOutcome('a3', 'alpha', true, { publish_class: 'pr' }),
+      // beta: three recorded verdicts all pr — a strictly higher yield
+      // than alpha's 1/3.
+      mkOutcome('b1', 'beta', true, { publish_class: 'pr' }),
+      mkOutcome('b2', 'beta', true, { publish_class: 'pr' }),
+      mkOutcome('b3', 'beta', false, { publish_class: 'pr' }),
+      // An outcome whose retained window recorded no publish verdict
+      // contributes nothing, never a guessed PR or refusal.
+      mkOutcome('a4', 'alpha', true),
+      // Publish evidence in another repo and another work class must
+      // not leak into this request's 'standard'/'phantom' cohort —
+      // beta's refused records there stay out.
+      mkOutcome('x1', 'beta', true, { publish_class: 'denied', repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { publish_class: 'denied', repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { publish_class: 'denied', repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { publish_class: 'denied', work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { publish_class: 'denied', work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { publish_class: 'denied', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'publish-yield', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['publish_yield_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', publish_known: 3, publish_yield: 0.3333 }),
+      expect.objectContaining({ lane: 'beta', publish_known: 3, publish_yield: 1 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the highest recorded publish yield, ties included', () => {
+    const req = mkRequest();
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { publish_class: 'pr' }),
+      mkOutcome('a2', 'alpha', true, { publish_class: 'pr' }),
+      mkOutcome('a3', 'alpha', true, { publish_class: 'pr' }),
+      mkOutcome('b1', 'beta', true, { publish_class: 'pr' }),
+      mkOutcome('b2', 'beta', true, { publish_class: 'denied' }),
+      mkOutcome('b3', 'beta', true, { publish_class: 'abort_secret_shape' }),
+    ], POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_publish_best'],
+    });
+    // Equal recorded yields tie at the top: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { publish_class: 'pr' }),
+      mkOutcome('a2', 'alpha', true, { publish_class: 'denied' }),
+      mkOutcome('a3', 'alpha', true, { publish_class: 'pr' }),
+      mkOutcome('b1', 'beta', true, { publish_class: 'pr' }),
+      mkOutcome('b2', 'beta', true, { publish_class: 'denied' }),
+      mkOutcome('b3', 'beta', true, { publish_class: 'pr' }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_publish_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the publish-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but no retained row recorded a publish verdict —
+    // station yield is unknown, never a guessed PR or refusal.
+    const noPublish = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noPublish).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_publish_evidence'],
+    });
+    expect(noPublish.lane_stats[0]).toMatchObject({ publish_known: 0, publish_yield: null });
+    // Thin coverage stays unranked: beta's two recorded verdicts are
+    // under the support bar even though both opened PRs.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { publish_class: 'denied' }),
+      mkOutcome('a2', 'alpha', true, { publish_class: 'denied' }),
+      mkOutcome('a3', 'alpha', true, { publish_class: 'denied' }),
+      mkOutcome('b1', 'beta', true, { publish_class: 'pr' }),
+      mkOutcome('b2', 'beta', true, { publish_class: 'pr' }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_publish_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ publish_known: 2, publish_yield: 1 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { publish_class: 'denied' }),
+      mkOutcome('a2', 'alpha', true, { publish_class: 'denied' }),
+      mkOutcome('a3', 'alpha', true, { publish_class: 'denied' }),
+      // Perfect beta publish records in another repo and another work
+      // class must not leak into this request's 'standard'/'phantom'
+      // cohort.
+      mkOutcome('x1', 'beta', true, { publish_class: 'pr', repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { publish_class: 'pr', repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { publish_class: 'pr', repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { publish_class: 'pr', work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { publish_class: 'pr', work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { publish_class: 'pr', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_publish_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', publish_known: 0, publish_yield: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking publish yields', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { publish_class: 'pr' }),
+      mkOutcome('a2', 'alpha', true, { publish_class: 'pr' }),
+      mkOutcome('a3', 'alpha', true, { publish_class: 'pr' }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });
