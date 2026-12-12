@@ -2104,6 +2104,7 @@ import { readBusMirrorLag, type BusMirrorLagRead } from '../fleet/bus-mirror-dis
 import { readNeedsMason, type NeedsMasonItem, type NeedsMasonReadResult } from '../fleet/needs-mason-resolve.js';
 import { readNeedsMasonReplyDeliveries, type NeedsMasonReplyDeliveryReport } from '../fleet/needs-mason-relay.js';
 import { readPlanLogReplies } from '../fleet/mason-outbox.js';
+import { readBoardNotifyAttemptsJournal, type BoardNotifyAttemptsRead } from '../fleet/work-board-notify.js';
 import { loadConfigReadOnly, loadConfigReadOnlyStrict } from '../config.js';
 import type { AshlrConfig } from '../types.js';
 import { assertMetadata } from '../connectors/profile.js';
@@ -2259,7 +2260,7 @@ const LEADER_REPLIES_LEDGER_MAX_BYTES = 1024 * 1024;
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
   'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'teammate-responder', 'imessage-patches', 'teammate-findings', 'owner-thread',
-  'owner-delivery', 'owner-reply', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'comms-agent', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
+  'owner-delivery', 'owner-reply', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'comms-agent', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'board-notify', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'agent-sessions', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'slack-replies', 'slack-outbound', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
   'send-gate', 'devin-consumption', 'devin-tasks', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
@@ -2288,7 +2289,7 @@ export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority
  * waiting/stale split plus one `parked-group` item per non-dependency
  * parked reason and lane, the `fleet-held` source into the fold's four
  * not-running classes, the `main-health` source into its red-main,
- * guardian-off and guardian-stale verdicts, the `cos-delivery` source into its uncertain-outcome and orphaned-claim split, the `autofix-incidents` source into its failed-outcome and still-open split, the `teammate-findings` source into its owed-row, owed-announcement and unreadable-watermark split, the `slack-outbound` source into its unconfirmed-send, refused-send, halted-pass and degraded-pass split, and `forum-mention` is shared by two sources —
+ * guardian-off and guardian-stale verdicts, the `cos-delivery` source into its uncertain-outcome and orphaned-claim split, the `autofix-incidents` source into its failed-outcome and still-open split, the `teammate-findings` source into its owed-row, owed-announcement and unreadable-watermark split, the `slack-outbound` source into its unconfirmed-send, refused-send, halted-pass and degraded-pass split, the `board-notify` source into its refused/unavailable/no-sender send and plan-drop split, and `forum-mention` is shared by two sources —
  * the `bus` source's live `forum.mention` wake and the `forum` source's
  * durable unanswered-mention post — and `work-claims` reports each expired unsettled journal row once as `work-claim-expired` — so `kind` is the finer classification
  * `--kind` filters on. */
@@ -2296,6 +2297,7 @@ export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'teammate-reply', 'teammate-work', 'teammate-reply-late', 'patch-transfer-failed', 'teammate-finding-owed', 'teammate-patch-owed', 'teammate-findings-unreadable', 'owner-message',
   'owner-reply-undelivered', 'owner-reply-unconfirmed', 'owner-mirror-pending', 'owner-pair-waiting', 'owner-chat-pending', 'channel-mirror-pending', 'inbox-ack', 'draft-approval', 'comms-mail', 'comms-approvals', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'bus-notice', 'forum-mention', 'forum-commitment', 'forum-proposal', 'forum-review-request', 'mailbox-message', 'context-reply',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
+  'board-notify-send-refused', 'board-notify-send-unavailable', 'board-notify-send-no-sender', 'board-notify-plan-dropped',
   'agent-thread', 'wake-hint', 'seat-handoff', 'seat-notice', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'agent-session-rescheduling', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'comms-request-undelivered', 'email-inbound', 'email-stuck', 'team-approval',
   'inbox-proposal', 'slack-request', 'slack-send-unconfirmed', 'slack-reply-unanswered', 'slack-reply-uncertain',
@@ -2999,6 +3001,8 @@ export interface UnifiedInboxOptions {
   readBoard?: (options: { busRoot?: string; now?: () => number }) => BoardPendingRead;
   /** Coordination work-board seam; default reads `listWorkBoard` — the same `classifyWorkItem` projection `phm fleet work-board`, `fleet_work_board` and the cloud work-board route serve — under the same bus root the board's own readers derive. */
   readWorkBoard?: typeof listWorkBoard;
+  /** Board-notify seam; default reads `<runsDir>/work-board-notify/attempts.jsonl` through `readBoardNotifyAttemptsJournal` — the same bounded tail `phm improve`'s board-notify backlog fold reads, so this source and the recurrence gate see identical rows. */
+  readBoardNotifyAttempts?: typeof readBoardNotifyAttemptsJournal;
   /** Work-claim journal seam; default reads `inspectBusWorkClaims` — the `bus` source's taken-check and the `work-claims` source's expired-unsettled rows share it. */
   readClaims?: (root?: string) => BusWorkClaimsInspection;
   readCoordination?: typeof listCoordination;
@@ -5590,6 +5594,186 @@ function workBoardItems(read: NonNullable<UnifiedInboxOptions['readWorkBoard']>,
   const degraded = result.truncated || result.claims === 'unavailable' || result.coordination === 'unavailable'
     || (result.skipped !== undefined && result.skipped > 0);
   return { report: { state: degraded ? 'degraded' : 'healthy', pending: pendingCount(degraded ? 'degraded' : 'healthy', items.length) }, items };
+}
+
+/**
+ * Work-board notifier attempt journal — the per-pass record of every plan
+ * drop and non-delivered send `ashlr fleet board-notify` appends to
+ * `<runsDir>/work-board-notify/attempts.jsonl`, read through
+ * `readBoardNotifyAttemptsJournal` (the same bounded tail `phm improve`'s
+ * board-notify backlog fold reads, so both surfaces see identical rows).
+ * sent.jsonl owns durable receipts by design, so until now a
+ * refused/unavailable/no-sender send — or a postable ASSIGNED/BLOCKED/
+ * VERIFIED transition the planner dropped for missing evidence — left no
+ * current-state trace anywhere: the per-pass report is overwritten each
+ * tick and the backlog fold only emits on multi-day recurrence, so a
+ * fresh failure or a sub-threshold streak was invisible on every
+ * pending-work surface. Each adverse cell — send outcomes keyed by
+ * (channel, outcome, reason), plan drops by their evidence signal —
+ * lists as one warn item over the trailing day: agent work to heal the
+ * sender, restore the cited evidence or accept the drop, never
+ * Mason-blocking. 'already notified' plan drops are the sent ledger's
+ * dedupe working as designed and never list; delivered 'sent'/'duplicate'
+ * results are never journaled at all. Items carry no job/channel/topic
+ * citations — the journal's channel is the work item's source-channel
+ * label and itemId a bus envelope id, neither a provable job or bus
+ * address citation — only the scrubbed labels in `detail`; `since` is
+ * the cell's newest row and `expiresAt` null — a failed notice stays
+ * pending until a pass delivers it or the condition resolves, never a
+ * guessed deadline; older adverse rows are resolved-or-recurring
+ * evidence the improve fold owns, and a condition still failing keeps
+ * landing fresh rows so it never ages out while it persists. Source
+ * state is the read's own: `ok` reports 'healthy' unless a truncated
+ * tail, `projectionOmitted` or damaged skipped rows make coverage a
+ * floor ('degraded'), 'missing' a verified-absent journal, 'degraded'
+ * the read's own partial state, a throwing seam 'unavailable' with
+ * pending null — never an empty list passed off as fact. Deep links
+ * `phm fleet board-notify --dry-run` (the live plan and drops) and
+ * `phm fleet board-notify --json` (the latest pass report).
+ */
+const BOARD_NOTIFY_WINDOW_MS = 24 * 3_600_000;
+const BOARD_NOTIFY_FUTURE_SKEW_MS = 60_000;
+const BOARD_NOTIFY_FIELD_MAX = 80;
+/** The planner's fixed drop vocabulary mapped to stable cell signals —
+ * the same mapping improve/board-notify-backlog.ts applies, restated
+ * because comms cannot import improve. Any other recorded reason folds
+ * into 'other' keyed by its own text. */
+const BOARD_NOTIFY_PLAN_SIGNALS: Readonly<Record<string, string>> = {
+  'ASSIGNED dropped: no named owner': 'assigned-no-owner',
+  'ASSIGNED dropped: no durable claim receipt': 'assigned-no-claim',
+  'BLOCKED dropped: no dependency named': 'blocked-no-dependency',
+  'VERIFIED dropped: no PR, head or test artifact': 'verified-no-artifact',
+};
+const BOARD_NOTIFY_PLAN_TITLES: Readonly<Record<string, string>> = {
+  'assigned-no-owner': 'Board ASSIGNED notice missing owner',
+  'assigned-no-claim': 'Board ASSIGNED notice missing claim receipt',
+  'blocked-no-dependency': 'Board BLOCKED notice missing dependency',
+  'verified-no-artifact': 'Board VERIFIED notice missing evidence',
+};
+const BOARD_NOTIFY_SEND_KIND: Readonly<Record<string, UnifiedInboxKind>> = {
+  refused: 'board-notify-send-refused',
+  unavailable: 'board-notify-send-unavailable',
+  'no-sender': 'board-notify-send-no-sender',
+};
+const BOARD_NOTIFY_SEND_TITLES: Readonly<Record<string, string>> = {
+  refused: 'Board notices refused',
+  unavailable: 'Board notices unavailable',
+  'no-sender': 'No board-notify sender',
+};
+
+const boardNotifyClean = (value: string, max: number): string | null => {
+  const cleaned = scrubSecrets(value).replace(/[^\x20-\x7E]/g, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned === '' ? null : cleaned.slice(0, max);
+};
+
+interface BoardNotifyCell {
+  inboxKind: UnifiedInboxKind;
+  /** Stable cell identity — channel/outcome/reason or drop signal, never counts or timestamps. */
+  key: string;
+  title: string;
+  /** Send cells: the source-channel label and send outcome; plan cells leave both null. */
+  channel: string | null;
+  outcome: string | null;
+  /** Plan cells: the drop signal; send cells leave it null. */
+  signal: string | null;
+  reasonText: string | null;
+  rows: number;
+  /** Distinct work-item ids — a retried notice for the same item is one event. */
+  events: Set<string>;
+  firstMs: number;
+  lastMs: number;
+}
+
+async function boardNotifyItems(read: NonNullable<UnifiedInboxOptions['readBoardNotifyAttempts']>,
+  options: UnifiedInboxOptions, now: () => number): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  let journal: BoardNotifyAttemptsRead;
+  try {
+    journal = await read({ ...(options.runsDir !== undefined ? { runsDir: options.runsDir } : {}), limit: 4096 });
+  } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  const state: UnifiedInboxSourceState = journal.state === 'ok'
+    ? (journal.truncated === true || journal.projectionOmitted === true || (journal.skipped ?? 0) > 0 ? 'degraded' : 'healthy')
+    : journal.state === 'missing' ? 'missing' : 'degraded';
+  const nowMs = now();
+  const cells = new Map<string, BoardNotifyCell>();
+  for (const entry of journal.entries) {
+    const atMs = Date.parse(entry.at);
+    if (!Number.isFinite(atMs)) continue;
+    if (atMs < nowMs - BOARD_NOTIFY_WINDOW_MS || atMs > nowMs + BOARD_NOTIFY_FUTURE_SKEW_MS) continue;
+    const reasonText = boardNotifyClean(entry.reason, BOARD_NOTIFY_FIELD_MAX);
+    if (entry.stage === 'send') {
+      const inboxKind = BOARD_NOTIFY_SEND_KIND[entry.outcome];
+      if (inboxKind === undefined) continue;
+      const channel = boardNotifyClean(entry.channel, 60) ?? 'unknown';
+      const reasonKey = (reasonText ?? 'unrecorded').toLowerCase();
+      const key = `send|${channel.toLowerCase()}|${entry.outcome}|${reasonKey}`;
+      let cell = cells.get(key);
+      if (cell === undefined) {
+        cell = {
+          inboxKind, key,
+          title: `${BOARD_NOTIFY_SEND_TITLES[entry.outcome] ?? entry.outcome} on ${channel}`,
+          channel, outcome: entry.outcome, signal: null, reasonText,
+          rows: 0, events: new Set(), firstMs: atMs, lastMs: atMs,
+        };
+        cells.set(key, cell);
+      }
+      cell.rows += 1;
+      cell.events.add(entry.itemId);
+      cell.firstMs = Math.min(cell.firstMs, atMs);
+      cell.lastMs = Math.max(cell.lastMs, atMs);
+      continue;
+    }
+    // The sent ledger's dedupe drop is deliberate — never adverse evidence.
+    if (entry.reason.endsWith('dropped: already notified')) continue;
+    const signal = BOARD_NOTIFY_PLAN_SIGNALS[entry.reason] ?? 'other';
+    const reasonKey = signal === 'other' ? (reasonText ?? 'unrecorded').toLowerCase() : signal;
+    const key = `plan|${signal}|${reasonKey}`;
+    let cell = cells.get(key);
+    if (cell === undefined) {
+      cell = {
+        inboxKind: 'board-notify-plan-dropped', key,
+        title: BOARD_NOTIFY_PLAN_TITLES[signal] ?? `Board notice dropped: ${reasonText ?? 'unrecorded'}`,
+        channel: null, outcome: null, signal, reasonText,
+        rows: 0, events: new Set(), firstMs: atMs, lastMs: atMs,
+      };
+      cells.set(key, cell);
+    }
+    cell.rows += 1;
+    cell.events.add(entry.itemId);
+    cell.firstMs = Math.min(cell.firstMs, atMs);
+    cell.lastMs = Math.max(cell.lastMs, atMs);
+  }
+  const ordered = [...cells.values()].sort((a, b) =>
+    b.lastMs - a.lastMs || b.rows - a.rows || a.key.localeCompare(b.key));
+  const items = ordered.map((cell): Omit<UnifiedInboxItem, 'priority'> => {
+    const isSend = cell.signal === null;
+    const detail = isSend
+      ? oneLine(
+        `${cell.rows} ${cell.outcome} outcome${cell.rows === 1 ? '' : 's'} across ${cell.events.size} distinct item${cell.events.size === 1 ? '' : 's'}` +
+        ` · channel ${cell.channel} · reason ${cell.reasonText ?? 'unrecorded'}` +
+        ` · last ${plainAge(nowMs - cell.lastMs)} ago · first ${plainAge(nowMs - cell.firstMs)} ago`,
+        DETAIL_MAX) || null
+      : oneLine(
+        `${cell.rows} plan drop${cell.rows === 1 ? '' : 's'} across ${cell.events.size} distinct item${cell.events.size === 1 ? '' : 's'}` +
+        ` · signal ${cell.signal} · reason ${cell.reasonText ?? 'unrecorded'}` +
+        ` · last ${plainAge(nowMs - cell.lastMs)} ago · first ${plainAge(nowMs - cell.firstMs)} ago`,
+        DETAIL_MAX) || null;
+    return {
+      id: `board-notify:${cell.inboxKind}:${createHash('sha256').update(cell.key).digest('hex').slice(0, 24)}`,
+      source: 'board-notify',
+      kind: cell.inboxKind,
+      // A failed or dropped board→thread notice is agent work to heal the
+      // sender, restore the cited evidence or accept the drop — never
+      // Mason-blocking.
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(cell.title, TITLE_MAX) || 'Board notice attention',
+      detail,
+      since: new Date(cell.lastMs).toISOString(),
+      expiresAt: null,
+      act: ['phm fleet board-notify --dry-run --json', 'phm fleet board-notify --json'],
+    };
+  });
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 
 /** The `--thread` label rule `agents bus post` enforces: printable ASCII, 1-128 chars. */
@@ -11933,6 +12117,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const contextReplies = contextReplyItems(options.readContextReplies ?? readContextRepliesSource, options);
   const board = boardItems(options.readBoard ?? readBusBoardPending, options);
   const workBoard = workBoardItems(options.readWorkBoard ?? listWorkBoard, options, bus.covered);
+  const boardNotify = await boardNotifyItems(options.readBoardNotifyAttempts ?? readBoardNotifyAttemptsJournal, options, now);
   const conversations = conversationItems(options.readConversations ?? readAgentConversations, options, now, bus.covered);
   const wakes = wakeItems(options.readWakes ?? ((o) => readAllWakes(undefined, { root: o.root, runsRoot: o.runsRoot, now: o.now })), options);
   const seats = await seatItems(options.readSeatHandoffs ?? planSeatHandoffs,
@@ -12020,6 +12205,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'context-replies': contextReplies.report,
     board: board.report,
     'work-board': workBoard.report,
+    'board-notify': boardNotify.report,
     conversations: conversations.report,
     wakes: wakes.report,
     seats: seats.report,
@@ -12077,7 +12263,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'leader-office': leaderOffice.report,
     'store-capacity': storeCapacity.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...teammateFindings.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...slackOutbound.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...devinTasks.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...teammateFindings.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...boardNotify.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...slackOutbound.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...devinTasks.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

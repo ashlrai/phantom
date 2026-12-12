@@ -7,7 +7,7 @@
  * fixtures are plainly fake and no real message ever leaves a sender:
  * channel senders are injected spies, and the one real transport
  * (postBusReply) lands only in the private tmp bus root. */
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,8 +21,8 @@ import { cmdFleetBoardNotify } from '../src/cli/fleet-board-notify.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
 import {
   appendBoardNotifyAttempts, appendBoardNotifyLedger, boardNotifyAttemptRow, boardNotifyAttemptRows,
-  boardNotifyAttemptsPath, boardNotifyLedgerKey, boardNotifyLedgerPath, boardNotifySnapshotPath,
-  boardNoticeText, diffBoard, planNotifications, readBoardNotifySent, readBoardNotifySnapshot,
+  boardNotifyAttemptsPath, boardNotifyDir, boardNotifyLedgerKey, boardNotifyLedgerPath, boardNotifySnapshotPath,
+  boardNoticeText, diffBoard, planNotifications, readBoardNotifyAttemptsJournal, readBoardNotifySent, readBoardNotifySnapshot,
   sendNotifications, snapshotAfterSend, snapshotBoard, writeBoardNotifySnapshot,
   type BoardNotice, type BoardNotifyLedgerRow, type BoardSnapshotItem, type BoardTransition,
 } from '../src/core/fleet/work-board-notify.js';
@@ -314,6 +314,80 @@ describe('attempt journal', () => {
     const file = join(dir, 'not-a-dir');
     writeFileSync(file, 'x');
     expect(appendBoardNotifyAttempts(file, [row])).toEqual({ ok: false });
+  });
+
+  it('readBoardNotifyAttemptsJournal reports missing, reads newest-first and never throws', async () => {
+    const runsDir = mkdtempSync(join(tmpdir(), 'board-notify-runs-'));
+    try {
+      // A verified-absent journal is 'missing', never a fabricated empty ok.
+      expect(await readBoardNotifyAttemptsJournal({ runsDir })).toEqual({ state: 'missing', entries: [] });
+      const stateDir = boardNotifyDir(runsDir);
+      const older = boardNotifyAttemptRow({
+        at: '2026-11-13T21:00:00.000Z', itemId: 'req-fake-1', state: 'BLOCKED',
+        channel: 'slack', thread: TS_A, stage: 'send', outcome: 'refused', reason: 'unmapped-channel',
+      })!;
+      const newer = boardNotifyAttemptRow({
+        at: '2026-11-13T22:00:00.000Z', itemId: 'req-fake-2', state: 'VERIFIED',
+        channel: 'bus', thread: null, stage: 'plan', outcome: 'drop',
+        reason: 'VERIFIED dropped: no PR, head or test artifact',
+      })!;
+      expect(appendBoardNotifyAttempts(stateDir, [older, newer])).toEqual({ ok: true });
+      const read = await readBoardNotifyAttemptsJournal({ runsDir });
+      expect(read.state).toBe('ok');
+      expect(read.entries.map(r => r.itemId)).toEqual(['req-fake-2', 'req-fake-1']);
+      expect(read.skipped).toBe(0);
+      expect(read.truncated).toBeUndefined();
+      expect(read.projectionOmitted).toBe(false);
+      // The projection limit keeps the newest rows and flags the omission.
+      const capped = await readBoardNotifyAttemptsJournal({ runsDir, limit: 1 });
+      expect(capped.state).toBe('ok');
+      expect(capped.entries.map(r => r.itemId)).toEqual(['req-fake-2']);
+      expect(capped.projectionOmitted).toBe(true);
+    } finally {
+      rmSync(runsDir, { recursive: true, force: true });
+    }
+  });
+
+  it('readBoardNotifyAttemptsJournal counts damaged and off-contract rows as skipped, never guesses', async () => {
+    const runsDir = mkdtempSync(join(tmpdir(), 'board-notify-runs-'));
+    try {
+      const stateDir = boardNotifyDir(runsDir);
+      const good = boardNotifyAttemptRow({
+        at: AT, itemId: 'req-fake-1', state: 'BLOCKED', channel: 'slack',
+        thread: TS_A, stage: 'send', outcome: 'unavailable', reason: 'sender-timeout',
+      })!;
+      const path = boardNotifyAttemptsPath(stateDir);
+      mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+      // A malformed line, a foreign version, a non-postable state, an
+      // off-contract send outcome ('sent' is a receipt, never journaled)
+      // and a torn final line all degrade the read; the good row survives.
+      const lines = [
+        JSON.stringify(good),
+        '{not json',
+        JSON.stringify({ ...good, v: 2 }),
+        JSON.stringify({ ...good, state: 'RUNNING' }),
+        JSON.stringify({ ...good, outcome: 'sent' }),
+        JSON.stringify({ ...good, stage: 'plan', outcome: 'refused' }),
+      ];
+      writeFileSync(path, `${lines.join('\n')}\n`, { mode: 0o600 });
+      const read = await readBoardNotifyAttemptsJournal({ runsDir });
+      expect(read.state).toBe('degraded');
+      expect(read.entries).toHaveLength(1);
+      expect(read.entries[0]).toMatchObject({ itemId: 'req-fake-1', outcome: 'unavailable' });
+      expect(read.skipped).toBe(5);
+      // A torn final line (no trailing newline) is damaged evidence too.
+      writeFileSync(path, `${JSON.stringify(good)}\n${JSON.stringify(good).slice(0, 40)}`, { mode: 0o600 });
+      const torn = await readBoardNotifyAttemptsJournal({ runsDir });
+      expect(torn.state).toBe('degraded');
+      expect(torn.entries).toHaveLength(1);
+      expect(torn.skipped).toBe(1);
+      // An unreadable path reports degraded, never throws.
+      const file = join(runsDir, 'not-a-dir');
+      writeFileSync(file, 'x');
+      expect(await readBoardNotifyAttemptsJournal({ runsDir: file })).toEqual({ state: 'degraded', entries: [] });
+    } finally {
+      rmSync(runsDir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -720,7 +720,38 @@ with a null pending — never an empty board passed off as fact — and
 unreadable claims or coordination evidence, a truncated board, or inbox
 rows the settled scan had to skip past damage, is `degraded`. Act: `phm
 fleet work-board --state <state>`, `phm fleet
-work-trace --id <id>` — plus agent
+work-trace --id <id>` — plus the work-board notifier's attempt journal
+(the same bounded `readBoardNotifyAttemptsJournal` tail `phm improve`'s
+board-notify backlog fold reads — `<runs>/work-board-notify/attempts.jsonl`,
+one row per plan drop and per non-delivered send result each `ashlr fleet
+board-notify` pass appends; sent.jsonl owns durable receipts by design, so
+until now a refused/unavailable/no-sender send — or a postable
+ASSIGNED/BLOCKED/VERIFIED transition the planner dropped for missing
+evidence — left no current-state trace anywhere: the per-pass report is
+overwritten each tick and the backlog fold only emits on multi-day
+recurrence, so a fresh failure or a sub-threshold streak was invisible on
+every pending-work surface; each adverse cell folds into one warn item
+over the trailing day — send outcomes keyed by (channel, outcome, reason)
+as `board-notify-send-refused`/`board-notify-send-unavailable`/
+`board-notify-send-no-sender`, plan drops keyed by their evidence signal
+as `board-notify-plan-dropped` — while 'already notified' dedupe drops are
+the sent ledger working as designed and never list; cells carry the
+outcome/drop count, the distinct item count — a retried notice for the
+same item collapses to one event — the scrubbed channel, outcome, signal
+and reason and the first/last seen ages, `since` the cell's newest row
+and `expiresAt` null — a failed notice stays pending until a pass
+delivers it or the condition resolves, never a guessed deadline; older
+adverse rows are resolved-or-recurring evidence the improve fold owns,
+and a condition still failing keeps landing fresh rows so it never ages
+out while it persists; the journal's channel is the work item's
+source-channel label and itemId a bus envelope id — neither a provable
+job or bus-address citation — so items carry no job/channel/topic fields,
+only the scrubbed labels in `detail`; source state is the read's own —
+`ok` reports `healthy` unless a truncated tail, `projectionOmitted` or
+damaged skipped rows make coverage a floor (`degraded`), `missing` a
+verified-absent journal, `degraded` the read's own partial state, a
+throwing seam `unavailable` with pending null; deep links `phm fleet
+board-notify --dry-run` and `phm fleet board-notify --json`) — plus agent
 conversation threads still needing a person — the same `waiting` and
 `blocked` threads the one shared conversations projection computes,
 fleet-wide: a waiting item names who must answer, how long it has waited
