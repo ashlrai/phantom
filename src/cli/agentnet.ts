@@ -10,7 +10,7 @@ import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameAgentMesh, frameBusWorkFeed, framePeerMail } from '../core/agents/bus-cli-adapters.js';
 import { formatAgentMeshLines } from '../core/agents/mesh.js';
 import { PROVIDERS, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS } from '../core/agents/bus-v2-schema.js';
-const usage = `phm agentnet peers mesh [--frame <cli>] [--json]
+export const AGENTNET_USAGE = `phm agentnet peers mesh [--frame <cli>] [--json]
 phm agentnet peers work-feed [--claims] [--open] [--claimable] [--diverged] [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <${PROVIDERS.join('|')}>] [--priority P0..P3] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--holder <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>] [--json]
 phm agentnet peers list [--json]
 phm agentnet peers whoami [--json]
@@ -43,11 +43,11 @@ const frameCli = (value: string): BusCli | undefined =>
  * 2, and nothing on stdout, which stays reserved for real JSON results so a
  * refused argv never emits a fake page. The argument-parse loop and every
  * verb/flag guard route through it so no refusal exits silently. */
-const usageFail = (): number => { console.error(usage); return 2; };
+const usageFail = (): number => { console.error(AGENTNET_USAGE); return 2; };
 export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, session: PeerSession = {
   lane: process.env.PHM_AGENTNET_LANE ?? '', sessionId: process.env.PHM_AGENTNET_SESSION_ID ?? '', token: readEnvironmentCredential('PHM_AGENTNET_SESSION_TOKEN') ?? '',
 }): Promise<number> {
-  if (!args.length || args.includes('--help') || args.includes('-h')) { console.log(usage); return 0; }
+  if (!args.length || args.includes('--help') || args.includes('-h')) { console.log(AGENTNET_USAGE); return 0; }
   const positional: string[] = []; let after: number | undefined; let apply = false, replyTo: string | undefined, threadId: string | undefined;
   let feedClaims = false, feedOpen = false, feedClaimable = false, feedDiverged = false,
     frame: string | undefined, readMatched = false;
