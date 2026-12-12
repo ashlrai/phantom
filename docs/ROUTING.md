@@ -6234,3 +6234,67 @@ by hand. Each record's `lane_stats` entries also
 carry `node_known`/`node_failure_rate` for every
 policy, so the per-lane node-verdict evidence rides
 the journal whatever pick the record names.
+
+A thirty-seventh registered policy,
+`session-pool-lease-rate`, ranks the same eligible
+candidates by the recorded session-pool
+lease-expiry share over each lane's pool-evidenced
+cohort outcomes in this (repo, work_class) —
+`session_pool_outcome === 'lease-expiry'` over the
+outcomes whose standing `fleet.session-pool.v1`
+finish row recorded a verdict, the producer's closed
+completed/lease-expiry vocabulary. Only
+`lease-expiry` — the pool session stopped or failed
+with the task still in flight, so the work became
+routable again uncompleted — marks the failure
+share; `completed` (the pool's recorded terminal
+success, work done through the offloaded path)
+stays in the denominator as non-failure evidence.
+This is the session-pool reliability axis merge
+rate, launch churn, node-runner verdict, exit
+health, CI cleanliness and the empty family
+structurally cannot see: a job offloaded to the
+session pool whose lease lapsed before finishing
+reads a clean or unresolved outcome everywhere
+else — the merge resolution describes whatever
+path eventually carried the work, launch receipts
+predate the offload, and the node-runner verdict
+describes the node pool's own execution, not the
+session pool's — while this rate counts the finish
+verdict the pool session recorded; the same
+`unknown_session_pool_outcomes`/`unknown_session_pool_verdicts`
+tallies weight-proposals.ts already publishes as
+advisory context in its `unknown_unresolved`
+diagnostics; nothing routes on it per lane. The
+tally runs over every pool-evidenced member
+outcome — held merges, resolved failures and
+in-flight claims alike — because the verdict is
+attempt evidence recorded on the job before its
+merge resolution. The share is correlational cohort
+evidence, never a causal claim: pooled sessions can
+expire on shared pool churn, capacity fences and
+session-lifetime limits that hit every lane alike.
+A lane is evidenced only when at least `minSupport`
+(3) of its cohort outcomes carry a recorded
+verdict; lanes below that bar stay unranked —
+unknown session-pool behavior is never scored as
+reliable or leaky — and the policy reports
+`insufficient_support` (`no_session_pool_evidence`)
+when no eligible lane reaches the bar, never a
+guessed pick. The lowest recorded share wins — a
+lane whose pooled sessions keep expiring burns
+offloaded work the merge path never sees — live
+keeps ties, and a disagreement means an evidenced
+lane strictly recorded a lower lease-expiry share
+than the live lane's. Its evidence is the outcome
+fold the sync already reads, so
+`route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no
+separate journal — and `phm route shadow eval
+--policy session-pool-lease-rate` runs the same
+comparison by hand. Each record's `lane_stats`
+entries also carry
+`session_pool_known`/`session_pool_lease_rate`
+for every policy, so the per-lane pool-verdict
+evidence rides the journal whatever pick the
+record names.
