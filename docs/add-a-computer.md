@@ -642,7 +642,12 @@ restores routing — the profile-restoring rejoin for an expired session,
 `beat --watch` for a stale heartbeat — absent on a routing-live node) and
 `leave` (the command that retires the record — `phm node leave --node
 <nodeId> --session <session>`, present on every row since every record can
-be left — the retire counterpart to `recovery`'s restore)),
+be left — the retire counterpart to `recovery`'s restore) and `pull` (the
+command that claims the node's next routed job — `phm node pull --node
+<nodeId> --session <session>`, present only on a node the router's plan
+assigns work to on this read, so it names the claim that returns a job
+rather than one that would answer empty — the claim counterpart between
+`recovery`'s restore and `leave`'s retire)),
 `nodePool` (`true` only when this machine is configured into the team
 node pool — the same `node-pool/config.json` check `phm node` delegates
 on — so a `localNodes: null` beside it reads as the known pool state,

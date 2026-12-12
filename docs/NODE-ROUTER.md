@@ -1388,6 +1388,11 @@ No public broker is deployed, so the command is a plan, not a service:
   prints), the
   keep-alive `beat --watch` for a live session whose heartbeat went stale —
   the same fixes `phm node status` prints, and absent on a routing-live node.
+  `pull` names the claim command on a node the router's own plan assigns work
+  to on this read — `phm node pull --node <nodeId> --session <session>`, the
+  command that returns the routed job rather than an empty answer — present
+  only then, the claim counterpart to `recovery`'s restore and `leave`'s
+  retire, and absent on a live node the plan passes over.
   `localLaneState` carries the local-model lane staleness verdict `phm node
   lanes` prints per node: caps are join-time state, so a node that advertised
   omlx lanes keeps them after `local-lanes.json` changed, was removed or the
