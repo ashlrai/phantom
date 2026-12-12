@@ -43,6 +43,12 @@ shown page). Read only.`;
 export async function runAgentsMessagesCli(args: string[], out: (text: string) => void = console.log,
   err: (text: string) => void = console.error, options: BusInboxOptions = {}): Promise<number> {
   if (args.some(arg => arg === '--help' || arg === '-h')) { out(AGENTS_MESSAGES_USAGE); return 0; }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the sibling fleet and bus read reports follow.
+  const refuse = (stderr: string): number => {
+    if (args.includes('--json')) out(JSON.stringify({ schema: 'agents.messages.v1', readOnly: true, error: stderr.split('\n')[0] }));
+    err(stderr); return 2;
+  };
   let json = false, frame: string | undefined;
   const values: { since?: string; before?: string; limit?: string; agent?: string; with?: string; kind?: string;
     priority?: string; job?: string; thread?: string; channel?: string; topic?: string; contains?: string; from?: string;
@@ -58,18 +64,18 @@ export async function runAgentsMessagesCli(args: string[], out: (text: string) =
       : arg === '--to' ? 'to' : arg === '--in-reply-to' ? 'inReplyTo' : arg === '--id' ? 'id' : arg === '--body-kind' ? 'bodyKind'
       : arg === '--result' ? 'result' : arg === '--key' ? 'key' : arg === '--repo' ? 'repo'
       : arg === '--limit' ? 'limit' : null;
-    if (!key || values[key] !== undefined || value === undefined || value.startsWith('--')) { err(AGENTS_MESSAGES_USAGE); return 2; }
+    if (!key || values[key] !== undefined || value === undefined || value.startsWith('--')) { return refuse(AGENTS_MESSAGES_USAGE); }
     values[key] = value; i++;
   }
   let adapter: BusCliAdapter | undefined;
   if (frame !== undefined) {
     const { getBusCliAdapter } = await import('../core/agents/bus-cli-adapters.js');
     adapter = getBusCliAdapter(frame);
-    if (adapter === undefined) { err(AGENTS_MESSAGES_USAGE); return 2; }
+    if (adapter === undefined) { return refuse(AGENTS_MESSAGES_USAGE); }
   }
   const { formatAgentsMessagesText, readAgentsMessages } = await import('../core/fleet/agents-messages.js');
   const read = readAgentsMessages(values, options);
-  if (!read.ok) { err(read.error); return 2; }
+  if (!read.ok) { return refuse(read.error); }
   if (adapter !== undefined) {
     const { frameAgentMessages } = await import('../core/agents/bus-cli-adapters.js');
     const framed = frameAgentMessages(adapter.cli, formatAgentsMessagesText(read.result).split('\n'));

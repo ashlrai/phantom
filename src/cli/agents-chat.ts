@@ -41,11 +41,17 @@ export function runAgentsChat(args: string[], out = console.log, err = console.e
       query[arg === '--after' ? 'after' : 'limit'] = Number(value);
     } else invalid = true;
   }
-  if (invalid || !query.channel || (verb === 'read' && !query.thread)) { err(HELP); return 2; }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the sibling fleet and bus read reports follow.
+  const refuse = (): number => {
+    if (args.includes('--json')) out(JSON.stringify({ schema: 'agent-chat.v1', readOnly: true, error: HELP }));
+    err(HELP); return 2;
+  };
+  if (invalid || !query.channel || (verb === 'read' && !query.thread)) { return refuse(); }
   let adapter: BusCliAdapter | undefined;
   if (frame !== undefined) {
     adapter = getBusCliAdapter(frame);
-    if (adapter === undefined) { err(HELP); return 2; }
+    if (adapter === undefined) { return refuse(); }
   }
   const result = read(query);
   if (adapter !== undefined) {
