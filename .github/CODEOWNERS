@@ -1795,6 +1795,7 @@
 /test/scrub-310.test.ts @masonwyatt23
 /test/scrub-corpus.test.ts @masonwyatt23
 /test/selection-blockers-backlog.test.ts @masonwyatt23
+/test/selection-propensity.test.ts @masonwyatt23
 /test/self-heal-budget.test.ts @masonwyatt23
 /test/self-update-smoke-gate-04.test.ts @masonwyatt23
 /test/send-policy-email-outbox.test.ts @masonwyatt23
