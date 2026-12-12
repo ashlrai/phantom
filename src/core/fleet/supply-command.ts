@@ -3,12 +3,12 @@ import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { checkoutRemoteRepos as readCheckoutRemoteRepos } from './repo-identity.js';
 import { readSource } from './runs-parked-queue.js';
-import { ISSUES_REPO, SUPPLY_REPO_URL, contributorItemFlagged, isGoodFirstIssueItem, phantomCheckoutRoot, planSupply, probeCheckoutElsewhere, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, supplyVettingMarks, vettingMarksSummary, type IssueMergedRefs, type SupplyCandidate, type SupplyContributorItem, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource, type SupplyVettingMarks } from './supply.js';
+import { ISSUES_REPO, SUPPLY_REPO_URL, contributorItemFlagged, hasGoodFirstIssueLabel, isGoodFirstIssueItem, phantomCheckoutRoot, planSupply, probeCheckoutElsewhere, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, supplyVettingMarks, vettingMarksSummary, type IssueMergedRefs, type SupplyCandidate, type SupplyContributorItem, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource, type SupplyVettingMarks } from './supply.js';
 import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_READINESS_COMMAND } from '../drive/nodes/contributor.js';
 import { FLEET_SUPPLY_DESCRIPTION } from './supply-help.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
-  + '       phm fleet supply --contributor [--n <1-100>] [--skip <n>] [--json]';
+  + '       phm fleet supply --contributor [--n <1-100>] [--skip <n>] [--good-first] [--json]';
 // router-queue.md is append-mostly Markdown history; the same 32 MiB bound the
 // unfed report and the queue order read it under — over it, dedupe cannot be
 // verified and the queue reports unknown rather than suggesting queued work.
@@ -221,7 +221,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   // left the contributor's agent guessing what --contributor, --skip and the
   // report fields mean, so the shared reference answers it instead.
   if (args.includes('--help') || args.includes('-h')) { console.log(`${usage}\n${FLEET_SUPPLY_DESCRIPTION}`); return 0; }
-  let lane = '', n = 0, json = false, contributor = false, laneSeen = false, skip = -1;
+  let lane = '', n = 0, json = false, contributor = false, laneSeen = false, skip = -1, goodFirst = false;
   // The --json request is read off raw argv, not the loop's `json`: a bad
   // --n/--skip value or an unknown flag fails validation before a later
   // --json token is ever consumed, and the usage envelope must still answer
@@ -239,6 +239,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     const inline = eq === -1 ? undefined : arg.slice(eq + 1);
     if (name === '--json' && inline === undefined && !json) json = true;
     else if (name === '--contributor' && inline === undefined && !contributor) contributor = true;
+    else if (name === '--good-first' && inline === undefined && !goodFirst) goodFirst = true;
     else if (name === '--lane' && !laneSeen) { laneSeen = true; lane = inline ?? args[++i] ?? ''; }
     else if (name === '--n' && !n) {
       const raw = inline ?? args[i + 1];
@@ -294,17 +295,27 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       (deps.readPrRefs ?? readOpenPrIssueRefs)({ incomplete: prsIncomplete, total: prsTotal }).catch((): null => null),
     ]);
     const { sources, candidates, checkout, checkoutElsewhere } = gathered;
+    // --good-first narrows the whole contributor scan to the maintainer's
+    // starter mark before any ranking or marking runs: only issue candidates
+    // carrying the 'good first issue' label survive (roadmap and TODO
+    // suggestions carry no tracker labels, so they drop out too), which means
+    // the timeline reads, in-flight/merged/flagged marks, the ranked page and
+    // available/emitted/gap all describe the filtered pool — and the per-issue
+    // timeline reads the vetting pays shrink to the marked set. The source
+    // counts stay the unfiltered scan's: they report what each reader found,
+    // and `available` is where the filter's effect shows.
+    const pool = goodFirst ? candidates.filter(candidate => hasGoodFirstIssueLabel(candidate.labels)) : candidates;
     sources.prs = prRefs === null
       ? { status: 'unknown', count: null }
       : { status: 'ok', count: prRefs.scanned,
           ...(prsTotal.value !== null ? { total: prsTotal.value } : {}),
           ...(prsIncomplete.value ? { partial: true as const } : {}) };
-    // Dedupe and rank the whole candidate set once — items can never outnumber
-    // candidates, so candidates.length is already an unbounded page — then take
-    // the requested slice. `available` is the full pickable supply: without it a
-    // page that fills --n reads identically whether the scan found exactly that
-    // many items or many more, and a contributor cannot tell --n 100 would show
-    // work this page hid.
+    // Dedupe and rank the whole filtered candidate set once — items can
+    // never outnumber the pool, so pool.length is already an unbounded page —
+    // then take the requested slice. `available` is the full pickable supply:
+    // without it a page that fills --n reads identically whether the scan
+    // found exactly that many items or many more, and a contributor cannot
+    // tell --n 100 would show work this page hid.
     //
     // Checkout-local items link the file's blob URL on the named repo — but
     // that link resolves on ashlrai/phantom@master, so it is only honest when
@@ -340,7 +351,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // unmarked — unknown stays unknown, never a guessed verdict — and names
     // the issue under mergedRefsUnknown so an absent mark never reads as
     // verified-clean.
-    const issueNumbers = [...new Set(candidates.map(candidate => supplyIssueNumber(candidate.source)).filter((n): n is number => n !== null))];
+    const issueNumbers = [...new Set(pool.map(candidate => supplyIssueNumber(candidate.source)).filter((n): n is number => n !== null))];
     const readMerged = deps.readMergedRefs ?? defaultMergedRefsReader();
     const mergedByIssue = new Map<number, IssueMergedRefs>();
     const mergedUnknown: number[] = [];
@@ -373,7 +384,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
           ...(mergedUnknown.length > 0 ? { partial: true as const } : {}) }
       : { status: 'unknown', count: null };
     applySourceFixes(sources, checkout, checkoutElsewhere, deps);
-    const supply = candidates.map(candidate => {
+    const supply = pool.map(candidate => {
       const issue = supplyIssueNumber(candidate.source);
       if (issue === null) return candidate;
       const res = mergedByIssue.get(issue);
@@ -544,6 +555,11 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
       // where no divergence was proven.
       ...(checkoutUrlsWithheld ? { checkoutRemoteFix: CHECKOUT_REMOTE_FIX } : {}),
       requested: limit, skip: pageSkip, emitted: items.length, available: ranked.length, gap: limit - items.length,
+      // goodFirst echoes the --good-first filter so a --json consumer reads
+      // `available`/`emitted` as the marked pool's counts, not the whole
+      // scan's — absent on the unfiltered report, where every supply item is
+      // eligible.
+      ...(goodFirst ? { goodFirst: true as const } : {}),
       // nextSkip rides only when a further window exists: skip+emitted is
       // the offset the next page starts at, absent on the last page so an
       // empty/absent field never reads as "page again from zero".
@@ -753,6 +769,13 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     // supply runs past this page, nextSkip's --skip spelling, so a reader
     // who wants the rest of the list has the flag that reaches it instead
     // of a count that only says more exists.
+    // --good-first's narrowing is named once beside the page summary: every
+    // emitted item carries the mark, but "found N of M available" alone
+    // would read as the whole scan's supply — the note says the pool was
+    // filtered to labeled issues before ranking, and how much dropped out.
+    if (goodFirst) {
+      console.log(`'good first issue' label only — ${pool.length} of ${candidates.length} scanned items carry the maintainer's starter mark; the rest dropped out before ranking.`);
+    }
     console.log(`Requested ${limit}${pageSkip > 0 ? ` after skipping ${pageSkip}` : ''}; found ${items.length} of ${ranked.length} available; gap ${limit - items.length}.${moreAvailable ? ` More supply remains — re-run with --skip ${pageEnd} for the next page.` : ''}`);
     for (const [name, source] of Object.entries(sources)) console.log(sourceStatusLine(name, source));
     // Each unknown source already carries its fix in the JSON entry; print
@@ -808,6 +831,18 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
         : 'file a bug or feature request and ask for the agent-ready label';
       console.log(`No pickable items — ${scope}. To put work on this list, ${route} once the expected outcome and a way to verify it are clear; triage details: docs/COMMUNITY.md#how-feedback-gets-triaged.`);
     }
+    // The same empty moment under --good-first reads differently: supply may
+    // exist but none of it carries the starter mark — or the scan held only
+    // roadmap/TODO suggestions, which never do. Name the filter's empty
+    // answer on the pool the filter actually emptied (pool.length, not the
+    // ranked page a --skip could also empty) instead of leaving "found 0 of
+    // 0" silent, unless the verified-empty claim above already spoke for the
+    // whole scan.
+    if (goodFirst && pool.length === 0 &&
+        !(issuesSource !== undefined && issuesSource.status === 'ok' &&
+          issuesSource.count === 0 && issuesSource.partial !== true)) {
+      console.log(`No pickable items — the 'good first issue' filter kept none of the scanned supply: no issue candidate carries the maintainer's starter label, and roadmap/TODO suggestions carry no tracker labels. To put starter work on this list, file a well-scoped issue or ask for the 'good first issue' label on an existing one once its expected outcome and a way to verify it are clear; triage details: docs/COMMUNITY.md#how-feedback-gets-triaged.`);
+    }
     // The footer names the tracker, the flow doc's fetchable URL, the
     // readiness command and the compute join, not only the repo-relative
     // path: this command is the work-discovery surface a contributor runs
@@ -828,6 +863,14 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   // same fail-loud contract --contributor applies to --lane.
   if (skip !== -1) {
     return supplyUsageFail(jsonAsked, `${usage}\n--skip pages the --contributor work list; it takes no meaning without --contributor.`);
+  }
+  // --good-first narrows the same --contributor ranked list to the
+  // maintainer's starter mark; the --lane suggestion path and the bare
+  // batch count have no label-filtered pool to draw from, so the flag is
+  // refused there rather than silently ignored — the same fail-loud
+  // contract --skip follows.
+  if (goodFirst) {
+    return supplyUsageFail(jsonAsked, `${usage}\n--good-first limits the --contributor work list to issues carrying the 'good first issue' label; it takes no meaning without --contributor.`);
   }
   // --n bounds a mode's page — the --lane suggestion count or the
   // --contributor ranked window. The --contributor branch already returned,
