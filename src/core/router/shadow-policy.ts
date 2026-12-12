@@ -41,17 +41,18 @@ export const BATCH_RETRY_RATE_SHADOW_POLICY = 'batch-retry-rate' as const;
 export const NOOP_RATE_SHADOW_POLICY = 'noop-rate' as const;
 export const COST_PER_MERGE_SHADOW_POLICY = 'cost-per-merge' as const;
 export const CACHE_WRITE_SHARE_SHADOW_POLICY = 'cache-write-share' as const;
+export const RECOVERY_RESPAWN_RATE_SHADOW_POLICY = 'recovery-respawn-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY | typeof LAUNCH_GIVE_UP_RATE_SHADOW_POLICY | typeof BREAK_MASTER_RATE_SHADOW_POLICY | typeof CI_WALL_SHADOW_POLICY | typeof BATCH_RETRY_RATE_SHADOW_POLICY | typeof NOOP_RATE_SHADOW_POLICY | typeof COST_PER_MERGE_SHADOW_POLICY | typeof CACHE_WRITE_SHARE_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY | typeof DIFF_SIZE_SHADOW_POLICY | typeof SESSION_HANDOFF_RATE_SHADOW_POLICY | typeof LAUNCH_GIVE_UP_RATE_SHADOW_POLICY | typeof BREAK_MASTER_RATE_SHADOW_POLICY | typeof CI_WALL_SHADOW_POLICY | typeof BATCH_RETRY_RATE_SHADOW_POLICY | typeof NOOP_RATE_SHADOW_POLICY | typeof COST_PER_MERGE_SHADOW_POLICY | typeof CACHE_WRITE_SHARE_SHADOW_POLICY | typeof RECOVERY_RESPAWN_RATE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CACHE_WRITE_SHARE_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CACHE_WRITE_SHARE_SHADOW_POLICY, RECOVERY_RESPAWN_RATE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 /**
@@ -932,6 +933,39 @@ export interface ShadowLaneStats {
    * existed.
    */
   cache_write_share_mean?: number | null;
+  /**
+   * Cohort outcomes carrying recorded finish evidence — a standing
+   * finish row's `exit_code` or `empty` verdict non-null, the two
+   * finish-verdict channels dispatchd's claude_recoveries() scan
+   * reads when it looks for the exit-1/empty pattern — or a
+   * recorded claude_recovery spawn receipt naming the job as
+   * parent (`spawned_recovery === true`), so a respawn-evidenced
+   * outcome always lands inside its own denominator even when its
+   * finish rows carried neither verdict field. A job that never
+   * reached a recorded finish — still queued or claimed, parked,
+   * launch-dead, skipped — can never be a recovery parent and
+   * contributes nothing, never a guessed clean or churned job.
+   * Absent on records written before the field existed.
+   */
+  respawn_known?: number;
+  /**
+   * spawned_recovery===true over respawn_known — the recorded
+   * claude recovery-respawn rate: the share of finish-evidenced
+   * cohort outcomes whose attempts produced the measured
+   * exit-1/empty claude pattern twice and earned the dispatcher's
+   * `-CR1` respawn (the jobs.jsonl claude_recovery receipt the
+   * outcome fold joins as spawned_recovery/spawned_recovery_child).
+   * Every member outcome counts regardless of merge resolution —
+   * a respawned-then-merged job still burned the churn the merge
+   * verdict cannot see. Correlational cohort evidence, never a
+   * causal claim: it reflects the lane's claude attempt quality —
+   * prompt, model and task-mix differences — as much as lane
+   * choice, and a repo-wide prompt-shape change that empties every
+   * lane's finishes hits them alike. Null when respawn_known is 0
+   * — unknown, never zero. Absent on records written before the
+   * field existed.
+   */
+  respawn_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -1084,7 +1118,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -1592,6 +1626,29 @@ export function evaluateShadowPolicy(
       cell.cacheWriteKnown += 1;
       cell.cacheWriteSum += o.tokens_cache_write / o.tokens_total;
     }
+    // The recovery-respawn evidence accumulates under the same
+    // coverage rule the sibling verdict folds apply: the outcome
+    // counts when its retained window recorded finish evidence —
+    // a standing finish row's exit_code or empty verdict, the two
+    // channels claude_recoveries() itself scans for the exit-1/
+    // empty pattern — or the claude_recovery receipt naming the
+    // job as parent outright. A job that never reached a recorded
+    // finish cannot be a recovery parent: queued, claimed-not-
+    // launched, parked, launch-dead and skipped outcomes
+    // contribute nothing, never a guessed clean or churned job.
+    // Held merges, resolved failures and in-flight claims all
+    // count: a respawned-then-merged job still burned the churn
+    // the merge verdict cannot see. Of those, the standing
+    // claude_recovery receipt's spawned_recovery marker — true
+    // only, null meaning the retained window recorded no respawn
+    // receipt naming the job — marks the penalized share: the
+    // dispatcher's recorded verdict that the job's claude
+    // attempts produced the measured exit-1/empty pattern twice
+    // and earned a -CR1 respawn.
+    if (o.exit_code != null || o.empty != null || o.spawned_recovery === true) {
+      cell.respawnKnown += 1;
+      if (o.spawned_recovery === true) cell.respawnHits += 1;
+    }
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -1628,6 +1685,7 @@ export function evaluateShadowPolicy(
       noop_known: c.noopKnown, noop_rate: c.noopKnown > 0 ? round4(c.noopHits / c.noopKnown) : null,
       cost_known: c.costKnown, cost_per_merged: c.costKnown > 0 ? round4(c.costSum / c.costKnown) : null,
       cache_write_known: c.cacheWriteKnown, cache_write_share_mean: c.cacheWriteKnown > 0 ? round4(c.cacheWriteSum / c.cacheWriteKnown) : null,
+      respawn_known: c.respawnKnown, respawn_rate: c.respawnKnown > 0 ? round4(c.respawnHits / c.respawnKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -3063,6 +3121,61 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['cache_write_share_preference', 'no_escalation']
         : winners.length > 1 ? ['top_cache_write_tie'] : ['live_cache_write_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === RECOVERY_RESPAWN_RATE_SHADOW_POLICY) {
+    // recovery-respawn-rate ranks the same eligible candidates by
+    // the recorded claude recovery-respawn rate over each lane's
+    // finish-evidenced cohort outcomes in this (repo, work_class)
+    // — spawned_recovery===true over the outcomes whose retained
+    // window recorded a finish verdict (exit_code or empty) or the
+    // claude_recovery spawn receipt itself, the same outcome fold
+    // every sibling policy reads, re-scoped here to the request's
+    // cohort. This is the attempt-churn signal the merge-conditioned
+    // and exit-conditioned policies cannot isolate: a job whose
+    // claude attempts produced the measured exit-1/empty pattern
+    // twice earns the dispatcher's -CR1 respawn — recorded on the
+    // outcome as spawned_recovery — and a lane whose cohort keeps
+    // triggering that machinery is burning attempts on finishes
+    // that produced nothing, churn the merge verdict, the single
+    // standing exit_code and the empty rate each read only their
+    // own slice of. The tally runs over every finish-evidenced
+    // member outcome like the sibling evidence fields — held
+    // merges, resolved failures and in-flight claims alike —
+    // because the respawn receipt is spawn-time evidence recorded
+    // on the job regardless of its merge resolution. A lane is
+    // evidenced only when at least minSupport of its cohort
+    // outcomes carry finish evidence; lanes below that bar stay
+    // unranked — unknown churn is never scored as clean or
+    // churned. The respawn rate is correlational cohort evidence,
+    // never a causal claim — it reflects the lane's claude
+    // attempt quality, prompt and task-mix differences as much as
+    // lane choice, and a repo-wide prompt-shape change that empties
+    // every lane's finishes hits them alike. The lowest recorded
+    // rate wins, live keeps ties, and a disagreement means an
+    // evidenced lane strictly undercut the live lane's recorded
+    // respawn share. 'supported' requires at least one eligible
+    // lane reaching the evidence bar — anything less is the same
+    // honest absence the sibling policies return, never a guessed
+    // pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.respawn_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_respawn_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.respawn_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['respawn_rate_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_respawn_tie'] : ['live_respawn_best'],
       lane_stats: laneStats,
     };
   }

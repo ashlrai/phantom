@@ -5899,3 +5899,53 @@ runs the same comparison by hand. Each record's `lane_stats`
 entries also carry `cache_write_known`/`cache_write_share_mean`
 for every policy, so the per-lane cache-write evidence rides
 the journal whatever pick the record names.
+
+A thirty-first registered policy, `recovery-respawn-rate`, ranks
+the same eligible candidates by the recorded claude
+recovery-respawn rate over each lane's finish-evidenced cohort
+outcomes in this (repo, work_class) —
+`spawned_recovery === true` over the outcomes whose retained
+window recorded finish evidence — a standing finish row's
+`exit_code` or `empty` verdict (the two finish-verdict channels
+dispatchd's `claude_recoveries()` scan itself reads when it
+looks for the exit-1/empty pattern) or the `claude_recovery`
+spawn receipt naming the job as parent — re-scoped here to the
+request's cohort. This is
+the attempt-churn signal the merge-conditioned and
+exit-conditioned policies cannot isolate: a job whose claude
+attempts produced the measured exit-1/empty pattern twice
+earns the dispatcher's `-CR1` respawn, recorded on the outcome
+as `spawned_recovery`, and a lane whose cohort keeps triggering
+that machinery is burning attempts on finishes that produced
+nothing — churn the merge verdict, the single standing
+`exit_code` and the `empty` rate each read only their own slice
+of. The tally accumulates under the same coverage rule the
+sibling verdict folds apply: every finish-evidenced member
+outcome counts — held merges, resolved failures and in-flight
+claims alike, because the respawn receipt is spawn-time
+evidence recorded on the job regardless of its merge
+resolution — while a job that never reached a recorded finish
+(queued, claimed-not-launched, parked, launch-dead, skipped)
+can never be a recovery parent and contributes nothing, never
+a guessed clean or churned job. The rate is correlational
+cohort evidence, never a causal claim: it reflects the lane's
+claude attempt quality — prompt, model and task-mix
+differences — as much as lane choice, and a repo-wide
+prompt-shape change that empties every lane's finishes hits
+them alike. A lane is evidenced only when at least
+`minSupport` (3) of its cohort outcomes carry finish evidence;
+lanes below that bar stay unranked — unknown churn is never
+scored as clean or churned — and the policy reports
+`insufficient_support` (`no_respawn_evidence`) when no
+eligible lane reaches the bar, never a guessed pick. The
+lowest recorded rate wins, live keeps ties, and a disagreement
+means an evidenced lane strictly undercut the live lane's
+recorded respawn share. Its evidence is the outcome fold the
+sync already reads, so `route-shadow-eval-sync` evaluates it
+beside `class-failure-avoidance` on every request — no
+separate journal — and `phm route shadow eval --policy
+recovery-respawn-rate` runs the same comparison by hand.
+Each record's `lane_stats` entries also carry
+`respawn_known`/`respawn_rate` for every policy, so the
+per-lane respawn evidence rides the journal whatever pick the
+record names.
