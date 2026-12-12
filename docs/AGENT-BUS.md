@@ -752,11 +752,13 @@ with its `agt_` id, handle, display name, aliases, runtimes and creation
 time, the registry channels with member handles, and the bot-seat
 participant projection — under the identical `readAgentRegistry` +
 `seatParticipants` read, so an MCP-connected agent learns which identities
-exist and which labels they answer to before it addresses anyone; its one
-optional `provider` argument applies the same
-`agentIdentityRunsOnProvider`/participant narrowing `id list --provider`
-runs — identities whose runtimes include that provider and participants
-reporting it, channels whole either way — while every other key is
+exist and which labels they answer to before it addresses anyone; its two
+optional arguments apply the same narrowings `id list` runs — `provider`
+the `agentIdentityRunsOnProvider`/participant rule (identities whose
+runtimes include that provider and participants reporting it) and `cli`
+the `agentIdentityRunsOnCli` rule (identities whose runtimes include that
+cli, composing conjunctively on identities while participants, which carry
+no cli, and channels stay whole either way) — while every other key is
 refused, `source` keeps missing-vs-unreadable honest and the tool never
 registers, aliases, joins channels or writes.
 `ashlr_agent_bus_identities` (the native `phm mcp` gateway tool) serves
@@ -765,10 +767,10 @@ both run the one shared adapter in
 `src/core/agents/bus-identities-mcp.ts`, which the
 `src/mcp/fleet-agent-identities.ts` shim re-exports for the isolated
 fleet server — so a native-MCP agent reads the same identities, channels
-and seat participants, sees the same `source` provenance, `provider`
+and seat participants, sees the same `source` provenance, `provider`/`cli`
 echo and `unavailable` verdicts and never reaches for the isolated fleet
-server; it likewise accepts only `provider`, keeps every store root
-server-owned and never registers, aliases, joins channels or writes.
+server; it likewise accepts only `provider` and `cli`, keeps every store
+root server-owned and never registers, aliases, joins channels or writes.
 
 `ashlr_agent_bus_join` (the native `phm mcp` gateway tool) is the
 registry-write half that read surface deliberately lacked: `op` is

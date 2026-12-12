@@ -5309,6 +5309,22 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "provider": {
+          "description": "<description>",
+          "enum": [
+            "grokbot",
+            "openai-dot",
+            "codex-cmp",
+            "codex-personal",
+            "devin",
+            "cursor-cloud",
+            "claude",
+            "glm",
+            "stacksync",
+            "local",
+          ],
+          "type": "string",
+        },
         "repo": {
           "description": "<description>",
           "type": "string",
@@ -5331,8 +5347,32 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "status": {
+          "description": "<description>",
+          "enum": [
+            "queued",
+            "running",
+            "idle",
+            "rescheduled",
+            "blocked",
+            "done",
+            "failed",
+            "terminated",
+          ],
+          "type": "string",
+        },
         "thread": {
           "description": "<description>",
+          "type": "string",
+        },
+        "tier": {
+          "description": "<description>",
+          "enum": [
+            "fast",
+            "mid",
+            "work",
+            "frontier",
+          ],
           "type": "string",
         },
         "topic": {
@@ -7514,6 +7554,17 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "cli": {
+          "description": "<description>",
+          "enum": [
+            "claude",
+            "codex",
+            "devin",
+            "cursor",
+            "grok",
+          ],
+          "type": "string",
+        },
         "provider": {
           "description": "<description>",
           "enum": [

@@ -361,11 +361,12 @@ describe('native MCP tool inventory', () => {
     expect(commsInboxBytes).toBeLessThanOrEqual(4508);
     const agentBusWork = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work')!;
     const agentBusWorkBytes = Buffer.byteLength(JSON.stringify(agentBusWork)) + 1;
-    // ashlr_agent_bus_work measured 5,539 bytes with its comma after its
-    // description and schema gained the --repo pending-item scope filter on
-    // top of the diverged feed-verdict filter, the claim-key `key` filter and
-    // notice-debt disclosure; no headroom.
-    expect(agentBusWorkBytes).toBeLessThanOrEqual(5539);
+    // ashlr_agent_bus_work measured 7,219 bytes with its comma after its
+    // description and schema gained the feed-job status/provider/tier
+    // filters on top of the --repo pending-item scope filter, the diverged
+    // feed-verdict filter, the claim-key `key` filter and notice-debt
+    // disclosure; no headroom.
+    expect(agentBusWorkBytes).toBeLessThanOrEqual(7219);
     const agentBusWorkWrite = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work_write')!;
     const agentBusWorkWriteBytes = Buffer.byteLength(JSON.stringify(agentBusWorkWrite)) + 1;
     // ashlr_agent_bus_work_write measured 4,388 bytes with its comma; no headroom.
@@ -481,9 +482,10 @@ describe('native MCP tool inventory', () => {
     expect(agentBusIdentityBytes).toBeLessThanOrEqual(2120);
     const agentBusIdentities = addedTools.find(tool => tool.name === 'ashlr_agent_bus_identities')!;
     const agentBusIdentitiesBytes = Buffer.byteLength(JSON.stringify(agentBusIdentities)) + 1;
-    // ashlr_agent_bus_identities measured 2,526 bytes with its comma after
-    // its description and schema gained the `provider` filter; no headroom.
-    expect(agentBusIdentitiesBytes).toBeLessThanOrEqual(2526);
+    // ashlr_agent_bus_identities measured 3,089 bytes with its comma after
+    // its description and schema gained the `cli` filter beside `provider`;
+    // no headroom.
+    expect(agentBusIdentitiesBytes).toBeLessThanOrEqual(3089);
     const agentBusChannels = addedTools.find(tool => tool.name === 'ashlr_agent_bus_channels')!;
     const agentBusChannelsBytes = Buffer.byteLength(JSON.stringify(agentBusChannels)) + 1;
     // ashlr_agent_bus_channels measured 2,224 bytes with its comma after its
