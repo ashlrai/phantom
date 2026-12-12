@@ -1034,9 +1034,8 @@ const TREE_REQUIRED_DIRS = ['src', 'test', 'scripts', 'docs', 'site', 'queue'] a
  *  (and `dev:web`'s) config — the documented console-UI asset build —
  *  without which vite refuses to bundle. The opt-in lanes stay out:
  *  vitest.config.engineering-performance.ts backs only the macOS
- *  real-CLI latency gate no verify-changed leg or required command runs,
- *  and vitest.config.coverage.mjs is referenced by no npm script. A full
- *  clone always carries all eleven; non-cone sparse patterns and partial
+ *  real-CLI latency gate no verify-changed leg or required command runs.
+ *  A full clone always carries all eleven; non-cone sparse patterns and partial
  *  copies can drop a root file while keeping every directory, so each
  *  takes the same missing-entry verdict the directories do. */
 const TREE_REQUIRED_FILES = ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'vitest.config.ts', 'vitest.config.mock-compat.ts', 'vitest.config.web.ts', 'vite.config.web.ts', 'eslint.config.js', '.mcp.json'] as const;
