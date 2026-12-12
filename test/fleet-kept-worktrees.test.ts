@@ -67,8 +67,12 @@ it('rejects invalid status, unsafe job paths, and bad arguments without reading 
     expect(await cmdFleetKeptWorktrees(['--json'], { home })).toBe(1);
   }
   const readText = vi.fn();
+  const log = out();
   expect(await cmdFleetKeptWorktrees(['--wat'], { readText })).toBe(2);
-  out();
+  // --json can sit after the flag that fails, so the refusal answers with the
+  // typed envelope the sibling fleet read reports emit.
+  expect(await cmdFleetKeptWorktrees(['--wat', '--json'], { readText })).toBe(2);
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.kept-worktrees.v1', readOnly: true });
   expect(await cmdFleetKeptWorktrees(['--help'], { readText })).toBe(0);
   expect(readText).not.toHaveBeenCalled();
 });

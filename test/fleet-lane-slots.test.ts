@@ -22,11 +22,15 @@ it('preserves observed slot counts, including zero', async () => {
 });
 
 it('names the usage on stderr for a refused flag, like every sibling lane report', async () => {
+  const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   expect(await cmdFleetLaneSlots(['--bogus'])).toBe(2);
   expect(await cmdFleetLaneSlots(['--json', '--json'])).toBe(2);
   expect(err).toHaveBeenCalledTimes(2);
   for (const call of err.mock.calls) expect(call[0]).toContain('Usage: phm fleet lane-slots');
+  // --json can sit after the flag that fails, so the refusal answers with the
+  // typed envelope the sibling fleet read reports emit.
+  expect(JSON.parse(String(out.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.lane-slots.v1', readOnly: true });
 });
 
 it.each([

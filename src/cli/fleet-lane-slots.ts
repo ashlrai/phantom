@@ -15,7 +15,12 @@ export async function cmdFleetLaneSlots(args: string[]): Promise<number> {
   }
   // Every sibling lane report names the refused shape on stderr; a silent
   // exit 2 leaves a first-run operator or agent guessing which flag broke.
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) { console.error(usage); return 2; }
+  // --json can sit after the flag that fails, so the refusal reads it off raw
+  // argv — the same rule the sibling fleet report family follows.
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.lane-slots.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage); return 2;
+  }
   await refreshFleetReplicaOnRead();
   const replica = readFleetLiveReplica();
   const local = replica ? null : await buildFleetLiveSnapshot();

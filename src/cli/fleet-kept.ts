@@ -88,7 +88,10 @@ export async function cmdFleetKept(
     console.log(USAGE);
     return 0;
   }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the sibling fleet report family follows.
   if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: FLEET_KEPT_SCHEMA, readOnly: true, error: USAGE.split('\n')[0] }));
     console.error(USAGE);
     return 2;
   }
