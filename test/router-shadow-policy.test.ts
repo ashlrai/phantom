@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
+  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
@@ -2573,6 +2573,152 @@ describe('evaluateShadowPolicy publish-yield', () => {
       mkOutcome('a1', 'alpha', true, { publish_class: 'pr' }),
       mkOutcome('a2', 'alpha', true, { publish_class: 'pr' }),
       mkOutcome('a3', 'alpha', true, { publish_class: 'pr' }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy empty-starvation-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the empty-starvation ranking over the same outcome fold.
+  const POLICY = { policy: EMPTY_STARVATION_RATE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane with the lowest recorded pool_cap share of tagged empties and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three outcomes carrying recorded empty-job WHY
+      // tags — the tally counts every member outcome, so a tag on an
+      // unresolved job counts the same as a tag on a held merge: the
+      // tag is episode evidence recorded on the job before its merge
+      // resolves, and a finish that ended pool_cap-empty and then
+      // merged anyway still burned the starvation episode. One of
+      // three tagged pool_cap (already_done, pool_cap, no_change_needed).
+      mkOutcome('a1', 'alpha', null, { empty_tag: 'already_done' }),
+      mkOutcome('a2', 'alpha', null, { empty_tag: 'pool_cap' }),
+      mkOutcome('a3', 'alpha', true, { empty_tag: 'no_change_needed' }),
+      // beta: three recorded tags none pool_cap — a strictly lower
+      // starvation share than alpha's 1/3, and its empties are the
+      // benign no-op kind empty-finish-rate cannot tell apart.
+      mkOutcome('b1', 'beta', true, { empty_tag: 'already_done' }),
+      mkOutcome('b2', 'beta', false, { empty_tag: 'blocked' }),
+      mkOutcome('b3', 'beta', true, { empty_tag: 'unknown' }),
+      // An outcome whose retained window recorded no tag contributes
+      // nothing, never a guessed cause.
+      mkOutcome('a4', 'alpha', true),
+      // Tag evidence in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort — beta's
+      // pool_cap records there stay out.
+      mkOutcome('x1', 'beta', true, { empty_tag: 'pool_cap', repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { empty_tag: 'pool_cap', repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { empty_tag: 'pool_cap', repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { empty_tag: 'pool_cap', work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { empty_tag: 'pool_cap', work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { empty_tag: 'pool_cap', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'empty-starvation-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['empty_starvation_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', empty_starvation_known: 3, empty_starvation_rate: 0.3333 }),
+      expect.objectContaining({ lane: 'beta', empty_starvation_known: 3, empty_starvation_rate: 0 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded starvation share, ties included', () => {
+    const req = mkRequest();
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { empty_tag: 'already_done' }),
+      mkOutcome('a2', 'alpha', true, { empty_tag: 'already_done' }),
+      mkOutcome('a3', 'alpha', true, { empty_tag: 'pool_cap' }),
+      mkOutcome('b1', 'beta', true, { empty_tag: 'pool_cap' }),
+      mkOutcome('b2', 'beta', true, { empty_tag: 'pool_cap' }),
+      mkOutcome('b3', 'beta', true, { empty_tag: 'pool_cap' }),
+    ], POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_empty_starvation_best'],
+    });
+    // Equal recorded shares tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { empty_tag: 'pool_cap' }),
+      mkOutcome('a2', 'alpha', true, { empty_tag: 'already_done' }),
+      mkOutcome('a3', 'alpha', true, { empty_tag: 'pool_cap' }),
+      mkOutcome('b1', 'beta', true, { empty_tag: 'pool_cap' }),
+      mkOutcome('b2', 'beta', true, { empty_tag: 'already_done' }),
+      mkOutcome('b3', 'beta', true, { empty_tag: 'pool_cap' }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_empty_starvation_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the empty-tag evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but no retained row recorded an empty-job WHY
+    // tag — the empty cause is unknown, never a guessed starved or
+    // benign finish.
+    const noTags = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noTags).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_empty_starvation_evidence'],
+    });
+    expect(noTags.lane_stats[0]).toMatchObject({ empty_starvation_known: 0, empty_starvation_rate: null });
+    // Thin coverage stays unranked: beta's two recorded tags are under
+    // the support bar even though neither is pool_cap.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { empty_tag: 'pool_cap' }),
+      mkOutcome('a2', 'alpha', true, { empty_tag: 'pool_cap' }),
+      mkOutcome('a3', 'alpha', true, { empty_tag: 'pool_cap' }),
+      mkOutcome('b1', 'beta', true, { empty_tag: 'already_done' }),
+      mkOutcome('b2', 'beta', true, { empty_tag: 'already_done' }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_empty_starvation_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ empty_starvation_known: 2, empty_starvation_rate: 0 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { empty_tag: 'pool_cap' }),
+      mkOutcome('a2', 'alpha', true, { empty_tag: 'pool_cap' }),
+      mkOutcome('a3', 'alpha', true, { empty_tag: 'pool_cap' }),
+      // Perfect beta tag records in another repo and another work
+      // class must not leak into this request's 'standard'/'phantom'
+      // cohort.
+      mkOutcome('x1', 'beta', true, { empty_tag: 'already_done', repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { empty_tag: 'already_done', repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { empty_tag: 'already_done', repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { empty_tag: 'already_done', work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { empty_tag: 'already_done', work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { empty_tag: 'already_done', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_empty_starvation_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', empty_starvation_known: 0, empty_starvation_rate: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking starvation shares', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { empty_tag: 'already_done' }),
+      mkOutcome('a2', 'alpha', true, { empty_tag: 'already_done' }),
+      mkOutcome('a3', 'alpha', true, { empty_tag: 'already_done' }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });
