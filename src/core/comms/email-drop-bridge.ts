@@ -27,8 +27,9 @@
  *     sender, `Re:` subject, In-Reply-To/References the original Message-ID)
  *     carrying formatChannelAck() plus an `Inbox:` preview line. Message-IDs
  *     of accepted mails persist in <runsDir>/queue/email-drop-seen.jsonl and
- *     are skipped as duplicates on sight — the receiver's body-hash window is
- *     the other dedupe layer. When the parsed subject or body is an exact,
+ *     are skipped as duplicates on sight — the journal self-compacts to its
+ *     newest ids once oversized, and the receiver's body-hash window is the
+ *     other dedupe layer. When the parsed subject or body is an exact,
  *     short owner status ask (isOwnerStatusRequest — the two fields are
  *     checked separately because the channel message body joins them as
  *     "subject\n\nbody", so the ask can sit in either), the mail is journaled
@@ -44,7 +45,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { appendFileSync, closeSync, constants, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, constants, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createChannelReceiver, OPERATOR_SENDER_ID, type ChannelAck, type ChannelEnvelope, type ChannelMessage, type ChannelReceiveResult } from '../fleet/channel-envelope.js';
@@ -129,7 +130,16 @@ export interface EmailDropCounts {
 
 const BODY_CAP_BYTES = 8 * 1024;
 const SEEN_LIMIT = 5_000;
+/** Seen-journal compaction trigger: past this size the append rewrites the
+ * file to its last SEEN_LIMIT rows, so the journal self-bounds instead of
+ * growing forever. */
 const SEEN_MAX_BYTES = 2 * 1024 * 1024;
+/** Tail window both seen-journal reads use. A row is `{"id":"<id>"}` with the
+ * id capped at 998 chars by messageIdToken — under ~1.1 KiB — so SEEN_LIMIT
+ * rows need under 5.5 MiB; 6 MiB always covers the whole kept window, which
+ * means the dedupe read consults exactly the last SEEN_LIMIT ids at any file
+ * size rather than answering "nothing seen" past a cliff. */
+const SEEN_READ_BYTES = 6 * 1024 * 1024;
 export const EMAIL_DROP_MAX_BYTES = 2 * 1024 * 1024;
 
 /** Read only a bounded regular file, without following a final-component symlink. */
@@ -329,13 +339,55 @@ function statusWasClaimed(path: string): boolean {
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
 }
 
-/** Message-IDs recorded for accepted receipts — the last SEEN_LIMIT lines win. */
+/** The last `maxBytes` of a file as text; null when it cannot be read as a
+ * regular file. `truncated` means the window started inside the file, so the
+ * first returned line may be torn — callers drop through the first newline.
+ * O_NONBLOCK keeps a FIFO planted at the name from blocking the open; regular
+ * files ignore the flag, and the fstat check refuses it before any read. */
+function readFileTail(file: string, maxBytes: number): { text: string; truncated: boolean } | null {
+  let fd: number;
+  try { fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK); } catch { return null; }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return null;
+    const want = Math.min(stat.size, maxBytes);
+    const start = stat.size - want;
+    const buffer = Buffer.alloc(want);
+    let offset = 0;
+    while (offset < want) {
+      const read = readSync(fd, buffer, offset, want - offset, start + offset);
+      if (read <= 0) break;
+      offset += read;
+    }
+    return { text: buffer.subarray(0, offset).toString('utf8'), truncated: stat.size > maxBytes };
+  } catch {
+    return null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The kept window of a seen-journal tail read: whole text, or text past the
+ * first newline when the window cut mid-file — the same torn-first-line rule
+ * every bounded tail reader applies. */
+function seenTailText(tail: { text: string; truncated: boolean }): string {
+  if (!tail.truncated) return tail.text;
+  const firstBreak = tail.text.indexOf('\n');
+  return firstBreak < 0 ? '' : tail.text.slice(firstBreak + 1);
+}
+
+/** Message-IDs recorded for accepted receipts — the last SEEN_LIMIT lines win.
+ * The journal is append-only, but the read takes the bounded tail rather than
+ * the whole file: a file grown past SEEN_MAX_BYTES by an older build or an
+ * external append still answers with its newest ids instead of an empty set —
+ * the old whole-file size cliff silently disabled this dedupe layer forever,
+ * and redelivered mail outside the receiver's window re-acked. */
 function readSeenMessageIds(runsDir: string | undefined): Set<string> {
   const ids = new Set<string>();
   try {
-    const file = seenFilePath(runsDir);
-    if (!existsSync(file) || statSync(file).size > SEEN_MAX_BYTES) return ids;
-    const lines = readFileSync(file, 'utf8').split('\n').filter((line) => line.trim());
+    const tail = readFileTail(seenFilePath(runsDir), SEEN_READ_BYTES);
+    if (tail === null) return ids;
+    const lines = seenTailText(tail).split('\n').filter((line) => line.trim());
     for (const line of lines.slice(-SEEN_LIMIT)) {
       try {
         const row: unknown = JSON.parse(line);
@@ -346,12 +398,34 @@ function readSeenMessageIds(runsDir: string | undefined): Set<string> {
   return ids;
 }
 
-/** Append-only journal of accepted Message-IDs; bounded at read, never fatal. */
+/** Compact the append-only seen journal to its last SEEN_LIMIT lines once it
+ * passes SEEN_MAX_BYTES — the read consults only that window anyway, so the
+ * rewrite drops nothing dedupe uses and the file stops growing without bound.
+ * Temp+rename keeps a torn write from truncating the journal; an append that
+ * lands between the tail read and the rename is the only row the rewrite can
+ * lose — the same best-effort trade every row in this journal already makes —
+ * and a failed compaction simply retries on the next accepted mail. */
+function compactSeenFile(file: string): void {
+  try {
+    if (statSync(file).size <= SEEN_MAX_BYTES) return;
+    const tail = readFileTail(file, SEEN_READ_BYTES);
+    if (tail === null) return;
+    const lines = seenTailText(tail).split('\n').filter((line) => line.trim()).slice(-SEEN_LIMIT);
+    if (lines.length === 0) return;
+    const temp = `${file}.compact-${process.pid}`;
+    writeFileSync(temp, `${lines.join('\n')}\n`, 'utf8');
+    renameSync(temp, file);
+  } catch { /* best effort: the journal stays oversized until a later pass compacts it */ }
+}
+
+/** Append-only journal of accepted Message-IDs; compacted to its kept window
+ * once oversized, never fatal. */
 function recordSeenMessageId(runsDir: string | undefined, id: string): void {
   try {
     const file = seenFilePath(runsDir);
     mkdirSync(dirname(file), { recursive: true });
     appendFileSync(file, `${JSON.stringify({ id })}\n`, 'utf8');
+    compactSeenFile(file);
   } catch { /* a lost seen row only means a future redelivery re-acks */ }
 }
 
