@@ -1458,11 +1458,14 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     if (out['enqueued'] === true) {
       // The reply carries the plan's assignment for the job just queued, so the
       // first enqueue answers "who takes this" — a node id, or the same fix
-      // `phm node plan` prints when no live node can.
-      const route = out['route'] as { nodeId?: string | null; fix?: string } | undefined;
+      // `phm node plan` prints when no live node can — and, when the routed
+      // node's live session can take it, the `phm node pull` that claims the
+      // work, the same ` — pull:` clause plan's route lines print.
+      const route = out['route'] as { nodeId?: string | null; fix?: string; pull?: string } | undefined;
+      const pull = typeof route?.pull === 'string' ? ` — pull: ${route.pull}` : '';
       const enqueued = route === undefined ? `Enqueued ${jobId}.`
         : route.nodeId
-          ? `Enqueued ${jobId}. Routes to ${route.nodeId}.`
+          ? `Enqueued ${jobId}. Routes to ${route.nodeId}${pull}.`
           : `Enqueued ${jobId}. ${route.fix ?? 'No live node can take it yet.'}`;
       // A --requires name that near-misses a known lane queues a job that
       // routes only to a node advertising the misspelling — the same open
@@ -2830,32 +2833,40 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const secretsJobs = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length > 0
       ? secretsJobNames(diagSnapshot)
       : undefined;
-    // plan's routed jobs name their node but not the session a pull needs —
-    // status/list nodes and contributor localNodes already carry `pull` per
-    // record, but plan's routes[] has no nodes array to read it from, so each
-    // routed route carries the claim command itself. The session comes from
-    // the same store snapshot the rejoin/stale-beat hints read: the plan only
-    // ever assigns live nodes, and this path only ever runs on the standalone
-    // registry (a pool Mac's plan delegated to cmdNodePool above; a pool
-    // witness's jobs claim through the pool worker, not `phm node pull`), so a
-    // routed nodeId with a live record on a pool-less store names the
-    // `phm node pull` that claims its work; one whose record cannot be proven
-    // live keeps the bare route rather than a pull that would answer
-    // session-expired. Text mode renders the same field, deduplicated per node
-    // since the command is node-scoped.
+    // plan routes and the enqueue reply's route name their node but not the
+    // session a pull needs — status/list nodes and contributor localNodes
+    // already carry `pull` per record, but neither surface has a nodes array
+    // to read it from, so each routed assignment carries the claim command
+    // itself. The session comes from the same store snapshot the
+    // rejoin/stale-beat hints read: the plan only ever assigns live nodes,
+    // and this path only ever runs on the standalone registry (a pool Mac's
+    // plan delegated to cmdNodePool above; a pool witness's jobs claim
+    // through the pool worker, not `phm node pull`), so a routed nodeId with
+    // a live record on a pool-less store names the `phm node pull` that
+    // claims its work; one whose record cannot be proven live keeps the bare
+    // route rather than a pull that would answer session-expired. The
+    // enqueue reply is where a first-run producer learns who takes the job —
+    // naming the claim there saves the `phm node plan` round-trip the
+    // enqueue→plan→pull walkthrough otherwise requires. Text mode renders
+    // the same field, deduplicated per node on plan since the command is
+    // node-scoped; enqueue has one route, so its text prints it inline.
+    const pullRoutes: { nodeId?: unknown; pull?: string }[] = [];
     if (verb === 'plan' && Array.isArray(out['routes'])) {
-      const routes = out['routes'] as { nodeId?: unknown; pull?: string }[];
-      if (routes.some(r => typeof r.nodeId === 'string')) {
-        const state = diagSnapshot();
-        if (state !== null && state.pool === undefined) {
-          const sessions = new Map(state.nodes
-            .filter(r => r.expiresAt > state.observedAt)
-            .map(r => [r.nodeId, r.session] as [string, number]));
-          for (const r of routes) {
-            if (typeof r.nodeId === 'string') {
-              const session = sessions.get(r.nodeId);
-              if (session !== undefined) r.pull = `phm node pull --node ${r.nodeId} --session ${session}`;
-            }
+      pullRoutes.push(...(out['routes'] as { nodeId?: unknown; pull?: string }[]));
+    }
+    if (verb === 'enqueue' && out['route'] !== undefined) {
+      pullRoutes.push(out['route'] as { nodeId?: unknown; pull?: string });
+    }
+    if (pullRoutes.some(r => typeof r.nodeId === 'string')) {
+      const state = diagSnapshot();
+      if (state !== null && state.pool === undefined) {
+        const sessions = new Map(state.nodes
+          .filter(r => r.expiresAt > state.observedAt)
+          .map(r => [r.nodeId, r.session] as [string, number]));
+        for (const r of pullRoutes) {
+          if (typeof r.nodeId === 'string') {
+            const session = sessions.get(r.nodeId);
+            if (session !== undefined) r.pull = `phm node pull --node ${r.nodeId} --session ${session}`;
           }
         }
       }
