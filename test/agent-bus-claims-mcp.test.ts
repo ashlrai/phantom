@@ -116,6 +116,7 @@ describe('ashlr_agent_bus_claims registration', () => {
         provider: { type: 'string', enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'] },
         status: { type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled', 'blocked', 'done', 'failed', 'terminated'] },
         tier: { type: 'string', enum: ['fast', 'mid', 'work', 'frontier'] },
+        announcer: { type: 'string' }, excludeAnnouncer: { type: 'string' },
         limit: { type: 'integer' },
       },
     });
@@ -140,6 +141,8 @@ describe('ashlr_agent_bus_claims argument gates', () => {
       { provider: 'bogus' }, { provider: 'DEVIN' }, { provider: '' }, { provider: 5 }, { provider: null },
       { status: 'DONE' }, { status: 'bogus' }, { status: '' }, { status: 5 }, { status: null },
       { tier: 'bogus' }, { tier: 'WORK' }, { tier: '' }, { tier: 5 }, { tier: null },
+      { announcer: 'has space' }, { announcer: '' }, { announcer: 'x'.repeat(129) }, { announcer: 5 }, { announcer: null },
+      { excludeAnnouncer: 'has space' }, { excludeAnnouncer: '' }, { excludeAnnouncer: 'x'.repeat(129) }, { excludeAnnouncer: 5 }, { excludeAnnouncer: null },
       { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 1025 },
     ];
     for (const args of bad) {
@@ -396,6 +399,49 @@ describe('ashlr_agent_bus_claims read', () => {
     expect(plain['providerJobs']).toBeUndefined();
     expect(plain['statusJobs']).toBeUndefined();
     expect(plain['tierJobs']).toBeUndefined();
+    expect(plain.claims).toHaveLength(4);
+  });
+
+  it('keeps only claims blocking feed jobs the named announcer posted', async () => {
+    // agent-1 announces two jobs and agent-2 one; agent-2 is a registered
+    // identity carrying the lane-two alias, so a ref naming the alias
+    // resolves to the same announcer under the busWorkFeedOwnerMatcher
+    // identity-label rule the feed --owner and claim-next --announcer
+    // filters share. Each job declares one queue key its own claim blocks.
+    registerAgentIdentity({ handle: 'agent-2', aliases: ['lane-two'] }, { root: fleetRoot });
+    const post = (jobId: string, claimKeys: string[]) =>
+      ({ kind: 'work.post', jobId, title: 'T', repo: 'a/b', claimKeys, provider: 'devin' });
+    const append = (id: string, from: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from, to: 'leaders', priority: 'P2',
+        ttl: 86_400_000, body }, { root: fleetRoot, now: () => at });
+    expect(append('w-post-a1', 'agent-1', post('RQ-A1', ['queue:RQ-A1']), NOW).status).toBe('posted');
+    expect(append('w-post-a2', 'agent-1', post('RQ-A2', ['queue:RQ-A2']), NOW).status).toBe('posted');
+    expect(append('w-post-b1', 'agent-2', post('RQ-B1', ['queue:RQ-B1']), NOW).status).toBe('posted');
+    claim('queue:RQ-A1', 'worker');
+    claim('queue:RQ-A2', 'worker');
+    claim('queue:RQ-B1', 'worker');
+    claim('repo:other/repo', 'worker');
+
+    const byAnnouncer = await read({ announcer: 'agent-1' });
+    expect(byAnnouncer['feed']).toBe('ok');
+    expect(byAnnouncer['announcerJobs']).toBe(2);
+    expect(byAnnouncer.claims.map(row => row.key).sort()).toEqual(['queue:RQ-A1', 'queue:RQ-A2']);
+    // The alias resolves to agent-2's announced job — never an exact-label
+    // guess that would miss it.
+    const byAlias = await read({ announcer: 'lane-two' });
+    expect(byAlias['announcerJobs']).toBe(1);
+    expect(byAlias.claims.map(row => row.key)).toEqual(['queue:RQ-B1']);
+    // excludeAnnouncer inverts the same match: only claims blocking jobs a
+    // ref OTHER than the excluded one announced survive.
+    const excluded = await read({ excludeAnnouncer: 'agent-1' });
+    expect(excluded['excludeAnnouncerJobs']).toBe(1);
+    expect(excluded.claims.map(row => row.key)).toEqual(['queue:RQ-B1']);
+    // Without the filters the same table lists every live claim and
+    // reports no feed state or announcer counts — the reads never ran.
+    const plain = await read({});
+    expect(plain['feed']).toBeUndefined();
+    expect(plain['announcerJobs']).toBeUndefined();
+    expect(plain['excludeAnnouncerJobs']).toBeUndefined();
     expect(plain.claims).toHaveLength(4);
   });
 

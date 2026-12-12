@@ -4791,6 +4791,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "announcer": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
         "before": {
           "description": "<description>",
           "type": "string",
@@ -4804,6 +4809,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "diverged": {
           "description": "<description>",
           "type": "boolean",
+        },
+        "excludeAnnouncer": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
         },
         "excludeOwner": {
           "description": "<description>",

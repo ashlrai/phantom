@@ -1050,6 +1050,115 @@ describe('listBusClaims', () => {
     expect(listed.providerJobs).toBeUndefined();
   });
 
+  it('keeps only live claims blocking feed jobs the named announcer posted', () => {
+    const root = tempDir('v2claim-announcer-');
+    const post = (jobId: string, claimKeys: string[]) =>
+      ({ kind: 'work.post', jobId, title: 'T', repo: 'a/b', claimKeys, provider: 'devin' });
+    const append = (id: string, from: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from, to: 'leaders', priority: 'P2',
+        ttl: 86_400_000, body }, { root, now: () => at });
+    // agent-1 announces two jobs, agent-2 one and agent-3 one; agent-2 is a
+    // registered identity carrying the lane-two alias, so a ref naming the
+    // alias resolves to the same announcer. Each job declares one queue key
+    // its own claim blocks, and one unrelated repo claim blocks nothing.
+    registerAgentIdentity({ handle: 'agent-2', aliases: ['lane-two'] }, { root });
+    expect(append('w-post-a1', 'agent-1', post('RQ-A1', ['queue:RQ-A1']), NOW).status).toBe('posted');
+    expect(append('w-post-a2', 'agent-1', post('RQ-A2', ['queue:RQ-A2']), NOW).status).toBe('posted');
+    expect(append('w-post-b1', 'agent-2', post('RQ-B1', ['queue:RQ-B1']), NOW).status).toBe('posted');
+    expect(append('w-post-c1', 'agent-3', post('RQ-C1', ['queue:RQ-C1']), NOW).status).toBe('posted');
+    acquire('queue:RQ-A1', 'worker-1', 600_000, 'op-1', root);
+    acquire('queue:RQ-A2', 'worker-2', 600_000, 'op-2', root);
+    acquire('queue:RQ-B1', 'worker-3', 600_000, 'op-3', root);
+    acquire('queue:RQ-C1', 'worker-4', 600_000, 'op-4', root);
+    acquire('repo:other/repo', 'worker-5', 600_000, 'op-5', root);
+
+    const keys = (listed: ReturnType<typeof listBusClaims>) => {
+      if (listed.status !== 'ok') throw new Error(`expected ok, got ${JSON.stringify(listed)}`);
+      return listed.claims.map(row => row.key).sort();
+    };
+    // announcer is an independent "blocks at least one job in its set"
+    // scope over the same feed read --job/--provider/--status/--tier share,
+    // decided on each job's owner label through the busWorkFeedOwnerMatcher
+    // identity-label rule — the alias resolves to agent-2's announced jobs.
+    expect(listBusClaims({ root, now: NOW, announcer: 'agent-1' }))
+      .toMatchObject({ status: 'ok', feed: 'ok', announcerJobs: 2 });
+    expect(keys(listBusClaims({ root, now: NOW, announcer: 'agent-1' })))
+      .toEqual(['queue:RQ-A1', 'queue:RQ-A2']);
+    expect(listBusClaims({ root, now: NOW, announcer: 'lane-two' }))
+      .toMatchObject({ status: 'ok', feed: 'ok', announcerJobs: 1 });
+    expect(keys(listBusClaims({ root, now: NOW, announcer: 'lane-two' }))).toEqual(['queue:RQ-B1']);
+    // A ref no job announced leaves a proven-empty list whose count says why.
+    expect(listBusClaims({ root, now: NOW, announcer: 'agent-9' }))
+      .toMatchObject({ status: 'ok', feed: 'ok', claims: [], announcerJobs: 0 });
+    // excludeAnnouncer inverts the same match: only claims blocking jobs a
+    // ref OTHER than the excluded one announced survive.
+    expect(listBusClaims({ root, now: NOW, excludeAnnouncer: 'agent-1' }))
+      .toMatchObject({ status: 'ok', feed: 'ok', excludeAnnouncerJobs: 2 });
+    expect(keys(listBusClaims({ root, now: NOW, excludeAnnouncer: 'agent-1' })))
+      .toEqual(['queue:RQ-B1', 'queue:RQ-C1']);
+    expect(listBusClaims({ root, now: NOW, excludeAnnouncer: 'agent-2' }))
+      .toMatchObject({ status: 'ok', feed: 'ok', excludeAnnouncerJobs: 3 });
+    expect(keys(listBusClaims({ root, now: NOW, excludeAnnouncer: 'agent-2' })))
+      .toEqual(['queue:RQ-A1', 'queue:RQ-A2', 'queue:RQ-C1']);
+    // The pair composes conjunctively with each other and the other feed
+    // filters over the same read — a claim blocking both an agent-1 and an
+    // agent-2 job would list under either scope.
+    expect(listBusClaims({ root, now: NOW, announcer: 'agent-1', excludeAnnouncer: 'agent-2' }))
+      .toMatchObject({ status: 'ok', announcerJobs: 2, excludeAnnouncerJobs: 3 });
+    expect(keys(listBusClaims({ root, now: NOW, announcer: 'agent-1', excludeAnnouncer: 'agent-2' })))
+      .toEqual(['queue:RQ-A1', 'queue:RQ-A2']);
+    expect(listBusClaims({ root, now: NOW, announcer: 'agent-1', job: 'RQ-A1' }))
+      .toMatchObject({ status: 'ok', announcerJobs: 2,
+        job: { id: 'RQ-A1', announced: true, claimKeys: 1 } });
+    expect(keys(listBusClaims({ root, now: NOW, announcer: 'agent-1', job: 'RQ-A1' })))
+      .toEqual(['queue:RQ-A1']);
+    expect(listBusClaims({ root, now: NOW, announcer: 'agent-1', provider: 'claude' }))
+      .toMatchObject({ status: 'ok', announcerJobs: 2, providerJobs: 0 });
+    // The same claims carry no feed read or announcer counts at all without
+    // one of the feed filters.
+    const plain = listBusClaims({ root, now: NOW });
+    if (plain.status !== 'ok') throw new Error('expected ok');
+    expect(plain.feed).toBeUndefined();
+    expect(plain.announcerJobs).toBeUndefined();
+    expect(plain.excludeAnnouncerJobs).toBeUndefined();
+    expect(plain.claims).toHaveLength(5);
+  });
+
+  it('rejects a malformed announcer or excludeAnnouncer on claim list', () => {
+    const root = tempDir('v2claim-announcer-');
+    for (const options of [{ announcer: 'bad label' }, { announcer: '' },
+      { announcer: 'x'.repeat(129) }, { excludeAnnouncer: 'bad label' },
+      { excludeAnnouncer: 'x'.repeat(129) }]) {
+      expect(listBusClaims({ root, now: NOW, ...options })).toMatchObject({ status: 'invalid' });
+    }
+  });
+
+  it('answers unavailable under an announcer filter when the feed cannot complete', () => {
+    const root = tempDir('v2claim-announcer-');
+    // A work.post with no provider and no registry hint refuses the whole feed.
+    const post = { kind: 'work.post', jobId: 'RQ-BAD', title: 'T', repo: 'a/b', claimKeys: ['queue:RQ-BAD'] };
+    expect(appendBusInbox({ id: 'w-post-bad9', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: post }, { root, now: () => NOW }).status).toBe('posted');
+    acquire('queue:RQ-BAD', 'worker-1', 600_000, 'op-1', root);
+
+    // The announcer set is as unknown as the named job's scope — never an
+    // unfiltered list or an invented empty one.
+    for (const options of [{ announcer: 'agent-1' }, { excludeAnnouncer: 'agent-1' }]) {
+      expect(listBusClaims({ root, now: NOW, ...options }))
+        .toMatchObject({ status: 'unavailable', feed: 'refused' });
+    }
+
+    // With no claims at all the filtered list is proven empty regardless —
+    // the feed state still reports honestly.
+    const empty = tempDir('v2claim-announcer-');
+    expect(appendBusInbox({ id: 'w-post-bad10', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: post }, { root: empty, now: () => NOW }).status).toBe('posted');
+    const listed = listBusClaims({ root: empty, now: NOW, announcer: 'agent-1' });
+    expect(listed).toMatchObject({ status: 'ok', source: 'missing', claims: [], feed: 'refused' });
+    if (listed.status !== 'ok') throw new Error('expected ok');
+    expect(listed.announcerJobs).toBeUndefined();
+  });
+
   it('rejects a malformed job id on claim list', () => {
     const root = tempDir('v2claim-job-');
     expect(listBusClaims({ root, now: NOW, job: 'bad job' })).toMatchObject({ status: 'invalid' });
@@ -2463,5 +2572,47 @@ describe('phm agents bus claim', () => {
     expect(await cli(['claim', 'list', '--provider', 'bogus'])).toMatchObject({ code: 2 });
     expect(await cli(['claim', 'list', '--status', 'bogus'])).toMatchObject({ code: 2 });
     expect(await cli(['claim', 'list', '--tier', 'bogus'])).toMatchObject({ code: 2 });
+  });
+
+  it('filters claim list by --announcer and --exclude-announcer to claims blocking matching jobs', async () => {
+    const now = Date.now();
+    const lease = { leaseMs: 600_000, leaseUntil: now + 600_000, now };
+    const post = (jobId: string, claimKeys: string[]) => ({ kind: 'work.post', jobId, title: 'T',
+      repo: 'a/b', claimKeys, provider: 'devin' });
+    const append = (id: string, from: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from, to: 'leaders', priority: 'P2',
+        ttl: 86_400_000, body }, { root: cliRoot, now: () => at });
+    // agent-1 announces RQ-A1 and agent-2 announces RQ-B1 — the announcer is
+    // the work.post sender label, the same owner the feed --owner and
+    // claim-next --announcer filters match.
+    expect(append('w-post-a1', 'agent-1', post('RQ-A1', ['queue:RQ-A1']), now).status).toBe('posted');
+    expect(append('w-post-b1', 'agent-2', post('RQ-B1', ['queue:RQ-B1']), now).status).toBe('posted');
+    expect(acquireCoordination({ root: cliRoot, origin: 'resource', key: 'queue:RQ-A1',
+      owner: 'dot-main', sourceId: 'res-a1', ...lease }).status).toBe('acquired');
+    expect(acquireCoordination({ root: cliRoot, origin: 'resource', key: 'queue:RQ-B1',
+      owner: 'nova', sourceId: 'res-b1', ...lease }).status).toBe('acquired');
+
+    const listed = await cli(['claim', 'list', '--announcer', 'agent-1']);
+    expect(listed.code).toBe(0);
+    expect(listed.json.feed).toBe('ok');
+    expect(listed.json.announcerJobs).toBe(1);
+    expect(listed.json.claims.map((row: { key: string }) => row.key)).toEqual(['queue:RQ-A1']);
+
+    const excluded = await cli(['claim', 'list', '--exclude-announcer', 'agent-1']);
+    expect(excluded.code).toBe(0);
+    expect(excluded.json.excludeAnnouncerJobs).toBe(1);
+    expect(excluded.json.claims.map((row: { key: string }) => row.key)).toEqual(['queue:RQ-B1']);
+
+    const human = await cli(['claim', 'list', '--announcer', 'agent-2'], {}, false);
+    expect(human.code).toBe(0);
+    expect(human.text).toContain('claims=1');
+    expect(human.text).toContain('feed=ok');
+    expect(human.text).toContain('announcerJobs=1');
+    expect(human.text).toContain('queue:RQ-B1');
+    expect(human.text).not.toContain('queue:RQ-A1');
+
+    // Malformed announcer labels are usage errors, like the feed's --owner.
+    expect(await cli(['claim', 'list', '--announcer', 'bad owner'])).toMatchObject({ code: 2 });
+    expect(await cli(['claim', 'list', '--exclude-announcer', 'bad owner'])).toMatchObject({ code: 2 });
   });
 });

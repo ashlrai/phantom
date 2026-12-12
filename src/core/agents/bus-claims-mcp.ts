@@ -60,7 +60,7 @@ import { parseSince } from '../fleet/agent-messages.js';
 /** The claim store's own owner-label bound — printable ASCII, 1–256 chars. */
 const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 
-const CLAIMS_KEYS = new Set(['key', 'owner', 'excludeOwner', 'contains', 'origin', 'repo', 'since', 'before', 'job', 'jobs', 'diverged', 'result', 'provider', 'status', 'tier', 'limit']);
+const CLAIMS_KEYS = new Set(['key', 'owner', 'excludeOwner', 'contains', 'origin', 'repo', 'since', 'before', 'job', 'jobs', 'diverged', 'result', 'provider', 'status', 'tier', 'announcer', 'excludeAnnouncer', 'limit']);
 
 /** The feed `--job` grammar `claim list --job` shares: a printable routing label of 1-128 characters. */
 const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
@@ -96,6 +96,10 @@ export interface AgentBusClaimsArgs {
   status?: WorkJob['status'];
   /** Keep only live claims that block at least one feed job whose `work.post` announcement declared this dispatch tier — the same tier verdict `claim list --tier` and every sibling work read's `--tier` apply, resolved through the same server-side work-feed read `job` shares; a job announcing no dispatch spec never matches; the ok result's `tierJobs` counts how many feed jobs declared the tier. */
   tier?: WorkDispatch['tier'];
+  /** Keep only live claims that block at least one feed job announced by this routing ref — the same announcer-owner verdict `claim list --announcer`, `work feed --owner` and `work claim-next --announcer` apply through the server-side `busWorkFeedOwnerMatcher` identity-label resolution; named `announcer` because `owner`/`excludeOwner` already name the claim holder on this read; the ok result's `announcerJobs` counts how many feed jobs the ref announced. */
+  announcer?: string;
+  /** Keep only live claims that block at least one feed job announced by a ref other than this one — the negative counterpart of `announcer`, the same `busWorkFeedOwnerMatcher` identity-label rule applied inverted `claim list --exclude-announcer` and `work feed --exclude-owner` keep; the ok result's `excludeAnnouncerJobs` counts how many feed jobs the ref did not announce. */
+  excludeAnnouncer?: string;
   /** Keep only the first `limit` claims of the filtered list in the store's own order; the result then reports `matched` (the filtered total before the slice) and `omitted` (the claims beyond the shown page) — the same page bound `phm agents bus claim list --limit` applies. */
   limit?: number;
 }
@@ -115,7 +119,9 @@ export interface AgentBusClaimsArgs {
  * on the claim's recorded `started`, one [since, before) window — `jobs` and
  * `diverged` JSON booleans, `result` one WORK_RESULT_OUTCOMES member,
  * `provider` one PROVIDERS member, `status` one WORK_STATUSES member, `tier`
- * one WORK_TIERS member and
+ * one WORK_TIERS member, `announcer` and `excludeAnnouncer` the feed
+ * routing-label grammar `claim list --announcer`/`--exclude-announcer`
+ * and `work claim-next --announcer`/`--exclude-announcer` share and
  * `limit` an integer page bound of
  * 1..BUS_CLAIMS_LIST_LIMIT_MAX.
  * Unknown keys, wrong types, caller roots and malformed values are all
@@ -205,6 +211,16 @@ export function parseAgentBusClaimsArgs(args: Record<string, unknown>): AgentBus
     if (typeof tier !== 'string' || !(WORK_TIERS as readonly string[]).includes(tier)) return null;
     parsed.tier = tier as WorkDispatch['tier'];
   }
+  const announcer = args.announcer;
+  if (announcer !== undefined) {
+    if (typeof announcer !== 'string' || !JOB_LABEL.test(announcer)) return null;
+    parsed.announcer = announcer;
+  }
+  const excludeAnnouncer = args.excludeAnnouncer;
+  if (excludeAnnouncer !== undefined) {
+    if (typeof excludeAnnouncer !== 'string' || !JOB_LABEL.test(excludeAnnouncer)) return null;
+    parsed.excludeAnnouncer = excludeAnnouncer;
+  }
   const limit = args.limit;
   if (limit !== undefined) {
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > BUS_CLAIMS_LIST_LIMIT_MAX) return null;
@@ -235,7 +251,8 @@ export type AgentBusClaimsResult = AgentBusClaimsMeta & BusClaimsListResult;
  * window,
  * the `job` feed-job scope filter, the `diverged` feed-divergence filter,
  * the `result` feed-outcome filter, the `provider`/`status`/`tier`
- * feed-job attribute filters, the `jobs` feed join and the
+ * feed-job attribute filters, the `announcer`/`excludeAnnouncer`
+ * feed-job announcer-owner filters, the `jobs` feed join and the
  * `missing`/`available`/`unavailable` source honesty can never diverge
  * between the surfaces. Non-ok results pass through untouched:
  * `invalid` and `unavailable` keep their own status, `asOf` and `feed`
@@ -265,6 +282,8 @@ export async function readAgentBusClaims(
     ...(args.provider === undefined ? {} : { provider: args.provider }),
     ...(args.status === undefined ? {} : { status: args.status }),
     ...(args.tier === undefined ? {} : { tier: args.tier }),
+    ...(args.announcer === undefined ? {} : { announcer: args.announcer }),
+    ...(args.excludeAnnouncer === undefined ? {} : { excludeAnnouncer: args.excludeAnnouncer }),
     ...(args.limit === undefined ? {} : { limit: args.limit }),
   });
   return {
