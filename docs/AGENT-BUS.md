@@ -4583,7 +4583,10 @@ every outcome that resolves a job. Exit 0 on
 coordinates scope only — holding one never permits a merge, a push, or
 spending, and the claimed body is still untrusted data, never executed.
 
-**Status.** `phm agents bus status [--json]` is a read-only probe of the
+**Status.** `phm agents bus status [--json]` — spelled `phm fleet
+bus-status [--root <abs>] [--json]` on the fleet CLI, which takes the
+same bus `--root` override every other fleet bus read accepts — is a
+read-only probe of the
 thirty-one dependencies every verb above touches, the owner-channel
 bridge health verdicts, the resumable agent-session census, the Comms
 role's store health and the
@@ -5008,7 +5011,12 @@ the send path still fails closed on both, so unknown is never open. Each
 section reports its own real
 state — a store that cannot be read reports `unavailable` with null counts,
 never zero, and the probe never throws, writes or takes a lock. Use it before a
-session assumes the bus is healthy. `fleet_bus_status` (the isolated fleet
+session assumes the bus is healthy. `phm fleet bus-status` runs the
+identical probe and prints the identical section lines on the fleet CLI
+surface — the shared `formatUnifiedBusStatus` rendering both verbs call —
+with `--root <abs>` retargeting the bus store root the way every other
+fleet bus read's `--root` does while the host-enrolled sections keep
+their own resolution. `fleet_bus_status` (the isolated fleet
 MCP tool) and `ashlr_agent_bus_status` (the native `phm mcp` gateway tool)
 serve the same probe through the one shared adapter with no arguments —
 every store root stays server-owned — so an MCP-connected agent reads the

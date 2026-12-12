@@ -1097,8 +1097,8 @@ export function agentDocsText(): string {
   lines.push('`fleet_agent_edges` agent-to-agent link projection over MCP;');
   lines.push('read-only, the shared filter set, missing-vs-unavailable stays honest.');
   lines.push('Agent bus status: ashlr_agent_bus_status — the `phm agents bus status`/');
-  lines.push('`fleet_bus_status` unified health probe over MCP; read-only, no');
-  lines.push('arguments, per-section unavailable stays honest.');
+  lines.push('`phm fleet bus-status`/`fleet_bus_status` unified health probe over MCP;');
+  lines.push('read-only, no arguments, per-section unavailable stays honest.');
   lines.push('Agent bus mesh: ashlr_agent_bus_mesh — the `phm agents mesh status`/');
   lines.push('`fleet_agent_mesh` flat agent-mesh observation read over MCP;');
   lines.push('read-only, no arguments, missing-vs-unavailable stays honest.');
