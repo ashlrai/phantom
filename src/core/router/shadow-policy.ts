@@ -22,17 +22,18 @@ export const EMPTY_FINISH_RATE_SHADOW_POLICY = 'empty-finish-rate' as const;
 export const MERGE_QUEUE_FRICTION_SHADOW_POLICY = 'merge-queue-friction' as const;
 export const REVIEW_LOAD_SHADOW_POLICY = 'review-load' as const;
 export const LAUNCH_FAILURE_RATE_SHADOW_POLICY = 'launch-failure-rate' as const;
+export const PROVIDER_WALL_RATE_SHADOW_POLICY = 'provider-wall-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -218,6 +219,36 @@ export interface ShadowLaneStats {
    * written before the field existed.
    */
   launch_fail_rate?: number | null;
+  /**
+   * Cohort outcomes whose retained window records the job ran — a
+   * surviving claim or batch_claim receipt (`claimed`) or a
+   * provider-wall hold receipt (`provider_wall_pattern`, post-claim
+   * execution proof: the hold scanner only writes it for a finished
+   * run's log tail, so the job demonstrably ran even when its claim
+   * row aged out of the retained tail) — the provider-wall-rate
+   * policy's evidence count, tallied over every member outcome like
+   * the sibling evidence fields (held merges, resolved failures and
+   * in-flight claims alike): a provider wall is recorded on the job
+   * regardless of its merge resolution — a walled run that recovered
+   * and merged still burned the hold window the merge verdict cannot
+   * see. An outcome carrying neither marker never reached a recorded
+   * run in the retained window — it contributes nothing, never a
+   * guessed clean or walled run. Absent on records written before
+   * the field existed.
+   */
+  provider_wall_known?: number;
+  /**
+   * provider_wall_pattern-carrying outcomes over provider_wall_known
+   * — the recorded provider-wall rate: the share of run-evidenced
+   * cohort outcomes whose standing autobackoff_hold receipt recorded
+   * a provider error pattern (usage-limit or auth-failure trigger
+   * alike) — wall incidence the launch-failure, merge-rate and CI
+   * tallies cannot see, since a recovered-then-merged walled run
+   * reads clean on every one of them. Null when provider_wall_known
+   * is 0 — unknown, never zero. Absent on records written before
+   * the field existed.
+   */
+  provider_wall_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -370,7 +401,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -489,6 +520,27 @@ export function evaluateShadowPolicy(
       cell.launchKnown += 1;
       if (o.launch_fail_reason != null) cell.launchFailures += 1;
     }
+    // The provider-wall evidence accumulates over every member
+    // outcome whose retained window records the job ran — a surviving
+    // claim or batch_claim receipt (claimed) or a provider-wall hold
+    // receipt itself (provider_wall_pattern, post-claim execution
+    // proof: the hold scanner only writes it for a finished run's
+    // log tail, so the job demonstrably ran even when its claim row
+    // aged out of the retained tail). Held merges, resolved failures
+    // and in-flight claims all count: a provider wall is recorded on
+    // the job regardless of its merge resolution — a walled run that
+    // recovered and merged still burned the hold window the merge
+    // verdict cannot see, and a launch_failed job never produced the
+    // finished run the wall scanner reads, so it contributes nothing
+    // here. Of those, the standing autobackoff_hold receipt's
+    // recorded pattern marks a provider wall — usage-limit or
+    // auth-failure trigger alike. An outcome carrying neither marker
+    // never reached a recorded run in the retained window — unknown,
+    // never a guessed clean or walled run.
+    if (o.claimed === true || o.provider_wall_pattern != null) {
+      cell.providerWallKnown += 1;
+      if (o.provider_wall_pattern != null) cell.providerWallHolds += 1;
+    }
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -506,6 +558,7 @@ export function evaluateShadowPolicy(
       merge_queue_known: c.mergeQueueKnown, merge_queue_friction_rate: c.mergeQueueKnown > 0 ? round4(c.mergeQueueFriction / c.mergeQueueKnown) : null,
       review_load_known: c.reviewLoadKnown, review_findings_mean: c.reviewLoadKnown > 0 ? round4(c.reviewLoadSum / c.reviewLoadKnown) : null,
       launch_known: c.launchKnown, launch_fail_rate: c.launchKnown > 0 ? round4(c.launchFailures / c.launchKnown) : null,
+      provider_wall_known: c.providerWallKnown, provider_wall_rate: c.providerWallKnown > 0 ? round4(c.providerWallHolds / c.providerWallKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -935,6 +988,56 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['launch_failure_preference', 'no_escalation']
         : winners.length > 1 ? ['top_launch_tie'] : ['live_launch_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === PROVIDER_WALL_RATE_SHADOW_POLICY) {
+    // provider-wall-rate ranks the same eligible candidates by the
+    // recorded provider-wall rate over each lane's run-evidenced
+    // cohort outcomes in this (repo, work_class) —
+    // provider_wall_pattern-carrying outcomes over the outcomes whose
+    // retained window records the job ran (claimed or a surviving
+    // provider-wall hold receipt). This is the provider-throttle
+    // signal merge rate, launch churn and CI cleanliness
+    // structurally cannot see: a job whose run hit a usage-limit or
+    // auth-failure wall, recovered and merged reads a clean held
+    // merge everywhere else — the lane burned the autobackoff hold
+    // window and possibly retried attempts the merge verdict cannot
+    // see. The outcome fold already joins each job's standing
+    // autobackoff_hold receipt onto RouterOutcome
+    // (provider_wall_trigger/provider_wall_pattern/provider_wall_lane)
+    // and provider-wall-outcomes.ts already folds the same receipts
+    // per (state, cohort) as advisory context; nothing routes on
+    // them. Walls are correlational cohort evidence, never a causal
+    // claim — a lane whose runs die on a provider-side outage or a
+    // shared quota pool reads its recorded rate, and a fleet-wide
+    // throttle hits every lane alike. A lane is evidenced only when
+    // at least minSupport of its cohort outcomes carry recorded
+    // run evidence; lanes below that bar stay unranked — unknown
+    // wall behavior is never scored as clean or walled. The lowest
+    // recorded rate wins, live keeps ties, and a disagreement means
+    // an evidenced lane strictly undercut the live lane's recorded
+    // provider walls. 'supported' requires at least one eligible
+    // lane reaching the evidence bar — anything less is the same
+    // honest absence the sibling policies return, never a guessed
+    // pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.provider_wall_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_provider_wall_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.provider_wall_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['provider_wall_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_provider_wall_tie'] : ['live_provider_wall_best'],
       lane_stats: laneStats,
     };
   }

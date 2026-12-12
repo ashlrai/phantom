@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, recordShadowPolicyDecision,
+  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
@@ -1537,6 +1537,156 @@ describe('evaluateShadowPolicy launch-failure-rate', () => {
   });
 
   it('still honors the shared no_candidates gate before ranking launch failures', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { claimed: true }),
+      mkOutcome('a2', 'alpha', true, { claimed: true }),
+      mkOutcome('a3', 'alpha', true, { claimed: true }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy provider-wall-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the provider-wall-rate ranking over the same outcome fold.
+  const POLICY = { policy: PROVIDER_WALL_RATE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane with the lowest recorded provider-wall rate and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four run-evidenced outcomes, two carrying a
+      // recorded autobackoff_hold receipt — the tally counts every
+      // member outcome, so the in-flight claim's clean run record
+      // counts the same as a held merge's: a provider wall is recorded
+      // on the job regardless of merge resolution — a walled run that
+      // recovered and merged still burned the hold window the merge
+      // verdict cannot see.
+      mkOutcome('a1', 'alpha', true, { claimed: true }),
+      mkOutcome('a2', 'alpha', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit' }),
+      mkOutcome('a3', 'alpha', false, { claimed: true, provider_wall_trigger: 'auth-failure', provider_wall_pattern: 'codex_auth_failure' }),
+      mkOutcome('a4', 'alpha', null, { claimed: true }),
+      // beta: four run-evidenced outcomes, one recorded provider wall —
+      // strictly lower rate (1 over 4 against alpha's 2 over 4). The
+      // wall-only row proves the run even without a surviving claim
+      // receipt — post-claim execution evidence.
+      mkOutcome('b1', 'beta', true, { claimed: true }),
+      mkOutcome('b2', 'beta', false, { claimed: true }),
+      mkOutcome('b3', 'beta', true, { claimed: true }),
+      mkOutcome('b4', 'beta', true, { provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit' }),
+      // An outcome whose retained window carries neither a claim nor a
+      // provider-wall receipt never reached a recorded run — it
+      // contributes nothing, never a guessed clean or walled run.
+      mkOutcome('a5', 'alpha', true),
+      // Run evidence in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort — beta's
+      // walled records there stay out.
+      mkOutcome('x1', 'beta', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit', repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit', repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit', repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit', work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit', work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'provider-wall-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['provider_wall_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', provider_wall_known: 4, provider_wall_rate: 0.5 }),
+      expect.objectContaining({ lane: 'beta', provider_wall_known: 4, provider_wall_rate: 0.25 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded provider-wall rate, ties included', () => {
+    const req = mkRequest();
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { claimed: true }),
+      mkOutcome('a2', 'alpha', true, { claimed: true }),
+      mkOutcome('a3', 'alpha', true, { claimed: true }),
+      mkOutcome('b1', 'beta', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit' }),
+      mkOutcome('b2', 'beta', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit' }),
+      mkOutcome('b3', 'beta', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit' }),
+    ], POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_provider_wall_best'],
+    });
+    // Equal recorded rates tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { claimed: true }),
+      mkOutcome('a2', 'alpha', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit' }),
+      mkOutcome('a3', 'alpha', true, { claimed: true }),
+      mkOutcome('b1', 'beta', true, { claimed: true }),
+      mkOutcome('b2', 'beta', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit' }),
+      mkOutcome('b3', 'beta', true, { claimed: true }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_provider_wall_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the run-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but no retained row records a run — no claim
+    // receipt and no provider-wall receipt means wall behavior is
+    // unknown, never a guessed clean pick.
+    const noRun = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noRun).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_provider_wall_evidence'],
+    });
+    expect(noRun.lane_stats[0]).toMatchObject({ provider_wall_known: 0, provider_wall_rate: null });
+    // Thin coverage stays unranked: beta's two run-evidenced outcomes
+    // are under the support bar even though both recorded clean runs.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit' }),
+      mkOutcome('a2', 'alpha', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit' }),
+      mkOutcome('a3', 'alpha', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit' }),
+      mkOutcome('b1', 'beta', true, { claimed: true }),
+      mkOutcome('b2', 'beta', true, { claimed: true }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_provider_wall_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ provider_wall_known: 2, provider_wall_rate: 0 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit' }),
+      mkOutcome('a2', 'alpha', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit' }),
+      mkOutcome('a3', 'alpha', true, { claimed: true, provider_wall_trigger: 'usage-limit', provider_wall_pattern: 'claude_usage_limit' }),
+      // Perfect beta run records in another repo and another work
+      // class must not leak into this request's 'standard'/'phantom'
+      // cohort.
+      mkOutcome('x1', 'beta', true, { claimed: true, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { claimed: true, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { claimed: true, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { claimed: true, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { claimed: true, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { claimed: true, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_provider_wall_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', provider_wall_known: 0, provider_wall_rate: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking provider walls', () => {
     const req = mkRequest({ lane_candidates: [] });
     const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
       mkOutcome('a1', 'alpha', true, { claimed: true }),

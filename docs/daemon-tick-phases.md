@@ -834,8 +834,9 @@ backlogs read
 run's evidence supports evaluates each request —
 `class-failure-avoidance`, `tokens-per-merge`, `ci-first-pass`,
 `wall-time-per-merge`, `review-acceptance`, `merge-latency`,
-`empty-finish-rate`, `merge-queue-friction`, `review-load` and
-`launch-failure-rate` always (all ten rank on the outcome fold the run
+`empty-finish-rate`, `merge-queue-friction`, `review-load`,
+`launch-failure-rate` and `provider-wall-rate` always (all eleven rank
+on the outcome fold the run
 already reads), `tune-weights` whenever the
 `router.weights.v1` journal retains a class-scoped proposal — capped per
 run, abortable, and deferred rather than guessed when the evidence reads
