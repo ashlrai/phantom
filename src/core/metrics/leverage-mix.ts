@@ -1,7 +1,7 @@
 import { evalPrsExportPath } from '../fleet/eval-prs-export.js';
 import { standingRevertedPrKeys } from '../improve/reverted.js';
 import {
-  isTestPath, leverageMergeStandingKey, parseLeverageSources, readLeverageInputs,
+  isTestPath, leverageMergeStandingKey, parseLeverageSources, readBreakageKeys, readLeverageInputs,
   type LeverageJobsText, type LeverageSourceOptions,
 } from './leverage-class.js';
 import { runsRoot } from './loop-collect.js';
@@ -40,8 +40,18 @@ export function classifyLeverage(paths: readonly string[], jobId: string | null,
  * `reverted`, never a held merge. Absent or null means no join was supplied:
  * every merge counts and `reverted` reports null — unreported, never a
  * guessed zero.
+ *
+ * `breakagePrKeys` is the optional standing red-master culprit set
+ * (`owner/repo#n`, the improve/merge-bisect-backlog.ts union): a merge the
+ * set records as a culprit landed and stayed merged — a held merge that
+ * observably broke the default branch, the same advisory breakage surface
+ * the router tune report carries per cohort. It stays inside every class,
+ * total and share count exactly like the tune fold keeps it inside merge
+ * rate, and reports under `brokeMaster` — advisory evidence beside the mix,
+ * never a discount. Absent or null means no join was supplied: `brokeMaster`
+ * reports null — unreported, never a guessed zero.
  */
-export function buildLeverageMix(jobsText: LeverageJobsText, prsText: string | null, nowMs = Date.now(), revertedPrKeys?: ReadonlySet<string> | null) {
+export function buildLeverageMix(jobsText: LeverageJobsText, prsText: string | null, nowMs = Date.now(), revertedPrKeys?: ReadonlySet<string> | null, breakagePrKeys?: ReadonlySet<string> | null) {
   const since = nowMs - 24 * 60 * 60 * 1000;
   const { ledger, prs, sources } = parseLeverageSources(jobsText, prsText, since, nowMs);
   const merges = new Map<string, { jobId: string | null; title: string | null; paths: string[] }>();
@@ -56,11 +66,14 @@ export function buildLeverageMix(jobsText: LeverageJobsText, prsText: string | n
   }
   const counts = Object.fromEntries(LEVERAGE_CLASSES.map(k => [k, 0])) as Record<LeverageClass, number>;
   let reverted = 0;
+  let brokeMaster = 0;
   for (const [key, merge] of merges) {
-    if (revertedPrKeys != null) {
-      const standingKey = leverageMergeStandingKey(key);
-      if (standingKey !== null && revertedPrKeys.has(standingKey)) { reverted += 1; continue; }
-    }
+    const standingKey = leverageMergeStandingKey(key);
+    if (revertedPrKeys != null && standingKey !== null && revertedPrKeys.has(standingKey)) { reverted += 1; continue; }
+    // A recorded red-master culprit stays a counted held merge — the same
+    // merge the tune fold keeps inside merge rate — and reports under
+    // brokeMaster as advisory context, never a discount.
+    if (breakagePrKeys != null && standingKey !== null && breakagePrKeys.has(standingKey)) brokeMaster += 1;
     counts[classifyLeverage(merge.paths, merge.jobId, merge.title)]++;
   }
   const total = merges.size - reverted;
@@ -72,6 +85,7 @@ export function buildLeverageMix(jobsText: LeverageJobsText, prsText: string | n
     classes: LEVERAGE_CLASSES.map(name => ({ name, count: available ? counts[name] : null, share: available && total ? counts[name] / total : null })),
     improvedShare: available && total && counts.unknown < total ? (counts.feature + counts['fleet/self-improvement'] + counts.fix) / total : null,
     reverted: revertedPrKeys == null || !available ? null : reverted,
+    brokeMaster: breakagePrKeys == null || !available ? null : brokeMaster,
   };
 }
 export type LeverageMix = ReturnType<typeof buildLeverageMix>;
@@ -92,5 +106,6 @@ export async function readLeverageMix(opts: LeverageSourceOptions = {}): Promise
     prsPath: opts.prsPath ?? evalPrsExportPath(opts.runsDir ?? runsRoot()),
   });
   const revertedPrKeys = opts.revertedPrKeys === undefined ? standingRevertedPrKeys() : opts.revertedPrKeys;
-  return buildLeverageMix(jobs, prsText, opts.now, revertedPrKeys);
+  const breakagePrKeys = opts.breakagePrKeys === undefined ? await readBreakageKeys(opts) : opts.breakagePrKeys;
+  return buildLeverageMix(jobs, prsText, opts.now, revertedPrKeys, breakagePrKeys);
 }

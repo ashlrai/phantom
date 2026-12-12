@@ -100,6 +100,30 @@ describe('merged PR leverage mix', () => {
     // A missing ledger measures nothing: reverted stays unreported, not zero.
     expect(buildLeverageMix(null, prs, now, new Set(['ashlrai/phantom#1'])).reverted).toBeNull();
   });
+  it('counts recorded red-master culprits as held merges and reports them under brokeMaster', () => {
+    const now = Date.parse('2026-11-09T12:00:00Z');
+    const jobs = fixtures.map((f, i) => JSON.stringify({ event: 'outcome', state: 'MERGED', ts: '2026-11-09T11:00:00Z', url: `https://github.com/ashlrai/phantom/pull/${i + 1}`, job: f.job })).join('\n');
+    const prs = JSON.stringify(fixtures.map((f, i) => ({ url: `https://github.com/ashlrai/phantom/pull/${i + 1}`, mergedAt: '2026-11-09T11:00:00Z', files: f.paths })));
+    // No join supplied: every merge counts and brokeMaster stays unreported.
+    expect(buildLeverageMix(jobs, prs, now).brokeMaster).toBeNull();
+    expect(buildLeverageMix(jobs, prs, now, null, null).brokeMaster).toBeNull();
+    // An empty standing set is a measured join: nothing recorded as a culprit.
+    expect(buildLeverageMix(jobs, prs, now, new Set(), new Set()).brokeMaster).toBe(0);
+    // pull/2 (test-only) and pull/5 (feature) stand recorded as culprits: they
+    // stay counted in their classes and the advisory count names them.
+    const report = buildLeverageMix(jobs, prs, now, new Set(), new Set(['ashlrai/phantom#2', 'ashlrai/phantom#5']));
+    expect(report.brokeMaster).toBe(2);
+    expect(report.total).toBe(10);
+    expect(report.classes.map(c => c.count)).toEqual([2, 2, 2, 2, 1, 1]);
+    // A merge recorded as both reverted and a culprit discounts as reverted —
+    // the undo is the stronger verdict — and never double-reports as breakage.
+    const both = buildLeverageMix(jobs, prs, now, new Set(['ashlrai/phantom#2']), new Set(['ashlrai/phantom#2', 'ashlrai/phantom#5']));
+    expect(both.reverted).toBe(1);
+    expect(both.brokeMaster).toBe(1);
+    expect(both.total).toBe(9);
+    // A missing ledger measures nothing: brokeMaster stays unreported, not zero.
+    expect(buildLeverageMix(null, prs, now, new Set(), new Set(['ashlrai/phantom#2'])).brokeMaster).toBeNull();
+  });
   it('reads the newest bounded tail of an oversized jobs ledger', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'leverage-mix-tail-'));
     mkdirSync(join(dir, 'metrics'));
@@ -151,6 +175,27 @@ describe('merged PR leverage mix', () => {
     expect(plain.total).toBe(2);
     const off = await readLeverageMix({ runsDir: dir, now, jobs, revertedPrKeys: null });
     expect(off.reverted).toBeNull();
+    expect(off.total).toBe(2);
+  });
+  it('annotates recorded red-master culprits and honors injected keys', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'leverage-mix-break-'));
+    mkdirSync(join(dir, 'metrics'));
+    const now = Date.now();
+    const ts = new Date(now - 60_000).toISOString();
+    const jobs = [
+      JSON.stringify({ event: 'outcome', state: 'MERGED', ts, job: 'RQ-DVL-FLEET-7', url: 'https://github.com/ashlrai/phantom/pull/7' }),
+      JSON.stringify({ event: 'outcome', state: 'MERGED', ts, job: 'RQ-MISC-8', url: 'https://github.com/ashlrai/phantom/pull/8' }),
+    ].join('\n');
+    // No red-master journal under this runs dir: breakage is unreported, not zero.
+    const plain = await readLeverageMix({ runsDir: dir, now, jobs });
+    expect(plain.brokeMaster).toBeNull();
+    // An injected standing set annotates the recorded merge without discounting it.
+    const joined = await readLeverageMix({ runsDir: dir, now, jobs, breakagePrKeys: new Set(['ashlrai/phantom#7']) });
+    expect(joined.brokeMaster).toBe(1);
+    expect(joined.total).toBe(2);
+    // Explicit null disables the join: brokeMaster stays unreported.
+    const off = await readLeverageMix({ runsDir: dir, now, jobs, breakagePrKeys: null });
+    expect(off.brokeMaster).toBeNull();
     expect(off.total).toBe(2);
   });
 });
