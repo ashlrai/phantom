@@ -154,6 +154,16 @@ describe('ashlr fleet lane-streaks', () => {
     expect(help.lines[0]).toContain('lane-streaks');
   });
 
+  it('answers --json refusals with the report envelope and keeps exit 1', async () => {
+    for (const args of [['--json', '--bogus'], ['--bogus', '--json'], ['--json', '--minutes', '5'], ['--json', '--minutes', 'abc']]) {
+      const { code, lines } = await run(args, async () => NOV01);
+      expect(code).toBe(1);
+      expect(lines).toHaveLength(1);
+      expect(JSON.parse(lines[0]!)).toMatchObject({ v: 1, readOnly: true,
+        error: expect.stringContaining('bad flag or value') });
+    }
+  });
+
   it('honors --minutes N', async () => {
     const { lines } = await run(['--json', '--minutes', '15'], async () => NOV01);
     const report = JSON.parse(lines[0]!) as { windowMinutes: number };

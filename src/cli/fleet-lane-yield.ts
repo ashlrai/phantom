@@ -130,12 +130,21 @@ export async function cmdFleetLaneYield(args: string[], read: TaskCheckReader = 
     return 0;
   }
   let hours = 2, json = false, seenHours = false;
+  // --json still answers with the report envelope — read off raw argv since
+  // the failing token can precede the --json flag — so a --json consumer
+  // never parses the stderr usage text for the verdict.
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json' && !json) json = true;
     else if (args[i] === '--hours' && !seenHours) { seenHours = true; hours = Number(args[++i]); }
-    else { console.error(usage); return 2; }
+    else {
+      if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.lane-yield.v1', readOnly: true, error: usage }));
+      console.error(usage); return 2;
+    }
   }
-  if (!Number.isFinite(hours) || hours <= 0) { console.error(usage); return 2; }
+  if (!Number.isFinite(hours) || hours <= 0) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.lane-yield.v1', readOnly: true, error: '--hours needs a positive number' }));
+    console.error(`error: --hours needs a positive number\n${usage}`); return 2;
+  }
   const report = await fleetLaneYield(read, hours, now);
   const pct = (value: number | null) => value === null ? 'n/a' : `${(value * 100).toFixed(1)}%`;
   const codes = (r: LaneYieldRow) => Object.entries(r.skips_by_code).sort(([a], [b]) => a.localeCompare(b)).map(([c, n]) => `${c}:${n}`).join(',');

@@ -9,7 +9,7 @@
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { readUsagePace } from '../core/usage/pace.js';
-import { poolSpendLine, type PoolShareSnapshot } from '../core/usage/runway.js';
+import { POOL_SHARE_SCHEMA, poolSpendLine, type PoolShareSnapshot } from '../core/usage/runway.js';
 
 const USAGE = 'Usage: ashlr fleet pools [--json] [--runs-dir <abs>]';
 
@@ -26,7 +26,13 @@ export async function cmdFleetPools(args: string[], deps: FleetPoolsDeps = {}): 
     const arg = args[i]!;
     if (arg === '--json') json = true;
     else if (arg === '--runs-dir' && args[i + 1] !== undefined && isAbsolute(args[i + 1]!)) runsDir = args[++i]!;
-    else { console.error(USAGE); return 2; }
+    // --json still answers with the report envelope — read off raw argv since
+    // the failing token can precede the --json flag — so a --json consumer
+    // never parses the stderr usage text for the verdict.
+    else {
+      if (args.includes('--json')) console.log(JSON.stringify({ schema: POOL_SHARE_SCHEMA, readOnly: true, error: USAGE }));
+      console.error(USAGE); return 2;
+    }
   }
   const { shares } = await (deps.read ?? readUsagePace)(join(runsDir, 'queue', 'status.json'));
   if (json) { console.log(JSON.stringify(shares)); return 0; }
