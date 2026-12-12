@@ -189,9 +189,15 @@ model, work class and author (`fleet.eval-report.v1`). Evidence comes from
 (newest bounded tail; `sources.jobs.truncated` marks a cut window),
 repeatable `--prs` files of `gh pr list --state merged --json url,number,title,
 mergedAt,mergeCommit,files,statusCheckRollup,commits,body,author` output, and the
-signed post-merge observation ledger. A merge counts `stable` only when the
+signed post-merge observation ledger, the standing revert set
+(`standingRevertedPrKeys` — outcome ledger, cloud tasks, the
+revert-outcomes scan journal, post-merge observations and authority
+`revert:landed` rows) and the `red-master.jsonl` culprit journal beside
+the jobs ledger. A merge counts `stable` only when the
 72 h window elapsed under a covering evidence channel; uncovered merges are
-`unobserved`, and `ranked` sorts groups on the Wilson lower bound. The author
+`unobserved`, recorded reverts and default-branch culprits resolve
+`reverted`/`regressed` on their `owner/repo#n` keys even without gh
+coverage, and `ranked` sorts groups on the Wilson lower bound. The author
 dimension groups every merge by its recorded gh author login (fleet app,
 community agent or human contributor), with unrecorded authors under
 `unknown`, so outside-agent PRs score on the same durability evidence.

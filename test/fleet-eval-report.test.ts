@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
@@ -546,6 +546,75 @@ describe('buildFleetEvalReport', () => {
     expect(tail.sources.market).toEqual({ state: 'healthy', truncated: true, classifiedJobs: 6 });
     expect(formatFleetEvalReport(tail)).toContain('market healthy (truncated)');
   });
+
+  it('joins the standing revert set and red-master breakage journal into durability', async () => {
+    const report = await build({
+      revertJoin: {
+        keys: new Set(['ashlrai/phantom#106', 'ashlrai/lexicon#9', 'ashlrai/locus#50']),
+        ledgerState: 'read',
+      },
+      breakageJoin: {
+        keys: new Set(['ashlrai/phantom#104']),
+        state: 'read',
+        truncated: false,
+      },
+    });
+    // Recorded evidence flips verdicts the gh export alone left stable,
+    // pending or unobserved — including #50 still inside the 72h window:
+    // a landed revert is a landed revert, window or not.
+    expect(pr(report, '/pull/106')).toMatchObject({
+      durability: 'reverted', durabilityBasis: 'revert-ledger', durabilityConfidence: 'deterministic',
+    });
+    expect(pr(report, '/pull/104')).toMatchObject({
+      durability: 'regressed', durabilityBasis: 'red-master', durabilityConfidence: 'deterministic',
+    });
+    expect(pr(report, '/pull/50')).toMatchObject({ durability: 'reverted', durabilityBasis: 'revert-ledger' });
+    // #9 has no gh row and its repo sits outside the export's coverage —
+    // the standing set still marks it where the gh heuristics cannot.
+    expect(pr(report, '/pull/9')).toMatchObject({ durability: 'reverted', durabilityBasis: 'revert-ledger' });
+    expect(report.sources.revertLedger).toEqual({ state: 'read' });
+    expect(report.sources.redMaster).toEqual({ state: 'read', truncated: false });
+    // The flips move the resolved tallies: no stable or pending merges
+    // remain and the formerly-unobserved ledger merge resolved adverse.
+    expect(report.merges).toMatchObject({
+      stable: 0, reverted: 5, regressed: 2, followedUp: 1, pending: 0, unobserved: 0,
+      resolved: 8, fleetIQ: 0,
+    });
+    expect(repo(report, 'ashlrai/phantom')).toMatchObject({ merged: 6, stable: 0, reverted: 3, regressed: 2, followedUp: 1 });
+    expect(author(report, 'unknown')).toMatchObject({ merged: 2, stable: 0, reverted: 2, unobserved: 0 });
+  });
+
+  it('keeps the strongest evidence channel basis when standing sets agree', async () => {
+    const report = await build({
+      revertJoin: { keys: new Set(['ashlrai/phantom#100', 'ashlrai/phantom#105']), ledgerState: 'read' },
+      breakageJoin: { keys: new Set(['ashlrai/phantom#101', 'ashlrai/phantom#103']), state: 'read', truncated: false },
+    });
+    // The signed observation ledger's mergeCommit-keyed verdict keeps its
+    // basis on an equal-rank tie; the recorded revert set outranks the gh
+    // title convention on the same tie.
+    expect(pr(report, '/pull/105')).toMatchObject({ durability: 'reverted', durabilityBasis: 'observation-ledger' });
+    expect(pr(report, '/pull/100')).toMatchObject({ durability: 'reverted', durabilityBasis: 'revert-ledger' });
+    // A deterministic red-master culprit outranks the gh follow-up
+    // heuristic and the heuristic observation row alike.
+    expect(pr(report, '/pull/101')).toMatchObject({ durability: 'regressed', durabilityBasis: 'red-master' });
+    expect(pr(report, '/pull/103')).toMatchObject({ durability: 'regressed', durabilityBasis: 'red-master' });
+  });
+
+  it('reports the standing-evidence sources honestly without or with empty joins', async () => {
+    const bare = await build();
+    expect(bare.sources.revertLedger).toEqual({ state: 'unreported' });
+    expect(bare.sources.redMaster).toEqual({ state: 'unreported', truncated: false });
+    // A degraded read state propagates while empty key sets change
+    // nothing — merges identical to the no-join baseline.
+    const degraded = await build({
+      revertJoin: { keys: new Set<string>(), ledgerState: 'unreadable' },
+      breakageJoin: { keys: new Set<string>(), state: 'missing', truncated: false },
+    });
+    expect(degraded.sources.revertLedger).toEqual({ state: 'unreadable' });
+    expect(degraded.sources.redMaster).toEqual({ state: 'missing', truncated: false });
+    expect(degraded.pullRequests).toEqual(bare.pullRequests);
+    expect(degraded.merges).toEqual(bare.merges);
+  });
 });
 
 describe('formatFleetEvalReport', () => {
@@ -827,5 +896,73 @@ describe('cmdFleetEvalReport', () => {
     expect(seen).toContain('/tmp/queue/work-market.jsonl');
     const sibling = JSON.parse(String(out.mock.lastCall![0])) as FleetEvalReport;
     expect(sibling.sources.market.state).toBe('healthy');
+  });
+
+  it('wires the standing revert and red-master joins through deps', async () => {
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const seen: string[] = [];
+    const deps = {
+      ...(await depsFor()),
+      revertJoin: () => ({ keys: new Set(['ashlrai/phantom#106']), ledgerState: 'read' as const }),
+      breakageJoin: async (path: string) => {
+        seen.push(path);
+        return { keys: new Set(['ashlrai/phantom#104']), state: 'read' as const, truncated: false };
+      },
+    };
+    expect(await cmdFleetEvalReport(['--json', '--prs', 'prs.json'], deps)).toBe(0);
+    const report = JSON.parse(String(out.mock.calls[0]![0])) as FleetEvalReport;
+    expect(report.sources.revertLedger).toEqual({ state: 'read' });
+    expect(report.sources.redMaster).toEqual({ state: 'read', truncated: false });
+    expect(report.pullRequests.find((p) => p.url.endsWith('/pull/106')))
+      .toMatchObject({ durability: 'reverted', durabilityBasis: 'revert-ledger' });
+    expect(report.pullRequests.find((p) => p.url.endsWith('/pull/104')))
+      .toMatchObject({ durability: 'regressed', durabilityBasis: 'red-master' });
+    // The breakage read resolves red-master.jsonl beside the jobs ledger.
+    expect(seen).toEqual([join(homedir(), '.ashlr-runs', 'metrics', 'red-master.jsonl')]);
+
+    // A throwing join read degrades its sources state, never the command.
+    const throwing = {
+      ...(await depsFor()),
+      revertJoin: () => { throw new Error('boom'); },
+      breakageJoin: async () => { throw new Error('boom'); },
+    };
+    expect(await cmdFleetEvalReport(['--json', '--prs', 'prs.json'], throwing)).toBe(0);
+    const degraded = JSON.parse(String(out.mock.lastCall![0])) as FleetEvalReport;
+    expect(degraded.sources.revertLedger.state).toBe('unreadable');
+    expect(degraded.sources.redMaster.state).toBe('unreadable');
+    expect(degraded.pullRequests.find((p) => p.url.endsWith('/pull/104'))!.durability).toBe('stable');
+  });
+
+  it('reads red-master.jsonl beside --jobs through the default breakage join', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'eval-red-master-'));
+    const metrics = join(dir, 'metrics');
+    mkdirSync(metrics, { recursive: true });
+    writeFileSync(join(metrics, 'jobs.jsonl'), await jobsFixture());
+    const prsPath = join(dir, 'prs.json');
+    writeFileSync(prsPath, await prsFixture());
+    writeFileSync(join(metrics, 'red-master.jsonl'), JSON.stringify({
+      detected_et: '2026-11-05 01:00:00 EST', culprit_sha: null, culprit_pr: 104,
+      fix_pr: null, fixed_et: null, minutes_to_fix: null,
+    }) + '\n');
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    // No join deps and no read override: the default file reads run —
+    // jobs.jsonl and red-master.jsonl resolve beside each other while
+    // the scan journal is absent in the hermetic home ('missing', no
+    // keys).
+    const deps = {
+      observations: () => ({ sourceState: 'healthy', observations: [] }) as unknown as PostMergeObservationReadResult,
+      communitySeats: async () => seatsRead(),
+      now: () => NOW,
+    };
+    expect(await cmdFleetEvalReport(['--json', '--jobs', join(metrics, 'jobs.jsonl'), '--prs', prsPath], deps)).toBe(0);
+    const report = JSON.parse(String(out.mock.calls[0]![0])) as FleetEvalReport;
+    expect(report.sources.redMaster).toEqual({ state: 'read', truncated: false });
+    expect(report.sources.revertLedger.state).toBe('missing');
+    expect(report.pullRequests.find((p) => p.url.endsWith('/pull/104')))
+      .toMatchObject({ durability: 'regressed', durabilityBasis: 'red-master' });
+    // Untouched merges keep their gh/observation verdicts.
+    expect(report.pullRequests.find((p) => p.url.endsWith('/pull/106'))!.durability).toBe('stable');
   });
 });

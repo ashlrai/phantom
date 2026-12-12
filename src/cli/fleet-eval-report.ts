@@ -2,8 +2,9 @@
  * `phm fleet eval-report` — weekly "fleet IQ" post-merge durability report.
  *
  * Read-only analytics (RQ-SWE3-EVALFLEET-1): folds the metrics jobs ledger,
- * an optional gh-shaped merged-PR export and the signed post-merge
- * observation ledger into per-lane/tier/model/work-class revert, follow-up,
+ * an optional gh-shaped merged-PR export, the signed post-merge
+ * observation ledger, the standing revert set and the red-master
+ * breakage journal into per-lane/tier/model/work-class revert, follow-up,
  * CI-correlation and time-to-merge rates. Never merges, routes, requeues
  * or releases credit; unknown evidence is reported, never guessed.
  */
@@ -16,7 +17,9 @@ import {
   DEFAULT_EVAL_DAYS,
   FLEET_EVAL_REPORT_SCHEMA,
   MAX_EVAL_DAYS,
+  type EvalBreakageJoin,
   type EvalReportJobsRead,
+  type EvalRevertJoin,
   type FleetEvalReport,
 } from '../core/fleet/eval-report.js';
 import {
@@ -27,6 +30,9 @@ import {
 import { readPostMergeObservations, type PostMergeObservationReadResult } from '../core/fleet/post-merge-observations.js';
 import { readLedgerTail } from '../core/router/outcomes.js';
 import { readOutsidePrCommunitySeats, type OutsidePrCommunitySeatsRead } from '../core/router/community-seats.js';
+import { standingRevertedPrKeys } from '../core/improve/reverted.js';
+import { readRevertOutcomeRecords, type RevertLedgerRead } from '../core/improve/revert-ledger.js';
+import { MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys } from '../core/improve/merge-bisect-backlog.js';
 
 const usage = `Usage: phm fleet eval-report [--jobs <file>] [--market <file>] [--no-market] [--prs <file>]... [--days <n>] [--until <iso>] [--community <file>] [--no-community] [--no-observations] [--json]
 
@@ -38,7 +44,11 @@ rates up by lane, tier, lane+tier, repo, model, work class and author
 compare on the same durability evidence; merges with no recorded author
 group as 'unknown'). A Community seats section folds the outside-PR
 outcome journal — merged non-fleet PRs per recorded agent convention —
-as advisory context; outside PRs never enter the fleet cohort.
+as advisory context; outside PRs never enter the fleet cohort. The
+standing revert set (outcome ledger, cloud tasks, the revert-outcomes
+scan journal, post-merge observations and the authority index) and the
+red-master breakage journal mark recorded reverts and default-branch
+culprits 'reverted'/'regressed' even when no gh export covers the repo.
 
   --jobs <file>        Metrics jobs ledger. Default: ~/.ashlr-runs/metrics/jobs.jsonl
   --market <file>      Work-market decision journal (route_decision rows
@@ -91,6 +101,37 @@ const readJobsTail: NonNullable<FleetEvalReportDeps['read']> = async (path) => {
   return tail.state === 'read' ? { text: tail.text, truncated: tail.truncated } : null;
 };
 
+/**
+ * The standing revert join's live read: the same resolved set
+ * `phm fleet outcomes`/`phm select` fold (standingRevertedPrKeys —
+ * outcome-ledger reverts, cloud tasks, the revert-outcomes scan
+ * journal, post-merge observations and the authority index), with the
+ * scan journal read once and shared so `ledgerState` reports exactly
+ * the read the fold consumed. A failed scan read is 'unreadable' and
+ * contributes no scan keys; the sibling sources still fold.
+ */
+const defaultRevertJoin = (): EvalRevertJoin => {
+  let scan: RevertLedgerRead;
+  try {
+    scan = readRevertOutcomeRecords();
+  } catch {
+    scan = { records: [], intact: false, reasons: ['read-failed'], state: 'unreadable' };
+  }
+  const ledgerState = scan.state === 'missing' ? 'missing'
+    : scan.state === 'read' ? 'read'
+    : scan.reasons.includes('ledger-too-large') ? 'too-large' : 'unreadable';
+  return { keys: standingRevertedPrKeys(undefined, undefined, scan), ledgerState };
+};
+
+/** The red-master breakage join's live read: bounded tail of red-master.jsonl folded to culprit keys. */
+const defaultBreakageJoin = async (journalPath: string): Promise<EvalBreakageJoin> => {
+  const tail = await readLedgerTail(journalPath, MERGE_BISECT_TAIL_BYTES);
+  if (tail.state !== 'read') {
+    return { keys: new Set<string>(), state: tail.state, truncated: false };
+  }
+  return { keys: redMasterBreakageKeys(tail.text), state: 'read', truncated: tail.truncated };
+};
+
 export interface FleetEvalReportDeps {
   /** File reader for --jobs/--prs paths. A bare string is a complete read;
    * { text, truncated } marks a bounded tail. Defaults: the jobs ledger reads
@@ -108,6 +149,19 @@ export interface FleetEvalReportDeps {
     windowDays?: number;
     now?: Date;
   }) => Promise<OutsidePrCommunitySeatsRead>;
+  /**
+   * Standing revert join read; defaults to the live fold. A throwing
+   * read degrades sources.revertLedger to 'unreadable' with no keys —
+   * never a command failure.
+   */
+  revertJoin?: () => EvalRevertJoin | Promise<EvalRevertJoin>;
+  /**
+   * Red-master breakage join read; defaults to a bounded tail of
+   * red-master.jsonl beside the jobs ledger folded through
+   * redMasterBreakageKeys. Receives the resolved journal path. A
+   * throwing read degrades sources.redMaster to 'unreadable'.
+   */
+  breakageJoin?: (journalPath: string) => EvalBreakageJoin | Promise<EvalBreakageJoin>;
   now?: () => number;
 }
 
@@ -267,6 +321,19 @@ async function runEvalReport(
     window_days: parsed.days, since: '', seats: [],
     areas: { cells: [], unknown: null, empty: null }, coverage: null,
   }));
+  // Standing post-merge evidence joins — the same resolved sets every
+  // sibling outcome consumer folds: the standing revert union and the
+  // red-master journal's recorded culprit PRs (red-master.jsonl sits
+  // beside jobs.jsonl in the metrics dir, like work-market.jsonl). A
+  // failed read degrades that channel's sources state and contributes
+  // no keys — never a command failure, never a fabricated verdict.
+  const redMasterPath = join(dirname(jobsPath), 'red-master.jsonl');
+  const revertJoin = await Promise.resolve()
+    .then(() => (deps.revertJoin ?? defaultRevertJoin)())
+    .catch((): EvalRevertJoin => ({ keys: new Set<string>(), ledgerState: 'unreadable' }));
+  const breakageJoin = await Promise.resolve()
+    .then(() => (deps.breakageJoin ?? defaultBreakageJoin)(redMasterPath))
+    .catch((): EvalBreakageJoin => ({ keys: new Set<string>(), state: 'unreadable', truncated: false }));
   const report: FleetEvalReport = buildFleetEvalReport({
     jobsText,
     prsTexts,
@@ -285,6 +352,8 @@ async function runEvalReport(
     untilMs,
     communitySeats,
     marketText,
+    revertJoin,
+    breakageJoin,
   });
   if (prsUnreadable > 0) {
     process.stderr.write(`warning: ${prsUnreadable} --prs file(s) unreadable\n`);

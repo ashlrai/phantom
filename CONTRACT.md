@@ -10584,6 +10584,29 @@ submissions whose `areas` was null versus the recorded `[]`.
 `sources.communitySeats.state` is 'unreported' when the caller supplies no
 read, distinct from 'missing' (no journal yet) and the degraded states.
 
+Two standing-evidence joins mark merges the gh export alone cannot see.
+The optional `revertJoin` input carries the resolved `owner/repo#n` key
+set every sibling outcome consumer folds — `standingRevertedPrKeys()`:
+the improve outcome ledger, cloud-task `revertedBy`, the
+improve/revert-outcomes.jsonl scan journal, post-merge observations and
+the authority ledger's verified `revert:landed` rows — plus
+`ledgerState`, the scan journal's own read health. A membership hit marks
+the merge 'reverted' with `durabilityBasis` 'revert-ledger' and
+`durabilityConfidence` 'deterministic', including ledger-only cohort
+rows and repos outside the gh export's coverage, inside or outside the
+72h window. The optional `breakageJoin` input carries the
+metrics/red-master.jsonl culprit set (`redMasterBreakageKeys`, resolved
+under both hub repository labels) plus the bounded tail's `state` and
+`truncated`; a membership hit marks the merge 'regressed' with basis
+'red-master'. Both offers rank deterministic adverse evidence: the
+observation ledger keeps its basis on an equal-rank 'reverted' tie, the
+revert set outranks the gh title convention on the same tie, and a
+recorded red-master culprit outranks the gh follow-up heuristic and a
+heuristic observation row. `sources.revertLedger.state` reports the
+scan journal's health ('unreported' when the caller supplies no read)
+and `sources.redMaster` reports `{ state, truncated }` the same way;
+null inputs join nothing and report 'unreported'.
+
 ## Recovery skill ledger fold
 
 `skillNudgeJobsFromLedger(text, revertedPrKeys?, nowMs?, breakagePrKeys?)`
