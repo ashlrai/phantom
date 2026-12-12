@@ -331,26 +331,29 @@ describe('native MCP tool inventory', () => {
     expect(agentBusClaimBytes).toBeLessThanOrEqual(6050);
     const agentBusClaims = addedTools.find(tool => tool.name === 'ashlr_agent_bus_claims')!;
     const agentBusClaimsBytes = Buffer.byteLength(JSON.stringify(agentBusClaims)) + 1;
-    // ashlr_agent_bus_claims measures 8,968 bytes with its comma after its
-    // result feed-outcome filter joined the argument set on top of the
-    // diverged feed-divergence filter; no headroom.
-    expect(agentBusClaimsBytes).toBeLessThanOrEqual(8968);
+    // ashlr_agent_bus_claims measures 12,335 bytes with its comma after its
+    // provider/status/tier feed-attribute filters joined the argument set
+    // on top of the result feed-outcome filter; no headroom.
+    expect(agentBusClaimsBytes).toBeLessThanOrEqual(12335);
     const agentBusWorkClaims = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work_claims')!;
     const agentBusWorkClaimsBytes = Buffer.byteLength(JSON.stringify(agentBusWorkClaims)) + 1;
-    // ashlr_agent_bus_work_claims measures 11,755 bytes with its comma after
-    // its priority, thread, in-reply-to, result and contains filters joined
-    // the argument set on top of the repo scope filter — earlier filter
-    // additions grew it past the old 9,268 ceiling without a re-measure, so
-    // this restores the honest bound. No headroom.
-    expect(agentBusWorkClaimsBytes).toBeLessThanOrEqual(11755);
+    // ashlr_agent_bus_work_claims measures 15,320 bytes with its comma after
+    // its diverged, provider, status and tier feed-annotation verdict
+    // filters joined the argument set on top of the priority, thread,
+    // in-reply-to, result and contains filters — earlier filter additions
+    // grew it past the old 11,755 ceiling without a re-measure, so this
+    // restores the honest bound. No headroom.
+    expect(agentBusWorkClaimsBytes).toBeLessThanOrEqual(15320);
     const agentBusWorkStatuses = addedTools.find(tool => tool.name === 'ashlr_agent_bus_work_statuses')!;
     const agentBusWorkStatusesBytes = Buffer.byteLength(JSON.stringify(agentBusWorkStatuses)) + 1;
-    // ashlr_agent_bus_work_statuses measured 9,880 bytes with its comma —
-    // the result-outcome/divergence verdict disclosures joined the
-    // claim-holder `holder` and key claim-overlap filters past the old
-    // 8,247 ceiling without a re-measure, so this restores the honest
-    // bound. No headroom.
-    expect(agentBusWorkStatusesBytes).toBeLessThanOrEqual(9880);
+    // ashlr_agent_bus_work_statuses measures 13,429 bytes with its comma
+    // after its to/with/priority/tier/channel/topic/id retained-feed
+    // announcement filters joined the argument set on top of the
+    // result-outcome/divergence verdict disclosures and the claim-holder
+    // `holder` and key claim-overlap filters — earlier filter additions
+    // grew it past the old 9,880 ceiling without a re-measure, so this
+    // restores the honest bound. No headroom.
+    expect(agentBusWorkStatusesBytes).toBeLessThanOrEqual(13429);
     const commsInbox = addedTools.find(tool => tool.name === 'ashlr_comms_inbox')!;
     const commsInboxBytes = Buffer.byteLength(JSON.stringify(commsInbox)) + 1;
     // ashlr_comms_inbox measures 4,508 bytes with its comma after its key

@@ -11,7 +11,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { z } from 'zod';
 import { acquireCoordination, COORDINATION_MAX_ROWS, COORDINATION_ORIGINS, coordinationRowBlocks, listCoordination, renewCoordination, settleCoordination, type CoordinationOrigin, type CoordinationView } from './claim-store.js';
-import { CLAIM_MAX_LEASE_MS, claimKeyRepoMatch, claimKeysOverlap, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_TIERS,
+import { CLAIM_MAX_LEASE_MS, claimKeyRepoMatch, claimKeysOverlap, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS,
   workClaimBodySchema, workReleaseBodySchema,
   type Participant, type WorkDispatch, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
 import { agentChannelNameSchema, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
@@ -186,6 +186,90 @@ export interface BusClaimsListOptions {
    * `invalid`.
    */
   result?: WorkResultOutcome;
+  /**
+   * When set, keep only live claims that block at least one feed job whose
+   * provider is this PROVIDERS member — the provider the job's `work.post`
+   * announcement resolved to (the post's own value or the announcer's
+   * newest registered runtime), the same verdict `work feed --provider`,
+   * `work statuses --provider` and `work claims --provider` apply,
+   * decided over the announced jobs the feed read already joins: "which
+   * live claims are still holding work announced for provider X" is one
+   * read instead of a `work feed --provider` page followed by a
+   * `claim list --job` per hit. It composes conjunctively with `job`,
+   * `diverged` and `result`: each feed filter an independent "blocks at
+   * least one job in its set" predicate over the same
+   * `coordinationRowBlocks` overlap scope the others narrow. The same
+   * work-feed read serves `jobs`, `job`, `diverged`, `result`,
+   * `provider`, `status` and `tier`, so `feed` reports its state whenever
+   * any was requested; a feed that cannot complete while claims remain
+   * listed answers `unavailable` with `feed` carrying the feed's own
+   * state — the provider set is as unknown as the named job's scope — and
+   * a claim table already empty keeps its proven-empty list. A feed that
+   * reads ok with no job announced for the provider leaves the list
+   * provably empty: nothing announced carries the provider, so no claim
+   * can block one — an ok feed projects a provider for every job, so the
+   * match is never a guess. The ok result's `providerJobs` reports how
+   * many feed jobs carry the provider, so an empty page distinguishes
+   * "nothing announced for that provider" from "announced work no live
+   * claim blocks". The value is a PROVIDERS member; anything else answers
+   * `invalid`.
+   */
+  provider?: WorkJob['provider'];
+  /**
+   * When set, keep only live claims that block at least one feed job whose
+   * status is this WORK_STATUSES member — the job's newest accepted
+   * `work.status` receipt's state, the same verdict `work feed --status`,
+   * `work statuses --status` and `work claims --status` apply, decided
+   * over the announced jobs the feed read already joins: "which live
+   * claims are still holding work currently blocked, failed or still
+   * queued" is one read instead of a `work feed --status` page followed
+   * by a `claim list --job` per hit — the stale-hold and stuck-work audit
+   * the attribute joins exist for. It composes conjunctively with `job`,
+   * `diverged`, `result` and `provider`: each feed filter an independent
+   * "blocks at least one job in its set" predicate over the same
+   * `coordinationRowBlocks` overlap scope the others narrow. The same
+   * work-feed read serves `jobs`, `job`, `diverged`, `result`,
+   * `provider`, `status` and `tier`, so `feed` reports its state whenever
+   * any was requested; a feed that cannot complete while claims remain
+   * listed answers `unavailable` with `feed` carrying the feed's own
+   * state — the status set is as unknown as the named job's scope — and a
+   * claim table already empty keeps its proven-empty list. A feed that
+   * reads ok with no job in the status leaves the list provably empty:
+   * nothing announced sits in that state, so no claim can block one. The
+   * ok result's `statusJobs` reports how many feed jobs carry the status,
+   * so an empty page distinguishes "nothing announced in that state" from
+   * "work in that state no live claim blocks". The value is a
+   * WORK_STATUSES member; anything else answers `invalid`.
+   */
+  status?: WorkJob['status'];
+  /**
+   * When set, keep only live claims that block at least one feed job whose
+   * announcement declared this dispatch tier — the `work.post` body's own
+   * `dispatch.tier`, the same verdict `work feed --tier`, `work statuses
+   * --tier` and `work claims --tier` apply, decided over the announced
+   * jobs the feed read already joins: "which live claims are still holding
+   * frontier-tier or fast-lane work" is one read instead of a `work feed
+   * --tier` page followed by a `claim list --job` per hit. A job
+   * announcing no dispatch spec declares no tier and never matches, the
+   * same "unknown stays out" rule the feed keeps. It composes
+   * conjunctively with `job`, `diverged`, `result`, `provider` and
+   * `status`: each feed filter an independent "blocks at least one job in
+   * its set" predicate over the same `coordinationRowBlocks` overlap scope
+   * the others narrow. The same work-feed read serves `jobs`, `job`,
+   * `diverged`, `result`, `provider`, `status` and `tier`, so `feed`
+   * reports its state whenever any was requested; a feed that cannot
+   * complete while claims remain listed answers `unavailable` with `feed`
+   * carrying the feed's own state — the tier set is as unknown as the
+   * named job's scope — and a claim table already empty keeps its
+   * proven-empty list. A feed that reads ok with no job declaring the
+   * tier leaves the list provably empty: nothing announced carries the
+   * tier, so no claim can block one. The ok result's `tierJobs` reports
+   * how many feed jobs declared the tier, so an empty page distinguishes
+   * "nothing announced at that tier" from "tier-declared work no live
+   * claim blocks". The value is a WORK_TIERS member; anything else
+   * answers `invalid`.
+   */
+  tier?: WorkDispatch['tier'];
   /**
    * When set, keep only the first `limit` claims of the filtered list in the
    * store's own order — the same page bound every other bus list read's
@@ -416,7 +500,13 @@ export interface BusClaimsJobMatch {
  * every sibling bus read's `--result` applies, status-blind so a
  * reconciled terminal result and the in-flight `reserved`/`admitted`
  * outcomes match too — and `resultJobs` counts the matching jobs the same
- * way. With `limit`, the list keeps
+ * way. With `provider`, `status` or `tier`, the list keeps only claims
+ * blocking a job carrying that feed-job attribute — the announced job's
+ * resolved provider, its newest accepted `work.status` state, or the
+ * `work.post` dispatch spec's declared tier — the same verdict every
+ * sibling work read's `--provider`/`--status`/`--tier` applies, decided
+ * over the announced jobs the feed read already joins, and `providerJobs`,
+ * `statusJobs` and `tierJobs` count the matching jobs the same way. With `limit`, the list keeps
  * the first claims of the filtered order in the store's own sequence and
  * reports `matched` (the filtered total before the slice) and `omitted`
  * (the claims beyond the shown page) — the same honest-truncation pair
@@ -437,7 +527,13 @@ export type BusClaimsListResult =
       /** How many feed jobs the diverged verdict flagged — present only when `diverged` was given and the feed read completed ok, so an empty page distinguishes "nothing diverged" from "diverged work no live claim blocks". */
       divergedJobs?: number;
       /** How many feed jobs carry a newest retained `work.result` citation with the `result` outcome — present only when `result` was given and the feed read completed ok, so an empty page distinguishes "nothing reported that outcome" from "reported work no live claim blocks". */
-      resultJobs?: number }
+      resultJobs?: number;
+      /** How many feed jobs carry the `provider` provider — present only when `provider` was given and the feed read completed ok, so an empty page distinguishes "nothing announced for that provider" from "announced work no live claim blocks". */
+      providerJobs?: number;
+      /** How many feed jobs sit in the `status` status — present only when `status` was given and the feed read completed ok, so an empty page distinguishes "nothing announced in that state" from "work in that state no live claim blocks". */
+      statusJobs?: number;
+      /** How many feed jobs declared the `tier` dispatch tier — present only when `tier` was given and the feed read completed ok, so an empty page distinguishes "nothing announced at that tier" from "tier-declared work no live claim blocks". */
+      tierJobs?: number }
   | { status: 'invalid' | 'unavailable'; asOf: string; feed?: BusClaimsFeedState; feedSkipped?: number };
 
 const OWNER_LABEL = /^[\x21-\x7e]{1,256}$/;
@@ -496,6 +592,12 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
   if (resultOutcome !== undefined && !(WORK_RESULT_OUTCOMES as readonly string[]).includes(resultOutcome)) {
     return { status: 'invalid', asOf };
   }
+  const provider = options.provider;
+  if (provider !== undefined && !providerSchema.safeParse(provider).success) return { status: 'invalid', asOf };
+  const status = options.status;
+  if (status !== undefined && !(WORK_STATUSES as readonly string[]).includes(status)) return { status: 'invalid', asOf };
+  const tier = options.tier;
+  if (tier !== undefined && !(WORK_TIERS as readonly string[]).includes(tier)) return { status: 'invalid', asOf };
   const since = options.since;
   if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) return { status: 'invalid', asOf };
   const before = options.before;
@@ -556,9 +658,13 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
   let jobMatch: BusClaimsJobMatch | undefined;
   let divergedJobs: number | undefined;
   let resultJobs: number | undefined;
+  let providerJobs: number | undefined;
+  let statusJobs: number | undefined;
+  let tierJobs: number | undefined;
   let filtered = claims;
   let feedJobs: BusWorkFeedJob[] | undefined;
-  if (options.jobs === true || job !== undefined || options.diverged === true || resultOutcome !== undefined) {
+  if (options.jobs === true || job !== undefined || options.diverged === true || resultOutcome !== undefined ||
+    provider !== undefined || status !== undefined || tier !== undefined) {
     let result: ReturnType<typeof readBusWorkFeed>;
     try { result = readBusWorkFeed({ root: options.root, now: () => now }); }
     catch { result = { status: 'unavailable', asOf }; }
@@ -638,6 +744,91 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
         }
       }
     }
+    if (provider !== undefined) {
+      if (result.status !== 'ok') {
+        // The provider set is as unknown as the named job's scope — the
+        // list cannot be proven, so it answers unavailable while claims
+        // remain; a claim table already empty keeps its proven-empty list.
+        if (filtered.length > 0) return { status: 'unavailable', asOf, feed,
+          ...(feedSkipped === undefined ? {} : { feedSkipped }) };
+      } else {
+        // Every claim key a job announced for the provider declared is the
+        // overlap scope — the same coordinationRowBlocks verdict `job`
+        // applies per job, unioned across the matching set. The match reads
+        // the provider the job's work.post announcement resolved to — the
+        // same evidence `work feed --provider` filters on.
+        const providerKeys = new Set<string>();
+        providerJobs = 0;
+        for (const entry of result.jobs) {
+          if (entry.provider !== provider) continue;
+          providerJobs += 1;
+          for (const claimKey of entry.claimKeys) providerKeys.add(claimKey);
+        }
+        if (providerKeys.size > 0) {
+          const keys = [...providerKeys];
+          filtered = filtered.filter(row => keys.some(claimKey => coordinationRowBlocks(row, claimKey)));
+        } else {
+          filtered = [];
+        }
+      }
+    }
+    if (status !== undefined) {
+      if (result.status !== 'ok') {
+        // The status set is as unknown as the named job's scope — the list
+        // cannot be proven, so it answers unavailable while claims remain;
+        // a claim table already empty keeps its proven-empty list.
+        if (filtered.length > 0) return { status: 'unavailable', asOf, feed,
+          ...(feedSkipped === undefined ? {} : { feedSkipped }) };
+      } else {
+        // Every claim key a job sitting in the status declared is the
+        // overlap scope — the same coordinationRowBlocks verdict `job`
+        // applies per job, unioned across the matching set. The match reads
+        // the job's newest accepted `work.status` state — the same evidence
+        // `work feed --status` filters on.
+        const statusKeys = new Set<string>();
+        statusJobs = 0;
+        for (const entry of result.jobs) {
+          if (entry.status !== status) continue;
+          statusJobs += 1;
+          for (const claimKey of entry.claimKeys) statusKeys.add(claimKey);
+        }
+        if (statusKeys.size > 0) {
+          const keys = [...statusKeys];
+          filtered = filtered.filter(row => keys.some(claimKey => coordinationRowBlocks(row, claimKey)));
+        } else {
+          filtered = [];
+        }
+      }
+    }
+    if (tier !== undefined) {
+      if (result.status !== 'ok') {
+        // The tier set is as unknown as the named job's scope — the list
+        // cannot be proven, so it answers unavailable while claims remain;
+        // a claim table already empty keeps its proven-empty list.
+        if (filtered.length > 0) return { status: 'unavailable', asOf, feed,
+          ...(feedSkipped === undefined ? {} : { feedSkipped }) };
+      } else {
+        // Every claim key a job whose announcement declared the tier is the
+        // overlap scope — the same coordinationRowBlocks
+        // verdict `job` applies per job, unioned across the matching set.
+        // The match reads the `work.post` body's own `dispatch.tier` — the
+        // same evidence `work feed --tier` filters on; a job announcing no
+        // dispatch spec declares no tier and never matches.
+        const tierKeys = new Set<string>();
+        tierJobs = 0;
+        for (const entry of result.jobs) {
+          if (entry.dispatch?.tier !== tier) continue;
+          tierJobs += 1;
+          for (const claimKey of entry.claimKeys) tierKeys.add(claimKey);
+        }
+        if (tierKeys.size > 0) {
+          const keys = [...tierKeys];
+          filtered = filtered.filter(row => keys.some(claimKey => coordinationRowBlocks(row, claimKey)));
+        } else {
+          filtered = [];
+        }
+      }
+    }
   }
   let annotated: BusClaimsListClaim[] = filtered;
   if (options.jobs === true && feedJobs !== undefined) {
@@ -662,7 +853,10 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
     ...(feed === undefined ? {} : { feed }),
     ...(jobMatch === undefined ? {} : { job: jobMatch }),
     ...(divergedJobs === undefined ? {} : { divergedJobs }),
-    ...(resultJobs === undefined ? {} : { resultJobs }) };
+    ...(resultJobs === undefined ? {} : { resultJobs }),
+    ...(providerJobs === undefined ? {} : { providerJobs }),
+    ...(statusJobs === undefined ? {} : { statusJobs }),
+    ...(tierJobs === undefined ? {} : { tierJobs }) };
 }
 
 // ─── Job-level claims ───────────────────────────────────────────────
