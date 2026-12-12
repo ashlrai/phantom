@@ -5,7 +5,7 @@ import {
   type BusCli, type BusProvider,
 } from '../core/agents/bus-identity.js';
 import {
-  agentWakeClaimHolderSuffix, agentWakeMessageSuffix, announceWork, busBodyFallbackSummary, busBodySummary, busInboxJobMarker, busPageResumeCursor, busReadContains, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
+  announceWork, busBodyFallbackSummary, busBodySummary, busInboxJobMarker, busPageResumeCursor, busReadContains, formatBusWakes, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
   readAgentBusHops, readAgentChannel, readAgentChannelPresence, readAgentInbox, readAgentWakes, readAllWakes, readBusEnvelopeById, sendDirectMessage, sendHandoff, sendWakeRequest,
   updateWorkStatus, AGENT_BUS_HOPS_MAX_LIMIT, INBOX_KINDS, WAKE_REFERENT_STATES, type AllWakesPage, type BusEnvelopeLookupJob, type InboxKind, type UnifiedBusOptions, type WakePage, type WakeReferentState, type WorkStatusInput,
 } from '../core/agents/bus-unified.js';
@@ -2484,11 +2484,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           : frameBusWakes(frame as BusCli, page.wakes));
         return 0;
       }
-      out(json ? JSON.stringify(page) : [
-        ...(page.truncated ? [`${page.matched} wake hint(s) matched; the bounded queue tail is truncated — showing the newest ${page.wakes.length}`] : []),
-        ...page.wakes.map(w => `${w.at} ${w.id} ${w.from} -> ${w.to}` + agentWakeClaimHolderSuffix(w) + agentWakeMessageSuffix(w)),
-        ...((page.skipped ?? 0) > 0 ? [`Skipped ${page.skipped} damaged wake-queue row${page.skipped === 1 ? '' : 's'}.`] : []),
-      ].join('\n') || 'No wakes.');
+      out(json ? JSON.stringify(page) : formatBusWakes(page).join('\n') || 'No wakes.');
       return 0;
     }
     if (verb === 'hops') {

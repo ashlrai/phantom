@@ -1725,9 +1725,12 @@ sender handle, channel and, for claimable work or a job citation, the
 same `held`/`job` evidence an inbox row carries; `unresolved` when the store
 was read and holds no live envelope with that id; `unknown` when the store
 cannot be read. Triage no longer costs one `agents bus show` per hint.
-`fleet_agent_wakes` (the isolated fleet MCP tool) and
-`ashlr_agent_bus_wakes` (the native `phm mcp` gateway tool) serve the
-same read off one shared implementation, with
+`phm fleet wakes [<agent>] [--all]` serves the same read on the fleet
+CLI — the agent operand optional with the same `PHM_AGENT_ID` fallback,
+`--all` the fleet-wide read and every flag the same filter grammar —
+while `fleet_agent_wakes` (the isolated fleet MCP tool) and
+`ashlr_agent_bus_wakes` (the native `phm mcp` gateway tool) serve it
+over MCP off one shared implementation, with
 the same dimensions as arguments — `agent` optional (omitted, the
 fleet-wide `--all` read under `scope: 'fleet'`), `since`/`job`/`from`/
 `excludeFrom`/`to`/`with`/`channel`/`topic`/`priority`/`contains`/`thread`/`inReplyTo`/`bodyKind`/`result`/`key`/`repo`/`referent`/`id` the same filters — under the identical
@@ -6026,7 +6029,7 @@ queue tail, so an MCP-connected agent previously had to shell out to
 `fleet_agent_wakes` to answer "which hints arrived since my last check",
 "which wake was about job X" or "whose hints keep landing". One call
 serves the same `readAgentWakes`/`readAllWakes` projections `phm agents
-bus wakes [--all]` and `fleet_agent_wakes` serve — every `bus.send` hint
+bus wakes [--all]`, `phm fleet wakes` and `fleet_agent_wakes` serve — every `bus.send` hint
 resolving the live message it refers to (summary, priority, sender
 handle, channel and, for claimable work or a job citation, the live
 `held`/`holder` plus `job` feed-state evidence) and every `wh-…`
