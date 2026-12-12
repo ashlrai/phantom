@@ -560,7 +560,7 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => ciOutcomes }),
     });
-    // Twenty-one outcome-evidence policies evaluate; tune-weights stays out
+    // Twenty-two outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
     expect(result).toMatchObject({ evaluated: 22, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
@@ -648,7 +648,7 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => wallOutcomes }),
     });
-    // Twenty-one outcome-evidence policies evaluate; tune-weights stays out
+    // Twenty-two outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
     expect(result).toMatchObject({ evaluated: 22, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
@@ -731,7 +731,7 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => reviewOutcomes }),
     });
-    // Twenty-one outcome-evidence policies evaluate; tune-weights stays out
+    // Twenty-two outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
     expect(result).toMatchObject({ evaluated: 22, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
@@ -813,7 +813,7 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => ttmOutcomes }),
     });
-    // Twenty-one outcome-evidence policies evaluate; tune-weights stays out
+    // Twenty-two outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
     expect(result).toMatchObject({ evaluated: 22, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
@@ -900,7 +900,7 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => emptyOutcomes }),
     });
-    // Twenty-one outcome-evidence policies evaluate; tune-weights stays out
+    // Twenty-two outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
     expect(result).toMatchObject({ evaluated: 22, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
@@ -992,7 +992,7 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => frictionOutcomes }),
     });
-    // Twenty-one outcome-evidence policies evaluate; tune-weights stays out
+    // Twenty-two outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
     expect(result).toMatchObject({ evaluated: 22, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
@@ -1072,7 +1072,7 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => loadOutcomes }),
     });
-    // Twenty-one outcome-evidence policies evaluate; tune-weights stays out
+    // Twenty-two outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
     expect(result).toMatchObject({ evaluated: 22, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
@@ -1149,7 +1149,7 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => launchOutcomes }),
     });
-    // Twenty-one outcome-evidence policies evaluate; tune-weights stays out
+    // Twenty-two outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
     expect(result).toMatchObject({ evaluated: 22, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
@@ -1200,7 +1200,7 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => wallOutcomes }),
     });
-    // Twenty-one outcome-evidence policies evaluate; tune-weights stays out
+    // Twenty-two outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
     expect(result).toMatchObject({ evaluated: 22, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
@@ -1252,7 +1252,7 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => classOutcomes }),
     });
-    // Twenty-one outcome-evidence policies evaluate; tune-weights stays out
+    // Twenty-two outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
     expect(result).toMatchObject({ evaluated: 22, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
@@ -1302,7 +1302,7 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => throttleOutcomes }),
     });
-    // Twenty-one outcome-evidence policies evaluate; tune-weights stays out
+    // Twenty-two outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
     expect(result).toMatchObject({ evaluated: 22, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
@@ -1349,7 +1349,7 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => waitOutcomes }),
     });
-    // Twenty-one outcome-evidence policies evaluate; tune-weights stays out
+    // Twenty-two outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
     expect(result).toMatchObject({ evaluated: 22, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
@@ -1396,7 +1396,7 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => waitOutcomes }),
     });
-    // Twenty-one outcome-evidence policies evaluate; tune-weights stays out
+    // Twenty-two outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
     expect(result).toMatchObject({ evaluated: 22, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
@@ -1443,7 +1443,7 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => sizeOutcomes }),
     });
-    // Twenty-one outcome-evidence policies evaluate; tune-weights stays out
+    // Twenty-two outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
     expect(result).toMatchObject({ evaluated: 22, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
