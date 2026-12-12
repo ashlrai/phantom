@@ -5443,7 +5443,7 @@ from now and may not exceed the acquired length. `phm agents bus claim
 acquire|renew|release` runs the same core path locally with `--key`,
 `--lease-ms`, `--owner` (defaults to `PHM_AGENT_ID`), `--token`, `--outcome`
 and optional `--id`; exit 0 on success, 2 on invalid arguments, 1 otherwise.
-`phm agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--diverged] [--result <reserved|admitted|complete|failed>] [--provider <p>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--limit <1..1024>] [--frame <cli>]` is
+`phm agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--diverged] [--result <reserved|admitted|complete|failed>] [--provider <p>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--to <label>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--id <envelope-id>] [--limit <1..1024>] [--frame <cli>]` is
 the read
 side: it prints the live coordination claims (owner, origin, lease end, source
 id — never tokens) across every origin, narrowed by `--key` to those that
@@ -5567,7 +5567,27 @@ read, so "which live claims are still holding work agent X announced" or
 "which hold work X did not announce" is one filtered read; the ok
 result's `announcerJobs` and `excludeAnnouncerJobs` count the matching
 feed jobs so an empty page distinguishes "nothing announced by/for that
-ref" from "matching work no live claim blocks". A missing
+ref" from "matching work no live claim blocks". `--to`, `--priority`,
+`--channel`, `--topic` and `--id` keep only the live claims that block at
+least one feed job whose announcement envelope matches that routing
+attribute — `--to` the pending-to rule `work feed --to`, `work statuses
+--to` and `work claims --to` apply (the addressed agent's labels plus its
+member channels' `group:<channel>:<topic>` addresses, minus its own
+channel posts), `--priority` the announcement envelope's exact P0..P3 band
+the same `envelope.priority` equality every bus read's `--priority`
+applies, `--channel` the `group:<channel>:*` room prefix `work feed
+--channel` matches, `--topic` the exact `groupAddressTopicOf` topic
+component composing with `--channel` into one room and one topic, and
+`--id` the `postId`/`statusId`/`result.id` wire-id equality
+`busWorkFeedJobCitesEnvelope` gives `work feed --id` — each an independent
+"blocks at least one job in its set" scope composing conjunctively with
+the other feed filters over the same feed read, so "which live claims are
+still holding work addressed to agent X, P0 work in the ops room's
+general topic, or the job citing envelope Y" is one filtered read; the ok
+result's `toJobs`, `priorityJobs`, `channelJobs`, `topicJobs` and `idJobs`
+count the matching feed jobs so an empty page distinguishes "nothing
+announced with that envelope attribute" from "matching work no live claim
+blocks". A missing
 table
 reads as a verified-empty list; an unreadable one stays `unavailable`, never
 zero. With `--jobs` each claim also names the announced work-feed jobs its
@@ -5596,15 +5616,19 @@ line rather than an invented claim list.
 `fleet_bus_claims` (the isolated fleet MCP tool) serves the same
 `listBusClaims` read with `key`, `owner`, `excludeOwner`, `contains`,
 `origin`, `repo`, `since`, `before`, `job`, `jobs`, `diverged`, `result`,
-`provider`, `status`, `tier` and `limit` as its only
+`provider`, `status`, `tier`, `announcer`, `excludeAnnouncer`, `to`,
+`priority`, `channel`, `topic`, `id` and `limit` as its only
 arguments — the same `parseClaimKey` grammar, printable-label owner bound,
 shared `--contains` bound, `COORDINATION_ORIGINS` class filter, the
 `--repo` owner/name slug normalized through `busWorkFeedRepoKey`, feed
-`--job` printable-label grammar, shared
+`--job`/`--to`/`--id` routing-label grammar, shared
 `--since`/`--before` grammar resolved through `parseSince` onto the claim's
 recorded `started`, the job feed-scope filter, the `diverged`
 feed-divergence filter, the `result` feed-outcome filter, the
-`provider`/`status`/`tier` feed-job attribute filters and feed join
+`provider`/`status`/`tier` feed-job attribute filters, the
+`announcer`/`excludeAnnouncer` feed-job announcer-owner filters, the
+`to`/`priority`/`channel`/`topic`/`id` feed-job announcement-envelope
+filters and feed join
 the CLI flags share, `limit` the same 1..1024 page bound
 `--limit` validates, under
 the identical validation — so an MCP-connected agent reads the claim table's
