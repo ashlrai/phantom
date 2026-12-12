@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
+  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
@@ -2719,6 +2719,147 @@ describe('evaluateShadowPolicy empty-starvation-rate', () => {
       mkOutcome('a1', 'alpha', true, { empty_tag: 'already_done' }),
       mkOutcome('a2', 'alpha', true, { empty_tag: 'already_done' }),
       mkOutcome('a3', 'alpha', true, { empty_tag: 'already_done' }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy pool-pct-per-merge', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the pool-pct-per-merge ranking over the same outcome fold.
+  const POLICY = { policy: POOL_PCT_PER_MERGE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose held merges recorded the lowest mean pool_pct_used and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three held merges at 12 pool percentage points each.
+      mkOutcome('a1', 'alpha', true, { pool_pct_used: 12 }),
+      mkOutcome('a2', 'alpha', true, { pool_pct_used: 12 }),
+      mkOutcome('a3', 'alpha', true, { pool_pct_used: 12 }),
+      // beta: three held merges at 4 pool percentage points each —
+      // strictly lower subscription-pool burn per delivered merge.
+      mkOutcome('b1', 'beta', true, { pool_pct_used: 4 }),
+      mkOutcome('b2', 'beta', true, { pool_pct_used: 4 }),
+      mkOutcome('b3', 'beta', true, { pool_pct_used: 4 }),
+      // Failed and reverted work never enters the per-merge mean:
+      // alpha's expensive failure and beta's pool-pct-free reverted
+      // merge stay out — a merge that did not hold is not a
+      // delivered merge.
+      mkOutcome('a4', 'alpha', false, { pool_pct_used: 99 }),
+      mkOutcome('b4', 'beta', true, { pool_pct_used: 1, reverted: true }),
+      // A held merge that recorded no pool_pct_used contributes
+      // coverage honesty, not a zero: alpha's mean stays over its
+      // three recorded figures.
+      mkOutcome('a5', 'alpha', true),
+      // An unresolved outcome's recorded figure stays out too — the
+      // conditioning is held merges only.
+      mkOutcome('b5', 'beta', null, { pool_pct_used: 0 }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'pool-pct-per-merge', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['pool_pct_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', good: 4, pool_pct_known: 3, pool_pct_per_merged: 12 }),
+      expect.objectContaining({ lane: 'beta', good: 3, pool_pct_known: 3, pool_pct_per_merged: 4 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded pool burn per merge, ties included', () => {
+    const req = mkRequest();
+    const cheap = [
+      mkOutcome('a1', 'alpha', true, { pool_pct_used: 6 }),
+      mkOutcome('a2', 'alpha', true, { pool_pct_used: 6 }),
+      mkOutcome('a3', 'alpha', true, { pool_pct_used: 6 }),
+      mkOutcome('b1', 'beta', true, { pool_pct_used: 20 }),
+      mkOutcome('b2', 'beta', true, { pool_pct_used: 20 }),
+      mkOutcome('b3', 'beta', true, { pool_pct_used: 20 }),
+    ];
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, cheap, POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_pool_pct_best'],
+    });
+    // Equal recorded means tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { pool_pct_used: 8 }),
+      mkOutcome('a2', 'alpha', true, { pool_pct_used: 8 }),
+      mkOutcome('a3', 'alpha', true, { pool_pct_used: 8 }),
+      mkOutcome('b1', 'beta', true, { pool_pct_used: 8 }),
+      mkOutcome('b2', 'beta', true, { pool_pct_used: 8 }),
+      mkOutcome('b3', 'beta', true, { pool_pct_used: 8 }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_pool_pct_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the pool-pct evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Held merges exist but no reward row recorded pool_pct_used —
+    // the subscription burn is unknown, never a guessed zero-burn
+    // pick.
+    const noPct = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noPct).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_pool_pct_evidence'],
+    });
+    expect(noPct.lane_stats[0]).toMatchObject({ pool_pct_known: 0, pool_pct_per_merged: null });
+    // Thin coverage stays unranked: beta's two pool-pct-known merges
+    // are under the support bar even though they recorded the lowest
+    // burn.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { pool_pct_used: 30 }),
+      mkOutcome('a2', 'alpha', true, { pool_pct_used: 30 }),
+      mkOutcome('a3', 'alpha', true, { pool_pct_used: 30 }),
+      mkOutcome('b1', 'beta', true, { pool_pct_used: 1 }),
+      mkOutcome('b2', 'beta', true, { pool_pct_used: 1 }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_pool_pct_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ pool_pct_known: 2, pool_pct_per_merged: 1 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { pool_pct_used: 25 }),
+      mkOutcome('a2', 'alpha', true, { pool_pct_used: 25 }),
+      mkOutcome('a3', 'alpha', true, { pool_pct_used: 25 }),
+      // Low-burn beta merges in another repo and another work class
+      // must not leak into this request's 'standard'/'phantom' cohort.
+      mkOutcome('x1', 'beta', true, { pool_pct_used: 0.5, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { pool_pct_used: 0.5, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { pool_pct_used: 0.5, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { pool_pct_used: 0.5, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { pool_pct_used: 0.5, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { pool_pct_used: 0.5, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_pool_pct_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', pool_pct_known: 0, pool_pct_per_merged: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking pool burn', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { pool_pct_used: 5 }),
+      mkOutcome('a2', 'alpha', true, { pool_pct_used: 5 }),
+      mkOutcome('a3', 'alpha', true, { pool_pct_used: 5 }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdRoute } from '../src/cli/route.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  buildShadowRouteRequestRow, CI_FIRST_PASS_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, parseShadowRouteRequestRow, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowRouteRequest, REVERT_RATE_SHADOW_POLICY,
+  buildShadowRouteRequestRow, CI_FIRST_PASS_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, parseShadowRouteRequestRow, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowRouteRequest, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY,
   SHADOW_REQUEST_SCHEMA, SHADOW_REQUESTS_LEDGER_RELATIVE,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
@@ -124,18 +124,18 @@ describe('syncRouteShadowEvaluations', () => {
   it('evaluates recorded requests into route.shadow.v1 rows using the recorded live pick', async () => {
     await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-LIVE-1' }), { lane: 'alpha', model: 'm', reason_codes: ['x'] }, 1));
     const result = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
-    // One request row, eighteen always-on policy records: class-failure-avoidance,
+    // One request row, nineteen always-on policy records: class-failure-avoidance,
     // tokens-per-merge, ci-first-pass, wall-time-per-merge,
     // review-acceptance, merge-latency, empty-finish-rate,
     // merge-queue-friction, review-load, launch-failure-rate,
     // provider-wall-rate, empty-error-rate, pool-throttle-rate,
-    // queue-wait, nonzero-exit-rate, revert-rate, publish-yield and
-    // empty-starvation-rate
+    // queue-wait, nonzero-exit-rate, revert-rate, publish-yield,
+    // empty-starvation-rate and pool-pct-per-merge
     // all rank on the outcome fold the run already read.
-    expect(result).toMatchObject({ state: 'read', requests_seen: 1, invalid_rows: 0, evaluated: 18, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ state: 'read', requests_seen: 1, invalid_rows: 0, evaluated: 19, failed: 0, deferred_rows: 0 });
 
     const rows = shadowRows().map(l => JSON.parse(l));
-    expect(rows).toHaveLength(18);
+    expect(rows).toHaveLength(19);
     expect(rows[0]).toMatchObject({
       schema: 'route.shadow.v1', advisory: true, dispatched: false,
       job: 'RQ-LIVE-1', repo: 'phantom', live_lane: 'alpha', shadow_lane: 'beta',
@@ -245,6 +245,12 @@ describe('syncRouteShadowEvaluations', () => {
       policy: EMPTY_STARVATION_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
       disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_empty_starvation_evidence'],
     });
+    // And no held merge recorded pool_pct_used either, so
+    // pool-pct-per-merge reports the same honest absence beside them.
+    expect(rows[18]).toMatchObject({
+      policy: POOL_PCT_PER_MERGE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_pool_pct_evidence'],
+    });
     // Watermark persisted past the one row.
     const state = JSON.parse(readFileSync(join(runs, SHADOW_EVAL_STATE_RELATIVE), 'utf8'));
     expect(state).toMatchObject({ schema: SHADOW_EVAL_STATE_SCHEMA, offset: requestRows()[0]!.length + 1 });
@@ -252,7 +258,7 @@ describe('syncRouteShadowEvaluations', () => {
     // Second run sees nothing new.
     const again = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
     expect(again).toMatchObject({ requests_seen: 0, evaluated: 0 });
-    expect(shadowRows()).toHaveLength(18);
+    expect(shadowRows()).toHaveLength(19);
   });
 
   it('skips malformed lines, honors the per-run cap, and defers the rest', async () => {
@@ -261,15 +267,15 @@ describe('syncRouteShadowEvaluations', () => {
     await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-B' }), { lane: 'alpha' }, 2));
 
     const first = await syncRouteShadowEvaluations({ runsDir: runs, maxEvals: 1, deps: deps() });
-    // Eighteen always-on policies: the row cap floors at the policy count, so
-    // one request's eighteen records land and the second request defers whole.
-    expect(first).toMatchObject({ requests_seen: 3, invalid_rows: 1, evaluated: 18, deferred_rows: 1 });
-    expect(shadowRows()).toHaveLength(18);
+    // Nineteen always-on policies: the row cap floors at the policy count, so
+    // one request's nineteen records land and the second request defers whole.
+    expect(first).toMatchObject({ requests_seen: 3, invalid_rows: 1, evaluated: 19, deferred_rows: 1 });
+    expect(shadowRows()).toHaveLength(19);
 
     const second = await syncRouteShadowEvaluations({ runsDir: runs, maxEvals: 1, deps: deps() });
-    expect(second).toMatchObject({ requests_seen: 1, evaluated: 18, deferred_rows: 0 });
-    expect(shadowRows()).toHaveLength(36);
-    expect(shadowRows().map(l => JSON.parse(l).job)).toEqual(['RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B']);
+    expect(second).toMatchObject({ requests_seen: 1, evaluated: 19, deferred_rows: 0 });
+    expect(shadowRows()).toHaveLength(38);
+    expect(shadowRows().map(l => JSON.parse(l).job)).toEqual(['RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B']);
   });
 
   it('defers valid rows when evidence reads fail and retries next run', async () => {
@@ -280,8 +286,8 @@ describe('syncRouteShadowEvaluations', () => {
     expect(() => readFileSync(join(runs, 'metrics/route.shadow.jsonl'), 'utf8')).toThrow();
 
     const recovered = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
-    expect(recovered).toMatchObject({ evaluated: 18, deferred_rows: 0 });
-    expect(shadowRows()).toHaveLength(18);
+    expect(recovered).toMatchObject({ evaluated: 19, deferred_rows: 0 });
+    expect(shadowRows()).toHaveLength(19);
   });
 
   it('counts evaluation failures without stalling the journal', async () => {
@@ -291,25 +297,25 @@ describe('syncRouteShadowEvaluations', () => {
       record: async () => { throw new Error('never reached'); },
     });
     const result = await syncRouteShadowEvaluations({ runsDir: runs, deps: boom });
-    // All eighteen always-on policies' evaluations throw — counted per policy,
+    // All nineteen always-on policies' evaluations throw — counted per policy,
     // never retried, and the watermark still advances past the row.
-    expect(result).toMatchObject({ evaluated: 0, failed: 18, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 0, failed: 19, deferred_rows: 0 });
     // The failed row still advanced the watermark — poison cannot stall.
     const state = JSON.parse(readFileSync(join(runs, SHADOW_EVAL_STATE_RELATIVE), 'utf8'));
     expect(state.offset).toBeGreaterThan(0);
   });
 
-  it('evaluates tune-weights, tokens-per-merge, ci-first-pass, wall-time-per-merge, review-acceptance, merge-latency, empty-finish-rate, merge-queue-friction, review-load, launch-failure-rate, provider-wall-rate, empty-error-rate, pool-throttle-rate, queue-wait, nonzero-exit-rate, revert-rate, publish-yield and empty-starvation-rate beside class-failure-avoidance', async () => {
+  it('evaluates tune-weights, tokens-per-merge, ci-first-pass, wall-time-per-merge, review-acceptance, merge-latency, empty-finish-rate, merge-queue-friction, review-load, launch-failure-rate, provider-wall-rate, empty-error-rate, pool-throttle-rate, queue-wait, nonzero-exit-rate, revert-rate, publish-yield, empty-starvation-rate and pool-pct-per-merge beside class-failure-avoidance', async () => {
     await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-TW-1' }), { lane: 'alpha' }, 1));
     const table = new Map([[tuneWeightEvidenceKey('standard', 'beta'), 1.2]]);
     const result = await syncRouteShadowEvaluations({
       runsDir: runs,
       deps: deps({ weights: async () => weightRead(table) }),
     });
-    // One request row, nineteen policy records.
-    expect(result).toMatchObject({ evaluated: 19, failed: 0, deferred_rows: 0 });
+    // One request row, twenty policy records.
+    expect(result).toMatchObject({ evaluated: 20, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
-    expect(rows).toHaveLength(19);
+    expect(rows).toHaveLength(20);
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     expect(byPolicy['class-failure-avoidance']).toMatchObject({ live_lane: 'alpha', shadow_lane: 'beta', disagreed: true });
     // tune-weights: beta's recorded 1.2 beats unproposed alpha's 1.0 prior.
@@ -417,6 +423,12 @@ describe('syncRouteShadowEvaluations', () => {
       live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
       support_status: 'insufficient_support', reason_codes: ['no_empty_starvation_evidence'],
     });
+    // And no held merge recorded pool_pct_used either, so
+    // pool-pct-per-merge reports the same honest absence beside them.
+    expect(byPolicy[POOL_PCT_PER_MERGE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_pool_pct_evidence'],
+    });
   });
 
   it('evaluates tokens-per-merge on recorded token evidence without any weights journal', async () => {
@@ -429,7 +441,7 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => tokenOutcomes }),
     });
-    expect(result).toMatchObject({ evaluated: 18, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 19, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's held merges recorded 400 tokens each against alpha's 1000 —
@@ -521,9 +533,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => ciOutcomes }),
     });
-    // Eighteen outcome-evidence policies evaluate; tune-weights stays out
+    // Nineteen outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 18, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 19, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's cohort went 3/3 first-pass against alpha's 1/3 — the
@@ -609,9 +621,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => wallOutcomes }),
     });
-    // Eighteen outcome-evidence policies evaluate; tune-weights stays out
+    // Nineteen outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 18, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 19, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's held merges recorded a 300s mean wall against alpha's
@@ -692,9 +704,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => reviewOutcomes }),
     });
-    // Eighteen outcome-evidence policies evaluate; tune-weights stays out
+    // Nineteen outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 18, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 19, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's cohort went 3/3 accepted against alpha's 2/3 — the
@@ -774,9 +786,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => ttmOutcomes }),
     });
-    // Eighteen outcome-evidence policies evaluate; tune-weights stays out
+    // Nineteen outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 18, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 19, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's held merges recorded a 1800s mean opened-to-merged against
@@ -861,9 +873,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => emptyOutcomes }),
     });
-    // Eighteen outcome-evidence policies evaluate; tune-weights stays out
+    // Nineteen outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 18, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 19, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's cohort recorded zero empty finishes against alpha's 1-in-4 —
@@ -953,9 +965,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => frictionOutcomes }),
     });
-    // Eighteen outcome-evidence policies evaluate; tune-weights stays out
+    // Nineteen outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 18, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 19, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's cohort recorded zero queue friction against alpha's 2-in-4 —
@@ -1033,9 +1045,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => loadOutcomes }),
     });
-    // Eighteen outcome-evidence policies evaluate; tune-weights stays out
+    // Nineteen outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 18, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 19, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's cohort recorded a mean of 2 findings against alpha's 6 —
@@ -1110,9 +1122,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => launchOutcomes }),
     });
-    // Eighteen outcome-evidence policies evaluate; tune-weights stays out
+    // Nineteen outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 18, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 19, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's cohort recorded a 1-in-4 launch-failure rate against
@@ -1161,9 +1173,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => wallOutcomes }),
     });
-    // Eighteen outcome-evidence policies evaluate; tune-weights stays out
+    // Nineteen outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 18, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 19, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's cohort recorded a 1-in-4 provider-wall rate against
@@ -1213,9 +1225,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => classOutcomes }),
     });
-    // Eighteen outcome-evidence policies evaluate; tune-weights stays out
+    // Nineteen outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 18, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 19, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's cohort recorded a 1-in-4 error-class share against
@@ -1263,9 +1275,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => throttleOutcomes }),
     });
-    // Eighteen outcome-evidence policies evaluate; tune-weights stays out
+    // Nineteen outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 18, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 19, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's cohort recorded a 1-in-4 slot-throttle rate against
@@ -1310,9 +1322,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => waitOutcomes }),
     });
-    // Eighteen outcome-evidence policies evaluate; tune-weights stays out
+    // Nineteen outcome-evidence policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 18, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 19, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's cohort recorded a 25s mean queue wait against alpha's
@@ -1330,13 +1342,13 @@ describe('syncRouteShadowEvaluations', () => {
   it('records only the outcome-evidence policies when the weights read is missing, empty, unreadable-state or throwing', async () => {
     await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-TW-2' }), { lane: 'alpha' }, 1));
     // Empty class-scoped table: no usable proposals -> tune-weights stays
-    // out while the eighteen outcome-evidence policies still record.
+    // out while the nineteen outcome-evidence policies still record.
     const empty = await syncRouteShadowEvaluations({
       runsDir: runs,
       deps: deps({ weights: async () => weightRead(new Map()) }),
     });
-    expect(empty.evaluated).toBe(18);
-    expect(shadowRows().map(l => JSON.parse(l).policy)).toEqual(['class-failure-avoidance', TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY]);
+    expect(empty.evaluated).toBe(19);
+    expect(shadowRows().map(l => JSON.parse(l).policy)).toEqual(['class-failure-avoidance', TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY]);
     // The watermark stays — only the output ledger resets between cases.
     rmSync(join(runs, 'metrics/route.shadow.jsonl'));
 
@@ -1346,8 +1358,8 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ weights: async () => { throw new Error('weights down'); } }),
     });
-    expect(threw).toMatchObject({ state: 'read', evaluated: 18 });
-    expect(shadowRows().map(l => JSON.parse(l).policy)).toEqual(['class-failure-avoidance', TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY]);
+    expect(threw).toMatchObject({ state: 'read', evaluated: 19 });
+    expect(shadowRows().map(l => JSON.parse(l).policy)).toEqual(['class-failure-avoidance', TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY]);
     rmSync(join(runs, 'metrics/route.shadow.jsonl'));
 
     // A non-read state (missing journal) is the same absence.
@@ -1358,32 +1370,32 @@ describe('syncRouteShadowEvaluations', () => {
         weights: async () => ({ state: 'missing', path: 'x', weights: new Map(), proposals: 0, malformed: 0, truncated: false }),
       }),
     });
-    expect(missing.evaluated).toBe(18);
-    expect(shadowRows().map(l => JSON.parse(l).policy)).toEqual(['class-failure-avoidance', TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY]);
+    expect(missing.evaluated).toBe(19);
+    expect(shadowRows().map(l => JSON.parse(l).policy)).toEqual(['class-failure-avoidance', TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY]);
   });
 
   it('admits a request row only when every policy record fits the per-run cap', async () => {
     await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-CAP-A' }), { lane: 'alpha' }, 1));
     await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-CAP-B' }), { lane: 'alpha' }, 2));
     const table = new Map([[tuneWeightEvidenceKey('standard', 'beta'), 1.2]]);
-    // maxEvals 1 under nineteen policies: the row cap floors at the policy
-    // count so the journal cannot stall — one row's nineteen records land,
+    // maxEvals 1 under twenty policies: the row cap floors at the policy
+    // count so the journal cannot stall — one row's twenty records land,
     // the second row defers whole rather than half-evaluating.
     const first = await syncRouteShadowEvaluations({
       runsDir: runs, maxEvals: 1,
       deps: deps({ weights: async () => weightRead(table) }),
     });
-    expect(first).toMatchObject({ evaluated: 19, deferred_rows: 1 });
-    expect(shadowRows()).toHaveLength(19);
-    expect(shadowRows().map(l => JSON.parse(l).job)).toEqual(['RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A']);
+    expect(first).toMatchObject({ evaluated: 20, deferred_rows: 1 });
+    expect(shadowRows()).toHaveLength(20);
+    expect(shadowRows().map(l => JSON.parse(l).job)).toEqual(['RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A']);
 
     const second = await syncRouteShadowEvaluations({
       runsDir: runs, maxEvals: 1,
       deps: deps({ weights: async () => weightRead(table) }),
     });
-    expect(second).toMatchObject({ evaluated: 19, deferred_rows: 0 });
-    expect(shadowRows()).toHaveLength(38);
-    expect(shadowRows().map(l => JSON.parse(l).job)).toEqual(['RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B']);
+    expect(second).toMatchObject({ evaluated: 20, deferred_rows: 0 });
+    expect(shadowRows()).toHaveLength(40);
+    expect(shadowRows().map(l => JSON.parse(l).job)).toEqual(['RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B']);
   });
 });
 
