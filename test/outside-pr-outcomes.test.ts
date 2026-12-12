@@ -42,6 +42,7 @@ import {
 import { cmdFleetOutsideOutcomes } from '../src/cli/fleet-outside-outcomes.js';
 import { recordRevertOutcomes } from '../src/core/improve/revert-ledger.js';
 import type { RevertOutcomeRecord } from '../src/core/improve/reverted.js';
+import type { RouterOutcomeEvidenceRow } from '../src/core/router/outcomes.js';
 
 let scratch: string;
 const NOW = new Date('2026-11-20T12:00:00Z');
@@ -183,6 +184,69 @@ describe('listOutsidePrOutcomes', () => {
     // 'no' verdicts tally as kept, never unknown — the ledger read cleanly, it is just empty.
     expect(result.authors.every((a) => a.kept === a.prs && a.unknown === 0)).toBe(true);
     expect(result.agents.every((a) => a.kept === a.prs && a.unknown === 0)).toBe(true);
+  });
+
+  it('joins authority-ledger revert evidence into the standing revert set', async () => {
+    // acme/widgets#7 merged outside the scan ledger's recorded set: the
+    // merge pipeline's own merge:landed/revert:landed records name it —
+    // the evidence a community PR carries when it lands and is reverted
+    // through the sanctioned path the git-history scan cannot reach.
+    const mergeLanding = 'acme/widgets#7@' + SHA_A.slice(0, 12);
+    const evidence: RouterOutcomeEvidenceRow[] = [
+      { kind: 'merge:landed', landingId: mergeLanding },
+      { kind: 'revert:landed', landingId: 'acme/widgets#7@' + SHA_B.slice(0, 12), revertsLandingId: mergeLanding },
+    ];
+    const result = await listOutsidePrOutcomes(await fixtureOpts({ authorityEvidence: () => evidence }));
+    const byNumber = new Map(result.repos[0]!.prs.map((pr) => [pr.number, pr]));
+    expect(byNumber.get(7)).toMatchObject({ reverted: 'yes' });
+    // Scan-ledger verdicts still stand beside the authority join.
+    expect(byNumber.get(11)).toMatchObject({ reverted: 'yes' });
+    expect(byNumber.get(13)).toMatchObject({ reverted: 'no' });
+    // ext-dev's only in-window merge moved kept → reverted.
+    expect(result.authors).toContainEqual({ author: 'ext-dev', agent: null, model: null, prs: 1, reverted: 1, kept: 0, unknown: 0 });
+  });
+
+  it('ignores authority rows that do not resolve to a recorded merge landing', async () => {
+    const evidence: RouterOutcomeEvidenceRow[] = [
+      // revert:landed whose revertsLandingId names no merge:landed row.
+      { kind: 'revert:landed', landingId: 'acme/widgets#7@' + SHA_B.slice(0, 12), revertsLandingId: 'acme/widgets#99@' + SHA_A.slice(0, 12) },
+      // merge:landed with an unparseable landing id contributes no key.
+      { kind: 'merge:landed', landingId: 'not a landing id' },
+      // revert:landed with no revertsLandingId resolves nothing.
+      { kind: 'revert:landed', landingId: 'acme/widgets#7@' + SHA_B.slice(0, 12), revertsLandingId: null },
+    ];
+    const result = await listOutsidePrOutcomes(await fixtureOpts({ authorityEvidence: () => evidence }));
+    const byNumber = new Map(result.repos[0]!.prs.map((pr) => [pr.number, pr]));
+    expect(byNumber.get(7)).toMatchObject({ reverted: 'no' });
+    expect(result.authors).toContainEqual({ author: 'ext-dev', agent: null, model: null, prs: 1, reverted: 0, kept: 1, unknown: 0 });
+  });
+
+  it('treats a throwing authority read as no evidence', async () => {
+    const result = await listOutsidePrOutcomes(await fixtureOpts({
+      authorityEvidence: () => { throw new Error('ledger gone'); },
+    }));
+    const byNumber = new Map(result.repos[0]!.prs.map((pr) => [pr.number, pr]));
+    expect(byNumber.get(7)).toMatchObject({ reverted: 'no' });
+    expect(byNumber.get(11)).toMatchObject({ reverted: 'yes' });
+  });
+
+  it('reports a positive authority revert even when the scan ledger is unreadable', async () => {
+    const bad = join(scratch, 'improve', 'corrupt.jsonl');
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    await mkdir(join(scratch, 'improve'), { recursive: true });
+    await writeFile(bad, 'not json\n');
+    const mergeLanding = 'acme/widgets#7@' + SHA_A.slice(0, 12);
+    const evidence: RouterOutcomeEvidenceRow[] = [
+      { kind: 'merge:landed', landingId: mergeLanding },
+      { kind: 'revert:landed', landingId: 'acme/widgets#7@' + SHA_B.slice(0, 12), revertsLandingId: mergeLanding },
+    ];
+    const result = await listOutsidePrOutcomes(await fixtureOpts({ revertLedgerPath: bad, authorityEvidence: () => evidence }));
+    expect(result.revertLedger).toBe('unreadable');
+    const byNumber = new Map(result.repos[0]!.prs.map((pr) => [pr.number, pr]));
+    // Recorded evidence is not a guess: the chain-verified revert still
+    // reports 'yes'; every verdict without one stays 'unknown'.
+    expect(byNumber.get(7)).toMatchObject({ reverted: 'yes' });
+    expect(byNumber.get(13)).toMatchObject({ reverted: 'unknown' });
   });
 
   it('degrades per-repo when gh returns an unparseable list', async () => {

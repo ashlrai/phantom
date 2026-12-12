@@ -8,8 +8,10 @@
  * per fleet repo through the same `gh` seam outside-prs.ts uses, keeps the
  * rows outside-prs.ts's rules call outside work (head not `codex-bridge/*`,
  * author not the fleet App), and joins each `owner/name#N` against the
- * standing revert set (improve/revert-ledger.ts) so a merged-then-reverted
- * community change is visible evidence instead of silence.
+ * standing revert set (improve/revert-ledger.ts's scan journal plus the
+ * authority ledger's chain-verified landing evidence) so a
+ * merged-then-reverted community change is visible evidence instead of
+ * silence.
  *
  * Honesty rules: gh exposes only the PR author login, head branch and
  * body — it never records which agent or model produced the change.
@@ -36,7 +38,19 @@
  * or several distinct declared models all stay null). It is never a
  * gh-verified claim — gh records no model field — and it stays null
  * whenever the declaration is absent, ambiguous or inconsistent with
- * the attribution. Each row also carries
+ * the attribution. The reverted verdict joins the standing revert set
+ * from BOTH recorded sources that can name an outside PR: the
+ * git-history scan journal (improve/revert-ledger.ts) and the
+ * authority ledger's chain-verified `merge:landed`/`revert:landed`
+ * evidence index (`authorityRevertedPrKeys`, the same join
+ * improve/reverted.ts's revertedPrKeys applies) — a community PR
+ * merged and reverted through the sanctioned pipeline is ledgered at
+ * landing time, before any git-history scan can see it, on repos and
+ * enrolled surfaces the mirror scan never covers and past the gh
+ * lookback. The authority join can only ADD a standing revert (a
+ * positive `revert:landed` record still reports 'yes' even when the
+ * scan ledger is unreadable); it never clears one, and a thrown read
+ * contributes nothing. Each row also carries
  * the merge's own timestamps and review evidence — `createdAt` (PR open
  * time, so open→merge latency is computable) and `reviews` (gh's
  * `latestReviews` count plus its computed `reviewDecision`, the same
@@ -75,8 +89,9 @@
  * either side unrecorded reads null, an honest unknown rather than
  * the assumption that every outside merge reached production. An
  * absent `gh` reports
- * sourceState 'missing'; an unreadable revert ledger marks every revert
- * verdict 'unknown' rather than implying "not reverted"; a missing ledger
+ * sourceState 'missing'; an unreadable revert ledger keeps every verdict
+ * without positive authority-ledger evidence 'unknown' rather than
+ * implying "not reverted"; a missing ledger
  * is a genuine empty evidence set. The per-author and per-agent rollups
  * keep the three standing verdicts distinct — `reverted`, `kept` (a
  * verifiable 'no') and `unknown` — through the journal folds' shared
@@ -96,7 +111,9 @@
  * "closed without merging" evidence — never a rejection verdict.
  */
 import { credentialExecFile as execFile } from '../integrations/secrets.js';
+import { ledgerSnapshot } from '../authority/ledger.js';
 import { prAreasFromPaths } from '../metrics/pr-areas.js';
+import { authorityRevertedPrKeys, type RouterOutcomeEvidenceRow } from '../router/outcomes.js';
 import { readEnrollmentRegistry } from '../sandbox/policy.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { prKey } from '../improve/lesson-trial.js';
@@ -586,7 +603,11 @@ export interface OutsidePrOutcomesV1 {
   v: 1; generatedAt: string;
   sourceState: 'healthy' | 'missing' | 'degraded';
   windowDays: number; since: string;
-  /** Standing revert ledger state; 'unreadable' forces every verdict to 'unknown'. */
+  /**
+   * Standing revert-scan ledger state; 'unreadable' means no verdict can
+   * rest on the scan alone — a positive authority-ledger revert record
+   * still reports 'yes', every other verdict stays 'unknown'.
+   */
   revertLedger: 'read' | 'missing' | 'unreadable';
   repos: OutsidePrOutcomeRepoV1[];
   authors: OutsidePrAuthorOutcomeV1[];
@@ -637,6 +658,17 @@ export interface ListOutsidePrOutcomesOptions extends FleetRepoDiscoveryOptions 
   /** Revert-outcomes ledger path. Default: the improve/revert-outcomes.jsonl under ashlr home. */
   revertLedgerPath?: string;
   /**
+   * Authority-ledger evidence index read; defaults to the chain-verified
+   * `ledgerSnapshot('cached').index.evidence` (a broken chain contributes
+   * only its hash-verified prefix, a thrown read nothing — the same
+   * partial-trust rule improve/reverted.ts's revertedPrKeys applies). Its
+   * `merge:landed`/`revert:landed` join (`authorityRevertedPrKeys`) unions
+   * into the standing revert set: a community PR merged and reverted
+   * through the sanctioned pipeline is ledgered at landing time, ahead of
+   * any git-history scan and on repos the mirror scan never covers.
+   */
+  authorityEvidence?: () => readonly RouterOutcomeEvidenceRow[];
+  /**
    * Standing enrolled checkout surface scanned beside the active
    * job/workspace set. Default: the enrollment registry
    * (sandbox/policy.ts readEnrollmentRegistry). An injected source is
@@ -644,6 +676,22 @@ export interface ListOutsidePrOutcomesOptions extends FleetRepoDiscoveryOptions 
    */
   enrolledRepos?: () => EnrolledRepoSurface;
   now?: () => Date;
+}
+
+/**
+ * The authority ledger's verified evidence index, read synchronously —
+ * `ledgerSnapshot('cached')` re-verifies only bytes appended since the
+ * last read and never throws; a broken chain still yields its
+ * hash-verified prefix, the same partial-trust read
+ * improve/reverted.ts's liveAuthorityEvidenceRows applies. An absent or
+ * empty ledger reads as no evidence; a thrown read contributes nothing.
+ */
+function liveAuthorityEvidenceRows(): readonly RouterOutcomeEvidenceRow[] {
+  try {
+    return ledgerSnapshot('cached').index.evidence;
+  } catch {
+    return [];
+  }
 }
 
 /** Same spawn shape as outside-prs.ts's realGh: no shell, array args, tight timeout. */
@@ -931,7 +979,20 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
   const ledgerRead = readRevertOutcomeRecords(opts.revertLedgerPath);
   result.revertLedger = ledgerRead.state;
   const revertKnown = ledgerRead.state !== 'unreadable';
-  const revertedKeys = revertKnown && ledgerRead.state === 'read' ? standingRevertKeys(ledgerRead.records) : new Set<string>();
+  const scanRevertedKeys = revertKnown && ledgerRead.state === 'read' ? standingRevertKeys(ledgerRead.records) : new Set<string>();
+  // The authority ledger's chain-verified merge:landed/revert:landed
+  // index is the second standing-revert source an outside PR can appear
+  // in: the merge pipeline ledgers a community PR's landing (and a
+  // pipeline-landed revert of it) at landing time — evidence the
+  // git-history scan reaches only for in-window merges on scanned
+  // mirrors. The join can only ADD standing reverts, the same rule
+  // improve/reverted.ts's revertedPrKeys applies; a thrown read
+  // contributes nothing.
+  let authorityKeys = new Set<string>();
+  try {
+    authorityKeys = authorityRevertedPrKeys((opts.authorityEvidence ?? liveAuthorityEvidenceRows)());
+  } catch { /* an unreadable authority read contributes no evidence */ }
+  const revertedKeys = new Set<string>([...scanRevertedKeys, ...authorityKeys]);
 
   // `gh --version` needs no auth and no network: a null answer means the
   // binary itself is absent, and the whole read is honestly 'missing'.
@@ -995,7 +1056,12 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
       if (isRecord(info)) defaultBranch = text(info['default_branch']);
     }
     const prs: OutsidePrOutcomeV1[] = surviving.map((pr) => {
-      const reverted: OutsidePrRevertVerdict = !revertKnown ? 'unknown' : revertedKeys.has(prKey(repo, pr.number)) ? 'yes' : 'no';
+      // A positive standing-revert record from either source reports
+      // 'yes' even when the scan ledger is unreadable — recorded
+      // evidence is not a guess; only the 'no'/'unknown' split needs a
+      // readable scan ledger.
+      const key = prKey(repo, pr.number);
+      const reverted: OutsidePrRevertVerdict = revertedKeys.has(key) ? 'yes' : revertKnown ? 'no' : 'unknown';
       return {
         repo, number: pr.number, title: pr.title, author: pr.author, head: pr.head, mergedAt: pr.mergedAt,
         baseRefName: pr.baseRefName,
