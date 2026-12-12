@@ -1,4 +1,4 @@
-import { NEEDS_MASON_ANSWER_ID, readNeedsMasonAnswer } from '../core/fleet/needs-mason-answer.js';
+import { NEEDS_MASON_ANSWER_ID, needsMasonAnswerLines, readNeedsMasonAnswer } from '../core/fleet/needs-mason-answer.js';
 import {
   awaitNeedsMasonAnswer, isAwaitMs, NEEDS_MASON_AWAIT_DEFAULT_POLL_MS, NEEDS_MASON_AWAIT_MAX_POLL_MS,
   NEEDS_MASON_AWAIT_MAX_TIMEOUT_MS, type NeedsMasonAwaitDeps, type NeedsMasonAwaitResult,
@@ -57,11 +57,7 @@ export async function cmdFleetNeedsAnswer(args: string[], deps: { read?: typeof 
   }
   if (result.status === 'found') {
     const { answer } = result;
-    const lines = [
-      `${itemId} answered via ${answer.source} at ${answer.resolvedAt} (bus cursor ${result.cursor})`,
-      `item: ${answer.item}`,
-      `reply: ${answer.reply ?? '(no reply text)'}`,
-    ];
+    const lines = needsMasonAnswerLines(itemId, result.cursor, answer);
     const framed = frame === undefined ? undefined : frameFleetNeedsAnswer(frame, lines);
     if (json) {
       console.log(scrubSecrets(JSON.stringify({ v: 1, status: 'found', itemId, id: result.id, cursor: result.cursor,

@@ -95,3 +95,17 @@ export function readNeedsMasonAnswer(itemId: unknown, options: BusInboxOptions =
   }
   return { status: 'unknown' };
 }
+
+/**
+ * The lines one found answer renders — the single-id read's text output and
+ * every `--frame` block share them, so a stream record marks the identical
+ * untrusted text the single read does: the channel-relayed `item`/`reply`
+ * prose under the head naming source, resolution time and bus cursor.
+ */
+export function needsMasonAnswerLines(itemId: string, cursor: number, answer: NeedsMasonAnswer): string[] {
+  return [
+    `${itemId} answered via ${answer.source} at ${answer.resolvedAt} (bus cursor ${cursor})`,
+    `item: ${answer.item}`,
+    `reply: ${answer.reply ?? '(no reply text)'}`,
+  ];
+}
