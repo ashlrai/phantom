@@ -15,13 +15,18 @@ export type FleetVerbEffect = 'read' | 'apply-gated' | 'writes' | 'unknown';
 //
 //   'unknown'     source could not be read.
 //   'apply-gated' source parses an opt-in mutating flag ('--apply', '--write',
-//                 '--flush') — the default stays a dry run.
+//                 '--flush') or a trust gate ('--trust-worktree'), or declares
+//                 the same gate as a node:util parseArgs boolean option — the
+//                 default stays a dry run or refuses.
 //   'writes'      no gate, but a write path appears in the source.
 //   'read'        none of those signals.
 //
 // Write-path patterns, deliberately small:
-//   GATE_FLAG_RE      a quoted opt-in mutating flag literal as parsed by argv
-//                     handling; usage text "[--apply]" does not match.
+//   GATE_FLAG_RE      a quoted opt-in mutating or trust flag literal as parsed
+//                     by argv handling; usage text "[--apply]" does not match.
+//   PARSEARGS_GATE_RE the same opt-in flags spelled as parseArgs option keys —
+//                     `apply: { type: 'boolean' }` — which never appear as
+//                     quoted '--flag' literals.
 //   FS_WRITE_RE       node:fs mutation calls: writeFile/appendFile/writeSync/
 //                     rename/unlink/rm/mkdir, bare or Sync forms.
 //   TOOL_CALL_RE      a runner call whose process is gh or git —
@@ -42,7 +47,14 @@ export type FleetVerbEffect = 'read' | 'apply-gated' | 'writes' | 'unknown';
 //                     fs fd calls shared by readers (closeSync/openSync/
 //                     readSync), crypto and stream factories, and observed
 //                     pure names (measure helpers, predicates, result
-//                     builders, parameter variables).
+//                     builders, parameter variables, report fields and local
+//                     read helpers whose names only look mutating).
+//
+// Some verbs write entirely inside src/core — the CLI file shows only the
+// delegation, so the per-file scan reports a clean 'read'. VERB_EFFECT_
+// OVERRIDES pins those verdicts the way COORDINATION_SUB_EFFECTS pins the
+// shims', and like them it only ever upgrades a 'read': a source that shows
+// its own gate or write signal keeps the more precise classification.
 //
 // Coordination aliases are thin shims: the file only forwards a literal
 // subcommand to cmdFleetCoordination, so the per-file scan sees no write
@@ -57,7 +69,28 @@ const COORDINATION_SUB_EFFECTS: Readonly<Record<string, FleetVerbEffect>> = {
   assign: 'writes', claim: 'writes', handoff: 'writes', post: 'writes', release: 'writes', return: 'writes',
   board: 'read', claims: 'read', inbox: 'read', returns: 'read',
 };
-const GATE_FLAG_RE = /['"`](?:--apply|--write|--flush)['"`]/;
+// Verbs whose write path lives wholly in src/core: the CLI file shows only the
+// call into it, so the scan reports a clean 'read' that would lie to an agent.
+//   owner-pull  pullOwnerChannel appends inbound owner-channel messages to the
+//               shared thread (core/comms/owner-thread.ts appendMessage/
+//               writeState) plus the bus mirror.
+//   proof       `proof capture` writes the proof bundle file
+//               (core/fleet/proof-capture.ts writeFileSync); verify and
+//               outcomes only read, but the verb can write.
+//   open-prs    refreshOpenPrs rewrites the open-PR snapshot cache
+//               (<runs>/fleet/open-prs.json) on every run — a local file
+//               write, even though GitHub itself is never changed.
+const VERB_EFFECT_OVERRIDES: Readonly<Record<string, FleetVerbEffect>> = {
+  'owner-pull': 'writes',
+  'proof': 'writes',
+  'open-prs': 'writes',
+};
+const GATE_FLAG_RE = /['"`](?:--apply|--write|--flush|--trust-worktree)['"`]/;
+// node:util parseArgs spells the opt-in flags as option keys, never as quoted
+// '--flag' literals: `apply: { type: 'boolean' }`. The key must sit inside an
+// options object — a leading '{', ',' or whitespace — so a longer key like
+// 'my-apply' or a '--apply' literal cannot match.
+const PARSEARGS_GATE_RE = /[{,\s]'?(?:apply|write|flush)'?\s*:\s*\{\s*type:\s*['"]boolean['"]/;
 const FS_WRITE_RE = /\b(?:writeFileSync|appendFileSync|writeFile|appendFile|writeSync|renameSync|rename|unlinkSync|unlink|rmSync|rm|mkdirSync|mkdir)\s*\(/;
 const TOOL_CALL_RE = /\b(?:execFileSync|execFile|execSync|exec|execFileAsync|spawnSync|spawn|spawnAsync|run|runner|runGh|runGit|ghRunner|gitRunner|defaultGitRunner)\s*\(\s*['"`](?:gh|git)['"`]|\b(?:gh|git)\s*\(\s*\[/;
 const GH_MUT_ARGV_RE = /\[\s*['"](?:pr|issue|release|workflow|repo|secret|variable|cache|project|ruleset|label|auth|gist|extension|alias|codespace|org|search|run)['"]\s*,\s*['"](?:close|merge|create|edit|comment|reopen|ready|review|rerun|cancel|delete|enable|disable|set|sync|archive|fork|checkout|transfer|apply|add|remove|login|logout|resolve|mark|install|uninstall|pin|unpin|lock|unlock|copy|move|rename)['"]|\[\s*['"]api['"][^\][]*['"](?:POST|PUT|PATCH|DELETE)['"]/;
@@ -106,11 +139,18 @@ const READ_ONLY_HELPERS = new Set([
   'expiredClaims', 'requestCoverage', 'replyTs', 'replyDeliveries',
   'archiveCandidateCount', 'archiveCandidates', 'archiveCount', 'archivePlans',
   'archiveStore', 'archiveExecution', 'cleanupEligibility', 'holdAllSeg',
+  // Names that only look mutating: sendGate is bus-status's send-gate verdict
+  // section (a read, not a send), retryJobs a CI cohort report field, writeAudit
+  // an injected no-op audit sink (voidAudit), runEvalReport the eval-report
+  // runner, openError an error-string formatter, and holdFile/holdPath/
+  // holdSource rebase-plan's hold-list path variables — all pure reads.
+  'sendGate', 'retryJobs', 'writeAudit', 'runEvalReport', 'openError',
+  'holdFile', 'holdPath', 'holdSource',
 ]);
 
 export function inferVerbEffect(source: string | null): FleetVerbEffect {
   if (source === null) return 'unknown';
-  if (GATE_FLAG_RE.test(source)) return 'apply-gated';
+  if (GATE_FLAG_RE.test(source) || PARSEARGS_GATE_RE.test(source)) return 'apply-gated';
   if (FS_WRITE_RE.test(source)) return 'writes';
   if (TOOL_CALL_RE.test(source) && (GH_MUT_ARGV_RE.test(source) || GIT_MUT_ARGV_RE.test(source))) return 'writes';
   for (const match of source.matchAll(SEND_HELPER_RE)) {
@@ -155,6 +195,7 @@ export function buildFleetVerbCatalog(verbs: string[], readSource: (verb: string
     if (effect === 'read' && source !== null) {
       const delegated = COORDINATION_DELEGATION_RE.exec(source)?.[1];
       if (delegated !== undefined) effect = COORDINATION_SUB_EFFECTS[delegated] ?? 'unknown';
+      else effect = VERB_EFFECT_OVERRIDES[verb] ?? effect;
     }
     return { verb, ...(source === null ? { usage: null, summary: null } : extractVerbSummary(source, verb)), effect };
   });
