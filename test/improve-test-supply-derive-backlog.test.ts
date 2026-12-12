@@ -7,6 +7,7 @@ import {
   testSupplyDeriveBacklogItems,
   testSupplyDeriveBucket,
   TEST_SUPPLY_DERIVE_MAX_AREAS,
+  TEST_SUPPLY_DERIVE_MAX_EXAMPLES,
   TEST_SUPPLY_DERIVE_MIN_ADVERSE,
   TEST_SUPPLY_DERIVE_UNLABELED_MIN,
   type TestSupplyDeriveBacklogOptions,
@@ -113,13 +114,28 @@ describe('foldTestSupplyDeriveAreas', () => {
     ]);
     expect(fold.totalAdverse).toBe(5);
     expect(fold.unlabeledAdverse).toBe(2);
+    expect(fold.unlabeledExamples).toEqual(['U1', 'U2']);
     expect(fold.labeledJobs).toBe(5);
     // src/core/improve: adverse 2 (both reverted) of 3 jobs → qualifies.
     const improve = fold.areas.find((a) => a.area === 'src/core/improve')!;
     expect(improve).toMatchObject({ jobs: 3, adverse: 2, reverted: 2, taskFailed: 0, failureClass: 0 });
+    // examples carry the adverse job ids only — the healthy A3 never becomes a pointer.
+    expect(improve.examples).toEqual(['A1', 'A2']);
     // test/fixtures: adverse 1 < MIN_ADVERSE → filtered out.
     expect(fold.areas.some((a) => a.area === 'test/fixtures')).toBe(false);
     expect(fold.areas.some((a) => a.area === 'docs/guide')).toBe(false);
+  });
+
+  it('caps example pointers at MAX_EXAMPLES while adverse keeps counting', () => {
+    const outcomes: RouterOutcome[] = [];
+    for (let i = 0; i < TEST_SUPPLY_DERIVE_MAX_EXAMPLES + 2; i++) {
+      outcomes.push(outcome(`J${i}`, { area: 'src/x', reverted: true, merged: true }));
+    }
+    const fold = foldTestSupplyDeriveAreas(outcomes);
+    const cell = fold.areas[0]!;
+    expect(cell.adverse).toBe(TEST_SUPPLY_DERIVE_MAX_EXAMPLES + 2);
+    expect(cell.examples).toHaveLength(TEST_SUPPLY_DERIVE_MAX_EXAMPLES);
+    expect(cell.examples).toEqual(['J0', 'J1', 'J2']);
   });
 
   it('keeps buckets non-overlapping so adverse equals the bucket sum', () => {
@@ -228,6 +244,11 @@ describe('testSupplyDeriveBacklogItems', () => {
     expect(item.prompt).toContain('test-supply-candidates.jsonl');
     expect(item.prompt).toContain('appendTestSupplyCandidate');
     expect(item.prompt).toContain('no-change');
+    // Each qualifying area quotes its recorded adverse job ids as ledger pointers.
+    expect(item.prompt).toContain('adverse jobs R1, R2, R3');
+    expect(item.prompt).toContain('adverse jobs F1, F2');
+    // The brief states the pointer journals cannot supply {file,title} themselves.
+    expect(item.prompt).toContain('never bodies or paths');
     // The healthy area and the unlabeled cohort are reported honestly.
     expect(item.prompt).not.toContain('docs/guide:');
     expect(item.prompt).toContain('no source-area label');
@@ -270,6 +291,8 @@ describe('testSupplyDeriveBacklogItems', () => {
     expect(items).toHaveLength(1);
     expect(items[0]!.title).toContain('unlabeled');
     expect(items[0]!.prompt).toContain('no source-area label');
+    // The unlabeled cohort quotes its recorded adverse job ids as ledger pointers too.
+    expect(items[0]!.prompt).toContain('(recorded jobs U1, U2, U3)');
     expect(validBacklogItem(items[0]!)).not.toBeNull();
   });
 
