@@ -1023,7 +1023,7 @@ const GOOD_FIRST_ISSUE_LABEL = 'good first issue';
  *  tracker label spelled 'Good First Issue' promotes identically. The one
  *  predicate both suggestion paths share: planSupply orders READY lines by
  *  it and supplyContributorItems partitions the contributor page by it. */
-function hasGoodFirstIssueLabel(labels: readonly string[] | undefined): boolean {
+export function hasGoodFirstIssueLabel(labels: readonly string[] | undefined): boolean {
   return labels?.some(label => label.trim().toLowerCase() === GOOD_FIRST_ISSUE_LABEL) ?? false;
 }
 

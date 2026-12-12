@@ -2493,7 +2493,7 @@ Without `--lane` and `--n`, `fleet supply` retains its batch activity report,
 which reads `metrics/jobs.jsonl` under the same resolved runs dir.
 
 `--contributor` is the same scan aimed at an outside contributor's agent
-instead of an idle lane: `phm fleet supply --contributor [--n <n>] [--skip <n>] [--json]`
+instead of an idle lane: `phm fleet supply --contributor [--n <n>] [--skip <n>] [--good-first] [--json]`
 lists the deduplicated candidates as items — `kind` (`issue`, `roadmap` or
 `todo`), `ref` (the issue number, a `ROADMAP*.md` file:line or `file:line`), `title`,
 the producing scan's `guidance` when it attached one, a fetchable `url`
@@ -2615,7 +2615,15 @@ to 20, and `--skip <n>` reads the next window of the same ranked list past
 the first page — the report's `skip` field echoes the offset and `nextSkip`
 names the `--skip` that reaches the following window while supply remains,
 so items ranked past `--n` stay reachable instead of `available` counting
-work no flag could emit. The report also carries `inFlight`: the open pull requests whose title
+work no flag could emit. `--good-first` narrows the whole scan to the
+maintainer's starter mark before any ranking or marking runs: only issue
+candidates carrying the `good first issue` label survive — roadmap and
+TODO suggestions carry no tracker labels and drop out — so the per-issue
+timeline reads, the in-flight/merged/flagged marks, the ranked page and
+the `available`/`emitted`/`gap` counts all describe the filtered pool, the
+report's `goodFirst` field echoes the filter, and text mode names the
+narrowing once beside the page summary (or explains the empty answer when
+no scanned issue carries the label). The report also carries `inFlight`: the open pull requests whose title
 or body closes one of the listed issues (`Fixes #N`, `Closes: #N`,
 `Resolves https://github.com/ashlrai/phantom/issues/N` — the same closing
 keywords GitHub itself honors, with the optional colon separator and the

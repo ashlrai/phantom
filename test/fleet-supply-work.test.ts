@@ -2204,6 +2204,8 @@ describe('fleet supply work', () => {
         [['--n', 'abc', '--lane', 'build', '--json'], 'phm fleet supply'],
         [['--contributor', '--skip', 'x', '--json'], 'phm fleet supply'],
         [['--lane', 'build', '--skip', '2', '--json'], '--skip'],
+        [['--good-first', '--json'], '--good-first'],
+        [['--lane', 'build', '--n', '5', '--good-first', '--json'], '--good-first'],
         [['--lane', '9bad', '--n', '5', '--json'], 'lane id'],
         [['--lane', 'build', '--n', '500', '--json'], 'phm fleet supply'],
         [['--contributor', '--bogus', '--json'], 'phm fleet supply'],
@@ -2257,7 +2259,7 @@ describe('fleet supply work', () => {
       return { code, report: JSON.parse(out[0]!) as {
         schema: string; readOnly: true; repo: string; repoUrl: string; guide: string; guideUrl: string; readiness: string; nodeJoin: string;
         checkoutElsewhere?: string; checkoutRemotes?: string[]; checkoutRemoteFix?: string;
-        requested: number; skip: number; emitted: number; available: number; gap: number; nextSkip?: number;
+        requested: number; skip: number; emitted: number; available: number; gap: number; nextSkip?: number; goodFirst?: true;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
         items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; locked?: boolean; goodFirstIssue?: true; triageHold?: string[]; notWorkable?: string[]; authorAssociation?: string; reactionCount?: number; inFlightPrs?: number[]; claimActivity?: string; landedRefs?: number[]; unmergedRefs?: number[]; mergedRefsUnknown?: boolean }[];
         inFlight: { issue: number; prs: number[]; claimActivity?: string }[];
@@ -2449,6 +2451,131 @@ describe('fleet supply work', () => {
         expect(await cmdFleetSupplyWork(args)).toBe(2);
       }
       for (const call of err.mock.calls) expect(call[0]).toContain('--skip');
+    });
+
+    it('limits the page to issues carrying the good first issue label with --good-first', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // --good-first keeps only issue candidates carrying the maintainer's
+        // starter mark: unlabeled and other-label issues drop, and roadmap/
+        // TODO suggestions carry no tracker labels so they drop too. The
+        // label match is the same case-insensitive trimmed one the ranking
+        // promotion uses, so 'Good First Issue' keeps identically.
+        const labeled = (n: number, title: string, labels?: string[]) => ({
+          title, source: `GitHub issue #${n}`, dataClass: 'public' as const, labels,
+          guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+        });
+        const mergedReads: number[] = [];
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            labeled(11, 'Plain issue work'),
+            labeled(12, 'Starter issue work', ['good first issue']),
+            labeled(13, 'Cased starter work', [' Good First Issue ']),
+            labeled(14, 'Help wanted work', ['help wanted']),
+          ],
+          readMergedRefs: async (issue: number) => { mergedReads.push(issue); return { refs: [], truncated: false }; },
+        };
+        const { code, report } = await runContributor(['--contributor', '--good-first', '--json'], deps);
+        expect(code).toBe(0);
+        // The report echoes the filter so a --json consumer reads the page
+        // counts as the marked pool's, not the whole scan's.
+        expect(report.goodFirst).toBe(true);
+        // Only the two labeled issues survive — ranked starter work first —
+        // and every page field describes the filtered pool.
+        expect(report.available).toBe(2);
+        expect(report.emitted).toBe(2);
+        expect(report.items.map(i => i.ref)).toEqual(['GitHub issue #12', 'GitHub issue #13']);
+        expect(report.items.every(i => i.goodFirstIssue === true)).toBe(true);
+        // The source counts stay the unfiltered scan's — they report what
+        // each reader found; `available` is where the filter's effect shows.
+        expect(report.sources.issues).toMatchObject({ status: 'ok', count: 4 });
+        expect(report.sources.roadmap).toMatchObject({ count: 1 });
+        expect(report.sources.todos).toMatchObject({ count: 1 });
+        // The per-issue timeline reads scope to the filtered pool: the two
+        // dropped issues never pay a merged-reference read, and the timelines
+        // source counts only the reads that ran.
+        expect([...mergedReads].sort((a, b) => a - b)).toEqual([12, 13]);
+        expect(report.sources.timelines).toMatchObject({ status: 'ok', count: 2 });
+        expect(report.requested).toBe(20);
+        expect(report.gap).toBe(18);
+        // Pagination windows the same filtered ranking: --n bounds the page
+        // and --skip reads the next window of the marked pool only.
+        const first = await runContributor(['--contributor', '--good-first', '--n', '1', '--json'], deps);
+        expect(first.code).toBe(0);
+        expect(first.report.items.map(i => i.ref)).toEqual(['GitHub issue #12']);
+        expect(first.report.nextSkip).toBe(1);
+        const second = await runContributor(['--contributor', '--good-first', '--n', '1', '--skip', '1', '--json'], deps);
+        expect(second.code).toBe(0);
+        expect(second.report.items.map(i => i.ref)).toEqual(['GitHub issue #13']);
+        expect(second.report).not.toHaveProperty('nextSkip');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('names the good-first narrowing in text mode and answers an empty filter honestly', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // The unfiltered report makes no filter claim: goodFirst stays absent
+        // so a --json consumer never reads the page counts as a filtered
+        // pool's.
+        const { report } = await runContributor(['--contributor', '--json'], contributorDeps(root));
+        expect(report).not.toHaveProperty('goodFirst');
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [{
+            title: 'Starter issue work', source: 'GitHub issue #12', dataClass: 'public' as const,
+            labels: ['good first issue'],
+            guidance: 'Reference "Fixes #12" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+          }],
+        };
+        // A filtered page names the narrowing once beside the page summary:
+        // "found N of M available" alone would read as the whole scan's
+        // supply, so the note says how much of the scan the mark kept.
+        expect(await cmdFleetSupplyWork(['--contributor', '--good-first'], deps)).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain("'good first issue' label only — 1 of 3 scanned items carry the maintainer's starter mark");
+        expect(text).toContain('found 1 of 1 available');
+        // When the scan holds supply but no issue carries the mark — or only
+        // roadmap/TODO suggestions, which never do — the empty answer names
+        // the filter instead of leaving "found 0 of 0" silent.
+        out.length = 0;
+        expect(await cmdFleetSupplyWork(['--contributor', '--good-first'], {
+          ...deps,
+          readIssues: async () => [{
+            title: 'Plain issue work', source: 'GitHub issue #11', dataClass: 'public' as const,
+            guidance: 'Reference "Fixes #11" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+          }],
+        })).toBe(0);
+        const empty = out.join('\n');
+        expect(empty).toContain("'good first issue' label only — 0 of 3 scanned items");
+        expect(empty).toContain("the 'good first issue' filter kept none of the scanned supply");
+        // The unfiltered text run makes no filter claim either.
+        out.length = 0;
+        expect(await cmdFleetSupplyWork(['--contributor'], contributorDeps(root))).toBe(0);
+        expect(out.join('\n')).not.toContain('good first issue');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('refuses --good-first without --contributor before any source read', async () => {
+      // --good-first narrows only the --contributor ranked list; the --lane
+      // suggestion path and a bare batch count have no label-filtered pool,
+      // so the flag is refused rather than silently ignored — the same
+      // fail-loud contract --skip follows. All of these fail before any
+      // source read, so no deps are needed.
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      for (const args of [
+        ['--good-first', '--json'],
+        ['--lane', 'codex-personal', '--n', '5', '--good-first', '--json'],
+        ['--n', '5', '--good-first', '--json'],
+        ['--contributor', '--lane', 'codex-personal', '--good-first', '--json'],
+        ['--good-first=x', '--contributor', '--json'],
+        ['--good-first', '--good-first', '--contributor', '--json'],
+      ]) {
+        expect(await cmdFleetSupplyWork(args)).toBe(2);
+      }
+      for (const call of err.mock.calls) expect(call[0]).toContain('--good-first');
     });
 
     it('names the mode flag an orphaned --n needs rather than a lane-id error', async () => {
