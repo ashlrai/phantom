@@ -817,6 +817,7 @@
 /test/improve-measure-sync.test.ts @masonwyatt23
 /test/improve-memory-backlog.test.ts @masonwyatt23
 /test/improve-merge-bisect-backlog.test.ts @masonwyatt23
+/test/improve-merge-queue-block-backlog.test.ts @masonwyatt23
 /test/improve-merged-per-day-backlog.test.ts @masonwyatt23
 /test/improve-metrics-producer-pass-backlog.test.ts @masonwyatt23
 /test/improve-metrics-producer-pass-journal.test.ts @masonwyatt23
