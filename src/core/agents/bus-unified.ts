@@ -1792,6 +1792,31 @@ export function formatBusWakes(page: { wakes: readonly AgentWakeRow[]; matched: 
   ];
 }
 
+/**
+ * The human lines every addressed-inbox page renders — one line per
+ * message (`<cursor> <priority> <kind|#channel> <id> from <sender>` plus
+ * the same held/holder and job feed-state suffixes the reads annotate),
+ * the matched/shown/omitted honest-truncation count, the damaged-row
+ * notice and the `nextCursor` resume line — shared by `phm agents bus
+ * inbox` and `phm fleet agent-inbox` so the two spellings can never
+ * disagree on a row's text. `nextCursor` is the caller's honest resume
+ * point (`busPageResumeCursor`), never the raw store-end cursor a
+ * `matched` scan leaves on the page. Only ok pages carry rows; a refused
+ * page never reaches this renderer.
+ */
+export function formatBusInboxPage(page: { messages: readonly InboxMessage[];
+  matched?: number; omitted?: number; skipped?: number }, nextCursor: number): string[] {
+  return [
+    ...page.messages.map(m => `${m.cursor} ${m.priority} ${m.kind === 'channel' ? `#${m.channel}` : m.kind} ${m.envelope.id} from ${m.fromAgent ?? m.envelope.from}` +
+      (m.held === undefined ? '' : ` held=${m.held === null ? 'unknown' : m.held ? 'yes' : 'no'}` +
+        (m.holder ? ` holder=${m.holder}` : '')) +
+      (m.job === undefined ? '' : ` ${busInboxJobMarker(m.job)}`)),
+    ...(page.matched === undefined ? [] : [`matched ${page.matched} shown ${page.messages.length} omitted ${page.omitted ?? 0}`]),
+    ...((page.skipped ?? 0) > 0 ? [`Skipped ${page.skipped} damaged bus record${page.skipped === 1 ? '' : 's'}.`] : []),
+    `nextCursor ${nextCursor}`,
+  ];
+}
+
 /** A ref that resolves to no identity may still name a routing label: wake
  *  `to` values are the literal labels hints were queued under — the
  *  claim-holder fan-out writes the raw coordination owner label, which need

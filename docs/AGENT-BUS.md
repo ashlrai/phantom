@@ -1349,7 +1349,17 @@ filter as its MCP counterpart and `matched` as a JSON boolean — under the
 identical `readAgentInbox` validation, so an MCP-connected agent reads its
 addressed mail, channel posts, handoffs and live hold/job annotations
 without shelling out to `phm`; it accepts no caller root or path and
-passes a refused or unavailable page through untouched.
+passes a refused or unavailable page through untouched. `phm fleet
+agent-inbox [<agent>]` serves the same read on the fleet CLI — the agent
+operand optional with the same `PHM_AGENT_ID` fallback, `--root`
+retargeting the bus store root — with every inbox flag keeping the
+identical CLI-side usage-error vs core-`invalid` split the agents
+spelling keeps and the same human lines (`matched`/`omitted`/`skipped`
+counts and the honest `nextCursor` resume point) printed through one
+shared renderer, so the two spellings can never disagree on a row;
+`fleet inbox` stays the coordination message/proposal read and
+`fleet bus-follow` the timed raw-store stream — this is the one-shot
+addressed page an agent polls between follows.
 `--frame <cli>` prints the page as one bounded block marked untrusted
 data, the same for every CLI: each line summarizes the body — `note`,
 `context` and `worker-handoff` carry their message text, while typed

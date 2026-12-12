@@ -1010,7 +1010,7 @@ export function agentDocsText(): string {
   lines.push('fleet-wide pending digest (`phm bus board pending`/`fleet_bus_board`)');
   lines.push('over MCP; read-only, the same filters and honest source/counts.');
   lines.push('Agent bus inbox: ashlr_agent_bus_inbox — one agent\'s addressed bus');
-  lines.push('inbox (`phm agents bus inbox`/`fleet_agent_inbox`) over MCP; read-only,');
+  lines.push('inbox (`phm agents bus inbox`/`phm fleet agent-inbox`/`fleet_agent_inbox`) over MCP; read-only,');
   lines.push('the same filters and honest matched/omitted counts.');
   lines.push('Agent bus follow: ashlr_agent_bus_follow — the bounded addressed-');
   lines.push('inbox watch (`phm agents bus follow`/`fleet_agent_follow`) over MCP;');

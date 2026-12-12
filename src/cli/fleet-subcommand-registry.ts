@@ -5,6 +5,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'activity': () => import('./fleet-activity.js'),
   'adapter-contract': () => import('./fleet-adapter-contract.js'),
   'admission': () => import('./fleet-admission.js'),
+  'agent-inbox': () => import('./fleet-agent-inbox.js'),
   'agent-profiles': () => import('./fleet-agent-profiles.js'),
   'api-pools': () => import('./fleet-api-pools.js'),
   'app': () => import('./fleet-app.js'),
