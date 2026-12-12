@@ -5713,3 +5713,50 @@ same comparison by hand. Each record's `lane_stats` entries also
 carry `ci_wall_known`/`ci_wall_s_mean` for every policy, so the
 per-lane CI-wall evidence rides the journal whatever pick the
 record names.
+
+A twenty-seventh registered policy, `batch-retry-rate`, ranks the
+same eligible candidates by the recorded batch-member requeue
+share over each lane's cohort outcomes in this (repo,
+work_class) — the `batcher.RETRY` words (`failed`, `deferred`,
+`unreported`) over every outcome carrying a recorded
+`task_outcome` word, the jobs-ledger `task_outcome` event row's
+`outcome` field in dispatchd's closed `batcher.OUTCOMES`
+vocabulary (`done`/`skipped`/`failed`/`deferred`/`unreported`)
+the outcome fold validates once per job. This is the
+batched-work non-delivery signal merge rate, launch churn and
+the wait family structurally cannot see: a member session that
+reported `done` whose publish later failed reads a clean outcome
+everywhere else, while its batch siblings that reported `failed`,
+`deferred` or `unreported` burned a full session each and
+returned to the queue — the same words `batch-area-outcomes`
+and `batch-cohort-backlog` already fold as advisory context;
+nothing routes on them per lane. Only batch members carry
+`task_outcome` — solo jobs record no word and contribute
+nothing, so the rate is honestly absent on lanes whose retained
+cohort ran no evidenced batch members. The tally runs over every
+member outcome like the sibling evidence fields — held merges,
+resolved failures and in-flight claims all count, because the
+word is the session's recorded verdict regardless of the job's
+merge resolution — and a member whose retained window recorded
+no word contributes nothing, never a guessed delivered or
+retried session. The rate is correlational cohort evidence,
+never a causal claim: it reflects per-lane model, prompt and
+batch-composition differences as much as lane choice, a
+repo-wide batch stall or dispatch outage hits every lane alike,
+and members whose evidence aged out of the retained tail shrink
+the denominator rather than guess. A lane is evidenced only
+when at least `minSupport` (3) of its cohort outcomes carried a
+recorded `task_outcome` word; lanes below that bar stay
+unranked, and the policy reports `insufficient_support`
+(`no_batch_retry_evidence`) when no eligible lane reaches the
+bar, never a guessed pick. The lowest recorded rate wins, live
+keeps ties, and a disagreement means an evidenced lane strictly
+undercut the live lane's recorded requeues. Its evidence is the
+outcome fold the sync already reads, so `route-shadow-eval-sync`
+evaluates it beside `class-failure-avoidance` on every request —
+no separate journal — and `phm route shadow eval --policy
+batch-retry-rate` runs the same comparison by hand. Each
+record's `lane_stats` entries also carry
+`batch_retry_known`/`batch_retry_rate` for every policy, so the
+per-lane batch-retry evidence rides the journal whatever pick
+the record names.
