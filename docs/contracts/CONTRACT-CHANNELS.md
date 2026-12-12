@@ -51,18 +51,34 @@ mobile, desktop, page, cli.
 - `cli`, `desktop`, and `page` are built in — `add` writes nothing and reports
   the existing path. `mobile` points at the `~/.ashlr/verse-remote.json`
   gateway file; it is never written by this command.
+- `channels reply-state <request-id>` (and its `phm work state` alias) is the
+  one pre-reply state read: RECEIVED / ASSIGNED / RUNNING / BLOCKED / VERIFIED
+  computed from the bus inbox and claim records, never from message text. Its
+  verdict line interpolates agent-authored owner, claim, PR, head, tests,
+  artifact and dependency fields, so `--frame <cli>` (`claude`, `codex`,
+  `devin`, `cursor` or `grok`) prints the same read as one bounded block marked
+  untrusted under BEGIN/END UNTRUSTED CHANNEL REPLY STATE markers, with
+  `--json` carrying it as `framed` beside the full `ReplyState`.
 
 ## Slack bridge subcommands
 
 `phm channels slack` inspects and runs the agent-network Slack bridge; it is not
 one of `INBOUND_CHANNELS` and shares none of the `add` paths.
 
-- `slack status [--json]` parses `~/.ashlr/agent-network.toml` and
-  `~/.ashlr/comms.toml`, and reads the bounded `slack-bridge` journal under the
-  runs dir. It reports `phm_` reference names only, never a token value.
-- `slack map [--topic <t>] [--snapshot <file>] [--json]` is a dry run: the
-  topic/channel table, one topic's route, and the audience gates and send-policy
-  verdict for an operator-supplied `{conversation, members}` snapshot.
+- `slack status [--frame <cli>] [--json]` parses `~/.ashlr/agent-network.toml`
+  and `~/.ashlr/comms.toml`, and reads the bounded `slack-bridge` journal under
+  the runs dir. It reports `phm_` reference names only, never a token value.
+  `--frame <cli>` prints the same read as one bounded block marked untrusted
+  under BEGIN/END UNTRUSTED SLACK BRIDGE STATUS markers — mapping labels,
+  journal metadata and work-item status fields are unauthenticated data —
+  with `--json` carrying it as `framed` beside the full report.
+- `slack map [--topic <t>] [--snapshot <file>] [--frame <cli>] [--json]` is a
+  dry run: the topic/channel table, one topic's route, and the audience gates
+  and send-policy verdict for an operator-supplied `{conversation, members}`
+  snapshot. `--frame <cli>` prints the same read as one bounded block marked
+  untrusted under BEGIN/END UNTRUSTED SLACK BRIDGE MAP markers — mapping
+  labels and snapshot member fields are unauthenticated data — with `--json`
+  carrying it as `framed` beside the full report.
 - Neither verb opens a socket, calls a Slack API, reads or resolves a
   credential, or posts anything. Exit codes: 0 report, 1 input error, 2 usage.
 - `slack probe [--json]` authenticates the exact configured workspace/user/bot using host-injected credential references. Reports observation time without tokens.

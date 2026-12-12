@@ -19,15 +19,19 @@ import {
   CLAIM_DRIFT_FRAME_BEGIN, CLAIM_DRIFT_FRAME_END,
   NEEDS_YOU_FRAME_BEGIN, NEEDS_YOU_FRAME_END,
   BUS_STATUS_FRAME_BEGIN, BUS_STATUS_FRAME_END,
+  CHANNELS_REPLY_STATE_FRAME_BEGIN, CHANNELS_REPLY_STATE_FRAME_END,
   OUTBOUND_DRAFT_FRAME_BEGIN, OUTBOUND_DRAFT_FRAME_END,
   OWNER_THREAD_FRAME_BEGIN, OWNER_THREAD_FRAME_END, PEER_MAIL_FRAME_BEGIN, PEER_MAIL_FRAME_END,
   SESSION_HANDOFF_FRAME_BEGIN, SESSION_HANDOFF_FRAME_END,
+  SLACK_BRIDGE_MAP_FRAME_BEGIN, SLACK_BRIDGE_MAP_FRAME_END,
+  SLACK_BRIDGE_STATUS_FRAME_BEGIN, SLACK_BRIDGE_STATUS_FRAME_END,
   TEAMMATE_ROSTER_FRAME_BEGIN, TEAMMATE_ROSTER_FRAME_END,
   TEAMMATE_TEXTS_FRAME_BEGIN, TEAMMATE_TEXTS_FRAME_END,
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
   TRAIL_FRAME_BEGIN, TRAIL_FRAME_END,
   frameAgentChat, frameAgentMesh, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
-  frameBusStatus, frameCommsArchive, frameCommsBusRead, frameCommsDrafts, frameCommsInbox, frameCommsLeaderNetwork, frameCommsRequests, frameCommsRuns, frameFleetClaimDrift, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
+  frameBusStatus, frameChannelsReplyState, frameCommsArchive, frameCommsBusRead, frameCommsDrafts, frameCommsInbox, frameCommsLeaderNetwork, frameCommsRequests, frameCommsRuns, frameFleetClaimDrift, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
+  frameSlackBridgeMap, frameSlackBridgeStatus,
   frameFleetNeedsTriage, frameFleetWorkBoard, frameJobLog, frameLeaderInbox, frameMasonInboxRead, frameNeedsYouList,
   frameOutboundDraft, frameOutboundDraftList,
   frameOwnerThread, framePeerMail, framePhantomBot,
@@ -251,6 +255,15 @@ describe('bus frame UTF-8 byte budget', () => {
     ['trail-resume', TRAIL_FRAME_BEGIN, TRAIL_FRAME_END, (text: string) => frameTrailResume('codex', {
       status: 'ok', claim: trailClaimView(0, text), checkpoint: trailCheckpoint(text),
     })],
+    // The three channels frames render already-formatted display lines —
+    // reply-state evidence fields, slack status rows and the map report —
+    // so 200 injected rows give the same whole-frame shape.
+    ['channels-reply-state', CHANNELS_REPLY_STATE_FRAME_BEGIN, CHANNELS_REPLY_STATE_FRAME_END,
+      (text: string) => frameChannelsReplyState('codex', Array(200).fill(text))],
+    ['slack-bridge-status', SLACK_BRIDGE_STATUS_FRAME_BEGIN, SLACK_BRIDGE_STATUS_FRAME_END,
+      (text: string) => frameSlackBridgeStatus('codex', Array(200).fill(text))],
+    ['slack-bridge-map', SLACK_BRIDGE_MAP_FRAME_BEGIN, SLACK_BRIDGE_MAP_FRAME_END,
+      (text: string) => frameSlackBridgeMap('codex', Array(200).fill(text))],
   ] as const;
 
   function envelope(text: string): BusEnvelope {
