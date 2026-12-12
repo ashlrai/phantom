@@ -2600,7 +2600,13 @@ frames alike, while outcomes carrying no job frame nothing; the fencing
 token and lease fields are the acquirer's own coordination data and stay
 out of the block, and a `--frame` value outside the bus CLI set is a usage
 error. Exit 0 acquired,
-2 invalid, 1 otherwise. Claims still coordinate scope only — holding one
+2 invalid, 1 otherwise. `phm fleet work-claim --job <id> --lease-ms
+<1..3600000> [--key <claimKey>] [--owner <label>] [--id <opId>] [--root
+<abs>] [--frame <cli>] --json` serves the same claim on the fleet CLI —
+the same `claimBusWorkJob` call under the same flag grammar, owner
+default and exit codes, JSON-only output with `framed` carried beside the
+result when `--frame` resolves a job. Claims still coordinate scope only —
+holding one
 never permits a merge, a push, or spending.
 
 **Next-job claim.** `phm agents bus work claim-next [<agent>] --lease-ms
@@ -2716,7 +2722,14 @@ outcomes frame nothing, and a `--frame` value outside the bus CLI set is a
 usage error. Exit 0 on
 `acquired`/`empty`, 2 on invalid, 1
 otherwise — `capped` included, since the budget stop is not the proven dry
-well. Claims still coordinate scope only — holding one never permits
+well. `phm fleet work-claim-next [<agent>] --lease-ms <1..3600000>
+[--wait-ms <1..300000>] [--owner <label>] [<the same filter flags>]
+[--root <abs>] [--frame <cli>] --json` serves the same next-job claim on
+the fleet CLI — the same `claimNextBusWorkJob`/`waitClaimNextBusWorkJob`
+calls under the identical filter grammar, the positional agent and owner
+falling back to `PHM_AGENT_ID` the same way, SIGINT/SIGTERM answering
+`cancelled` inside the bounded wait, JSON-only output with `framed` beside
+the result. Claims still coordinate scope only — holding one never permits
 a merge, a push, or spending.
 
 **Per-agent work view.** `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--key <claimKey>] [--repo <owner/name>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>] [--provider <p>] [--tier <fast|mid|work|frontier>] [--diverged] [--no-seats] [--frame <cli>]` is the read-only
