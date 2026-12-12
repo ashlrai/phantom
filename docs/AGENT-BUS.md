@@ -738,6 +738,20 @@ resolves through to a CLI's next turn as data in a single block; `--json`
 carries it as `framed` beside the full projection, an empty registry frames
 its own `No identities registered.` line, and a read that cannot complete
 still answers its own status rather than an invented roster.
+`phm fleet identities` and `phm fleet identity [<ref>]` are the fleet-CLI
+spellings of the same two reads — `identities` runs the identical
+`readAgentRegistry` + `seatParticipants` join with the identical
+`--provider`/`--cli`/`--contains` grammar and usage-error-versus-`invalid`
+split, while `identity` runs the identical `busAgentView` card including
+the no-ref `PHM_AGENT_ID` self view (a `<ref>` failing the printable-label
+rule is a usage error on the fleet surface where the agents spelling
+reports `invalid`) — each keeping `--root <absolute>`, `--frame <cli>`
+under the same AGENT BUS IDENTITIES markers and `--json` carrying `framed`
+beside the full projection, so an agent confined to `phm fleet` learns the
+directory every other bus read's refs resolve through and resolves any one
+of them without shelling out to `phm agents`; both stay read-only and a
+missing registry, unreadable store or throwing seat read answers its own
+honest verdict, never an invented roster or card.
 `fleet_agent_identity` (the isolated fleet MCP tool) serves the
 same card for a required `agent` ref — the shared server has no per-caller
 `PHM_AGENT_ID`, so the no-ref self view never runs there — under the
