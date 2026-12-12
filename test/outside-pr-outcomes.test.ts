@@ -1078,6 +1078,19 @@ describe('cmdFleetOutsideOutcomes argument parsing', () => {
     }
   });
 
+  it('answers --json usage failures with the typed report envelope', async () => {
+    const calls: ListOutsidePrOutcomesOptions[] = [];
+    const logSpy = vi.mocked(console.log);
+    expect(await cmdFleetOutsideOutcomes(['--days=abc'], { list: stubList(calls) })).toBe(2);
+    expect(logSpy).not.toHaveBeenCalled();
+    expect(await cmdFleetOutsideOutcomes(['--days=abc', '--json'], { list: stubList(calls) })).toBe(2);
+    expect(JSON.parse(String(logSpy.mock.calls.at(-1)?.[0]))).toEqual({
+      schema: 'fleet.outside-outcomes.v1', readOnly: true,
+      error: 'Usage: phm fleet outside-outcomes [--days <n>] [--author <login>] [--agent <product|unattributed>] [--json]',
+    });
+    expect(calls).toEqual([]);
+  });
+
   it('keeps boolean flags bare: --json=1 and --help=x are usage errors', async () => {
     const calls: ListOutsidePrOutcomesOptions[] = [];
     expect(await cmdFleetOutsideOutcomes(['--json=1'], { list: stubList(calls) })).toBe(2);

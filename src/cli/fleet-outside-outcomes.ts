@@ -130,7 +130,13 @@ export async function cmdFleetOutsideOutcomes(
   deps: { list?: typeof listOutsidePrOutcomes } = {},
 ): Promise<number> {
   const parsed = parseArgs(args);
-  if (parsed === null) { console.error(usage); return 2; }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the unfed/lane-starve report family
+  // follows. The report envelope is the one the sibling read reports emit.
+  if (parsed === null) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.outside-outcomes.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage); return 2;
+  }
   if (parsed.help) { console.log(usage); return 0; }
   try {
     const report = await (deps.list ?? listOutsidePrOutcomes)({

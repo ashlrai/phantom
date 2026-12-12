@@ -106,8 +106,17 @@ describe('phm fleet queue-parked (read-only, --root only)', () => {
     for (const args of cases) {
       const result = await run(args);
       expect(result.code, JSON.stringify(args)).toBe(2);
-      expect(result.out, JSON.stringify(args)).toBe('');
       expect(result.err, JSON.stringify(args)).toContain('Usage: phm fleet queue-parked');
+      if (args.includes('--json')) {
+        // --json usage failures answer with the typed report envelope the
+        // unfed/lane-starve family emits, not prose alone on stderr.
+        expect(JSON.parse(result.out), JSON.stringify(args)).toEqual({
+          schema: 'fleet.queue-parked.v1', readOnly: true,
+          error: 'Usage: phm fleet queue-parked [--root <absolute>] [--json]',
+        });
+      } else {
+        expect(result.out, JSON.stringify(args)).toBe('');
+      }
     }
     expect((await run(['--help'])).code).toBe(0);
   });
