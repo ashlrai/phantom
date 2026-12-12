@@ -62,13 +62,15 @@ describe('fleet_bus_claims argument parsing', () => {
       contains: 'phantom', origin: 'resource', repo: 'AshlrAI/Phantom',
       since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
       job: 'RQ-9', jobs: true, diverged: true, result: 'complete',
-      provider: 'devin', status: 'running', tier: 'work', limit: 25,
+      provider: 'devin', status: 'running', tier: 'work',
+      announcer: 'agent:publisher', excludeAnnouncer: 'agent:other', limit: 25,
     })).toEqual({
       key: 'path:ashlrai/phantom:docs/**', owner: 'agent:worker', excludeOwner: 'agent:other',
       contains: 'phantom', origin: 'resource', repo: 'ashlrai/phantom',
       since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
       job: 'RQ-9', jobs: true, diverged: true, result: 'complete',
-      provider: 'devin', status: 'running', tier: 'work', limit: 25,
+      provider: 'devin', status: 'running', tier: 'work',
+      announcer: 'agent:publisher', excludeAnnouncer: 'agent:other', limit: 25,
     });
     expect(parseFleetBusClaimsArgs({ key: 'queue:RQ-1', owner: 'lane:executor', origin: 'message', jobs: false, limit: 1 }))
       .toEqual({ key: 'queue:RQ-1', owner: 'lane:executor', origin: 'message', jobs: false, limit: 1 });
@@ -98,6 +100,8 @@ describe('fleet_bus_claims argument parsing', () => {
       { provider: 'bogus' }, { provider: 'DEVIN' }, { provider: '' }, { provider: 5 }, { provider: null },
       { status: 'DONE' }, { status: 'bogus' }, { status: '' }, { status: 5 }, { status: null },
       { tier: 'bogus' }, { tier: 'WORK' }, { tier: '' }, { tier: 5 }, { tier: null },
+      { announcer: 'has space' }, { announcer: '' }, { announcer: 'x'.repeat(129) }, { announcer: 5 }, { announcer: null },
+      { excludeAnnouncer: 'has space' }, { excludeAnnouncer: '' }, { excludeAnnouncer: 'x'.repeat(129) }, { excludeAnnouncer: 5 }, { excludeAnnouncer: null },
       { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 1025 },
     ]) expect(parseFleetBusClaimsArgs(bad)).toBeNull();
   });
@@ -110,6 +114,12 @@ describe('fleet_bus_claims argument parsing', () => {
   it('accepts owner labels up to the claim store bound', () => {
     expect(parseFleetBusClaimsArgs({ owner: `a${'b'.repeat(200)}` })).toEqual({ owner: `a${'b'.repeat(200)}` });
     expect(parseFleetBusClaimsArgs({ owner: `a${'b'.repeat(256)}` })).toBeNull();
+  });
+
+  it('accepts announcer refs up to the feed routing-label bound', () => {
+    expect(parseFleetBusClaimsArgs({ announcer: `a${'b'.repeat(127)}` })).toEqual({ announcer: `a${'b'.repeat(127)}` });
+    expect(parseFleetBusClaimsArgs({ announcer: `a${'b'.repeat(128)}` })).toBeNull();
+    expect(parseFleetBusClaimsArgs({ excludeAnnouncer: `a${'b'.repeat(128)}` })).toBeNull();
   });
 });
 
@@ -128,7 +138,8 @@ describe('fleet_bus_claims reader', () => {
         contains: 'phantom', origin: 'resource', repo: 'ashlrai/phantom',
         since: 1_700_000_000_000, before: 1_900_000_000_000,
         job: 'RQ-9', jobs: true, diverged: true, result: 'failed',
-        provider: 'devin', status: 'running', tier: 'work', limit: 10 },
+        provider: 'devin', status: 'running', tier: 'work',
+        announcer: 'agent:publisher', excludeAnnouncer: 'agent:other', limit: 10 },
       { list },
     );
     expect(seen).toEqual([{
@@ -136,7 +147,8 @@ describe('fleet_bus_claims reader', () => {
       contains: 'phantom', origin: 'resource', repo: 'ashlrai/phantom',
       since: 1_700_000_000_000, before: 1_900_000_000_000,
       job: 'RQ-9', jobs: true, diverged: true, result: 'failed',
-      provider: 'devin', status: 'running', tier: 'work', limit: 10,
+      provider: 'devin', status: 'running', tier: 'work',
+      announcer: 'agent:publisher', excludeAnnouncer: 'agent:other', limit: 10,
     }]);
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
@@ -190,6 +202,8 @@ describe('fleet_bus_claims MCP tool', () => {
         provider: { type: 'string', enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'] },
         status: { type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled', 'blocked', 'done', 'failed', 'terminated'] },
         tier: { type: 'string', enum: ['fast', 'mid', 'work', 'frontier'] },
+        announcer: { type: 'string' },
+        excludeAnnouncer: { type: 'string' },
         limit: { type: 'integer', minimum: 1, maximum: 1024 },
       },
       additionalProperties: false,
@@ -203,6 +217,7 @@ describe('fleet_bus_claims MCP tool', () => {
     [{ since: 'bogus' }], [{ before: 5 }], [{ job: 'has space' }], [{ job: 5 }],
     [{ jobs: 'yes' }], [{ diverged: 'yes' }], [{ result: 'bogus' }], [{ result: 'DONE' }],
     [{ provider: 'bogus' }], [{ provider: 'DEVIN' }], [{ status: 'DONE' }], [{ tier: 'WORK' }],
+    [{ announcer: 'has space' }], [{ announcer: 'x'.repeat(129) }], [{ excludeAnnouncer: 'has space' }],
     [{ limit: 0 }], [{ limit: 1.5 }], [{ limit: '5' }], [{ limit: 1025 }],
     [{ extra: 1 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
@@ -226,14 +241,16 @@ describe('fleet_bus_claims MCP tool', () => {
       contains: 'phantom', origin: 'team', repo: 'AshlrAI/Phantom',
       since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
       job: 'RQ-9', jobs: true, diverged: true, result: 'admitted',
-      provider: 'devin', status: 'running', tier: 'work', limit: 7,
+      provider: 'devin', status: 'running', tier: 'work',
+      announcer: 'agent:publisher', excludeAnnouncer: 'agent:other', limit: 7,
     });
     expect(busClaims).toHaveBeenCalledWith({
       key: 'queue:RQ-9', owner: 'agent:worker', excludeOwner: 'agent:other',
       contains: 'phantom', origin: 'team', repo: 'ashlrai/phantom',
       since: 1_800_000_000_000,
       before: Date.parse('2026-06-01T00:00:00.000Z'), job: 'RQ-9', jobs: true, diverged: true, result: 'admitted',
-      provider: 'devin', status: 'running', tier: 'work', limit: 7,
+      provider: 'devin', status: 'running', tier: 'work',
+      announcer: 'agent:publisher', excludeAnnouncer: 'agent:other', limit: 7,
     });
     expect(parsed).toEqual(payload);
     expect((parsed.claims as unknown[]).length).toBe(1);

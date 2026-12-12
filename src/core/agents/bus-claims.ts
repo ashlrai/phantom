@@ -271,6 +271,67 @@ export interface BusClaimsListOptions {
    */
   tier?: WorkDispatch['tier'];
   /**
+   * When set, keep only live claims that block at least one feed job
+   * announced by this routing ref — the announcer-owner verdict
+   * `work feed --owner`, `work statuses --owner` and `work claim-next
+   * --announcer` apply through the same `busWorkFeedOwnerMatcher`
+   * identity-label rule, decided over the announced jobs the feed read
+   * already joins: "which live claims are still holding work agent X
+   * announced" is one read instead of a `work feed --owner` page followed
+   * by a `claim list --job` per hit. It composes conjunctively with `job`,
+   * `diverged`, `result`, `provider`, `status` and `tier`: each feed
+   * filter an independent "blocks at least one job in its set" predicate
+   * over the same `coordinationRowBlocks` overlap scope the others
+   * narrow. The same work-feed read serves `jobs`, `job`, `diverged`,
+   * `result`, `provider`, `status`, `tier`, `announcer` and
+   * `excludeAnnouncer`, so `feed` reports its state whenever any was
+   * requested; a feed that cannot complete while claims remain listed
+   * answers `unavailable` with `feed` carrying the feed's own state —
+   * the announcer set is as unknown as the named job's scope — and a
+   * claim table already empty keeps its proven-empty list. A feed that
+   * reads ok with no job announced by the ref leaves the list provably
+   * empty: nothing announced carries the announcer, so no claim can block
+   * one. The ok result's `announcerJobs` reports how many feed jobs the
+   * ref announced, so an empty page distinguishes "nothing announced by
+   * that agent" from "announced work no live claim blocks". Named
+   * `announcer`, not `owner`, because `owner`/`excludeOwner` already name
+   * the claim holder on this read — the same disambiguation
+   * `work claim-next --announcer` keeps against its lease `--owner`. The
+   * value takes the feed routing-label bound `work claim-next
+   * --announcer` and the feed `--owner` filter share; anything else
+   * answers `invalid`.
+   */
+  announcer?: string;
+  /**
+   * When set, keep only live claims that block at least one feed job
+   * announced by a ref OTHER than this one — the negative counterpart of
+   * `announcer`, the same `busWorkFeedOwnerMatcher` identity-label rule
+   * applied inverted exactly as the feed `--exclude-owner` filter
+   * inverts `ownerMatch`: "which live claims hold work agent X did NOT
+   * announce" is one filtered read, so an agent auditing stale holds can
+   * exclude its own announcements and see only the work others posted.
+   * It composes conjunctively with `announcer` and every other feed
+   * filter: each is an independent "blocks at least one job in its set"
+   * predicate over the same `coordinationRowBlocks` overlap scope, so a
+   * claim blocking both an X-announced and a non-X-announced job lists
+   * under both. The same work-feed read serves `jobs`, `job`, `diverged`,
+   * `result`, `provider`, `status`, `tier`, `announcer` and
+   * `excludeAnnouncer`, so `feed` reports its state whenever any was
+   * requested; a feed that cannot complete while claims remain listed
+   * answers `unavailable` with `feed` carrying the feed's own state — the
+   * excluded-announcer set is as unknown as the named job's scope — and a
+   * claim table already empty keeps its proven-empty list. A feed that
+   * reads ok with every job announced by the ref leaves the list provably
+   * empty: no announced job sits outside the exclusion, so no claim can
+   * block one. The ok result's `excludeAnnouncerJobs` reports how many
+   * feed jobs the ref did NOT announce, so an empty page distinguishes
+   * "everything announced was theirs" from "others' announced work no
+   * live claim blocks". The value takes the feed routing-label bound
+   * `work claim-next --exclude-announcer` and the feed `--exclude-owner`
+   * filter share; anything else answers `invalid`.
+   */
+  excludeAnnouncer?: string;
+  /**
    * When set, keep only the first `limit` claims of the filtered list in the
    * store's own order — the same page bound every other bus list read's
    * `--limit` applies. `matched` then reports the filtered total before the
@@ -533,7 +594,11 @@ export type BusClaimsListResult =
       /** How many feed jobs sit in the `status` status — present only when `status` was given and the feed read completed ok, so an empty page distinguishes "nothing announced in that state" from "work in that state no live claim blocks". */
       statusJobs?: number;
       /** How many feed jobs declared the `tier` dispatch tier — present only when `tier` was given and the feed read completed ok, so an empty page distinguishes "nothing announced at that tier" from "tier-declared work no live claim blocks". */
-      tierJobs?: number }
+      tierJobs?: number;
+      /** How many feed jobs the `announcer` ref announced — present only when `announcer` was given and the feed read completed ok, so an empty page distinguishes "nothing announced by that agent" from "announced work no live claim blocks". */
+      announcerJobs?: number;
+      /** How many feed jobs the `excludeAnnouncer` ref did NOT announce — present only when `excludeAnnouncer` was given and the feed read completed ok, so an empty page distinguishes "everything announced was theirs" from "others' announced work no live claim blocks". */
+      excludeAnnouncerJobs?: number }
   | { status: 'invalid' | 'unavailable'; asOf: string; feed?: BusClaimsFeedState; feedSkipped?: number };
 
 const OWNER_LABEL = /^[\x21-\x7e]{1,256}$/;
@@ -598,6 +663,10 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
   if (status !== undefined && !(WORK_STATUSES as readonly string[]).includes(status)) return { status: 'invalid', asOf };
   const tier = options.tier;
   if (tier !== undefined && !(WORK_TIERS as readonly string[]).includes(tier)) return { status: 'invalid', asOf };
+  const announcer = options.announcer;
+  if (announcer !== undefined && !JOB_LABEL.test(announcer)) return { status: 'invalid', asOf };
+  const excludeAnnouncer = options.excludeAnnouncer;
+  if (excludeAnnouncer !== undefined && !JOB_LABEL.test(excludeAnnouncer)) return { status: 'invalid', asOf };
   const since = options.since;
   if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) return { status: 'invalid', asOf };
   const before = options.before;
@@ -661,10 +730,23 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
   let providerJobs: number | undefined;
   let statusJobs: number | undefined;
   let tierJobs: number | undefined;
+  let announcerJobs: number | undefined;
+  let excludeAnnouncerJobs: number | undefined;
   let filtered = claims;
   let feedJobs: BusWorkFeedJob[] | undefined;
+  // The announcer filters decide on each feed job's `owner` label through
+  // the same `busWorkFeedOwnerMatcher` identity-label rule `work feed
+  // --owner`/`--exclude-owner` and `work claim-next --announcer`/
+  // `--exclude-announcer` apply — a ref resolving through the registry
+  // matches every label of that identity, an unresolvable ref or unreadable
+  // registry keeps exact-label matching, so unknown identity state never
+  // widens the filter. `excludeAnnouncerMatch` is applied inverted below,
+  // the same `!excludeOwnerMatch(job.owner)` the feed view keeps.
+  const announcerMatch = announcer === undefined ? undefined : busWorkFeedOwnerMatcher(announcer, { root: options.root });
+  const excludeAnnouncerMatch = excludeAnnouncer === undefined ? undefined : busWorkFeedOwnerMatcher(excludeAnnouncer, { root: options.root });
   if (options.jobs === true || job !== undefined || options.diverged === true || resultOutcome !== undefined ||
-    provider !== undefined || status !== undefined || tier !== undefined) {
+    provider !== undefined || status !== undefined || tier !== undefined ||
+    announcer !== undefined || excludeAnnouncer !== undefined) {
     let result: ReturnType<typeof readBusWorkFeed>;
     try { result = readBusWorkFeed({ root: options.root, now: () => now }); }
     catch { result = { status: 'unavailable', asOf }; }
@@ -829,6 +911,66 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
         }
       }
     }
+    if (announcer !== undefined) {
+      if (result.status !== 'ok') {
+        // The announcer set is as unknown as the named job's scope — the
+        // list cannot be proven, so it answers unavailable while claims
+        // remain; a claim table already empty keeps its proven-empty list.
+        if (filtered.length > 0) return { status: 'unavailable', asOf, feed,
+          ...(feedSkipped === undefined ? {} : { feedSkipped }) };
+      } else {
+        // Every claim key a job the announcer ref announced declared is the
+        // overlap scope — the same coordinationRowBlocks verdict `job`
+        // applies per job, unioned across the matching set. The match reads
+        // each job's `owner` label through the `busWorkFeedOwnerMatcher`
+        // identity-label rule — the same evidence `work feed --owner` and
+        // `work claim-next --announcer` filter on.
+        const announcerKeys = new Set<string>();
+        announcerJobs = 0;
+        for (const entry of result.jobs) {
+          if (announcerMatch === undefined || !announcerMatch(entry.owner)) continue;
+          announcerJobs += 1;
+          for (const claimKey of entry.claimKeys) announcerKeys.add(claimKey);
+        }
+        if (announcerKeys.size > 0) {
+          const keys = [...announcerKeys];
+          filtered = filtered.filter(row => keys.some(claimKey => coordinationRowBlocks(row, claimKey)));
+        } else {
+          filtered = [];
+        }
+      }
+    }
+    if (excludeAnnouncer !== undefined) {
+      if (result.status !== 'ok') {
+        // The excluded-announcer set is as unknown as the named job's
+        // scope — the list cannot be proven, so it answers unavailable
+        // while claims remain; a claim table already empty keeps its
+        // proven-empty list.
+        if (filtered.length > 0) return { status: 'unavailable', asOf, feed,
+          ...(feedSkipped === undefined ? {} : { feedSkipped }) };
+      } else {
+        // Every claim key a job announced by a ref OTHER than the excluded
+        // one declared is the overlap scope — the same coordinationRowBlocks
+        // verdict `job` applies per job, unioned across the matching set.
+        // The match reads each job's `owner` label through the same
+        // `busWorkFeedOwnerMatcher` identity-label rule applied inverted —
+        // the same evidence `work feed --exclude-owner` and
+        // `work claim-next --exclude-announcer` filter on.
+        const excludeAnnouncerKeys = new Set<string>();
+        excludeAnnouncerJobs = 0;
+        for (const entry of result.jobs) {
+          if (excludeAnnouncerMatch === undefined || excludeAnnouncerMatch(entry.owner)) continue;
+          excludeAnnouncerJobs += 1;
+          for (const claimKey of entry.claimKeys) excludeAnnouncerKeys.add(claimKey);
+        }
+        if (excludeAnnouncerKeys.size > 0) {
+          const keys = [...excludeAnnouncerKeys];
+          filtered = filtered.filter(row => keys.some(claimKey => coordinationRowBlocks(row, claimKey)));
+        } else {
+          filtered = [];
+        }
+      }
+    }
   }
   let annotated: BusClaimsListClaim[] = filtered;
   if (options.jobs === true && feedJobs !== undefined) {
@@ -856,7 +998,9 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
     ...(resultJobs === undefined ? {} : { resultJobs }),
     ...(providerJobs === undefined ? {} : { providerJobs }),
     ...(statusJobs === undefined ? {} : { statusJobs }),
-    ...(tierJobs === undefined ? {} : { tierJobs }) };
+    ...(tierJobs === undefined ? {} : { tierJobs }),
+    ...(announcerJobs === undefined ? {} : { announcerJobs }),
+    ...(excludeAnnouncerJobs === undefined ? {} : { excludeAnnouncerJobs }) };
 }
 
 // ─── Job-level claims ───────────────────────────────────────────────

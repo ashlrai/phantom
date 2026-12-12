@@ -67,7 +67,7 @@ ashlr agents bus adapters
 ashlr agents bus claim acquire --key <claimKey> --lease-ms <1..3600000> [--owner <label>] [--id <opId>]
 ashlr agents bus claim renew --key <claimKey> --token <64hex> --lease-ms <1..3600000>
 ashlr agents bus claim release --key <claimKey> --token <64hex> --outcome released|completed
-ashlr agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--diverged] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--provider <p>] [--status <${WORK_STATUSES.join('|')}>] [--tier <${WORK_TIERS.join('|')}>] [--limit <1-${BUS_CLAIMS_LIST_LIMIT_MAX}>] [--frame <cli>]
+ashlr agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--diverged] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--provider <p>] [--status <${WORK_STATUSES.join('|')}>] [--tier <${WORK_TIERS.join('|')}>] [--announcer <agent>] [--exclude-announcer <agent>] [--limit <1-${BUS_CLAIMS_LIST_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus claim message acquire --id <envelope-id> --lease-ms <1..3600000> [--owner <label>]
 ashlr agents bus claim message renew|release|complete --id <envelope-id> --token <64hex>
 ashlr agents bus work post --job <id> --title <text> --repo <owner/name> [--claim <key>]... [--to <label>]
@@ -647,7 +647,19 @@ frontier-tier work" is one filtered read instead of a work feed page
 followed by a claim list --job per hit; the ok result's providerJobs,
 statusJobs and tierJobs count the matching feed jobs so an empty page
 distinguishes "nothing announced with that attribute" from "matching
-work no live claim blocks".
+work no live claim blocks". --announcer and --exclude-announcer keep
+only the live claims blocking at least one feed job announced by (or by
+anyone other than) that routing ref — the same busWorkFeedOwnerMatcher
+identity-label resolution work feed --owner/--exclude-owner and work
+claim-next --announcer/--exclude-announcer apply, named announcer rather
+than owner because --owner/--exclude-owner already name the claim holder
+on this read — each an independent "blocks at least one job in its set"
+scope composing conjunctively with the other feed filters over the same
+feed read, so "which live claims are still holding work agent X announced"
+or "which hold work X did not announce" is one filtered read; the ok
+result's announcerJobs and excludeAnnouncerJobs count the matching feed
+jobs so an empty page distinguishes "nothing announced by/for that ref"
+from "matching work no live claim blocks".
 --limit <1..1024> pages the filtered list in the store's own order and
 reports matched (the filtered total before the slice) and omitted (the
 claims beyond the shown page) — the same honest-truncation pair work
@@ -3049,9 +3061,10 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           provider: providerRaw as WorkJob['provider'] | undefined,
           status: jobStatus as WorkJob['status'] | undefined,
           tier: tier as WorkDispatch['tier'] | undefined,
+          announcer: one('--announcer'), excludeAnnouncer: one('--exclude-announcer'),
           ...(limit === undefined ? {} : { limit }) });
         if (result.status === 'invalid') {
-          out(json ? JSON.stringify(result) : 'invalid: --key must be a v2 claim key (repo:, path:, queue: or pr:); --owner and --exclude-owner must be printable labels; --origin must be resource, message, team or board; --repo must be an owner/name repo slug; --contains must be non-empty text of at most 512 characters; --job must be a printable routing label of 1-128 characters; --result must be one of reserved, admitted, complete, failed; --provider must be one of grokbot, openai-dot, codex-cmp, codex-personal, devin, cursor-cloud, claude, glm, stacksync, local; --status must be one of queued, running, idle, rescheduled, blocked, done, failed, terminated; --tier must be one of fast, mid, work, frontier; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to 1024');
+          out(json ? JSON.stringify(result) : 'invalid: --key must be a v2 claim key (repo:, path:, queue: or pr:); --owner, --exclude-owner, --announcer and --exclude-announcer must be printable labels; --origin must be resource, message, team or board; --repo must be an owner/name repo slug; --contains must be non-empty text of at most 512 characters; --job must be a printable routing label of 1-128 characters; --result must be one of reserved, admitted, complete, failed; --provider must be one of grokbot, openai-dot, codex-cmp, codex-personal, devin, cursor-cloud, claude, glm, stacksync, local; --status must be one of queued, running, idle, rescheduled, blocked, done, failed, terminated; --tier must be one of fast, mid, work, frontier; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to 1024');
           return 2;
         }
         if (result.status !== 'ok') {
@@ -3073,6 +3086,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         const providerNote = result.providerJobs === undefined ? '' : ` providerJobs=${result.providerJobs}`;
         const statusNote = result.statusJobs === undefined ? '' : ` statusJobs=${result.statusJobs}`;
         const tierNote = result.tierJobs === undefined ? '' : ` tierJobs=${result.tierJobs}`;
+        const announcerNote = result.announcerJobs === undefined ? '' : ` announcerJobs=${result.announcerJobs}`;
+        const excludeAnnouncerNote = result.excludeAnnouncerJobs === undefined ? '' : ` excludeAnnouncerJobs=${result.excludeAnnouncerJobs}`;
         // --limit pages the filtered list: matched is the true filtered total
         // before the slice and omitted the claims beyond the shown page — the
         // same honest-truncation pair work feed --limit reports, so a cut
@@ -3086,7 +3101,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
             const blocked = row.jobs ?? [];
             return `${base} jobs=${blocked.length === 0 ? 'none' : blocked.map(claimJobLabel).join(',')}`;
           }),
-          `claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${feedNote}${feedSkippedNote}${jobNote}${divergedNote}${resultNote}${providerNote}${statusNote}${tierNote}${pageNote} as-of=${result.asOf}`,
+          `claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${feedNote}${feedSkippedNote}${jobNote}${divergedNote}${resultNote}${providerNote}${statusNote}${tierNote}${announcerNote}${excludeAnnouncerNote}${pageNote} as-of=${result.asOf}`,
         ];
         const framed = frame === undefined ? undefined : frameBusClaims(frame as BusCli, lines);
         out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed }) : framed ?? lines.join('\n'));

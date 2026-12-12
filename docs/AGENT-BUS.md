@@ -5382,7 +5382,7 @@ from now and may not exceed the acquired length. `phm agents bus claim
 acquire|renew|release` runs the same core path locally with `--key`,
 `--lease-ms`, `--owner` (defaults to `PHM_AGENT_ID`), `--token`, `--outcome`
 and optional `--id`; exit 0 on success, 2 on invalid arguments, 1 otherwise.
-`phm agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--diverged] [--result <reserved|admitted|complete|failed>] [--provider <p>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>] [--tier <fast|mid|work|frontier>] [--limit <1..1024>] [--frame <cli>]` is
+`phm agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--diverged] [--result <reserved|admitted|complete|failed>] [--provider <p>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--limit <1..1024>] [--frame <cli>]` is
 the read
 side: it prints the live coordination claims (owner, origin, lease end, source
 id — never tokens) across every origin, narrowed by `--key` to those that
@@ -5493,7 +5493,20 @@ or frontier-tier work" is one filtered read instead of a `work feed`
 page followed by a `claim list --job` per hit; the ok result's
 `providerJobs`, `statusJobs` and `tierJobs` count the matching feed jobs
 so an empty page distinguishes "nothing announced with that attribute"
-from "matching work no live claim blocks". A missing
+from "matching work no live claim blocks". `--announcer` and
+`--exclude-announcer` keep only the live claims that block at least one
+feed job announced by (or by any ref other than) that routing ref — the
+same `busWorkFeedOwnerMatcher` identity-label resolution `work feed
+--owner`/`--exclude-owner` and `work claim-next --announcer`/
+`--exclude-announcer` apply, named `announcer` rather than `owner`
+because `--owner`/`--exclude-owner` already name the claim holder on this
+read — each an independent "blocks at least one job in its set" scope
+composing conjunctively with the other feed filters over the same feed
+read, so "which live claims are still holding work agent X announced" or
+"which hold work X did not announce" is one filtered read; the ok
+result's `announcerJobs` and `excludeAnnouncerJobs` count the matching
+feed jobs so an empty page distinguishes "nothing announced by/for that
+ref" from "matching work no live claim blocks". A missing
 table
 reads as a verified-empty list; an unreadable one stays `unavailable`, never
 zero. With `--jobs` each claim also names the announced work-feed jobs its

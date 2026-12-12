@@ -5658,13 +5658,13 @@ key or a recorded team `repo` target equal case-insensitively — `queue:`,
 `board:` and repo-less rows never match, the same "unknown stays out"
 rule every bus `--repo` read applies.
 `listBusClaims(BusClaimsListOptions)` (`root?`, `now?`, `key?`, `owner?`,
-`excludeOwner?`, `contains?`, `since?`, `before?`, `origin?`, `repo?`, `job?`, `jobs?`, `diverged?`, `result?`, `provider?`, `status?`, `tier?`, `limit?`) is the
+`excludeOwner?`, `contains?`, `since?`, `before?`, `origin?`, `repo?`, `job?`, `jobs?`, `diverged?`, `result?`, `provider?`, `status?`, `tier?`, `announcer?`, `excludeAnnouncer?`, `limit?`) is the
 read-side companion: it returns the live coordination claims as
 `CoordinationView` rows (fencing tokens never leave the store) with `source`
 of `missing` (verified empty), `available` or `unavailable` (holds unknown,
 not free), plus `asOf`. A malformed `key`, `owner`, `excludeOwner`,
 `contains`, `origin`, `repo`, `job`, `since`, `before`, `result`,
-`provider`, `status`, `tier` or `limit` answers
+`provider`, `status`, `tier`, `announcer`, `excludeAnnouncer` or `limit` answers
 `invalid`; a set
 `key` narrows the list through the same `coordinationRowBlocks` overlap rule
 an acquire applies, previewing the claims that would block it. A set `owner`
@@ -5755,13 +5755,31 @@ least one feed job whose `work.post` announcement declared that one
 no tier and never matches, the same "unknown stays out" rule the feed
 keeps — narrowed the same way, composing conjunctively with `job`,
 `diverged`, `result`, `provider` and `status`; the ok result's
-`tierJobs` counts how many feed jobs declared the tier. Each attribute
-filter is an independent "blocks at least one job in its set" scope —
+`tierJobs` counts how many feed jobs declared the tier. A set
+`announcer` keeps only the live claims that block at least one feed job
+announced by that routing ref — the job's `owner` label matched through
+the same `busWorkFeedOwnerMatcher` identity-label rule `work feed
+--owner`/`--exclude-owner` and `work claim-next --announcer`/
+`--exclude-announcer` apply, a ref resolving through the registry
+matching every label of that identity and an unresolvable ref or
+unreadable registry keeping exact-label matching — narrowed through the
+same `coordinationRowBlocks` overlap over every claim key every matching
+job's `work.post` announcement declared, composing conjunctively with
+`job`, `diverged`, `result`, `provider`, `status` and `tier`; named
+`announcer`, not `owner`, because `owner`/`excludeOwner` already name the
+claim holder on this read, the same disambiguation `work claim-next
+--announcer` keeps against its lease `--owner`. A set `excludeAnnouncer`
+keeps only the live claims that block at least one feed job announced by
+a ref OTHER than that one — the same matcher applied inverted exactly as
+the feed `--exclude-owner` filter inverts `ownerMatch` — so "which live
+claims hold work agent X did NOT announce" is one filtered read. Each
+attribute filter is an independent "blocks at least one job in its set"
+scope —
 a claim need not block one job carrying every attribute — and each
 count lets an empty page distinguish "nothing announced with that
 attribute" from "matching work no live claim blocks". The
 same work-feed read serves `job`, `jobs`, `diverged`, `result`,
-`provider`, `status` and `tier`, so `feed`
+`provider`, `status`, `tier`, `announcer` and `excludeAnnouncer`, so `feed`
 reports its state
 whenever any was given; a feed that reads ok but names no such job leaves
 the list provably empty, a feed that cannot complete while claims remain
@@ -5771,7 +5789,8 @@ empty keeps its proven-empty list under the reported `feed` state.
 Whenever that feed read ran far enough to prove its scan coverage the
 result also carries `feedSkipped` — the tolerant scan's verified
 damaged-row count, 0 on a clean or verified-missing store — so a `job`,
-`jobs`, `diverged`, `result`, `provider`, `status` or `tier`
+`jobs`, `diverged`, `result`, `provider`, `status`, `tier`, `announcer` or
+`excludeAnnouncer`
 resolution decided on partial coverage (a skipped `work.post` or
 `work.status` could have changed the answer) reports how complete its
 verdict was; a feed that never scanned leaves `feedSkipped` absent, never
@@ -5785,7 +5804,7 @@ beyond the shown page: the same honest-truncation pair `work feed
 --limit` reports, so a cut page never passes a truncated slice off as the
 whole table. `matched`/`omitted` are present only when `limit` was given;
 absent `limit` returns the whole filtered list exactly as before.
-`phm agents bus claim list [--key] [--owner] [--exclude-owner] [--origin] [--contains] [--since] [--before] [--job] [--jobs] [--diverged] [--result] [--provider] [--status] [--tier] [--limit]`
+`phm agents bus claim list [--key] [--owner] [--exclude-owner] [--origin] [--contains] [--since] [--before] [--job] [--jobs] [--diverged] [--result] [--provider] [--status] [--tier] [--announcer] [--exclude-announcer] [--limit]`
 prints it.
 `listBusWorkStatuses(BusWorkStatusesOptions)` (`root?`, `now?`, `job?`,
 `owner?`, `excludeOwner?`, `holder?`, `status?`, `provider?`, `repo?`, `claimKey?`,
