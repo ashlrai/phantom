@@ -4777,7 +4777,12 @@ by hand. Every consumer that documents one policy scopes to it:
 `phm route shadow report --policy <name>` filters, `phm route explain`'s
 `shadow_comparison` and the router-tune cohort `shadow` block read only
 `class-failure-avoidance` records, and the shadow-starvation backlog
-feed watches that policy's promotion channel. The shadow-route backlog
+feed watches that policy's promotion channel — plus, since the
+per-policy support direction landed, any other registered policy whose
+in-window records never reach `supported` (a policy stuck at
+`insufficient_support`/`no_candidates` can never accumulate the
+promotion gate's matched evidence, so the feed emits its own item once
+the record and day bars clear). The shadow-route backlog
 feed is the exception: it folds every registered policy into its own
 (policy, repo, task_class, work_class) cells, so a tune-weights
 disagreement — a recorded weight proposal strictly outranking live's
