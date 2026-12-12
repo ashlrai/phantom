@@ -467,7 +467,17 @@ a seat whose pull requests keep going red in the merge queue's own
 check observations surfaces as named work even when every affected
 attempt still reads merged; its rate is the failed share of the
 recorded verdicts. All of these fire alongside the low-merge pattern
-when good merges stay the minority. The jobs are data. This
+when good merges stay the minority. The `slow-merge` pattern is the one
+efficiency signal: it reads the cell's recorded `meanMinutesToMerge`
+against the merges-weighted mean of its own job type's cells — a cell
+fires when it recorded at least three merges (`SLOW_MERGE_MIN_MERGES`)
+and its mean merge minutes reach three times that baseline
+(`SLOW_MERGE_RATIO`), so a seat whose work ships but lands far slower
+than its job type's fleet pace surfaces as named work even when every
+attempt reads merged; a job type with no timed merges contributes no
+baseline and a lone cell is its own baseline, so neither can flag.
+Its rate is the cell's own mean minutes to merge, which ranks the
+slowest outlier first inside the pattern. The jobs are data. This
 module does not enqueue them, spend, or merge.
 
 ## Surfaces

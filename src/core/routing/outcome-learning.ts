@@ -22,8 +22,22 @@ export const OUTCOME_LEARNING_SCHEMA = 'routing.outcome-learning.v1' as const;
 
 /** Three failures is the smallest run that is more than a pair of coincidences. */
 const RECURRING_FAILURES = 3;
+/**
+ * A merge-latency outlier needs this many recorded merges before its mean
+ * minutes-to-merge means anything — the same recurring-evidence floor the
+ * failure patterns apply to their counts.
+ */
+const SLOW_MERGE_MIN_MERGES = 3;
+/**
+ * A cell's mean merge minutes must reach this multiple of its job type's
+ * fleet baseline (the merges-weighted mean across the job type's cells)
+ * before 'slow-merge' fires — a margin wide enough that ordinary queue
+ * and review variance does not queue work, while a cell consistently
+ * shipping at a fraction of its peers' pace does.
+ */
+const SLOW_MERGE_RATIO = 3;
 
-export type ImprovementPattern = 'breakage' | 'revert' | 'dirty' | 'fixup' | 'empty-failure' | 'launch-death' | 'publish-death' | 'pool-cap' | 'provider-wall' | 'empty-cause' | 'review-reject' | 'ci-failure' | 'low-merge';
+export type ImprovementPattern = 'breakage' | 'revert' | 'dirty' | 'fixup' | 'empty-failure' | 'launch-death' | 'publish-death' | 'pool-cap' | 'provider-wall' | 'empty-cause' | 'review-reject' | 'ci-failure' | 'low-merge' | 'slow-merge';
 export type LearnedPriority = 'critical' | 'normal';
 export type LearnedAction = 'dispatch' | 'wait' | 'nowhere';
 
@@ -497,6 +511,7 @@ const PATTERN_ORDER: Readonly<Record<ImprovementPattern, number>> = {
   'review-reject': 10,
   'ci-failure': 11,
   'low-merge': 12,
+  'slow-merge': 13,
 };
 
 function ident(value: unknown): value is string {
@@ -1949,6 +1964,7 @@ function patternRate(cell: OutcomeCellView, pattern: ImprovementPattern): number
         ? (cell.ciFirstPassKnown - cell.ciFirstPasses) / cell.ciFirstPassKnown
         : 0;
     case 'low-merge': return 1 - cell.goodMergeRate;
+    case 'slow-merge': return cell.meanMinutesToMerge ?? 0;
     default: {
       const neverPattern: never = pattern;
       return neverPattern;
@@ -1956,7 +1972,7 @@ function patternRate(cell: OutcomeCellView, pattern: ImprovementPattern): number
   }
 }
 
-function patternCopy(cell: OutcomeCellView, pattern: ImprovementPattern): { title: string; task: string } {
+function patternCopy(cell: OutcomeCellView, pattern: ImprovementPattern, mergeBaselineMinutes?: number): { title: string; task: string } {
   const who = `${resourceWords(cell.resource)} (${modelWords(cell.model)})`;
   const where = `${cell.repo} ${cell.jobType} jobs`;
   switch (pattern) {
@@ -2037,6 +2053,14 @@ function patternCopy(cell: OutcomeCellView, pattern: ImprovementPattern): { titl
         title: `Raise the merge rate of ${who} on ${where}`,
         task: `${who} merged without breaking main on ${cell.goodMerges} of ${cell.attempts} ${where}. Find the repeated miss and add a check that makes the next attempt ship.`,
       };
+    case 'slow-merge': {
+      const mean = cell.meanMinutesToMerge === null ? 'unknown' : `${Math.round(cell.meanMinutesToMerge)} min`;
+      const baseline = mergeBaselineMinutes === undefined ? 'its job type\'s fleet average' : `the ${Math.round(mergeBaselineMinutes)} min ${cell.jobType} fleet baseline`;
+      return {
+        title: `Speed up the slow merges from ${who} on ${where}`,
+        task: `${who} merged ${cell.merges} of ${cell.attempts} ${where} at a mean ${mean} to merge — several times ${baseline}. The work ships but lands far slower than the fleet's own recorded pace for this job type. Find where the time goes — queue waits, review rounds, CI retries, oversized diffs — and add the check or scope fix that brings the next merge in at the fleet's pace.`,
+      };
+    }
     default: {
       const neverPattern: never = pattern;
       return neverPattern;
@@ -2064,8 +2088,34 @@ function recurringPatterns(cell: OutcomeCellView): ImprovementPattern[] {
   return patterns;
 }
 
+/**
+ * Per-job-type merge-latency baseline: the merges-weighted mean of each
+ * cell's recorded meanMinutesToMerge inside one job type. A job type with
+ * no timed merges contributes no baseline — unknown stays unknown, and a
+ * lone cell can never flag itself against its own mean. `merges` weights
+ * the mean even though the latency itself was timed on a subset: the
+ * view exposes no timed-merge count, so recorded merges are the honest
+ * volume proxy.
+ */
+function mergeLatencyBaselines(cells: readonly OutcomeCellView[]): ReadonlyMap<string, number> {
+  const sums = new Map<string, { minutes: number; merges: number }>();
+  for (const cell of cells) {
+    if (cell.meanMinutesToMerge === null || cell.merges <= 0) continue;
+    const entry = sums.get(cell.jobType) ?? { minutes: 0, merges: 0 };
+    entry.minutes += cell.meanMinutesToMerge * cell.merges;
+    entry.merges += cell.merges;
+    sums.set(cell.jobType, entry);
+  }
+  const out = new Map<string, number>();
+  for (const [jobType, entry] of sums) {
+    if (entry.merges > 0) out.set(jobType, entry.minutes / entry.merges);
+  }
+  return out;
+}
+
 export function improvementJobs(learning: OutcomeLearning): ImprovementJob[] {
   const jobs: ImprovementJob[] = [];
+  const mergeBaselines = mergeLatencyBaselines(learning.cells);
   for (const cell of learning.cells) {
     for (const pattern of recurringPatterns(cell)) {
       const copy = patternCopy(cell, pattern);
@@ -2082,10 +2132,32 @@ export function improvementJobs(learning: OutcomeLearning): ImprovementJob[] {
         rate: patternRate(cell, pattern),
       });
     }
+    // 'slow-merge' is the one efficiency pattern: it reads the recorded
+    // merge latency against the job type's own fleet baseline rather than
+    // a failure count, so it cannot ride recurringPatterns' per-cell bar.
+    const baseline = mergeBaselines.get(cell.jobType);
+    if (baseline !== undefined && cell.meanMinutesToMerge !== null
+        && cell.merges >= SLOW_MERGE_MIN_MERGES
+        && cell.meanMinutesToMerge >= SLOW_MERGE_RATIO * baseline) {
+      const copy = patternCopy(cell, 'slow-merge', baseline);
+      jobs.push({
+        id: `improve-${stableId(['slow-merge', cell.resource, cell.model, cell.jobType, cell.repo])}`,
+        repo: cell.repo,
+        jobType: cell.jobType,
+        pattern: 'slow-merge',
+        resource: cell.resource,
+        model: cell.model,
+        title: copy.title,
+        task: copy.task,
+        attempts: cell.attempts,
+        rate: patternRate(cell, 'slow-merge'),
+      });
+    }
   }
   // Pattern severity stays primary (PATTERN_ORDER), but within one pattern
-  // the recurring instances rank by their observed rate — the fraction of
-  // the cell's relevant attempts that failed — then by attempt volume, so
+  // the recurring instances rank by their observed rate — the failure
+  // share for the failure patterns, mean merge minutes for slow-merge —
+  // then by attempt volume, so
   // the fleet's most consistently broken cell surfaces ahead of a marginal
   // one that happened to sort first alphabetically. `phm fleet outcomes`
   // reads the same order the backlog's bounded top-N selection does, so a
