@@ -505,10 +505,17 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
     // again regardless, and unioning can only widen the advertisement — a
     // rejoin never drops a cap this way.
     const rejoinCaps = [...new Set([...(n.caps ?? []), ...fenced.capsNeeded])];
+    // A gh-advertising node's restoring beat carries --probe-auth — the same
+    // flag join's `next` keep-alive and status/list's staleBeats add: a bare
+    // `beat --watch` refreshes the heartbeat but never re-checks the login
+    // verdict, so gh jobs would stay fenced on a stale auth even after
+    // routing returns. The expired-session branch needs no flag: join probes
+    // the gh login itself whenever the rejoin's advertised caps include it.
+    const staleProbe = (n.caps ?? []).includes('gh') ? ' --probe-auth' : '';
     const recovery = !sessionLive
       ? joinHintCommand(n.nodeId, { owners: n.owners, caps: rejoinCaps,
           ...(slots === undefined ? {} : { slots }) }, { watch: true })
-      : !routingLive ? `phm node beat --node ${n.nodeId} --session ${n.session} --watch` : undefined;
+      : !routingLive ? `phm node beat --node ${n.nodeId} --session ${n.session}${staleProbe} --watch` : undefined;
     // The advertised build marker stays observation metadata — `lanes`
     // filters it out — but the version itself is real data the drift read
     // (contributorNodeDrift) and a --json consumer need, read off the raw
