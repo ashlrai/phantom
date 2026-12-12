@@ -65,12 +65,27 @@ it('distinguishes unreadable from empty metrics', async () => {
 
 it('routes the verb, prints JSON and plain words, and validates before reading', async () => {
   const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   const reader = vi.fn(read(row('XQ8', 'launch')));
   expect((await FLEET_SUBCOMMAND_LOADERS['leader-score']!()).cmdFleetLeaderScore).toBe(cmdFleetLeaderScore);
   expect(await cmdFleetLeaderScore(['--help'], reader, now)).toBe(0);
   expect(await cmdFleetLeaderScore(['--write'], reader, now)).toBe(2);
   expect(await cmdFleetLeaderScore(['--json', '--json'], reader, now)).toBe(2);
+  // --json usage refusals answer with the report envelope on stdout —
+  // --json can sit after the flag that fails, so it is read off raw argv.
+  for (const args of [['--write', '--json'], ['--json', '--json'], ['--json', 'extra']]) {
+    log.mockClear(); err.mockClear();
+    expect(await cmdFleetLeaderScore(args, reader, now)).toBe(2);
+    expect(JSON.parse(log.mock.calls[0]![0])).toEqual({
+      schema: 'fleet.leader-score.v1', readOnly: true, error: 'Usage: ashlr fleet leader-score [--json]',
+    });
+    expect(String(err.mock.calls[0]![0])).toContain('Usage: ashlr fleet leader-score');
+  }
+  // Text mode keeps the refusal on stderr and prints nothing to stdout.
+  log.mockClear(); err.mockClear();
+  expect(await cmdFleetLeaderScore(['--write'], reader, now)).toBe(2);
+  expect(log).not.toHaveBeenCalled();
+  expect(err).toHaveBeenCalled();
   expect(reader).not.toHaveBeenCalled();
   expect(await cmdFleetLeaderScore(['--json'], reader, now)).toBe(0);
   expect(JSON.parse(log.mock.calls.at(-1)![0])).toMatchObject({ known: true, totals: { launched: 1 } });

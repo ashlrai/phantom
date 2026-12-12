@@ -67,7 +67,14 @@ export async function cmdFleetLeaderScore(args: string[], read: TaskCheckReader 
     console.log(`${usage}\nRead the last 6 hours of jobs.jsonl for Q8 jobs without A plus six digits before Q8. Show launches, latest precheck code, PR, merge and time to merge in seconds. Totals count jobs once; median uses valid merged times. Unread metrics are unknown.`);
     return 0;
   }
-  if (args.length > 1 || args.some(arg => arg !== '--json')) { console.error(usage); return 2; }
+  if (args.length > 1 || args.some(arg => arg !== '--json')) {
+    // --json can sit after the flag that fails, so the usage refusal reads it
+    // off raw argv — the same rule the unfed/lane-starve report family
+    // follows. The report envelope is the one the sibling read reports emit.
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.leader-score.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage);
+    return 2;
+  }
   const report = await fleetLeaderScore(read, now);
   console.log(args.includes('--json') ? JSON.stringify(sanitizePublicJson(report)) : sanitizePublicJson(report.totals === null
     ? 'Leader score: unknown (metrics unreadable)'
