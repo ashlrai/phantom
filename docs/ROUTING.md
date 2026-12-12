@@ -5760,3 +5760,52 @@ record's `lane_stats` entries also carry
 `batch_retry_known`/`batch_retry_rate` for every policy, so the
 per-lane batch-retry evidence rides the journal whatever pick
 the record names.
+
+A twenty-eighth registered policy, `noop-rate`, ranks the same
+eligible candidates by the recorded terminal no-op share over
+each lane's cohort outcomes in this (repo, work_class) — the
+standing `DONE-NOOP` verdicts (`already-merged`,
+`target_pr_merged`/`target_pr_closed` and the
+`target_pr_*_resolved` freshness verdicts,
+`recut-already-merged`, and the restock precheck retirements)
+the outcome fold keeps as `noop` over every outcome carrying a
+recorded verdict, `true` or `false`. This is the
+already-resolved-work signal every merge-conditioned and
+finish-conditioned policy structurally cannot see: a job whose
+target was already done resolves `DONE-NOOP` without publishable
+work — the fleet burned a slot on a redundant job — while its
+merge verdict reads the same held-or-failed share a productive
+finish does, and `empty-finish-rate` only sees the finishes
+that produced no diff at all. `noop-outcomes.ts` and
+weight-proposals' `unknown_noop` tallies already fold the same
+verdicts as advisory context; nothing routes on them per lane.
+The tally runs over every verdict-carrying outcome like the
+sibling evidence fields — held merges, resolved failures and
+in-flight claims all count, because the verdict is recorded on
+the job regardless of its merge resolution — and a newer
+launch-decision receipt that superseded the verdict to `false`
+is the recorded non-no-op share. An outcome whose retained
+window recorded no verdict — a job still in flight before its
+first finish, a pre-field row, or evidence that aged out —
+contributes nothing, never a guessed productive or no-op job.
+The share is correlational cohort evidence, never a causal
+claim: it reflects per-lane task-assignment and
+queue-freshness differences as much as lane choice, a
+repo-wide stale-queue episode or restock retirement wave hits
+every lane alike, and verdicts whose evidence aged out shrink
+the denominator rather than guess. A lane is evidenced only
+when at least `minSupport` (3) of its cohort outcomes carried
+a recorded verdict; lanes below that bar stay unranked, and
+the policy reports `insufficient_support`
+(`no_noop_evidence`) when no eligible lane reaches the bar,
+never a guessed pick. The lowest recorded rate wins, live
+keeps ties, and a disagreement means an evidenced lane
+strictly undercut the live lane's recorded no-op share. Its
+evidence is the outcome fold the sync already reads, so
+`route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no separate
+journal — and `phm route shadow eval --policy noop-rate` runs
+the same comparison by hand. Each record's `lane_stats`
+entries also carry `noop_known`/`noop_rate` for every policy,
+so the per-lane no-op evidence rides the journal whatever
+pick the record names.
