@@ -19,12 +19,16 @@ import { listBusChannels, type ChannelList } from '../src/core/agents/bus-unifie
 
 const connections: Client[] = [];
 
-const okList = (over: Partial<Extract<ChannelList, { status: 'ok' }>> = {}): ChannelList => ({
+type OkChannelList = Extract<ChannelList, { status: 'ok' }>;
+
+const ROSTER: OkChannelList['channels'] = [
+  { name: 'alerts', createdBy: 'agent:mason', createdAt: 1_800_000_000_000, members: ['agent:mason', 'agent:devin'] },
+  { name: 'ops', createdBy: 'agent:devin', createdAt: 1_800_000_001_000, members: ['agent:devin'] },
+];
+
+const okList = (over: Partial<OkChannelList> = {}): ChannelList => ({
   status: 'ok', source: 'available', agent: null,
-  channels: [
-    { name: 'alerts', createdBy: 'agent:mason', createdAt: 1_800_000_000_000, members: ['agent:mason', 'agent:devin'] },
-    { name: 'ops', createdBy: 'agent:devin', createdAt: 1_800_000_001_000, members: ['agent:devin'] },
-  ],
+  channels: [...ROSTER],
   ...over,
 });
 
@@ -59,12 +63,21 @@ describe('fleet_agent_channels argument parsing', () => {
     expect(parseFleetAgentChannelsArgs({ agent: 'agt_01JABC' })).toEqual({ agent: 'agt_01JABC' });
   });
 
+  it('accepts a contains needle normalized by the shared bus-read rule', () => {
+    expect(parseFleetAgentChannelsArgs({ contains: 'ops' })).toEqual({ contains: 'ops' });
+    expect(parseFleetAgentChannelsArgs({ contains: '  OPS-ALERTS  ' })).toEqual({ contains: 'ops-alerts' });
+    expect(parseFleetAgentChannelsArgs({ agent: 'devin', contains: 'alert' }))
+      .toEqual({ agent: 'devin', contains: 'alert' });
+  });
+
   it('rejects unknown keys, caller roots and malformed agent values before any read', () => {
     for (const bad of [
       { agent: 5 }, { agent: '' }, { agent: 'has space' }, { agent: null }, { agent: true },
       { agent: 'x'.repeat(129) },
       { extra: 1 }, { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { runsDir: '/tmp' }, { home: '/tmp' },
       { channel: 'ops' }, { limit: 10 }, { agent: 'ok', extra: 1 },
+      { contains: '   ' }, { contains: '' }, { contains: 5 }, { contains: null },
+      { contains: 'x'.repeat(600) }, { agent: 'devin', contains: '  ' },
     ]) expect(parseFleetAgentChannelsArgs(bad)).toBeNull();
   });
 });
@@ -91,12 +104,25 @@ describe('fleet_agent_channels reader', () => {
     const seen: unknown[] = [];
     const read: typeof listBusChannels = agent => {
       seen.push(agent);
-      return okList({ agent: 'devin', channels: [okList().channels[0]!] });
+      return okList({ agent: 'devin', channels: [ROSTER[0]!] });
     };
     const result = await readFleetAgentChannels(
       parseFleetAgentChannelsArgs({ agent: 'agent:devin' })!, { read });
     expect(seen).toEqual(['agent:devin']);
     expect(result).toMatchObject({ status: 'ok', agent: 'devin' });
+    expect(result.channels).toHaveLength(1);
+  });
+
+  it('forwards the contains needle to the shared read and echoes it on ok', async () => {
+    const seen: unknown[][] = [];
+    const read: typeof listBusChannels = (agent, _options, contains) => {
+      seen.push([agent, contains]);
+      return okList({ contains, channels: [ROSTER[1]!] });
+    };
+    const result = await readFleetAgentChannels(
+      parseFleetAgentChannelsArgs({ contains: 'OPS' })!, { read });
+    expect(seen).toEqual([[undefined, 'ops']]);
+    expect(result).toMatchObject({ status: 'ok', contains: 'ops' });
     expect(result.channels).toHaveLength(1);
   });
 
@@ -133,6 +159,8 @@ describe('fleet_agent_channels MCP tool', () => {
     expect(tool?.inputSchema.required).toBeUndefined();
     expect(tool?.inputSchema.properties?.['agent'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['contains'])
+      .toMatchObject({ type: 'string', minLength: 1, maxLength: 512 });
   });
 
   it.each([
@@ -140,6 +168,8 @@ describe('fleet_agent_channels MCP tool', () => {
     [{ agent: 'x'.repeat(129) }],
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }], [{ runsDir: '/tmp' }], [{ home: '/tmp' }],
     [{ channel: 'ops' }], [{ limit: 10 }], [{ agent: 'ok', extra: 1 }],
+    [{ contains: '   ' }], [{ contains: '' }], [{ contains: 5 }], [{ contains: null }],
+    [{ contains: 'x'.repeat(600) }], [{ agent: 'devin', contains: '  ' }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const agentChannels = vi.fn();
     const client = await connect({ status: async () => ({}), loop: async () => ({}), agentChannels });
@@ -166,11 +196,11 @@ describe('fleet_agent_channels MCP tool', () => {
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       generatedAt: '2026-01-01T00:00:00.000Z', status: 'ok', source: 'available', agent: null, channels: [],
     };
-    const agentChannels = vi.fn(async () => payload);
+    const agentChannels = vi.fn(async (_args?: FleetAgentChannelsArgs) => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), agentChannels });
     const { parsed } = await callChannels(client, {});
     expect(agentChannels).toHaveBeenCalledWith(expect.objectContaining({}));
-    expect((agentChannels.mock.calls[0]![0] as FleetAgentChannelsArgs).agent).toBeUndefined();
+    expect(agentChannels.mock.calls[0]?.[0]?.agent).toBeUndefined();
     expect(parsed).toEqual(payload);
   });
 });

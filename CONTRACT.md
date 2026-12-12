@@ -8598,13 +8598,16 @@ filtered verdicts fail closed
 `unavailable` on an unreadable bus store, and malformed filter values
 answer `invalid`; an unreadable registry or wake queue answers
 `unavailable`, never an empty page passed off as "no wakes"),
-`listBusChannels(agent, options?)`
+`listBusChannels(agent, options?, contains?)`
 (the registry channels name-sorted with `createdBy`, `createdAt` and member
 handles in join order — all of them, or only those one resolved identity
-belongs to; `source` is `missing` for a verified-empty registry or
-`available`, `agent` the resolved handle or null, and an unknown ref or
-unreadable registry answers `unknown-agent`/`unavailable`, never an empty
-list), `readAgentChannel(name, {topic, from, excludeFrom, with, thread, priority, job, matched, since, before, contains, inReplyTo, id, bodyKind, result, key, repo, after, limit}, options?)`
+belongs to, optionally narrowed to names carrying the `contains` needle
+as a case-insensitive substring under the shared `busReadContains`
+normalization; `source` is `missing` for a verified-empty registry or
+`available`, `agent` the resolved handle or null, `contains` the applied
+needle on `ok` so a filtered roster never passes as the whole directory,
+and an unknown ref, unreadable registry or rejected needle answers
+`unknown-agent`/`unavailable`/`invalid`, never an empty list), `readAgentChannel(name, {topic, from, excludeFrom, with, thread, priority, job, matched, since, before, contains, inReplyTo, id, bodyKind, result, key, repo, after, limit}, options?)`
 (one oldest-first page of a registry channel's live posts addressed to
 `group:<name>:*` — or one topic — with `group.presence` heartbeats
 excluded; `from` filters by sender through identity-label matching,

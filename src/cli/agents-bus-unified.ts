@@ -49,7 +49,7 @@ ashlr agents bus post --to <label> --text <text> [--kind note|context] [--from <
 ashlr agents bus channel create <name> [--from <agent>] [--member <agent>]...
 ashlr agents bus channel join|leave <name> [--agent <agent>]
 ashlr agents bus channel post <name> --text <text> [--kind note|context] [--from <agent>] [--topic <t>] [--thread <t>] [--ref <ref>]... [--reply-to <id>] [--priority ..] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
-ashlr agents bus channel list [--agent <agent>] [--frame <cli>]
+ashlr agents bus channel list [--agent <agent>] [--contains <text>] [--frame <cli>]
 ashlr agents bus channel read <name> [--topic <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--thread <t>] [--priority P0..P3] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--key <claimKey>] [--repo <owner/name>] [--matched] [--after <cursor>] [--limit <1..100>] [--frame <cli>]
 ashlr agents bus channel heartbeat <name> --state online|offline [--topic <t>] [--from <agent>] [--id <id>]
 ashlr agents bus channel presence <name> [--topic <t>] [--member <agent>] [--frame <cli>]
@@ -1477,7 +1477,17 @@ ref is omitted — to its registered identity: the agt_ id, agent:<handle>
 address, aliases, runtimes and member channels, plus the detected session
 CLI on the self view; an unresolvable ref reports unknown, a malformed one
 invalid, an unreadable registry unavailable and a missing PHM_AGENT_ID
-unset — never a guessed identity. hops reads the bounded hop log tail
+unset — never a guessed identity. channel list is the channel roster's
+matching read: every registry channel name-sorted with creator, creation
+time and member handles — --agent narrows to the channels one resolved
+identity belongs to and --contains keeps only names carrying the needle
+as a case-insensitive substring (the same bounded busReadContains text
+every bus --contains applies, matched here against the name since member
+handles already narrow through --agent), the applied needle echoing on ok
+so a filtered roster never passes as the whole directory; a missing
+registry is a verified-empty list, an unreadable one unavailable and a
+rejected needle invalid — never an invented roster. hops reads the
+bounded hop log tail
 every wake-enabled send appends — the same projection fleet_bus_hops
 serves — newest matches oldest-first under --from/--to/--exclude-from/--with
 identity-label filters (with requires --to and keeps only the peer→to
@@ -2138,11 +2148,11 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       noExtra(2);
       const frame = one('--frame');
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
-      const result = listBusChannels(one('--agent'), options);
+      const result = listBusChannels(one('--agent'), options, one('--contains'));
       if (result.status !== 'ok') return finish(result, '');
       const lines = [
         ...result.channels.map(c => `#${c.name}  members=${c.members.join(',') || '-'}  createdBy=${c.createdBy}  createdAt=${new Date(c.createdAt).toISOString()}`),
-        `channels=${result.channels.length} source=${result.source}${result.agent === null ? '' : ` agent=${result.agent}`}`,
+        `channels=${result.channels.length} source=${result.source}${result.agent === null ? '' : ` agent=${result.agent}`}${result.contains === undefined ? '' : ` contains=${result.contains}`}`,
       ];
       const framed = frame === undefined ? undefined : frameBusChannelList(frame as BusCli, lines);
       out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed })
