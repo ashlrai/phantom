@@ -263,8 +263,8 @@ attribution, else `model:<model>`), and rows that cannot prove attribution are s
 stays unknown. A merged-then-reverted task counts as `failed`, matching the
 fleet revert rule. Fleet merges join the same standing revert set every
 other outcome consumer reads (`improve/reverted.ts revertedPrKeys` —
-outcome-ledger, cloud-task and `improve/revert-outcomes.jsonl`
-detections):
+outcome-ledger, cloud-task, `improve/revert-outcomes.jsonl`,
+post-merge-observation and authority-ledger detections):
 a merge verdict whose own unambiguous PR claim stands in that set counts
 `failed`, restamped at feed time so the correction wins the
 latest-observation merge over the stale `succeeded` row, while a contested

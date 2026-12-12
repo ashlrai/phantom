@@ -4692,7 +4692,9 @@ consumers under their usual unambiguous-PR-claim rule:
 `revertedPrKeys` — the set that withholds knowledge notes whose every
 cited PR was reverted (it also folds the daemon's automated
 post-merge-observation `reverted` rows, joining each row's merge commit
-to the outcome ledger's `merged` sha) — and `readRouterOutcomes`'s
+to the outcome ledger's `merged` sha, and the authority ledger's
+chain-verified `revert:landed`→`merge:landed` evidence) — and
+`readRouterOutcomes`'s
 `reverted` join, so
 held-merge tallies in `phm fleet router-weights` and `phm node route`
 see reverts that only git history proves. The ledger resolves

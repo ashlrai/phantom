@@ -637,7 +637,8 @@ ledger's recorded reject verdicts, the merge-events ledger's recorded
 check failures and standing queue-blocker stages and the standing revert
 sets (`improve/reverted.ts`
 `revertedPrKeys`: outcome ledger, cloud tasks, the revert-outcomes scan
-ledger and post-merge observations) clustered by
+ledger, post-merge observations and the authority ledger's
+revert:landed evidence) clustered by
 engine / tier / failure theme —
 and records the surviving bounded harness patch hypotheses as OPEN in the
 harness registry (`src/core/learn/propose-sync.ts`), the same DATA-only

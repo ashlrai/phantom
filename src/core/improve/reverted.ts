@@ -2,10 +2,14 @@
  * Which PRs were reverted after merging, from every place the evidence is
  * recorded: the outcome ledger (registered self-improvement PRs), cloud
  * tasks (`outcome.revertedBy`), the revert-outcomes ledger
- * (`phm fleet reverts --record` detections of fleet PRs) and the daemon's
+ * (`phm fleet reverts --record` detections of fleet PRs), the daemon's
  * signed post-merge observation ledger (`fleet/post-merge-observations.jsonl` —
  * the outcome-watcher's automated git-revert detections, which need no
- * operator-run scan). Keys are
+ * operator-run scan) and the authority ledger's chain-verified
+ * `merge:landed`/`revert:landed` evidence index
+ * (`authority/ledger.jsonl` — the merge pipeline's own landing records,
+ * which name a landed revert at landing time, before any git-history
+ * scan can see it). Keys are
  * `prKey(repo, number)`. A ledger outcome counts only while its last
  * observation is a revert, so a re-landed change is not in the set; the same
  * newest-record rule resolves recorded scan detections. A cloud task's
@@ -37,19 +41,38 @@
  * skipped — unknown, never a window claim.
  */
 import { credentialExecFileSync as execFileSync } from '../integrations/secrets.js';
+import { ledgerSnapshot } from '../authority/ledger.js';
 import { listCloudTasks } from '../cloud/store.js';
 import type { CloudTaskV1 } from '../cloud/types.js';
 import { readPostMergeObservations, type PostMergeObservationReadResult } from '../fleet/post-merge-observations.js';
+import { authorityRevertedPrKeys, type RouterOutcomeEvidenceRow } from '../router/outcomes.js';
 import { prKey } from './lesson-trial.js';
 import { revertsCommitBody, type ObserveExec } from './observe.js';
 import { readLedger, scoreOutcomes, type LedgerRecord } from './outcomes.js';
 import { readRevertOutcomeRecords, standingRevertKeys, type RevertLedgerRead } from './revert-ledger.js';
+
+/**
+ * The authority ledger's verified evidence index, read synchronously —
+ * `ledgerSnapshot('cached')` re-verifies only bytes appended since the
+ * last read and never throws; a broken chain still yields its
+ * hash-verified prefix, the same partial-trust read
+ * router/outcomes.ts's `liveAuthorityEvidence` applies. An absent or
+ * empty ledger reads as no evidence; a thrown read contributes nothing.
+ */
+function liveAuthorityEvidenceRows(): readonly RouterOutcomeEvidenceRow[] {
+  try {
+    return ledgerSnapshot('cached').index.evidence;
+  } catch {
+    return [];
+  }
+}
 
 export function revertedPrKeys(
   tasks: readonly CloudTaskV1[] = listCloudTasks(Number.MAX_SAFE_INTEGER),
   records: readonly LedgerRecord[] = readLedger().records,
   scan: RevertLedgerRead = readRevertOutcomeRecords(),
   postMerge: () => PostMergeObservationReadResult = readPostMergeObservations,
+  authorityEvidence: () => readonly RouterOutcomeEvidenceRow[] = liveAuthorityEvidenceRows,
 ): Set<string> {
   const keys = new Set<string>();
   const outcomes = scoreOutcomes(records);
@@ -94,6 +117,22 @@ export function revertedPrKeys(
       }
     }
   } catch { /* an unreadable observation ledger contributes no evidence */ }
+  // The authority ledger's chain-verified merge:landed/revert:landed
+  // index — the merge pipeline's own landing records. A revert that
+  // lands through the sanctioned merge path is ledgered at landing time,
+  // before any git-history scan can see it: a revert merged without a
+  // body the detector recognises, a repo past the scan's mirror cap, or
+  // a scan that has not run yet all leave the standing set blind without
+  // this join — the same fold router/outcomes.ts's authorityRevertedPrKeys
+  // applies for the router outcome fold. The index is hash-verified (a
+  // broken chain contributes only its verified prefix), a
+  // `revert:landed` whose `revertsLandingId` resolves to no recorded
+  // `merge:landed` contributes nothing, and a re-land is a different
+  // landing — usually a different PR — so nothing here clears a standing
+  // key. A throwing or absent read means no join — unknown stays unknown.
+  try {
+    for (const key of authorityRevertedPrKeys(authorityEvidence())) keys.add(key);
+  } catch { /* an unreadable authority read contributes no evidence */ }
   return keys;
 }
 

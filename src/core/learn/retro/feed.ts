@@ -45,8 +45,9 @@
  *     success fields on the same row. Ledger-recorded reverts never
  *     appear as row fields, though: the fleet's own revert record lives
  *     in the standing revert set (`improve/reverted.ts revertedPrKeys` —
- *     outcome-ledger, cloud-task and `phm fleet reverts --record`
- *     detections), which jobs.jsonl rows never carry. When the caller
+ *     outcome-ledger, cloud-task, `phm fleet reverts --record`,
+ *     post-merge-observation and authority-ledger detections), which
+ *     jobs.jsonl rows never carry. When the caller
  *     supplies that set, a fleet merge verdict whose own unambiguous PR
  *     claim stands in it counts `failed` too — the same join the router
  *     outcome fold, reward feed and skill nudge apply — stamped at feed
@@ -683,7 +684,8 @@ export interface NightlyFeedOptions {
   /**
    * Standing reverted-PR keys for the fleet-jobs fold — the same set
    * `improve/reverted.ts revertedPrKeys` resolves (outcome ledger, cloud
-   * task `revertedBy`, `phm fleet reverts --record` detections). Defaults
+   * task `revertedBy`, `phm fleet reverts --record`, post-merge
+   * observation and authority-ledger detections). Defaults
    * to that resolver; injectable for tests. A throwing or absent resolver
    * means no join — unknown stays unknown and merge rows keep their
    * recorded verdict.

@@ -289,8 +289,9 @@ function ciWallEvidence(
  * effective resolution must fall at or before `nowMs` to contribute a verdict.
  *
  * `revertedPrKeys` is the caller-resolved standing revert set (`owner/repo#n`
- * keys from the outcome ledger, cloud tasks and the revert-outcomes scan —
- * the same set skill-nudge consumes). When supplied, a held merge whose PR
+ * keys from the outcome ledger, cloud tasks, the revert-outcomes scan,
+ * post-merge observations and the authority ledger's revert:landed
+ * evidence — the same set skill-nudge consumes). When supplied, a held merge whose PR
  * URL is claimed by exactly that job and whose key stands in the set folds
  * as merged:false; absent, empty or unmatched keys change nothing.
  */
@@ -498,10 +499,12 @@ export interface RewardFeedOptions {
   spendText?: string;
   /**
    * Standing revert keys (`owner/repo#n`) the caller resolved from the
-   * outcome ledger, cloud tasks and the revert-outcomes scan ledger — the
-   * same set skill-nudge consumes. A held merge whose verdict row's pull
-   * URL is claimed by exactly that job and whose key stands in the set
-   * folds as merged:false; absent or unmatched keys change nothing.
+   * outcome ledger, cloud tasks, the revert-outcomes scan ledger,
+   * post-merge observations and the authority ledger's revert:landed
+   * evidence — the same set skill-nudge consumes. A held merge whose
+   * verdict row's pull URL is claimed by exactly that job and whose key
+   * stands in the set folds as merged:false; absent or unmatched keys
+   * change nothing.
    */
   revertedPrKeys?: ReadonlySet<string> | null;
   /** Usage journal for pool-cost metering; default probes the known locations. */

@@ -14,8 +14,9 @@
  * queue-blocker stages, and the empty-tags
  * ledger's recorded WHY tags) plus the standing revert sets every
  * sibling outcome consumer joins — the outcome ledger, cloud tasks'
- * revertedBy, improve/revert-outcomes.jsonl and the daemon's
- * post-merge observations, resolved through improve/reverted.ts's
+ * revertedBy, improve/revert-outcomes.jsonl, the daemon's
+ * post-merge observations and the authority ledger's chain-verified
+ * revert:landed evidence, resolved through improve/reverted.ts's
  * revertedPrKeys — and `phm lanes health`, clusters the failures by
  * engine / tier / reason theme, and turns the worst clusters into at most
  * MAX_HYPOTHESES bounded HarnessConfigV1 patch hypotheses (prompt overlay,
@@ -671,8 +672,10 @@ function providerWallReceipt(row: Record<string, unknown>, event: string): boole
  * `revertedPrKeys()` union of the outcome ledger's reverted outcomes,
  * cloud tasks' `outcome.revertedBy`, the `improve/revert-outcomes.jsonl`
  * scan detections (`phm fleet reverts --record`, reverts only git
- * history proves) and the daemon's post-merge observation ledger's
- * git-revert detections. Those sources exist precisely because a
+ * history proves), the daemon's post-merge observation ledger's
+ * git-revert detections and the authority ledger's chain-verified
+ * `merge:landed`/`revert:landed` evidence index. Those sources exist
+ * precisely because a
  * reverted merge leaves no jobs.jsonl row for the original job — a
  * hand-landed revert commit or a revert PR that never wrote a jobs row
  * is invisible to the in-ledger revert evidence, so without the join a
@@ -919,8 +922,9 @@ export function foldOutcomes(
   }
   // The standing revert sets are the fleet's own record that a merge did
   // not hold — the outcome ledger's reverted outcomes, cloud tasks'
-  // `outcome.revertedBy`, the revert-outcomes scan detections and the
-  // daemon's post-merge observations (improve/reverted.ts's
+  // `outcome.revertedBy`, the revert-outcomes scan detections, the
+  // daemon's post-merge observations and the authority ledger's
+  // chain-verified revert:landed evidence (improve/reverted.ts's
   // revertedPrKeys union). Those sources exist because a reverted merge
   // often leaves no jobs.jsonl row for the original job — a hand-landed
   // revert commit or a revert PR that never wrote one — so without the
@@ -1283,7 +1287,8 @@ export interface ProposeOptions {
    * Standing reverted-PR keys (`owner/repo#n`) for the fold's merged-job
    * join — the same set `improve/reverted.ts revertedPrKeys` resolves
    * (outcome ledger, cloud task `revertedBy`, `phm fleet reverts
-   * --record` detections, post-merge observations). Defaults to that
+   * --record` detections, post-merge observations, the authority
+   * ledger's revert:landed evidence). Defaults to that
    * resolver; injectable for tests. A throwing or absent resolver means
    * no join — unknown stays unknown and merged rows keep their recorded
    * verdict.
