@@ -5431,3 +5431,45 @@ comparison by hand. Each record's `lane_stats` entries also carry
 `pool_pct_known`/`pool_pct_per_merged` for every policy, so the
 per-lane subscription-burn evidence rides the journal whatever pick
 the record names.
+
+A twenty-first registered policy, `publish-wait`, ranks the same
+eligible candidates by the mean recorded `publish_wait_s` over each
+lane's cohort outcomes in this (repo, work_class) — the jobs-ledger
+finish → publish boundary pair (exactly one finish stamp and one
+publish stamp across the retained rows, the publish not preceding
+the finish) the outcome fold derives once per job: the
+finish-to-publish-station seconds finished work sat waiting for the
+publisher, the post-run pre-ship latency `queue-wait`'s
+arrival→first-dispatch wait brackets on the other side of the run.
+This is the publish-station wait signal merge rate, launch churn,
+wall time, queue admission and publish yield structurally cannot
+see: a job that finished clean, merged first-pass and still sat
+hours at the station before its PR opened reads a healthy held
+merge everywhere else — and for an outside contributor's PR this
+wait sits between a finished run and the reviewable pull request,
+the latency a contributor actually feels before CI even starts.
+The tally runs over every member outcome like the sibling evidence
+fields — the wait is recorded when finished work reaches the
+station, before its merge resolution, so a finished-then-failed
+job still counts — and an outcome whose retained window recorded
+no finish→publish pair (ambiguous boundary stamps, a job that
+never reached the station, or boundary evidence that aged out)
+contributes nothing, never a guessed zero wait. Publish wait is
+correlational cohort evidence, never a causal claim: it reflects
+publish-station congestion, per-lane publish volume and station
+cadence as much as lane choice, and a fleet-wide station backlog
+hits every lane alike. A lane is evidenced only when at least
+`minSupport` (3) of its cohort outcomes carry a recorded publish
+wait; lanes below that bar stay unranked, and the policy reports
+`insufficient_support` (`no_publish_wait_evidence`) when no
+eligible lane reaches the bar, never a guessed pick. The lowest
+mean wins, live keeps ties, and a disagreement means an evidenced
+lane strictly undercut the live lane's recorded publish wait. Its
+evidence is the outcome fold the sync already reads, so
+`route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no separate journal —
+and `phm route shadow eval --policy publish-wait` runs the same
+comparison by hand. Each record's `lane_stats` entries also carry
+`publish_wait_known`/`publish_wait_s_mean` for every policy, so
+the per-lane station-latency evidence rides the journal whatever
+pick the record names.

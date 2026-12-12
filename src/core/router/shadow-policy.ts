@@ -31,17 +31,18 @@ export const REVERT_RATE_SHADOW_POLICY = 'revert-rate' as const;
 export const PUBLISH_YIELD_SHADOW_POLICY = 'publish-yield' as const;
 export const EMPTY_STARVATION_RATE_SHADOW_POLICY = 'empty-starvation-rate' as const;
 export const POOL_PCT_PER_MERGE_SHADOW_POLICY = 'pool-pct-per-merge' as const;
+export const PUBLISH_WAIT_SHADOW_POLICY = 'publish-wait' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY | typeof REVERT_RATE_SHADOW_POLICY | typeof PUBLISH_YIELD_SHADOW_POLICY | typeof EMPTY_STARVATION_RATE_SHADOW_POLICY | typeof POOL_PCT_PER_MERGE_SHADOW_POLICY | typeof PUBLISH_WAIT_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -519,6 +520,37 @@ export interface ShadowLaneStats {
    * existed.
    */
   pool_pct_per_merged?: number | null;
+  /**
+   * Cohort outcomes carrying a recorded publish-station wait —
+   * `publish_wait_s` non-null, the jobs-ledger finish → publish
+   * boundary pair (exactly one finish stamp and one publish stamp
+   * across the retained rows, the publish not preceding the finish)
+   * the outcome fold derives once per job — the publish-wait
+   * policy's evidence count, tallied over every member outcome like
+   * the sibling evidence fields (held merges, resolved failures and
+   * in-flight claims alike): the wait is recorded when finished
+   * work reaches the publish station, before its merge resolution,
+   * so a finished-then-failed job still burned the station wait the
+   * merge verdict cannot see, and a job that never reached the
+   * station — or whose boundary evidence aged out of the retained
+   * tail — contributes nothing, never a guessed zero wait. Absent
+   * on records written before the field existed.
+   */
+  publish_wait_known?: number;
+  /**
+   * Mean recorded publish_wait_s over publish_wait_known — the
+   * finish-to-publish-station seconds the jobs-ledger
+   * finish → publish boundary pair records, re-scoped here per
+   * (repo, work_class, lane) cohort: the post-run pre-ship latency
+   * queue_wait_s's arrival→first-dispatch wait brackets on the
+   * other side of the run. Correlational cohort evidence, never a
+   * causal claim — the wait reflects publish-station congestion,
+   * per-lane publish volume and station cadence as much as lane
+   * choice, and a fleet-wide station backlog hits every lane
+   * alike. Null when publish_wait_known is 0 — unknown, never
+   * zero. Absent on records written before the field existed.
+   */
+  publish_wait_s_mean?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -671,7 +703,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -889,6 +921,22 @@ export function evaluateShadowPolicy(
       cell.queueWaitKnown += 1;
       cell.queueWaitSum += o.queue_wait_s;
     }
+    // The publish-wait evidence accumulates under the same coverage
+    // rule queue-wait applies: every member outcome carrying a
+    // recorded publish_wait_s counts — held merges, resolved
+    // failures and in-flight claims alike, because the station wait
+    // is recorded on the job when its finished work reaches the
+    // publisher, before its merge resolution — a retried-then-merged
+    // job still burned the station wait the merge verdict cannot
+    // see, and a job that never reached the station contributes
+    // nothing. An outcome whose retained window recorded no
+    // finish→publish pair — ambiguous boundary stamps, or evidence
+    // that aged out of the tail — contributes nothing, never a
+    // guessed zero wait.
+    if (o.publish_wait_s !== null && o.publish_wait_s >= 0) {
+      cell.publishWaitKnown += 1;
+      cell.publishWaitSum += o.publish_wait_s;
+    }
     // The nonzero-exit evidence accumulates under the same coverage
     // rule exit-code-outcomes.ts applies: every member outcome
     // carrying a recorded standing exit status counts — held merges,
@@ -1003,6 +1051,7 @@ export function evaluateShadowPolicy(
       publish_known: c.publishKnown, publish_yield: c.publishKnown > 0 ? round4(c.publishPr / c.publishKnown) : null,
       empty_starvation_known: c.emptyStarvationKnown, empty_starvation_rate: c.emptyStarvationKnown > 0 ? round4(c.emptyStarvationHits / c.emptyStarvationKnown) : null,
       pool_pct_known: c.poolPctKnown, pool_pct_per_merged: c.poolPctKnown > 0 ? round4(c.poolPctSum / c.poolPctKnown) : null,
+      publish_wait_known: c.publishWaitKnown, publish_wait_s_mean: c.publishWaitKnown > 0 ? round4(c.publishWaitSum / c.publishWaitKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -1892,6 +1941,60 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['pool_pct_preference', 'no_escalation']
         : winners.length > 1 ? ['top_pool_pct_tie'] : ['live_pool_pct_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === PUBLISH_WAIT_SHADOW_POLICY) {
+    // publish-wait ranks the same eligible candidates by the mean
+    // recorded publish_wait_s over each lane's cohort outcomes in
+    // this (repo, work_class) — the jobs-ledger finish → publish
+    // boundary pair (exactly one finish stamp and one publish
+    // stamp across the retained rows, the publish not preceding
+    // the finish) the outcome fold derives once per job: the
+    // post-run pre-ship wait queue_wait_s's arrival→first-dispatch
+    // latency brackets on the other side of the run. This is the
+    // publish-station wait signal merge rate, launch churn, wall
+    // time, queue admission and publish yield structurally cannot
+    // see: a job that finished clean, merged first-pass and still
+    // sat hours at the station before its PR opened reads a
+    // healthy held merge everywhere else — and for an outside
+    // contributor's PR this wait sits between a finished run and
+    // the reviewable pull request, the latency a contributor
+    // actually feels before CI even starts. The tally runs over
+    // every member outcome like the sibling evidence fields: the
+    // wait is recorded when finished work reaches the station,
+    // before its merge resolution, so a finished-then-failed job
+    // still counts. Publish wait is correlational cohort evidence,
+    // never a causal claim — it reflects publish-station
+    // congestion, per-lane publish volume and station cadence as
+    // much as lane choice, and a fleet-wide station backlog hits
+    // every lane alike. A lane is evidenced only when at least
+    // minSupport of its cohort outcomes carry a recorded publish
+    // wait; lanes below that bar stay unranked — unknown station
+    // latency is never scored as fast or slow. The lowest mean
+    // wins, live keeps ties, and a disagreement means an evidenced
+    // lane strictly undercut the live lane's recorded publish
+    // wait. 'supported' requires at least one eligible lane
+    // reaching the evidence bar — anything less is the same
+    // honest absence the sibling policies return, never a
+    // guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.publish_wait_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_publish_wait_evidence'], lane_stats: laneStats };
+    }
+    let bestWait = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.publish_wait_s_mean!;
+      if (v < bestWait) { bestWait = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestWait) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['publish_wait_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_publish_wait_tie'] : ['live_publish_wait_best'],
       lane_stats: laneStats,
     };
   }

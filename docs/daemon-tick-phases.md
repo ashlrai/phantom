@@ -837,9 +837,9 @@ run's evidence supports evaluates each request —
 `empty-finish-rate`, `merge-queue-friction`, `review-load`,
 `launch-failure-rate`, `provider-wall-rate`, `empty-error-rate`,
 `pool-throttle-rate`, `queue-wait`, `nonzero-exit-rate`,
-`revert-rate`, `publish-yield`, `empty-starvation-rate` and
-`pool-pct-per-merge`
-always (all nineteen rank
+`revert-rate`, `publish-yield`, `empty-starvation-rate`,
+`pool-pct-per-merge` and `publish-wait`
+always (all twenty rank
 on the outcome fold the run
 already reads), `tune-weights` whenever the
 `router.weights.v1` journal retains a class-scoped proposal — capped per
