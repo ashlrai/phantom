@@ -2342,6 +2342,8 @@ passes a degraded source through untouched.
 [--with <agent>] [--channel <name>] [--topic <topic>]
 [--priority P0..P3] [--thread <t>] [--in-reply-to <id>]
 [--result <reserved|admitted|complete|failed>] [--diverged]
+[--provider <p>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>]
+[--tier <fast|mid|work|frontier>]
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
 [--contains <text>] [--limit <1-1024>] [--frame <cli>]` reads the durable
 per-envelope
@@ -2444,7 +2446,19 @@ while it still reads open, the same reconciliation verdict `work feed
 of my claimed envelopes concern work that reported an outcome but was
 never reconciled" is one filtered journal read — a row whose message
 cannot be resolved, names no primary job citation, or whose feed state
-cannot prove the verdict never matching.
+cannot prove the verdict never matching. `--provider`, `--status` and
+`--tier` keep only rows whose leased envelope's resolved `job` feed
+annotation — the same live feed state of the primary job citation —
+reports `feed:'ok'` with a job carrying that `PROVIDERS` member,
+`WORK_STATUSES` member or declared `WORK_TIERS` dispatch tier, the same
+closed-enum verdicts `work feed --provider/--status/--tier` and
+`work statuses --provider/--status/--tier` apply over the cited job, so
+"which of my claimed envelopes concern running Claude work announced at
+the frontier tier" is one filtered journal read — a job announcing no
+dispatch spec declaring no tier and never matching, and a row whose
+message cannot be resolved, names no primary job citation, or whose feed
+state cannot prove the attribute never matching, the same "unknown
+stays out" rule `--diverged` keeps.
 `--since`/`--before` bound `receivedAt` as the same
 `[since, before)` window every bus read applies, and
 `--owner`/`--exclude-owner` resolve through the identity registry under

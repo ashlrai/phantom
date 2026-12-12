@@ -63,6 +63,7 @@ describe('fleet_work_claims argument parsing', () => {
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
       priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete', diverged: true,
+      provider: 'claude', status: 'running', tier: 'frontier',
       since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
       contains: 'worker', limit: 25,
     })).toEqual({
@@ -71,6 +72,7 @@ describe('fleet_work_claims argument parsing', () => {
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
       priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete', diverged: true,
+      provider: 'claude', status: 'running', tier: 'frontier',
       since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
       contains: 'worker', limit: 25,
     });
@@ -115,6 +117,11 @@ describe('fleet_work_claims argument parsing', () => {
       { priority: 'P9' }, { priority: 'p1' }, { priority: '' }, { priority: 5 }, { priority: null },
       { result: 'bogus' }, { result: 'COMPLETE' }, { result: '' }, { result: 5 }, { result: null },
       { diverged: 'yes' }, { diverged: 1 }, { diverged: 0 }, { diverged: null }, { diverged: {} },
+      // `provider`/`status`/`tier` are the cited feed job's closed-enum
+      // attributes — PROVIDERS, WORK_STATUSES and WORK_TIERS.
+      { provider: 'bogus' }, { provider: 'Claude' }, { provider: '' }, { provider: 5 }, { provider: null },
+      { status: 'bogus' }, { status: 'RUNNING' }, { status: '' }, { status: 5 }, { status: null },
+      { tier: 'bogus' }, { tier: 'FRONTIER' }, { tier: '' }, { tier: 5 }, { tier: null },
       { thread: 'has space' }, { thread: '' }, { thread: 'x'.repeat(129) }, { thread: 5 }, { thread: null },
       { inReplyTo: 'has space' }, { inReplyTo: '' }, { inReplyTo: 'x'.repeat(129) }, { inReplyTo: 5 }, { inReplyTo: null },
     ]) expect(parseFleetWorkClaimsArgs(bad)).toBeNull();
@@ -146,7 +153,8 @@ describe('fleet_work_claims reader', () => {
         job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post', repo: 'ashlrai/phantom',
         from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
         channel: 'releases', topic: 'deploys',
-        priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete',
+        priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete', diverged: true,
+        provider: 'claude', status: 'running', tier: 'frontier',
         since: 1_700_000_000_000, before: 1_900_000_000_000,
         contains: 'worker', limit: 10 },
       { list },
@@ -156,7 +164,8 @@ describe('fleet_work_claims reader', () => {
       job: 'job-7', key: 'repo:ashlrai/phantom', bodyKind: 'work.post', repo: 'ashlrai/phantom',
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
-      priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete',
+      priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete', diverged: true,
+      provider: 'claude', status: 'running', tier: 'frontier',
       since: 1_700_000_000_000, before: 1_900_000_000_000,
       contains: 'worker', limit: 10,
     }]);
@@ -221,6 +230,11 @@ describe('fleet_work_claims MCP tool', () => {
         inReplyTo: { type: 'string' },
         result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] },
         diverged: { type: 'boolean' },
+        provider: { type: 'string', enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal',
+          'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'] },
+        status: { type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled',
+          'blocked', 'done', 'failed', 'terminated'] },
+        tier: { type: 'string', enum: ['fast', 'mid', 'work', 'frontier'] },
       },
       additionalProperties: false,
     });
@@ -243,6 +257,9 @@ describe('fleet_work_claims MCP tool', () => {
     [{ priority: 'P9' }], [{ priority: 'p1' }], [{ priority: '' }], [{ priority: 5 }],
     [{ result: 'bogus' }], [{ result: 'COMPLETE' }], [{ result: '' }], [{ result: 5 }],
     [{ diverged: 'yes' }], [{ diverged: 1 }], [{ diverged: 0 }], [{ diverged: null }],
+    [{ provider: 'bogus' }], [{ provider: 'Claude' }], [{ provider: '' }], [{ provider: 5 }], [{ provider: null }],
+    [{ status: 'bogus' }], [{ status: 'RUNNING' }], [{ status: '' }], [{ status: 5 }], [{ status: null }],
+    [{ tier: 'bogus' }], [{ tier: 'FRONTIER' }], [{ tier: '' }], [{ tier: 5 }], [{ tier: null }],
     [{ thread: 'has space' }], [{ thread: '' }], [{ thread: 'x'.repeat(129) }], [{ thread: 5 }],
     [{ inReplyTo: 'has space' }], [{ inReplyTo: '' }], [{ inReplyTo: 'x'.repeat(129) }], [{ inReplyTo: 5 }],
     [{ since: 'bogus' }], [{ before: 5 }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
@@ -270,6 +287,7 @@ describe('fleet_work_claims MCP tool', () => {
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
       priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete', diverged: true,
+      provider: 'claude', status: 'running', tier: 'frontier',
       since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
       contains: 'worker', limit: 7,
     });
@@ -279,6 +297,7 @@ describe('fleet_work_claims MCP tool', () => {
       from: 'planner', excludeFrom: 'fake', to: 'ops', with: 'peer',
       channel: 'releases', topic: 'deploys',
       priority: 'P2', thread: 't-7', inReplyTo: 'env-parent', result: 'complete', diverged: true,
+      provider: 'claude', status: 'running', tier: 'frontier',
       since: 1_800_000_000_000,
       before: Date.parse('2026-06-01T00:00:00.000Z'), contains: 'worker', limit: 7,
     });
