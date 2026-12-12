@@ -2140,10 +2140,15 @@ unknown unless another source supplies a current reading, so it cannot keep a
 lane marked drained after reset.
 
 Each lane in the `fleet.lanes.v1` read also carries one `health` verdict:
-`{ state, reason, number }` with `state` one of `ok`, `held`, `starved`, `wasteful`
-or `drained` and a one-line reason that starts with the state, for example
-`starved: 5 free slots, 0 ready rows for 40 min`. When two apply the order is
-drained, held, starved, wasteful. A lane is drained when its credit is spent —
+`{ state, reason, number }` with `state` one of `ok`, `held`, `starved`, `wasteful`,
+`drained` or `unknown` and a one-line reason that starts with the state, for
+example `starved: 5 free slots, 0 ready rows for 40 min`. When two apply the
+order is drained, held, starved, wasteful. `ok` is earned by measured activity —
+a lane whose queue depth, live jobs, launches and merges all read absent has no
+evidence any detector could run on, so its verdict is `unknown` rather than a
+green ok the missing sources cannot support; any one measured signal is enough
+to earn `ok`, and the evidence-backed verdicts above still win on partial
+reads. A lane is drained when its credit is spent —
 the display percent at zero, or the launch gate's own quota verdict: the
 `status.budget` entry's `weekly_used_pct` remainder or `credits_remaining` at
 zero, the same minimum the market applies without a freshness gate of its own,
