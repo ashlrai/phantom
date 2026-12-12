@@ -9999,6 +9999,11 @@ source could not be inspected — the send path fails closed on both, so
 unknown is never open). Each section
 reports its own real state, a failed probe degrades only its own section, and
 the read never throws, writes or takes a lock; unknown stays null, never zero.
+`formatUnifiedBusStatus(result)` renders the shared human lines — one
+`section state k=v…` line per probe section in probe order plus the trailing
+`as-of=<iso>` stamp — over the already-read `UnifiedBusStatus` value without
+re-probing, so the `agents bus status` verb and `phm fleet bus-status` print
+identical text and can never disagree.
 See [Unified bus](docs/AGENT-BUS.md#unified-bus-identities-dms-channels-handoffs-and-wake).
 
 `src/core/agents/bus-status-channels.ts`: `readUnifiedBusStatusWithChannelHealth(options?,
