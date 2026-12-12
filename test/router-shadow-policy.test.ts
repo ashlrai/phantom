@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
+  BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
@@ -3665,6 +3665,164 @@ describe('evaluateShadowPolicy break-master-rate', () => {
       mkOutcome('a1', 'alpha', true, { red_master: brk() }),
       mkOutcome('a2', 'alpha', true),
       mkOutcome('a3', 'alpha', true),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy ci-wall', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the ci-wall ranking over the same outcome fold. A
+  // ci_wall_s-carrying outcome is any member outcome whose retained
+  // window resolved the jobs-ledger ci_start → ci_complete boundary
+  // pair (or the reward row's ciWallMs fallback) — recorded on the
+  // job's standing pull request regardless of merge resolution, so
+  // held merges, resolved failures and in-flight claims all count —
+  // and an outcome with no recorded boundary contributes nothing,
+  // never a guessed zero wait.
+  const POLICY = { policy: CI_WALL_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane with the lowest mean ci_wall_s and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three outcomes whose checks burned a 600s mean
+      // wall — including one that never merged: the CI wall is
+      // recorded on the standing pull request before the merge
+      // verdict resolves, so the failure still counts.
+      mkOutcome('a1', 'alpha', true, { ci_wall_s: 600 }),
+      mkOutcome('a2', 'alpha', false, { ci_wall_s: 600 }),
+      mkOutcome('a3', 'alpha', null, { ci_wall_s: 600 }),
+      // beta: three outcomes whose checks resolved in a 120s mean —
+      // strictly lower than alpha's 600, merge verdicts mixed the
+      // same way.
+      mkOutcome('b1', 'beta', true, { ci_wall_s: 60 }),
+      mkOutcome('b2', 'beta', false, { ci_wall_s: 120 }),
+      mkOutcome('b3', 'beta', null, { ci_wall_s: 180 }),
+      // Outcomes whose retained window recorded no usable boundary
+      // pair contribute nothing — never a guessed zero wait.
+      mkOutcome('a4', 'alpha', true),
+      mkOutcome('b4', 'beta', true),
+      // CI-wall evidence in another repo and another work class must
+      // not leak into this request's 'standard'/'phantom' cohort —
+      // beta's zero-wall records there stay out.
+      mkOutcome('x1', 'beta', true, { ci_wall_s: 0, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { ci_wall_s: 0, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { ci_wall_s: 0, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { ci_wall_s: 0, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { ci_wall_s: 0, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { ci_wall_s: 0, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'ci-wall', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['ci_wall_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', ci_wall_known: 3, ci_wall_s_mean: 600 }),
+      expect.objectContaining({ lane: 'beta', ci_wall_known: 3, ci_wall_s_mean: 120 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest mean ci_wall_s, ties included', () => {
+    const req = mkRequest();
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { ci_wall_s: 60 }),
+      mkOutcome('a2', 'alpha', true, { ci_wall_s: 120 }),
+      mkOutcome('a3', 'alpha', true, { ci_wall_s: 180 }),
+      mkOutcome('b1', 'beta', true, { ci_wall_s: 600 }),
+      mkOutcome('b2', 'beta', true, { ci_wall_s: 600 }),
+      mkOutcome('b3', 'beta', true, { ci_wall_s: 600 }),
+    ], POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_ci_wall_best'],
+    });
+    // Equal recorded means tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { ci_wall_s: 300 }),
+      mkOutcome('a2', 'alpha', true, { ci_wall_s: 300 }),
+      mkOutcome('a3', 'alpha', true, { ci_wall_s: 300 }),
+      mkOutcome('b1', 'beta', true, { ci_wall_s: 300 }),
+      mkOutcome('b2', 'beta', true, { ci_wall_s: 300 }),
+      mkOutcome('b3', 'beta', true, { ci_wall_s: 300 }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_ci_wall_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane carries recorded ci_wall_s', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none recorded a CI wall — check latency is
+    // unknown, never a guessed fast lane.
+    const noCi = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noCi).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_ci_wall_evidence'],
+    });
+    expect(noCi.lane_stats[0]).toMatchObject({ ci_wall_known: 0, ci_wall_s_mean: null });
+    // Thin coverage stays unranked: beta's two recorded walls are
+    // under the support bar even though both read fast.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { ci_wall_s: 600 }),
+      mkOutcome('a2', 'alpha', true, { ci_wall_s: 600 }),
+      mkOutcome('a3', 'alpha', true, { ci_wall_s: 600 }),
+      mkOutcome('b1', 'beta', true, { ci_wall_s: 60 }),
+      mkOutcome('b2', 'beta', true, { ci_wall_s: 60 }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_ci_wall_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ ci_wall_known: 2, ci_wall_s_mean: 60 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { ci_wall_s: 600 }),
+      mkOutcome('a2', 'alpha', true, { ci_wall_s: 600 }),
+      mkOutcome('a3', 'alpha', true, { ci_wall_s: 600 }),
+      // Fast beta records in another repo and another work class
+      // must not leak into this request's 'standard'/'phantom'
+      // cohort — beta stays the fast pick only inside the joined
+      // cohort.
+      mkOutcome('x1', 'beta', true, { ci_wall_s: 1, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { ci_wall_s: 1, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { ci_wall_s: 1, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { ci_wall_s: 1, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { ci_wall_s: 1, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { ci_wall_s: 1, work_class: 'judgment' }),
+      // And beta's in-cohort walls are what clear the bar.
+      mkOutcome('b1', 'beta', true, { ci_wall_s: 120 }),
+      mkOutcome('b2', 'beta', true, { ci_wall_s: 120 }),
+      mkOutcome('b3', 'beta', true, { ci_wall_s: 120 }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'beta', disagreed: true,
+      support_status: 'supported', reason_codes: ['ci_wall_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', ci_wall_known: 3, ci_wall_s_mean: 600 }),
+      expect.objectContaining({ lane: 'beta', ci_wall_known: 3, ci_wall_s_mean: 120 }),
+    ]);
+  });
+
+  it('still honors the shared no_candidates gate before ranking CI walls', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { ci_wall_s: 600 }),
+      mkOutcome('a2', 'alpha', true, { ci_wall_s: 600 }),
+      mkOutcome('a3', 'alpha', true, { ci_wall_s: 600 }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });
