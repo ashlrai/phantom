@@ -82,7 +82,8 @@ describe('phm fleet test-supply', () => {
     expect(report.ok).toBe(true);
     expect(report.applied).toBe(false);
     expect(report.queued).toEqual([]);
-    expect(report.counts).toEqual({ candidates: 18, existing: 4, activeFiles: 1 });
+    expect(report.counts).toEqual({ candidates: 18, existing: 4, activeFiles: 1, candidatesJournal: 0, candidatesJournalIgnored: 0 });
+    expect(report.candidatesJournalState).toBeNull();
     expect(report.plan.batches).toHaveLength(1);
     expect(report.plan.batches[0].id).toMatch(/^RQ-TESTSUPPLY-[A-Z0-9]{16}$/);
     expect(report.plan.batches[0].line).toContain('- READY RQ-TESTSUPPLY-');
@@ -95,6 +96,61 @@ describe('phm fleet test-supply', () => {
       expect.objectContaining({ repo: 'phantom', file: 'test/small.test.ts', cases: 2, reason: 'below-minimum' }),
     ]);
     expect(readFileSync(queuePath, 'utf8')).toBe(before);
+  });
+
+  it('--candidates-journal merges agent-derived rows into the plan and reports the read', async () => {
+    const { candidatesPath, existingPath, queuePath, dir } = fixture();
+    // Shrink the file candidates so the journal rows alone clear the minimum.
+    writeFileSync(candidatesPath, JSON.stringify(cases(1)));
+    const journalPath = join(dir, 'candidates.jsonl');
+    writeFileSync(journalPath, [
+      JSON.stringify({ v: 1, repo: 'phantom', file: 'test/agent.test.ts', title: 'Agent case 1', source: 'review-signals' }),
+      JSON.stringify({ v: 1, repo: 'phantom', file: 'test/agent.test.ts', title: 'Agent case 2' }),
+      JSON.stringify({ v: 1, repo: 'phantom', file: 'test/agent.test.ts', title: 'Agent case 3' }),
+      JSON.stringify({ v: 1, repo: 'phantom', file: 'test/agent.test.ts', title: 'Agent case 4' }),
+      'garbage line',
+    ].join('\n') + '\n');
+    const { code, out } = await run([
+      '--candidates', candidatesPath, '--existing', existingPath,
+      '--candidates-journal', journalPath, '--queue', queuePath, '--json',
+    ]);
+    expect(code).toBe(0);
+    const report = JSON.parse(out);
+    expect(report.candidatesJournalState).toBe('read');
+    expect(report.inputs.candidatesJournal).toBe(journalPath);
+    expect(report.counts.candidates).toBe(1);
+    expect(report.counts.candidatesJournal).toBe(4);
+    expect(report.counts.candidatesJournalIgnored).toBe(1);
+    // The single file candidate withholds below-minimum; the four
+    // journaled cases in their own file mint one batch.
+    expect(report.plan.batches).toHaveLength(1);
+    expect(report.plan.batches[0].file).toBe('test/agent.test.ts');
+    expect(report.plan.withheld).toEqual([
+      expect.objectContaining({ file: 'test/example.test.ts', reason: 'below-minimum' }),
+    ]);
+  });
+
+  it('--candidates-journal treats a missing file as absent, never fatal', async () => {
+    const { candidatesPath, existingPath, queuePath, dir } = fixture();
+    const { code, out } = await run([
+      '--candidates', candidatesPath, '--existing', existingPath,
+      '--candidates-journal', join(dir, 'no-such.jsonl'),
+      '--queue', queuePath, '--json',
+    ]);
+    expect(code).toBe(0);
+    const report = JSON.parse(out);
+    expect(report.candidatesJournalState).toBe('absent');
+    expect(report.counts.candidatesJournal).toBe(0);
+    expect(report.plan.batches).toHaveLength(1);
+  });
+
+  it('--candidates-journal is refused in emit mode like every consume-side flag', async () => {
+    const { dir } = fixture();
+    const { code } = await run([
+      '--emit-existing', join(dir, 'e.json'),
+      '--candidates-journal', join(dir, 'j.jsonl'),
+    ]);
+    expect(code).toBe(2);
   });
 
   it('--apply persists the minted lines once under the queue lock and dedups on rerun', async () => {

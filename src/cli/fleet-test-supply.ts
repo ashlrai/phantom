@@ -31,7 +31,8 @@ import type { TestSupplyCasesEmitReport } from '../core/driver/test-case-invento
 import { sanitizeCommandLine } from '../core/verse/shell-integration.js';
 
 const USAGE = `Usage: phm fleet test-supply --candidates <cases.json> --existing <cases.json>
-       [--active <files.json>] [--queue <queue.md>] [--apply] [--json]
+       [--active <files.json>] [--candidates-journal <candidates.jsonl>]
+       [--queue <queue.md>] [--apply] [--json]
        phm fleet test-supply --emit-existing <cases.json>
        [--emit-candidates <cases.json>]
        [--root <checkout>] [--repo <label>] [--json]
@@ -40,6 +41,12 @@ Dry-run prints the RQ-TESTSUPPLY plan; --apply appends the minted lines to
 the queue (default: the runs dir's queue/router-queue.md) under the shared
 research-digest lock. Inputs are JSON arrays of caller-supplied
 {repo,file,title} evidence — never invented titles.
+
+--candidates-journal merges the agent-derived candidates journal
+(default location: the runs dir's metrics/test-supply-candidates.jsonl,
+one test-supply-candidate.v1 row per line) into the plan after the
+--candidates rows; a missing file is 'absent' and malformed lines are
+counted ignored, never fatal.
 
 --emit-existing scans the checkout's *.test.* files and writes the
 {repo,file,title} array --existing consumes; --emit-candidates writes the
@@ -52,6 +59,7 @@ interface Flags {
   candidates?: string;
   existing?: string;
   active?: string;
+  candidatesJournal?: string;
   queue?: string;
   emitExisting?: string;
   emitCandidates?: string;
@@ -63,7 +71,7 @@ interface Flags {
 
 function parseArgs(args: string[]): Flags | 'help' | 'usage' {
   const flags: Flags = { apply: false, json: false };
-  const valueFlags = new Set(['--candidates', '--existing', '--active', '--queue', '--emit-existing', '--emit-candidates', '--root', '--repo']);
+  const valueFlags = new Set(['--candidates', '--existing', '--active', '--candidates-journal', '--queue', '--emit-existing', '--emit-candidates', '--root', '--repo']);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--help' || arg === '-h') return 'help';
@@ -76,6 +84,7 @@ function parseArgs(args: string[]): Flags | 'help' | 'usage' {
       case '--candidates': if (flags.candidates !== undefined) return 'usage'; flags.candidates = value; break;
       case '--existing': if (flags.existing !== undefined) return 'usage'; flags.existing = value; break;
       case '--active': if (flags.active !== undefined) return 'usage'; flags.active = value; break;
+      case '--candidates-journal': if (flags.candidatesJournal !== undefined) return 'usage'; flags.candidatesJournal = value; break;
       case '--queue': if (flags.queue !== undefined) return 'usage'; flags.queue = value; break;
       case '--emit-existing': if (flags.emitExisting !== undefined) return 'usage'; flags.emitExisting = value; break;
       case '--emit-candidates': if (flags.emitCandidates !== undefined) return 'usage'; flags.emitCandidates = value; break;
@@ -89,7 +98,7 @@ function parseArgs(args: string[]): Flags | 'help' | 'usage' {
 function printReport(report: TestSupplyRunReport): void {
   const { plan, counts } = report;
   console.log(`test-supply: ${plan.batches.length} batch(es), ${plan.dropped.length} drop(s), ${plan.withheld.length} withheld group(s)${report.applied ? ' (applied)' : ' (dry-run)'}`);
-  console.log(`inputs: ${counts.candidates} candidate(s), ${counts.existing} existing case(s), ${counts.activeFiles} active file(s); queue ${display(report.queue)}`);
+  console.log(`inputs: ${counts.candidates} candidate(s), ${counts.existing} existing case(s), ${counts.activeFiles} active file(s)${report.candidatesJournalState !== null ? `, journal ${report.candidatesJournalState} (${counts.candidatesJournal} row(s)${counts.candidatesJournalIgnored ? `, ${counts.candidatesJournalIgnored} ignored` : ''})` : ''}; queue ${display(report.queue)}`);
   for (const batch of plan.batches) {
     console.log(`${batch.id} ${batch.repo}/${batch.file} (${batch.cases} case(s))`);
     console.log(`  ${batch.line}`);
@@ -155,7 +164,7 @@ export async function cmdFleetTestSupply(args: string[]): Promise<number> {
     // keeps the contract clear. The two emit flags may combine — each
     // scans the checkout once for its own partition.
     if (parsed.candidates !== undefined || parsed.existing !== undefined || parsed.active !== undefined
-      || parsed.queue !== undefined || parsed.apply) {
+      || parsed.candidatesJournal !== undefined || parsed.queue !== undefined || parsed.apply) {
       console.error(USAGE);
       return 2;
     }
@@ -189,6 +198,7 @@ export async function cmdFleetTestSupply(args: string[]): Promise<number> {
       candidatesPath: resolve(parsed.candidates),
       existingPath: resolve(parsed.existing),
       activePath: parsed.active === undefined ? undefined : resolve(parsed.active),
+      candidatesJournalPath: parsed.candidatesJournal === undefined ? undefined : resolve(parsed.candidatesJournal),
       queuePath: parsed.queue === undefined ? defaultTestSupplyQueuePath() : resolve(parsed.queue),
       apply: parsed.apply,
     });

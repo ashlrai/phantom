@@ -891,8 +891,10 @@ the scheduled consumer docs/TEST-SUPPLY.md named as missing: it spawns
 (the fleet checkout's `inventoryTestCases` scan is a synchronous
 multi-second parse that must never block the tick loop — the same
 spawn-by-path pattern `node-bridge` uses), dry-runs the
-supply gate — the same scan the `--emit-*` flags use, the same bounded
-queue read, the pure `planTestSupply` preview — and journals one bounded
+supply gate — the same scan the `--emit-*` flags use, the agent-derived
+candidates journal (`metrics/test-supply-candidates.jsonl`, folded in
+after the todo declarations) and the same bounded
+queue read through the pure `planTestSupply` preview — and journals one bounded
 row per pass to `metrics/improve-test-supply-probe.jsonl`
 (`src/core/improve/test-supply-probe-pass-journal.ts`), 'fresh'
 heartbeats included. The scan self-throttles to one per
@@ -904,7 +906,7 @@ designed absences, a `queue-dark` pass skips only when the queue is
 genuinely absent and degrades on `unreadable`/`not-file`/`too-large`,
 and `error` or a child that never reported journals `pass-error` and
 degrades. Recurring adverse rows (`pass-error`, `src-queue-<state>`,
-`scan-truncated`) fold into `improve discover` through
+`src-candidates-<state>`, `scan-truncated`) fold into `improve discover` through
 `test-supply-probe-pass-backlog.ts` at the sibling feeds' recurring
 bars, and the starvation feed quotes the newest measured supply.
 Inside the same ancillary maintenance, the regression-sentinel block

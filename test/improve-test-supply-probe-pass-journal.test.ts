@@ -97,6 +97,41 @@ describe('appendTestSupplyProbePass', () => {
     }
   });
 
+  it('journals the candidates journal verdict and tallies into supply and detail', async () => {
+    appendTestSupplyProbePass(pass({
+      supply: supply({ journalState: 'read', journalCandidates: 4, journalIgnored: 1 }),
+    }), { journalPath });
+    const [row] = await rows();
+    expect(row).toMatchObject({ state: 'ok', signals: [] });
+    expect(row!['supply']).toMatchObject({
+      journalState: 'read', journalCandidates: 4, journalIgnored: 1,
+    });
+    expect(row!['detail']).toContain('jState=read');
+    expect(row!['detail']).toContain('jCand=4');
+    expect(row!['detail']).toContain('jIgn=1');
+  });
+
+  it('treats an absent candidates journal as a designed clean state', async () => {
+    appendTestSupplyProbePass(pass({
+      supply: supply({ journalState: 'absent', journalCandidates: 0, journalIgnored: 0 }),
+    }), { journalPath });
+    const [row] = await rows();
+    expect(row).toMatchObject({ state: 'ok', signals: [] });
+    expect(row!['supply']).toMatchObject({ journalState: 'absent' });
+  });
+
+  it('signals src-candidates-<state> on degraded journal reads only', async () => {
+    for (const journalState of ['unreadable', 'not-file', 'too-large'] as const) {
+      await rm(journalPath, { force: true });
+      appendTestSupplyProbePass(pass({
+        supply: supply({ journalState, journalCandidates: 0, journalIgnored: 0 }),
+      }), { journalPath });
+      const [row] = await rows();
+      expect(row).toMatchObject({ state: 'degraded', scanned: true });
+      expect(row!['signals']).toEqual([`src-candidates-${journalState}`]);
+    }
+  });
+
   it('signals scan-truncated when either inventory bound fired', async () => {
     appendTestSupplyProbePass(pass({ supply: supply({ truncatedFiles: true }) }), { journalPath });
     let [row] = await rows();
@@ -184,6 +219,14 @@ describe('projectTestSupplyProbeSupply', () => {
     expect(projectTestSupplyProbeSupply('x')).toBeNull();
     expect(projectTestSupplyProbeSupply({ ...supply(), cases: 1.5 })).toBeNull();
     expect(projectTestSupplyProbeSupply({ ...supply(), queueState: 'bogus' })).toBeNull();
+    expect(projectTestSupplyProbeSupply({ ...supply(), journalState: 'bogus' })).toBeNull();
+    expect(projectTestSupplyProbeSupply({ ...supply(), journalState: 3 })).toBeNull();
+    expect(projectTestSupplyProbeSupply({ ...supply(), journalState: 'read', journalCandidates: 2, journalIgnored: 0 })
+      ?.journalCandidates).toBe(2);
+    // journalState is optional: rows journaled before the field existed lack it.
+    const legacy = { ...supply() } as Record<string, unknown>;
+    expect(legacy).not.toHaveProperty('journalState');
+    expect(projectTestSupplyProbeSupply(legacy)?.journalState).toBeUndefined();
     expect(projectTestSupplyProbeSupply({ ...supply(), truncatedFiles: 'yes' })).toBeNull();
     // Optional plan fields may be absent (queue-dark) or drop individually.
     const dark = { ...supply(), queueState: 'unreadable' } as Record<string, unknown>;

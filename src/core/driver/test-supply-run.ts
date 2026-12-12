@@ -14,6 +14,11 @@ import { readResearchFile, researchQueueRewriteTransaction } from '../research/q
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { restockTestQueue } from './restock.js';
 import {
+  readTestSupplyCandidatesFile,
+  testSupplyRunsDir,
+  type TestSupplyCandidatesState,
+} from './test-supply-candidates.js';
+import {
   planTestSupply,
   type TestSupplyCase,
   type TestSupplyInput,
@@ -39,6 +44,13 @@ export interface TestSupplyRunInput {
   existingPath: string;
   /** Optional JSON array of {repo, file} files busy outside the queue. */
   activePath?: string;
+  /**
+   * Optional agent-derived candidates journal (test-supply-candidate.v1
+   * JSONL, docs/TEST-SUPPLY.md). Its valid rows merge into the plan
+   * after the --candidates rows; a missing file is 'absent', malformed
+   * lines are counted ignored — the read never fails the run.
+   */
+  candidatesJournalPath?: string;
   /** Queue markdown the plan reads and --apply rewrites under the lock. */
   queuePath: string;
   /** Persist the minted lines (default false: plan only, no writes). */
@@ -50,8 +62,18 @@ export interface TestSupplyRunReport {
   ok: true;
   applied: boolean;
   queue: string;
-  inputs: { candidates: string; existing: string; active: string | null };
-  counts: { candidates: number; existing: number; activeFiles: number };
+  inputs: { candidates: string; existing: string; active: string | null; candidatesJournal: string | null };
+  counts: {
+    candidates: number;
+    existing: number;
+    activeFiles: number;
+    /** Valid journal rows merged into the plan; 0 when no journal was passed or it held none. */
+    candidatesJournal: number;
+    /** Journal lines that failed the row contract — counted, never guessed. */
+    candidatesJournalIgnored: number;
+  };
+  /** The journal read verdict; null when --candidates-journal was not passed. */
+  candidatesJournalState: TestSupplyCandidatesState | null;
   plan: TestSupplyPlan;
   /** Ids of the batches persisted by --apply; empty on a dry-run. */
   queued: string[];
@@ -59,9 +81,7 @@ export interface TestSupplyRunReport {
 
 /** Default queue: the same runs-dir resolution the starvation feed reads. */
 export function defaultTestSupplyQueuePath(homeDir: string = homedir()): string {
-  const env = process.env['ASHLR_RUNS_DIR'];
-  const runsDir = env !== undefined && env.startsWith('/') ? env : join(homeDir, '.ashlr-runs');
-  return join(runsDir, 'queue', 'router-queue.md');
+  return join(testSupplyRunsDir(homeDir), 'queue', 'router-queue.md');
 }
 
 function readJsonArray(path: string, kind: string, maxBytes = MAX_INPUT_BYTES): unknown[] {
@@ -109,6 +129,7 @@ async function loadActiveFiles(path: string): Promise<Pick<TestSupplyCase, 'repo
 function report(
   input: TestSupplyRunInput,
   counts: TestSupplyRunReport['counts'],
+  journalState: TestSupplyCandidatesState | null,
   plan: TestSupplyPlan,
   applied: boolean,
   queued: string[],
@@ -122,8 +143,10 @@ function report(
       candidates: input.candidatesPath,
       existing: input.existingPath,
       active: input.activePath ?? null,
+      candidatesJournal: input.candidatesJournalPath ?? null,
     },
     counts,
+    candidatesJournalState: journalState,
     plan,
     queued,
   };
@@ -137,10 +160,23 @@ function report(
  * exactly what was persisted.
  */
 export async function runTestSupply(input: TestSupplyRunInput): Promise<TestSupplyRunReport> {
-  const candidates = await loadCases(input.candidatesPath, 'candidates');
+  const fileCandidates = await loadCases(input.candidatesPath, 'candidates');
   const existing = await loadCases(input.existingPath, 'existing', MAX_EXISTING_INPUT_BYTES);
   const activeFiles = input.activePath === undefined ? [] : await loadActiveFiles(input.activePath);
-  const counts = { candidates: candidates.length, existing: existing.length, activeFiles: activeFiles.length };
+  // The agent-derived journal merges after the --candidates rows so an
+  // explicit caller file wins dedup ties; its read is tolerant — absent
+  // is a designed empty source and malformed lines are counted ignored.
+  const journal = input.candidatesJournalPath === undefined
+    ? null
+    : readTestSupplyCandidatesFile(input.candidatesJournalPath);
+  const candidates = [...fileCandidates, ...(journal?.cases ?? [])];
+  const counts = {
+    candidates: fileCandidates.length,
+    existing: existing.length,
+    activeFiles: activeFiles.length,
+    candidatesJournal: journal?.cases.length ?? 0,
+    candidatesJournalIgnored: journal?.ignored ?? 0,
+  };
   const supplyInput = (queue: string): TestSupplyInput => ({
     candidates,
     existing,
@@ -150,7 +186,7 @@ export async function runTestSupply(input: TestSupplyRunInput): Promise<TestSupp
 
   if (input.apply !== true) {
     const queue = await readResearchFile(input.queuePath);
-    return report(input, counts, planTestSupply(supplyInput(queue)), false, []);
+    return report(input, counts, journal?.state ?? null, planTestSupply(supplyInput(queue)), false, []);
   }
 
   return researchQueueRewriteTransaction(input.queuePath, async queue => {
@@ -160,7 +196,7 @@ export async function runTestSupply(input: TestSupplyRunInput): Promise<TestSupp
     const plan = planTestSupply(supplyInput(queue));
     return {
       queue: restocked.queue,
-      result: report(input, counts, plan, true, plan.batches.map(batch => batch.id)),
+      result: report(input, counts, journal?.state ?? null, plan, true, plan.batches.map(batch => batch.id)),
     };
   });
 }

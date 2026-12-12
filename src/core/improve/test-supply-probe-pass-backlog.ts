@@ -110,6 +110,9 @@ const PASS_STATES: ReadonlySet<string> = new Set(['ok', 'degraded', 'error']);
 /** The queue read states the writer's src-queue-<state> signals name. */
 const QUEUE_STATES: ReadonlySet<string> = new Set(['missing', 'unreadable', 'not-file', 'too-large']);
 
+/** The candidates-journal read states the writer's src-candidates-<state> signals name. */
+const CANDIDATES_STATES: ReadonlySet<string> = new Set(['unreadable', 'not-file', 'too-large']);
+
 /** Human-facing names for the pass-level signal keys, used across titles and prompts. */
 const PASS_SIGNAL_LABELS: Record<string, { label: string; title: string }> = {
   'pass-error': {
@@ -143,6 +146,25 @@ const QUEUE_STATE_TEXT: Record<string, { label: string; title: string; detail: s
     label: 'the queue read reported \'too-large\' — router-queue.md exceeds the gate\'s own 1 MiB bound, so even `phm fleet test-supply` could not plan against it',
     title: 'Test-supply probe finds an oversized queue file',
     detail: 'router-queue.md is past the 1 MiB bound the gate enforces — the queue needs rotation or the rows need archiving before any supply plan can read it',
+  },
+};
+
+/** Per-state descriptions for src-candidates-<state> signals — the agent-derived journal's read verdicts. */
+const CANDIDATES_STATE_TEXT: Record<string, { label: string; title: string; detail: string }> = {
+  unreadable: {
+    label: 'the candidates journal read reported \'unreadable\' — a permission, custody or mid-read failure on metrics/test-supply-candidates.jsonl',
+    title: 'Test-supply probe keeps failing to read the candidates journal',
+    detail: 'metrics/test-supply-candidates.jsonl exists but the bounded no-follow read fails — check file permissions and custody; every plan tally is then todo-only supply, a lower bound on the real candidate pool',
+  },
+  'not-file': {
+    label: 'the candidates journal read reported \'not-file\' — a directory or other non-file sits at metrics/test-supply-candidates.jsonl',
+    title: 'Test-supply probe finds a non-file at the candidates journal path',
+    detail: 'metrics/test-supply-candidates.jsonl\'s path holds something that is not a regular file — inspect <runs>/metrics/ for a misplaced directory or symlink target',
+  },
+  'too-large': {
+    label: 'the candidates journal read reported \'too-large\' — metrics/test-supply-candidates.jsonl exceeds the 1 MiB bound, so agent-derived rows past the cap are invisible to the plan',
+    title: 'Test-supply probe finds an oversized candidates journal',
+    detail: 'metrics/test-supply-candidates.jsonl is past the 1 MiB bound — the journal is append-only evidence, so it needs rotation: archive old rows (cases that already exist drop \'already-known\' anyway) or move stale evidence out of the live file',
   },
 };
 
@@ -354,6 +376,13 @@ function queueSignalState(signal: string): string | null {
   return QUEUE_STATES.has(state) ? state : null;
 }
 
+/** Split a src-candidates- signal into its journal state; null for other keys or foreign shapes. */
+function candidatesSignalState(signal: string): string | null {
+  if (!signal.startsWith('src-candidates-')) return null;
+  const state = signal.slice('src-candidates-'.length);
+  return CANDIDATES_STATES.has(state) ? state : null;
+}
+
 /** The label/title/detail triple one signal key maps to, or null for an unrecognized key. */
 function signalMeta(signal: string): { label: string; title: string; detail: string } | null {
   const pass = PASS_SIGNAL_LABELS[signal];
@@ -361,6 +390,11 @@ function signalMeta(signal: string): { label: string; title: string; detail: str
   const queueState = queueSignalState(signal);
   if (queueState !== null) {
     const meta = QUEUE_STATE_TEXT[queueState];
+    return { label: meta.label, title: meta.title, detail: meta.detail };
+  }
+  const candidatesState = candidatesSignalState(signal);
+  if (candidatesState !== null) {
+    const meta = CANDIDATES_STATE_TEXT[candidatesState];
     return { label: meta.label, title: meta.title, detail: meta.detail };
   }
   return null;
