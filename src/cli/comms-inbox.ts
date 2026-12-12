@@ -7,6 +7,7 @@ import type { NeedsYouPriority } from '../core/decide/needs-you.js';
 import '../core/comms/unified-inbox-apps-recovery.js';
 import { agentChannelNameSchema, BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { parseClaimKey } from '../core/agents/bus-v2-schema.js';
+import { busWorkFeedRepoKey } from '../core/agents/bus-work-feed-read.js';
 import { frameMasonInboxRead, frameUnifiedInbox } from '../core/agents/bus-cli-adapters.js';
 import { createChannelReceiver } from '../core/fleet/channel-envelope.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
@@ -14,7 +15,7 @@ import { INBOX_MAX_CHARS, readInboxEntries } from '../core/fleet/mason-inbox.js'
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 import { entryInstant, parseInboxReadQuery, projectInboxRead } from '../core/verse/fleet-inbox-read.js';
 
-const HELP = `phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]
+const HELP = `phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--key <claimKey>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]
 phm comms inbox read [--source <label>] [--contains <text>] [--priority <P0|P1|P2|P3>] [--after <RFC3339-with-zone>] [--before <RFC3339-with-zone>] [--id <entry-id>] [--limit <1..200>] [--frame <cli>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--json]
 phm comms inbox post --file <text-file|-> [--receipt-only] [--json]
 With no verb, lists every pending comms item — unresolved needs-you lines
@@ -90,7 +91,7 @@ provably name one job id — a bus or mailbox
 body's job citation, a feed job's id, a board task's fleet item or a
 delivery on a job-carrying thread, a conversation thread's jobs, a wake hint's cited job, a teammate
 task's job, a seat's node-job handoff or a feed job its bus-claim handoff key provably blocks, a peer-dispatch receipt's job, a stranded-branches row's own job id, a job-control
-request's own job id, a fleet-held job row's own job id, or a node-pool row's own drive.nodes job id — --key <claimKey> keeps only items that provably cite a job whose feed-declared claim keys overlap the repo:/path:/queue:/pr: key, the same claimKeysOverlap verdict agents bus work feed --key and claim list --key apply, so an item naming no job, a job the feed no longer projects, or a feed that could not be read stays out — and --since only items whose
+request's own job id, a fleet-held job row's own job id, or a node-pool row's own drive.nodes job id — --key <claimKey> keeps only items that provably cite a job whose feed-declared claim keys overlap the repo:/path:/queue:/pr: key, the same claimKeysOverlap verdict agents bus work feed --key and claim list --key apply, so an item naming no job, a job the feed no longer projects, or a feed that could not be read stays out — --repo <owner/name> keeps only items that provably cite a feed job announced for that repo, the same job.repo scope the work feed's --repo filter applies under the shared busWorkFeedRepoKey normalization, so an item naming no job, a job the feed no longer projects, or a feed that could not be read stays out — and --since only items whose
 recorded appearance time reaches the cutoff (15m, 2h, 1d, epoch ms or an
 ISO time; an item whose store keeps no timestamp never matches, so unknown
 never counts as new), with --before the exclusive upper bound keeping only
@@ -212,6 +213,7 @@ function describeUnifiedFilter(filter: UnifiedInboxFilter): string {
     ...(filter.id === undefined ? [] : [`id=${filter.id}`]),
     ...(filter.job === undefined ? [] : [`job=${filter.job}`]),
     ...(filter.key === undefined ? [] : [`key=${filter.key}`]),
+    ...(filter.repo === undefined ? [] : [`repo=${filter.repo}`]),
     ...(filter.since === undefined ? [] : [`since=${new Date(filter.since).toISOString()}`]),
     ...(filter.before === undefined ? [] : [`before=${new Date(filter.before).toISOString()}`]),
     ...(filter.contains === undefined ? [] : [`contains=${filter.contains}`]),
@@ -300,7 +302,7 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
       let source: UnifiedInboxSource | undefined, kind: UnifiedInboxKind | undefined,
         severity: UnifiedInboxSeverity | undefined, priority: NeedsYouPriority | undefined,
         itemId: string | undefined,
-        job: string | undefined, claimKey: string | undefined, contains: string | undefined, channel: string | undefined, topic: string | undefined, frame: string | undefined;
+        job: string | undefined, claimKey: string | undefined, repo: string | undefined, contains: string | undefined, channel: string | undefined, topic: string | undefined, frame: string | undefined;
       let sinceMs: number | undefined, beforeMs: number | undefined, limit: number | undefined;
       let intervalMs: number | undefined, maxSamples: number | undefined;
       const seen = new Set<string>();
@@ -379,6 +381,15 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
           if (value === undefined || value.startsWith('--') || parseClaimKey(value) === undefined) return invalid();
           seen.add(arg); claimKey = value; continue;
         }
+        if (arg === '--repo' && !seen.has(arg)) {
+          const value = args[++i];
+          // The same owner/name slug grammar every bus read's --repo
+          // validates under: busWorkFeedRepoKey owns the rule — a
+          // flag-looking or malformed value is a usage error, never a
+          // silent empty match.
+          if (value === undefined || value.startsWith('--') || busWorkFeedRepoKey(value) === undefined) return invalid();
+          seen.add(arg); repo = value; continue;
+        }
         if (arg === '--since' && !seen.has(arg)) {
           const value = args[++i];
           // A flag-looking value is a missing value — the same rule --job applies.
@@ -449,7 +460,7 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
       const filter: UnifiedInboxFilter | undefined =
         source === undefined && kind === undefined && severity === undefined && priority === undefined && blocking === undefined &&
           itemId === undefined &&
-          job === undefined && claimKey === undefined && sinceMs === undefined && beforeMs === undefined && contains === undefined && channel === undefined && topic === undefined ? undefined
+          job === undefined && claimKey === undefined && repo === undefined && sinceMs === undefined && beforeMs === undefined && contains === undefined && channel === undefined && topic === undefined ? undefined
           : { ...(source === undefined ? {} : { source }),
               ...(kind === undefined ? {} : { kind }),
               ...(severity === undefined ? {} : { severity }),
@@ -458,6 +469,7 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
               ...(itemId === undefined ? {} : { id: itemId }),
               ...(job === undefined ? {} : { job }),
               ...(claimKey === undefined ? {} : { key: claimKey }),
+              ...(repo === undefined ? {} : { repo }),
               ...(sinceMs === undefined ? {} : { since: sinceMs }),
               ...(beforeMs === undefined ? {} : { before: beforeMs }),
               ...(contains === undefined ? {} : { contains }),

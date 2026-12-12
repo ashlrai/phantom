@@ -36,7 +36,7 @@ describe('ashlr_comms_inbox', () => {
     expect(tool).toBeDefined();
     expect(nativeToolSafety('ashlr_comms_inbox')).toBe('read');
     expect(Object.keys((tool!.inputSchema as { properties: Record<string, unknown> }).properties))
-      .toEqual(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'key', 'since', 'before', 'contains', 'channel', 'topic']);
+      .toEqual(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'key', 'repo', 'since', 'before', 'contains', 'channel', 'topic']);
   });
 
   it('refuses malformed arguments before any store read', async () => {
@@ -52,6 +52,8 @@ describe('ashlr_comms_inbox', () => {
       { job: '' }, { job: 'has space' }, { job: 'x'.repeat(129) },
       // The claim-key grammar every bus read's --key validates under.
       { key: '' }, { key: 'bogus' }, { key: 'repo:' }, { key: 'path:ashlrai/phantom' }, { key: 5 },
+      // The owner/name slug grammar every bus read's --repo validates under.
+      { repo: '' }, { repo: 'phantom' }, { repo: 'ashlrai/phantom/extra' }, { repo: 'has space' }, { repo: 5 },
       { since: 'not-a-time' }, { since: '' }, { since: 1735689600000 },
       { before: 'not-a-time' }, { before: '' }, { before: true },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },

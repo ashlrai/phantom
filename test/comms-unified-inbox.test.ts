@@ -1059,6 +1059,34 @@ describe('v2 work-feed jobs in the bus source', () => {
     expect(either.items.map(i => i.id)).toEqual(['bus-feed:RQ-KEY-A']);
   });
 
+  it('filters pending items by the repo their cited jobs were announced for', async () => {
+    postJob('RQ-REPO-A');
+    // A job announced for another repo — post the body directly so the
+    // feed projects it under that repo's job.repo scope.
+    postV2Body({ kind: 'work.post', jobId: 'RQ-REPO-B', title: 'fake other-repo job',
+      provider: 'codex-cmp', repo: 'other/repo', claimKeys: ['queue:RQ-REPO-B'] });
+    // --repo keeps only items citing a feed job announced for that repo.
+    const byRepo = await read({ filter: { repo: 'ashlrai/phantom' } });
+    expect(byRepo.items.map(i => i.id)).toEqual(['bus-feed:RQ-REPO-A']);
+    expect(byRepo.filter).toEqual({ repo: 'ashlrai/phantom' });
+    const byOtherRepo = await read({ filter: { repo: 'other/repo' } });
+    expect(byOtherRepo.items.map(i => i.id)).toEqual(['bus-feed:RQ-REPO-B']);
+    // An unknown repo is a verified-empty page — never an error, never a
+    // widened view.
+    const unknownRepo = await read({ filter: { repo: 'nobody/nothing' } });
+    expect(unknownRepo.items).toEqual([]);
+    expect(unknownRepo.filter).toEqual({ repo: 'nobody/nothing' });
+    // --repo composes with --job conjunctively: the cited job must satisfy both.
+    const both = await read({ filter: { repo: 'ashlrai/phantom', job: 'RQ-REPO-B' } });
+    expect(both.items).toEqual([]);
+    const either = await read({ filter: { repo: 'ashlrai/phantom', job: 'RQ-REPO-A' } });
+    expect(either.items.map(i => i.id)).toEqual(['bus-feed:RQ-REPO-A']);
+    // And with --key: the job must sit in the repo AND declare an
+    // overlapping claim key.
+    const repoAndKey = await read({ filter: { repo: 'ashlrai/phantom', key: 'repo:other/repo' } });
+    expect(repoAndKey.items).toEqual([]);
+  });
+
   it('carries the newest status detail into the feed item detail', async () => {
     postJob('RQ-WHY');
     postV2Body({ kind: 'work.status', jobId: 'RQ-WHY', status: 'rescheduled',
@@ -6452,7 +6480,7 @@ describe('phm comms inbox cli', () => {
   it('keeps read/post and help while refusing malformed unified invocations', async () => {
     const { command, lines } = setupCli();
     expect(await command(['--help'])).toBe(0);
-    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
+    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--key <claimKey>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
     for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json']]) {
       expect(await command(args)).toBe(2);
       expect(JSON.parse(lines().at(-1)!)).toEqual({ status: 'invalid' });
@@ -6792,6 +6820,54 @@ describe('phm comms inbox cli', () => {
     expect(lines().join('\n')).toContain('1 pending matching channel=eng');
     expect(await command(['--channel', 'missing'])).toBe(0);
     expect(lines().at(-1)).toBe('Nothing pending matching channel=missing.');
+  });
+
+  it('filters the unified JSON view by --repo', async () => {
+    const { command, json, lines } = setupCli();
+    postJob('RQ-CLI-REPO-A');
+    postV2Body({ kind: 'work.post', jobId: 'RQ-CLI-REPO-B', title: 'fake other-repo job',
+      provider: 'codex-cmp', repo: 'other/repo', claimKeys: ['queue:RQ-CLI-REPO-B'] });
+    postWork('cli-repo-plain');
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
+
+    // --repo keeps only items citing a feed job announced for that repo —
+    // the same job.repo scope work feed --repo applies.
+    expect(await command(['--repo', 'ashlrai/phantom', '--json'])).toBe(0);
+    let report = json();
+    expect(report.filter).toEqual({ repo: 'ashlrai/phantom' });
+    expect(report.items.map(i => i.id)).toEqual(['bus-feed:RQ-CLI-REPO-A']);
+    // The per-source counts stay the unfiltered store truth.
+    expect(report.sources.bus.pending).toBe(3);
+    expect(report.sources['needs-you'].pending).toBe(1);
+
+    expect(await command(['--repo', 'other/repo', '--json'])).toBe(0);
+    report = json();
+    expect(report.items.map(i => i.id)).toEqual(['bus-feed:RQ-CLI-REPO-B']);
+
+    // An unknown repo is an honest empty, never an error or a widened view.
+    expect(await command(['--repo', 'nobody/nothing', '--json'])).toBe(0);
+    report = json();
+    expect(report.total).toBe(0);
+    expect(report.items).toEqual([]);
+
+    // --repo ANDs with the other view filters.
+    expect(await command(['--repo', 'ashlrai/phantom', '--job', 'RQ-CLI-REPO-B', '--json'])).toBe(0);
+    report = json();
+    expect(report.filter).toEqual({ repo: 'ashlrai/phantom', job: 'RQ-CLI-REPO-B' });
+    expect(report.total).toBe(0);
+
+    // The owner/name slug grammar is the same one every bus read's --repo
+    // validates under — a malformed or flag-looking value is a usage error.
+    expect(await command(['--repo', 'phantom', '--json'])).toBe(2);
+    expect(await command(['--repo', 'ashlrai/phantom/extra', '--json'])).toBe(2);
+    expect(await command(['--repo', '--json'])).toBe(2);
+    expect(await command(['--repo', 'ashlrai/phantom', '--repo', 'other/repo', '--json'])).toBe(2);
+
+    // The human view labels the applied repo in the same footer slot.
+    expect(await command(['--repo', 'ashlrai/phantom'])).toBe(0);
+    expect(lines().join('\n')).toContain('1 pending matching repo=ashlrai/phantom');
+    expect(await command(['--repo', 'nobody/nothing'])).toBe(0);
+    expect(lines().at(-1)).toBe('Nothing pending matching repo=nobody/nothing.');
   });
 
   it('pages the unified view with --limit', async () => {
