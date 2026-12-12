@@ -43,6 +43,27 @@ it('parses and composes channel filters through the MCP inbox handler', async ()
     expect((await topicRead({ channel: 'eng', topic: 'general', source: 'bus' })).items.map(item => item.id))
       .toEqual(['bus:one']);
     expect((await topicRead({ channel: 'ops', topic: 'general', source: 'bus' })).items).toEqual([]);
+
+    // The repo dimension joins items' job citations to the feed jobs
+    // announced for that owner/name repo — the same job.repo scope
+    // work feed --repo applies, under the shared busWorkFeedRepoKey rule.
+    expect(appendBusInbox({ id: 'job-a', from: 'agent:peer', to: 'leaders', priority: 'P2', ttl: 60000,
+      body: { kind: 'work.post', jobId: 'RQ-CONTRACT-A', title: 'fake repo job',
+        provider: 'codex-cmp', repo: 'ashlrai/phantom', claimKeys: ['queue:RQ-CONTRACT-A'] } },
+      { root: opts.busRoot }).status).toBe('posted');
+    expect(appendBusInbox({ id: 'job-b', from: 'agent:peer', to: 'leaders', priority: 'P2', ttl: 60000,
+      body: { kind: 'work.post', jobId: 'RQ-CONTRACT-B', title: 'fake other-repo job',
+        provider: 'codex-cmp', repo: 'other/repo', claimKeys: ['queue:RQ-CONTRACT-B'] } },
+      { root: opts.busRoot }).status).toBe('posted');
+    expect(parseUnifiedInboxQuery(new URLSearchParams('repo=ashlrai/phantom&source=bus')))
+      .toMatchObject({ ok: true, query: { filter: { repo: 'ashlrai/phantom', source: 'bus' } } });
+    expect(parseUnifiedInboxQuery(new URLSearchParams('repo=phantom')).ok).toBe(false);
+    expect(parseFleetCommsInboxArgs({ repo: 'bad name' })).toBeNull();
+    expect((await topicRead({ repo: 'ashlrai/phantom', source: 'bus' })).items.map(item => item.id))
+      .toEqual(['bus-feed:RQ-CONTRACT-A']);
+    expect((await topicRead({ repo: 'other/repo', source: 'bus' })).items.map(item => item.id))
+      .toEqual(['bus-feed:RQ-CONTRACT-B']);
+    expect((await topicRead({ repo: 'nobody/nothing', source: 'bus' })).items).toEqual([]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
