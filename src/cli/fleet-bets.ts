@@ -132,7 +132,13 @@ export async function cmdFleetBets(args: string[], readers: FleetBetsReaders = d
     console.log(`${usage}\nFor each "- READY RQ-" bet in leader/VISION.md, show where it got to: not seen, launched (lane, model), skipped (precheck code), PR open (url), merged (seconds to merge), empty or closed. Rerouted bets show the launch lane followed by (asked pool). JSON includes asked_pool, rerouted and a rerouted count. First line: merged n of m. Reads the last ${TAIL} lines of metrics/jobs.jsonl. Read-only.`);
     return 0;
   }
-  if (args.length > 1 || args.some(arg => arg !== '--json')) { console.error(usage); return 2; }
+  // --json still answers with the report envelope — read off raw argv since
+  // the refusal can fire before a later --json token is consumed — so a
+  // --json consumer never parses the stderr usage text for the verdict.
+  if (args.length > 1 || args.some(arg => arg !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.bets.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage); return 2;
+  }
   try {
     const report = readBets(await readers.vision(), await readers.jobs(TAIL));
     console.log(args.length ? JSON.stringify(report) : formatBets(report));

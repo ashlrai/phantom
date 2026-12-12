@@ -156,6 +156,19 @@ describe('ashlr fleet trim', () => {
     expect(err).toHaveBeenCalledOnce();
   });
 
+  it('answers a --json usage failure with the typed envelope, not bare stderr', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(await cmdFleetTrim(['--bogus', '--json'])).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toEqual({
+      schema: FLEET_TRIM_SCHEMA, readOnly: true, error: 'Usage: ashlr fleet trim [--json]',
+    });
+    expect(err).toHaveBeenCalledOnce();
+    log.mockClear();
+    expect(await cmdFleetTrim(['--json', '--json'])).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({ schema: FLEET_TRIM_SCHEMA, readOnly: true });
+  });
+
   it('is registered as a fleet verb', async () => {
     const mod = await FLEET_SUBCOMMAND_LOADERS['trim']!();
     expect(mod.cmdFleetTrim).toBe(cmdFleetTrim);
