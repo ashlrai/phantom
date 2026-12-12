@@ -614,12 +614,15 @@ its own files; they win if this table is older. The fleet publisher and
 
 A pull request is not the only way to contribute. You can also offer this
 computer's compute by joining the node router: run
-`phm node join --owner <scope>` on the computer you want to add. The same
-Phantom install then advertises the agent CLIs and local models it finds on
-the machine — file presence and exit-code sign-in checks only, no credential
-value is read or sent — and the node pulls queued jobs for the owner scopes
-it declares. Use your own owner scope for a standalone node; for a shared
-fleet, get the scope and enrollment setup from the fleet owner.
+`phm node join --owner <scope> --watch` on the computer you want to add and
+leave it running — `--watch` repeats the heartbeat that keeps the session
+live, while a bare join's session expires about 30 seconds after the last
+beat. The same Phantom install then advertises the agent CLIs and local
+models it finds on the machine — file presence and exit-code sign-in checks
+only, no credential value is read or sent — and the node pulls queued jobs
+for the owner scopes it declares. Use your own owner scope for a standalone
+node; for a shared fleet, get the scope and enrollment setup from the fleet
+owner.
 
 If you omit `--caps`, Phantom uses exit-code checks for supported local
 sign-ins and lists other installed agent CLIs as capability candidates. It
