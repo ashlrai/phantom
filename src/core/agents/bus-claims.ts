@@ -17,9 +17,10 @@ import { CLAIM_MAX_LEASE_MS, claimKeyRepoMatch, claimKeysOverlap, parseClaimKey,
 import { agentChannelNameSchema, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { busReadContains, busReadContainsMatch } from './bus-unified.js';
-import { BUS_FEED_OPEN_STATUSES, busWorkFeedExchangeMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
+import { BUS_FEED_OPEN_STATUSES, busWorkFeedExchangeMatcher, busWorkFeedJobCitesEnvelope, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
   BUS_WORK_FEED_CONTAINS_MAX, busWorkJobDivergedResult, projectBusWorkFeedView, readBusWorkFeed,
   type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
+import { groupAddressTopicOf } from '../fleet/bus-group.js';
 
 export interface BusClaimOptions {
   /** Coordination store root; defaults to the shared fleet root. */
@@ -332,6 +333,143 @@ export interface BusClaimsListOptions {
    */
   excludeAnnouncer?: string;
   /**
+   * When set, keep only live claims that block at least one feed job whose
+   * `work.post` announcement was addressed to this routing ref — the
+   * pending-to verdict `work feed --to`, `work statuses --to` and `work
+   * claims --to` apply through the same `busWorkFeedPendingToMatcher`
+   * identity-label rule, decided over the announced jobs the feed read
+   * already joins: "which live claims are still holding work addressed to
+   * me or my channels" is one read instead of a `work feed --to` page
+   * followed by a `claim list --job` per hit. It composes conjunctively
+   * with every other feed filter — each is an independent "blocks at least
+   * one job in its set" predicate over the same `coordinationRowBlocks`
+   * overlap scope the others narrow. The same work-feed read serves every
+   * feed filter, so `feed` reports its state whenever any was requested; a
+   * feed that cannot complete while claims remain listed answers
+   * `unavailable` with `feed` carrying the feed's own state — the
+   * addressed set is as unknown as the named job's scope — and a claim
+   * table already empty keeps its proven-empty list. A feed that reads ok
+   * with no job addressed to the ref leaves the list provably empty:
+   * nothing announced carries the address, so no claim can block one. The
+   * ok result's `toJobs` reports how many feed jobs the ref was addressed
+   * on, so an empty page distinguishes "nothing addressed to that agent"
+   * from "addressed work no live claim blocks". The value takes the feed
+   * routing-label bound `work claim-next --to` shares; anything else
+   * answers `invalid`.
+   */
+  to?: string;
+  /**
+   * When set, keep only live claims that block at least one feed job whose
+   * `work.post` announcement envelope carried this exact P0..P3 band — the
+   * same `envelope.priority` equality `work feed --priority`, `work
+   * statuses --priority` and `work claims --priority` apply, decided over
+   * the announced jobs the feed read already joins: "which live claims are
+   * still holding urgent work" is one read instead of a `work feed
+   * --priority` page followed by a `claim list --job` per hit. It
+   * composes conjunctively with every other feed filter — each is an
+   * independent "blocks at least one job in its set" predicate over the
+   * same `coordinationRowBlocks` overlap scope the others narrow. A job
+   * record carrying no priority never matches a positive filter — unknown
+   * stays out, never counted as any band. The same work-feed read serves
+   * every feed filter, so `feed` reports its state whenever any was
+   * requested; a feed that cannot complete while claims remain listed
+   * answers `unavailable` with `feed` carrying the feed's own state — the
+   * band set is as unknown as the named job's scope — and a claim table
+   * already empty keeps its proven-empty list. A feed that reads ok with
+   * no job at the band leaves the list provably empty: nothing announced
+   * carries the priority, so no claim can block one. The ok result's
+   * `priorityJobs` reports how many feed jobs carry the band, so an empty
+   * page distinguishes "nothing announced at that priority" from
+   * "priority work no live claim blocks". The value is a BUS_PRIORITIES
+   * member; anything else answers `invalid`.
+   */
+  priority?: BusPriority;
+  /**
+   * When set, keep only live claims that block at least one feed job whose
+   * `work.post` announcement `to` carries `group:<channel>:` — the room's
+   * whole traffic under every topic, the same raw-prefix match `work feed
+   * --channel`, `work statuses --channel`, `work claims --channel` and
+   * `agents bus inbox --channel` apply, decided over the announced jobs
+   * the feed read already joins: "which live claims are still holding work
+   * posted to this channel" is one read instead of a `work feed --channel`
+   * page followed by a `claim list --job` per hit. It composes
+   * conjunctively with every other feed filter — each is an independent
+   * "blocks at least one job in its set" predicate over the same
+   * `coordinationRowBlocks` overlap scope the others narrow. The value
+   * takes the strict channel-name grammar every bus `--channel` filter
+   * validates; matching is a raw `to`-prefix on the routing label, so it
+   * needs no registry and never widens on unknown state. The same
+   * work-feed read serves every feed filter, so `feed` reports its state
+   * whenever any was requested; a feed that cannot complete while claims
+   * remain listed answers `unavailable` with `feed` carrying the feed's
+   * own state — the channel set is as unknown as the named job's scope —
+   * and a claim table already empty keeps its proven-empty list. A feed
+   * that reads ok with no job addressed into the room leaves the list
+   * provably empty: nothing announced carries the prefix, so no claim can
+   * block one. The ok result's `channelJobs` reports how many feed jobs
+   * the room's prefix matched, so an empty page distinguishes "nothing
+   * announced to that channel" from "channel work no live claim blocks".
+   */
+  channel?: string;
+  /**
+   * When set, keep only live claims that block at least one feed job whose
+   * `work.post` announcement `to` is a well-formed `group:<room>:<topic>`
+   * address carrying this exact topic component — the same
+   * `groupAddressTopicOf` match `work feed --topic`, `work statuses
+   * --topic`, `work claims --topic` and `agents bus inbox --topic` apply,
+   * decided over the announced jobs the feed read already joins: "which
+   * live claims are still holding work posted under this topic" is one
+   * read instead of a `work feed --topic` page followed by a
+   * `claim list --job` per hit. It composes conjunctively with `channel`
+   * into one room AND one topic and with every other feed filter — each
+   * is an independent "blocks at least one job in its set" predicate over
+   * the same `coordinationRowBlocks` overlap scope the others narrow. A
+   * `to` that is no well-formed group address — an agent address, a bare
+   * label, a `group:<room>` without a topic — never matches. The value
+   * takes the strict channel-name grammar every bus `--topic` filter
+   * validates; matching needs no registry and never widens on unknown
+   * state. The same work-feed read serves every feed filter, so `feed`
+   * reports its state whenever any was requested; a feed that cannot
+   * complete while claims remain listed answers `unavailable` with `feed`
+   * carrying the feed's own state — the topic set is as unknown as the
+   * named job's scope — and a claim table already empty keeps its
+   * proven-empty list. A feed that reads ok with no job addressed under
+   * the topic leaves the list provably empty: nothing announced carries
+   * the component, so no claim can block one. The ok result's `topicJobs`
+   * reports how many feed jobs the topic matched, so an empty page
+   * distinguishes "nothing announced under that topic" from "topic work no
+   * live claim blocks".
+   */
+  topic?: string;
+  /**
+   * When set, keep only live claims that block at least one feed job whose
+   * retained envelope citations include this wire id — the `work.post`
+   * announcement (`postId`), the newest `work.status` receipt
+   * (`statusId`) or the newest `work.result` receipt (`result.id`) the
+   * job's state cites, the same `busWorkFeedJobCitesEnvelope` match `work
+   * feed --id`, `work statuses --id` and `work claims --id` apply,
+   * decided over the announced jobs the feed read already joins: "which
+   * live claims block the job envelope X belongs to" is one read instead
+   * of a `work feed --id` lookup followed by a `claim list --job` per hit.
+   * It composes conjunctively with every other feed filter — each is an
+   * independent "blocks at least one job in its set" predicate over the
+   * same `coordinationRowBlocks` overlap scope the others narrow. The
+   * match is exact wire-id equality, never a substring or a body citation,
+   * so an id nothing on the feed cites is an honest empty match. The same
+   * work-feed read serves every feed filter, so `feed` reports its state
+   * whenever any was requested; a feed that cannot complete while claims
+   * remain listed answers `unavailable` with `feed` carrying the feed's
+   * own state — the cited set is as unknown as the named job's scope —
+   * and a claim table already empty keeps its proven-empty list. A feed
+   * that reads ok with no job citing the id leaves the list provably
+   * empty: nothing announced carries the citation, so no claim can block
+   * one. The ok result's `idJobs` reports how many feed jobs cite the id,
+   * so an empty page distinguishes "nothing cites that envelope" from
+   * "cited work no live claim blocks". The value takes the feed `--job`
+   * printable-label grammar; anything else answers `invalid`.
+   */
+  id?: string;
+  /**
    * When set, keep only the first `limit` claims of the filtered list in the
    * store's own order — the same page bound every other bus list read's
    * `--limit` applies. `matched` then reports the filtered total before the
@@ -567,7 +705,22 @@ export interface BusClaimsJobMatch {
  * `work.post` dispatch spec's declared tier — the same verdict every
  * sibling work read's `--provider`/`--status`/`--tier` applies, decided
  * over the announced jobs the feed read already joins, and `providerJobs`,
- * `statusJobs` and `tierJobs` count the matching jobs the same way. With `limit`, the list keeps
+ * `statusJobs` and `tierJobs` count the matching jobs the same way. With
+ * `announcer`/`excludeAnnouncer`, the list keeps only claims blocking a
+ * job announced by a ref (or by a ref other than the excluded one) under
+ * the same `busWorkFeedOwnerMatcher` identity-label rule the feed's
+ * `--owner`/`--exclude-owner` apply, and `announcerJobs`/`excludeAnnouncerJobs`
+ * count the matching jobs the same way. With `to`, `priority`, `channel`,
+ * `topic` or `id`, the list keeps only claims blocking a job whose
+ * announcement envelope carries that attribute — the addressed `to`/`owner`
+ * pair under the `busWorkFeedPendingToMatcher` pending-to rule, the
+ * announcement's own P0..P3 `priority` band, the `group:<channel>:` prefix
+ * or exact `groupAddressTopicOf` topic component on its `to` label, or a
+ * retained `postId`/`statusId`/`result.id` citation equal to the id — the
+ * same verdict `work feed`, `work statuses` and `work claims` apply to
+ * their own announcement-envelope filters, decided over the announced jobs
+ * the feed read already joins, and `toJobs`, `priorityJobs`, `channelJobs`,
+ * `topicJobs` and `idJobs` count the matching jobs the same way. With `limit`, the list keeps
  * the first claims of the filtered order in the store's own sequence and
  * reports `matched` (the filtered total before the slice) and `omitted`
  * (the claims beyond the shown page) — the same honest-truncation pair
@@ -598,7 +751,17 @@ export type BusClaimsListResult =
       /** How many feed jobs the `announcer` ref announced — present only when `announcer` was given and the feed read completed ok, so an empty page distinguishes "nothing announced by that agent" from "announced work no live claim blocks". */
       announcerJobs?: number;
       /** How many feed jobs the `excludeAnnouncer` ref did NOT announce — present only when `excludeAnnouncer` was given and the feed read completed ok, so an empty page distinguishes "everything announced was theirs" from "others' announced work no live claim blocks". */
-      excludeAnnouncerJobs?: number }
+      excludeAnnouncerJobs?: number;
+      /** How many feed jobs the `to` addressed rule matched — present only when `to` was given and the feed read completed ok, so an empty page distinguishes "nothing addressed that way" from "addressed work no live claim blocks". */
+      toJobs?: number;
+      /** How many feed jobs carry the `priority` P0..P3 band — present only when `priority` was given and the feed read completed ok, so an empty page distinguishes "nothing announced at that band" from "band work no live claim blocks". */
+      priorityJobs?: number;
+      /** How many feed jobs the `channel` room prefix matched — present only when `channel` was given and the feed read completed ok, so an empty page distinguishes "nothing announced to that room" from "room work no live claim blocks". */
+      channelJobs?: number;
+      /** How many feed jobs the `topic` component matched — present only when `topic` was given and the feed read completed ok, so an empty page distinguishes "nothing announced under that topic" from "topic work no live claim blocks". */
+      topicJobs?: number;
+      /** How many feed jobs cite the `id` envelope — present only when `id` was given and the feed read completed ok, so an empty page distinguishes "nothing cites that envelope" from "cited work no live claim blocks". */
+      idJobs?: number }
   | { status: 'invalid' | 'unavailable'; asOf: string; feed?: BusClaimsFeedState; feedSkipped?: number };
 
 const OWNER_LABEL = /^[\x21-\x7e]{1,256}$/;
@@ -667,6 +830,27 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
   if (announcer !== undefined && !JOB_LABEL.test(announcer)) return { status: 'invalid', asOf };
   const excludeAnnouncer = options.excludeAnnouncer;
   if (excludeAnnouncer !== undefined && !JOB_LABEL.test(excludeAnnouncer)) return { status: 'invalid', asOf };
+  // The announcement-envelope filters share the feed's grammars: `to` and
+  // `id` take the printable routing-label bound feed job ids and addressed
+  // refs share, `priority` the BUS_PRIORITIES band and `channel`/`topic`
+  // the strict bus channel-name grammar — a malformed value is invalid
+  // before any store read, never a silently widened match.
+  const to = options.to;
+  if (to !== undefined && !JOB_LABEL.test(to)) return { status: 'invalid', asOf };
+  const priority = options.priority;
+  if (priority !== undefined && !(BUS_PRIORITIES as readonly string[]).includes(priority)) {
+    return { status: 'invalid', asOf };
+  }
+  const channel = options.channel;
+  if (channel !== undefined && !agentChannelNameSchema.safeParse(channel).success) {
+    return { status: 'invalid', asOf };
+  }
+  const topic = options.topic;
+  if (topic !== undefined && !agentChannelNameSchema.safeParse(topic).success) {
+    return { status: 'invalid', asOf };
+  }
+  const envelopeId = options.id;
+  if (envelopeId !== undefined && !JOB_LABEL.test(envelopeId)) return { status: 'invalid', asOf };
   const since = options.since;
   if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) return { status: 'invalid', asOf };
   const before = options.before;
@@ -732,6 +916,11 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
   let tierJobs: number | undefined;
   let announcerJobs: number | undefined;
   let excludeAnnouncerJobs: number | undefined;
+  let toJobs: number | undefined;
+  let priorityJobs: number | undefined;
+  let channelJobs: number | undefined;
+  let topicJobs: number | undefined;
+  let idJobs: number | undefined;
   let filtered = claims;
   let feedJobs: BusWorkFeedJob[] | undefined;
   // The announcer filters decide on each feed job's `owner` label through
@@ -744,9 +933,21 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
   // the same `!excludeOwnerMatch(job.owner)` the feed view keeps.
   const announcerMatch = announcer === undefined ? undefined : busWorkFeedOwnerMatcher(announcer, { root: options.root });
   const excludeAnnouncerMatch = excludeAnnouncer === undefined ? undefined : busWorkFeedOwnerMatcher(excludeAnnouncer, { root: options.root });
+  // The `to` filter decides on each feed job's announcement `to`/`owner`
+  // pair through the same `busWorkFeedPendingToMatcher` pending-to rule
+  // `work feed --to`, `work statuses --to` and `work claims --to` apply —
+  // the addressed agent's labels plus its registry channel addresses,
+  // minus the channel posts it sent itself. `channelPrefix` is the raw
+  // `group:<channel>:` prefix `channel` matches and `topic` reads through
+  // `groupAddressTopicOf`; both decide on the `to` label alone, needing no
+  // registry, so unknown identity state never widens them.
+  const toMatch = to === undefined ? undefined : busWorkFeedPendingToMatcher(to, { root: options.root });
+  const channelPrefix = channel === undefined ? undefined : `group:${channel}:`;
   if (options.jobs === true || job !== undefined || options.diverged === true || resultOutcome !== undefined ||
     provider !== undefined || status !== undefined || tier !== undefined ||
-    announcer !== undefined || excludeAnnouncer !== undefined) {
+    announcer !== undefined || excludeAnnouncer !== undefined ||
+    to !== undefined || priority !== undefined || channel !== undefined ||
+    topic !== undefined || envelopeId !== undefined) {
     let result: ReturnType<typeof readBusWorkFeed>;
     try { result = readBusWorkFeed({ root: options.root, now: () => now }); }
     catch { result = { status: 'unavailable', asOf }; }
@@ -971,6 +1172,156 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
         }
       }
     }
+    if (to !== undefined) {
+      if (result.status !== 'ok') {
+        // The addressed set is as unknown as the named job's scope — the
+        // list cannot be proven, so it answers unavailable while claims
+        // remain; a claim table already empty keeps its proven-empty list.
+        if (filtered.length > 0) return { status: 'unavailable', asOf, feed,
+          ...(feedSkipped === undefined ? {} : { feedSkipped }) };
+      } else {
+        // Every claim key a job addressed to the ref declared is the
+        // overlap scope — the same coordinationRowBlocks verdict `job`
+        // applies per job, unioned across the matching set. The match reads
+        // each job's announcement `to`/`owner` pair through the
+        // `busWorkFeedPendingToMatcher` pending-to rule — the same evidence
+        // `work feed --to`, `work statuses --to` and `work claims --to`
+        // filter on.
+        const toKeys = new Set<string>();
+        toJobs = 0;
+        for (const entry of result.jobs) {
+          if (toMatch === undefined || !toMatch(entry.to, entry.owner)) continue;
+          toJobs += 1;
+          for (const claimKey of entry.claimKeys) toKeys.add(claimKey);
+        }
+        if (toKeys.size > 0) {
+          const keys = [...toKeys];
+          filtered = filtered.filter(row => keys.some(claimKey => coordinationRowBlocks(row, claimKey)));
+        } else {
+          filtered = [];
+        }
+      }
+    }
+    if (priority !== undefined) {
+      if (result.status !== 'ok') {
+        // The band set is as unknown as the named job's scope — the list
+        // cannot be proven, so it answers unavailable while claims remain;
+        // a claim table already empty keeps its proven-empty list.
+        if (filtered.length > 0) return { status: 'unavailable', asOf, feed,
+          ...(feedSkipped === undefined ? {} : { feedSkipped }) };
+      } else {
+        // Every claim key a job announced at the band declared is the
+        // overlap scope — the same coordinationRowBlocks verdict `job`
+        // applies per job, unioned across the matching set. The match reads
+        // the `work.post` announcement's own `priority` field — the same
+        // evidence `work feed --priority`, `work statuses --priority` and
+        // `work claims --priority` filter on; a job carrying no priority
+        // never matches.
+        const priorityKeys = new Set<string>();
+        priorityJobs = 0;
+        for (const entry of result.jobs) {
+          if (entry.priority !== priority) continue;
+          priorityJobs += 1;
+          for (const claimKey of entry.claimKeys) priorityKeys.add(claimKey);
+        }
+        if (priorityKeys.size > 0) {
+          const keys = [...priorityKeys];
+          filtered = filtered.filter(row => keys.some(claimKey => coordinationRowBlocks(row, claimKey)));
+        } else {
+          filtered = [];
+        }
+      }
+    }
+    if (channel !== undefined) {
+      if (result.status !== 'ok') {
+        // The room set is as unknown as the named job's scope — the list
+        // cannot be proven, so it answers unavailable while claims remain;
+        // a claim table already empty keeps its proven-empty list.
+        if (filtered.length > 0) return { status: 'unavailable', asOf, feed,
+          ...(feedSkipped === undefined ? {} : { feedSkipped }) };
+      } else {
+        // Every claim key a job addressed into the room declared is the
+        // overlap scope — the same coordinationRowBlocks verdict `job`
+        // applies per job, unioned across the matching set. The match reads
+        // the `group:<channel>:` prefix on each job's announcement `to`
+        // label — the same evidence `work feed --channel`, `work statuses
+        // --channel` and `work claims --channel` filter on; the prefix is a
+        // raw label match needing no registry.
+        const channelKeys = new Set<string>();
+        channelJobs = 0;
+        for (const entry of result.jobs) {
+          if (channelPrefix === undefined || !entry.to.startsWith(channelPrefix)) continue;
+          channelJobs += 1;
+          for (const claimKey of entry.claimKeys) channelKeys.add(claimKey);
+        }
+        if (channelKeys.size > 0) {
+          const keys = [...channelKeys];
+          filtered = filtered.filter(row => keys.some(claimKey => coordinationRowBlocks(row, claimKey)));
+        } else {
+          filtered = [];
+        }
+      }
+    }
+    if (topic !== undefined) {
+      if (result.status !== 'ok') {
+        // The topic set is as unknown as the named job's scope — the list
+        // cannot be proven, so it answers unavailable while claims remain;
+        // a claim table already empty keeps its proven-empty list.
+        if (filtered.length > 0) return { status: 'unavailable', asOf, feed,
+          ...(feedSkipped === undefined ? {} : { feedSkipped }) };
+      } else {
+        // Every claim key a job addressed under the topic declared is the
+        // overlap scope — the same coordinationRowBlocks verdict `job`
+        // applies per job, unioned across the matching set. The match reads
+        // the topic component of each job's announcement `to` label through
+        // `groupAddressTopicOf` — the same evidence `work feed --topic`,
+        // `work statuses --topic` and `work claims --topic` filter on; a
+        // `to` that is no well-formed group address never matches.
+        const topicKeys = new Set<string>();
+        topicJobs = 0;
+        for (const entry of result.jobs) {
+          if (groupAddressTopicOf(entry.to) !== topic) continue;
+          topicJobs += 1;
+          for (const claimKey of entry.claimKeys) topicKeys.add(claimKey);
+        }
+        if (topicKeys.size > 0) {
+          const keys = [...topicKeys];
+          filtered = filtered.filter(row => keys.some(claimKey => coordinationRowBlocks(row, claimKey)));
+        } else {
+          filtered = [];
+        }
+      }
+    }
+    if (envelopeId !== undefined) {
+      if (result.status !== 'ok') {
+        // The cited set is as unknown as the named job's scope — the list
+        // cannot be proven, so it answers unavailable while claims remain;
+        // a claim table already empty keeps its proven-empty list.
+        if (filtered.length > 0) return { status: 'unavailable', asOf, feed,
+          ...(feedSkipped === undefined ? {} : { feedSkipped }) };
+      } else {
+        // Every claim key a job citing the envelope id declared is the
+        // overlap scope — the same coordinationRowBlocks verdict `job`
+        // applies per job, unioned across the matching set. The match reads
+        // each job's retained `postId`/`statusId`/`result.id` citations
+        // through `busWorkFeedJobCitesEnvelope` — the same evidence `work
+        // feed --id`, `work statuses --id` and `work claims --id` filter on;
+        // exact wire-id equality, never a substring.
+        const idKeys = new Set<string>();
+        idJobs = 0;
+        for (const entry of result.jobs) {
+          if (!busWorkFeedJobCitesEnvelope(entry, envelopeId)) continue;
+          idJobs += 1;
+          for (const claimKey of entry.claimKeys) idKeys.add(claimKey);
+        }
+        if (idKeys.size > 0) {
+          const keys = [...idKeys];
+          filtered = filtered.filter(row => keys.some(claimKey => coordinationRowBlocks(row, claimKey)));
+        } else {
+          filtered = [];
+        }
+      }
+    }
   }
   let annotated: BusClaimsListClaim[] = filtered;
   if (options.jobs === true && feedJobs !== undefined) {
@@ -1000,7 +1351,12 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
     ...(statusJobs === undefined ? {} : { statusJobs }),
     ...(tierJobs === undefined ? {} : { tierJobs }),
     ...(announcerJobs === undefined ? {} : { announcerJobs }),
-    ...(excludeAnnouncerJobs === undefined ? {} : { excludeAnnouncerJobs }) };
+    ...(excludeAnnouncerJobs === undefined ? {} : { excludeAnnouncerJobs }),
+    ...(toJobs === undefined ? {} : { toJobs }),
+    ...(priorityJobs === undefined ? {} : { priorityJobs }),
+    ...(channelJobs === undefined ? {} : { channelJobs }),
+    ...(topicJobs === undefined ? {} : { topicJobs }),
+    ...(idJobs === undefined ? {} : { idJobs }) };
 }
 
 // ─── Job-level claims ───────────────────────────────────────────────

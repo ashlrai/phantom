@@ -5668,13 +5668,14 @@ key or a recorded team `repo` target equal case-insensitively — `queue:`,
 `board:` and repo-less rows never match, the same "unknown stays out"
 rule every bus `--repo` read applies.
 `listBusClaims(BusClaimsListOptions)` (`root?`, `now?`, `key?`, `owner?`,
-`excludeOwner?`, `contains?`, `since?`, `before?`, `origin?`, `repo?`, `job?`, `jobs?`, `diverged?`, `result?`, `provider?`, `status?`, `tier?`, `announcer?`, `excludeAnnouncer?`, `limit?`) is the
+`excludeOwner?`, `contains?`, `since?`, `before?`, `origin?`, `repo?`, `job?`, `jobs?`, `diverged?`, `result?`, `provider?`, `status?`, `tier?`, `announcer?`, `excludeAnnouncer?`, `to?`, `priority?`, `channel?`, `topic?`, `id?`, `limit?`) is the
 read-side companion: it returns the live coordination claims as
 `CoordinationView` rows (fencing tokens never leave the store) with `source`
 of `missing` (verified empty), `available` or `unavailable` (holds unknown,
 not free), plus `asOf`. A malformed `key`, `owner`, `excludeOwner`,
 `contains`, `origin`, `repo`, `job`, `since`, `before`, `result`,
-`provider`, `status`, `tier`, `announcer`, `excludeAnnouncer` or `limit` answers
+`provider`, `status`, `tier`, `announcer`, `excludeAnnouncer`, `to`,
+`priority`, `channel`, `topic`, `id` or `limit` answers
 `invalid`; a set
 `key` narrows the list through the same `coordinationRowBlocks` overlap rule
 an acquire applies, previewing the claims that would block it. A set `owner`
@@ -5782,14 +5783,47 @@ claim holder on this read, the same disambiguation `work claim-next
 keeps only the live claims that block at least one feed job announced by
 a ref OTHER than that one — the same matcher applied inverted exactly as
 the feed `--exclude-owner` filter inverts `ownerMatch` — so "which live
-claims hold work agent X did NOT announce" is one filtered read. Each
+claims hold work agent X did NOT announce" is one filtered read. A set
+`to` keeps only the live claims that block at least one feed job whose
+announcement was addressed to that routing ref — the job's `to`/`owner`
+pair matched through the same `busWorkFeedPendingToMatcher` pending-to
+rule `work feed --to`, `work statuses --to` and `work claims --to` apply,
+the addressed agent's labels plus its registry channel addresses minus
+its own channel posts — narrowed through the same
+`coordinationRowBlocks` overlap over every claim key every matching
+job's `work.post` announcement declared, composing conjunctively with
+the other feed filters; the ok result's `toJobs` counts how many feed
+jobs the addressed rule matched. A set `priority` keeps only the live
+claims that block at least one feed job whose announcement envelope
+carried that one `BUS_PRIORITIES` band — the job's `priority` field
+under the same `envelope.priority` equality `work feed --priority`,
+`work statuses --priority` and `work claims --priority` apply, a job
+carrying no priority never matching — narrowed the same way; the ok
+result's `priorityJobs` counts how many feed jobs carry the band. A set
+`channel` keeps only the live claims that block at least one feed job
+announced to `group:<channel>:*` — the raw room-prefix match `work feed
+--channel`, `work statuses --channel` and `work claims --channel` apply
+on the job's `to` label — narrowed the same way; the ok result's
+`channelJobs` counts how many feed jobs the room prefix matched. A set
+`topic` keeps only the live claims that block at least one feed job
+announced under that exact `groupAddressTopicOf` topic component — the
+same match `work feed --topic`, `work statuses --topic` and `work
+claims --topic` apply, composing with `channel` into one room and one
+topic — narrowed the same way; the ok result's `topicJobs` counts how
+many feed jobs the topic matched. A set `id` keeps only the live claims
+that block at least one feed job whose retained envelope citations —
+the `postId`/`statusId`/`result.id` wire ids `busWorkFeedJobCitesEnvelope`
+reads — include that id, the same match `work feed --id`, `work
+statuses --id` and `work claims --id` apply — narrowed the same way; the
+ok result's `idJobs` counts how many feed jobs cite the envelope. Each
 attribute filter is an independent "blocks at least one job in its set"
 scope —
 a claim need not block one job carrying every attribute — and each
 count lets an empty page distinguish "nothing announced with that
 attribute" from "matching work no live claim blocks". The
 same work-feed read serves `job`, `jobs`, `diverged`, `result`,
-`provider`, `status`, `tier`, `announcer` and `excludeAnnouncer`, so `feed`
+`provider`, `status`, `tier`, `announcer`, `excludeAnnouncer`, `to`,
+`priority`, `channel`, `topic` and `id`, so `feed`
 reports its state
 whenever any was given; a feed that reads ok but names no such job leaves
 the list provably empty, a feed that cannot complete while claims remain
@@ -5799,8 +5833,9 @@ empty keeps its proven-empty list under the reported `feed` state.
 Whenever that feed read ran far enough to prove its scan coverage the
 result also carries `feedSkipped` — the tolerant scan's verified
 damaged-row count, 0 on a clean or verified-missing store — so a `job`,
-`jobs`, `diverged`, `result`, `provider`, `status`, `tier`, `announcer` or
-`excludeAnnouncer`
+`jobs`, `diverged`, `result`, `provider`, `status`, `tier`, `announcer`,
+`excludeAnnouncer`, `to`, `priority`, `channel`, `topic` or
+`id`
 resolution decided on partial coverage (a skipped `work.post` or
 `work.status` could have changed the answer) reports how complete its
 verdict was; a feed that never scanned leaves `feedSkipped` absent, never
@@ -5814,7 +5849,7 @@ beyond the shown page: the same honest-truncation pair `work feed
 --limit` reports, so a cut page never passes a truncated slice off as the
 whole table. `matched`/`omitted` are present only when `limit` was given;
 absent `limit` returns the whole filtered list exactly as before.
-`phm agents bus claim list [--key] [--owner] [--exclude-owner] [--origin] [--contains] [--since] [--before] [--job] [--jobs] [--diverged] [--result] [--provider] [--status] [--tier] [--announcer] [--exclude-announcer] [--limit]`
+`phm agents bus claim list [--key] [--owner] [--exclude-owner] [--origin] [--contains] [--since] [--before] [--job] [--jobs] [--diverged] [--result] [--provider] [--status] [--tier] [--announcer] [--exclude-announcer] [--to] [--priority] [--channel] [--topic] [--id] [--limit]`
 prints it.
 `listBusWorkStatuses(BusWorkStatusesOptions)` (`root?`, `now?`, `job?`,
 `owner?`, `excludeOwner?`, `holder?`, `status?`, `provider?`, `repo?`, `claimKey?`,
