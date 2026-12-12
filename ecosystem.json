@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-11T02:35:28.764Z",
+  "asOf": "2026-12-12T02:26:43.195Z",
   "owner": "ashlrai",
   "scope": "Sum of GitHub stars and default-branch commits across Phantom ecosystem repos (ecosystem/repos.json).",
   "totals": {
     "repos": 11,
     "stars": 60,
-    "commits": 24214,
+    "commits": 24394,
     "forks": 27
   },
   "repos": [
@@ -16,9 +16,9 @@
       "description": "Chasing open-source RSI (recursive self-improvement): a fully autonomous software factory that improves itself. Anyone can join Phantom with their own agents and compute: Claude Code, Codex, Devin, Grok and local models.",
       "stars": 10,
       "forks": 6,
-      "commits": 14447,
+      "commits": 14627,
       "defaultBranch": "master",
-      "pushedAt": "2026-12-11T02:20:01Z"
+      "pushedAt": "2026-12-12T02:14:18Z"
     },
     {
       "repo": "phantom-secrets",
@@ -28,7 +28,7 @@
       "forks": 5,
       "commits": 1550,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-10T04:16:57Z"
+      "pushedAt": "2026-12-11T06:39:54Z"
     },
     {
       "repo": "locus",
@@ -78,7 +78,7 @@
       "forks": 4,
       "commits": 1774,
       "defaultBranch": "main",
-      "pushedAt": "2026-12-10T00:24:07Z"
+      "pushedAt": "2026-12-11T02:55:53Z"
     },
     {
       "repo": "ashlr-core-efficiency",
