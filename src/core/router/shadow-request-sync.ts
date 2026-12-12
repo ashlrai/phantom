@@ -23,7 +23,8 @@
  * request: class-failure-avoidance, tokens-per-merge, ci-first-pass,
  * wall-time-per-merge, review-acceptance, merge-latency,
  * empty-finish-rate, merge-queue-friction, review-load,
- * launch-failure-rate and provider-wall-rate always — all eleven rank
+ * launch-failure-rate, provider-wall-rate and empty-error-rate
+ * always — all twelve rank
  * on the outcome fold the
  * run already reads —
  * and tune-weights whenever the router.weights.v1 journal
@@ -67,7 +68,7 @@ import {
   readRouterOutcomes, resolveRouterRunsDir, type RouterOutcome,
 } from './outcomes.js';
 import {
-  CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, parseShadowRouteRequestRow, PROVIDER_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision,
+  CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, parseShadowRouteRequestRow, PROVIDER_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SHADOW_REQUESTS_LEDGER_RELATIVE, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY,
   WALL_TIME_PER_MERGE_SHADOW_POLICY,
   type ShadowPolicyName, type ShadowPolicyRecord, type ShadowRouteRequestRow,
@@ -288,14 +289,15 @@ export async function syncRouteShadowEvaluations(opts: {
           sources, outcomes, quality, weightTable,
           // tokens-per-merge, ci-first-pass, wall-time-per-merge,
           // review-acceptance, merge-latency, empty-finish-rate,
-          // merge-queue-friction, review-load, launch-failure-rate and
-          // provider-wall-rate rank on the same outcome
+          // merge-queue-friction, review-load, launch-failure-rate,
+          // provider-wall-rate and empty-error-rate rank on the same
+          // outcome
           // fold the class-failure-avoidance policy already requires, so
           // they evaluate unconditionally beside it; tune-weights joins
           // only while the weights journal retains a usable proposal.
           policies: weightTable === null
-            ? [DEFAULT_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY]
-            : [DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY],
+            ? [DEFAULT_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY]
+            : [DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY],
         };
       } catch {
         evidenceFailed = true;

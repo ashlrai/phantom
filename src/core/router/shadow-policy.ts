@@ -23,17 +23,18 @@ export const MERGE_QUEUE_FRICTION_SHADOW_POLICY = 'merge-queue-friction' as cons
 export const REVIEW_LOAD_SHADOW_POLICY = 'review-load' as const;
 export const LAUNCH_FAILURE_RATE_SHADOW_POLICY = 'launch-failure-rate' as const;
 export const PROVIDER_WALL_RATE_SHADOW_POLICY = 'provider-wall-rate' as const;
+export const EMPTY_ERROR_RATE_SHADOW_POLICY = 'empty-error-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -249,6 +250,39 @@ export interface ShadowLaneStats {
    * the field existed.
    */
   provider_wall_rate?: number | null;
+  /**
+   * Cohort outcomes carrying a recorded empty-diff classification —
+   * `empty_class` non-null, the standing finish row's
+   * classify_empty verdict (`no_diff`/`error`/`unknown`, the closed
+   * three-label vocabulary launch_precheck.classify_empty emits only
+   * when the measured `empty` was true) — the empty-error-rate
+   * policy's evidence count, tallied over every member outcome like
+   * the sibling evidence fields (held merges, resolved failures and
+   * in-flight claims alike): an infra-error empty is recorded on the
+   * job regardless of its merge resolution — a retried-then-merged
+   * job still burned the error-class finish the merge verdict cannot
+   * see. The field is episode evidence — the job's newest recorded
+   * empty classification, which a later productive finish leaves
+   * standing — so a job that once recorded an error-class empty and
+   * later merged still counts here, exactly the churn incidence the
+   * rate measures. An outcome whose retained window recorded no
+   * recognized empty classification contributes nothing, never a
+   * guessed clean or error finish — unknown stays unknown. Absent on
+   * records written before the field existed.
+   */
+  empty_error_known?: number;
+  /**
+   * empty_class==='error' over empty_error_known — the recorded
+   * infra-error share of classified empty finishes: the
+   * lane-penalizing slice the dispatcher's own 24h
+   * `empty_error_rate` rollup counts (a nonzero exit or recorded
+   * pool error behind an empty diff) isolated from the healthy
+   * `no_diff` no-ops and the `unknown` capture gaps that share the
+   * same classified-empty denominator. Null when empty_error_known
+   * is 0 — unknown, never zero. Absent on records written before
+   * the field existed.
+   */
+  empty_error_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -401,7 +435,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -541,6 +575,34 @@ export function evaluateShadowPolicy(
       cell.providerWallKnown += 1;
       if (o.provider_wall_pattern != null) cell.providerWallHolds += 1;
     }
+    // The empty-error evidence accumulates under the same coverage
+    // rule the tune cohort's empty_classes tally and
+    // empty-class-outcomes.ts apply: every member outcome carrying a
+    // recorded empty-diff classification counts — held merges,
+    // resolved failures and in-flight claims alike, because an
+    // infra-error empty is recorded on the job regardless of its
+    // merge resolution — a retried-then-merged job still burned the
+    // error-class finish the merge verdict cannot see, and the
+    // classification is episode evidence the fold keeps standing
+    // even after a later productive finish. The producer's closed
+    // three-label vocabulary splits the classified empties into
+    // `no_diff` (a healthy no-op — clean exit, nothing publishable),
+    // `error` (a nonzero exit or recorded pool error — the
+    // lane-penalizing infrastructure share the dispatcher's own 24h
+    // empty_error_rate rollup counts) and `unknown` (no exit status
+    // recorded — a possible capture gap, never blamed on the
+    // prompt); only `error` marks the penalized share, while the
+    // other two recorded labels stay in the denominator as
+    // classified non-error evidence, the same split the producer's
+    // own rollup keeps. An outcome whose retained window recorded
+    // no recognized classification — finishes that produced a diff,
+    // pre-field rows, or evidence that aged out of the tail —
+    // contributes nothing, never a guessed clean or error finish:
+    // unknown stays unknown.
+    if (o.empty_class != null) {
+      cell.emptyErrorKnown += 1;
+      if (o.empty_class === 'error') cell.emptyErrorCount += 1;
+    }
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -559,6 +621,7 @@ export function evaluateShadowPolicy(
       review_load_known: c.reviewLoadKnown, review_findings_mean: c.reviewLoadKnown > 0 ? round4(c.reviewLoadSum / c.reviewLoadKnown) : null,
       launch_known: c.launchKnown, launch_fail_rate: c.launchKnown > 0 ? round4(c.launchFailures / c.launchKnown) : null,
       provider_wall_known: c.providerWallKnown, provider_wall_rate: c.providerWallKnown > 0 ? round4(c.providerWallHolds / c.providerWallKnown) : null,
+      empty_error_known: c.emptyErrorKnown, empty_error_rate: c.emptyErrorKnown > 0 ? round4(c.emptyErrorCount / c.emptyErrorKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -1038,6 +1101,62 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['provider_wall_preference', 'no_escalation']
         : winners.length > 1 ? ['top_provider_wall_tie'] : ['live_provider_wall_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === EMPTY_ERROR_RATE_SHADOW_POLICY) {
+    // empty-error-rate ranks the same eligible candidates by the
+    // recorded infra-error share of classified empty finishes over
+    // each lane's cohort outcomes in this (repo, work_class) —
+    // empty_class==='error' over the outcomes whose standing finish
+    // row recorded an empty-diff classification. This is the
+    // lane-penalizing slice empty-finish-rate cannot isolate: that
+    // policy scores every recorded empty finish alike — the healthy
+    // `no_diff` no-ops (clean exit, research that legitimately
+    // produced nothing) and the `unknown` capture gaps (no exit
+    // status recorded) dilute the same numerator — while this
+    // measures only the finishes that carried a nonzero exit or a
+    // recorded pool error, the share the dispatcher's own 24h
+    // `empty_error_rate` rollup already treats as the lane-health
+    // negative and the lane-yield verdict's low-yield bar reacts
+    // to. The tally runs over every member outcome like the sibling
+    // evidence fields: an infra-error empty is recorded on the job
+    // regardless of its merge resolution — a retried-then-merged
+    // job still burned the error-class finish the merge verdict
+    // cannot see, and the classification is episode evidence the
+    // fold keeps standing even after a later productive finish.
+    // empty-class-outcomes.ts already folds the same per-class
+    // tallies over the retained window and the tune cohort's
+    // non-held empty_classes block publishes them as advisory
+    // context; nothing routes on them. An outcome whose retained
+    // window recorded no recognized empty classification
+    // contributes nothing: unknown empty behavior is never scored
+    // as clean or erroring. A lane is evidenced only when at least
+    // minSupport of its cohort outcomes carry a recorded
+    // classification; lanes below that bar stay unranked. The
+    // lowest recorded rate wins, live keeps ties, and a disagreement
+    // means an evidenced lane strictly undercut the live lane's
+    // recorded infra-error share. 'supported' requires at least one
+    // eligible lane reaching the evidence bar — anything less is the
+    // same honest absence the sibling policies return, never a
+    // guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.empty_error_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_empty_error_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.empty_error_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['empty_error_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_empty_error_tie'] : ['live_empty_error_best'],
       lane_stats: laneStats,
     };
   }

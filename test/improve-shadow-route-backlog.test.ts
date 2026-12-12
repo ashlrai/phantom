@@ -579,6 +579,24 @@ describe('shadowRouteBacklogItems', () => {
     expect(item.prompt).toContain('no-change');
   });
 
+  it('emits empty-error-rate divergence as its own item naming the policy and its mechanism', async () => {
+    const shadow = [
+      ...disagreeSeries(3, 2, { job: 'RQ-EE1', policy: 'empty-error-rate' }),
+      ...disagreeSeries(3, 2, { job: 'RQ-EE2', policy: 'empty-error-rate' }),
+    ];
+    const dir = await runsDir('runs-ee', shadow, outcomeRows({ 'RQ-EE1': 'fail', 'RQ-EE2': 'fail' }));
+    const items = await shadowRouteBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'route-shadow' });
+    expect(item.title).toContain('empty-error-rate');
+    expect(item.prompt).toContain('empty-error-rate shadow policy');
+    expect(item.prompt).toContain('empty-error rate');
+    expect(item.prompt).toContain('counterfactual');
+    expect(item.prompt).toContain('no-change');
+  });
+
   it('emits same-shape divergence of both policies as separate items with distinct stable ids', async () => {
     const shadow = [
       ...disagreeSeries(3, 2, { job: 'RQ-M1' }),

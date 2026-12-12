@@ -5106,3 +5106,43 @@ record's `lane_stats` entries also carry
 `provider_wall_known`/`provider_wall_rate` for every policy, so the
 per-lane provider-wall evidence rides the journal whatever pick the
 record names.
+
+A thirteenth registered policy, `empty-error-rate`, ranks the same
+eligible candidates by the recorded infra-error share of classified
+empty finishes: for each lane it computes `empty_class === 'error'`
+over the cohort outcomes whose standing finish row recorded an
+empty-diff classification — the `classify_empty` verdict's
+nonzero-exit-or-pool-error share, isolated from the healthy
+`no_diff` no-ops (clean exit, research that legitimately produced
+nothing) and the `unknown` capture gaps (no exit status recorded)
+the same denominator holds. This is the lane-penalizing slice of the
+empty-finish signal `empty-finish-rate` cannot isolate: that policy
+scores every recorded empty finish alike while this measures only
+the finishes that carried a nonzero exit or a recorded pool error —
+the same `empty_error_rate` share the dispatcher's own 24h rollup
+treats as the lane-health negative, and the same per-class tallies
+`empty-class-outcomes.ts` folds over the retained window and the
+tune cohort's non-held `empty_classes` block publishes as advisory
+context; nothing routes on them. The tally runs over every member
+outcome like the sibling evidence fields — an infra-error empty is
+recorded on the job regardless of its merge resolution, so a
+retried-then-merged job still burned the error-class finish the
+merge verdict cannot see, and the classification is episode evidence
+the fold keeps standing even after a later productive finish. An
+outcome whose retained window recorded no recognized empty
+classification contributes nothing: unknown empty behavior is never
+scored as clean or erroring. A lane is evidenced only when at least
+`minSupport` (3) of its cohort outcomes carry a recorded
+classification; lanes below that bar stay unranked, and the policy
+reports `insufficient_support` (`no_empty_error_evidence`) when no
+eligible lane reaches the bar, never a guessed pick. The lowest
+recorded rate wins, live keeps ties, and a disagreement means an
+evidenced lane strictly undercut the live lane's recorded
+error-class share. Its evidence is the outcome fold the sync already
+reads, so `route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no separate journal —
+and `phm route shadow eval --policy empty-error-rate` runs the same
+comparison by hand. Each record's `lane_stats` entries also carry
+`empty_error_known`/`empty_error_rate` for every policy, so the
+per-lane error-class evidence rides the journal whatever pick the
+record names.
