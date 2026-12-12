@@ -41,6 +41,17 @@
  *    each row already replays the full dataset — so no recurrence bar
  *    applies; the prompt quotes how many retained in-window rows
  *    cross the same bar as context.
+ *  - control-breach (ungated — recorded evidence, not pipeline
+ *    health): the newest in-window row's hold-all slice — the eval
+ *    harness's designed negative control, which holds every decision
+ *    and must therefore observe nothing — reports a nonzero observed
+ *    count. That is the integrity tripwire weight-replay-sync.ts
+ *    documents: an observed hold-all outcome means
+ *    evaluateRouterPolicy's change detection or the HOLD_ALL policy
+ *    itself broke, and every other slice's verdicts on that row are
+ *    suspect. Rows predating the builtin-suite fields carry no
+ *    hold-all slice and never emit; a null or absent slice stays
+ *    unknown, never a guessed breach.
  *  - pipeline health (foundry.selfImprove === true only): an
  *    unreadable or non-file journal (the sync's dedup read gets the
  *    same state and returns 'ledger-blocked', so nothing has appended
@@ -359,7 +370,8 @@ type SignalKind =
   | 'journal-missing'
   | 'journal-corrupt'
   | 'journal-future-dated'
-  | 'divergence-unverifiable';
+  | 'divergence-unverifiable'
+  | 'control-breach';
 
 interface Signal {
   kind: SignalKind;
@@ -490,6 +502,40 @@ function divergenceUnverifiableSignal(
   };
 }
 
+/**
+ * The hold-all negative-control tripwire: the slice replays a policy
+ * that holds every decision, so its coverage.observed — recorded plus
+ * counterfactual resolutions — must stay 0. A nonzero count means the
+ * eval harness resolved an outcome for a decision the control never
+ * dispatched: change detection or the HOLD_ALL policy broke, and the
+ * row's other slices are suspect. An absent or null slice (rows
+ * predating the builtin-suite fields) reads unknown and never fires.
+ */
+function holdAllBreached(row: WeightReplayRow): boolean {
+  const observed = coverageOf(row.policies.hold_all ?? undefined).observed;
+  return observed !== null && observed > 0;
+}
+
+function controlBreachSignal(row: WeightReplayRow): Signal {
+  const cov = coverageOf(row.policies.hold_all ?? undefined);
+  const evidenceSha = fieldText(row.evidence_sha, 16);
+  return {
+    kind: 'control-breach',
+    title: `Weight-replay negative control observed ${cov.observed ?? 'unknown'} outcome(s) — eval harness integrity in doubt`,
+    prompt: [
+      `The newest in-window router.weight-replay.v1 row (at ${row.at}, evidence_sha ${evidenceSha}…) records its hold-all policy slice with observed=${cov.observed ?? 'unknown'} — the negative control that holds every decision and must observe nothing.`,
+      '',
+      `hold-all replays HOLD_ALL (src/core/eval/router-eval.ts): every job's replayed arm is a hold, so no decision can resolve 'recorded' or 'counterfactual' — coverage.observed counts exactly those two resolutions and must stay 0 while changed counts the reroutes and unobserved/held carry the rest (this row: jobs=${cov.jobs ?? 'unknown'} changed=${cov.changed ?? 'unknown'} unobserved=${cov.unobserved ?? 'unknown'} held=${cov.held ?? 'unknown'} pending=${cov.pending ?? 'unknown'} resolved=${cov.resolved ?? 'unknown'}). A nonzero observed means either the policy stopped holding — decide() returning an arm — or evaluateRouterPolicy/resolveOne's change detection started marking held replays as observed outcomes; either way the row's other slices (weights, logged, tune_weights, strict_pool, cheapest) were scored by the same broken machinery and their verdicts cannot be trusted.`,
+      '',
+      `Reproduce read-only: the newest row is ${journalPathText('<runs>')}; re-run the same fold with \`phm eval router --policy hold-all\` over \`phm eval dataset\` output and compare its coverage.observed — or inspect HOLD_ALL and resolveOne in src/core/eval/router-eval.ts and the slimPolicy wiring in src/core/router/weight-replay-sync.ts for what changed. If a fresh row now records observed=0 the breach was transient and this item is stale — report no-change and name the evidence.`,
+      '',
+      EVIDENCE,
+      '',
+      NO_CHANGE,
+    ].join('\n'),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Public fold
 // ---------------------------------------------------------------------------
@@ -579,17 +625,22 @@ export async function weightReplayBacklogItems(
       }
       if (newest !== null) {
         const newestMs = Date.parse(newest.at);
-        if (newestMs >= nowMs - windowMs && crossesDivergenceBar(newest)) {
+        if (newestMs >= nowMs - windowMs) {
           const inWindow = scan.rows.filter((row) => {
             const ms = Date.parse(row.at);
             return Number.isFinite(ms) && ms >= nowMs - windowMs && ms <= nowMs + WEIGHT_REPLAY_FUTURE_SKEW_MS;
           });
           const floors = `${scan.truncated || scan.lineCapHit ? ' — retained-tail counts are a recorded floor' : ''}`;
-          signals.push(divergenceUnverifiableSignal(newest, {
-            inWindowRows: inWindow.length,
-            inWindowCrossing: inWindow.filter(crossesDivergenceBar).length,
-            floors,
-          }));
+          if (crossesDivergenceBar(newest)) {
+            signals.push(divergenceUnverifiableSignal(newest, {
+              inWindowRows: inWindow.length,
+              inWindowCrossing: inWindow.filter(crossesDivergenceBar).length,
+              floors,
+            }));
+          }
+          if (holdAllBreached(newest)) {
+            signals.push(controlBreachSignal(newest));
+          }
         }
       }
     }
