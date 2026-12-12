@@ -30,10 +30,12 @@ import {
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORK_ITEM_STATE_FRAME_BEGIN, WORK_ITEM_STATE_FRAME_END,
   WORK_ITEM_STATUS_FRAME_BEGIN, WORK_ITEM_STATUS_FRAME_END,
   WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
+  LEADER_STATE_FRAME_BEGIN, LEADER_STATE_FRAME_END,
+  LEADER_BRIEF_FRAME_BEGIN, LEADER_BRIEF_FRAME_END,
   TRAIL_FRAME_BEGIN, TRAIL_FRAME_END,
   frameAgentChat, frameAgentMesh, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
   frameBusStatus, frameCommsArchive, frameCommsBusRead, frameCommsDrafts, frameCommsInbox, frameCommsLeaderNetwork, frameCommsRequests, frameCommsRuns, frameFleetBusHops, frameFleetClaimDrift, frameFleetEdges, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
-  frameFleetNeedsTriage, frameFleetWorkBoard, frameFleetWorkState, frameFleetWorkStatus, frameJobLog, frameJobLogTail, frameLeaderInbox, frameMasonInboxRead, frameNeedsYouList,
+  frameFleetNeedsTriage, frameFleetWorkBoard, frameFleetWorkState, frameFleetWorkStatus, frameJobLog, frameJobLogTail, frameLeaderBrief, frameLeaderInbox, frameLeaderState, frameMasonInboxRead, frameNeedsYouList,
   frameOutboundDraft, frameOutboundDraftList, frameOrgBoard,
   frameOwnerThread, framePeerMail, framePhantomBot,
   framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan,
@@ -287,6 +289,16 @@ describe('bus frame UTF-8 byte budget', () => {
     ['org-board', ORG_BOARD_FRAME_BEGIN, ORG_BOARD_FRAME_END,
       (text: string) => frameOrgBoard('codex',
         Array(200).fill(`  role-0 fast active: ${text}`))],
+    // 200 leader-state rows — the same memo/health/action lines `leader
+    // show` prints inside its frame.
+    ['leader-state', LEADER_STATE_FRAME_BEGIN, LEADER_STATE_FRAME_END,
+      (text: string) => frameLeaderState('codex',
+        Array(200).fill(`THE BOTTLENECK: ${text}`))],
+    // 200 leader-brief rows — the same job/gap/family lines both `leader
+    // brief` spellings print inside their frame.
+    ['leader-brief', LEADER_BRIEF_FRAME_BEGIN, LEADER_BRIEF_FRAME_END,
+      (text: string) => frameLeaderBrief('codex',
+        Array(200).fill(`  RQ-X  ${text}  no change  gap: ${text}`))],
   ] as const;
 
   function envelope(text: string): BusEnvelope {
