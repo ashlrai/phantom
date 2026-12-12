@@ -26,17 +26,18 @@ export const PROVIDER_WALL_RATE_SHADOW_POLICY = 'provider-wall-rate' as const;
 export const EMPTY_ERROR_RATE_SHADOW_POLICY = 'empty-error-rate' as const;
 export const POOL_THROTTLE_RATE_SHADOW_POLICY = 'pool-throttle-rate' as const;
 export const QUEUE_WAIT_SHADOW_POLICY = 'queue-wait' as const;
+export const NONZERO_EXIT_RATE_SHADOW_POLICY = 'nonzero-exit-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
 const TUNE_WEIGHT_NEUTRAL = 1;
 
-export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY;
+export type ShadowPolicyName = typeof DEFAULT_SHADOW_POLICY | typeof TUNE_WEIGHTS_SHADOW_POLICY | typeof TOKENS_PER_MERGE_SHADOW_POLICY | typeof CI_FIRST_PASS_SHADOW_POLICY | typeof WALL_TIME_PER_MERGE_SHADOW_POLICY | typeof REVIEW_ACCEPTANCE_SHADOW_POLICY | typeof MERGE_LATENCY_SHADOW_POLICY | typeof EMPTY_FINISH_RATE_SHADOW_POLICY | typeof MERGE_QUEUE_FRICTION_SHADOW_POLICY | typeof REVIEW_LOAD_SHADOW_POLICY | typeof LAUNCH_FAILURE_RATE_SHADOW_POLICY | typeof PROVIDER_WALL_RATE_SHADOW_POLICY | typeof EMPTY_ERROR_RATE_SHADOW_POLICY | typeof POOL_THROTTLE_RATE_SHADOW_POLICY | typeof QUEUE_WAIT_SHADOW_POLICY | typeof NONZERO_EXIT_RATE_SHADOW_POLICY;
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
 /** The work class outcome rows record — the market vocabulary, never the task_class vocabulary. */
 export type ShadowWorkClass = NonNullable<RouteRequest['work_class']>;
 
-const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY]);
+const SHADOW_POLICIES: ReadonlySet<string> = new Set([DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY]);
 const SPEED_RANK: Record<RouteCandidate['speed_tier'], number> = { everyday: 0, workhorse: 1, premium: 2 };
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
@@ -349,6 +350,36 @@ export interface ShadowLaneStats {
    * zero. Absent on records written before the field existed.
    */
   queue_wait_s_mean?: number | null;
+  /**
+   * Cohort outcomes carrying a recorded finish exit status —
+   * `exit_code` non-null on the standing finish row, the worker's
+   * recorded exit status (launch.sh's PIPESTATUS[0] the reap copies
+   * onto the finish metric, negative values the signal-exit dialect)
+   * — the nonzero-exit-rate policy's evidence count, tallied over
+   * every member outcome like the sibling evidence fields (held
+   * merges, resolved failures and in-flight claims alike): the exit
+   * verdict is recorded on the job regardless of its merge
+   * resolution — a retried-then-merged job still burned the non-clean
+   * exit the merge verdict cannot see, and on the finishes that
+   * produced a diff the raw exit status is the ONLY recorded run
+   * verdict (empty_class and failure_class populate only on empty
+   * finishes or classified deaths). An outcome whose retained window
+   * recorded no exit status — jobs that never reached a finish,
+   * pre-field rows, vitals-less dialects — contributes nothing,
+   * never a guessed clean or failed exit: unknown stays unknown.
+   * Absent on records written before the field existed.
+   */
+  exit_known?: number;
+  /**
+   * exit_code!==0 over exit_known — the recorded non-clean-exit
+   * rate: the share of exit-recorded cohort outcomes whose standing
+   * finish reported a non-zero exit — the exit-code fold's
+   * `nonzero`, `timeout` (124, the reap's max-runtime kill) and
+   * `signal` classes alike, since every recorded non-zero status is
+   * one of those three shapes. Null when exit_known is 0 — unknown,
+   * never zero. Absent on records written before the field existed.
+   */
+  nonzero_exit_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -501,7 +532,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -709,6 +740,24 @@ export function evaluateShadowPolicy(
       cell.queueWaitKnown += 1;
       cell.queueWaitSum += o.queue_wait_s;
     }
+    // The nonzero-exit evidence accumulates under the same coverage
+    // rule exit-code-outcomes.ts applies: every member outcome
+    // carrying a recorded standing exit status counts — held merges,
+    // resolved failures and in-flight claims alike, because the exit
+    // verdict is recorded on the job regardless of its merge
+    // resolution — a retried-then-merged job still burned the
+    // non-clean exit the merge verdict cannot see, and on the
+    // finishes that produced a diff the raw exit status is the ONLY
+    // recorded run verdict (empty_class and failure_class populate
+    // only on empty finishes or classified deaths). `!= null` covers
+    // the absent key too, the same convention the sibling optional
+    // fields apply. An outcome whose retained window recorded no
+    // exit status contributes nothing, never a guessed clean or
+    // failed exit — unknown stays unknown.
+    if (o.exit_code != null) {
+      cell.exitKnown += 1;
+      if (o.exit_code !== 0) cell.exitNonzero += 1;
+    }
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -730,6 +779,7 @@ export function evaluateShadowPolicy(
       empty_error_known: c.emptyErrorKnown, empty_error_rate: c.emptyErrorKnown > 0 ? round4(c.emptyErrorCount / c.emptyErrorKnown) : null,
       pool_throttle_known: c.poolThrottleKnown, pool_throttle_rate: c.poolThrottleKnown > 0 ? round4(c.poolThrottleHits / c.poolThrottleKnown) : null,
       queue_wait_known: c.queueWaitKnown, queue_wait_s_mean: c.queueWaitKnown > 0 ? round4(c.queueWaitSum / c.queueWaitKnown) : null,
+      exit_known: c.exitKnown, nonzero_exit_rate: c.exitKnown > 0 ? round4(c.exitNonzero / c.exitKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -1367,6 +1417,56 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['queue_wait_preference', 'no_escalation']
         : winners.length > 1 ? ['top_queue_wait_tie'] : ['live_queue_wait_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === NONZERO_EXIT_RATE_SHADOW_POLICY) {
+    // nonzero-exit-rate ranks the same eligible candidates by the
+    // recorded non-clean-exit rate over each lane's cohort outcomes
+    // in this (repo, work_class) — exit_code!==0 over the outcomes
+    // whose standing finish row recorded an exit status, the same
+    // coverage rule exit-code-outcomes.ts folds per exit class.
+    // This is the run-health signal merge rate, launch churn,
+    // provider walls and CI cleanliness structurally cannot see: a
+    // job whose finish reported a non-zero exit — agent or script
+    // error, the 124 max-runtime kill, a signal death — and then
+    // retried, recovered or merged anyway reads a clean held merge
+    // everywhere else, while on the finishes that produced a diff
+    // the raw exit status is the ONLY recorded run verdict
+    // (empty_class and failure_class populate only on empty
+    // finishes or classified deaths). The tally runs over every
+    // member outcome like the sibling evidence fields: the exit
+    // verdict is recorded on the job before its merge resolves, so
+    // a finished-then-failed job still counts. The rate is
+    // correlational cohort evidence, never a causal claim — it
+    // reflects per-lane launcher, model and job-mix differences as
+    // much as lane choice, and a fleet-wide outage hits every lane
+    // alike. A lane is evidenced only when at least minSupport of
+    // its cohort outcomes carry a recorded exit status; lanes below
+    // that bar stay unranked — unknown run health is never scored as
+    // clean or failed. The lowest rate wins, live keeps ties, and a
+    // disagreement means an evidenced lane strictly undercut the
+    // live lane's recorded non-clean exits. 'supported' requires at
+    // least one eligible lane reaching the evidence bar — anything
+    // less is the same honest absence the sibling policies return,
+    // never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.exit_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_exit_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.nonzero_exit_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['nonzero_exit_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_nonzero_exit_tie'] : ['live_nonzero_exit_best'],
       lane_stats: laneStats,
     };
   }
