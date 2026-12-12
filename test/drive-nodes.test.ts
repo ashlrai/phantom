@@ -2449,7 +2449,7 @@ describe('text output names outcomes in plain words', () => {
       // enqueue names the id and the node the plan routes it to; a duplicate
       // id is a fact, not a failure.
       expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
-      expect(last(lines)).toBe('Enqueued j1. Routes to box.');
+      expect(last(lines)).toBe(`Enqueued j1. Routes to box — pull: phm node pull --node box --session ${session}.`);
       expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toBe('Job j1 already exists; nothing changed.');
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
@@ -2727,7 +2727,7 @@ describe('text output names outcomes in plain words', () => {
       expect(await cmdNodeFleet('enqueue', ['--job', 'j3', '--owner', 'acme', '--requires', 'gh'], deps)).toBe(0);
       expect(last(lines)).toBe("Enqueued j3. No node owned by 'acme' advertises every required cap (gh). gh jobs also need a working gh login on that machine — run 'gh auth login' there; the join probes it once and a missing login stays fenced until a --probe-auth beat reports ok. On box, leave and rejoin — phm node leave --node box --session 1; then rejoin with: phm node join --node box --owner acme --caps build,gh --watch");
       expect(await cmdNodeFleet('enqueue', ['--job', 'j4', '--owner', 'acme', '--requires', 'build'], deps)).toBe(0);
-      expect(last(lines)).toBe('Enqueued j4. Routes to box.');
+      expect(last(lines)).toBe('Enqueued j4. Routes to box — pull: phm node pull --node box --session 1.');
       expect(await cmdNodeFleet('enqueue', ['--job', 'j5', '--owner', 'acme', '--requires', 'build', '--json'], deps)).toBe(0);
       expect(JSON.parse(last(lines))).toMatchObject({ command: 'enqueue', jobId: 'j5', enqueued: true,
         route: { nodeId: 'box' } });

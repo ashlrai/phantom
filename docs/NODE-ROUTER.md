@@ -313,7 +313,11 @@ session can take it on the standalone registry (the same unscoped
 witness's jobs claim through the pool worker, so the field stays absent
 there), absent on an unrouted route or a node whose live session cannot be
 proven — and text mode prints the same command as a ` — pull:` clause once
-per node, since it is node-scoped rather than job-scoped.
+per node, since it is node-scoped rather than job-scoped. The `enqueue`
+reply's `route` carries the same `pull` field under the same rule: the first
+enqueue names who takes the job and the command that claims it, so a
+single-job scope can pull straight from the enqueue answer instead of
+round-tripping `phm node plan` first.
 
 The other verbs print plain-words outcomes too: `join` answers in a sentence
 naming the node, session, owner scopes and caps, states the 30-second session
