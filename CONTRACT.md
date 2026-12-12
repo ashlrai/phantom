@@ -4822,6 +4822,12 @@ the one `localNodes: null` that is a broken `~/.ashlr/nodes` store every
 read's `[]`/rows carry no verdict. It is absent on a never-joined machine, a
 pool Mac and a dep-injected `localNodes` seam (which owns its answer);
 status text prints the reason and the repair the fleet verbs name.
+Every `localNodes` row also carries `leave`, the `phm node leave --node
+<nodeId> --session <session>` command that retires that record — present on
+every row since leave matches the record without a liveness check, the
+retire counterpart to the row's conditional `recovery` restore command; an
+injected seam that does not set it carries no command, the same "seam owns
+its answer" rule the enrichment fields follow.
 Profile-restoring rejoin hints (`phm node status`/`list`, `phm nodes`,
 `phm node contributor status`, `phm node self-update`, the lanes refresh
 reports) print `slotsBound`, never the measured `slots`, so a transient

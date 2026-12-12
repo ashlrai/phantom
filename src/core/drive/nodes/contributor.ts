@@ -384,6 +384,13 @@ export interface ContributorLocalNode {
    *  refreshes it. Absent on a routing-live node — there is no fix to name —
    *  and never invented: both commands derive from this same record. */
   recovery?: string;
+  /** The command that retires this node's record — `phm node leave --node
+   *  <nodeId> --session <session>` — the retire counterpart to `recovery`'s
+   *  restore command. Every record can be left (leave matches the record
+   *  without a liveness check), so the real projection emits it on every
+   *  row; an injected seam that does not set it simply carries no command —
+   *  the same "seam owns its answer" rule the enrichment fields follow. */
+  leave?: string;
   /** This node's advertised local-model caps against the machine's current
    *  lane plan — the `localLaneNodeState` verdict `phm node lanes` reports
    *  per node. Caps are join-time state: a node that advertised omlx lanes
@@ -419,6 +426,14 @@ export interface ContributorLocalNode {
    *  'current' against the plan and still advertise caps a stopped server
    *  cannot serve. */
   localLaneEndpoint?: 'down';
+}
+
+/** The `phm node leave` command that retires one local-registry record —
+ *  the single spelling the localNodes `leave` field and the leave clause's
+ *  per-node commands share, so --json and text can never name different
+ *  retire commands. */
+export function contributorLeaveCommand(nodeId: string, session: number): string {
+  return `phm node leave --node ${nodeId} --session ${session}`;
 }
 
 /** Project a node-store snapshot to the contributor status rows: every record
@@ -495,6 +510,10 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
       ...(n.auth === undefined ? {} : { auth: n.auth }),
       ...(n.capacity === undefined ? {} : { held: n.capacity.held }),
       ...(recovery === undefined ? {} : { recovery }),
+      // Every record can be left — leave matches it without a liveness
+      // check — so the retire command rides every row, the counterpart to
+      // recovery's conditional restore command.
+      leave: contributorLeaveCommand(n.nodeId, n.session),
     };
   }).sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0);
 }

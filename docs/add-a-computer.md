@@ -590,8 +590,9 @@ that work today — this document's local node, a fork pull request and the
 team pool by invitation — and `status`/`leave` answer truthfully
 (`enrolled:false`, `left:false`) so scripts never mistake the stub for a
 live enrollment. Both report this machine's local-registry nodes; `leave`'s
-text names them as nodes it does not touch, with the `phm node leave` that
-retires one — the contributor fleet and this local enrollment are separate.
+text names them as nodes it does not touch, with the exact `phm node leave`
+command that retires each — the contributor fleet and this local enrollment
+are separate.
 `status` also reports this machine's readiness for those
 paths: `runtime` (the Node.js verdict — `supported:false` names the stable
 22.15.0+ floor upgrade before `npm ci`, the test suites or `phm node join`
@@ -638,7 +639,10 @@ transient hold correctly keeps the caps, so this liveness leg is the one
 `localLaneState` cannot see; `up`, `unknown` and an unprobed read attach
 nothing) and `recovery` (the command that
 restores routing — the profile-restoring rejoin for an expired session,
-`beat --watch` for a stale heartbeat — absent on a routing-live node)),
+`beat --watch` for a stale heartbeat — absent on a routing-live node) and
+`leave` (the command that retires the record — `phm node leave --node
+<nodeId> --session <session>`, present on every row since every record can
+be left — the retire counterpart to `recovery`'s restore)),
 `nodePool` (`true` only when this machine is configured into the team
 node pool — the same `node-pool/config.json` check `phm node` delegates
 on — so a `localNodes: null` beside it reads as the known pool state,
