@@ -240,6 +240,7 @@ import {
   TICK_PHASE_SCORECARD_SNAPSHOT_MS,
   TICK_PHASE_EVAL_PRS_EXPORT_MS,
   TICK_PHASE_EXPERIMENT_STAMP_MS,
+  TICK_PHASE_EXPERIMENT_ROUTING_APPLY_MS,
   TICK_PHASE_MODEL_RACE_MS,
   TICK_PHASE_WEIGHT_REPLAY_SYNC_MS,
   TICK_PHASE_TUNE_WEIGHTS_SYNC_MS,
@@ -5956,6 +5957,29 @@ export async function tick(
           return skipTickPhase(`experiment-stamp: ${result.journalState === 'missing' ? 'journal' : 'queue'} missing`);
         }
       }, { deadlineMs: TICK_PHASE_EXPERIMENT_STAMP_MS, parentSignal: opts.signal, log: phaseLog });
+      // Routing-kind arm policy application: for every READY/CLAIMED line
+      // whose ab=/arm= labels name a live routing experiment, resolve the
+      // arm's policyDigest through the verified policy-document store and
+      // reconcile the queue envelope's preferred_lane hint to the resolved
+      // lane — the per-kind dispatch consumer that turns a stamped arm
+      // into different job behavior (experiment-policy-apply.ts covers
+      // prompt kind; routing is the remaining kind with a dispatch
+      // surface). Sticky like the labels, fail-closed on unverifiable
+      // journal/store, best-effort; launchOffTickJob keeps it
+      // single-flight.
+      launchOffTickJob('experiment-routing-apply', async signal => {
+        const { syncExperimentRoutingApply } = await import('../improve/experiment-routing-apply.js');
+        const result = await syncExperimentRoutingApply({ signal, apply: true });
+        if (signal.aborted) return skipTickPhase('experiment-routing-apply: aborted');
+        if (result.error !== undefined) throw new Error(`experiment-routing-apply: ${result.error}`);
+        const degraded = ['corrupt', 'unreadable', 'not-file', 'too-large', 'error'];
+        if (degraded.includes(result.journalState) || degraded.includes(result.storeState) || degraded.includes(result.queueState)) {
+          throw new Error(`experiment-routing-apply: journal=${result.journalState} store=${result.storeState} queue=${result.queueState}`);
+        }
+        if (result.journalState === 'missing' || result.queueState === 'missing') {
+          return skipTickPhase(`experiment-routing-apply: ${result.journalState === 'missing' ? 'journal' : 'queue'} missing`);
+        }
+      }, { deadlineMs: TICK_PHASE_EXPERIMENT_ROUTING_APPLY_MS, parentSignal: opts.signal, log: phaseLog });
       // Agent-quality telemetry producer: fold the same jobs-ledger tail into
       // events.jsonl session/usage/pr.* rows — the kinds scoring, metrics
       // recommend and the telemetry-quality backlog read but nothing wrote.
