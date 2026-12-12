@@ -9327,7 +9327,8 @@ roster block can never pass for a channel transcript, which frames
 under the inbox MESSAGES markers; `--json` carries it as `framed`
 beside the full projection the same way.
 `frameOwnerThread(cli, lines)` renders the owner-thread reads
-(`phm comms thread --frame <cli>` and `phm fleet owner-history
+(`phm comms thread --frame <cli>`, its fleet-CLI spelling `phm fleet
+owner-thread --frame <cli>` and `phm fleet owner-history
 --frame <cli>`) — the already-formatted `seq at channel direction
 text` rows with their awaiting/undelivered/receipt annotations and
 the live read's `matched=`/`omitted=` filtered-total footer, or
