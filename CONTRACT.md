@@ -9244,6 +9244,19 @@ an invented handoff. Only a completed read is framed — `invalid`,
 `unavailable` and refused results answer their own verdicts — `--json`
 carries the block as `framed` beside the full read the same way, and the
 write verbs (`claim`, `beat`, `release`, `save`, `sweep`) take no frame.
+`framePeerLedger(cli, lines)` renders the `phm fleet peer-ledger
+--frame <cli>` read — the peer bus send-budget ledger's already-formatted
+report lines (the `peer ledger:`/`as of:`/`live rows:` header, the optional
+`pair lookup:` verdict, one `<from> -> <to>  inWindow/limit  remaining N`
+row per shown pair, the `(pairs truncated)` note and one `near hop cap:`
+row per capped origin) — through the same shared line renderer under
+BEGIN/END UNTRUSTED AGENT BUS PEER LEDGER markers: every `fromAgent`,
+`target` and `origin` is an agent-registered routing callsign a host
+feeding the report to a CLI's next turn must see marked exactly like a
+bus page — never proof of enrollment, quota or identity, the read's own
+contract — while an `unavailable`/`empty` report frames its own honest
+status line rather than an invented budget; `--json` carries the block
+as `framed` beside the full `PeerLedgerReport` the same way.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the thirty-one dependencies the unified verbs touch — the
