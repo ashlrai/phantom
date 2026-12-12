@@ -1095,7 +1095,17 @@ topic the room carries) and `member` taking the same agent-ref
 identity-label rule both CLIs' `--member` flags apply, each online member
 row also reporting the resolved `memberAgent` handle beside its raw label
 or null; it accepts no caller root or path and never publishes a
-heartbeat. `fleet_bus_group` (the isolated fleet MCP tool) serves the
+heartbeat. `phm fleet channel-presence <channel> [--topic <t>] [--member
+<agent>] [--frame <cli>]` serves the same `readAgentChannelPresence`
+projection on the fleet CLI — the channel operand required under the
+same name grammar, `--topic`/`--member` the identical narrowing rules,
+`--root` the same absolute store override every fleet read takes, and
+`--frame`/`--json` the same bounded untrusted block and full page the
+agents spelling prints through the shared `formatBusChannelPresence`
+lines, so an agent that lives on `phm fleet` answers "who is online in
+this room" without shelling out to `agents bus` or reaching for an MCP
+server; a refused or unavailable read passes through untouched, never an
+invented empty roster. `fleet_bus_group` (the isolated fleet MCP tool) serves the
 matching transcript half of the same ad-hoc surface — the
 `subscribeGroup` page `phm comms bus group read <room> <topic>` runs,
 with `room`/`topic` required under the channel-name grammar, the shared

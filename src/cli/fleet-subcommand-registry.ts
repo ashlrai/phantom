@@ -70,6 +70,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'caps-route': () => import('./fleet-caps-route.js'),
   'changelog': () => import('./fleet-changelog.js'),
   'channel-health': () => import('./fleet-channel-health.js'),
+  'channel-presence': () => import('./fleet-channel-presence.js'),
   'checks-red': () => import('./fleet-checks-red.js'),
   'chief-of-staff': () => import('./fleet-chief-of-staff.js'),
   'ci-annotations': () => import('./fleet-ci-annotations.js'),

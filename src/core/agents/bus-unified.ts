@@ -3254,6 +3254,24 @@ export function readAgentChannelPresence(name: string, page: { topic?: string; m
     })) };
 }
 
+/**
+ * The human lines every channel-presence surface prints — one
+ * `#<channel>:<topic>  online=<member>(<handle>),…` row per topic (the `-`
+ * fallback is unreachable today: the fold only reports topics that kept an
+ * online member, but the shape stays so a future empty-member topic still
+ * renders honestly), the `topics=` total and the damaged-row notice when
+ * the tolerant scan skipped any. `agents bus channel presence`, `phm fleet
+ * channel-presence` and the `--frame <cli>` wrappers all render this same
+ * list, so the spellings can never disagree.
+ */
+export function formatBusChannelPresence(result: Extract<ChannelPresencePage, { status: 'ok' }>): string[] {
+  return [
+    ...result.topics.map(topic => `#${result.channel}:${topic.topic}  online=${topic.members.map(member => `${member.member}${member.memberAgent === null ? '' : `(${member.memberAgent})`}`).join(',') || '-'}`),
+    `topics=${result.topics.length}`,
+    ...(result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : []),
+  ];
+}
+
 export interface BusEnvelopeLookupMessage {
   cursor: number;
   receivedAt: number;
