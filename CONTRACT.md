@@ -6022,7 +6022,7 @@ STATUSES markers, carried as `framed` beside the JSON result.
 `id?`, `owner?`, `excludeOwner?`, `job?`, `key?`, `bodyKind?`, `repo?`,
 `from?`, `excludeFrom?`, `to?`, `with?`, `channel?`, `topic?`,
 `priority?`, `thread?`, `inReplyTo?`, `result?`, `diverged?`, `provider?`,
-`status?`, `tier?`, `since?`,
+`status?`, `tier?`, `announcer?`, `excludeAnnouncer?`, `since?`,
 `before?`, `contains?`, `limit?`) is the read-side companion over the
 `bus-work-claims` journal —
 the durable per-envelope table `mutateBusWorkClaim` writes one row per
@@ -6075,7 +6075,7 @@ arrival, id then cursor breaking ties — with `source` of `missing`
 absent), plus `asOf`. A malformed `id`, `owner`, `excludeOwner`, `job`,
 `key`, `bodyKind`, `repo`, `from`, `excludeFrom`, `to`, `with`, `channel`,
 `topic`, `priority`, `thread`, `inReplyTo`, `result`, `diverged`,
-`provider`, `status`, `tier`, `state`,
+`provider`, `status`, `tier`, `announcer`, `excludeAnnouncer`, `state`,
 `contains`, `since`, `before` or `limit` answers `invalid`; a set `id`
 keeps one exact bus envelope id, `job` one printable routing label
 matched against the leased body's job citations — a row whose message
@@ -6130,7 +6130,20 @@ that attribute — the same closed-enum verdicts `work feed
 feed state, a job announcing no dispatch spec declaring no tier and
 never matching and a row whose message cannot be resolved, names no
 primary job citation, or whose feed state cannot prove the attribute
-never matching —
+never matching — `announcer` and `excludeAnnouncer` one printable
+routing label each, keeping only rows whose leased envelope's resolved
+`job` feed annotation reports `feed:'ok'` with a job whose `owner` —
+the `work.post` announcement's sender, the job's announcer — matches
+that routing ref (or, for `excludeAnnouncer`, does not) under the same
+`busWorkFeedOwnerMatcher` identity-label resolution `claim list
+--announcer`/`--exclude-announcer`, `work claim-next
+--announcer`/`--exclude-announcer` and the feed `--owner`/
+`--exclude-owner` apply — named `announcer` because `owner`/
+`excludeOwner` already name the claim holder on this read — a row whose
+message cannot be resolved, names no primary job citation, or whose
+feed state cannot prove the announcer satisfies neither verdict and
+never matches, the same "unknown stays out" rule the attribute filters
+keep —
 `state` one `BUS_WORK_CLAIM_STATES`
 member, `since`/`before` bound `receivedAt` as the same `[since, before)`
 window every bus read's time filters share. A set `owner`/`excludeOwner`
