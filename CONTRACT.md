@@ -9321,6 +9321,22 @@ since it holds no log text to mark, `--json` carries the block as
 the status record of the tail's JSONL page while the per-event records
 still stream as data — and `--follow` refuses the flag since a frame
 renders one bounded page, never a stream.
+`frameOrgBoard(cli, lines)` renders the org chart read —
+`phm fleet org-board --frame <cli>` — through the same shared line
+renderer under BEGIN/END UNTRUSTED ORG BOARD markers, a pair kept
+distinct from every bus, work-feed, coordination-board and session
+marker so an org block can never pass for one of those reads. The
+input is the already-formatted, already-sanitized
+`formatOrgBoardText` lines — the same text the plain read prints —
+so the framed block and the plain read can never disagree: every
+role row's `title` and every pending proposal's `reason` is free text
+an agent authored into the org plane's `agents.json`, scrubbed for
+secrets but never authenticated as fleet data or an instruction, and
+the block's own head line restates that `grantsExecutionAuthority`
+stays false; an absent, unsafe or invalid store never reaches the
+block since the read exits 1 first, `--json` carries it as `framed`
+beside the full `org.board.v1` view, and the same 32 KiB clip bound
+states the cut.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the thirty-one dependencies the unified verbs touch — the
