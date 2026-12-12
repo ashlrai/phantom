@@ -2083,7 +2083,15 @@ export function improvementJobs(learning: OutcomeLearning): ImprovementJob[] {
       });
     }
   }
+  // Pattern severity stays primary (PATTERN_ORDER), but within one pattern
+  // the recurring instances rank by their observed rate — the fraction of
+  // the cell's relevant attempts that failed — then by attempt volume, so
+  // the fleet's most consistently broken cell surfaces ahead of a marginal
+  // one that happened to sort first alphabetically. `phm fleet outcomes`
+  // reads the same order the backlog's bounded top-N selection does, so a
+  // severe recurring failure is never crowded out by a milder sibling.
   return jobs.sort((a, b) => PATTERN_ORDER[a.pattern] - PATTERN_ORDER[b.pattern]
+    || b.rate - a.rate || b.attempts - a.attempts
     || a.resource.localeCompare(b.resource) || a.model.localeCompare(b.model) || a.repo.localeCompare(b.repo));
 }
 

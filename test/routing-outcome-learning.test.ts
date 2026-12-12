@@ -74,6 +74,27 @@ describe('outcome learning', () => {
     expect(view.improvementJobs.every((job) => job.id.startsWith('improve-') && job.task.length > 40)).toBe(true);
   });
 
+  it('orders recurring improvement jobs within a pattern by observed rate', () => {
+    // Two cells recur on the same 'breakage' pattern at different severities:
+    // zzzseat broke main on all 3 of its merges (rate 1.0) while aaaseat broke
+    // main on 3 of 10 (rate 0.3). Alphabetically aaaseat sorts first, so only a
+    // rate-aware order surfaces the more consistently broken cell ahead of it.
+    const lines: string[] = [];
+    let minute = 0;
+    const pair = (job: string, resource: string, breakage: number) => {
+      const stamp = `2026-11-01 00:${String(minute++).padStart(2, '0')}:00`;
+      lines.push(`${stamp} ASSIGN job=${job} resource=${resource} model=m1 type=code repo=phantom priority=normal`);
+      lines.push(`${stamp} OUTCOME job=${job} state=merged usage=0.1 minutes=10 breakage=${breakage}`);
+    };
+    for (const job of ['A1', 'A2', 'A3']) pair(job, 'zzzseat', 1);
+    for (let i = 1; i <= 7; i += 1) pair(`B${i}`, 'aaaseat', 0);
+    for (let i = 8; i <= 10; i += 1) pair(`B${i}`, 'aaaseat', 1);
+    const view = outcomeLearningView(learnOutcomes(lines.join('\n')));
+    const breakage = view.improvementJobs.filter((job) => job.pattern === 'breakage');
+    expect(breakage.map((job) => job.resource)).toEqual(['zzzseat', 'aaaseat']);
+    expect(breakage.map((job) => job.rate)).toEqual([1, 0.3]);
+  });
+
   it('shifts a replay from the early cheap arm to the arm that ships', () => {
     const learning = learnOutcomes(LOG);
     const routes = replayLearnedRoutes(LOG, PROBE, offersFromLearning(learning), { nowMs: NOW, explore: false });
