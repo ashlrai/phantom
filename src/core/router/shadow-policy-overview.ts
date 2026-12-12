@@ -18,8 +18,8 @@
  * empty-starvation-rate, pool-pct-per-merge, publish-wait,
  * diff-size, session-handoff-rate, launch-give-up-rate,
  * break-master-rate, ci-wall, batch-retry-rate, noop-rate,
- * cost-per-merge, cache-write-share, recovery-respawn-rate and
- * launch-footprint — accrue
+ * cost-per-merge, cache-write-share, recovery-respawn-rate,
+ * launch-footprint and cpu-footprint — accrue
  * the same prospective matched evidence on the same journal, but an
  * operator had to already know each policy's name and run its report
  * separately before any of it was visible. A report with no --policy
