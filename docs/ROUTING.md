@@ -4637,7 +4637,12 @@ carry no counterfactual arms — covering at least two percent of the
 folded dataset over a non-neutral weight table, a control-breach cell
 when that row's hold-all negative-control slice records any observed
 outcome (the eval harness's integrity tripwire — a held decision can
-never resolve an outcome), and journal-health
+never resolve an outcome), a baseline-drift cell when that row's
+logged recorded-choice baseline slice records any changed, unobserved
+or rejected coverage (the positive mirror of the tripwire — the
+baseline replays each job's recorded arm verbatim, so those counts are
+designed zeros and a nonzero means the replay machinery drifted and
+every sibling slice's verdict on the row is suspect), and journal-health
 cells (unreadable or non-file journal, armed-but-never-recorded,
 all-lines-invalid, newest row future-dated) that emit only while
 `foundry.selfImprove === true`.
