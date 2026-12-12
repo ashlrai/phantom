@@ -616,6 +616,33 @@ describe('node contributor argument handling', () => {
     expect(error).not.toHaveBeenCalled();
   });
 
+  // The read-only contributor commands — the bare plan and `status` — mark
+  // their success envelopes readOnly like the sibling node status/list/plan/
+  // result reports, so a usage failure on the same invocation carries the
+  // marker too: a --json consumer tells a report from an actionable reply
+  // without re-running to learn which it almost got. join enrolls and leave
+  // revokes, and an unknown verb proves nothing, so those failures stay
+  // unmarked.
+  it.each([
+    [['contributor', 'status', 'extra', '--json'], true],
+    [['contributor', 'status', '--json', '--json'], true],
+    [['contributor', '--json', '--json'], true],
+    [['contributor', '--bogus', '--json'], true],
+    [['contributor', '--bogus', 'status', '--json'], true],
+    [['contributor', 'join', 'extra', '--json'], false],
+    [['contributor', 'leave', 'extra', '--json'], false],
+    [['contributor', 'bogus', '--json'], false],
+    [['contributor', 'join', '--json', '--json'], false],
+  ])('marks the usage envelope readOnly only for read-only invocations %j (%#)', async (args: string[], readOnly: boolean) => {
+    const { log, error } = capture();
+    expect(await cmdNode(args)).toBe(2);
+    expect(log).toHaveBeenCalledTimes(1);
+    const parsed = JSON.parse(log.mock.calls[0]![0] as string);
+    expect(parsed).toMatchObject({ schemaVersion: 1, command: 'contributor', error: { code: 'usage' } });
+    expect(parsed.readOnly).toBe(readOnly ? true : undefined);
+    expect(error).not.toHaveBeenCalled();
+  });
+
   // The usage error names the constraint that failed, not a bare "invalid
   // arguments": a first-run contributor's only signal is error.message, and
   // the specific line answers the mistake directly. Argument values are

@@ -71,8 +71,25 @@ this machine as a local node (docs/add-a-computer.md), the team pool by invitati
 
 const VERB_SET = new Set<string>(CONTRIBUTOR_VERBS);
 
-function usageError(json: boolean, message: string): number {
+/** The contributor invocations that only read — the bare plan and `status` —
+ *  mark their --json envelopes `readOnly: true` like the sibling node
+ *  status/list/plan/result reports, so a usage failure on the same
+ *  invocation carries the marker too: a --json consumer tells a report from
+ *  an actionable reply without re-running the command to learn which it
+ *  almost got. `join` enrolls and `leave` revokes — action verbs whose
+ *  envelopes stay unmarked — and an unknown verb proves nothing about what
+ *  would have run, so those failures stay unmarked as well. The first
+ *  non-flag token is the would-be verb: stray flags ahead of it change
+ *  nothing (`--bogus status` still fails as status), and no positional at
+ *  all means the bare plan. */
+function usageReadOnly(rest: readonly string[]): boolean {
+  const first = rest.find(a => !a.startsWith('-'));
+  return first === undefined || first === 'status';
+}
+
+function usageError(json: boolean, message: string, readOnly = false): number {
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor',
+    ...(readOnly ? { readOnly: true } : {}),
     error: { code: 'usage', message, fix: 'Run: phm node contributor --help' } }));
   else console.error(`${message}\n${CONTRIBUTOR_USAGE}`);
   return 2;
@@ -2738,7 +2755,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
       : first !== undefined && !first.startsWith('-') && !VERB_SET.has(first) ? `unknown verb '${first}'`
       : first !== undefined && VERB_SET.has(first) ? `'${first}' takes no arguments — only --json is accepted`
       : 'unexpected arguments — only a verb and --json are accepted';
-    return usageError(json, `Invalid contributor arguments: ${detail}.`);
+    return usageError(json, `Invalid contributor arguments: ${detail}.`, usageReadOnly(rest));
   }
   if (verb === undefined) {
     // The bare plan is a read-only report like status: it prints the not-yet-
