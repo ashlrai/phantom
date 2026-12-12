@@ -317,7 +317,7 @@ digests. Actual adapters still enforce owner verification, KILL, pause and send 
 
 ## Unified inbox
 
-`phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]`
+`phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--key <claimKey>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]`
 ([`unified-inbox.ts`](../src/core/comms/unified-inbox.ts)) is the read-only
 roll-up of everything still pending, ranked the way Needs-you ranks: severity
 band, then priority, then expiry, then newest. It aggregates local sources
@@ -2031,7 +2031,16 @@ commitment's `jobId`/`reassignedJobId`, a trail marker's own `jobId`,
 a job-control request's own job id, a dispatch-stuck row's own job id, an
 orchestration receipt's own job id, a
 fleet-held job row's own job id (its idle-lane rows name a lane, never a
-job), or a node-pool row's own drive.nodes job id —
+job), or a node-pool row's own drive.nodes job id — `--key <claimKey>`
+keeps only items that provably cite a job whose feed-declared claim keys
+overlap the `repo:`/`path:`/`queue:`/`pr:` key — the same `claimKeysOverlap`
+verdict `agents bus work feed --key` and `claim list --key` apply — and
+`--repo <owner/name>` keeps only items that provably cite a job the work
+feed announces for that repo — the same owner/name slug grammar and
+lowercase repo comparison every bus read's `--repo` applies, decided on
+the job's announced repo field rather than `--key`'s claim-scope overlap,
+so an item naming no job, a job the feed no longer projects or a feed
+that could not be read stays out of either match —
 and `--since <15m|2h|1d|ISO>` only items whose recorded `since` appearance
 time reaches the cutoff, the same inclusive `>=` match every bus read
 `--since` applies; `--before <15m|2h|1d|ISO>` is the exclusive upper bound
@@ -2098,7 +2107,7 @@ process-local observation, not durable delivery; `--new-only`,
 `GET /api/verse/comms/inbox` —
 the desktop and agent read of the same report — accepts the same dimensions
 as query parameters (`source`, `kind`, `severity`, `priority`, `blocking=true|false`,
-`id`, `job`, `since`, `before`, `contains`, `channel`, each at most once, plus `limit` 1–200 default
+`id`, `job`, `key`, `repo`, `since`, `before`, `contains`, `channel`, `topic`, each at most once, plus `limit` 1–200 default
 50), validated by `parseUnifiedInboxQuery` — the same value rules `phm
 comms inbox`, `fleet_comms_inbox` and the native `ashlr_comms_inbox`
 tool apply, the MCP surfaces taking the same names as tool arguments —

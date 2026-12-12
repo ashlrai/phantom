@@ -281,9 +281,9 @@ function postV2Body(body: BusJsonValue, extra: { priority?: 'P0' | 'P1' | 'P2' |
   expect(receipt.status).toBe('posted');
   return id;
 }
-function postJob(jobId: string, over: { title?: string; claimKeys?: string[]; provider?: string; priority?: 'P0' | 'P1' | 'P2' | 'P3'; ttl?: number; at?: number; from?: string; to?: string } = {}) {
+function postJob(jobId: string, over: { title?: string; claimKeys?: string[]; provider?: string; repo?: string; priority?: 'P0' | 'P1' | 'P2' | 'P3'; ttl?: number; at?: number; from?: string; to?: string } = {}) {
   return postV2Body({ kind: 'work.post', jobId, title: over.title ?? `fake job ${jobId}`,
-    provider: over.provider ?? 'codex-cmp', repo: 'ashlrai/phantom',
+    provider: over.provider ?? 'codex-cmp', repo: over.repo ?? 'ashlrai/phantom',
     claimKeys: over.claimKeys ?? [`queue:${jobId}`] }, over);
 }
 function postStatus(jobId: string, status: string, from = 'agent:peer') {
@@ -1057,6 +1057,33 @@ describe('v2 work-feed jobs in the bus source', () => {
     expect(both.items).toEqual([]);
     const either = await read({ filter: { key: 'repo:ashlrai/phantom', job: 'RQ-KEY-A' } });
     expect(either.items.map(i => i.id)).toEqual(['bus-feed:RQ-KEY-A']);
+  });
+
+  it('filters pending items by announced repo on the jobs they cite', async () => {
+    postJob('RQ-REPO-A');
+    postJob('RQ-REPO-B', { repo: 'other/repo' });
+    // --repo reads the announcement's own repo field, not claim scope: a job
+    // declaring no claim keys still matches its announced repo where --key
+    // could never prove anything.
+    postJob('RQ-REPO-NONE', { claimKeys: [] });
+    const byRepo = await read({ filter: { repo: 'ashlrai/phantom' } });
+    expect(byRepo.items.map(i => i.id).sort()).toEqual(['bus-feed:RQ-REPO-A', 'bus-feed:RQ-REPO-NONE']);
+    expect(byRepo.filter).toEqual({ repo: 'ashlrai/phantom' });
+    // The slug normalizes case the same way every bus read's --repo does.
+    const folded = await read({ filter: { repo: 'AshlrAI/Phantom' } });
+    expect(folded.items.map(i => i.id).sort()).toEqual(['bus-feed:RQ-REPO-A', 'bus-feed:RQ-REPO-NONE']);
+    const byOther = await read({ filter: { repo: 'other/repo' } });
+    expect(byOther.items.map(i => i.id)).toEqual(['bus-feed:RQ-REPO-B']);
+    // --repo composes with --job conjunctively: the cited job must satisfy both.
+    const both = await read({ filter: { repo: 'ashlrai/phantom', job: 'RQ-REPO-B' } });
+    expect(both.items).toEqual([]);
+    const either = await read({ filter: { repo: 'ashlrai/phantom', job: 'RQ-REPO-A' } });
+    expect(either.items.map(i => i.id)).toEqual(['bus-feed:RQ-REPO-A']);
+    // A slug outside the owner/name grammar — reachable only when a caller
+    // skipped entry-point validation — keeps an honest empty match.
+    const malformed = await read({ filter: { repo: 'not a slug' } });
+    expect(malformed.items).toEqual([]);
+    expect(malformed.total).toBe(0);
   });
 
   it('carries the newest status detail into the feed item detail', async () => {
@@ -6452,7 +6479,7 @@ describe('phm comms inbox cli', () => {
   it('keeps read/post and help while refusing malformed unified invocations', async () => {
     const { command, lines } = setupCli();
     expect(await command(['--help'])).toBe(0);
-    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
+    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--key <claimKey>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
     for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json']]) {
       expect(await command(args)).toBe(2);
       expect(JSON.parse(lines().at(-1)!)).toEqual({ status: 'invalid' });
@@ -6557,6 +6584,35 @@ describe('phm comms inbox cli', () => {
     report = json();
     expect(report.total).toBe(0);
     expect(report.items).toEqual([]);
+  });
+
+  it('filters the unified JSON view by announced repo', async () => {
+    const { command, json } = setupCli();
+    postJob('RQ-CLI-REPO-A');
+    postJob('RQ-CLI-REPO-B', { repo: 'other/repo' });
+    postWork('cli-plain');
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
+
+    expect(await command(['--repo', 'ashlrai/phantom', '--json'])).toBe(0);
+    let report = json();
+    expect(report.filter).toEqual({ repo: 'ashlrai/phantom' });
+    expect(report.total).toBe(1);
+    expect(report.items.map(i => i.id)).toEqual(['bus-feed:RQ-CLI-REPO-A']);
+    // The per-source counts stay the unfiltered store truth.
+    expect(report.sources.bus.pending).toBe(3);
+    expect(report.sources['needs-you'].pending).toBe(1);
+
+    // --repo ANDs with the other view filters, and the slug folds case the
+    // same way every bus read's --repo does.
+    expect(await command(['--repo', 'AshlrAI/Phantom', '--job', 'RQ-CLI-REPO-B', '--json'])).toBe(0);
+    report = json();
+    expect(report.total).toBe(0);
+    expect(report.items).toEqual([]);
+
+    // A slug outside the owner/name grammar is a usage error, never a match.
+    for (const args of [['--repo', 'bogus'], ['--repo'], ['--repo', '--json']]) {
+      expect(await command([...args, '--json'])).toBe(2);
+    }
   });
 
   it('filters the unified JSON view by the item id', async () => {
