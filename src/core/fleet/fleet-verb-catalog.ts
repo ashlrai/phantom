@@ -131,6 +131,10 @@ const READ_ONLY_HELPERS = new Set([
   'resolveJobPrecheckRef', 'resolveRef', 'resolveRegistryPath', 'resolveCosRunsDir',
   'resolveDotBridgeOwner', 'reserveRows', 'archivePlan', 'updateFeedDiagnosis',
   'runPrecheckBatch', 'runCodingEvidenceCli', 'runBranches', 'runHead', 'runEventLogPath',
+  // runCommsRequestsCli is the shared comms-requests parse-and-render both
+  // `phm comms requests` and `ashlr fleet comms-requests` dispatch through —
+  // a read-only ledger view, never a write.
+  'runCommsRequestsCli',
   // Claim-key, open/launch/run/retry and archive report fields — identifiers and
   // parsed data, never calls, so they carry no write of their own.
   'claimKey', 'claimKeys', 'claimReceipt', 'claimId', 'claimAt', 'claimTime', 'nClaims',

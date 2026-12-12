@@ -390,6 +390,109 @@ export function pendingSendFailures(r: CommsRequest): number {
   return typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 }
 
+/** Human one-line description of an applied view filter, e.g. `status=sent type=question since=2026-11-07T11:45:00.000Z`. */
+export function describeCommsRequestsQuery(query: CommsRequestsQuery | undefined): string {
+  if (query === undefined) return '';
+  return [
+    ...(query.status === undefined ? [] : [`status=${query.status.join(',')}`]),
+    ...(query.type === undefined ? [] : [`type=${query.type.join(',')}`]),
+    ...(query.kind === undefined ? [] : [`kind=${query.kind}`]),
+    ...(query.id === undefined ? [] : [`id=${query.id}`]),
+    ...(query.sinceMs === undefined ? [] : [`since=${new Date(query.sinceMs).toISOString()}`]),
+    ...(query.beforeMs === undefined ? [] : [`before=${new Date(query.beforeMs).toISOString()}`]),
+    ...(query.contains === undefined ? [] : [`contains=${query.contains}`]),
+  ].join(' ');
+}
+
+/** One ledger row as the scannable block the read prints: headline fields, then only the detail lines that carry real information. */
+export function commsRequestLines(r: CommsRequest): string[] {
+  const lines: string[] = [];
+  const text = typeof r.text === 'string' ? r.text.replace(/\s+/g, ' ').trim() : '';
+  const id = typeof r.id === 'string' ? r.id.slice(0, 8) : '?';
+  const createdAt = typeof r.createdAt === 'string' ? r.createdAt : 'unknown';
+  const kind = typeof r.kind === 'string' && r.kind !== '' ? r.kind : '?';
+  const type = typeof r.type === 'string' ? r.type : '?';
+  const status = typeof r.status === 'string' ? r.status : '?';
+  lines.push(`${createdAt}  ${status}  ${type}  ${kind}  ${id}  ${text === '' ? '(no text)' : text}`);
+  const options = Array.isArray(r.options) ? r.options.filter((o): o is string => typeof o === 'string') : [];
+  if (options.length > 0) lines.push(`         options: ${options.map((o, i) => `${i + 1}. ${o}`).join('  ')}`);
+  if (typeof r.sentAt === 'string') lines.push(`         sent ${r.sentAt}`);
+  // A pending request the transport keeps rejecting carries the live
+  // sendFailures count `noteSendFailure` records — it is still queued, but
+  // not merely waiting: each rejection counts toward the expiry budget, so
+  // the count lists here (and in the unified inbox) rather than staying
+  // visible only in --json. Resolved rows' counts are history and stay off.
+  const sendFailures = pendingSendFailures(r);
+  if (sendFailures > 0) {
+    lines.push(`         send failed ${sendFailures} ${sendFailures === 1 ? 'time' : 'times'} — still pending, expires at the send-failure budget`);
+  }
+  if (r.status === 'answered') {
+    const answer = typeof r.answerText === 'string' && r.answerText !== ''
+      ? `"${r.answerText}"${typeof r.answerIndex === 'number' && r.answerIndex >= 0 ? ` (option ${r.answerIndex + 1})` : ''}`
+      : typeof r.answerIndex === 'number' && r.answerIndex >= 0 ? `option ${r.answerIndex + 1}` : '(recorded)';
+    lines.push(`         answer: ${answer}${typeof r.answeredAt === 'string' ? ` at ${r.answeredAt}` : ''}`);
+  }
+  if (r.status === 'expired') {
+    lines.push(`         expired${typeof r.expiredAt === 'string' ? ` ${r.expiredAt}` : ''}${typeof r.expiredReason === 'string' && r.expiredReason !== '' ? ` — ${r.expiredReason}` : ''}`);
+  }
+  return lines;
+}
+
+/**
+ * The one human rendering of a `CommsRequestsView`: one scannable block per
+ * request — headline fields, then the options/sent/send-failures/answer/
+ * expired detail lines that carry real information — then the
+ * `N requests matching …` summary and the store coverage lines, exactly the
+ * lines `phm comms requests` prints and `--frame` wraps, so the fleet
+ * spelling `ashlr fleet comms-requests` renders through this same helper
+ * and the two surfaces can never disagree. An unreadable store answers its
+ * own unavailable line — never an invented empty ledger.
+ */
+export function commsRequestsViewLines(view: CommsRequestsView, query: CommsRequestsQuery | undefined): string[] {
+  if (view.status === 'unavailable') {
+    return ['requests store unavailable — the ledger could not be read'];
+  }
+  const lines = view.requests.flatMap(commsRequestLines);
+  const filter = describeCommsRequestsQuery(query);
+  const match = filter === '' ? '' : ` matching ${filter}`;
+  if (view.matched === null || view.matched === 0) {
+    lines.push(filter === '' ? 'No requests.' : `No requests${match}.`);
+  } else {
+    const shown = view.requests.length;
+    lines.push(`${view.matched} request${view.matched === 1 ? '' : 's'}${match}${shown < view.matched ? ` — showing newest ${shown}` : ''}`);
+  }
+  // The store read's own coverage lines, the same phrasing `phm comms status`
+  // uses: a windowed read saw only the newest tail and a skipped-row read
+  // dropped damaged records, so every count below is a proven floor, never
+  // the whole ledger passed off as fact.
+  if (view.windowed === true) {
+    lines.push('  coverage:          newest store tail only — older request records unobserved');
+  }
+  if ((view.skipped ?? 0) > 0) {
+    lines.push(`  coverage:          ${view.skipped} damaged request record${view.skipped === 1 ? '' : 's'} skipped — counts are a floor`);
+  }
+  return lines;
+}
+
+/**
+ * The JSON snapshot one comms-requests read or one watch sample prints —
+ * the same object either way, so a streamed page and a single `--json`
+ * read never disagree. `windowed`/`skipped` stay absent on a clean
+ * complete read, matching readCommsQueue's optional passthrough.
+ */
+export function commsRequestsViewPayload(view: CommsRequestsView): Record<string, unknown> {
+  return {
+    schemaVersion: 1,
+    status: view.status,
+    matched: view.matched,
+    limit: view.limit,
+    truncated: view.matched !== null && view.matched > view.requests.length,
+    ...(view.windowed === true ? { windowed: true } : {}),
+    ...(view.skipped !== undefined ? { skipped: view.skipped } : {}),
+    requests: view.requests,
+  };
+}
+
 /** Mark a request as sent (in-flight, awaiting reply). */
 export function markSent(id: string): void {
   try {
