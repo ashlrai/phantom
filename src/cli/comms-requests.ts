@@ -72,12 +72,6 @@ type Options = {
   wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
 };
 
-function invalid(message?: string): number {
-  if (message !== undefined) console.error(message);
-  console.error(HELP);
-  return 2;
-}
-
 /** Human one-line description of an applied view filter, e.g. `status=sent type=question since=2026-11-07T11:45:00.000Z`. */
 function describeQuery(query: CommsRequestsQuery | undefined): string {
   if (query === undefined) return '';
@@ -182,6 +176,21 @@ export async function cmdCommsRequests(args: string[], options: Options = {}): P
     return 0;
   }
   const now = options.now ?? Date.now;
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the sibling comms read verbs follow: a
+  // --json consumer gets the standard command envelope on stdout while
+  // stderr keeps the refusal message and the full usage.
+  const invalid = (message?: string): number => {
+    if (args.includes('--json')) {
+      console.log(JSON.stringify({ schemaVersion: 1, command: 'requests', readOnly: true,
+        error: { code: 'usage',
+          message: message === undefined ? HELP : `${message}\n${HELP}`,
+          fix: 'Run: phm comms requests --help' } }));
+    }
+    if (message !== undefined) console.error(message);
+    console.error(HELP);
+    return 2;
+  };
   const query: CommsRequestsQuery = {};
   const statuses = new Set<(typeof STATUSES)[number]>();
   const types = new Set<(typeof TYPES)[number]>();
