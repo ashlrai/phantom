@@ -5273,3 +5273,42 @@ nonzero-exit-rate` runs the same comparison by hand. Each record's
 `exit_known`/`nonzero_exit_rate` for every policy, so the per-lane
 run-health evidence rides the journal whatever pick the record
 names.
+
+A seventeenth registered policy, `revert-rate`, ranks the same
+eligible candidates by the recorded merge-revert rate over each
+lane's merged cohort outcomes in this (repo, work_class) —
+`reverted === true` over the outcomes whose merge verdict resolved
+to a held-or-reverted merge (`merged === true`, the only state that
+reached main), the same merged-cohort gate weight-proposals applies
+to its own `reverted_n` tally. This is the merge-durability signal
+merge rate, launch churn, provider walls, queue wait and CI
+cleanliness structurally cannot isolate: `classifyOutcome` files a
+reverted merge under `failure` beside never-merged closures, CI reds
+and classified deaths, so a lane whose merges specifically do not
+hold reads the same `failure_rate` as one whose work never reached
+main — while here only the shipped-then-undone share of the merged
+cohort counts. outcome-learning already names the same recurrence a
+`revert` improvement pattern and weight-proposals tallies
+`reverted_n` as advisory context; nothing routes on either. The
+tally runs over every member outcome like the sibling evidence
+fields — the merge and its revert are recorded on the job regardless
+of how the attempt resolved — and an outcome with no merge verdict
+(closed unmerged, in-flight, or merge evidence that aged out of the
+retained tail) contributes nothing, never a guessed held or reverted
+merge. The rate is correlational cohort evidence, never a causal
+claim: it reflects per-lane model, prompt and repo-mix differences as
+much as lane choice, and a repo-wide revert wave hits every lane
+alike. A lane is evidenced only when at least `minSupport` (3) of
+its cohort outcomes reached a merge verdict; lanes below that bar
+stay unranked, and the policy reports `insufficient_support`
+(`no_revert_evidence`) when no eligible lane reaches the bar, never a
+guessed pick. The lowest rate wins, live keeps ties, and a
+disagreement means an evidenced lane strictly undercut the live
+lane's recorded merge reverts. Its evidence is the outcome fold the
+sync already reads, so `route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no separate journal —
+and `phm route shadow eval --policy revert-rate` runs the same
+comparison by hand. Each record's `lane_stats` entries also carry
+`revert_known`/`revert_rate` for every policy, so the per-lane
+merge-durability evidence rides the journal whatever pick the
+record names.

@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision,
+  buildShadowPolicyReport, CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
@@ -2282,6 +2282,152 @@ describe('evaluateShadowPolicy nonzero-exit-rate', () => {
       mkOutcome('a1', 'alpha', true, { exit_code: 0 }),
       mkOutcome('a2', 'alpha', true, { exit_code: 0 }),
       mkOutcome('a3', 'alpha', true, { exit_code: 0 }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy revert-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the revert-rate ranking over the same outcome fold. A
+  // reverted merge is merged===true with reverted===true — the only state
+  // that reached main and was then undone; a never-merged outcome
+  // (merged===false) never enters the merged cohort the rate divides by.
+  const POLICY = { policy: REVERT_RATE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane with the lowest recorded merge-revert rate and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three outcomes that reached main, two of them
+      // recorded as reverted — a 2/3 merge-revert rate. classifyOutcome
+      // files the reverted rows under 'failure', but they still count
+      // here because the merge reached main before it was undone.
+      mkOutcome('a1', 'alpha', true, { reverted: true }),
+      mkOutcome('a2', 'alpha', true, { reverted: true }),
+      mkOutcome('a3', 'alpha', true),
+      // beta: three outcomes that reached main and all held — a
+      // strictly lower revert rate than alpha's 0.6667.
+      mkOutcome('b1', 'beta', true),
+      mkOutcome('b2', 'beta', true),
+      mkOutcome('b3', 'beta', true),
+      // A never-merged outcome contributes nothing to the merged
+      // cohort — it never reached main, so it can neither hold nor be
+      // reverted. An in-flight (merged:null) row counts nothing either.
+      mkOutcome('a4', 'alpha', false),
+      mkOutcome('b4', 'beta', null),
+      // Revert evidence in another repo and another work class must
+      // not leak into this request's 'standard'/'phantom' cohort —
+      // beta's reverted records there stay out.
+      mkOutcome('x1', 'beta', true, { reverted: true, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { reverted: true, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { reverted: true, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { reverted: true, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { reverted: true, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { reverted: true, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'revert-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['revert_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', revert_known: 3, revert_rate: 0.6667 }),
+      expect.objectContaining({ lane: 'beta', revert_known: 3, revert_rate: 0 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded merge-revert rate, ties included', () => {
+    const req = mkRequest();
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true),
+      mkOutcome('a2', 'alpha', true),
+      mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true, { reverted: true }),
+      mkOutcome('b2', 'beta', true, { reverted: true }),
+      mkOutcome('b3', 'beta', true, { reverted: true }),
+    ], POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_revert_best'],
+    });
+    // Equal recorded rates tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true),
+      mkOutcome('a2', 'alpha', true, { reverted: true }),
+      mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true),
+      mkOutcome('b2', 'beta', true, { reverted: true }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_revert_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the merge-verdict bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none reached a merge verdict — merge
+    // durability is unknown, never a guessed held or reverted merge.
+    const noMerge = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', false), mkOutcome('a2', 'alpha', false), mkOutcome('a3', 'alpha', false),
+      mkOutcome('b1', 'beta', false), mkOutcome('b2', 'beta', false), mkOutcome('b3', 'beta', false),
+    ], POLICY);
+    expect(noMerge).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_revert_evidence'],
+    });
+    expect(noMerge.lane_stats[0]).toMatchObject({ revert_known: 0, revert_rate: null });
+    // Thin coverage stays unranked: beta's two merged outcomes are
+    // under the support bar even though both held.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { reverted: true }),
+      mkOutcome('a2', 'alpha', true, { reverted: true }),
+      mkOutcome('a3', 'alpha', true, { reverted: true }),
+      mkOutcome('b1', 'beta', true),
+      mkOutcome('b2', 'beta', true),
+      mkOutcome('b3', 'beta', false),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_revert_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ revert_known: 2, revert_rate: 0 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { reverted: true }),
+      mkOutcome('a2', 'alpha', true, { reverted: true }),
+      mkOutcome('a3', 'alpha', true, { reverted: true }),
+      // Perfect beta held-merge records in another repo and another
+      // work class must not leak into this request's
+      // 'standard'/'phantom' cohort.
+      mkOutcome('x1', 'beta', true, { repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_revert_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', revert_known: 0, revert_rate: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking revert rates', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true),
+      mkOutcome('a2', 'alpha', true),
+      mkOutcome('a3', 'alpha', true),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });
