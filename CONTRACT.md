@@ -9914,10 +9914,29 @@ sentence; an unrecognized reason passes its raw verdict line through as
 and publish kinds unlisted. `readFleetRunsDirState` reads the newest
 500 launch records from the last 7 days and returns the list as `notRunning`
 (empty for a missing directory). `phm fleet held [--json]` prints it
-(`fleet.held.v1`: `{ schema, generatedAt, count, items }`; exit 0 when read, 1
-when the read fails, 2 for bad arguments), `GET /api/verse/fleet/runs` carries
+(`fleet.held.v1`: `{ schema, generatedAt, count, total, items }`; `count` is
+the listed rows after the filters, `total` the fold's rows before them, so a
+filtered read never passes its slice off as the whole list; exit 0 when read,
+1 when the read fails, 2 for bad arguments), `GET /api/verse/fleet/runs` carries
 it as the additive `notRunning` field, and the desktop Fleet hub shows it first
 as "Not actually running" when it is not empty.
+
+`src/core/fleet/fleet-held-view.ts` exports `parseFleetHeldFilters(input, now)`
+— `{ ok: true, filters } | { ok: false }` over the stringly
+`FleetHeldFilterInput` (`kind`, `job`, `lane`, `contains`, `since`, `before`)
+resolving to `FleetHeldFilters` (`kind`, `job`, `lane`, `contains`, `since`,
+`before` as epoch ms) — plus `fleetHeldRowMatches(row, filters)` and
+`projectFleetHeld(rows, filters?)`. `--kind` keeps one of the four fold
+kinds; `--job` keeps only the three job kinds whose `job_or_lane` strictly
+equals the id (an idle lane names a lane, never a job, the same citation rule
+the unified inbox's fleet-held source applies); `--lane` keeps only
+`idle_lane` rows naming that lane; `--contains` is the normalized
+case-insensitive needle over the row's `job_or_lane`, `kind`, `reason` and
+`unblock`; `--since`/`--before` read one [since, before) window on the row's
+`since` stamp — a null or unparseable stamp never satisfies a bounded read.
+`phm fleet held --frame <cli>` prints the filtered read as one bounded block
+under BEGIN/END UNTRUSTED FLEET HELD markers with an honest shown-of-total
+head; `--json` carries it as `framed` beside the report.
 
 `src/web-ui/routes/verse/panes/pane-presence.ts` exposes `hasRegisteredPane(id)`,
 `subscribeRegisteredPaneIds(listener)` (returns an unsubscribe function), and
