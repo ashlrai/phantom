@@ -2200,6 +2200,8 @@ invalid clock still answers `unavailable`, never an invented feed.
 [--exclude-owner <agent>] [--holder <agent>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>]
 [--provider <p>] [--repo <owner/name>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
 [--contains <text>] [--claims] [--open] [--claimable]
+[--to <agent>] [--with <peer>] [--priority P0..P3] [--tier <fast|mid|work|frontier>]
+[--channel <name>] [--topic <topic>] [--id <envelope-id>]
 [--result <reserved|admitted|complete|failed>] [--diverged] [--limit <1-512>] [--frame <cli>]` reads the durable
 per-job status registry back — the coordination `statuses` table every
 accepted `work.status` post writes through `setWorkStatus`, one row per
@@ -2292,14 +2294,40 @@ A row with no retained result citation never matches `--result`, and a
 non-terminal outcome (`reserved`/`admitted`) never diverges — unknown
 stays out of a positive filter. The verdict is evidence only: it moves
 no status and grants no authority — only the announcer's next
-`work.status` reconciles the row. `source` stays
+`work.status` reconciles the row. `--to` keeps only rows whose job's
+retained `work.post` announcement was addressed to that agent under the
+same pending-to rule `work feed --to` applies — the literal label,
+every label of one identity and its registry channel addresses, minus
+the identity's own posts — `--with` keeps the two-way exchange the `--to`
+agent and one peer name (requiring `--to` like every bus `--with` read,
+the exchange matcher replacing the plain `to` match exactly like the
+feed's), `--priority` the announcement envelope's P0..P3 band, `--tier`
+the announcement's declared dispatch tier (a job whose announcement
+carried no dispatch spec declares none and never matches), `--channel`
+and `--topic` the `group:<room>:<topic>` announcement address under the
+same prefix/topic matches the feed applies, and `--id` keeps rows whose
+job's retained envelope citations — the `work.post` announcement, the
+newest `work.status` receipt or the newest `work.result` receipt —
+include that wire id, the same `busWorkFeedJobCitesEnvelope` match `work
+feed --id` and `work mine`'s job sections share: one `readBusWorkFeed`
+join over the same root answers "which feed-forgotten jobs were
+announced to me, at this band, tier or group address, or which job does
+this envelope belong to" under the exact rules the feed's own filters
+apply, so the two surfaces can never disagree. A row whose job the
+retained store no longer projects can never prove an announcement match,
+so it never matches — unknown stays out of a positive filter — and a
+feed that cannot complete answers `unavailable` for the whole read,
+the same honesty the citation join keeps; the result then carries
+`feed:{skipped}`, the tolerant scan's verified damaged-row count, so a
+partial retained scan is never passed off as complete and the summary
+line reports `feed=ok[:skipped=N]`. `source` stays
 honest —
 `missing` is a verified-empty table, `unavailable` means statuses are
 unknown, never an invented empty registry. `fleet_work_statuses` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_statuses` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkStatuses` projection
 off one shared parser — `job`/`owner`/`excludeOwner`/`holder`/`status`/`provider`/
-`repo`/`key`/`since`/`before`/`contains`/`claims`/`open`/`claimable`/`result`/`diverged`/`limit` the same filters under
+`repo`/`key`/`since`/`before`/`contains`/`claims`/`open`/`claimable`/`to`/`with`/`priority`/`tier`/`channel`/`topic`/`id`/`result`/`diverged`/`limit` the same filters under
 the same
 validation — so an MCP-connected agent answers "what status did job X
 last report" on either surface after the feed's retained envelopes roll

@@ -76,6 +76,21 @@ function workResult(jobId: string, outcome: WorkResultOutcome, receivedAt: numbe
   expect(appendBusInbox(envelope, { root: fleetRoot, now: () => receivedAt }).status).toBe('posted');
 }
 
+let postSeq = 0;
+/** Append one retained `work.post` announcement into the server-owned fleet root — the feed job the announcement-scoped filters match the row's job id against. */
+function workPost(jobId: string, body: Record<string, unknown> = {},
+    envelope: Record<string, unknown> = {}): string {
+  const id = `post-${++postSeq}`;
+  const appended = {
+    id, from: 'agent:announcer', to: 'agent:worker', priority: 'P2', ttl: 600_000,
+    body: { kind: 'work.post', jobId, title: `Job ${jobId}`, repo: 'ashlrai/phantom',
+      claimKeys: [`queue:${jobId}`], provider: 'devin', ...body },
+    ...envelope,
+  } as BusEnvelope;
+  expect(appendBusInbox(appended, { root: fleetRoot, now: () => NOW }).status).toBe('posted');
+  return id;
+}
+
 interface StatusesPage {
   status?: string;
   source: string;
@@ -87,6 +102,7 @@ interface StatusesPage {
   claims?: { source: string; holds: { jobId: string; claimKey: string; owner: string;
     leaseUntil: number; origin: string; sourceId: string }[]; truncated: boolean };
   results?: { source: string; skipped: number };
+  feed?: { skipped: number };
   matched?: number;
   omitted?: number;
   owner?: { ref: string; identity: string | null; registry: string };
@@ -128,7 +144,11 @@ describe('ashlr_agent_bus_work_statuses registration', () => {
         key: { type: 'string' },
         since: { type: 'string' }, before: { type: 'string' },
         contains: { type: 'string' }, claims: { type: 'boolean' },
-        result: { type: 'string' }, diverged: { type: 'boolean' }, limit: { type: 'integer' },
+        result: { type: 'string' }, diverged: { type: 'boolean' },
+        to: { type: 'string' }, with: { type: 'string' },
+        priority: { type: 'string' }, tier: { type: 'string' },
+        channel: { type: 'string' }, topic: { type: 'string' }, id: { type: 'string' },
+        limit: { type: 'integer' },
       },
     });
   });
@@ -151,6 +171,14 @@ describe('ashlr_agent_bus_work_statuses argument gates', () => {
       { claims: 'yes' }, { claims: 1 }, { claims: 0 }, { claims: null }, { claims: {} },
       { result: 'bogus' }, { result: 'COMPLETE' }, { result: 5 }, { result: null }, { result: {} },
       { diverged: 'yes' }, { diverged: 1 }, { diverged: 0 }, { diverged: null }, { diverged: {} },
+      { to: 'has space' }, { to: '' }, { to: 5 }, { to: null },
+      { with: 'has space' }, { with: '' }, { with: 5 }, { with: null },
+      { with: 'agent:peer' }, // --with without --to is refused like every bus --with read
+      { priority: 'P9' }, { priority: 'p0' }, { priority: 1 }, { priority: null },
+      { tier: 'bogus' }, { tier: 'standard' }, { tier: 1 }, { tier: null },
+      { channel: 'Bad Room' }, { channel: '' }, { channel: 5 }, { channel: null },
+      { topic: 'Bad Topic' }, { topic: '' }, { topic: 5 }, { topic: null },
+      { id: 'has space' }, { id: '' }, { id: 5 }, { id: null },
       { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 513 },
     ];
     for (const args of bad) {
@@ -350,6 +378,32 @@ describe('ashlr_agent_bus_work_statuses read', () => {
     expect((await read({ result: 'admitted' })).statuses).toEqual([]);
     // The filters compose with the rest of the grammar.
     expect((await read({ diverged: true, status: 'done' })).statuses).toEqual([]);
+  });
+
+  it('filters by announcement evidence through the retained feed join like the CLI read', async () => {
+    record('RQ-DM', { status: 'running', updatedAt: NOW - 40_000 });
+    record('RQ-ROOM', { status: 'queued', updatedAt: NOW - 30_000 });
+    record('RQ-FORGOTTEN', { status: 'running', updatedAt: NOW });
+    const dmPost = workPost('RQ-DM', {}, { to: 'agent:worker', priority: 'P0' });
+    workPost('RQ-ROOM',
+      { dispatch: { tier: 'work', scope: 'the scope', acceptance: 'the check' } },
+      { to: 'group:release:general' });
+    // RQ-FORGOTTEN keeps a registry row but its announcement already rolled
+    // off the retained store — it can never prove an announcement match.
+
+    const addressed = await read({ to: 'agent:worker' });
+    expect(addressed.statuses.map(row => row.jobId)).toEqual(['RQ-DM']);
+    expect(addressed['feed']).toMatchObject({ skipped: 0 });
+    const exchange = await read({ to: 'agent:worker', with: 'agent:announcer' });
+    expect(exchange.statuses.map(row => row.jobId)).toEqual(['RQ-DM']);
+    expect((await read({ priority: 'P0' })).statuses.map(row => row.jobId)).toEqual(['RQ-DM']);
+    expect((await read({ tier: 'work' })).statuses.map(row => row.jobId)).toEqual(['RQ-ROOM']);
+    expect((await read({ channel: 'release' })).statuses.map(row => row.jobId)).toEqual(['RQ-ROOM']);
+    expect((await read({ topic: 'general' })).statuses.map(row => row.jobId)).toEqual(['RQ-ROOM']);
+    expect((await read({ id: dmPost })).statuses.map(row => row.jobId)).toEqual(['RQ-DM']);
+    // The filters compose and page honestly; without one the feed join never runs.
+    expect((await read({ to: 'agent:worker', status: 'done' })).statuses).toEqual([]);
+    expect((await read({}))).not.toHaveProperty('feed');
   });
 
   it('keeps unavailable honest — a damaged registry never reads as an empty list', async () => {

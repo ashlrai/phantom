@@ -76,7 +76,7 @@ ashlr agents bus work post --job <id> --title <text> --repo <owner/name> [--clai
 ashlr agents bus work status --job <id> --status <${WORK_STATUSES.join('|')}> [--detail <text>] [--to <label>]
     [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus work feed [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--priority P0..P3] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--holder <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--id <envelope-id>] [--key <claimKey>] [--claims] [--open] [--claimable] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>]
-ashlr agents bus work statuses [--job <id>] [--owner <agent>] [--exclude-owner <agent>] [--holder <agent>] [--status <${WORK_STATUSES.join('|')}>] [--provider <p>] [--repo <owner/name>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--claims] [--open] [--claimable] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--limit <1-${BUS_WORK_STATUSES_LIMIT_MAX}>] [--frame <cli>]
+ashlr agents bus work statuses [--job <id>] [--owner <agent>] [--exclude-owner <agent>] [--holder <agent>] [--status <${WORK_STATUSES.join('|')}>] [--provider <p>] [--repo <owner/name>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--claims] [--open] [--claimable] [--to <agent>] [--with <peer>] [--priority P0..P3] [--tier <${WORK_TIERS.join('|')}>] [--channel <name>] [--topic <topic>] [--id <envelope-id>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--limit <1-${BUS_WORK_STATUSES_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work claims [--state <${BUS_WORK_CLAIM_STATES.join('|')}>] [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>] [--job <id>] [--key <claimKey>] [--body-kind <kind>] [--repo <owner/name>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_CLAIMS_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work claim --job <id> --lease-ms <1..3600000> [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]
 ashlr agents bus work claim-next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--job <id>] [--key <claimKey>] [--repo <owner/name>] [--provider <p>] [--priority P0..P3] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--with <peer>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]
@@ -670,7 +670,23 @@ carrying the claims hold list — --open keeps only queued/rescheduled
 rows still declaring claim scope and --claimable only rows whose
 claimable verdict is provably true, the same candidate rules work
 feed --open/--claimable apply (both imply the claims join), and rows
-sort newest updatedAt first.
+sort newest updatedAt first. --to keeps rows whose job's retained
+work.post announcement was addressed to that agent under the same
+pending-to rule work feed --to applies, --with keeps the two-way
+exchange the --to agent and one peer name (requiring --to like every
+bus --with read), --priority the announcement envelope's P0..P3 band,
+--tier the announcement's declared dispatch tier, --channel and
+--topic the group:<room>:<topic> announcement address under the same
+prefix/topic matches work feed applies, and --id keeps rows whose
+job's retained envelope citations — the work.post announcement, the
+newest work.status receipt or the newest work.result receipt —
+include that wire id, the same busWorkFeedJobCitesEnvelope match work
+feed --id and work mine's job sections share: one retained-feed join
+answers "which feed-forgotten jobs were announced to me, at this
+band, tier or group address, or which job does this envelope belong
+to", a row whose job the retained store no longer projects never
+matching and the result's feed:{skipped} count keeping a partial scan
+honest.
 --limit <1..512> pages the filtered list and reports matched/omitted
 honestly, and --frame prints the same rows as one bounded block under
 BEGIN/END UNTRUSTED AGENT BUS WORK STATUSES markers.
@@ -2746,20 +2762,53 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       if (resultOutcome !== undefined && !(WORK_RESULT_OUTCOMES as readonly string[]).includes(resultOutcome)) {
         throw new UsageError(`--result must be one of ${WORK_RESULT_OUTCOMES.join(', ')}.`);
       }
+      // The announcement-scoped filters take the same grammars work feed's
+      // flags validate: --to/--with/--id the printable routing-label bound,
+      // --with requiring --to like every bus --with read, --tier the
+      // WORK_TIERS enum, --channel/--topic the strict bus channel-name
+      // grammar, and --priority the shared P0..P3 band.
+      const labelArg = (flag: string): string | undefined => {
+        const value = one(flag);
+        if (value !== undefined && !/^[\x21-\x7e]{1,128}(?![\s\S])/.test(value)) {
+          throw new UsageError(`${flag} must be a printable routing label of 1-128 characters.`);
+        }
+        return value;
+      };
+      const to = labelArg('--to'), withPeer = labelArg('--with'), envelopeId = labelArg('--id');
+      if (withPeer !== undefined && to === undefined) throw new UsageError('--with requires --to.');
+      const tierRaw = one('--tier');
+      const tier = tierRaw === undefined ? undefined : WORK_TIERS.find(item => item === tierRaw);
+      if (tierRaw !== undefined && tier === undefined) {
+        throw new UsageError(`--tier must be one of ${WORK_TIERS.join(', ')}.`);
+      }
+      const channel = one('--channel');
+      if (channel !== undefined && !agentChannelNameSchema.safeParse(channel).success) {
+        throw new UsageError('--channel takes a bus channel name (a-z, 0-9, _ -; 1-32 chars).');
+      }
+      const topic = one('--topic');
+      if (topic !== undefined && !agentChannelNameSchema.safeParse(topic).success) {
+        throw new UsageError('--topic takes a bus channel topic (a-z, 0-9, _ -; 1-32 chars).');
+      }
       const frame = one('--frame');
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const claimable = p.bools.has('--claimable');
       const open = p.bools.has('--open');
+      const priority = priorityArg();
       const result = listBusWorkStatuses({ root: options.root, job: one('--job'), owner: one('--owner'),
         excludeOwner: one('--exclude-owner'), holder: one('--holder'), status, provider: providerRaw, repo, claimKey,
         since: sinceArg(), before: beforeArg(),
         contains: one('--contains'), claims: p.bools.has('--claims'),
         ...(open ? { open: true as const } : {}), ...(claimable ? { claimable: true as const } : {}),
+        ...(to === undefined ? {} : { to }), ...(withPeer === undefined ? {} : { with: withPeer }),
+        ...(priority === undefined ? {} : { priority }),
+        ...(tier === undefined ? {} : { tier }),
+        ...(channel === undefined ? {} : { channel }), ...(topic === undefined ? {} : { topic }),
+        ...(envelopeId === undefined ? {} : { id: envelopeId }),
         ...(resultOutcome === undefined ? {} : { result: resultOutcome }),
         ...(p.bools.has('--diverged') ? { diverged: true as const } : {}),
         ...(limit === undefined ? {} : { limit }) });
       if (result.status === 'invalid') {
-        out(json ? JSON.stringify(result) : `invalid: --job must be a printable routing label of 1-128 characters; --owner, --exclude-owner and --holder must be printable labels; --status must be a work status; --provider must be a PROVIDERS member; --repo must be an owner/name repo slug; --key must be a v2 claim key (repo:, path:, queue: or pr:); --contains must be non-empty text of at most 512 characters; --since and --before must resolve to non-negative epoch-ms cutoffs; --result must be a WORK_RESULT_OUTCOMES member; --limit must be an integer from 1 to ${BUS_WORK_STATUSES_LIMIT_MAX}`);
+        out(json ? JSON.stringify(result) : `invalid: --job must be a printable routing label of 1-128 characters; --owner, --exclude-owner and --holder must be printable labels; --status must be a work status; --provider must be a PROVIDERS member; --repo must be an owner/name repo slug; --key must be a v2 claim key (repo:, path:, queue: or pr:); --contains must be non-empty text of at most 512 characters; --since and --before must resolve to non-negative epoch-ms cutoffs; --to, --with and --id must be printable routing labels of 1-128 characters with --with requiring --to; --priority must be a P0..P3 band; --tier must be a WORK_TIERS member; --channel and --topic must be bus channel names; --result must be a WORK_RESULT_OUTCOMES member; --limit must be an integer from 1 to ${BUS_WORK_STATUSES_LIMIT_MAX}`);
         return 2;
       }
       if (result.status !== 'ok') {
@@ -2777,6 +2826,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         ` claims=${result.claims.source}${result.claims.truncated ? ':truncated' : ''}`;
       const resultsNote = result.results === undefined ? '' :
         ` results=${result.results.source}${result.results.skipped > 0 ? `:skipped=${result.results.skipped}` : ''}`;
+      const feedNote = result.feed === undefined ? '' :
+        ` feed=ok${result.feed.skipped > 0 ? `:skipped=${result.feed.skipped}` : ''}`;
       const lines = [
         ...result.statuses.map(row =>
           `${row.jobId} status=${row.status} owner=${row.owner} provider=${row.provider} repo=${row.repo}` +
@@ -2787,7 +2838,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           (row.diverged === true ? ' diverged' : '')),
         ...(result.claims?.holds ?? []).map(hold =>
           `held ${hold.jobId} ${hold.claimKey} owner=${hold.owner} until=${new Date(hold.leaseUntil).toISOString()} origin=${hold.origin}`),
-        `statuses=${result.statuses.length} source=${result.source}${claimsNote}${resultsNote}${ownerNote}${excludeNote}${holderNote}${pageNote} as-of=${result.asOf}`,
+        `statuses=${result.statuses.length} source=${result.source}${claimsNote}${resultsNote}${feedNote}${ownerNote}${excludeNote}${holderNote}${pageNote} as-of=${result.asOf}`,
       ];
       const framed = frame === undefined ? undefined : frameBusWorkStatuses(frame as BusCli, lines);
       out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed }) : framed ?? lines.join('\n'));
