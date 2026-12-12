@@ -21,6 +21,7 @@ import { injectedSlackCredentialResolver } from '../core/agents/slack-credential
  * Exit codes: 0 report printed, 1 input error, 2 bad usage.
  */
 import { buildSlackBridgeStatus, buildSlackMapReport, slackFleetAsOf, slackWorkStatusLine, type SlackBridgeStatus } from '../core/agents/slack-status.js';
+import { frameSlackStatus, getBusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 import type { SlackAudienceSnapshot } from '../core/agents/slack-audience.js';
 import { readPrivateFileCapped } from '../core/verse/preferences.js';
 import { rejectUnknownOptions } from './args.js';
@@ -41,7 +42,7 @@ import { createSlackNoticeHealth } from './slack-notice-health.js';
 const dotEvidenceReply = async (now: Date): Promise<string> =>
   formatDotEvidenceReply(buildDotEvidencePacket({ ...defaultDotEvidenceDeps(await resolveDotBridgeOwner()), now: () => now }));
 
-const SLACK_USAGE = `usage: phm channels slack status [--json]
+const SLACK_USAGE = `usage: phm channels slack status [--json] [--frame <cli>]
        phm channels slack map [--topic <topic>] [--snapshot <file>] [--json]
        phm channels slack probe [--json]
        phm channels slack run --seconds <1-300> [--json]`;
@@ -72,44 +73,62 @@ function cell(value: string | number | boolean | null): string {
   return String(value);
 }
 
-function printStatus(status: SlackBridgeStatus): void {
-  console.log(`config: ${status.config.state} (${status.config.path})`);
-  console.log(`slack section: ${status.slackSection}`);
+function slackStatusLines(status: SlackBridgeStatus): string[] {
+  const lines: string[] = [];
+  lines.push(`config: ${status.config.state} (${status.config.path})`);
+  lines.push(`slack section: ${status.slackSection}`);
   if (status.bridge !== null) {
-    console.log(`bridge: ${status.bridge.id}  team: ${status.bridge.teamId}`);
-    console.log(`self ids: user=${cell(status.bridge.ownUserId)} bot=${cell(status.bridge.ownBotId)}`);
+    lines.push(`bridge: ${status.bridge.id}  team: ${status.bridge.teamId}`);
+    lines.push(`self ids: user=${cell(status.bridge.ownUserId)} bot=${cell(status.bridge.ownBotId)}`);
   }
-  console.log(`credentials: phantom-secrets refs bot=${cell(status.credentials.botTokenRef)} app=${cell(status.credentials.appTokenRef)}`);
-  console.log(`mappings: ${status.mappings.length === 0 ? '(none)' : ''}`);
-  for (const entry of status.mappings) console.log(`  ${entry.topic} -> ${entry.channel}`);
-  console.log(`team identities: slack=${status.teamIdentities.slack} total=${status.teamIdentities.total}`);
-  console.log(`comms confirmedByMason: ${cell(status.comms.confirmedByMason)}`);
-  console.log(`journal: ${status.journal.state} ingested=${status.journal.ingested} ignored=${status.journal.ignored} last=${cell(status.journal.lastAt)}` +
+  lines.push(`credentials: phantom-secrets refs bot=${cell(status.credentials.botTokenRef)} app=${cell(status.credentials.appTokenRef)}`);
+  lines.push(`mappings: ${status.mappings.length === 0 ? '(none)' : ''}`);
+  for (const entry of status.mappings) lines.push(`  ${entry.topic} -> ${entry.channel}`);
+  lines.push(`team identities: slack=${status.teamIdentities.slack} total=${status.teamIdentities.total}`);
+  lines.push(`comms confirmedByMason: ${cell(status.comms.confirmedByMason)}`);
+  lines.push(`journal: ${status.journal.state} ingested=${status.journal.ingested} ignored=${status.journal.ignored} last=${cell(status.journal.lastAt)}` +
     `${status.journal.projectionOmitted === true ? ' projectionOmitted=true (counts cover the retained window only)' : ''}` +
     `${status.journal.skipped !== undefined ? ` skipped=${status.journal.skipped} (damaged rows skipped)` : ''}`);
   const ignoredReasons = status.journal.ignoredReasons ?? [];
-  console.log(`ignored reasons: ${ignoredReasons.length === 0 ? 'none' : ignoredReasons.map((row) => `${row.reason}=${row.count}`).join(', ')}`);
+  lines.push(`ignored reasons: ${ignoredReasons.length === 0 ? 'none' : ignoredReasons.map((row) => `${row.reason}=${row.count}`).join(', ')}`);
   const r = status.replies;
-  console.log(`replies: ${r.state} answered=${r.answered} unanswered=${r.unanswered} oldest=${cell(r.oldestUnansweredAt)} uncertain=${r.uncertainSends} unverified=${r.unverified} uncertainRequests=${r.uncertainRequests} busFailed=${r.busFailed}` +
+  lines.push(`replies: ${r.state} answered=${r.answered} unanswered=${r.unanswered} oldest=${cell(r.oldestUnansweredAt)} uncertain=${r.uncertainSends} unverified=${r.unverified} uncertainRequests=${r.uncertainRequests} busFailed=${r.busFailed}` +
     `${r.sendsSkipped !== undefined ? ` sendsSkipped=${r.sendsSkipped} (counts cover verified receipts only)` : ''}`);
-  console.log(`work: ${status.work.inbox}; ${slackFleetAsOf(status.work)}${status.work.truncated ? '; latest only' : ''}`);
-  for (const item of status.work.items) console.log(`  ${item.id}: ${slackWorkStatusLine(status.work, { inReplyTo: item.id })}`);
-  console.log(`ready: ${cell(status.ready)}`);
+  lines.push(`work: ${status.work.inbox}; ${slackFleetAsOf(status.work)}${status.work.truncated ? '; latest only' : ''}`);
+  for (const item of status.work.items) lines.push(`  ${item.id}: ${slackWorkStatusLine(status.work, { inReplyTo: item.id })}`);
+  lines.push(`ready: ${cell(status.ready)}`);
   // Configuration readiness is not transport evidence: only an authenticated
   // probe/run observes health, so status reports the honest unknown triple.
-  console.log(`transport: health=${status.transport.health} observedAt=${status.transport.observedAt ?? 'unknown'} probe=${status.transport.probeCommand}`);
-  if (status.next) console.log(`next: ${status.next}`);
+  lines.push(`transport: health=${status.transport.health} observedAt=${status.transport.observedAt ?? 'unknown'} probe=${status.transport.probeCommand}`);
+  if (status.next) lines.push(`next: ${status.next}`);
+  return lines;
 }
 
 async function cmdSlackStatus(args: string[]): Promise<number> {
-  const bad = rejectUnknownOptions(args, { flags: ['--json'] });
+  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--frame'] });
   if (bad) return refuseRead(args, bad.message);
+  let frame: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--frame') frame = args[++i];
+  }
+  const adapter = frame === undefined ? undefined : getBusCliAdapter(frame);
+  if (frame !== undefined && adapter === undefined) return refuseRead(args, `unknown --frame cli: ${frame}`);
   const status = buildSlackBridgeStatus();
+  const lines = slackStatusLines(status);
+  if (adapter !== undefined) {
+    const framed = frameSlackStatus(adapter.cli, lines);
+    if (args.includes('--json')) {
+      console.log(JSON.stringify({ ...status, framed }));
+    } else {
+      console.log(framed);
+    }
+    return 0;
+  }
   if (args.includes('--json')) {
     console.log(JSON.stringify(status, null, 2));
     return 0;
   }
-  printStatus(status);
+  for (const line of lines) console.log(line);
   return 0;
 }
 
