@@ -218,7 +218,11 @@ Cost-aware, model-granular learned routing. **DEFAULT OFF.** When enabled,
 ship-rate clears `minShipRate` (default 0.6) with ≥5 judged samples for the
 task class. Ship-rates are producer-attributed: judge verdicts are joined back
 to the `proposed` ledger entry by proposalId, so the judge's own model never
-pollutes the scores.
+pollutes the scores. Deterministic adverse post-merge observations
+(`reverted`/`regressed` rows in `fleet/post-merge-observations.jsonl`, bound to
+the proposal's authenticated merge commit) count as reject evidence and veto
+released-merge ship credit; heuristic rows and `followed-up` fixes never do,
+and a degraded ledger read fails closed.
 
 - Cold start / thin samples → the static policy pick, byte-identically.
 - The selector never learns INTO a bad model: candidates scoring < 0.5 are

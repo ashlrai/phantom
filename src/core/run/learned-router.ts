@@ -47,6 +47,11 @@ import {
   type DecisionSourceQuality,
 } from '../fleet/decisions-ledger.js';
 import { hasReleasedPostMergeCredit } from '../fleet/post-merge-credit.js';
+import {
+  readPostMergeObservations,
+  type PostMergeObservation,
+  type PostMergeObservationReadResult,
+} from '../fleet/post-merge-observations.js';
 import { listProposalsDetailed } from '../inbox/store.js';
 import {
   authenticatedRealizedMergeOf,
@@ -1503,6 +1508,8 @@ function scoreFromWeightedCounts(ship: number, reject: number): { samples: numbe
 interface RealizedProposalAuthority {
   proposal: Proposal;
   observedAtMs: number;
+  /** Lowercase merge-commit oid the authenticated witness binds — the join key post-merge observations carry. */
+  mergeCommitOid: string;
 }
 
 interface ProposalAuthorities {
@@ -1535,16 +1542,82 @@ function proposalAuthorities(
       : evidence.observedAt;
     const parsed = Date.parse(timestamp);
     if (Number.isFinite(parsed) && parsed <= nowMs) {
-      realized.set(proposal.id, { proposal, observedAtMs: parsed });
+      realized.set(proposal.id, { proposal, observedAtMs: parsed, mergeCommitOid: evidence.mergeCommitOid });
     }
   }
   return { producers, realized };
+}
+
+/**
+ * Deterministic adverse post-merge observations joined to realized merges.
+ *
+ * The outcome-watcher and merge-bisect sentinel append signed
+ * 'reverted'/'regressed'/'followed-up' rows to the post-merge-observations
+ * ledger keyed by (repo, proposalId, mergeCommit) — the same proposal ids and
+ * merge commits this scorer's realized authorities carry. Until now those
+ * rows reached judge calibration and the credit-release gate but never the
+ * engine/model scores: a proposal whose merge was reverted or broke master
+ * contributed no negative evidence here unless a judge also rejected it.
+ *
+ * Honesty rules, matching every sibling evidence fold:
+ *   - DETERMINISTIC ADVERSE ONLY. 'reverted' (git-revert-reference) and
+ *     'regressed' at deterministic confidence count; heuristic 'regressed'
+ *     (bisect attribution uncertain) and 'followed-up' (an overlapping fix
+ *     proves nothing about the merge) contribute nothing.
+ *   - MERGE-COMMIT JOIN. An observation counts only when its mergeCommit
+ *     equals the proposal's authenticated realized-merge oid — a row about
+ *     a different merge event of the same proposal is not this merge's
+ *     harm.
+ *   - FAIL-OPEN ON MISSING EVIDENCE. A missing or degraded ledger read
+ *     contributes nothing — the same rule readStandingRevertKeys applies:
+ *     unverifiable evidence never discounts a merge. The read never waits
+ *     on the store lock (lockWaitMs: 0), so a contended ledger degrades to
+ *     no-evidence rather than stalling a route decision.
+ * Returns proposalId → latest matching observation's observedAt ms.
+ */
+function adversePostMergeRejects(
+  realized: ReadonlyMap<string, RealizedProposalAuthority>,
+): ReadonlyMap<string, number> {
+  const out = new Map<string, number>();
+  if (realized.size === 0) return out;
+  let read: PostMergeObservationReadResult;
+  try {
+    read = readPostMergeObservations({ lockWaitMs: 0 });
+  } catch {
+    return out;
+  }
+  // 'healthy' is the only state whose rows are complete and conflict-free;
+  // 'missing' carries no rows and 'degraded' fails closed like every sibling
+  // consumer of this ledger.
+  if (read.sourceState !== 'healthy') return out;
+  const byProposal = new Map<string, PostMergeObservation[]>();
+  for (const observation of read.observations) {
+    if (observation.confidence !== 'deterministic') continue;
+    if (observation.outcome !== 'reverted' && observation.outcome !== 'regressed') continue;
+    const bucket = byProposal.get(observation.proposalId);
+    if (bucket) bucket.push(observation);
+    else byProposal.set(observation.proposalId, [observation]);
+  }
+  if (byProposal.size === 0) return out;
+  for (const [proposalId, authority] of realized) {
+    const candidates = byProposal.get(proposalId);
+    if (!candidates) continue;
+    let latestMs = Number.NaN;
+    for (const observation of candidates) {
+      if (observation.mergeCommit.toLowerCase() !== authority.mergeCommitOid) continue;
+      const ms = Date.parse(observation.observedAt);
+      if (Number.isFinite(ms) && (!Number.isFinite(latestMs) || ms > latestMs)) latestMs = ms;
+    }
+    if (Number.isFinite(latestMs)) out.set(proposalId, latestMs);
+  }
+  return out;
 }
 
 function authoritativeMergeTimes(
   entries: readonly DecisionEntry[],
   realized: ReadonlyMap<string, RealizedProposalAuthority>,
   sinceMs?: number,
+  heldMergeVetoes?: ReadonlyMap<string, number>,
 ): Map<string, string> {
   const mergedAt = new Map<string, string>();
   const releasedMerged = new Set<string>();
@@ -1560,6 +1633,9 @@ function authoritativeMergeTimes(
   for (const proposalId of releasedMerged) {
     const authority = realized.get(proposalId);
     if (!authority || (sinceMs !== undefined && authority.observedAtMs < sinceMs)) continue;
+    // A deterministic adverse post-merge observation means the merge did not
+    // hold: it earns no ship credit, exactly like a later judge rejection.
+    if (heldMergeVetoes?.has(proposalId)) continue;
     const rejection = latestRejection.get(proposalId);
     const rejectionMs = rejection ? Date.parse(rejection.ts) : Number.NaN;
     if (Number.isFinite(rejectionMs) && rejectionMs > authority.observedAtMs) {
@@ -1646,7 +1722,8 @@ export function buildEngineScores(
     const entries = readDecisions({ requireComplete: true });
     const authorities = proposalAuthorities(now);
     if (authorities === null) return map;
-    const mergedAt = authoritativeMergeTimes(entries, authorities.realized, windowMs);
+    const adverseRejects = adversePostMergeRejects(authorities.realized);
+    const mergedAt = authoritativeMergeTimes(entries, authorities.realized, windowMs, adverseRejects);
 
     // Accumulators: key → { ship: number, reject: number } (recency-weighted)
     const acc = new Map<string, { engine: EngineId; model: string | null; ship: number; reject: number }>();
@@ -1668,6 +1745,10 @@ export function buildEngineScores(
 
     // Judge and proposed ledger identities are not attested producer identities.
     // Even negative evidence is attributed only through the signed proposal.
+    // One negative sample per proposal: a judge reject and a deterministic
+    // adverse post-merge observation are the same "this proposal was bad"
+    // evidence, so the later timestamp wins rather than double-counting.
+    const rejectAt = new Map<string, number>();
     for (const entry of latestJudgePredictions(entries)) {
       const entryMs = Date.parse(entry.ts);
       if (!Number.isFinite(entryMs) || entryMs > now) continue;
@@ -1675,13 +1756,21 @@ export function buildEngineScores(
       const isReject = REJECT_VERDICTS.has(verdict);
       if (!isReject || mergedAt.has(entry.proposalId)) continue;
       if (isReject && Date.parse(entry.ts) < windowMs) continue;
-
-      const proposal = authorities.producers.get(entry.proposalId);
+      const existing = rejectAt.get(entry.proposalId);
+      if (existing === undefined || entryMs > existing) rejectAt.set(entry.proposalId, entryMs);
+    }
+    for (const [proposalId, observedMs] of adverseRejects) {
+      if (mergedAt.has(proposalId) || observedMs < windowMs || observedMs > now) continue;
+      const existing = rejectAt.get(proposalId);
+      if (existing === undefined || observedMs > existing) rejectAt.set(proposalId, observedMs);
+    }
+    for (const [proposalId, rejectMs] of rejectAt) {
+      const proposal = authorities.producers.get(proposalId);
       const producer = proposal ? proposalProducer(proposal, taskClass) : null;
       if (!producer) continue;
       const key = producer.model ? `${producer.engine}:${producer.model}` : producer.engine;
 
-      const weight = recencyWeight(entry.ts, now);
+      const weight = recencyWeight(new Date(rejectMs).toISOString(), now);
 
       let slot = acc.get(key);
       if (!slot) {
@@ -1804,7 +1893,8 @@ export function buildProducerScores(
     >();
     const authorities = proposalAuthorities(now);
     if (authorities === null) return map;
-    const mergedAt = authoritativeMergeTimes(entries, authorities.realized, windowStart);
+    const adverseRejects = adversePostMergeRejects(authorities.realized);
+    const mergedAt = authoritativeMergeTimes(entries, authorities.realized, windowStart, adverseRejects);
 
     const addOutcome = (
       proposalId: string,
@@ -1832,18 +1922,25 @@ export function buildProducerScores(
 
     // Use at most one negative prediction per unmerged proposal. Decisions are
     // normally newest-first, but select by timestamp so injected/test readers
-    // cannot accidentally make ordering authoritative.
-    const rejectedAt = new Map<string, DecisionEntry>();
+    // cannot accidentally make ordering authoritative. A deterministic adverse
+    // post-merge observation is the same negative evidence about the proposal
+    // — the later timestamp wins rather than double-counting the proposal.
+    const rejectedAt = new Map<string, number>();
     for (const e of latestJudgePredictions(entries)) {
       if (mergedAt.has(e.proposalId)) continue;
       if (!REJECT_VERDICTS.has(e.verdict ?? '')) continue;
       const decisionMs = Date.parse(e.ts);
       if (!Number.isFinite(decisionMs) || decisionMs < windowStart || decisionMs > now) continue;
       const existing = rejectedAt.get(e.proposalId);
-      if (isNewerDecision(e, existing)) rejectedAt.set(e.proposalId, e);
+      if (existing === undefined || decisionMs > existing) rejectedAt.set(e.proposalId, decisionMs);
     }
-    for (const [proposalId, rejected] of rejectedAt) {
-      addOutcome(proposalId, rejected.ts, 'reject');
+    for (const [proposalId, observedMs] of adverseRejects) {
+      if (mergedAt.has(proposalId) || observedMs < windowStart || observedMs > now) continue;
+      const existing = rejectedAt.get(proposalId);
+      if (existing === undefined || observedMs > existing) rejectedAt.set(proposalId, observedMs);
+    }
+    for (const [proposalId, rejectedMs] of rejectedAt) {
+      addOutcome(proposalId, new Date(rejectedMs).toISOString(), 'reject');
     }
 
     // Legacy post-merge trace patches carry no causal basis or complete cohort
