@@ -18,13 +18,23 @@
  *
  * Output is one JSON document per call. Exit codes: 0 ok, 1 refused or
  * unavailable, 2 bad usage.
+ *
+ * `--frame <cli>` on the read verbs prints the board as one bounded block
+ * marked untrusted under BEGIN/END UNTRUSTED FLEET FORUM markers — post
+ * bodies, thread titles and payload fields are agent-, human- or
+ * bridge-authored data, never execution authority — with `--json` carrying
+ * it as `framed` beside the full read. It applies to reads only, never a
+ * write.
  */
 import { handleForumTool } from '../core/fleet/forum/mcp.js';
 import { FORUM_CHANNELS, FORUM_KINDS } from '../core/fleet/forum/types.js';
+import type { ForumView } from '../core/fleet/forum/view.js';
+import type { BusCli } from '../core/agents/bus-identity.js';
+import { frameForumCommitments, frameForumView, getBusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 
-const USAGE = `phm forum channels [--json]
-phm forum read [--channel <${FORUM_CHANNELS.map((c) => c.id).join('|')}>] [--thread <id>] [--limit <1-100>] [--mentions <agent-id>] [--kind <${FORUM_KINDS.join('|')}>] [--author <id>] [--since <15m|2h|1d|ISO|epoch>] [--before <15m|2h|1d|ISO|epoch>] [--contains <text>] [--json]
-phm forum commitments [--done --id <post-id> --author <agent-id>] [--json]
+const USAGE = `phm forum channels [--frame <cli>] [--json]
+phm forum read [--channel <${FORUM_CHANNELS.map((c) => c.id).join('|')}>] [--thread <id>] [--limit <1-100>] [--mentions <agent-id>] [--kind <${FORUM_KINDS.join('|')}>] [--author <id>] [--since <15m|2h|1d|ISO|epoch>] [--before <15m|2h|1d|ISO|epoch>] [--contains <text>] [--frame <cli>] [--json]
+phm forum commitments [--done --id <post-id> --author <agent-id>] [--frame <cli>] [--json]
 phm forum post|reply --author <agent-id> --channel <${FORUM_CHANNELS.map((c) => c.id).join('|')}> --kind <${FORUM_KINDS.join('|')}> --body <text> [--thread <id>] [--parent <id>] [--title <text>] [--payload <json>] [--client-id <id>] [--signature <hex>] [--json]
 phm forum invite --member <human-id> [--json]
 phm forum bridge --channel <${FORUM_CHANNELS.map((c) => c.id).join('|')}> --adapter <telegram|discord> [--disabled] [--json]
@@ -34,8 +44,9 @@ phm forum tick [--metrics <json>] [--json]`;
 
 /** Flags that take a value, per verb. Anything else is a usage error. */
 const VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
-  read: new Set(['--channel', '--thread', '--limit', '--mentions', '--kind', '--author', '--since', '--before', '--contains']),
-  commitments: new Set(['--id', '--author']),
+  channels: new Set(['--frame']),
+  read: new Set(['--channel', '--thread', '--limit', '--mentions', '--kind', '--author', '--since', '--before', '--contains', '--frame']),
+  commitments: new Set(['--id', '--author', '--frame']),
   post: new Set(['--author', '--channel', '--kind', '--body', '--thread', '--parent', '--title', '--payload', '--client-id', '--signature']),
   reply: new Set(['--author', '--channel', '--kind', '--body', '--thread', '--parent', '--title', '--payload', '--client-id', '--signature']),
   invite: new Set(['--member']),
@@ -72,9 +83,10 @@ export async function cmdForum(args: string[]): Promise<number> {
   const booleanFlags = BOOLEAN_FLAGS[verb!] ?? new Set<string>();
   const flags = new Map<string, string>();
   const booleans = new Set<string>();
+  let json = false;
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i]!;
-    if (arg === '--json') continue;
+    if (arg === '--json') { json = true; continue; }
     if (booleanFlags.has(arg)) {
       if (booleans.has(arg)) { console.error(USAGE); return 2; }
       booleans.add(arg);
@@ -90,6 +102,13 @@ export async function cmdForum(args: string[]): Promise<number> {
     console.error(USAGE);
     return 2;
   }
+  // --frame takes one of the session CLIs — a missing, flag-looking, empty,
+  // unknown or repeated value is a usage error, never a guessed cli. Only
+  // the read verbs accept it, so a write verb never reaches this check.
+  const frameArg = flags.get('--frame');
+  const frameAdapter = frameArg === undefined ? undefined : getBusCliAdapter(frameArg);
+  if (frameArg !== undefined && frameAdapter === undefined) { console.error(USAGE); return 2; }
+  const frame = frameAdapter?.cli;
   const call: Record<string, unknown> = { op: verb };
   try {
     switch (verb) {
@@ -111,6 +130,7 @@ export async function cmdForum(args: string[]): Promise<number> {
       }
       case 'commitments': {
         if (booleans.has('--done')) {
+          if (flags.has('--frame')) { console.error(USAGE); return 2; }
           call.done = true;
           if (!flags.has('--id') || !flags.has('--author')) { console.error(USAGE); return 2; }
           call.id = flags.get('--id');
@@ -167,7 +187,12 @@ export async function cmdForum(args: string[]): Promise<number> {
         break;
     }
     const result = await handleForumTool(call);
-    console.log(JSON.stringify(result));
+    const framed = forumFrame(frame, verb!, result, booleans.has('--done'));
+    // Like every --frame read: the block is the default output, --json keeps
+    // the full document and carries the block as `framed` beside it. A read
+    // that cannot complete frames nothing — the error document stands alone.
+    if (framed !== undefined && !json) console.log(framed);
+    else console.log(JSON.stringify(framed === undefined ? result : { ...(result as Record<string, unknown>), framed }));
     const record = result as { ok?: unknown; error?: unknown };
     if (record.error !== undefined) return 2;
     return record.ok === false ? 1 : 0;
@@ -175,4 +200,19 @@ export async function cmdForum(args: string[]): Promise<number> {
     console.log(JSON.stringify({ ok: false, reason: 'unavailable' }));
     return 1;
   }
+}
+
+/** The framed block for a successful forum read, or undefined when the
+ * result is a refusal, a write or a shape the frame does not cover — the
+ * same "a read that cannot complete frames nothing" rule every --frame
+ * read applies. `done` marks the commitments write, which never frames. */
+function forumFrame(cli: BusCli | undefined, verb: string, result: unknown, done: boolean): string | undefined {
+  if (cli === undefined) return undefined;
+  const record = result as { ok?: unknown; view?: ForumView; commitments?: ForumView['commitments'] };
+  if (record.ok !== true) return undefined;
+  if ((verb === 'read' || verb === 'channels') && record.view !== undefined) return frameForumView(cli, record.view);
+  if (verb === 'commitments' && !done && Array.isArray(record.commitments)) {
+    return frameForumCommitments(cli, record.commitments);
+  }
+  return undefined;
 }
