@@ -10,6 +10,7 @@ import { fixedOwnerConfigDir, fixedOwnerRunsDir, loadOwnerThreadSettings } from 
 import { liveOwnerTransports } from '../core/comms/owner-live-transport.js';
 import { OWNER_CHANNELS, isOwnerChannel } from '../core/comms/leader-mailbox.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
+import { plainAge } from '../core/fleet/agent-conversation-model.js';
 import {
   OWNER_THREAD_CONTAINS_MAX,
   isOwnerThreadKey,
@@ -227,6 +228,18 @@ export async function cmdCommsOwnerStatus(json: boolean, options = ownerThreadOp
   }
   if (status.awaitingReply !== null && (status.archivesCoverage === null || status.archivesCoverage.skipped > 0)) {
     console.log('  note: owner-thread archives partial — the awaiting count covers the live window and readable archives only');
+  }
+  // The per-teammate reply-gap rollup --json embeds and the unified inbox
+  // itemizes: a proven 'late' row names its unanswered backlog and the
+  // synthetic 'unknown' row means the bounded teammate-store read could
+  // not prove coverage — printed as unknown, never dropped into a silent
+  // all-clear. 'ok' rows carry no debt, so a quiet read stays quiet.
+  for (const gap of status.replyGap) {
+    if (gap.state === 'late' && gap.unansweredCount > 0) {
+      console.log(`${gap.teammate} replies: late — ${gap.unansweredCount} unanswered, oldest waiting ${plainAge(Math.max(0, gap.oldestUnansweredMs))}`);
+    } else if (gap.state === 'unknown') {
+      console.log('teammate replies: unknown — bounded teammate-store read could not prove coverage');
+    }
   }
   for (const adapter of status.adapters) {
     console.log(`  ${adapter.id}: ${adapter.enabled ? 'enabled' : 'disabled'} — ${adapter.reason}`);
