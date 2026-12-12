@@ -5996,6 +5996,186 @@ describe('readBusWorkMine', () => {
     expect(readBusWorkMine('atlas', { ...options, repo: 'bad repo' }))
       .toEqual({ status: 'invalid', reason: 'invalid-repo' });
   });
+
+  it('filters the digest\'s job sections by recorded status, provider and dispatch tier', async () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova', 'ghost');
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    registerAgentIdentity({ handle: 'nova', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+    registerAgentIdentity({ handle: 'ghost', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+
+    // atlas's own announcements (the announced section): distinct provider,
+    // dispatch-tier and status combos. RQ-F-C declares no dispatch spec, so
+    // no --tier value can ever match it.
+    const announceAttrs = async (from: string, jobId: string,
+      provider: 'claude' | 'devin' | 'glm',
+      tier: 'fast' | 'mid' | 'work' | 'frontier' | undefined,
+      to?: string): Promise<void> => {
+      const result = await announceWork({ from, jobId, title: `Job ${jobId}`, repo: 'a/b',
+        claimKeys: [`queue:${jobId}`], provider,
+        ...(tier === undefined ? {} : { dispatch: { tier, scope: 'test scope', acceptance: 'test acceptance' } }),
+        ...(to === undefined ? {} : { to }), id: `post-${jobId}` }, options);
+      expect(result.status).toBe('posted');
+    };
+    await announceAttrs('atlas', 'RQ-F-A', 'claude', 'fast');
+    await announceAttrs('atlas', 'RQ-F-B', 'devin', 'work');
+    await announceAttrs('atlas', 'RQ-F-C', 'claude', undefined);
+    // ghost's announcements addressed to atlas (the jobs section): open,
+    // claimable, each with its own provider/tier pair.
+    await announceAttrs('ghost', 'RQ-F-D', 'devin', 'fast', 'agent:atlas');
+    await announceAttrs('ghost', 'RQ-F-E', 'glm', 'frontier', 'agent:atlas');
+    options.clock.now += 1_000;
+    // RQ-F-A moves to running: out of the open jobs set, still announced
+    // because running is non-terminal.
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-F-A', status: 'running', id: 'ws-fa' }, options))
+      .toMatchObject({ status: 'posted' });
+    options.clock.now += 1_000;
+    // RQ-F-B and RQ-F-C record queued/blocked so the durable registry keeps
+    // a row per job after the feed forgets them; ghost's pair stays
+    // announcement-only so atlas's statuses slice never sees them. Distinct
+    // stamps keep the registry's newest-first order deterministic.
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-F-B', status: 'queued', id: 'ws-fb' }, options))
+      .toMatchObject({ status: 'posted' });
+    options.clock.now += 1_000;
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-F-C', status: 'blocked', id: 'ws-fc' }, options))
+      .toMatchObject({ status: 'posted' });
+
+    const all = readBusWorkMine('atlas', options);
+    expect(all.status).toBe('ok');
+    if (all.status !== 'ok') throw new Error('unreachable');
+    // The open set is every queued/rescheduled feed job with claim keys —
+    // atlas's own RQ-F-B plus ghost's addressed pair; RQ-F-A runs and
+    // RQ-F-C reads blocked, so neither is claimable.
+    expect(all.jobs).toMatchObject({ status: 'ok', open: 3 });
+    expect(all.announced).toMatchObject({ status: 'ok', matched: 3 });
+    expect(all.statuses).toMatchObject({ status: 'ok', matched: 0, items: [] });
+    expect(all.jobStatus).toBeUndefined();
+    expect(all.provider).toBeUndefined();
+    expect(all.tier).toBeUndefined();
+
+    // --status keeps feed jobs whose recorded status equals the filter:
+    // running drops both open ghost jobs but keeps atlas's own running
+    // announcement; queued keeps the two open jobs and only RQ-F-B —
+    // RQ-F-C's blocked status move already took it out of the queued set.
+    const running = readBusWorkMine('atlas', { ...options, status: 'running' });
+    expect(running.status).toBe('ok');
+    if (running.status !== 'ok') throw new Error('unreachable');
+    expect(running.jobStatus).toBe('running');
+    expect(running.jobs).toMatchObject({ status: 'ok', open: 0 });
+    expect(running.announced).toMatchObject({ status: 'ok', matched: 1 });
+    if (running.announced.status !== 'ok') throw new Error('unreachable');
+    expect(running.announced.items.map(item => item.id)).toEqual(['RQ-F-A']);
+    const queued = readBusWorkMine('atlas', { ...options, status: 'queued' });
+    expect(queued.status).toBe('ok');
+    if (queued.status !== 'ok') throw new Error('unreachable');
+    expect(queued.jobs).toMatchObject({ status: 'ok', open: 3 });
+    expect(queued.announced).toMatchObject({ status: 'ok', matched: 1 });
+    if (queued.announced.status !== 'ok') throw new Error('unreachable');
+    expect(queued.announced.items.map(item => item.id)).toEqual(['RQ-F-B']);
+    // blocked keeps RQ-F-C alone — the status its own move recorded.
+    const blocked = readBusWorkMine('atlas', { ...options, status: 'blocked' });
+    expect(blocked.status).toBe('ok');
+    if (blocked.status !== 'ok') throw new Error('unreachable');
+    expect(blocked.announced).toMatchObject({ status: 'ok', matched: 1 });
+    if (blocked.announced.status !== 'ok') throw new Error('unreachable');
+    expect(blocked.announced.items.map(item => item.id)).toEqual(['RQ-F-C']);
+
+    // --provider keeps feed jobs whose recorded provider equals the filter:
+    // devin keeps the two open devin jobs — atlas's own RQ-F-B and ghost's
+    // addressed RQ-F-D — plus atlas's RQ-F-B announcement; claude keeps no
+    // open job and atlas's RQ-F-A/C announcements.
+    const devin = readBusWorkMine('atlas', { ...options, provider: 'devin' });
+    expect(devin.status).toBe('ok');
+    if (devin.status !== 'ok') throw new Error('unreachable');
+    expect(devin.provider).toBe('devin');
+    expect(devin.jobs).toMatchObject({ status: 'ok', open: 2 });
+    if (devin.jobs.status !== 'ok') throw new Error('unreachable');
+    expect(devin.jobs.jobs.map(job => job.id)).toEqual(['RQ-F-B', 'RQ-F-D']);
+    expect(devin.announced).toMatchObject({ status: 'ok', matched: 1 });
+    if (devin.announced.status !== 'ok') throw new Error('unreachable');
+    expect(devin.announced.items.map(item => item.id)).toEqual(['RQ-F-B']);
+    const claude = readBusWorkMine('atlas', { ...options, provider: 'claude' });
+    expect(claude.status).toBe('ok');
+    if (claude.status !== 'ok') throw new Error('unreachable');
+    expect(claude.jobs).toMatchObject({ status: 'ok', open: 0 });
+    expect(claude.announced).toMatchObject({ status: 'ok', matched: 2 });
+    if (claude.announced.status !== 'ok') throw new Error('unreachable');
+    expect(claude.announced.items.map(item => item.id).sort()).toEqual(['RQ-F-A', 'RQ-F-C']);
+
+    // --tier keeps feed jobs whose dispatch spec declares the tier: fast
+    // keeps ghost's RQ-F-D and atlas's RQ-F-A; work keeps only RQ-F-B; the
+    // spec-less RQ-F-C never matches any tier.
+    const fast = readBusWorkMine('atlas', { ...options, tier: 'fast' });
+    expect(fast.status).toBe('ok');
+    if (fast.status !== 'ok') throw new Error('unreachable');
+    expect(fast.tier).toBe('fast');
+    expect(fast.jobs).toMatchObject({ status: 'ok', open: 1 });
+    if (fast.jobs.status !== 'ok') throw new Error('unreachable');
+    expect(fast.jobs.jobs.map(job => job.id)).toEqual(['RQ-F-D']);
+    expect(fast.announced).toMatchObject({ status: 'ok', matched: 1 });
+    if (fast.announced.status !== 'ok') throw new Error('unreachable');
+    expect(fast.announced.items.map(item => item.id)).toEqual(['RQ-F-A']);
+    const work = readBusWorkMine('atlas', { ...options, tier: 'work' });
+    expect(work.status).toBe('ok');
+    if (work.status !== 'ok') throw new Error('unreachable');
+    expect(work.jobs).toMatchObject({ status: 'ok', open: 1 });
+    if (work.jobs.status !== 'ok') throw new Error('unreachable');
+    expect(work.jobs.jobs.map(job => job.id)).toEqual(['RQ-F-B']);
+    expect(work.announced).toMatchObject({ status: 'ok', matched: 1 });
+    if (work.announced.status !== 'ok') throw new Error('unreachable');
+    expect(work.announced.items.map(item => item.id)).toEqual(['RQ-F-B']);
+
+    // The human header echoes the applied filters like every sibling read.
+    expect(formatBusWorkMine(running)[0]).toContain(' status=running');
+    expect(formatBusWorkMine(devin)[0]).toContain(' provider=devin');
+    expect(formatBusWorkMine(fast)[0]).toContain(' tier=fast');
+    expect(formatBusWorkMine(all)[0]).not.toContain(' status=');
+
+    // Values outside the feed vocabularies are invalid before any store
+    // read, never a silently-empty match.
+    expect(readBusWorkMine('atlas', { ...options, status: 'bogus' as never }))
+      .toEqual({ status: 'invalid', reason: 'invalid-status' });
+    expect(readBusWorkMine('atlas', { ...options, provider: 'bogus' as never }))
+      .toEqual({ status: 'invalid', reason: 'invalid-provider' });
+    expect(readBusWorkMine('atlas', { ...options, tier: 'bogus' as never }))
+      .toEqual({ status: 'invalid', reason: 'invalid-tier' });
+
+    // Roll the clock past the work TTL: the feed forgets every job and the
+    // durable registry rows are the only trace. --status/--provider keep
+    // registry rows whose recorded fields equal the filter; --tier leaves
+    // the section whole because the row carries no dispatch spec — the
+    // same honest-unknown the announcement-scoped filters apply.
+    options.clock.now += 8 * 24 * 60 * 60 * 1000;
+    const forgotten = readBusWorkMine('atlas', options);
+    expect(forgotten.status).toBe('ok');
+    if (forgotten.status !== 'ok') throw new Error('unreachable');
+    expect(forgotten.jobs).toMatchObject({ status: 'ok', open: 0 });
+    expect(forgotten.announced).toMatchObject({ status: 'ok', matched: 0 });
+    expect(forgotten.statuses).toMatchObject({ status: 'ok', matched: 3 });
+    if (forgotten.statuses.status !== 'ok') throw new Error('unreachable');
+    expect(forgotten.statuses.items.map(item => item.jobId)).toEqual(['RQ-F-C', 'RQ-F-B', 'RQ-F-A']);
+
+    const forgottenRunning = readBusWorkMine('atlas', { ...options, status: 'running' });
+    expect(forgottenRunning.status).toBe('ok');
+    if (forgottenRunning.status !== 'ok' || forgottenRunning.statuses.status !== 'ok') {
+      throw new Error('unreachable');
+    }
+    expect(forgottenRunning.statuses.items.map(item => item.jobId)).toEqual(['RQ-F-A']);
+    const forgottenDevin = readBusWorkMine('atlas', { ...options, provider: 'devin' });
+    expect(forgottenDevin.status).toBe('ok');
+    if (forgottenDevin.status !== 'ok' || forgottenDevin.statuses.status !== 'ok') {
+      throw new Error('unreachable');
+    }
+    expect(forgottenDevin.statuses.items.map(item => item.jobId)).toEqual(['RQ-F-B']);
+    const forgottenFast = readBusWorkMine('atlas', { ...options, tier: 'fast' });
+    expect(forgottenFast.status).toBe('ok');
+    if (forgottenFast.status !== 'ok' || forgottenFast.statuses.status !== 'ok') {
+      throw new Error('unreachable');
+    }
+    expect(forgottenFast.statuses.matched).toBe(3);
+    expect(forgottenFast.statuses.items.map(item => item.jobId))
+      .toEqual(['RQ-F-C', 'RQ-F-B', 'RQ-F-A']);
+  });
 });
 
 describe('mailbox section', () => {

@@ -6274,10 +6274,10 @@ while reuse on another key cannot relocate it. Claims coordinate only and grant
 no execution authority; the token returns only to its acquirer.
 
 `src/core/agents/bus-work-mine.ts` is the read-side per-agent digest behind
-`phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--key <claimKey>] [--repo <owner/name>] [--diverged] [--no-seats]`. `readBusWorkMine(agent, options?)`
-(`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `forum?`, `trail?`, `subagents?`, `agentSessions?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `key?: string`, `repo?: string`, `diverged?: boolean`, `now?: () => number` frozen once
+`phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--key <claimKey>] [--repo <owner/name>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>] [--provider <p>] [--tier <fast|mid|work|frontier>] [--diverged] [--no-seats]`. `readBusWorkMine(agent, options?)`
+(`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `includeSeats?`, `coordination?`, `forum?`, `trail?`, `subagents?`, `agentSessions?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `key?: string`, `repo?: string`, `status?: WorkJob['status']`, `provider?: WorkJob['provider']`, `tier?: WorkDispatch['tier']`, `diverged?: boolean`, `now?: () => number` frozen once
 across all reads) returns `BusWorkMineResult`: `{status:'ok', agent,
-asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, key?, repo?, diverged?, claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, subagents, coordination, channels, sendGate, orgOutbox, busMirror, seats?, forum?, peers?, peerDispatch?, trail?, agentSessions?}` or `{status:'invalid',
+asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, key?, repo?, jobStatus?, provider?, tier?, diverged?, claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, subagents, coordination, channels, sendGate, orgOutbox, busMirror, seats?, forum?, peers?, peerDispatch?, trail?, agentSessions?}` or `{status:'invalid',
 reason}` for a
 ref outside the printable-label rule, a `job` outside the same rule
 (`invalid-job`), a `contains` outside the shared bounded free-text
@@ -6296,8 +6296,12 @@ or a `result` outside the `WORK_RESULT_OUTCOMES` vocabulary every bus
 `--result` read validates (`invalid-result`), or a `key` outside the v2
 claim-key grammar `parseClaimKey` owns (`invalid-key`), or a `repo`
 outside the owner/name slug grammar `busWorkFeedRepoKey` owns
-(`invalid-repo`).
-`job`, `contains`, `since`/`before` (as ISO), `priority`, `channel`, `topic`, `from`, `excludeFrom`, `with`, `id`, `inReplyTo`, `bodyKind`, `result`, `thread`, `key`, `repo` and `diverged` echo the applied
+(`invalid-repo`), or a `status` outside the `WORK_STATUSES` enum every
+sibling work read's `--status` validates (`invalid-status`), or a
+`provider` outside the `PROVIDERS` enum `providerSchema` owns
+(`invalid-provider`), or a `tier` outside the `WORK_TIERS` enum every
+sibling work read's `--tier` validates (`invalid-tier`).
+`job`, `contains`, `since`/`before` (as ISO), `priority`, `channel`, `topic`, `from`, `excludeFrom`, `with`, `id`, `inReplyTo`, `bodyKind`, `result`, `thread`, `key`, `repo`, `jobStatus` (the `--status` filter — named so it never collides with the result's own `status` discriminant), `provider`, `tier` and `diverged` echo the applied
 filters and are absent on an
 unfiltered read. `agent` echoes `ref`, resolved
 `handle`/`identity` (null when unregistered) and the `registry` state.
@@ -6506,10 +6510,15 @@ exact job id, `--contains` searches the same fields `work statuses
 `--since`/`--before` bound `updatedAt`, `--from`/`--exclude-from`
 apply the announced section's announcer-as-sender owner rule, `--key`
 keeps rows whose declared `claimKeys` overlap the value under the same
-`claimKeysOverlap` verdict `claim list --key` applies, and `--repo`
+`claimKeysOverlap` verdict `claim list --key` applies, `--repo`
 keeps rows whose stored `repo` slug equals the normalized
 `owner/name` key case-insensitively — the same comparison
-`work statuses --repo` applies; every other
+`work statuses --repo` applies, `--status` keeps rows whose recorded
+`status` equals the `WORK_STATUSES` member and `--provider` keeps rows
+whose recorded `provider` equals the `PROVIDERS` member — the same
+`row.status`/`row.provider` equalities `work statuses --status`/
+`--provider` apply — while `--tier` leaves the section whole since the
+registry row keeps no dispatch spec; every other
 filter leaves the section whole — the row carries no priority, recipient,
 wire-body citation, body kind or thread label the digest could
 prove (the same "unknown stays unfiltered" rule `claimDrift` and
@@ -8073,6 +8082,73 @@ widened one. `busWorkMineRepoKey(options)` is the exported normalizer
 every repo-scoped section shares — `options.repo` through
 `busWorkFeedRepoKey`, undefined when no repo filter is set — so the
 digest's sections can never disagree on the key they compare against.
+
+`options.status` narrows the digest's three job-derived sections —
+`jobs`, `announced` and `statuses` — to the feed-job and registry rows
+whose recorded work status is that one `WORK_STATUSES` member, the same
+closed enum `work feed --status`, `work statuses --status`, `claim
+list --status`, `work claims --status` and `claim-next`'s feed-job join
+validate; a value outside the enum answers `invalid-status` before any
+store read and the applied value echoes as `jobStatus` on the ok result
+(`status` is the result's own discriminant, so the echo takes the
+`jobStatus` name the sibling parsers already use for the `--status`
+value).
+`jobs` keeps only open-status feed jobs anyway (`queued`/`rescheduled`),
+so a status outside those two answers an honest empty jobs list — the
+claimable view never lists a running job — `announced` keeps the agent's
+own non-terminal announcements recording it (`queued`, `rescheduled`,
+`running`, `idle`, `blocked` or `failed`; `done`/`terminated` drop off
+the section by design, so `done`/`terminated` answer an honest empty
+announced list) and `statuses` keeps the durable registry rows
+recording it — the same `row.status` equality `work statuses --status`
+applies, the section's own non-terminal bound meaning a terminal status
+answers an honest empty list there too. Every other section's
+projection carries no work-status field the digest can prove — claims
+are coordination leases, `next`/`handoffs`/`mailbox`/`contextReplies`
+are envelope-level reads, and `board`, the thread sections, `sessions`,
+`forum`, `peers`, `peerDispatch`, `trail`, `agentSessions`,
+`orgOutbox`, `sendGate`, `busMirror`, `claimDrift`, `workBoard`,
+`subagents` and `channels` have no feed-job or status-registry row to
+scope — so those stay unfiltered, the same "unknown stays unfiltered"
+rule `priority`/`channel` and `diverged` follow. Every count stays the
+filtered total, and a status nothing on the bus carries is an honest
+empty match, never an error and never a widened one.
+
+`options.provider` narrows the same three sections to the feed-job and
+registry rows announced for or recorded under that one `PROVIDERS`
+member — the provider the `work.post` announcement declared for the
+dispatch, the same closed enum `providerSchema` owns and the same
+`job.provider`/`row.provider` equality `work feed --provider`, `work
+statuses --provider`, `claim list --provider`, `work claims --provider`
+and `claim-next --provider` apply; a value outside the enum answers
+`invalid-provider` before any store read and the applied value echoes
+as `provider` on the ok result. `jobs`/`announced` keep feed jobs whose
+announced `provider` equals it and `statuses` keeps registry rows whose
+recorded `provider` equals it — the same three sections `status`
+scopes. Every other section's projection carries no provider field the
+digest can prove — a claimable work or worker-handoff envelope declares
+none, mail and thread items expose no `work.post` provider, and the
+claims, board, session, forum, peer and context sections have no
+feed-job row to scope — so those stay unfiltered, the same "unknown
+stays unfiltered" rule `status`/`tier` follow. Every count stays the
+filtered total, and a provider nothing on the bus carries is an honest
+empty match, never an error and never a widened one.
+
+`options.tier` narrows `jobs` and `announced` to the feed jobs whose
+`work.post` announcement declared that one `WORK_TIERS` dispatch tier —
+the same closed enum and `dispatch.tier` equality `work feed --tier`,
+`work statuses --tier`, `claim list --tier`, `work claims --tier` and
+`claim-next --tier` apply; a value outside the enum answers
+`invalid-tier` before any store read, a job announcing no dispatch spec
+declares no tier and never matches, and the applied value echoes as
+`tier` on the ok result. `statuses` stays unfiltered under `tier`: the
+durable registry row records status, provider, repo and claim keys but
+not the announcement's dispatch spec — the same announcement-scoped
+field `priority`, `channel` and `topic` carry that the section already
+leaves whole — and every other section's projection likewise carries no
+dispatch tier the digest can prove, so those stay unfiltered too. Every
+count stays the filtered total, and a tier nothing on the bus declares
+is an honest empty match, never an error and never a widened one.
 
 `options.diverged` narrows the digest to the feed jobs whose newest
 retained `work.result` citation diverges from the job's last status

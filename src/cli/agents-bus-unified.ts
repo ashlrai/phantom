@@ -80,7 +80,7 @@ ashlr agents bus work statuses [--job <id>] [--owner <agent>] [--exclude-owner <
 ashlr agents bus work claims [--state <${BUS_WORK_CLAIM_STATES.join('|')}>] [--id <envelope-id>] [--owner <agent>] [--exclude-owner <agent>] [--job <id>] [--key <claimKey>] [--body-kind <kind>] [--repo <owner/name>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--provider <p>] [--status <${WORK_STATUSES.join('|')}>] [--tier <${WORK_TIERS.join('|')}>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_CLAIMS_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus work claim --job <id> --lease-ms <1..3600000> [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]
 ashlr agents bus work claim-next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--job <id>] [--key <claimKey>] [--repo <owner/name>] [--provider <p>] [--priority P0..P3] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--with <peer>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--diverged] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]
-ashlr agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--thread <t>] [--key <claimKey>] [--repo <owner/name>] [--diverged] [--no-seats] [--frame <cli>]
+ashlr agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--thread <t>] [--key <claimKey>] [--repo <owner/name>] [--status <${WORK_STATUSES.join('|')}>] [--provider <p>] [--tier <${WORK_TIERS.join('|')}>] [--diverged] [--no-seats] [--frame <cli>]
 ashlr agents bus work next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--id <envelope-id>] [--in-reply-to <id>] [--body-kind <kind>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--wait-ms <1..300000>] [--frame <cli>]
 ashlr agents bus status [--frame <cli>]
 Common: [--root <abs>] [--json]. <agent> is a handle, agent:<handle>, agt_ id or alias;
@@ -1297,7 +1297,60 @@ provably scopes to the repo — and channels and sendGate stay
 unfiltered, the shared registry and gate reads exposing no repo-scoped
 filter a row's repo scope could be proven through — and
 every count stays the filtered total, the result echoes repo in JSON
-and the human header prints it. --diverged on work mine keeps only the feed
+and the human header prints it. --status on work mine keeps only the
+feed-job and registry rows whose recorded work status is that one
+WORK_STATUSES member — the same closed enum work feed --status, work
+statuses --status, claim list --status, work claims --status and
+claim-next's feed-job join validate, a value outside it a usage error
+here and an 'invalid-status' result inside the core read — so "which of
+my pending jobs sit in this state" is one filtered digest: jobs keeps
+only open-status feed jobs anyway (queued/rescheduled), so a status
+outside those two answers an honest empty jobs list — the claimable
+view never lists a running job — announced keeps the agent's own
+non-terminal announcements recording it (queued, rescheduled, running,
+idle, blocked or failed; done and terminated drop off the section by
+design, so --status done answers an honest empty announced list) and
+statuses keeps the durable registry rows recording it — the same
+row.status field work statuses --status matches, the section's own
+non-terminal bound meaning a terminal status answers an honest empty
+list there too — while claims are coordination leases, next, handoffs,
+mailbox and contextReplies are envelope-level reads, and board, the
+thread sections, sessions, forum, peers, peerDispatch, trail,
+agentSessions, orgOutbox, sendGate, busMirror, claimDrift, workBoard,
+subagents and channels carry no work-status field the digest can
+prove, so those stay unfiltered, the same "unknown stays unfiltered"
+rule every section-scoped filter follows; every count stays the
+filtered total, the result echoes jobStatus in JSON (named so it never
+collides with the result's own status discriminant) and the human
+header prints it. --provider on work mine keeps only the feed-job and registry
+rows announced for or recorded under that one PROVIDERS member — the
+provider the work.post announcement declared for the dispatch, the
+same closed enum and job.provider/row.provider equality work feed
+--provider, work statuses --provider, claim list --provider, work
+claims --provider and claim-next --provider apply, a value outside it
+a usage error here and an 'invalid-provider' result inside the core
+read — so "which of my pending jobs target this provider" is one
+filtered digest: jobs and announced keep feed jobs whose announced
+provider equals it and statuses keeps registry rows whose recorded
+provider equals it, the same three sections --status scopes — while
+every other section's projection carries no provider field the digest
+can prove and stays unfiltered; every count stays the filtered total,
+the result echoes provider in JSON and the human header prints it.
+--tier on work mine keeps only the feed jobs whose work.post
+announcement declared that one WORK_TIERS dispatch tier — the same
+closed enum and dispatch.tier equality work feed --tier, work statuses
+--tier, claim list --tier, work claims --tier and claim-next --tier
+apply, a value outside it a usage error here and an 'invalid-tier'
+result inside the core read, a job announcing no dispatch spec
+declaring no tier and never matching — so "which of my pending jobs
+run at this tier" is one filtered digest: jobs and announced apply it
+while statuses stays whole under --tier the same way it does under
+--priority/--channel/--topic — the durable registry row records
+status, provider, repo and claim keys but not the announcement's
+dispatch spec — and every other section's projection likewise carries
+no dispatch tier the digest can prove, so those stay unfiltered; every
+count stays the filtered total, the result echoes tier in JSON and the
+human header prints it. --diverged on work mine keeps only the feed
 jobs whose newest retained work.result citation reports a terminal
 outcome (complete/failed) newer than the job's last status move while
 the job still reads open — the same busWorkJobDivergedResult verdict
@@ -2674,6 +2727,23 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       if (repoRaw !== undefined && repo === undefined) {
         throw new UsageError('--repo must be an owner/name repo slug.');
       }
+      // --status/--provider/--tier take the same closed enums every
+      // sibling work read's feed-job filters validate — a value outside
+      // the enum is a usage error here and an invalid-* result inside
+      // the core read.
+      const status = one('--status');
+      if (status !== undefined && !(WORK_STATUSES as readonly string[]).includes(status)) {
+        throw new UsageError(`--status must be one of ${WORK_STATUSES.join(', ')}.`);
+      }
+      const providerRaw = one('--provider');
+      if (providerRaw !== undefined && !providerSchema.safeParse(providerRaw).success) {
+        throw new UsageError(`--provider must be one of ${PROVIDERS.join(', ')}.`);
+      }
+      const tierRaw = one('--tier');
+      const tier = tierRaw === undefined ? undefined : WORK_TIERS.find(item => item === tierRaw);
+      if (tierRaw !== undefined && tier === undefined) {
+        throw new UsageError(`--tier must be one of ${WORK_TIERS.join(', ')}.`);
+      }
       const frame = one('--frame');
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const result = await readBusWorkMineWithSeats(agent,
@@ -2694,6 +2764,9 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           ...(thread === undefined ? {} : { thread }),
           ...(key === undefined ? {} : { key }),
           ...(repo === undefined ? {} : { repo }),
+          ...(status === undefined ? {} : { status: status as WorkJob['status'] }),
+          ...(providerRaw === undefined ? {} : { provider: providerRaw as WorkJob['provider'] }),
+          ...(tier === undefined ? {} : { tier }),
           ...(p.bools.has('--diverged') ? { diverged: true } : {}),
           ...(p.bools.has('--no-seats') ? { includeSeats: false } : {}) });
       if (result.status !== 'ok') {

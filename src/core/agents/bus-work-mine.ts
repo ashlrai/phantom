@@ -74,7 +74,8 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { busClaimJobRef, busClaimRepoMatch, listBusClaims, type BusClaimsListClaim, type BusClaimsOwnerMatch } from './bus-claims.js';
 import { agentChannelNameSchema, agentLabels, agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentIdentity, type AgentRegistry } from './bus-identity.js';
 import { busBodyClaimKeyMatch, busBodyClaimKeys, busBodyKind, busBodyRepo, busBodyRepoMatch, busBodyResultOutcome, busBodyThread,
-  claimKeyRepoMatch, claimKeysOverlap, parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
+  claimKeyRepoMatch, claimKeysOverlap, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS,
+  type WorkDispatch, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
 import type { AgentMessageKind } from '../fleet/agent-messages.js';
 import { conversationScope, readAgentConversations, waitingRequest, type AgentConversations, type Conversation, type ConversationScope } from '../fleet/agent-conversations.js';
 import { plainAge } from '../fleet/agent-conversation-model.js';
@@ -938,6 +939,73 @@ export interface BusWorkMineOptions {
    * `job`/`key`. Every section's
    * count stays the filtered total, never the unfiltered one. */
   repo?: string;
+  /** Keep only the feed-job and registry rows whose recorded work status
+   * is this `WORK_STATUSES` member — the same closed enum `work feed
+   * --status`, `work statuses --status`, `claim list --status`,
+   * `work claims --status` and `claim-next`'s feed-job join validate, so
+   * "which of my pending jobs sit in this state" is one filtered digest
+   * instead of a page through another status's work. The value takes the
+   * enum and a value outside it is an `invalid-status` result, never a
+   * silent empty digest. `jobs` keeps only open-status feed jobs anyway
+   * (`queued`/`rescheduled`), so a status outside those two empties the
+   * section honestly — the claimable view never lists a running job —
+   * while `announced` keeps the agent's own non-terminal announcements
+   * recording that status (`queued`, `rescheduled`, `running`, `idle`,
+   * `blocked` or `failed`; `done`/`terminated` drop off the section by
+   * design, so `--status done` answers an honest empty announced list)
+   * and `statuses` keeps the durable registry rows recording it — the
+   * same `row.status` field `work statuses --status` matches, the
+   * section's own non-terminal bound meaning a terminal status answers
+   * an honest empty list there too. Every other section's projection
+   * carries no work-status field the digest can prove — claims are
+   * coordination leases, the pending-work and mail sections are
+   * envelope-level reads, and the board, thread, session, forum, peer
+   * and context sections have no feed-job or status-registry row to
+   * scope — so those sections stay unfiltered, the same "unknown stays
+   * unfiltered" rule `priority`/`channel` and `diverged` follow; every
+   * count stays the filtered total, never the unfiltered one. */
+  status?: WorkJob['status'];
+  /** Keep only the feed-job and registry rows announced for this
+   * `PROVIDERS` member — the provider the `work.post` announcement
+   * declared for the dispatch — the same closed enum `work feed
+   * --provider`, `work statuses --provider`, `claim list --provider`,
+   * `work claims --provider` and `claim-next --provider` validate, so
+   * "which of my pending jobs target this provider" is one filtered
+   * digest instead of a page through another provider's work. The value
+   * takes the enum and a value outside it is an `invalid-provider`
+   * result, never a silent empty digest. `jobs`/`announced` keep feed
+   * jobs whose announced `provider` equals it — the job's own field,
+   * the same `job.provider === provider` equality the feed's
+   * `--provider` filter applies — and `statuses` keeps registry rows
+   * whose recorded `provider` equals it, the same `row.provider` field
+   * `work statuses --provider` matches. Every other section's
+   * projection carries no provider field the digest can prove — a
+   * claimable work or worker-handoff envelope declares none, mail and
+   * thread items expose no work.post provider, and the claims, board,
+   * session, forum, peer and context sections have no feed-job row to
+   * scope — so those sections stay unfiltered, the same "unknown stays
+   * unfiltered" rule `status`/`tier` follow; every count stays the
+   * filtered total, never the unfiltered one. */
+  provider?: WorkJob['provider'];
+  /** Keep only the feed jobs whose `work.post` announcement declared
+   * this `WORK_TIERS` dispatch tier — the same closed enum `work feed
+   * --tier`, `work statuses --tier`, `claim list --tier`,
+   * `work claims --tier` and `claim-next --tier` validate, so "which of
+   * my pending jobs run at this tier" is one filtered digest instead of
+   * a page through another tier's work. The value takes the enum and a
+   * value outside it is an `invalid-tier` result, never a silent empty
+   * digest. `jobs`/`announced` keep feed jobs whose `dispatch.tier`
+   * equals it — a job announcing no dispatch spec declares no tier and
+   * never matches, the same "unknown stays out" rule the feed's
+   * `--tier` filter applies. `statuses` stays unfiltered under `tier`:
+   * the durable registry row records status, provider, repo and claim
+   * keys but not the announcement's dispatch spec, the same
+   * announcement-scoped field `priority`, `channel` and `topic` carry
+   * that the section already leaves whole — and every other section's
+   * projection likewise carries no dispatch tier the digest can prove,
+   * so those stay unfiltered too; every count stays the filtered
+   * total, never the unfiltered one. */
+  tier?: WorkDispatch['tier'];
   /** Keep only the feed jobs whose newest retained `work.result`
    * citation diverges from the job's last status move — the same
    * `busWorkJobDivergedResult` verdict `work feed --diverged`,
@@ -2447,6 +2515,12 @@ export type BusWorkMineResult =
       key?: string;
       /** The repo filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
       repo?: string;
+      /** The work-status filter the read applied, echoed for JSON consumers; absent on an unfiltered read. Named `jobStatus` because `status` is this result's own discriminant. */
+      jobStatus?: WorkJob['status'];
+      /** The provider filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
+      provider?: WorkJob['provider'];
+      /** The dispatch-tier filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
+      tier?: WorkDispatch['tier'];
       /** The divergence filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
       diverged?: true;
       claims: BusWorkMineClaims; claimDrift: BusWorkMineClaimDrift;
@@ -2649,7 +2723,8 @@ function jobsSection(feed: BusWorkFeedReadResult, agent: string, root: string | 
   jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number, channelPrefix?: string,
   from?: string, excludeFrom?: string, envelopeId?: string, bodyKind?: string,
   resultOutcome?: WorkResultOutcome, topic?: string, withPeer?: string,
-  priority?: BusPriority, key?: string, diverged?: boolean, repo?: string): BusWorkMineJobs {
+  priority?: BusPriority, key?: string, diverged?: boolean, repo?: string,
+  status?: WorkJob['status'], provider?: WorkJob['provider'], tier?: WorkDispatch['tier']): BusWorkMineJobs {
   if (feed.status === 'refused') return { status: 'refused', reason: feed.reason, receipts: feed.receipts,
     skipped: feed.skipped,
     ...(feed.receipt === undefined ? {} : { receipt: feed.receipt }) };
@@ -2693,6 +2768,14 @@ function jobsSection(feed: BusWorkFeedReadResult, agent: string, root: string | 
       // normalized key — the same `job.repo.toLowerCase() === repo`
       // comparison the feed's own `--repo` filter applies.
       (repo === undefined || job.repo.toLowerCase() === repo) &&
+      // `--status`/`--provider`/`--tier` keep only jobs whose own recorded
+      // fields equal the filter — the same `job.status`/`job.provider`/
+      // `job.dispatch?.tier` equalities the feed's `--status`/`--provider`/
+      // `--tier` filters apply, so a job announcing no dispatch spec
+      // declares no tier and never matches `--tier`.
+      (status === undefined || job.status === status) &&
+      (provider === undefined || job.provider === provider) &&
+      (tier === undefined || job.dispatch?.tier === tier) &&
       // `--diverged` keeps only the jobs whose newest terminal `work.result`
       // postdates the last status move — the same verdict the item marker
       // reports, so the filter never hides a job the marker would not flag.
@@ -2739,7 +2822,8 @@ function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: stri
   jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number, channelPrefix?: string,
   from?: string, excludeFrom?: string, envelopeId?: string, bodyKind?: string,
   resultOutcome?: WorkResultOutcome, topic?: string, withPeer?: string,
-  priority?: BusPriority, key?: string, diverged?: boolean, repo?: string): BusWorkMineAnnounced {
+  priority?: BusPriority, key?: string, diverged?: boolean, repo?: string,
+  status?: WorkJob['status'], provider?: WorkJob['provider'], tier?: WorkDispatch['tier']): BusWorkMineAnnounced {
   if (feed.status === 'refused') return { status: 'refused', reason: feed.reason, receipts: feed.receipts,
     skipped: feed.skipped,
     ...(feed.receipt === undefined ? {} : { receipt: feed.receipt }) };
@@ -2780,6 +2864,15 @@ function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: stri
       // equals the normalized key — the same `job.repo.toLowerCase()`
       // comparison the feed's `--repo` filter applies.
       (repo === undefined || job.repo.toLowerCase() === repo) &&
+      // `--status`/`--provider`/`--tier` keep only announcements whose own
+      // recorded fields equal the filter — the same `job.status`/
+      // `job.provider`/`job.dispatch?.tier` equalities the feed's
+      // `--status`/`--provider`/`--tier` filters apply, so "which of my
+      // live announcements sit in this state, target this provider or
+      // run at this tier" is one filtered read.
+      (status === undefined || job.status === status) &&
+      (provider === undefined || job.provider === provider) &&
+      (tier === undefined || job.dispatch?.tier === tier) &&
       // `--diverged` keeps only the announcements whose newest terminal
       // `work.result` postdates the last status move — the same verdict
       // the item marker reports, and the section where the announcer
@@ -2885,6 +2978,14 @@ function statusesSection(agent: string, options: BusWorkMineOptions,
       // normalized key — the same `row.repo.toLowerCase()` comparison the
       // standalone `work statuses --repo` filter applies.
       (repoKey === undefined || row.repo.toLowerCase() === repoKey) &&
+      // `--status`/`--provider` keep only registry rows whose recorded
+      // fields equal the filter — the same `row.status`/`row.provider`
+      // equalities the standalone `work statuses --status`/`--provider`
+      // filters apply. `--tier` stays unfiltered here: the registry row
+      // keeps no dispatch spec, the same announcement-scoped field
+      // `priority`/`channel`/`topic` carry that this section leaves whole.
+      (options.status === undefined || row.status === options.status) &&
+      (options.provider === undefined || row.provider === options.provider) &&
       (options.result === undefined || citationFor(row.jobId)?.outcome === options.result) &&
       (options.diverged !== true || busWorkDivergedResult(citationFor(row.jobId), row.status, row.updatedAt)))
     .sort((a, b) => b.updatedAt - a.updatedAt || (a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0));
@@ -4317,6 +4418,19 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   if (options.repo !== undefined && repoKey === undefined) {
     return { status: 'invalid', reason: 'invalid-repo' };
   }
+  // The same closed enums every sibling bus work read's `--status`/
+  // `--provider`/`--tier` validates — `work feed`, `work statuses`,
+  // `claim list`, `work claims` and `claim-next` — so a value outside the
+  // enum is a named invalid result, never a silent empty digest.
+  if (options.status !== undefined && !(WORK_STATUSES as readonly string[]).includes(options.status)) {
+    return { status: 'invalid', reason: 'invalid-status' };
+  }
+  if (options.provider !== undefined && !providerSchema.safeParse(options.provider).success) {
+    return { status: 'invalid', reason: 'invalid-provider' };
+  }
+  if (options.tier !== undefined && !(WORK_TIERS as readonly string[]).includes(options.tier)) {
+    return { status: 'invalid', reason: 'invalid-tier' };
+  }
   const sinceMs = options.since;
   const beforeMs = options.before;
   const channelPrefix = options.channel === undefined ? undefined : `group:${options.channel}:`;
@@ -4337,10 +4451,12 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   const feed = readBusWorkFeed({ root: options.root, now: () => nowMs, claims: true });
   const jobs = jobsSection(feed, agent, options.root, options.job, contains, sinceMs, beforeMs, channelPrefix,
     options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with,
-    options.priority, options.key, options.diverged, repoKey);
+    options.priority, options.key, options.diverged, repoKey,
+    options.status, options.provider, options.tier);
   const announced = announcedSection(feed, agent, options.root, options.job, contains, sinceMs, beforeMs, channelPrefix,
     options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with,
-    options.priority, options.key, options.diverged, repoKey);
+    options.priority, options.key, options.diverged, repoKey,
+    options.status, options.provider, options.tier);
   // The digest's one tolerant bus scan backs the statuses section's
   // result/divergence citation join, the pending-work sections and claim-
   // message resolution: damaged retained rows are skipped and counted as
@@ -4800,6 +4916,9 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     // `busWorkFeedRepoKey`'s lowercase owner/name — never the raw argument
     // casing a caller passed.
     ...(repoKey === undefined ? {} : { repo: repoKey }),
+    ...(options.status === undefined ? {} : { jobStatus: options.status }),
+    ...(options.provider === undefined ? {} : { provider: options.provider }),
+    ...(options.tier === undefined ? {} : { tier: options.tier }),
     ...(options.diverged === true ? { diverged: true as const } : {}),
     claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies,
     threads, awaiting, blocked, wakes, inbox, mailbox, board,
@@ -5563,6 +5682,9 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     (result.with === undefined ? '' : ` with=${result.with}`) +
     (result.key === undefined ? '' : ` key=${result.key}`) +
     (result.repo === undefined ? '' : ` repo=${result.repo}`) +
+    (result.jobStatus === undefined ? '' : ` status=${result.jobStatus}`) +
+    (result.provider === undefined ? '' : ` provider=${result.provider}`) +
+    (result.tier === undefined ? '' : ` tier=${result.tier}`) +
     (result.diverged === true ? ' diverged' : ''));
 
   const claims = result.claims;

@@ -2445,6 +2445,76 @@ describe('phm agents bus (unified)', () => {
     expect(await run(['work', 'mine', 'atlas', '--diverged', 'true'])).toMatchObject({ code: 2 });
   });
 
+  it('filters work mine to feed jobs by --status, --provider and --tier', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'ghost'])).json).toMatchObject({ status: 'created' });
+    const at = 1_800_000_000_000;
+    const post = (id: string, from: string, jobId: string,
+      provider: 'claude' | 'devin' | 'glm',
+      tier: 'fast' | 'mid' | 'work' | 'frontier' | undefined, to: string) =>
+      appendBusInbox({ id, from, to, priority: 'P2', ttl: 120_000,
+        body: { kind: 'work.post', jobId, title: `Work ${jobId}`, repo: 'o/n',
+          claimKeys: [`queue:${jobId}`], provider,
+          ...(tier === undefined ? {} : { dispatch: { tier, scope: 'test scope', acceptance: 'test acceptance' } }) } },
+        { root, now: () => at });
+    // atlas's own announcements: claude/fast, devin/work and a spec-less
+    // claude job no --tier value can ever match.
+    post('pm-a', 'agent:atlas', 'RQ-FA', 'claude', 'fast', 'leaders');
+    post('pm-b', 'agent:atlas', 'RQ-FB', 'devin', 'work', 'leaders');
+    post('pm-c', 'agent:atlas', 'RQ-FC', 'claude', undefined, 'leaders');
+    // ghost's open jobs addressed to atlas: devin/fast and glm/frontier.
+    post('pm-d', 'agent:ghost', 'RQ-FD', 'devin', 'fast', 'agent:atlas');
+    post('pm-e', 'agent:ghost', 'RQ-FE', 'glm', 'frontier', 'agent:atlas');
+    // RQ-FA moves to running: out of the open jobs set, still announced.
+    expect((await run(['work', 'status', '--from', 'atlas', '--job', 'RQ-FA',
+      '--status', 'running', '--id', 'ws-fa'])).json).toMatchObject({ status: 'posted' });
+
+    const all = await run(['work', 'mine', 'atlas']);
+    expect(all.code).toBe(0);
+    expect(all.json.jobStatus).toBeUndefined();
+    expect(all.json.provider).toBeUndefined();
+    expect(all.json.tier).toBeUndefined();
+    // The open set is every queued feed job with claim keys — atlas's own
+    // RQ-FB/RQ-FC plus ghost's addressed pair; RQ-FA runs so it is not
+    // claimable.
+    expect(all.json.jobs).toMatchObject({ open: 4 });
+    expect(all.json.announced).toMatchObject({ matched: 3 });
+
+    // --status keeps feed jobs whose recorded status equals the filter and
+    // echoes the applied value as jobStatus — `status` is the result's own
+    // discriminant, so the echo takes the sibling parsers' name.
+    const running = await run(['work', 'mine', 'atlas', '--status', 'running']);
+    expect(running.code).toBe(0);
+    expect(running.json.status).toBe('ok');
+    expect(running.json.jobStatus).toBe('running');
+    expect(running.json.jobs).toMatchObject({ open: 0 });
+    expect(running.json.announced.items.map((item: { id: string }) => item.id)).toEqual(['RQ-FA']);
+
+    // --provider keeps feed jobs announced for or recorded under the
+    // provider: devin keeps the two open devin jobs — atlas's own RQ-FB and
+    // ghost's addressed RQ-FD — plus atlas's RQ-FB announcement.
+    const devin = await run(['work', 'mine', 'atlas', '--provider', 'devin']);
+    expect(devin.code).toBe(0);
+    expect(devin.json.provider).toBe('devin');
+    expect(devin.json.jobs).toMatchObject({ open: 2 });
+    expect(devin.json.jobs.jobs.map((job: { id: string }) => job.id)).toEqual(['RQ-FB', 'RQ-FD']);
+    expect(devin.json.announced.items.map((item: { id: string }) => item.id)).toEqual(['RQ-FB']);
+
+    // --tier keeps feed jobs whose dispatch spec declares the tier: fast
+    // keeps ghost's RQ-FD and atlas's RQ-FA; the spec-less RQ-FC never
+    // matches any tier.
+    const fast = await run(['work', 'mine', 'atlas', '--tier', 'fast']);
+    expect(fast.code).toBe(0);
+    expect(fast.json.tier).toBe('fast');
+    expect(fast.json.jobs.jobs.map((job: { id: string }) => job.id)).toEqual(['RQ-FD']);
+    expect(fast.json.announced.items.map((item: { id: string }) => item.id)).toEqual(['RQ-FA']);
+
+    // Values outside the closed enums are usage errors before any read.
+    expect(await run(['work', 'mine', 'atlas', '--status', 'bogus'])).toMatchObject({ code: 2 });
+    expect(await run(['work', 'mine', 'atlas', '--provider', 'bogus'])).toMatchObject({ code: 2 });
+    expect(await run(['work', 'mine', 'atlas', '--tier', 'bogus'])).toMatchObject({ code: 2 });
+  });
+
   it('filters claim list to the live claims blocking one feed job', async () => {
     expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
     expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-SCOPED', '--title', 'Scoped work',
