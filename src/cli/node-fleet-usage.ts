@@ -4,7 +4,7 @@ export const NODE_FLEET_VERBS = ['join', 'beat', 'enqueue', 'plan', 'pull', 'ren
 export const NODE_FLEET_USAGE = `Usage: phm node join [--node <id>] --owner <scope[,scope]> [--caps <cap[,cap]>] [--slots 0-64] [--watch [--every <seconds>]] [--json]
        phm node beat --node <id> --session <n> [--usage 0-1000] [--slots 0-64] [--capacity <sample-json>] [--host-stats <sample-json>] [--auth ok|missing|unknown | --probe-auth] [--watch [--every <seconds>]] [--json]
        phm node enqueue --job <id> --owner <scope> [--requires <cap[,cap]>] [--pack <id>] [--secrets <NAME[,NAME]>] [--task-part <text>] [--task-sha256 sha256:<hex>] [--task-file <path>|-] [--json]
-       phm node plan [--owner <scope>] [--json]
+       phm node plan [--owner <scope[,scope]>] [--json]
        phm node pull --node <id> --session <n> [--json]
        phm node renew --job <id> --node <id> --session <n> --token <n> --leader-token <n> [--watch [--every <seconds>]] [--json]
        phm node complete --job <id> --node <id> --session <n> --token <n> --leader-token <n> [--result <text>] [--json]
