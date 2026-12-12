@@ -48,8 +48,64 @@ it('emits the typed plan as JSON through the CLI', async () => {
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   try {
     expect(await cmdFleetRestock(['plan', '--json'], { text: candidates(6), check: async () => ({ code: 0, reason: 'ready' }), options })).toBe(0);
-    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.restock-plan.v1', jobs: [{ repo: 'phantom' }], excluded: [], held: [], invalid: [] });
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.restock-plan.v1', readOnly: true, jobs: [{ repo: 'phantom' }], excluded: [], held: [], invalid: [] });
   } finally { log.mockRestore(); }
+});
+
+it('answers a missing router queue with the typed error envelope under --json', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'restock-missing-'));
+  const saved = process.env.ASHLR_RUNS_DIR;
+  process.env.ASHLR_RUNS_DIR = root;
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    expect(await cmdFleetRestock(['plan', '--json'])).toBe(1);
+    expect(err).not.toHaveBeenCalled();
+    const report = JSON.parse(String(log.mock.calls[0]![0]));
+    expect(report).toMatchObject({ schema: 'fleet.restock-plan.v1', readOnly: true });
+    expect(report.error).toContain(join(root, 'queue', 'router-queue.md'));
+    expect(report.error).toContain('no fleet queue');
+  } finally {
+    log.mockRestore(); err.mockRestore();
+    if (saved === undefined) delete process.env.ASHLR_RUNS_DIR; else process.env.ASHLR_RUNS_DIR = saved;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('names the missing queue path on stderr in text mode', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'restock-missing-text-'));
+  const saved = process.env.ASHLR_RUNS_DIR;
+  process.env.ASHLR_RUNS_DIR = root;
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    expect(await cmdFleetRestock(['plan'])).toBe(1);
+    expect(log).not.toHaveBeenCalled();
+    expect(String(err.mock.calls[0]![0])).toContain(join(root, 'queue', 'router-queue.md'));
+  } finally {
+    err.mockRestore(); log.mockRestore();
+    if (saved === undefined) delete process.env.ASHLR_RUNS_DIR; else process.env.ASHLR_RUNS_DIR = saved;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('reports an unreadable router queue as unreadable, not missing', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'restock-unreadable-'));
+  // A directory at the queue path fails the read with EISDIR, not ENOENT.
+  await mkdir(join(root, 'queue', 'router-queue.md'), { recursive: true });
+  const saved = process.env.ASHLR_RUNS_DIR;
+  process.env.ASHLR_RUNS_DIR = root;
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    expect(await cmdFleetRestock(['plan', '--json'])).toBe(1);
+    const report = JSON.parse(String(log.mock.calls[0]![0]));
+    expect(report).toMatchObject({ schema: 'fleet.restock-plan.v1', readOnly: true });
+    expect(report.error).toContain('cannot be read');
+  } finally {
+    log.mockRestore();
+    if (saved === undefined) delete process.env.ASHLR_RUNS_DIR; else process.env.ASHLR_RUNS_DIR = saved;
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 it('honors code 13 from the dispatcher script at generation time', async () => {

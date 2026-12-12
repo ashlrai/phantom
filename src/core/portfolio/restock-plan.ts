@@ -3,6 +3,8 @@ import { rqDigest } from './rq-backlog.js';
 
 export interface RestockPlan {
   schema: 'fleet.restock-plan.v1';
+  /** Generation only: the plan writes no queue, claims or launches — the same readOnly marker the sibling fleet reports carry. */
+  readOnly: true;
   jobs: { jobId: string; repo: string; items: RestockCandidate[]; prompt: string }[];
   excluded: { jobId: string; code: number | null; reason: string }[];
   held: string[];
@@ -13,7 +15,7 @@ export type RestockPrecheck = (item: RestockCandidate) => Promise<{ code: number
 /** Generation only: no claims, queue writes, provider calls or task execution. */
 export async function planRestock(text: string, check: RestockPrecheck, options: RestockLintOptions = {}): Promise<RestockPlan> {
   const lint = lintRestockDocument(text, options);
-  const report: RestockPlan = { schema: 'fleet.restock-plan.v1', jobs: [], excluded: [], held: [], invalid: lint.drops };
+  const report: RestockPlan = { schema: 'fleet.restock-plan.v1', readOnly: true, jobs: [], excluded: [], held: [], invalid: lint.drops };
   const repos = new Map<string, RestockCandidate[]>();
   for (const item of lint.accepted) {
     try {

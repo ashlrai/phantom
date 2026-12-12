@@ -2316,11 +2316,15 @@ The planner runs the dispatcher's installed `bin/precheck.sh` before grouping;
 code 13 items are excluded, not declared completed. Unavailable checks also
 exclude items for this plan. Re-run planning after restoring the precheck.
 
-The typed `fleet.restock-plan.v1` response contains `jobs` (stable job ids,
-repository, original items and combined prompt), `excluded` (id, precheck code
-and reason), `held` (ids waiting for enough items), and `invalid` (admission
-lint drops). Groups smaller than six wait for more work. No candidate task text
-is executed by the planner. The planner does not install or change host scripts.
+The typed `fleet.restock-plan.v1` response contains `readOnly: true`,
+`jobs` (stable job ids, repository, original items and combined prompt),
+`excluded` (id, precheck code and reason), `held` (ids waiting for enough
+items), and `invalid` (admission lint drops). Groups smaller than six wait
+for more work. No candidate task text is executed by the planner. The
+planner does not install or change host scripts. A missing or unreadable
+`router-queue.md` answers the same schema with `readOnly` and an `error`
+message naming the probed path — under `--json` on stdout, otherwise on
+stderr — and exits 1.
 
 ## Find repeated router jobs
 
