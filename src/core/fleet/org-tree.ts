@@ -51,7 +51,7 @@ export interface OrgTreeLane {
   running: number | null; target: number | null; queued: number | null; held: boolean | null;
   /** Pool usage and when it was measured. */
   usage: { usedPct: number | null; asOf: string | null; resetAt: string | null };
-  /** The lane's health badge (ok, held, starved, wasteful, drained) with its plain reason; null when the lanes read had no verdict for it. */
+  /** The lane's health badge (ok, held, starved, wasteful, drained, unknown) with its plain reason; null when the lanes read had no verdict for it. */
   health: LaneHealth | null;
   jobs: OrgTreeJob[];
 }

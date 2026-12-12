@@ -146,7 +146,7 @@ export interface FleetLaneView {
     by: 'autobackoff' | 'manual' | null;
     since: string | null;
   } | null;
-  /** One verdict: ok | held | starved | wasteful | drained, with a plain reason (lane-badge.ts). */
+  /** One verdict: ok | held | starved | wasteful | drained | unknown, with a plain reason (lane-badge.ts). 'unknown' means no lane activity was measured — the sources could not support any verdict. */
   health: LaneHealth;
 }
 
@@ -1273,6 +1273,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
       merged: view.mergesPerHour === null ? null : Math.round(view.mergesPerHour * (mergeWindowMs / 3_600_000)),
       windowMinutes: Math.round(mergeWindowMs / 60_000),
       liveJobs: view.liveJobs,
+      queueDepth: view.queueDepth,
     }, now.getTime());
     const note = emptyNotes.get(view.lane);
     if (note) view.health.emptyNote = note;
