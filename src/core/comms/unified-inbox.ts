@@ -12161,6 +12161,48 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   };
 }
 
+/** Human one-line description of an applied view filter, e.g. `source=bus severity=warn blocking job=RQ-1 since=2026-11-07T11:45:00.000Z`. */
+function describeUnifiedFilter(filter: UnifiedInboxFilter): string {
+  return [
+    ...(filter.source === undefined ? [] : [`source=${filter.source}`]),
+    ...(filter.kind === undefined ? [] : [`kind=${filter.kind}`]),
+    ...(filter.severity === undefined ? [] : [`severity=${filter.severity}`]),
+    ...(filter.priority === undefined ? [] : [`priority=${filter.priority}`]),
+    ...(filter.blocking === undefined ? [] : [filter.blocking ? 'blocking' : 'blocking=false']),
+    ...(filter.id === undefined ? [] : [`id=${filter.id}`]),
+    ...(filter.job === undefined ? [] : [`job=${filter.job}`]),
+    ...(filter.key === undefined ? [] : [`key=${filter.key}`]),
+    ...(filter.repo === undefined ? [] : [`repo=${filter.repo}`]),
+    ...(filter.since === undefined ? [] : [`since=${new Date(filter.since).toISOString()}`]),
+    ...(filter.before === undefined ? [] : [`before=${new Date(filter.before).toISOString()}`]),
+    ...(filter.contains === undefined ? [] : [`contains=${filter.contains}`]),
+    ...(filter.channel === undefined ? [] : [`channel=${filter.channel}`]),
+    ...(filter.topic === undefined ? [] : [`topic=${filter.topic}`]),
+  ].join(' ');
+}
+
+/** The human view's lines: priority-ordered items, their deep links, degraded-source notes and the counts summary — the one rendering `phm comms inbox` and `ashlr fleet comms-inbox` share so the surfaces can never disagree. */
+export function unifiedViewLines(report: UnifiedInbox): string[] {
+  const lines: string[] = [];
+  const degraded = Object.entries(report.sources).filter(([, s]) => s.state === 'degraded' || s.state === 'unavailable');
+  for (const item of report.items) {
+    lines.push(`[${item.priority}] ${item.source}  ${item.title}`);
+    if (item.detail) lines.push(`         ${item.detail}`);
+    for (const act of item.act) lines.push(`         → ${act}`);
+  }
+  for (const [name, s] of degraded) lines.push(`note: ${name} source ${s.state}`);
+  const counts = Object.entries(report.sources).map(([name, s]) => `${name} ${s.pending === null ? 'unknown' : s.pending}`).join(' · ');
+  const filter = report.filter;
+  const match = filter === undefined ? '' : ` matching ${describeUnifiedFilter(filter)}`;
+  // Per-source counts are the unfiltered store reports; under a filter they
+  // are labelled so a narrowed total is never read against them directly.
+  const scope = filter === undefined ? '' : 'unfiltered: ';
+  lines.push(report.total === 0
+    ? filter === undefined ? 'Nothing pending.' : `Nothing pending${match}.`
+    : `${report.total} pending${match} (${scope}${counts})${report.omitted > 0 ? ` · ${report.omitted} omitted` : ''}`);
+  return lines;
+}
+
 // ---------------------------------------------------------------------------
 // Unified-inbox tool read — the argument contract and bounded page read the
 // MCP surfaces share: `fleet_comms_inbox` on the isolated fleet server and

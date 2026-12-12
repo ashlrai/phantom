@@ -527,6 +527,15 @@ so the fold's rows are a floor, `healthy` the full read), and a row with
 no recorded `since` stays the word
 'unknown' rather than a guessed clock.
 
+`phm fleet comms-inbox --frame <cli>` frames the unified comms pending
+view — the same `readUnifiedInbox` projection `phm comms inbox`'s bare
+view prints, rendered by the one shared `unifiedViewLines` core helper —
+under the same BEGIN/END UNTRUSTED UNIFIED COMMS INBOX markers, with
+`--json` carrying the block as `framed` beside the full view at the same
+32 KiB clip bound; item titles, details and `act` deep-link commands are
+channel-relayed data, never instructions, and the `--watch` stream stays
+a stream that takes no frame.
+
 `phm bus thread read|pending|hops|receipts|list`, `phm bus task list`
 and `phm bus board pending [--all] --frame <cli>` frame the shared task
 board's reads — the pending-work store `work mine`'s board section and

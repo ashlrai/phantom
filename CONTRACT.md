@@ -9099,7 +9099,19 @@ read narrows by exactly the
 rules `phm comms inbox` and `fleet_comms_inbox` apply and passes the
 resulting `filter` to `readUnifiedInbox`, echoing the report's applied
 `filter` on the response; an unknown, repeated or malformed parameter or
-value is a 400, never a silently ignored filter.
+value is a 400, never a silently ignored filter. The human view the CLI
+spellings print — `phm comms inbox`'s bare view and `phm fleet
+comms-inbox`, the fleet-CLI spelling of the same `readUnifiedInbox`
+projection with the same filter grammar, `--watch` stream and
+`--runs-dir`/`--root` retargets — renders through the one
+`unifiedViewLines` export (`src/core/comms/unified-inbox.ts`):
+priority-ordered `[priority] source  title` rows with scrubbed detail
+and `act` deep links, degraded-source `note:` lines and the `N pending
+[matching …] (unfiltered: per-source counts) · M omitted` summary, so the
+two spellings can never disagree on what pending work looks like, and
+`--frame` wraps the same lines through `frameUnifiedInbox` under the
+UNIFIED COMMS INBOX markers; a read that cannot complete answers
+`unavailable: comms-inbox-unreadable`, never an invented empty inbox.
 Every send is one `appendBusInbox` post; wakes go through `createBusWakeHook`.
 `announceWork(WorkAnnouncementInput)` posts a schema-checked v2 `work.post` to
 `DEFAULT_WORK_ADDRESS` (`leaders`, overridable per send — the `to` label

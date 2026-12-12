@@ -2096,12 +2096,23 @@ loss) and `recovered` marks a sample where every source degraded or
 unavailable last time is healthy again. Snapshots can repeat items and are
 process-local observation, not durable delivery; `--new-only`,
 `--interval-ms` and `--max-samples` are refused without `--watch`.
+`phm fleet comms-inbox` is the fleet-CLI spelling of the same bare view —
+the identical `readUnifiedInbox` projection, filter grammar, watch stream
+and frame block, `--runs-dir`/`--root <absolute>` the same retargets every
+fleet read takes, and the human lines rendered by the one shared
+`unifiedViewLines` core helper `phm comms inbox` also prints, so an agent
+that lives on `phm fleet` answers "what is waiting on anyone" in one read
+without shelling out to `comms`; `fleet inbox` stays the coordination
+read and `phm comms inbox read|post` stay the owner-local MASON-INBOX
+file verbs, and a read that cannot complete answers
+`unavailable: comms-inbox-unreadable`, never an invented empty inbox.
 `GET /api/verse/comms/inbox` —
 the desktop and agent read of the same report — accepts the same dimensions
 as query parameters (`source`, `kind`, `severity`, `priority`, `blocking=true|false`,
 `id`, `job`, `since`, `before`, `contains`, `channel`, each at most once, plus `limit` 1–200 default
 50), validated by `parseUnifiedInboxQuery` — the same value rules `phm
-comms inbox`, `fleet_comms_inbox` and the native `ashlr_comms_inbox`
+comms inbox`, `phm fleet comms-inbox`, `fleet_comms_inbox` and the native
+`ashlr_comms_inbox`
 tool apply, the MCP surfaces taking the same names as tool arguments —
 and echoes the applied `filter` on the response exactly like
 `fleet_comms_inbox` and `ashlr_comms_inbox` do; an unknown, repeated or
