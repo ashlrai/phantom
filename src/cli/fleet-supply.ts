@@ -133,11 +133,14 @@ export function formatSupply(report: SupplyReport): string {
 }
 
 export async function cmdFleetSupply(args: string[], read: SupplyReader = readTaskCheckJobs, now = Date.now()): Promise<number> {
-  // --lane=<v> and --n=<v> spell the same flags as --lane <v> and --n <v> —
-  // the form the node, org, nodes, pool and unfed parsers already take. The
-  // '=' suffix keeps lookalikes (--lanes, --node, --nonsense) out.
-  if (args.some(arg => arg === '--lane' || arg === '--n' || arg === '--contributor' ||
-      arg.startsWith('--lane=') || arg.startsWith('--n=') || arg.startsWith('--contributor='))) {
+  // --lane=<v>, --n=<v>, --contributor=<v> and --skip=<v> spell the same
+  // flags as their space forms — the form the node, org, nodes, pool and
+  // unfed parsers already take. The '=' suffix keeps lookalikes (--lanes,
+  // --node, --nonsense, --skipjack) out. --skip routes too so an orphaned
+  // one reaches the work parser's "--skip needs --contributor" refusal
+  // instead of the batch report's generic argument error.
+  if (args.some(arg => arg === '--lane' || arg === '--n' || arg === '--contributor' || arg === '--skip' ||
+      arg.startsWith('--lane=') || arg.startsWith('--n=') || arg.startsWith('--contributor=') || arg.startsWith('--skip='))) {
     const { cmdFleetSupplyWork } = await import('../core/fleet/supply-command.js');
     return cmdFleetSupplyWork(args);
   }

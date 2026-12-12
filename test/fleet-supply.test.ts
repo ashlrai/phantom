@@ -188,6 +188,30 @@ describe('cmdFleetSupply', () => {
     for (const call of err.mock.calls) expect(call[0]).toContain('phm fleet supply --contributor');
   });
 
+  it('routes an orphaned --skip to the work mode that names its mode', async () => {
+    // --skip pages only the --contributor ranked list; alone it must reach
+    // the work parser's own "--skip needs --contributor" refusal rather than
+    // the batch report's generic argument error — the same delegation the
+    // --lane/--n/--contributor spellings already get.
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = logs();
+    try {
+      for (const args of [['--skip', '2'], ['--skip=2']]) {
+        err.mockClear();
+        expect(await cmdFleetSupply(args, reader([]), now)).toBe(2);
+        // The work parser's own refusal names what --skip pages — the batch
+        // report's "invalid fleet supply arguments" would prove no delegation.
+        expect(err.mock.calls[0]![0]).toContain('--skip pages the --contributor');
+        expect(err.mock.calls[0]![0]).not.toContain('invalid fleet supply arguments');
+      }
+      log.mockClear(); err.mockClear();
+      expect(await cmdFleetSupply(['--skip', '2', '--json'], reader([]), now)).toBe(2);
+      const out = JSON.parse(log.mock.calls[0]![0]);
+      expect(out.error.message).toContain('--skip pages the --contributor');
+      expect(err).not.toHaveBeenCalled();
+    } finally { err.mockRestore(); log.mockRestore(); }
+  });
+
   it('answers --json argument failures with the typed usage envelope', async () => {
     // A --json consumer must never parse prose on stderr for the usage
     // verdict: the same {schemaVersion, command, readOnly, error:{code,
