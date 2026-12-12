@@ -1037,7 +1037,7 @@ export function agentDocsText(): string {
   lines.push('topic/member, an unobserved room answers an honest empty snapshot.');
   lines.push('Agent bus dead letters: ashlr_agent_bus_dead_letters — the transport');
   lines.push('dead-letter sink\'s retained delivery-failure reports');
-  lines.push('(`phm agents bus dead-letters`/`fleet_bus_dead_letters`) over MCP;');
+  lines.push('(`phm agents bus dead-letters`/`phm fleet bus-dead-letters`/`fleet_bus_dead_letters`) over MCP;');
   lines.push('read-only, the same filters and honest matched/omitted/skipped counts.');
   lines.push('Agent bus identity: ashlr_agent_bus_identity — the `phm agents bus id');
   lines.push('show <ref>`/`fleet_agent_identity` one-ref identity card over MCP;');

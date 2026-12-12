@@ -24,7 +24,7 @@ import { readBusWorkMineWithSeats } from '../core/agents/bus-work-mine-seats.js'
 import { readUnifiedBusStatusWithChannelHealth } from '../core/agents/bus-status-channels.js';
 import { formatUnifiedBusStatus } from '../core/agents/bus-status.js';
 import { BUS_DEAD_LETTER_REASONS, type BusDeadLetterReason } from '../core/agents/bus-dead-letter.js';
-import { readBusDeadLetters } from '../core/agents/bus-dead-letters.js';
+import { formatBusDeadLetters, readBusDeadLetters } from '../core/agents/bus-dead-letters.js';
 import { readAgentBusThread } from '../core/agents/bus-thread.js';
 import { followAgentBus, type AgentBusFollowRecord, type AgentBusFollowRequest } from '../core/agents/bus-follow.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
@@ -2404,15 +2404,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         out(json ? JSON.stringify(result) : `${result.status}: ${result.reason}`);
         return 1;
       }
-      const lines = [
-        ...(result.source === 'missing' ? ['dead-letter store missing'] : []),
-        ...result.letters.map(item =>
-          `${item.ts} ${item.priority} ${item.id} ${item.summary}` +
-          ` original=${item.originalId ?? 'unknown'} reason=${item.reasonKind}`),
-        `matched=${result.matched} shown=${result.letters.length} omitted=${result.omitted}` +
-          `${result.truncated ? ' truncated' : ''} source=${result.source} as-of=${result.asOf}`,
-        ...(result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : []),
-      ];
+      const lines = formatBusDeadLetters(result);
       const framed = frame === undefined ? undefined : frameBusDeadLetters(frame as BusCli, lines);
       out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed }) : framed ?? lines.join('\n'));
       return 0;

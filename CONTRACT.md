@@ -10115,8 +10115,9 @@ envelope kind lends. `work mine`'s
 deadLetters section and `agents bus dead-letters` both read through it.
 
 `src/core/agents/bus-dead-letters.ts`: `readBusDeadLetters(options?)` is the
-fleet-level dead-letter list behind `phm agents bus dead-letters` and the
-`fleet_bus_dead_letters` fleet MCP tool — every
+fleet-level dead-letter list behind `phm agents bus dead-letters`,
+`phm fleet bus-dead-letters` and the
+`fleet_bus_dead_letters`/`ashlr_agent_bus_dead_letters` MCP tools — every
 LIVE envelope addressed to `bus.dead-letter` in the same bus store
 `agents bus status`'s deadLetters probe counts, read by the same tolerant
 `scanBusInbox` live-receipt scan every sibling bus view uses (expired
@@ -10200,6 +10201,15 @@ unreadable store or damaged file header reports `unavailable`/`invalid`/
 `retryable`, so `matched` is always the true filtered total over verified
 rows, never a partial count passed off as complete. Read-only: no claims,
 no mutations, no locks beyond the store's own.
+`formatBusDeadLetters(result)` is the shared human renderer both CLIs print
+for an `ok` result — the verified-missing store's own `dead-letter store
+missing` line, one line per letter (ISO ts, priority band, wire id, scrubbed
+summary, `original=<id|unknown>` and the classified `reasonKind`), then the
+`matched`/`shown`/`omitted`/`truncated`/`source`/`as-of` summary and the
+`Skipped N damaged bus record(s).` note when `skipped` is nonzero — so the
+two spellings can never disagree on the letter list; each dispatcher keeps
+its own flag-specific line for a non-ok result (`invalid: <reason>` or
+`<status>: <reason>`).
 
 `fleet.specialist-identity.v1` adds a read-only identity/outcome projection over
 specialist roster metadata, orchestration assignments and real jobs.jsonl rows.
