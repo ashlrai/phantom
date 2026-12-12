@@ -155,6 +155,42 @@ describe('precheck_skip through the market replay', () => {
     expect(derivedRowCodes(flying, 'claude', view)).toEqual(['active_attempt']);
   });
 
+  it('supersedes every post-choose transient defer like the empty gate', () => {
+    // dispatchd consults own-job in-flight, quota pacing, the finished-
+    // worktree mark, launch_hold and the precheck park only after the market
+    // chooses a lane. A coded DONE-NOOP decline is the job's terminal supply
+    // verdict, so it reports over all of them — the same precedence the
+    // empty gate's earlier verdict already has (fleet-launch-hold.test.ts).
+    const gated = (job: string, skip: ReadonlySet<string>) => parseReadyMarketRows(
+      READY, null, null, null, null, null, null,
+      new Map([[job, 'worktree_pending_reap']]),
+      null, null, null, null, null,
+      skip,
+      new Map([[job, 'launch_retry_wait']]),
+      new Map([[job, 'claude']]),
+      null, null,
+      new Map([[job, 'job_in_flight']]),
+    ).rows.find(r => r.id === job)!;
+    const view = marketLaneView('claude', 0, 2, false, ctx);
+    // Control: the same evidences on a clean row resolve to the first
+    // post-choose defer dispatchd consults — own-job in-flight — proving
+    // each gate's evidence is wired and would otherwise fire.
+    expect(derivedRowCodes(gated('RQ-OPEN-1', new Set<string>()), 'claude', view)).toEqual(['job_in_flight']);
+    // With the decline standing it is the terminal verdict instead.
+    expect(derivedRowCodes(gated('RQ-DONE-1', skips), 'claude', view)).toEqual(['precheck_skip']);
+    // Quota pacing is ctx-derived rather than row evidence; it yields too.
+    const pacingCtx = marketContext({
+      slots: '{}',
+      budget: JSON.stringify({ claude: { weekly_used_pct: 70, reset_at: NOW_MS / 1000 + 3.5 * 86400 } }),
+      nowMs: NOW_MS,
+    })!;
+    const pacingView = marketLaneView('claude', 0, 2, false, pacingCtx);
+    const paced = parseReadyMarketRows(READY, null, null, null, null, null, null,
+      null, null, null, null, null, null, skips, null, null, null, null, null).rows;
+    expect(derivedRowCodes(paced.find(r => r.id === 'RQ-OPEN-1')!, 'claude', pacingView)).toEqual(['quota_pacing']);
+    expect(derivedRowCodes(paced.find(r => r.id === 'RQ-DONE-1')!, 'claude', pacingView)).toEqual(['precheck_skip']);
+  });
+
   it('leaves rows unchanged when no decline evidence is supplied', () => {
     const [row] = parseReadyMarketRows(READY, null).rows;
     expect(row!.precheckSkip ?? null).toBeNull();
