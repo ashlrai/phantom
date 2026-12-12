@@ -583,7 +583,8 @@ async function experimentStatusCmd(args: string[]): Promise<number> {
     console.log(`policy-documents ${s.state} docs=${s.documents} corrupt=${s.corrupt} ${s.path}`);
     if (!report.experiments.length) console.log('no experiments');
     for (const e of report.experiments) {
-      console.log(`  ${e.id} ${e.state} ${e.kind} permille=${e.candidatePermille} eval=${e.evalBound ? 'bound' : 'unbound'} digest=${e.digest.slice(0, 12)} rows=${e.journalRows} policy=${e.policy_documents.base.state}/${e.policy_documents.candidate.state}`);
+      const basis = e.policy_documents.assessment.policy_effect_basis;
+      console.log(`  ${e.id} ${e.state} ${e.kind} permille=${e.candidatePermille} eval=${e.evalBound ? 'bound' : 'unbound'} digest=${e.digest.slice(0, 12)} rows=${e.journalRows} policy=${e.policy_documents.base.state}/${e.policy_documents.candidate.state} basis=${basis === null ? 'unknown' : basis ? 'yes' : 'no'}`);
     }
   }
   return ['missing', 'read'].includes(report.journal.state) ? 0 : 1;
@@ -786,6 +787,12 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
   const policyCell = (a: { state: string; kind?: string; surface?: string }): string =>
     a.state === 'stored' ? `stored:${a.kind ?? 'unknown'}/${a.surface ?? 'unknown'}` : a.state;
   console.log(`  policy docs store=${pd.store_state}${pd.corrupt > 0 ? ` corrupt=${pd.corrupt}` : ''} base=${policyCell(pd.base)} candidate=${policyCell(pd.candidate)}`);
+  const assess = pd.assessment;
+  const basis = assess.policy_effect_basis === null ? 'unknown' : assess.policy_effect_basis ? 'yes' : 'no';
+  console.log(`  policy assessment kind=${assess.kind} mismatch=[${assess.kind_mismatch.join(',')}] surface_match=${assess.surface_match === null ? 'unknown' : assess.surface_match} policy_effect_basis=${basis}`);
+  if (assess.kind_mismatch.length > 0) {
+    console.log(`  note: ${assess.kind_mismatch.join('/')} document kind(s) differ from experiment kind '${e.kind}' — the resolved pair cannot underwrite a policy-effect reading of the deltas`);
+  }
   console.log(`  evidence jobs=${r.evidence.jobs_state}${r.evidence.jobs_truncated ? ' (truncated)' : ''} outcomes=${r.evidence.outcomes} labeled=${r.evidence.labeled_outcomes}`);
   const foldBits = [
     r.evidence.malformed_rows > 0 ? `malformed=${r.evidence.malformed_rows}` : null,
@@ -965,6 +972,9 @@ async function experimentPolicyCmd(args: string[]): Promise<number> {
           const a = r[arm];
           console.log(`  ${arm}: ${a.state} ${a.policyDigest.slice(0, 12)}${a.state === 'stored' ? ` ${a.kind}/${a.surface} rev=${a.revision}` : ''}`);
         }
+        const assess = r.assessment;
+        const basis = assess.policy_effect_basis === null ? 'unknown' : assess.policy_effect_basis ? 'yes' : 'no';
+        console.log(`  assessment kind=${assess.kind} mismatch=[${assess.kind_mismatch.join(',')}] surface_match=${assess.surface_match === null ? 'unknown' : assess.surface_match} policy_effect_basis=${basis}`);
       }
       return 0;
     }
