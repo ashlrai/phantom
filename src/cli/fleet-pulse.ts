@@ -1,7 +1,7 @@
 /** `phm fleet pulse [--json]`: is the fleet doing well right now. Thin: the numbers are built in core/fleet/pulse.ts. */
-import { pulseText, readPulse, type PulseV1 } from '../core/fleet/pulse.js';
-import { pulseLanesText, readPulseLanes, type PulseLanesV1 } from '../core/fleet/pulse-lanes.js';
-import { pulseAlertsText, readPulseAlerts, type PulseAlertsV1 } from '../core/fleet/pulse-alerts.js';
+import { PULSE_SCHEMA, pulseText, readPulse, type PulseV1 } from '../core/fleet/pulse.js';
+import { PULSE_LANES_SCHEMA, pulseLanesText, readPulseLanes, type PulseLanesV1 } from '../core/fleet/pulse-lanes.js';
+import { PULSE_ALERTS_SCHEMA, pulseAlertsText, readPulseAlerts, type PulseAlertsV1 } from '../core/fleet/pulse-alerts.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 const usage = `Usage: phm fleet pulse [--lanes | --alerts [--no-notify]] [--json]
@@ -26,8 +26,20 @@ export async function cmdFleetPulse(args: string[], read: () => Promise<PulseV1>
   readAlerts: (notify: boolean) => Promise<PulseAlertsV1> = notify => readPulseAlerts({ notify })): Promise<number> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { console.log(usage); return 0; }
   const flags = new Set(args);
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the unfed/lane-starve report family
+  // follows. The schema names the view the flags asked for, in the same
+  // precedence the dispatch below uses; there is no readOnly marker because
+  // --alerts sends new-alert notices unless --no-notify is passed.
+  const usageFail = (): number => {
+    if (args.includes('--json')) {
+      const schema = flags.has('--alerts') ? PULSE_ALERTS_SCHEMA : flags.has('--lanes') ? PULSE_LANES_SCHEMA : PULSE_SCHEMA;
+      console.log(JSON.stringify({ schema, error: usage.split('\n')[0] }));
+    }
+    console.error(usage); return 2;
+  };
   if (flags.size !== args.length || args.some(arg => !['--json', '--lanes', '--alerts', '--no-notify'].includes(arg))
-    || (flags.has('--lanes') && flags.has('--alerts')) || (flags.has('--no-notify') && !flags.has('--alerts'))) { console.error(usage); return 2; }
+    || (flags.has('--lanes') && flags.has('--alerts')) || (flags.has('--no-notify') && !flags.has('--alerts'))) return usageFail();
   const json = flags.has('--json');
   if (flags.has('--alerts')) {
     const alerts = sanitizePublicJson(await readAlerts(!flags.has('--no-notify'))) as PulseAlertsV1;

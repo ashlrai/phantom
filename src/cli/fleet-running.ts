@@ -92,7 +92,13 @@ export function formatRunning(report: RunningReport): string {
 
 export async function cmdFleetRunning(args: string[], read: JobsReader = readJobsLedger, now: () => number = Date.now): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
-  if (args.some(a => a !== '--json') || args.length > 1) { console.error(usage); return 2; }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the unfed/lane-starve report family
+  // follows. The report envelope is the one the sibling read reports emit.
+  if (args.some(a => a !== '--json') || args.length > 1) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.running.v1', readOnly: true, error: usage }));
+    console.error(usage); return 2;
+  }
   const json = args[0] === '--json';
   let report: RunningReport;
   try { report = runningJobs(await read(), now()); }

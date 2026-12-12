@@ -240,6 +240,7 @@ describe('cmdFleetYield', () => {
 
   it('is registered and validates arguments without reading', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect((await FLEET_SUBCOMMAND_LOADERS.yield!()).cmdFleetYield).toBe(cmdFleetYield);
     const read = vi.fn<YieldLineReader>(async () => true);
     for (const args of [['--since'], ['--since', '0h'], ['--since', '1w'], ['--hours'], ['--hours', '0'], ['--hours', '-1'], ['--hours', '9000'],
@@ -247,6 +248,15 @@ describe('cmdFleetYield', () => {
       expect(await cmdFleetYield(args, read, now)).toBe(2);
     }
     expect(read).not.toHaveBeenCalled();
+    // A --json usage failure answers with the typed report envelope naming
+    // the view the flags asked for; --json can sit after the bad flag.
+    expect(await cmdFleetYield(['--bogus', '--json'], read, now)).toBe(2);
+    expect(JSON.parse(String(log.mock.calls.at(-1)![0]))).toEqual({
+      schema: 'fleet.family-yield.v1', readOnly: true,
+      error: 'Usage: phm fleet yield [--by lane] [--hours 24 | --since 24h] [--metrics <jobs.jsonl>] [--json]',
+    });
+    expect(await cmdFleetYield(['--by', 'lane', '--bogus', '--json'], read, now)).toBe(2);
+    expect(JSON.parse(String(log.mock.calls.at(-1)![0])).schema).toBe('fleet.lane-yield.v1');
   });
 
   it('reads a metrics file and prints family verdict lines, lanes and tiers, or JSON', async () => {
