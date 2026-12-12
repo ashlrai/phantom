@@ -2083,6 +2083,34 @@ vocabulary is closed at twenty cells, the cap only bounds a
 pathological ledger or future band growth); the block covers the
 whole retained window, not just the `--limit` page, and stays
 empty when no retained outcome carried a recorded cost figure.
+The report's `job_costs` block is the same rollup for the
+job-cost-model ledger's modeled per-job spend estimate:
+`foldJobCostOutcomes` (`src/core/router/job-cost-outcomes.ts`)
+tallies every retained-window outcome per recorded lane over the
+modeled-spend cohort — the outcomes carrying both a lane and a
+recorded `modeled_cost_usd` — into jobs, `modeled_usd_mean`,
+resolved, held and reverted merges, the held-merge rate,
+`modeled_per_merge_usd` (the cohort's summed modeled spend over
+its held merges, the modeled analog of cost_per_merged_usd), CI
+first-pass rate, mean billed `cost_usd`, mean `wall_s` and the
+recorded empty-finish rate. `modeled_cost_usd` is the
+subscription lanes' only per-job dollar figure — lanes billed on
+a flat subscription record no `cost_usd` because no per-token
+invoice exists, so the modeled estimate from
+metrics/job-cost-model.jsonl is the only recorded evidence of
+what their work costs; the `costs` block's `cost_usd` bands never
+see them and the weight fold reads the figure only as a
+per-(work_class, lane) `modeled_cost_usd_mean` advisory. This is
+the per-lane modeled-cost verdict no other surface shows: which
+executor lanes' modeled spend actually buys held merges and at
+what modeled cost per merge. An outcome joins a cell only with
+both a recorded lane and a recorded modeled figure — outcomes
+whose modeled estimate never joined contribute to no cell, so
+cells describe each lane's modeled-evidence subset, not its whole
+retained window. Cells sort by summed modeled spend descending
+then lane and cap at `JOB_COST_OUTCOMES_MAX_CELLS` (64); the
+block covers the whole retained window and stays empty when no
+retained outcome carried a recorded modeled cost beside a lane.
 The report's `token_mix` block is the same rollup for the
 finish row's recorded token breakdown: `foldTokenMixOutcomes`
 (`src/core/router/token-mix-outcomes.ts`) tallies every
