@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
+  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA,
@@ -4839,6 +4839,146 @@ describe('evaluateShadowPolicy cpu-footprint', () => {
       mkOutcome('a1', 'alpha', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 40 }),
       mkOutcome('a2', 'alpha', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 50 }),
       mkOutcome('a3', 'alpha', true, { launch_cost_status: 'measured', launch_mean_cpu_pct: 60 }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy memory-headroom', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the memory-headroom ranking over the same outcome fold.
+  // A launch-evidenced outcome carries a recorded launch_mem_free_pct
+  // figure — non-null only when the tick's mem() reading measured and the
+  // newest launch row carried it, null by contract on launches whose own
+  // readings came back unmeasured, on dialects whose launch rows carry no
+  // host readings, and on jobs whose retained window resolved no launch
+  // row — so a headroom-evidenced outcome always lands inside its own
+  // denominator. The rank is the mean recorded launch-time host memory
+  // free percentage (bounded [0, 100]) over the lane's evidenced cohort
+  // outcomes; the highest mean wins — more headroom is the healthier
+  // recorded launch environment.
+  const POLICY = { policy: MEMORY_HEADROOM_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose cohort recorded the highest mean launch memory headroom and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four launch-evidenced outcomes, mean 55 — one a
+      // resolved failure and one still in flight, both still
+      // dispatch-time evidence the merge verdict cannot see.
+      mkOutcome('a1', 'alpha', true, { launch_mem_free_pct: 50, launch_swap_gb: 2 }),
+      mkOutcome('a2', 'alpha', true, { launch_mem_free_pct: 55, launch_swap_gb: 2 }),
+      mkOutcome('a3', 'alpha', false, { launch_mem_free_pct: 60, launch_swap_gb: 2 }),
+      mkOutcome('a4', 'alpha', null, { launch_mem_free_pct: 55, launch_swap_gb: 2 }),
+      // beta: four launch-evidenced outcomes, mean 70 — strictly more
+      // recorded headroom even though its swap readings run higher,
+      // proving the rank reads the free-percentage figure alone.
+      mkOutcome('b1', 'beta', true, { launch_mem_free_pct: 65, launch_swap_gb: 9 }),
+      mkOutcome('b2', 'beta', true, { launch_mem_free_pct: 70, launch_swap_gb: 9 }),
+      mkOutcome('b3', 'beta', true, { launch_mem_free_pct: 75, launch_swap_gb: 9 }),
+      mkOutcome('b4', 'beta', false, { launch_mem_free_pct: 70, launch_swap_gb: 9 }),
+      // A launch whose own readings came back unmeasured clears the
+      // pair and a job with no launch row leaves both null — neither
+      // contributes a headroom guess.
+      mkOutcome('u1', 'alpha', true, { launch_mem_free_pct: null, launch_swap_gb: null }),
+      mkOutcome('u2', 'beta', true),
+      // Launch evidence in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort — the low
+      // beta figures and the high alpha figures would each visibly move
+      // the means if they did.
+      mkOutcome('x1', 'beta', true, { launch_mem_free_pct: 5, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { launch_mem_free_pct: 5, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { launch_mem_free_pct: 5, repo: 'other-repo' }),
+      mkOutcome('j1', 'alpha', true, { launch_mem_free_pct: 95, work_class: 'judgment' }),
+      mkOutcome('j2', 'alpha', true, { launch_mem_free_pct: 95, work_class: 'judgment' }),
+      mkOutcome('j3', 'alpha', true, { launch_mem_free_pct: 95, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'memory-headroom', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['memory_headroom_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', launch_mem_free_known: 4, launch_mem_free_mean: 55 }),
+      expect.objectContaining({ lane: 'beta', launch_mem_free_known: 4, launch_mem_free_mean: 70 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the highest recorded launch memory headroom, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { launch_mem_free_pct: 70 }),
+      mkOutcome('a2', 'alpha', true, { launch_mem_free_pct: 75 }),
+      mkOutcome('a3', 'alpha', true, { launch_mem_free_pct: 80 }),
+      mkOutcome('b1', 'beta', true, { launch_mem_free_pct: 40 }),
+      mkOutcome('b2', 'beta', true, { launch_mem_free_pct: 50 }),
+      mkOutcome('b3', 'beta', true, { launch_mem_free_pct: 60 }),
+    ], POLICY);
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_memory_headroom_best'],
+    });
+    // Equal recorded means tie at the top: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { launch_mem_free_pct: 60 }),
+      mkOutcome('a2', 'alpha', true, { launch_mem_free_pct: 60 }),
+      mkOutcome('a3', 'alpha', true, { launch_mem_free_pct: 60 }),
+      mkOutcome('b1', 'beta', true, { launch_mem_free_pct: 60 }),
+      mkOutcome('b2', 'beta', true, { launch_mem_free_pct: 60 }),
+      mkOutcome('b3', 'beta', true, { launch_mem_free_pct: 60 }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_memory_headroom_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the launch-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none resolved a launch row carrying a host
+    // reading — queued, claimed-not-launched, parked, pre-field rows,
+    // unmeasured launches and dialects whose launch rows carry no host
+    // readings can never carry one — so the memory headroom is unknown,
+    // never a guessed roomy pick.
+    const noLaunch = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true),
+      mkOutcome('a2', 'alpha', true),
+      mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true),
+      mkOutcome('b2', 'beta', true),
+      mkOutcome('b3', 'beta', true, { launch_mem_free_pct: null, launch_swap_gb: null }),
+    ], POLICY);
+    expect(noLaunch).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_memory_headroom_evidence'],
+    });
+    expect(noLaunch.lane_stats[0]).toMatchObject({ launch_mem_free_known: 0, launch_mem_free_mean: null });
+    // Thin coverage stays unranked: beta's two launch-evidenced
+    // outcomes are under the support bar even though they record the
+    // highest mean.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { launch_mem_free_pct: 50 }),
+      mkOutcome('a2', 'alpha', true, { launch_mem_free_pct: 51 }),
+      mkOutcome('a3', 'alpha', true, { launch_mem_free_pct: 52 }),
+      mkOutcome('b1', 'beta', true, { launch_mem_free_pct: 95 }),
+      mkOutcome('b2', 'beta', true, { launch_mem_free_pct: 95 }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_memory_headroom_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ launch_mem_free_known: 2, launch_mem_free_mean: 95 });
+  });
+
+  it('still honors the shared no_candidates gate before ranking the launch memory headroom', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { launch_mem_free_pct: 70 }),
+      mkOutcome('a2', 'alpha', true, { launch_mem_free_pct: 75 }),
+      mkOutcome('a3', 'alpha', true, { launch_mem_free_pct: 80 }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });

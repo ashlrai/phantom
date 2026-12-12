@@ -6059,3 +6059,62 @@ hand. Each record's `lane_stats` entries also carry
 `launch_cpu_known`/`launch_cpu_mean` for every policy,
 so the per-lane launch-CPU evidence rides the journal
 whatever pick the record names.
+
+A thirty-fourth registered policy, `memory-headroom`, ranks
+the same eligible candidates by the recorded launch-time
+host memory headroom over each lane's launch-evidenced
+cohort outcomes in this (repo, work_class) — the mean
+`launch_mem_free_pct` over the outcomes whose standing
+launch row recorded the figure. The figure is the
+dispatching host's `memory_pressure` free percentage
+(bounded [0, 100]) that contrib/mac/dispatchd.py's `mem()`
+reads once per tick and stamps on every `launch` receipt
+the tick's claim loop writes to metrics/jobs.jsonl, which
+the outcome fold joins under the newest-launch-stands
+rule — dispatch-time evidence recorded on the job before
+its merge resolution, so held merges, resolved failures
+and in-flight claims all count. This is the
+dispatch-environment signal the merge-, cost-, churn- and
+footprint-conditioned policies cannot isolate: a job
+launched while the host was memory-pressured is a
+different bet than the same job launched into headroom,
+and until now that difference stopped at the ledger row —
+the launch-pressure backlog reads it only as a global
+pressured-versus-unpressured cohort contrast, never a
+per-lane route pick. The tally accumulates under the same
+coverage rule the sibling launch-posture folds apply: an
+outcome whose retained window resolved no launch row —
+never launched, a launch whose own readings came back
+unmeasured (the pair clears rather than attributing a
+stale posture), or a dialect whose launch rows carry no
+host readings (the node session pool's `launch` events,
+remote executors) — contributes nothing, never a guessed
+headroom. A lane is evidenced only when at least
+`minSupport` (3) of its cohort outcomes carry a recorded
+figure; lanes below that bar stay unranked — unknown
+headroom is never scored as roomy or pressured — and the
+policy reports `insufficient_support`
+(`no_memory_headroom_evidence`) when no eligible lane
+reaches the bar, never a guessed pick. The mean is
+correlational cohort evidence, never a causal claim: it
+describes the dispatching host's posture at the tick each
+lane's last recorded launch ran, so it reflects the lane's
+launch timing relative to fleet-wide pressure as much as
+lane choice; lanes whose work executes off the dispatching
+host keep null or record a posture that does not describe
+their executor, and lanes that shared a tick's reading tie
+honestly. The highest recorded mean wins — more headroom
+is the healthier recorded launch environment, the same
+direction the fleet's MEMORY_GUARD/memoryAllowsRaise
+lines treat as the adverse leg's opposite — live keeps
+ties, and a disagreement means an evidenced lane strictly
+recorded more launch-time memory headroom than the live
+lane's. Its evidence is the outcome fold the sync already
+reads, so `route-shadow-eval-sync` evaluates it beside
+`class-failure-avoidance` on every request — no separate
+journal — and `phm route shadow eval --policy
+memory-headroom` runs the same comparison by hand. Each
+record's `lane_stats` entries also carry
+`launch_mem_free_known`/`launch_mem_free_mean` for every
+policy, so the per-lane launch-memory evidence rides the
+journal whatever pick the record names.
