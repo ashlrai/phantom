@@ -263,3 +263,77 @@ describe('phm forum writes', () => {
     expect(await cmdForum(['standup', '--metrics', '{bad'])).toBe(2);
   });
 });
+
+describe('phm forum --frame', () => {
+  const BEGIN = 'BEGIN UNTRUSTED FLEET FORUM';
+  const END = 'END UNTRUSTED FLEET FORUM';
+  const framed = () => (lastJson() as { framed?: string }).framed;
+
+  it('frames a read as one bounded untrusted block beside the full view', async () => {
+    expect(await cmdForum([
+      'post', '--author', 'codex', '--channel', 'goals', '--kind', 'note',
+      '--body', 'shed plan looks\nsane', '--title', 'Shed plan',
+    ])).toBe(0);
+    const threadId = (lastJson() as { post: { threadId: string } }).post.threadId;
+
+    expect(await cmdForum(['read', '--thread', threadId, '--frame', 'claude'])).toBe(0);
+    const result = lastJson() as { ok: boolean; view: { posts: unknown[] }; framed?: string };
+    expect(result.ok).toBe(true);
+    expect(result.view.posts).toHaveLength(1);
+    const block = framed();
+    expect(block).toBeDefined();
+    expect(block!.startsWith(BEGIN)).toBe(true);
+    expect(block!.endsWith(END)).toBe(true);
+    expect(block).toContain('[post id=');
+    expect(block).toContain('kind=note');
+    expect(block).toContain('author=codex(agent)');
+    // The multi-line body is flattened to one frame row, never a second row.
+    expect(block).toContain('shed plan looks sane');
+    expect(block).not.toContain('shed plan looks\nsane');
+    expect(block).toContain('thread=Shed plan');
+    expect(block).toContain('[channel id=goals');
+    expect(block).toContain('[thread id=');
+  });
+
+  it('frames channels and the commitments rollup', async () => {
+    expect(await cmdForum([
+      'post', '--author', 'codex', '--channel', 'incidents', '--kind', 'commitment',
+      '--body', 'fix the flaky suite',
+      '--payload', JSON.stringify({ owner: 'claude', deadline: '2026-11-05T00:00:00Z', summary: 'fix the flaky suite' }),
+    ])).toBe(0);
+
+    expect(await cmdForum(['channels', '--frame', 'devin'])).toBe(0);
+    expect(framed()).toContain(BEGIN);
+    expect(framed()).toContain('channel id=incidents');
+
+    expect(await cmdForum(['commitments', '--frame', 'cursor'])).toBe(0);
+    const block = framed();
+    expect(block).toContain(BEGIN);
+    expect(block).toContain('[commitment id=');
+    expect(block).toContain('owner=claude');
+    expect(block).toContain('status=open');
+    expect(block).toContain('fix the flaky suite');
+  });
+
+  it('refuses --frame on write verbs and commitments --done as usage', async () => {
+    expect(await cmdForum([
+      'post', '--author', 'codex', '--channel', 'goals', '--kind', 'note', '--body', 'hi', '--frame', 'claude',
+    ])).toBe(2);
+    expect(await cmdForum([
+      'commitments', '--done', '--id', 'p1', '--author', 'claude', '--frame', 'claude',
+    ])).toBe(2);
+    expect(err.length).toBeGreaterThan(0);
+  });
+
+  it('refuses an unknown or repeated --frame cli as usage', async () => {
+    expect(await cmdForum(['read', '--frame', 'bogus'])).toBe(2);
+    expect(await cmdForum(['read', '--frame', 'claude', '--frame', 'codex'])).toBe(2);
+    expect(await cmdForum(['read', '--frame'])).toBe(2);
+  });
+
+  it('adds no framed field when the read is refused or unavailable', async () => {
+    expect(await cmdForum(['read', '--channel', 'bogus', '--frame', 'claude'])).toBe(1);
+    expect(lastJson()).toEqual({ ok: false, reason: 'invalid' });
+    expect(framed()).toBeUndefined();
+  });
+});

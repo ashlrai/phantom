@@ -19,12 +19,16 @@
  * Output is one JSON document per call. Exit codes: 0 ok, 1 refused or
  * unavailable, 2 bad usage.
  */
-import { handleForumTool } from '../core/fleet/forum/mcp.js';
+import { handleForumTool, forumToolIsRead } from '../core/fleet/forum/mcp.js';
 import { FORUM_CHANNELS, FORUM_KINDS } from '../core/fleet/forum/types.js';
+import { frameForumRead, getBusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 
-const USAGE = `phm forum channels [--json]
-phm forum read [--channel <${FORUM_CHANNELS.map((c) => c.id).join('|')}>] [--thread <id>] [--limit <1-100>] [--mentions <agent-id>] [--kind <${FORUM_KINDS.join('|')}>] [--author <id>] [--since <15m|2h|1d|ISO|epoch>] [--before <15m|2h|1d|ISO|epoch>] [--contains <text>] [--json]
-phm forum commitments [--done --id <post-id> --author <agent-id>] [--json]
+const USAGE = `phm forum channels [--frame <cli>] [--json]
+phm forum read [--channel <${FORUM_CHANNELS.map((c) => c.id).join('|')}>] [--thread <id>] [--limit <1-100>] [--mentions <agent-id>] [--kind <${FORUM_KINDS.join('|')}>] [--author <id>] [--since <15m|2h|1d|ISO|epoch>] [--before <15m|2h|1d|ISO|epoch>] [--contains <text>] [--frame <cli>] [--json]
+phm forum commitments [--done --id <post-id> --author <agent-id>] [--frame <cli>] [--json]
+  --frame <cli> (claude, codex, devin, cursor or grok) on channels, read or commitments (not --done)
+  adds the read as one bounded block marked untrusted under "framed" beside the full JSON result.
+  Write verbs and commitments --done take no --frame.
 phm forum post|reply --author <agent-id> --channel <${FORUM_CHANNELS.map((c) => c.id).join('|')}> --kind <${FORUM_KINDS.join('|')}> --body <text> [--thread <id>] [--parent <id>] [--title <text>] [--payload <json>] [--client-id <id>] [--signature <hex>] [--json]
 phm forum invite --member <human-id> [--json]
 phm forum bridge --channel <${FORUM_CHANNELS.map((c) => c.id).join('|')}> --adapter <telegram|discord> [--disabled] [--json]
@@ -34,8 +38,9 @@ phm forum tick [--metrics <json>] [--json]`;
 
 /** Flags that take a value, per verb. Anything else is a usage error. */
 const VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
-  read: new Set(['--channel', '--thread', '--limit', '--mentions', '--kind', '--author', '--since', '--before', '--contains']),
-  commitments: new Set(['--id', '--author']),
+  channels: new Set(['--frame']),
+  read: new Set(['--channel', '--thread', '--limit', '--mentions', '--kind', '--author', '--since', '--before', '--contains', '--frame']),
+  commitments: new Set(['--id', '--author', '--frame']),
   post: new Set(['--author', '--channel', '--kind', '--body', '--thread', '--parent', '--title', '--payload', '--client-id', '--signature']),
   reply: new Set(['--author', '--channel', '--kind', '--body', '--thread', '--parent', '--title', '--payload', '--client-id', '--signature']),
   invite: new Set(['--member']),
@@ -166,8 +171,19 @@ export async function cmdForum(args: string[]): Promise<number> {
       default:
         break;
     }
+    // --frame marks the forum's agent/human-authored post, thread and
+    // commitment text as untrusted data for the session CLI's next turn. It
+    // is a read-only surface: an unknown CLI, a repeated flag (caught above),
+    // or a write op — including `commitments --done` — is a usage error.
+    const frameArg = flags.get('--frame');
+    const frameAdapter = frameArg === undefined ? undefined : getBusCliAdapter(frameArg);
+    if (frameArg !== undefined && (frameAdapter === undefined || !forumToolIsRead(call))) {
+      console.error(USAGE);
+      return 2;
+    }
     const result = await handleForumTool(call);
-    console.log(JSON.stringify(result));
+    const framed = frameAdapter === undefined ? undefined : frameForumRead(frameAdapter.cli, result);
+    console.log(JSON.stringify(framed === undefined ? result : { ...(result as Record<string, unknown>), framed }));
     const record = result as { ok?: unknown; error?: unknown };
     if (record.error !== undefined) return 2;
     return record.ok === false ? 1 : 0;
