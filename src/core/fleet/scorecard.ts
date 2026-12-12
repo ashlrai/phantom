@@ -77,6 +77,7 @@ import type { DecisionEntry, Proposal } from '../types.js';
 import {
   appendScorecardSnapshot,
   readScorecardHistory,
+  type ScorecardHistorySourceQuality,
   type ScorecardSnapshotRecord,
 } from './scorecard-history.js';
 
@@ -910,6 +911,20 @@ export interface ScorecardSnapshotIfDueResult {
   state: ScorecardSnapshotState;
   /** Windows whose append returned false; present only on 'append-failed'. */
   failedWindows?: ScorecardWindow[];
+  /**
+   * The scorecard-history read's own source quality behind the pass —
+   * the throttle check's evidence state (sourceState/complete/
+   * stopReasons plus the bounded-scan counters), minus the records
+   * themselves. Present on every return whose read completed
+   * ('unsupported', 'fresh', 'append-failed', 'wrote'); absent on
+   * 'error', where the pass measured nothing trustworthy. A
+   * 'degraded' or incomplete read means the freshness verdict and any
+   * append ran on partial history — a caller journaling the pass
+   * should not read the row as clean evidence.
+   */
+  history?: ScorecardHistorySourceQuality;
+  /** Failure text when state is 'error'; absent otherwise. */
+  error?: string;
 }
 
 /**
@@ -931,8 +946,9 @@ export function snapshotScorecardIfDue(opts: { nowMs?: number } = {}): Scorecard
   try {
     const nowMs = opts.nowMs ?? Date.now();
     const last = readScorecardHistory({ limit: 2 });
+    const { records: _records, ...history } = last;
     if (last.stopReasons.includes('unsupported-platform')) {
-      return { wrote: false, state: 'unsupported' };
+      return { wrote: false, state: 'unsupported', history };
     }
     const recentWindows = new Set(
       last.records
@@ -943,7 +959,7 @@ export function snapshotScorecardIfDue(opts: { nowMs?: number } = {}): Scorecard
         .map((record) => record.window),
     );
     if (recentWindows.has('7d') && recentWindows.has('30d')) {
-      return { wrote: false, state: 'fresh' };
+      return { wrote: false, state: 'fresh', history };
     }
     const ts = new Date(nowMs).toISOString();
     let complete = true;
@@ -955,10 +971,10 @@ export function snapshotScorecardIfDue(opts: { nowMs?: number } = {}): Scorecard
         failedWindows.push(window);
       }
     }
-    if (!complete) return { wrote: false, state: 'append-failed', failedWindows };
-    return { wrote: true, state: 'wrote' };
-  } catch {
-    return { wrote: false, state: 'error' };
+    if (!complete) return { wrote: false, state: 'append-failed', failedWindows, history };
+    return { wrote: true, state: 'wrote', history };
+  } catch (err) {
+    return { wrote: false, state: 'error', error: err instanceof Error ? err.message : String(err) };
   }
 }
 

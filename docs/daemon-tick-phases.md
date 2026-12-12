@@ -595,7 +595,25 @@ persistence), `append-failed` (a due append returned false, with the
 failed window(s)) or `error` — and the job settles it like the sibling
 syncs: `wrote` records ok, `fresh`/`unsupported` record skipped, and a
 refused or thrown pass records degraded with the state as `lastError`,
-so a dead persistence path no longer reads as a healthy `ok`.
+so a dead persistence path no longer reads as a healthy `ok`. The
+result also carries the history read's own source quality (`history`)
+and the catch's failure text (`error`), and every completed pass
+journals one bounded `{v:1, at, state, signals[], detail}` row to
+`metrics/improve-scorecard-snapshot.jsonl`
+(`src/core/improve/scorecard-snapshot-pass-journal.ts`) — healthy and
+designed-absence passes included, so the journal doubles as the pass's
+heartbeat — plus a `pass-error` row for a pass that threw before
+reporting. The row's signals are `pass-error` (state `error` or a
+thrown pass), `append-failed` (a due append refused for at least one
+window) and `src-history-degraded` (the throttle read behind the pass
+reported degraded or incomplete, so the freshness verdict and any
+append ran on partial history — `unsupported`'s degraded
+platform-boundary read stays silent by design);
+`scorecard-snapshot-pass-backlog.ts` folds recurring ones — three
+adverse rows across two UTC days, still seen inside the last day, no
+clean pass since — into `improve discover`. There is no stall item:
+the job launches only while self-improvement is armed on the cadence,
+so silence is a designed absence.
 An `eval-prs-export` off-tick job refreshes
 `<runs>/metrics/eval-prs.json` — the gh-shaped merged-PR export
 dispatchd's eval-report probe feeds `phm fleet eval-report --prs` and,

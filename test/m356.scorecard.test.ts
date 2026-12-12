@@ -1031,14 +1031,14 @@ describe.skipIf(process.platform === 'win32')('scorecard-history POSIX persisten
       window: '7d',
       scorecard: computeFleetScorecard('7d'),
     })).toBe(false);
-    expect(snapshotScorecardIfDue({ nowMs })).toEqual({
+    expect(snapshotScorecardIfDue({ nowMs })).toMatchObject({
       wrote: false,
       state: 'append-failed',
       failedWindows: ['7d', '30d'],
     });
 
     setScorecardHistoryTestHooksForTests(undefined);
-    expect(snapshotScorecardIfDue({ nowMs })).toEqual({ wrote: true, state: 'wrote' });
+    expect(snapshotScorecardIfDue({ nowMs })).toMatchObject({ wrote: true, state: 'wrote' });
   });
 
   it('fails before append mutation when the directory durability barrier fails', async () => {
@@ -1122,7 +1122,7 @@ it.skipIf(process.platform !== 'win32')(
       stopReasons: ['unsupported-platform'],
     });
     const { snapshotScorecardIfDue } = await import('../src/core/fleet/scorecard.js');
-    expect(snapshotScorecardIfDue()).toEqual({ wrote: false, state: 'unsupported' });
+    expect(snapshotScorecardIfDue()).toMatchObject({ wrote: false, state: 'unsupported' });
     expect(fs.existsSync(scorecardHistoryDir())).toBe(false);
   },
 );
@@ -1138,17 +1138,20 @@ describe.skipIf(process.platform === 'win32')('snapshotScorecardIfDue', () => {
 
     const t0 = Date.now();
     const first = snapshotScorecardIfDue({ nowMs: t0 });
-    expect(first).toEqual({ wrote: true, state: 'wrote' });
+    expect(first).toMatchObject({ wrote: true, state: 'wrote' });
+    // First run: no history journal exists yet — the designed absence.
+    expect(first.history?.sourceState).toBe('missing');
     const afterFirst = readScorecardHistory({});
     expect(afterFirst.records.length).toBe(2); // one per window (7d + 30d)
 
     const second = snapshotScorecardIfDue({ nowMs: t0 + 1000 }); // 1s later — throttled
-    expect(second).toEqual({ wrote: false, state: 'fresh' });
+    expect(second).toMatchObject({ wrote: false, state: 'fresh' });
+    expect(second.history?.sourceState).toBe('healthy');
     const afterSecond = readScorecardHistory({});
     expect(afterSecond.records.length).toBe(2);
 
     const third = snapshotScorecardIfDue({ nowMs: t0 + 25 * 60 * 60 * 1000 }); // 25h later — due
-    expect(third).toEqual({ wrote: true, state: 'wrote' });
+    expect(third).toMatchObject({ wrote: true, state: 'wrote' });
     const afterThird = readScorecardHistory({});
     expect(afterThird.records.length).toBe(4);
   });
@@ -1161,11 +1164,12 @@ describe.skipIf(process.platform === 'win32')('snapshotScorecardIfDue', () => {
     });
 
     const result = snapshotScorecardIfDue({ nowMs: Date.now() });
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       wrote: false,
       state: 'append-failed',
       failedWindows: ['7d', '30d'],
     });
+    expect(result.history).toBeDefined();
     setScorecardHistoryTestHooksForTests(undefined);
   });
 
@@ -1173,10 +1177,10 @@ describe.skipIf(process.platform === 'win32')('snapshotScorecardIfDue', () => {
     const { snapshotScorecardIfDue } = await import('../src/core/fleet/scorecard.js');
     // An unparseable nowMs makes the snapshot timestamp conversion throw
     // inside the try — the defensive catch reports 'error', never throws.
-    expect(snapshotScorecardIfDue({ nowMs: Number.NaN })).toEqual({
-      wrote: false,
-      state: 'error',
-    });
+    const failed = snapshotScorecardIfDue({ nowMs: Number.NaN });
+    expect(failed).toMatchObject({ wrote: false, state: 'error' });
+    expect(typeof failed.error).toBe('string');
+    expect(failed.history).toBeUndefined();
   });
 });
 
