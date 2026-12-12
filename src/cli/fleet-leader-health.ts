@@ -81,7 +81,14 @@ export async function cmdFleetLeaderHealth(args: string[], opts: FleetLeaderHeal
     console.log(usage);
     return 0;
   }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) return 2;
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    // --json can sit after the flag that fails, so the usage refusal reads it
+    // off raw argv — the same rule the unfed/lane-starve report family
+    // follows. The report envelope is the one the sibling read reports emit.
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.leader-health.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage);
+    return 2;
+  }
   const report = await readFleetLeaderHealth(opts);
   console.log(args.includes('--json') ? JSON.stringify(report) :
     `Leader failures in a row: ${report.consecutiveFailures ?? 'unknown'}\nHours since last success: ${report.hoursSinceLastSuccess ?? 'unknown'}\nLast bet: ${report.lastBetAt ?? 'unknown'}\nCause: ${report.cause ?? 'unknown'}`);

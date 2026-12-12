@@ -57,6 +57,21 @@ describe('ashlr fleet leader', () => {
     expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ schema: 'fleet.leader.v1', readOnly: true });
     expect(await cmdFleetLeader(['--bad'], options)).toBe(2);
     expect(error).toHaveBeenCalled();
+    // --json usage refusals answer with the report envelope on stdout —
+    // --json can sit after the flag that fails, so it is read off raw argv.
+    for (const args of [['--bad', '--json'], ['--json', '--json'], ['--json', 'extra']]) {
+      log.mockClear(); error.mockClear();
+      expect(await cmdFleetLeader(args, options)).toBe(2);
+      expect(JSON.parse(log.mock.calls[0]![0] as string)).toEqual({
+        schema: 'fleet.leader.v1', readOnly: true, error: 'Usage: ashlr fleet leader [--json]',
+      });
+      expect(String(error.mock.calls[0]![0])).toContain('Usage: ashlr fleet leader');
+    }
+    // Text mode keeps the refusal on stderr and prints nothing to stdout.
+    log.mockClear(); error.mockClear();
+    expect(await cmdFleetLeader(['--bad'], options)).toBe(2);
+    expect(log).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalled();
     expect(await cmdFleetLeader(['--json'], { readEvents: async () => { throw new Error('private'); } })).toBe(2);
     expect(log.mock.calls.at(-1)![0]).not.toContain('private');
     expect(await cmdFleetLeader([], { readEvents: async () => '2026-99-99 00:00:00 OPUS-LEADER rc=0' })).toBe(2);

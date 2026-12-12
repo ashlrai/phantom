@@ -45,6 +45,7 @@ describe('fleet leader-health', () => {
   });
   it('prints unknown in plain words and handles help and bad arguments without reading', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     const readEvents = vi.fn(async () => null);
     expect(await cmdFleetLeaderHealth([], { readEvents })).toBe(0);
     expect(log.mock.calls[0]![0]).toContain('Leader failures in a row: unknown');
@@ -52,6 +53,21 @@ describe('fleet leader-health', () => {
     expect(await cmdFleetLeaderHealth(['--help'], { readEvents })).toBe(0);
     expect(await cmdFleetLeaderHealth(['--bad'], { readEvents })).toBe(2);
     expect(await cmdFleetLeaderHealth(['--json', '--json'], { readEvents })).toBe(2);
+    // --json usage refusals answer with the report envelope on stdout —
+    // --json can sit after the flag that fails, so it is read off raw argv.
+    for (const args of [['--bad', '--json'], ['--json', '--json'], ['--json', 'extra']]) {
+      log.mockClear(); err.mockClear();
+      expect(await cmdFleetLeaderHealth(args, { readEvents })).toBe(2);
+      expect(JSON.parse(log.mock.calls[0]![0] as string)).toEqual({
+        schema: 'fleet.leader-health.v1', readOnly: true, error: 'Usage: ashlr fleet leader-health [--json]',
+      });
+      expect(String(err.mock.calls[0]![0])).toContain('Usage: ashlr fleet leader-health');
+    }
+    // Text mode keeps the refusal on stderr and prints nothing to stdout.
+    log.mockClear(); err.mockClear();
+    expect(await cmdFleetLeaderHealth(['--bad'], { readEvents })).toBe(2);
+    expect(log).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalled();
     expect(readEvents).not.toHaveBeenCalled();
   });
   it('is available through the generated fleet registry', async () => {
