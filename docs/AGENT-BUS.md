@@ -2659,7 +2659,7 @@ otherwise — `capped` included, since the budget stop is not the proven dry
 well. Claims still coordinate scope only — holding one never permits
 a merge, a push, or spending.
 
-**Per-agent work view.** `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--key <claimKey>] [--repo <owner/name>] [--diverged] [--no-seats] [--frame <cli>]` is the read-only
+**Per-agent work view.** `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--key <claimKey>] [--repo <owner/name>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>] [--provider <p>] [--tier <fast|mid|work|frontier>] [--diverged] [--no-seats] [--frame <cli>]` is the read-only
 digest that answers "what is pending for this agent" in one call: the live
 coordination claims it holds under any of its labels (with the
 announced jobs each claim's keys block — the reverse of `work feed --claims`,
@@ -3678,8 +3678,11 @@ projection is authoritative — a non-ok feed cannot prove coverage so every
 owned non-terminal row lists rather than none, and an unreadable
 coordination table reports the section `unavailable`, never an empty
 list. `--job`, `--contains` (the same fields `work statuses --contains`
-searches), `--since`/`--before` and `--from`/`--exclude-from` narrow it,
-and `--result`/`--diverged` join the same retained `work.result`
+searches), `--since`/`--before`, `--from`/`--exclude-from`, `--status`
+and `--provider` narrow it — the last two the same `row.status`/
+`row.provider` equalities `agents bus work statuses --status`/`--provider`
+apply, while `--tier` leaves the section whole since the registry row
+keeps no dispatch spec — and `--result`/`--diverged` join the same retained `work.result`
 citations `agents bus work statuses --result`/`--diverged` answers from
 — one `busWorkResultCitationIndex` over the digest's own tolerant bus
 scan, run lazily only when either filter is given, so "which
@@ -4329,7 +4332,63 @@ unavailable repo source degrading only that section — and
 fleet-wide context sections every filter leaves alone; a repo nothing
 on the bus carries is an honest empty match, every count stays the
 filtered total, the result echoes `repo` in JSON and the human header
-prints it. `--diverged`
+prints it. `--status` narrows the digest's three job-derived sections to
+the feed-job and registry rows whose recorded work status is that one
+`WORK_STATUSES` member — the same closed enum `work feed --status`,
+`work statuses --status`, `claim list --status`, `work claims --status`
+and `claim-next`'s feed-job join validate, a value outside it a usage
+error here and an `invalid-status` result inside the core read — so
+"which of my pending jobs sit in this state" is one filtered digest:
+`jobs` keeps only open-status feed jobs anyway (`queued`/`rescheduled`),
+so a status outside those two answers an honest empty jobs list — the
+claimable view never lists a running job — `announced` keeps the
+agent's own non-terminal announcements recording it (`queued`,
+`rescheduled`, `running`, `idle`, `blocked` or `failed`; `done`/
+`terminated` drop off the section by design, so `--status done` answers
+an honest empty announced list) and `statuses` keeps the durable
+registry rows recording it — the same `row.status` field `work
+statuses --status` matches, the section's own non-terminal bound
+meaning a terminal status answers an honest empty list there too —
+while `claims` are coordination leases, `next`/`handoffs`/`mailbox`/
+`contextReplies` are envelope-level reads, and `board`, the thread
+sections, `sessions`, `forum`, `peers`, `peerDispatch`, `trail`,
+`agentSessions`, `orgOutbox`, `sendGate`, `busMirror`, `claimDrift`,
+`workBoard`, `subagents` and `channels` carry no work-status field the
+digest can prove, so those stay unfiltered, the same "unknown stays
+unfiltered" rule every section-scoped filter follows; every count stays
+the filtered total, the result echoes `jobStatus` in JSON (`status` is
+the result's own discriminant, so the echo takes the `jobStatus` name
+the sibling parsers use for the `--status` value) and the human header
+prints `status=`. `--provider <p>` narrows the same three sections to
+the feed-job and registry rows announced for or recorded under that one
+`PROVIDERS` member — the provider the `work.post` announcement declared
+for the dispatch, the same closed enum and `job.provider`/`row.provider`
+equality `work feed --provider`, `work statuses --provider`, `claim
+list --provider`, `work claims --provider` and `claim-next --provider`
+apply, a value outside it a usage error here and an `invalid-provider`
+result inside the core read — so "which of my pending jobs target this
+provider" is one filtered digest: `jobs`/`announced` keep feed jobs
+whose announced provider equals it and `statuses` keeps registry rows
+whose recorded provider equals it, the same three sections `--status`
+scopes — while every other section's projection carries no provider
+field the digest can prove and stays unfiltered; every count stays the
+filtered total, the result echoes `provider` in JSON and the human
+header prints it. `--tier <fast|mid|work|frontier>` narrows `jobs` and
+`announced` to the feed jobs whose `work.post` announcement declared
+that one `WORK_TIERS` dispatch tier — the same closed enum and
+`dispatch.tier` equality `work feed --tier`, `work statuses --tier`,
+`claim list --tier`, `work claims --tier` and `claim-next --tier`
+apply, a value outside it a usage error here and an `invalid-tier`
+result inside the core read, a job announcing no dispatch spec
+declaring no tier and never matching — so "which of my pending jobs run
+at this tier" is one filtered digest: `statuses` stays whole under
+`--tier` the same way it does under `--priority`/`--channel`/`--topic`
+— the durable registry row records status, provider, repo and claim
+keys but not the announcement's dispatch spec — and every other
+section's projection likewise carries no dispatch tier the digest can
+prove, so those stay unfiltered; every count stays the filtered total,
+the result echoes `tier` in JSON and the human header prints it.
+`--diverged`
 narrows the digest to the same verdict the item marker reports —
 "which feed jobs already answered but were never reconciled into a
 status" — under the identical `busWorkJobDivergedResult` rule `work
@@ -4362,7 +4421,7 @@ read, 2 on an invalid agent ref. `fleet_agent_work` (the isolated fleet
 MCP tool) and `ashlr_agent_bus_work` (the native `phm mcp` gateway, read)
 serve the same `readBusWorkMineWithSeats` projection off one shared
 parser — `agent`
-required, `job`/`since`/`before`/`contains`/`priority`/`channel`/`topic`/`from`/`excludeFrom`/`with`/`id`/`inReplyTo`/`bodyKind`/`result`/`thread`/`key`/`repo`/`diverged`/`seats` the same
+required, `job`/`since`/`before`/`contains`/`priority`/`channel`/`topic`/`from`/`excludeFrom`/`with`/`id`/`inReplyTo`/`bodyKind`/`result`/`thread`/`key`/`repo`/`status`/`provider`/`tier`/`diverged`/`seats` the same
 filters — under the same
 validation, so an MCP-connected agent reads its whole pending digest
 on either surface without shelling out to `phm`; it accepts no caller root or path and
