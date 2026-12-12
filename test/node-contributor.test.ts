@@ -527,8 +527,11 @@ describe('node contributor verbs while the broker is absent', () => {
     expect(out).toContain('old-box');
     expect(out).toContain('session 3 expired');
     // Several records each carry their own session number, so the clause
-    // gives the flag form rather than one stale exact command.
-    expect(out).toContain('phm node leave --node <id> --session <n>');
+    // names each record's exact retire command — the same spelling the
+    // row's `leave` field carries in --json — not a template to fill in.
+    expect(out).toContain('phm node leave --node mini-8gb --session 7');
+    expect(out).toContain('phm node leave --node old-box --session 3');
+    expect(out).not.toContain('--node <id>');
     expect(out).toContain('docs/add-a-computer.md');
   });
 
@@ -685,15 +688,18 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     ]));
     expect(out).toEqual([
       { nodeId: 'alpha', owners: ['solo'], lanes: ['gh'], session: 5, sessionLive: false, routingLive: false, openJobs: 0, running: 0, phmVersion: '0.0.1',
-        recovery: 'phm node join --node alpha --owner solo --caps gh --watch' },
-      { nodeId: 'zeta', owners: ['team'], lanes: ['build'], session: 2, sessionLive: true, routingLive: true, openJobs: 0, running: 0, usage: 100, phmVersion: '1.2.3' },
+        recovery: 'phm node join --node alpha --owner solo --caps gh --watch',
+        leave: 'phm node leave --node alpha --session 5' },
+      { nodeId: 'zeta', owners: ['team'], lanes: ['build'], session: 2, sessionLive: true, routingLive: true, openJobs: 0, running: 0, usage: 100, phmVersion: '1.2.3',
+        leave: 'phm node leave --node zeta --session 2' },
     ]);
   });
 
   it('defaults missing owners and caps to empty lists and an empty store to no rows', () => {
     const bare = contributorLocalNodes(state([{ nodeId: 'n1', session: 1, heartbeatAt: 0, expiresAt: 10 }]));
     expect(bare).toEqual([{ nodeId: 'n1', owners: [], lanes: [], session: 1, sessionLive: false, routingLive: false, openJobs: 0, running: 0,
-      recovery: 'phm node join --node n1 --owner <scope> --watch' }]);
+      recovery: 'phm node join --node n1 --owner <scope> --watch',
+      leave: 'phm node leave --node n1 --session 1' }]);
     expect(contributorLocalNodes(state([]))).toEqual([]);
   });
 
@@ -706,9 +712,11 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
       { nodeId: 'fresh', session: 9, heartbeatAt: 399_000, expiresAt: 500_000, owners: ['mason'] },
     ], 400_000));
     expect(out).toEqual([
-      { nodeId: 'fresh', owners: ['mason'], lanes: [], session: 9, sessionLive: true, routingLive: true, openJobs: 0, running: 0 },
+      { nodeId: 'fresh', owners: ['mason'], lanes: [], session: 9, sessionLive: true, routingLive: true, openJobs: 0, running: 0,
+        leave: 'phm node leave --node fresh --session 9' },
       { nodeId: 'renew-only', owners: ['mason'], lanes: [], session: 4, sessionLive: true, routingLive: false, openJobs: 0, running: 0,
-        recovery: 'phm node beat --node renew-only --session 4 --watch' },
+        recovery: 'phm node beat --node renew-only --session 4 --watch',
+        leave: 'phm node leave --node renew-only --session 4' },
     ]);
   });
 
@@ -736,6 +744,10 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
       recovery: 'phm node beat --node stale-box --session 7 --watch',
     });
     expect(out.find(n => n.nodeId === 'live-box')).not.toHaveProperty('recovery');
+    // leave is unconditional, unlike recovery: every record can be retired,
+    // routing-live or not, so the command rides every row.
+    expect(out.find(n => n.nodeId === 'live-box')).toMatchObject({
+      leave: 'phm node leave --node live-box --session 9' });
   });
 
   it('never pins a measured slot sample into the recovery rejoin', () => {
@@ -776,9 +788,11 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     ]));
     expect(out).toEqual([
       { nodeId: 'clear-box', owners: ['mason'], lanes: [], session: 8, sessionLive: true, routingLive: true,
-        openJobs: 0, running: 0, slots: 2, auth: 'ok', held: null },
+        openJobs: 0, running: 0, slots: 2, auth: 'ok', held: null,
+        leave: 'phm node leave --node clear-box --session 8' },
       { nodeId: 'held-box', owners: ['mason'], lanes: ['build', 'gh'], session: 3, sessionLive: true, routingLive: true,
-        openJobs: 0, running: 0, slots: 0, auth: 'missing', held: 'memory-pressure' },
+        openJobs: 0, running: 0, slots: 0, auth: 'missing', held: 'memory-pressure',
+        leave: 'phm node leave --node held-box --session 3' },
     ]);
   });
 
@@ -803,11 +817,14 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     ]));
     expect(out).toEqual([
       { nodeId: 'bounded-clear', owners: ['mason'], lanes: [], session: 8, sessionLive: true, routingLive: true,
-        openJobs: 0, running: 0, slots: 2, slotsBound: 4, held: null },
+        openJobs: 0, running: 0, slots: 2, slotsBound: 4, held: null,
+        leave: 'phm node leave --node bounded-clear --session 8' },
       { nodeId: 'bounded-held', owners: ['mason'], lanes: ['build'], session: 3, sessionLive: true, routingLive: true,
-        openJobs: 0, running: 0, slots: 0, slotsBound: 4, held: 'memory-pressure' },
+        openJobs: 0, running: 0, slots: 0, slotsBound: 4, held: 'memory-pressure',
+        leave: 'phm node leave --node bounded-held --session 3' },
       { nodeId: 'unbounded', owners: ['mason'], lanes: [], session: 9, sessionLive: true, routingLive: true,
-        openJobs: 0, running: 0, slots: 6, held: null },
+        openJobs: 0, running: 0, slots: 6, held: null,
+        leave: 'phm node leave --node unbounded --session 9' },
     ]);
   });
 

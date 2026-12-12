@@ -186,6 +186,8 @@ describe('phm node contributor status reads the local registry', () => {
       // slots is the effective bound the hold zeroed; slotsBound keeps the
       // durable --slots 2 the join advertised — the pair NodeView carries.
       openJobs: 2, running: 0, slots: 0, slotsBound: 2, auth: 'ok', held: 'memory-pressure',
+      // Every record can be left, so the retire command rides the row too.
+      leave: `phm node leave --node mini-8gb --session ${session!.session}`,
     }]);
   });
 
@@ -270,15 +272,19 @@ describe('phm node contributor status reads the local registry', () => {
   it('lists an expired node as sessionLive:false rather than hiding it', async () => {
     // A join stamped at clock 0 expires 30 s later; the status read runs on the
     // real clock, so the record is present but its session is dead.
-    new DriveNodes(new LocalNodesStore(nodesDir()), { now: () => 0 })
+    const joined = new DriveNodes(new LocalNodesStore(nodesDir()), { now: () => 0 })
       .join('old-box', { owners: ['mason'], caps: ['build'] });
+    expect(joined).not.toBeNull();
     const { out } = await statusJson();
     expect(out['localNodes']).toEqual([
       { nodeId: 'old-box', owners: ['mason'], lanes: ['build'], session: expect.any(Number),
         sessionLive: false, routingLive: false, openJobs: 0, running: 0,
         // The expired session names the profile-restoring rejoin — the same
         // keep-alive join hint `phm node status` prints for the dead record.
-        recovery: 'phm node join --node old-box --owner mason --caps build --watch' },
+        recovery: 'phm node join --node old-box --owner mason --caps build --watch',
+        // And the retire command that clears the dead record — leave matches
+        // it without a liveness check.
+        leave: `phm node leave --node old-box --session ${joined!.session}` },
     ]);
   });
 
