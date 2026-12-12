@@ -1025,7 +1025,7 @@ export function agentDocsText(): string {
   lines.push('(`phm agents bus show <id>`/`fleet_bus_show`) over MCP; read-only, the');
   lines.push('citation resolver every other bus read points at.');
   lines.push('Agent bus wakes: ashlr_agent_bus_wakes — the wake-hint read');
-  lines.push('(`phm agents bus wakes`/`fleet_agent_wakes`) over MCP; read-only, the');
+  lines.push('(`phm agents bus wakes`/`phm fleet wakes`/`fleet_agent_wakes`) over MCP; read-only, the');
   lines.push('same filters and honest counts.');
   lines.push('Agent bus group: ashlr_agent_bus_group — the ad-hoc');
   lines.push('`group:<room>:<topic>` room transcript (`phm comms bus group read`/');

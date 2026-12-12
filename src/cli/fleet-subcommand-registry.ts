@@ -518,6 +518,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'vitals': () => import('./fleet-vitals.js'),
   'wait-jobs': () => import('./fleet-wait-jobs.js'),
   'waiting': () => import('./fleet-waiting.js'),
+  'wakes': () => import('./fleet-wakes.js'),
   'waste': () => import('./fleet-waste.js'),
   'waste-incident': () => import('./fleet-waste-incident.js'),
   'waste-risk': () => import('./fleet-waste-risk.js'),

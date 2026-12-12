@@ -1774,6 +1774,24 @@ export function busInboxJobMarker(job: BusEnvelopeLookupJob): string {
   return `job=${job.jobId}:${job.feed}`;
 }
 
+/**
+ * The human lines every wake-hint page renders — the truncated-queue notice,
+ * one line per hint and the damaged-row notice — shared by `phm agents bus
+ * wakes` and `phm fleet wakes` so the two spellings can never disagree on a
+ * row's text. Each hint line is `<at> <id> <from> -> <to>` plus the same
+ * claim-holder and resolved-referent suffixes the reads annotate, and an
+ * empty page returns no lines: the caller prints its own "no wakes" state.
+ * Only ok pages carry rows; a refused page never reaches this renderer.
+ */
+export function formatBusWakes(page: { wakes: readonly AgentWakeRow[]; matched: number;
+  truncated: boolean; skipped?: number }): string[] {
+  return [
+    ...(page.truncated ? [`${page.matched} wake hint(s) matched; the bounded queue tail is truncated — showing the newest ${page.wakes.length}`] : []),
+    ...page.wakes.map(w => `${w.at} ${w.id} ${w.from} -> ${w.to}` + agentWakeClaimHolderSuffix(w) + agentWakeMessageSuffix(w)),
+    ...((page.skipped ?? 0) > 0 ? [`Skipped ${page.skipped} damaged wake-queue row${page.skipped === 1 ? '' : 's'}.`] : []),
+  ];
+}
+
 /** A ref that resolves to no identity may still name a routing label: wake
  *  `to` values are the literal labels hints were queued under — the
  *  claim-holder fan-out writes the raw coordination owner label, which need
