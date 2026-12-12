@@ -7,9 +7,10 @@ import { readPeerFleet } from '../core/agentnet/mesh-read.js';
 import { parseBusWorkFeedQuery, type BusWorkFeedQueryInput } from '../core/agents/bus-work-feed-query.js';
 import { BUS_WORK_FEED_LIMIT_MAX, formatBusWorkFeed } from '../core/agents/bus-work-feed-read.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
-import { frameBusWorkFeed, framePeerMail } from '../core/agents/bus-cli-adapters.js';
+import { frameAgentMesh, frameBusWorkFeed, framePeerMail } from '../core/agents/bus-cli-adapters.js';
+import { formatAgentMeshLines } from '../core/agents/mesh.js';
 import { PROVIDERS, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS } from '../core/agents/bus-v2-schema.js';
-const usage = `phm agentnet peers mesh [--json]
+const usage = `phm agentnet peers mesh [--frame <cli>] [--json]
 phm agentnet peers work-feed [--claims] [--open] [--claimable] [--diverged] [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <${PROVIDERS.join('|')}>] [--priority P0..P3] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--holder <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>] [--json]
 phm agentnet peers list [--json]
 phm agentnet peers whoami [--json]
@@ -187,11 +188,24 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
       result = await consumePeerWork(session,
         { apply, after, ...(Object.keys(filters).length ? { filters } : {}) }, options);
     }
+    else if (group === 'peers' && verb === 'mesh') {
+      // mesh stays filterless — the same agent-mesh.v1 read agents mesh
+      // status serves — but --frame joins read/work-feed: a row's currentTask
+      // is published observation text, so the peer page attaches the same
+      // bounded AGENT BUS MESH block agents mesh status --frame produces as
+      // framed. A read that cannot complete holds no observation fields to
+      // mark and answers its own status, exactly like the local read.
+      if (positional.length !== 2 || apply || replyTo !== undefined || threadId !== undefined ||
+          after !== undefined || hasReadFilters || hasFeedFlags || readMatched) { console.error(usage); return 2; }
+      const cli = frame === undefined ? undefined : frameCli(frame);
+      if (frame !== undefined && cli === undefined) { console.error(usage); return 2; }
+      const mesh = readPeerFleet('mesh', session, options);
+      result = cli !== undefined && mesh.status === 'ok' && 'agents' in mesh
+        ? { ...mesh, framed: frameAgentMesh(cli, formatAgentMeshLines(mesh)) }
+        : mesh;
+    }
     else if (hasReadFilters || hasFeedFlags || hasFrame || readMatched) return 2;
     else if (after !== undefined) return 2;
-    else if (group === 'peers' && verb === 'mesh' && positional.length === 2 && !apply && !replyTo && !threadId) {
-      result = readPeerFleet('mesh', session, options);
-    }
     else if (group === 'peers' && verb === 'post' && positional.length === 4 && !apply && !replyTo && !threadId) {
       if (kind!.length > 8000) return 2;
       const body = JSON.parse(kind!);

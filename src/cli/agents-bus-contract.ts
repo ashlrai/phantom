@@ -121,7 +121,7 @@ export async function runAgentsCli(
     return result.source === 'unavailable' ? 1 : 0;
   }
   if (rest.length === 2 && rest[0] === 'mesh' && rest[1] === 'status') {
-    const { readAgentMesh } = await import('../core/agents/mesh.js');
+    const { readAgentMesh, formatAgentMeshLines } = await import('../core/agents/mesh.js');
     const result = readAgentMesh({ root });
     // A read that cannot complete answers its own status rather than framing,
     // since it holds no observation fields to mark.
@@ -129,11 +129,7 @@ export async function runAgentsCli(
       out(json ? JSON.stringify(result) : 'Mesh unavailable: ' + result.status);
       return 1;
     }
-    const shown = result.agents.map(row =>
-      [row.address, row.lane, row.status, row.lastSeen === null ? 'unknown' : new Date(row.lastSeen).toISOString(),
-        row.currentTask ?? '-'].join('  '));
-    const lines = [...(shown.length ? shown : ['No known agents.']),
-      ...(result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : [])];
+    const lines = formatAgentMeshLines(result);
     if (frame !== undefined) {
       const framed = frameAgentMesh(frame as BusCli, lines);
       out(json ? JSON.stringify({ ...result, framed }) : framed);

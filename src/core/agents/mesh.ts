@@ -62,6 +62,22 @@ export function readAgentMesh(options: BusInboxOptions = {}) {
     agents: [...agents.values()].sort((a, b) => a.agent.localeCompare(b.agent)) };
 }
 
+/**
+ * The line format `agents mesh status` prints and every `--frame` marks:
+ * one row per known identity — direct address, lane, status, last-seen and
+ * the current-task observation or `-` — or the honest `No known agents.`
+ * empty line, plus the tolerant scan's verified `Skipped … damaged bus
+ * records` tail. Shared so the local read and the authenticated
+ * `peers mesh` frame can never disagree about what a row looks like.
+ */
+export function formatAgentMeshLines(result: { agents: readonly MeshAgent[]; skipped: number }): string[] {
+  const shown = result.agents.map(row =>
+    [row.address, row.lane, row.status, row.lastSeen === null ? 'unknown' : new Date(row.lastSeen).toISOString(),
+      row.currentTask ?? '-'].join('  '));
+  return [...(shown.length ? shown : ['No known agents.']),
+    ...(result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : [])];
+}
+
 /** One id per observation/minute makes repeated samples idempotent. */
 export function publishMeshObservation(input: MeshObservation, options: BusInboxOptions = {}) {
   const blocked = localWriteGate();

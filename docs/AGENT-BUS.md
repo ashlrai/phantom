@@ -5066,12 +5066,16 @@ work-feed surface serves — `--claims`, `--open`, `--claimable`, `--diverged`,
 validated through the shared `parseBusWorkFeedQuery` contract, so a remote
 peer's filtered feed reads exactly what `phm fleet work-feed` would; `peers
 mesh` stays unfiltered and every other verb refuses the feed flags.
-`peers read --frame <cli>` and `peers work-feed --frame <cli>` attach the
+`peers read --frame <cli>`, `peers work-feed --frame <cli>` and
+`peers mesh --frame <cli>` attach the
 bounded untrusted blocks every bus read frames — admitted peer mail under
 its own BEGIN/END UNTRUSTED AGENTNET PEER MAIL markers, the feed under the
-shared WORK FEED markers — as `framed` on the JSON page, since every
-admitted row was written on another machine by another agent; `peers mesh`
-takes no frame. Private
+shared WORK FEED markers, the mesh under the shared AGENT BUS MESH markers
+`agents mesh status --frame` produces for the identical projection —
+as `framed` on the JSON page, since every
+admitted row was written on another machine by another agent and every
+mesh row's `currentTask` is published observation text; a mesh read that
+cannot complete frames nothing. Private
 inboxes keep their recipient checks. Routine local DMs use
 `phm agents bus dm --to <handle> --text <text>`; transport and send gates still apply.
 Repeatable `--ref <ref>` on `dm`, `post` and `channel post` records v2 `refs` on the

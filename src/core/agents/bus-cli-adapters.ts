@@ -1524,7 +1524,8 @@ export function frameAgentRoster(cli: BusCli, lines: readonly string[]): string 
 
 /**
  * The same bounded untrusted-data block `frameBusInbox` produces, rendered
- * for `ashlr agents mesh status --frame <cli>` — the flat agent mesh, the
+ * for `ashlr agents mesh status --frame <cli>` and `phm agentnet peers
+ * mesh --frame <cli>` — the flat agent mesh, the
  * observation read an agent takes before it addresses or waits on anyone.
  * Every row's `currentTask` is published observation text: CLI claim keys
  * agents chose, iMessage teammate job ids and desktop window titles — the
