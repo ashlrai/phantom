@@ -429,7 +429,29 @@ scrubbed lines the plain read prints so the block and the text output
 can never disagree, with `--json` carrying it as `framed` beside the
 full report on both surfaces and a missing or unreadable store framing
 its `Agent message links unknown.` verdict rather than an invented link
-list. The approval inbox reads carry the same
+list. The two fleet work-item state reads carry the same marking under
+their own marker families — both emit the one `classifyWorkItem`
+verdict contract but read different evidence, so a status block can
+never pass for an evidence-file state block:
+`ashlr fleet work-status <id> --frame <cli>` frames the live-store
+verdict line built from the durable bus inbox, work-claims table and
+Slack journal under BEGIN/END UNTRUSTED WORK ITEM STATUS markers —
+its `owner` routing label and `source` citations
+(`bus-reply:`, `bus-claim:`, `claim:`) are agent-authored data — while
+`ashlr fleet work-state --evidence <file> --frame <cli>` frames the
+per-item verdict rows under BEGIN/END UNTRUSTED WORK ITEM STATE
+markers, whose `id` and evidence fields are whatever the
+caller-supplied evidence file authored, a file agents produce from bus
+data. Each prints the same lines the plain read prints — the
+work-status verdict through `formatWorkItemStatusLine`, the work-state
+rows verbatim — so the block and the text output can never disagree;
+work-status frames its honest degraded verdict (missing stores named
+in `missing`, never an invented state) and work-state exits 2 on a
+file the strict schema refuses before any block prints. `--json`
+carries the block as `framed` beside the full result — work-state's
+bare results array wrapping as `items` beside `framed`, the plain
+`--json` array unchanged without a frame. The approval inbox reads
+carry the same
 marking under their own family: `phm inbox`/`phm inbox list --frame <cli>`
 and `phm inbox show <id> --frame <cli>` wrap the proposal rows and the
 full proposal card — agent-authored titles, summaries, diffs, results and
