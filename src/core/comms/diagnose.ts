@@ -5,7 +5,10 @@
  * evidence alone.
  *
  * The projection joins the same per-leg reads the CLI always ran —
- * transport/credential/poller from the comms config, the request ledger,
+ * transport/credential/poller from the comms config, the iMessage
+ * readiness leg (`buildDoctorReport`, the same read-only report `phm
+ * imessage doctor` serves, gated on a configured iMessage handle), the
+ * request ledger,
  * the local bus inbox, the local receiver inbox, the email-drop leg
  * (`diagnoseEmailDrop`), the owner-thread status, the teammate
  * reply-gap read, the Comms-role status (`commsStatus` — the agent that
@@ -26,7 +29,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfigReadOnlyStrict } from '../config.js';
 import { readTelegramHealth, telegramEnabled } from '../integrations/telegram.js';
-import { commsEnabled } from '../integrations/imessage.js';
+import { buildDoctorReport, commsEnabled, type DoctorCheck } from '../integrations/imessage.js';
 import { readCommsRequests } from './requests.js';
 import { inspectBusInbox } from '../fleet/bus-inbox.js';
 import { readInboxEntries } from '../fleet/mason-inbox.js';
@@ -70,6 +73,10 @@ export interface CommsDiagnoseAgentLeg {
   halted: boolean;
 }
 
+/** The `buildDoctorReport` read `phm imessage doctor` serves — the
+ * iMessage readiness leg's evidence source. */
+export type IMessageDoctorRead = Awaited<ReturnType<typeof buildDoctorReport>>;
+
 export interface CommsDiagnoseDeps {
   /** Email-drop runs root; default ~/.ashlr-runs (test seam). Also the
    * owner-thread root when `ownerStatus` is not injected — the thread's
@@ -89,6 +96,11 @@ export interface CommsDiagnoseDeps {
    * `commsRunsRoot(runsDir)` — the same store root `phm comms-agent
    * status` resolves (test seam). */
   commsAgentStatus?: (runsDir: string) => Promise<CommsAgentStatusRead>;
+  /** iMessage readiness reader; default `buildDoctorReport({ cfg })` —
+   * the same read-only report `phm imessage doctor` serves, run only when
+   * the resolved transport is iMessage and a handle is configured (test
+   * seam). */
+  imessageDoctor?: (cfg: AshlrConfig | null) => Promise<IMessageDoctorRead>;
 }
 
 export interface CommsDiagnoseResult {
@@ -201,6 +213,80 @@ function projectCommsAgentLeg(read: unknown): CommsDiagnoseAgentLeg | null {
   };
 }
 
+/** The iMessage readiness leg's one next step — the same read-only
+ * report `phm imessage doctor` prints, where the rollup keeps only the
+ * fixed-code verdict and never the check prose. */
+const IMESSAGE_DOCTOR_NEXT = 'phm imessage doctor --json';
+
+/**
+ * Per-doctor-check projection to the rollup's check ids and fixed-code
+ * reasons. The doctor report's `detail`/`fixHint` prose — app names,
+ * paths, allowlist counts — never crosses this boundary: only each
+ * check's verdict state maps, so the rollup can name WHICH readiness
+ * gate fails without carrying environment descriptions. `null` marks a
+ * doctor check with no readiness verdict to project (`responsible_binary`
+ * is info-only context). A doctor state outside the check's own
+ * vocabulary reports `unavailable` under the check's fallback reason —
+ * unknown stays unknown, never an invented pass or fail.
+ */
+const IMESSAGE_DOCTOR_CHECKS: Record<DoctorCheck['id'], {
+  id: string;
+  verdicts: Record<string, { state: CommsDiagnoseState; reason: string }>;
+  fallback: string;
+} | null> = {
+  config_handle: {
+    id: 'imessage-config',
+    verdicts: {
+      set: { state: 'ok', reason: 'imessage-handle-configured' },
+      not_set: { state: 'blocked', reason: 'imessage-handle-not-set' },
+      unavailable: { state: 'unavailable', reason: 'imessage-config-unreadable' },
+    },
+    fallback: 'imessage-config-unknown',
+  },
+  chat_db_readable: {
+    id: 'imessage-chat-db',
+    verdicts: {
+      ok: { state: 'ok', reason: 'imessage-chat-db-readable' },
+      blocked_full_disk_access: { state: 'blocked', reason: 'imessage-full-disk-access-required' },
+      missing: { state: 'blocked', reason: 'imessage-chat-db-missing' },
+    },
+    fallback: 'imessage-chat-db-unknown',
+  },
+  sqlite3_present: {
+    id: 'imessage-sqlite3',
+    verdicts: {
+      ok: { state: 'ok', reason: 'imessage-sqlite3-present' },
+      missing: { state: 'blocked', reason: 'imessage-sqlite3-missing' },
+    },
+    fallback: 'imessage-sqlite3-unknown',
+  },
+  automation_messages: {
+    id: 'imessage-automation',
+    verdicts: {
+      ok: { state: 'ok', reason: 'imessage-automation-authorized' },
+      blocked: { state: 'blocked', reason: 'imessage-automation-denied' },
+      error: { state: 'blocked', reason: 'imessage-automation-error' },
+      // No send attempted yet: the Automation/Messages permission is
+      // unproven, not failed — unavailable, never an all-clear.
+      unknown: { state: 'unavailable', reason: 'imessage-automation-unproven' },
+    },
+    fallback: 'imessage-automation-unknown',
+  },
+  responsible_binary: null,
+};
+
+/** Project one doctor read's checks to the rollup's fixed-code list. */
+function projectIMessageDoctorChecks(rows: readonly DoctorCheck[]): CommsDiagnoseCheck[] {
+  const out: CommsDiagnoseCheck[] = [];
+  for (const row of rows) {
+    const spec = IMESSAGE_DOCTOR_CHECKS[row.id];
+    if (spec == null) continue;
+    const verdict = spec.verdicts[row.state] ?? { state: 'unavailable' as const, reason: spec.fallback };
+    out.push({ id: spec.id, state: verdict.state, reason: verdict.reason, nextStep: IMESSAGE_DOCTOR_NEXT });
+  }
+  return out;
+}
+
 /**
  * One comms diagnose read — the identical projection `phm comms diagnose
  * --json` prints, so the CLI and `fleet_comms_diagnose` can never diverge.
@@ -214,8 +300,10 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
   let transport: 'telegram' | 'imessage' | 'unsupported' = 'unsupported';
   let enabled: boolean | null = null, configured: boolean | null = null;
   let credential: { present: boolean; source: 'config' | 'environment' | 'missing' } | null = null;
+  let loadedCfg: AshlrConfig | null = null;
   try {
     const cfg = (deps.cfg ?? loadConfigReadOnlyStrict)();
+    loadedCfg = cfg;
     transport = cfg.comms?.channel === 'telegram' ? 'telegram'
       : cfg.comms?.channel === undefined || cfg.comms.channel === 'imessage' ? 'imessage' : 'unsupported';
     enabled = cfg.comms?.enabled === true;
@@ -239,6 +327,33 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
     }
   } catch {
     add('configuration', 'unavailable', 'configuration-unreadable');
+  }
+  // iMessage readiness leg: when the resolved transport is iMessage and a
+  // handle is configured, the rollup joins the same read-only
+  // `buildDoctorReport` `phm imessage doctor` serves — chat.db readability
+  // (Full Disk Access), sqlite3 presence and the Automation/Messages
+  // permission last-send evidence — projected to fixed-code checks, so an
+  // agent asking "is comms healthy" no longer has to know to check a
+  // second surface for the one transport whose credential/poller legs
+  // stay unsupported. The gate is the configured handle, not the channel
+  // default: transport resolves 'imessage' for an absent comms.channel
+  // too, and an unconfigured install already reports transport-incomplete
+  // — spending the doctor read's subprocess probes on it would prove
+  // nothing new. A throwing or malformed read degrades the leg to one
+  // unavailable check; a doctor state outside its own vocabulary reports
+  // unavailable the same way — unknown stays unknown, never an all-clear.
+  if (transport === 'imessage' && configured === true) {
+    let doctorChecks: CommsDiagnoseCheck[] | null = null;
+    try {
+      const report = await (deps.imessageDoctor ?? ((c) => buildDoctorReport({ cfg: c })))(loadedCfg);
+      doctorChecks = report !== null && typeof report === 'object' && Array.isArray(report.checks)
+        ? projectIMessageDoctorChecks(report.checks) : null;
+    } catch { doctorChecks = null; }
+    if (doctorChecks === null) {
+      add('imessage-doctor', 'unavailable', 'imessage-doctor-unreadable', IMESSAGE_DOCTOR_NEXT);
+    } else {
+      for (const check of doctorChecks) checks.push(check);
+    }
   }
   // The honest request-store read: an unreadable store reports unknown
   // counts — never the fabricated zeros listRequests' silent degrade gives —
