@@ -3,8 +3,11 @@ ashlr fleet doctor
 ```
 
 Start here. Doctor checks whether each worker engine is installed, signed in
-and ready. Then use the matching read-only check below to investigate a problem.
-For agents, run `ashlr fleet doctor --json`; every example below also uses `--json`.
+and ready. `phm fleet health` runs the operational checks below together and
+prints one ok/warn/red line per reader — the same report `phantom_fleet_doctor`
+serves over MCP. Then use the matching read-only check to investigate a problem.
+For agents, run `ashlr fleet doctor --json` or `ashlr fleet health --json`; every
+example below also uses `--json`.
 `phm` is an alias for `ashlr`.
 
 # Fleet health
@@ -29,6 +32,7 @@ not just the exit code: several report commands exit 0 even with problems.
 | --- | --- | --- |
 | Engines | `ashlr fleet doctor --json` | `ready: true` is ok; unknown authentication is warn; a missing or blocked engine is red. Does not start workers. |
 | Fleet overview | `ashlr fleet status --json` | Daemon, queue and engine evidence; inspect missing or degraded sources before trusting totals. |
+| Fleet health (all checks) | `ashlr fleet health --json` | Composite ok/warn/red per reader — leader, heartbeat, stuck-prs, slow-prs, waste, kept, worktrees, guardian, lanes, repos — each with its reason; exits 1 when any check is red, 2 on bad usage. `ashlr fleet doctor` is the separate worker-engine readiness probe. |
 | Lanes | `ashlr fleet lanes --json` | Lane capacity, queue depth and live jobs; unknown readings need attention. |
 | Idle lanes | `ashlr fleet idle-lanes --json` | **Ok** means a readable report with no listed lanes. **Warn** means a held lane has queued work. **Red** means an unheld lane has queued work and `running < target`, and exits 1. The launch target is the configured target tightened by `effective_target`. Idle lanes and Fleet Doctor suppress red when the snapshot records a dispatcher pause, an admission stop, or a full shared fleet cap. An embedded admission timestamp must match the status tick. A red lane quiet for at least 30 minutes is marked `stuck` when a usable ledger event exists. Missing lane age is unknown. Missing, invalid or stale status exits 2: a stale `last_tick` is reported as the last published state (`statusFresh: false`), never as live. |
 | API pools | `ashlr fleet api-pools --json` | No color status or health thresholds. Ok: pacing figures and `slot_target` are known. Warn: any figure is unknown (`null`); missing cost or ceiling can leave the target unknown. Red: observations cannot be read; exits 1. Reports open Claude API pools only; a readable empty list is not proof of healthy pools. |

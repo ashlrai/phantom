@@ -191,7 +191,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     'cos', 'cos-decline', 'cos-loop', 'cos-reconcile', 'cos-work', 'dead-heads', 'dep-gate', 'dirty-landed', 'disk',
     'disk-forecast', 'disk-sweep', 'done-evaluate', 'done-plan', 'dot-handoff', 'drift', 'edges',
     'email-outbox', 'empty-merges', 'glance', 'grok-usage', 'guardian-compact', 'guardian-retry', 'guardian-stuck', 'guardian-verify', 'guidance',
-    'handoff-receive', 'handoff-reply', 'health-age', 'heartbeat', 'held', 'hostload',
+    'handoff-receive', 'handoff-reply', 'health', 'health-age', 'heartbeat', 'held', 'hostload',
     'ideation-status', 'idle-lanes', 'imessage-acks', 'imessage-path', 'imessage-tasks', 'inbox-acks', 'intent', 'intent-evidence', 'intent-sweep',
     'intent-import', 'intent-read', 'intent-summary', 'kept-worktrees', 'lane-hold', 'lane-idle', 'lane-reward', 'lane-share',
     'lane-stall', 'lane-starve', 'lane-supply', 'lane-target', 'lane-truth', 'launch-stall-why', 'launchable', 'leader-facts', 'leader-health', 'load',
