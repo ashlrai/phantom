@@ -5,7 +5,7 @@ import {
   type BusCli, type BusProvider,
 } from '../core/agents/bus-identity.js';
 import {
-  announceWork, busBodyFallbackSummary, busBodySummary, busInboxJobMarker, busPageResumeCursor, busReadContains, formatBusInboxPage, formatBusWakes, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
+  announceWork, busBodyFallbackSummary, busBodySummary, busInboxJobMarker, busPageResumeCursor, busReadContains, formatBusChannelPresence, formatBusInboxPage, formatBusWakes, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
   readAgentBusHops, readAgentChannel, readAgentChannelPresence, readAgentInbox, readAgentWakes, readAllWakes, readBusEnvelopeById, sendDirectMessage, sendHandoff, sendWakeRequest,
   updateWorkStatus, AGENT_BUS_HOPS_MAX_LIMIT, INBOX_KINDS, WAKE_REFERENT_STATES, type AllWakesPage, type BusEnvelopeLookupJob, type InboxKind, type UnifiedBusOptions, type WakePage, type WakeReferentState, type WorkStatusInput,
 } from '../core/agents/bus-unified.js';
@@ -2121,11 +2121,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
         const result = readAgentChannelPresence(arg, { topic: one('--topic'), member: members?.[0] }, options);
         if (result.status !== 'ok') return finish(result, '');
-        const lines = [
-          ...result.topics.map(t => `#${result.channel}:${t.topic}  online=${t.members.map(m => `${m.member}${m.memberAgent === null ? '' : `(${m.memberAgent})`}`).join(',') || '-'}`),
-          `topics=${result.topics.length}`,
-          ...(result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : []),
-        ];
+        const lines = formatBusChannelPresence(result);
         if (frame) { out(json ? JSON.stringify({ ...result, framed: frameBusChannelPresence(frame as BusCli, lines) }) : frameBusChannelPresence(frame as BusCli, lines)); return 0; }
         out(json ? JSON.stringify(result) : lines.join('\n'));
         return 0;
