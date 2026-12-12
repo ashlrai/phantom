@@ -1,5 +1,5 @@
 /** Same as phm spend [--json]: is every pool spent before it resets or expires. */
-import { readUsageSpend, spendLabel, type SpendRow, type SpendSnapshot } from '../core/usage/spend.js';
+import { readUsageSpend, spendLabel, USAGE_SPEND_SCHEMA, type SpendRow, type SpendSnapshot } from '../core/usage/spend.js';
 
 const usage = `Usage: phm spend [--json]
 Are we spending every pool before it resets or expires? One sentence, then one line per pool:
@@ -24,7 +24,15 @@ export function spendLine(row: SpendRow): string {
 
 export async function cmdFleetSpend(args: string[], read: () => Promise<SpendSnapshot> = () => readUsageSpend()): Promise<number> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { console.log(usage); return 0; }
-  if (args.length > 1 || (args[0] !== undefined && args[0] !== '--json')) { console.error(usage); return 2; }
+  // --json still answers with the report envelope — read off raw argv since
+  // the refusal can fire before a later --json token is consumed — so a
+  // --json consumer never parses the stderr usage text for the verdict. The
+  // report schema is shared by `phm spend`, `phm usage spend` and
+  // `phm fleet spend`, so the envelope names no command spelling.
+  if (args.length > 1 || (args[0] !== undefined && args[0] !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: USAGE_SPEND_SCHEMA, readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage); return 2;
+  }
   const spend = await read();
   if (args[0] === '--json') console.log(JSON.stringify(spend, null, 2));
   else for (const line of [spend.headline, ...spend.pools.map(spendLine)]) console.log(line);

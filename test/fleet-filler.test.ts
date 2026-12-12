@@ -87,4 +87,19 @@ describe('fleet filler', () => {
     for (const args of [['--other'], ['--json', '--json']]) expect(await cmdFleetFiller(args, read, now)).toBe(2);
     expect(read).not.toHaveBeenCalled();
   });
+
+  it('answers a --json usage failure with the typed envelope, not bare stderr', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const read = vi.fn();
+    expect(await cmdFleetFiller(['--bogus', '--json'], read, now)).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+      schema: 'fleet.filler.v1', readOnly: true, error: 'Usage: ashlr fleet filler [--json]',
+    });
+    expect(err).toHaveBeenCalledOnce();
+    log.mockClear();
+    expect(await cmdFleetFiller(['--json', '--json'], read, now)).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.filler.v1', readOnly: true });
+    expect(read).not.toHaveBeenCalled();
+  });
 });

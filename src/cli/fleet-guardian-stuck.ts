@@ -50,7 +50,14 @@ export function buildGuardianStuck(raw: string, now: Date, path: string): Guardi
 export async function cmdFleetGuardianStuck(args: string[], deps: GuardianStuckDeps = {}): Promise<number> {
   const output = deps.output ?? { log: console.log, error: console.error };
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { output.log(usage); return 0; }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) { output.error(`Invalid arguments. ${usage}`); return 2; }
+  // --json still answers with the report envelope — read off raw argv since
+  // the refusal can fire before a later --json token is consumed — so a
+  // --json consumer never parses the stderr usage text for the verdict.
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    if (args.includes('--json')) output.log(JSON.stringify({ v: 1, readOnly: true, error: usage.split('\n')[0] }));
+    output.error(`Invalid arguments. ${usage}`);
+    return 2;
+  }
   const path = defaultStatePath();
   const now = (deps.now ?? (() => new Date()))();
   let raw: string | null = null;

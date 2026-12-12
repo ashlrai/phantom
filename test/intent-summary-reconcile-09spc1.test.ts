@@ -57,4 +57,24 @@ describe('retained intent summary', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it('answers a --json usage failure with the command envelope, not bare stderr', async () => {
+    const output: string[] = [];
+    const errors: string[] = [];
+    const log = console.log;
+    const error = console.error;
+    console.log = (value: unknown) => { output.push(String(value)); };
+    console.error = (value: unknown) => { errors.push(String(value)); };
+    try {
+      expect(await cmdFleetIntentSummary(['--bogus', '--json'])).toBe(2);
+      expect(JSON.parse(output[0]!)).toEqual({
+        schemaVersion: 1, command: 'intent-summary', readOnly: true,
+        error: { code: 'usage', message: 'Usage: ashlr fleet intent-summary [--json]', fix: 'Run: phm fleet intent-summary --help' },
+      });
+      expect(errors).toHaveLength(1);
+      output.length = 0;
+      expect(await cmdFleetIntentSummary(['--json', '--json'])).toBe(2);
+      expect(JSON.parse(output[0]!)).toMatchObject({ schemaVersion: 1, command: 'intent-summary', readOnly: true });
+    } finally { console.log = log; console.error = error; }
+  });
 });

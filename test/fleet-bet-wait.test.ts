@@ -64,6 +64,20 @@ describe('fleet bet-wait', () => {
     expect(log).toHaveBeenCalled();
   });
 
+  it('answers a --json usage failure with the typed envelope, not bare stderr', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const readers = { ready: async () => '', routerQueue: async () => '' };
+    expect(await cmdFleetBetWait(['--bogus', '--json'], readers)).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toEqual({
+      schema: FLEET_BET_WAIT_SCHEMA, readOnly: true, error: 'Usage: ashlr fleet bet-wait [--json]',
+    });
+    expect(err).toHaveBeenCalledOnce();
+    log.mockClear();
+    expect(await cmdFleetBetWait(['--json', '--json'], readers)).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({ schema: FLEET_BET_WAIT_SCHEMA, readOnly: true });
+  });
+
   it('is registered', () => {
     expect(FLEET_SUBCOMMAND_LOADERS['bet-wait']).toBeTypeOf('function');
   });

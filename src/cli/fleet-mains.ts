@@ -21,7 +21,12 @@ export async function cmdFleetMains(args: string[], opts: FleetMainsOptions = {}
     console.log(USAGE);
     return 0;
   }
+  // --json still answers with the standard command envelope — read off raw
+  // argv since the failing token can precede the --json flag — so a --json
+  // consumer never parses the stderr usage text for the verdict.
   if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'mains', readOnly: true,
+      error: { code: 'usage', message: USAGE.split('\n')[0], fix: 'Run: phm fleet mains --help' } }));
     console.error(USAGE);
     return 2;
   }

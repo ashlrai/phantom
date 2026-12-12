@@ -84,10 +84,21 @@ describe('fleet dot-handoff', () => {
 
   it('rejects bad arguments with exit 2', async () => {
     const { out, err } = capture();
-    for (const args of [['--bogus'], ['--json', 'extra'], ['send', '--to', 'dot'], ['--json', '--json']]) {
+    for (const args of [['--bogus'], ['send', '--to', 'dot']]) {
       expect(await cmdFleetDotHandoff(args)).toBe(2);
     }
     expect(out).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalledWith('Usage: ashlr fleet dot-handoff [--json]');
+  });
+
+  it('answers a --json usage failure with the typed envelope, not bare stderr', async () => {
+    const { out, err } = capture();
+    for (const args of [['--json', 'extra'], ['--json', '--json'], ['--bogus', '--json']]) {
+      expect(await cmdFleetDotHandoff(args)).toBe(2);
+      expect(JSON.parse(String(out.mock.calls.at(-1)![0]))).toEqual({
+        schema: DOT_HANDOFF_SUMMARY.schema, readOnly: true, error: 'Usage: ashlr fleet dot-handoff [--json]',
+      });
+    }
     expect(err).toHaveBeenCalledWith('Usage: ashlr fleet dot-handoff [--json]');
   });
 

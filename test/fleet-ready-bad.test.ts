@@ -32,12 +32,38 @@ describe('fleet ready-bad', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdFleetReadyBad(['--json'])).toBe(1);
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+      schemaVersion: 1, command: 'ready-bad', readOnly: true, error: { code: 'error' },
+    });
     await mkdir(join(root, 'queue')); await writeFile(join(root, 'queue', 'ready.tsv'), 'one\ttwo\n');
     expect(await cmdFleetReadyBad(['--json'])).toBe(0);
-    expect(JSON.parse(String(log.mock.calls[0]?.[0])).total).toBe(1);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).total).toBe(1);
     expect(await cmdFleetReadyBad([])).toBe(0);
     expect(log.mock.calls.some(call => call[0] === 'under 5 fields: 1')).toBe(true);
     expect(await cmdFleetReadyBad(['--bad'])).toBe(2);
     expect(error).toHaveBeenCalledTimes(2);
+  });
+
+  it('answers --json failures with the command envelope and keeps stderr prose', async () => {
+    root = await mkdtemp(join(tmpdir(), 'ready-bad-'));
+    vi.stubEnv('ASHLR_RUNS_DIR', root);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await cmdFleetReadyBad(['--bogus', '--json'])).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+      schemaVersion: 1, command: 'ready-bad', readOnly: true,
+      error: { code: 'usage', message: 'Usage: phm fleet ready-bad [--json]', fix: 'Run: phm fleet ready-bad --help' },
+    });
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Usage: phm fleet ready-bad [--json]'));
+    log.mockClear();
+    expect(await cmdFleetReadyBad(['--json', '--json'])).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'ready-bad', readOnly: true });
+    // The missing ready.tsv read failure also answers the envelope under --json.
+    log.mockClear(); error.mockClear();
+    expect(await cmdFleetReadyBad(['--json'])).toBe(1);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({
+      schemaVersion: 1, command: 'ready-bad', readOnly: true, error: { code: 'error', message: 'unable to read queue/ready.tsv' },
+    });
+    expect(error).toHaveBeenCalledWith('error: unable to read queue/ready.tsv');
   });
 });
