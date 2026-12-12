@@ -58,4 +58,9 @@ it('handles empty and invalid status and rejects unsafe IDs and arguments', asyn
     expect(await cmdFleetKeptAge(['--json'], { runsDir: runs, wtDir: wt })).toBe(1);
   }
   expect(await cmdFleetKeptAge(['--bad'])).toBe(2);
+  // --json can sit after the flag that fails, so the refusal answers with the
+  // typed envelope the sibling fleet read reports emit.
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  expect(await cmdFleetKeptAge(['--bad', '--json'], { runsDir: runs, wtDir: wt })).toBe(2);
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.kept-age.v1', readOnly: true });
 });
