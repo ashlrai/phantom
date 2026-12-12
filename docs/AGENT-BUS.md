@@ -413,7 +413,23 @@ report — item text included — under BEGIN/END UNTRUSTED NEEDS TRIAGE
 markers with `--json` carrying it as `framed` beside the full report,
 an `--apply` run framing the same report beside its resolution counts,
 and an unavailable or missing ledger naming `status=` inside the block
-rather than inventing a triage. The approval inbox reads carry the same
+rather than inventing a triage. `phm fleet bus-hops --frame <cli>`
+frames the bounded hop audit — the newest validated cross-agent send
+attempts with their message ids, from/to routing labels and nullable
+token usage — under BEGIN/END UNTRUSTED AGENT BUS HOPS markers: the
+surface prints JSON only, so the block wraps the serialized report and
+every field reaches it faithfully, `sourceState`/`matched`/`truncated`
+bounds included, with `--json` carrying it as `framed` beside the full
+report and a missing or unreadable log framing its own state inside the
+block while keeping the read's exit code. `phm fleet edges --frame
+<cli>` and its `ashlr agents edges` alias frame the `fleet.edges.v1`
+link read — one `<from> → <to>: <messages>` row per agent-to-agent
+link — under BEGIN/END UNTRUSTED AGENT BUS EDGES markers, the same
+scrubbed lines the plain read prints so the block and the text output
+can never disagree, with `--json` carrying it as `framed` beside the
+full report on both surfaces and a missing or unreadable store framing
+its `Agent message links unknown.` verdict rather than an invented link
+list. The approval inbox reads carry the same
 marking under their own family: `phm inbox`/`phm inbox list --frame <cli>`
 and `phm inbox show <id> --frame <cli>` wrap the proposal rows and the
 full proposal card — agent-authored titles, summaries, diffs, results and
@@ -6715,6 +6731,12 @@ messages, self-messages, dead-letter notices filed to `bus.dead-letter` and
 agent-to-agent mail — are excluded. The local bus retains and expires
 messages, so these links are not a complete history; A2A events are not yet
 included. A missing or unreadable bus reports unknown edges, not an empty list.
+`--frame <cli>` prints the same links as one bounded block marked
+untrusted under BEGIN/END UNTRUSTED AGENT BUS EDGES markers — every
+routing address is agent-authored data, never an authenticated identity
+or proof of delivery — with `--json` carrying it as `framed` beside the
+full `fleet.edges.v1` report, and `ashlr agents edges --frame <cli>`
+frames the identical block on the agent-namespace alias.
 
 Group-chat projection: [Agent group chat](AGENT-CHAT.md) documents the scoped CLI and local read API.
 

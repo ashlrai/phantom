@@ -9257,6 +9257,35 @@ bus page — never proof of enrollment, quota or identity, the read's own
 contract — while an `unavailable`/`empty` report frames its own honest
 status line rather than an invented budget; `--json` carries the block
 as `framed` beside the full `PeerLedgerReport` the same way.
+`frameFleetBusHops(cli, lines)` renders the `phm fleet bus-hops
+--frame <cli>` read — the bounded hop audit of newest validated
+cross-agent send attempts the same `fleet_bus_hops` MCP tool serves —
+through the same shared line renderer under BEGIN/END UNTRUSTED AGENT
+BUS HOPS markers. The surface prints JSON only, so the input is the
+verb's already-serialized report: every hop row's message id and
+from/to routing label is whatever the sending agent wrote on the wire —
+printable routing data, never an authenticated identity or proof of
+delivery — and the honest `sourceState`, `matched`/`truncated`/
+`skippedRows` bounds and nullable usage subtotals reach the block
+faithfully, unknown usage staying null rather than an invented zero;
+`--json` carries the block as `framed` beside the full report the same
+way, and a missing or unreadable log frames its own state inside the
+block while keeping the read's exit code.
+`frameFleetEdges(cli, lines)` renders the agent-to-agent link read —
+`phm fleet edges --frame <cli>` and its `ashlr agents edges` alias, the
+one `fleet.edges.v1` projection both namespaces serve — through the
+same shared line renderer under BEGIN/END UNTRUSTED AGENT BUS EDGES
+markers. The input is the already-formatted `formatFleetEdgesLines`
+output — the same scrubbed `<from> → <to>: <messages>` rows, honest
+empty/unknown verdicts and damaged-record note the plain read prints —
+so the framed block and the plain read can never disagree: every edge
+row's routing address is whatever the sending and receiving agents'
+envelopes carried on the wire, printable routing labels, never
+authenticated identities or proof of enrollment, delivery or authority,
+and a missing or unreadable store frames its own `Agent message links
+unknown.` state line rather than an invented link list; `--json`
+carries the block as `framed` beside the full report the same way, and
+the read keeps its exit code.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the thirty-one dependencies the unified verbs touch — the

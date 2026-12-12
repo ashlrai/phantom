@@ -198,9 +198,10 @@ describe('flat agent mesh', () => {
     const payload = JSON.parse(out.mock.calls[0]![0]);
     expect(payload.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESH');
     expect(payload.agents).toHaveLength(1);
-    // --frame is refused off the mesh read and on an unknown cli.
+    // --frame is refused off the framed reads (mesh status, edges) and on
+    // an unknown cli.
     expect(await runAgentsCli(['mesh', 'status', '--root', root, '--frame', 'nope'], out, err)).toBe(2);
-    expect(await runAgentsCli(['edges', '--frame', 'codex'], out, err)).toBe(2);
+    expect(await runAgentsCli(['bus', 'contract', '--frame', 'codex'], out, err)).toBe(2);
     // An unreadable store answers its own status, never an invented frame.
     writeFileSync(join(root, 'bus-inbox', 'messages.json'), '{broken');
     out.mockClear();

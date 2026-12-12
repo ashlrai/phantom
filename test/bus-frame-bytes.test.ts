@@ -5,8 +5,10 @@ import {
   AGENT_ROSTER_FRAME_BEGIN, AGENT_ROSTER_FRAME_END,
   BOT_RECORDS_FRAME_BEGIN, BOT_RECORDS_FRAME_END, BOT_SEATS_FRAME_BEGIN, BOT_SEATS_FRAME_END,
   BUS_FEED_FRAME_BEGIN, BUS_FEED_FRAME_END,
+  BUS_HOPS_FRAME_BEGIN, BUS_HOPS_FRAME_END,
   BUS_INBOX_FRAME_BEGIN, BUS_INBOX_FRAME_END,
   BUS_INBOX_FRAME_MAX, COMMS_AGENT_ARCHIVE_FRAME_BEGIN, COMMS_AGENT_ARCHIVE_FRAME_END,
+  FLEET_EDGES_FRAME_BEGIN, FLEET_EDGES_FRAME_END,
   COMMS_AGENT_RUNS_FRAME_BEGIN, COMMS_AGENT_RUNS_FRAME_END,
   COMMS_DRAFTS_FRAME_BEGIN, COMMS_DRAFTS_FRAME_END,
   COMMS_INBOX_FRAME_BEGIN, COMMS_INBOX_FRAME_END,
@@ -27,7 +29,7 @@ import {
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
   TRAIL_FRAME_BEGIN, TRAIL_FRAME_END,
   frameAgentChat, frameAgentMesh, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
-  frameBusStatus, frameCommsArchive, frameCommsBusRead, frameCommsDrafts, frameCommsInbox, frameCommsLeaderNetwork, frameCommsRequests, frameCommsRuns, frameFleetClaimDrift, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
+  frameBusStatus, frameCommsArchive, frameCommsBusRead, frameCommsDrafts, frameCommsInbox, frameCommsLeaderNetwork, frameCommsRequests, frameCommsRuns, frameFleetBusHops, frameFleetClaimDrift, frameFleetEdges, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
   frameFleetNeedsTriage, frameFleetWorkBoard, frameJobLog, frameLeaderInbox, frameMasonInboxRead, frameNeedsYouList,
   frameOutboundDraft, frameOutboundDraftList,
   frameOwnerThread, framePeerMail, framePhantomBot,
@@ -251,6 +253,16 @@ describe('bus frame UTF-8 byte budget', () => {
     ['trail-resume', TRAIL_FRAME_BEGIN, TRAIL_FRAME_END, (text: string) => frameTrailResume('codex', {
       status: 'ok', claim: trailClaimView(0, text), checkpoint: trailCheckpoint(text),
     })],
+    // 200 serialized hop-report lines — the JSON-only surface frames its
+    // pretty-printed report, so each row is one report line carrying text.
+    ['bus-hops', BUS_HOPS_FRAME_BEGIN, BUS_HOPS_FRAME_END,
+      (text: string) => frameFleetBusHops('codex',
+        Array(200).fill(`      "from": "agent:${text}",`))],
+    // 200 edge rows — one `<from> → <to>: <messages>` line each, the same
+    // formatFleetEdgesLines shape the plain read prints.
+    ['fleet-edges', FLEET_EDGES_FRAME_BEGIN, FLEET_EDGES_FRAME_END,
+      (text: string) => frameFleetEdges('codex',
+        Array(200).fill(`${text} → agent:b: 3`))],
   ] as const;
 
   function envelope(text: string): BusEnvelope {
