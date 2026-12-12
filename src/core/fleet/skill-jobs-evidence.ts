@@ -16,10 +16,11 @@
  * watchdog reap kills and stray-stop reaper audit records jobs.jsonl
  * never gets, placed ahead of the tail so recorded ledger verdicts stay
  * authoritative), folds it through the same
- * `skillNudgeJobsFromLedger` (with the same standing revert keys the
- * daemon supplies), and tallies what became of each card's cited jobs:
- * held merges, recorded reverts, failures, empty and cancelled finishes,
- * still-pending jobs and ids the retained tail never saw.
+ * `skillNudgeJobsFromLedger` (with the same standing revert keys and
+ * red-master breakage keys the daemon supplies), and tallies what became of each card's cited jobs:
+ * held merges, recorded reverts, recorded master breakages, failures,
+ * empty and cancelled finishes, still-pending jobs and ids the retained
+ * tail never saw.
  *
  * It is read-only analysis of evidence already recorded; it writes
  * nothing, mints no cards, attests nothing and touches no network.
@@ -30,12 +31,18 @@
  *    the entry's `jobs` field stays absent — unmeasured, never zero.
  *  - `resolved` counts cited jobs the retained fold resolved to a
  *    terminal outcome (merged/failed/empty/cancelled). The buckets
- *    partition it: `held` is a merged outcome with no recorded revert,
- *    `reverted` a merged outcome recorded as reverted (the same
- *    reverted flag the draft rules discount on), and `failed`/`empty`/
- *    `cancelled` the remaining terminal words verbatim. A revert mark
- *    on a non-merged outcome still tallies under its outcome word —
- *    the terminal verdict is the bucket, the flag is merge evidence.
+ *    partition it: `held` is a merged outcome with no recorded revert
+ *    and no recorded master breakage, `reverted` a merged outcome
+ *    recorded as reverted (the same reverted flag the draft rules
+ *    discount on — it takes precedence when a merge carries both
+ *    marks), `brokeMaster` a merged, un-reverted outcome whose standing
+ *    PR stands in the red-master breakage set (the merge is recorded as
+ *    having broken the default branch — held-merge evidence that did
+ *    not hold, counted here rather than in `held`), and
+ *    `failed`/`empty`/`cancelled` the remaining terminal words
+ *    verbatim. A revert or breakage mark on a non-merged outcome still
+ *    tallies under its outcome word — the terminal verdict is the
+ *    bucket, the flag is merge evidence.
  *  - `pending` counts cited jobs the fold saw but that carry no
  *    terminal outcome yet; `unseen` counts cited ids absent from the
  *    retained fold entirely — aged out of the bounded tail or never
@@ -49,6 +56,9 @@
  *    same job twice counts it once.
  */
 import { join } from 'node:path';
+import {
+  MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE,
+} from '../improve/merge-bisect-backlog.js';
 import { revertedPrKeys } from '../improve/reverted.js';
 import {
   readLedgerTail,
@@ -69,10 +79,12 @@ export interface SkillJobsTally {
   cited: number;
   /** Cited jobs the retained fold resolved to a terminal outcome. */
   resolved: number;
-  /** Of resolved, merged with no recorded revert — the held merges. */
+  /** Of resolved, merged with no recorded revert or master breakage — the held merges. */
   held: number;
-  /** Of resolved, merged recorded as reverted — counted in resolved, never in held. */
+  /** Of resolved, merged recorded as reverted — counted in resolved, never in held; wins over brokeMaster when both marks stand. */
   reverted: number;
+  /** Of resolved, merged, un-reverted and recorded as a red-master culprit — the merge broke the default branch; counted in resolved, never in held. */
+  brokeMaster: number;
   /** Of resolved, terminal outcome `failed`. */
   failed: number;
   /** Of resolved, terminal outcome `empty`. */
@@ -103,7 +115,7 @@ export function foldSkillCardJobs(
   }
   if (cited.size === 0) return undefined;
   const tally: SkillJobsTally = {
-    cited: cited.size, resolved: 0, held: 0, reverted: 0,
+    cited: cited.size, resolved: 0, held: 0, reverted: 0, brokeMaster: 0,
     failed: 0, empty: 0, cancelled: 0, pending: 0, unseen: 0,
   };
   for (const id of cited) {
@@ -113,6 +125,7 @@ export function foldSkillCardJobs(
     tally.resolved += 1;
     if (job.outcome === 'merged') {
       if (job.reverted === true) tally.reverted += 1;
+      else if (job.brokeMaster === true) tally.brokeMaster += 1;
       else tally.held += 1;
     } else if (job.outcome === 'failed') tally.failed += 1;
     else if (job.outcome === 'empty') tally.empty += 1;
@@ -145,6 +158,16 @@ export interface SkillJobsEvidenceOptions {
    * revert evidence still counts.
    */
   revertedPrKeys?: ReadonlySet<string> | null;
+  /**
+   * Standing red-master breakage keys (`owner/repo#n` culprit PRs) — the
+   * same set the daemon's skill-nudge sync resolves from
+   * <runsDir>/metrics/red-master.jsonl. Absent reads that journal's
+   * bounded tail (MERGE_BISECT_TAIL_BYTES, the canonical fold's own
+   * bound); explicit null disables only the breakage join — per-row
+   * evidence still counts, and a missing or unreadable journal
+   * contributes nothing, never a guessed culprit.
+   */
+  breakagePrKeys?: ReadonlySet<string> | null;
   now?: () => Date;
 }
 
@@ -194,10 +217,14 @@ export async function readSkillJobsEvidence(
     const nowMs = now().getTime();
     // The termination journals' synthesized outcome rows — best-effort
     // evidence: an unreadable or absent journal folds as no rows, never
-    // as a read failure.
-    const journalText = async (path: string): Promise<string | null> => {
+    // as a read failure. The red-master breakage join reads its own
+    // journal under the canonical fold's bounded tail; an injected
+    // readTail replaces the filesystem read wholesale, bound included.
+    const journalText = async (path: string, maxBytes?: number): Promise<string | null> => {
       try {
-        const read = await readTail(path);
+        const read = deps.readTail !== undefined
+          ? await deps.readTail(path)
+          : await readLedgerTail(path, maxBytes);
         return read.state === 'read' ? read.text : null;
       } catch {
         return null;
@@ -208,11 +235,17 @@ export async function readSkillJobsEvidence(
       journalText(join(runsDir, JOB_STOPS_LEDGER)),
       journalText(join(runsDir, STUCK_JOBS_LEDGER)),
     ]);
+    let breakageKeys = opts.breakagePrKeys;
+    if (breakageKeys === undefined) {
+      const text = await journalText(join(runsDir, RED_MASTER_JOURNAL_RELATIVE), MERGE_BISECT_TAIL_BYTES);
+      breakageKeys = text === null ? null : redMasterBreakageKeys(text);
+    }
     const synthesized = terminationOutcomeLedgerRows(tail.text, eventsText, stopsText, ghostsText, nowMs);
     const folded = skillNudgeJobsFromLedger(
       synthesized === null ? tail.text : `${synthesized}\n${tail.text}`,
       keys,
       nowMs,
+      breakageKeys,
     );
     const jobsById = new Map<string, SkillNudgeJob>();
     for (const job of folded) jobsById.set(job.id, job);

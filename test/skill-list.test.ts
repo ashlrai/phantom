@@ -197,8 +197,8 @@ describe('listSkills jobs join', () => {
     expect(report.jobsLedger).toEqual({ state: 'read', truncated: false });
     const a = report.skills.find((s) => s.skillId === 'skill.nudge.a')!;
     expect(a.jobs).toEqual({
-      cited: 5, resolved: 3, held: 1, reverted: 1, failed: 1, empty: 0, cancelled: 0,
-      pending: 1, unseen: 1,
+      cited: 5, resolved: 3, held: 1, reverted: 1, brokeMaster: 0,
+      failed: 1, empty: 0, cancelled: 0, pending: 1, unseen: 1,
     });
     expect(report.skills.find((s) => s.skillId === 'skill.proposal.b')!.jobs).toBeUndefined();
   });
@@ -224,7 +224,7 @@ describe('listSkills jobs join', () => {
     const text = formatSkillList(listSkills({
       jobsEvidence: jobsRead([nudgeJob('RQ-A', { outcome: 'merged' }), nudgeJob('RQ-B', { outcome: 'failed' })]),
     }));
-    expect(text).toContain('jobs: 2 cited, 2 resolved (held 1, reverted 0, failed 1, empty 0, cancelled 0), 0 pending, 0 unseen');
+    expect(text).toContain('jobs: 2 cited, 2 resolved (held 1, reverted 0, broke-master 0, failed 1, empty 0, cancelled 0), 0 pending, 0 unseen');
   });
 });
 
