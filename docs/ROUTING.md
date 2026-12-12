@@ -4725,7 +4725,11 @@ it explicitly rather than joining the tier default's cohort.
 `phm route shadow report [--policy <name>] [--root <directory>] --json` returns
 a `route.shadow-report.v1` comparison joining recorded shadow decisions with
 `metrics/jobs.jsonl` outcomes by job within the same repo. Unknown outcomes
-stay `null`. Disagreements, insufficient support, per-`(repo, task_class,
+stay `null`. A record counts as a disagreement only when both lanes are
+recorded and differ — recomputed from `live_lane`/`shadow_lane`, never the
+stored flag — so a `no_candidates` row's null `shadow_lane` is absent
+evidence, never a divergence. Disagreements, insufficient support,
+per-`(repo, task_class,
 work_class)` summaries and off-policy IPS/SNIPS/ESS estimates (with
 unsupported rows counted separately) are reported alongside a
 `promotion_gate` requiring prospective

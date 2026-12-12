@@ -4963,6 +4963,37 @@ describe('buildShadowPolicyReport and CLI', () => {
     });
   });
 
+  it('counts a no_candidates row with a recorded live pick as absent evidence, not a disagreement', async () => {
+    const base = evaluateShadowPolicy(mkRequest({ job: 'RQ-NC' }), mkSources(), { lane: 'alpha' }, []);
+    // The writer's real no_candidates shape: the request carried a live
+    // pick but evaluation-time sources yielded no eligible lane, so
+    // shadow_lane is null and the stored disagreed flag is false. The
+    // report recomputes disagreement from the lanes — a null shadow
+    // pick is absent evidence, never a divergence (the same rule
+    // shadow-policy-evidence-backlog applies).
+    await recordShadowPolicyDecision(runs, { ...base, job: 'RQ-N1', live_lane: 'alpha', shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'] });
+    await recordShadowPolicyDecision(runs, { ...base, job: 'RQ-D1', live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported' });
+    writeFileSync(join(runs, 'metrics/jobs.jsonl'), [
+      { event: 'claim', ts: 1, job: 'RQ-N1', lane: 'alpha', repo: 'phantom' },
+      { event: 'outcome', ts: 2, job: 'RQ-N1', lane: 'alpha', repo: 'phantom', phase: 'MERGED', work_class: 'standard' },
+      { event: 'claim', ts: 3, job: 'RQ-D1', lane: 'alpha', repo: 'phantom' },
+      { event: 'outcome', ts: 4, job: 'RQ-D1', lane: 'alpha', repo: 'phantom', phase: 'CLOSED', work_class: 'standard' },
+    ].map(r => JSON.stringify(r)).join('\n') + '\n');
+    const report = await buildShadowPolicyReport({ runsDir: runs });
+    expect(report).toMatchObject({
+      total_decisions: 2, agreed: 1, disagreed: 1, no_candidates: 1,
+      outcomes: {
+        resolved: 2, unknown: 0, live_good_rate: 0.5,
+        agreed_good_rate: 1, disagreed_live_good_rate: 0,
+        disagreed_shadow_cohort_known: 0, disagreed_shadow_cohort_resolved: 0,
+        disagreed_shadow_cohort_good_rate: null,
+      },
+    });
+    expect(report.by_task_class).toEqual([
+      expect.objectContaining({ repo: 'phantom', task_class: 'bug-fix', work_class: 'standard', decisions: 2, agreed: 1, disagreed: 1 }),
+    ]);
+  });
+
   it('runs phm route shadow eval --record and report via CLI and degrades cleanly on symlinks', async () => {
     writeFileSync(join(runs, 'models.json'), JSON.stringify({ alpha: 'gpt-6.1-sol', beta: 'gpt-6.1-sol' }));
     writeFileSync(join(runs, 'queue/slots.json'), JSON.stringify({ alpha: { target: 2, hard_cap: 2 }, beta: { target: 2, hard_cap: 2 } }));

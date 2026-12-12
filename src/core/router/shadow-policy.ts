@@ -3479,7 +3479,13 @@ function parseShadowRecord(raw: unknown): ShadowPolicyRecord | null {
     policy: r['policy'], job, repo: r['repo'], task_class: r['task_class'],
     work_class: workClass.success ? workClass.data : null,
     tier_hint: (typeof r['tier_hint'] === 'string' ? r['tier_hint'] : 'work') as RouteRequest['tier_hint'],
-    eligible_lanes: r['eligible_lanes'] as string[], live_lane: live, shadow_lane: shadow, disagreed: live !== shadow,
+    eligible_lanes: r['eligible_lanes'] as string[], live_lane: live, shadow_lane: shadow,
+    // Disagreement needs two recorded picks that differ: a no_candidates
+    // row carries shadow_lane null (absent evidence, not a divergence —
+    // the writer stores disagreed:false) and an insufficient_support row
+    // echoes the live lane, so only both-lanes-non-null rows can disagree.
+    // Same rule shadow-policy-evidence-backlog applies to this journal.
+    disagreed: live !== null && shadow !== null && live !== shadow,
     support_status: support,
     reason_codes: Array.isArray(r['reason_codes']) ? r['reason_codes'].filter((c): c is string => typeof c === 'string') : [],
     lane_stats: Array.isArray(r['lane_stats']) ? r['lane_stats'] as ShadowLaneStats[] : [],
