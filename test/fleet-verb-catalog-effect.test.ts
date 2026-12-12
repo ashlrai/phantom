@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildFleetVerbCatalog, inferVerbEffect, type FleetVerbEffect } from '../src/core/fleet/fleet-verb-catalog.js';
 
@@ -55,5 +55,54 @@ describe('fleet verb catalog effect inference', () => {
     }
     expect(entries.find(e => e.verb === 'stray-stop')?.effect).toBe('apply-gated');
     expect(entries.find(e => e.verb === 'landed-sweep')?.effect).toBe('apply-gated');
+  });
+
+  it('resolves a coordination delegation shim to the delegated subcommand effect', () => {
+    const shim = (sub: string) => `export const usage = 'Usage: ashlr fleet demo [--json]';\n`
+      + `export async function cmdFleetDemo(args: string[]) { return cmdFleetCoordination(['${sub}', ...args]); }`;
+    // The shim's own source carries no write signal — the per-file scan alone
+    // would report 'read' for every one of these.
+    expect(inferVerbEffect(shim('post'))).toBe('read');
+    const entries = buildFleetVerbCatalog(['demo'], verb => verb === 'demo' ? shim('post') : realSource(verb));
+    expect(entries[0]?.effect).toBe('writes');
+    expect(buildFleetVerbCatalog(['demo'], () => shim('inbox'))[0]?.effect).toBe('read');
+    // A delegation the table does not know reports unknown, never a guessed read.
+    expect(buildFleetVerbCatalog(['demo'], () => shim('mystery'))[0]?.effect).toBe('unknown');
+  });
+
+  it('classifies the real coordination aliases by their delegated subcommand', () => {
+    const entries = buildFleetVerbCatalog(
+      ['assign', 'board', 'claim', 'handoff', 'inbox', 'post', 'release'],
+      realSource,
+    );
+    const byVerb = new Map(entries.map(entry => [entry.verb, entry.effect]));
+    expect(byVerb.get('assign')).toBe('writes');
+    expect(byVerb.get('claim')).toBe('writes');
+    expect(byVerb.get('handoff')).toBe('writes');
+    expect(byVerb.get('post')).toBe('writes');
+    expect(byVerb.get('release')).toBe('writes');
+    expect(byVerb.get('board')).toBe('read');
+    expect(byVerb.get('inbox')).toBe('read');
+  });
+
+  it('covers every coordination subcommand a fleet shim delegates to', () => {
+    // Drift guard: any fleet-<verb>.ts forwarding a literal subcommand to
+    // cmdFleetCoordination must land in COORDINATION_SUB_EFFECTS, or the
+    // catalog reports 'unknown' instead of guessing.
+    const cliDir = new URL('../src/cli/', import.meta.url);
+    const delegated = new Map<string, string>();
+    for (const file of readdirSync(cliDir)) {
+      if (!/^fleet-[a-z0-9-]+\.ts$/.test(file)) continue;
+      const source = readFileSync(new URL(file, cliDir), 'utf8');
+      const sub = /\bcmdFleetCoordination\(\[\s*'([a-z]+)'/.exec(source)?.[1];
+      if (sub !== undefined) delegated.set(file, sub);
+    }
+    expect(delegated.size).toBeGreaterThan(0);
+    for (const [file, sub] of delegated) {
+      const source = readFileSync(new URL(file, cliDir), 'utf8');
+      const verb = file.replace(/^fleet-/, '').replace(/\.ts$/, '');
+      const entry = buildFleetVerbCatalog([verb], name => name === verb ? source : null)[0];
+      expect(entry?.effect, `${file} delegates '${sub}' with no catalog effect`).not.toBe('unknown');
+    }
   });
 });
