@@ -5194,3 +5194,39 @@ record's `lane_stats` entries also carry
 `pool_throttle_known`/`pool_throttle_rate` for every policy, so the
 per-lane slot-throttle evidence rides the journal whatever pick the
 record names.
+
+A fifteenth registered policy, `queue-wait`, ranks the same eligible
+candidates by the mean recorded `queue_wait_s` over each lane's cohort
+outcomes in this (repo, work_class) — the arrival-to-first-dispatch
+seconds the jobs-ledger `enqueue`/`enqueued`/`queued` →
+`claim`/`batch_claim`/`launch` boundary pair records (earliest
+dispatch minus latest arrival at or before it), the admission latency
+`merge-latency`'s `ttm_s` absorbs into its end-to-end figure without
+isolating. This is the pre-dispatch wait signal merge rate, launch
+churn, wall time and CI cleanliness structurally cannot see: a job
+that sat hours in queue behind a congested lane and then merged clean
+reads a healthy held merge everywhere else — the admission latency
+the merge verdict cannot see, and for an outside contributor's PR the
+largest single latency component before any lane even starts work.
+The tally runs over every member outcome like the sibling evidence
+fields — the wait is recorded on the job before its run resolves, so
+a queued-then-failed job still counts — and an outcome whose
+retained window recorded no arrival/dispatch pair (a direct dispatch,
+or boundary evidence that aged out) contributes nothing, never a
+guessed zero wait. Queue wait is correlational cohort evidence, never
+a causal claim: it reflects fleet congestion, lane backlog/cadence
+and arrival timing as much as lane choice, and a fleet-wide queue
+surge hits every lane alike. A lane is evidenced only when at least
+`minSupport` (3) of its cohort outcomes carry a recorded queue wait;
+lanes below that bar stay unranked, and the policy reports
+`insufficient_support` (`no_queue_wait_evidence`) when no eligible
+lane reaches the bar, never a guessed pick. The lowest mean wins,
+live keeps ties, and a disagreement means an evidenced lane strictly
+undercut the live lane's recorded queue wait. Its evidence is the
+outcome fold the sync already reads, so `route-shadow-eval-sync`
+evaluates it beside `class-failure-avoidance` on every request — no
+separate journal — and `phm route shadow eval --policy queue-wait`
+runs the same comparison by hand. Each record's `lane_stats` entries
+also carry `queue_wait_known`/`queue_wait_s_mean` for every policy,
+so the per-lane admission-latency evidence rides the journal
+whatever pick the record names.
