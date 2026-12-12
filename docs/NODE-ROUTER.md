@@ -389,7 +389,10 @@ session as `session=<n>` — the number `beat`, `pull`, `renew`, `release`,
 expired record never hands out a dead one, and carried per node in `--json` —
 which also carries each node's runnable fix as `recovery` (the `join --watch`
 rejoin or `beat --watch` restore the text annotations name, absent while the
-node routes) and `leave` (the `phm node leave` that retires the record), the
+node routes), `leave` (the `phm node leave` that retires the record) and `pull`
+(the `phm node pull` that claims the job the router assigns the node — present
+exactly when that command returns work, the same read contributor status's
+`localNodes` `pull` field and `phm node pull` itself run), the
 same per-node commands contributor status's `localNodes` reports — and, on a
 live node
 advertising `gh` whose recorded login verdict is `missing` or `unknown`, name

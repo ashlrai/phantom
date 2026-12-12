@@ -2781,22 +2781,36 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // status/list --json hands each node the runnable fix text mode prints:
     // `recovery` is the join --watch rejoin (expired) or beat --watch restore
     // (stale heartbeat) the rejoin/staleBeats hints name — a node lands in at
-    // most one map since `live` is a single boolean — and `leave` retires the
-    // record. Both derive from the same memoized store snapshot the hints
-    // read, matching the per-node recovery/leave contributor status's
-    // localNodes already carries, so an agent consumer gets the command
-    // without parsing the node line or round-tripping an error for its fix.
-    // The fields are additive on the projected nodes; the rest of the view
+    // most one map since `live` is a single boolean — `leave` retires the
+    // record, and `pull` claims the job the router assigns the node. recovery
+    // and leave derive from the same memoized store snapshot the hints read,
+    // matching the per-node recovery/leave contributor status's localNodes
+    // already carries, so an agent consumer gets the command without parsing
+    // the node line or round-tripping an error for its fix. `pull` reads the
+    // router's own unscoped plan — the same planRoutes read `phm node pull`
+    // and contributor status's localNodes `pull` field run — so it is present
+    // exactly when the command returns work rather than an empty answer. All
+    // three fields are additive on the projected nodes; the rest of the view
     // stays the scope-filtered projection. An expired record carries no
     // session on the view, so its leave session comes from the snapshot —
-    // read lazily, only when a node actually lacks one.
+    // read lazily, only when a node actually lacks one; `pull` instead rides
+    // the view's own live session, since only a live session can claim and
+    // the plan only ever assigns one. A pool witness's jobs claim through the
+    // pool worker, not `phm node pull` — the same rule `openJobs` follows — so
+    // `pull` rides only a node whose view carries that standalone-only field.
     if (json && (verb === 'status' || verb === 'list') && Array.isArray(out['nodes'])) {
-      const nodes = out['nodes'] as { nodeId?: unknown; session?: unknown; recovery?: string; leave?: string }[];
+      const nodes = out['nodes'] as { nodeId?: unknown; session?: unknown; openJobs?: unknown; recovery?: string; leave?: string; pull?: string }[];
       let sessions: Map<string, number> | null = null;
+      let pullAssigned: Set<string> | null = null;
+      const pullSet = (): Set<string> => pullAssigned ??=
+        new Set(drive.plan().flatMap(r => r.nodeId === null ? [] : [r.nodeId]));
       for (const n of nodes) {
         if (typeof n.nodeId !== 'string') continue;
         const recovery = rejoin?.get(n.nodeId) ?? staleBeats?.get(n.nodeId);
         if (recovery !== undefined) n.recovery = recovery;
+        if (typeof n.session === 'number' && typeof n.openJobs === 'number' && pullSet().has(n.nodeId)) {
+          n.pull = `phm node pull --node ${n.nodeId} --session ${n.session}`;
+        }
         let session = typeof n.session === 'number' ? n.session : undefined;
         if (session === undefined) {
           sessions ??= new Map((diagSnapshot()?.nodes ?? []).map(r => [r.nodeId, r.session] as [string, number]));

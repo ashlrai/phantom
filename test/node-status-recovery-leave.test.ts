@@ -46,6 +46,7 @@ interface JsonNode {
   session?: number;
   recovery?: string;
   leave?: string;
+  pull?: string;
 }
 interface JsonView { nodes: JsonNode[] }
 
@@ -125,8 +126,39 @@ describe('status/list --json per-node recovery and leave', () => {
       // A routing node needs no recovery; `leave` is still the retire command.
       expect(node.recovery).toBeUndefined();
       expect(node.leave).toBe(`phm node leave --node fresh --session ${session.session}`);
+      // With no job routed to it the plan assigns nothing, so `pull` — the
+      // claim command — stays absent rather than naming an empty answer.
+      expect(node.pull).toBeUndefined();
       // The rest of the view stays the scope-filtered projection.
       expect(json.nodes[0]).toMatchObject({ nodeId: 'fresh', live: true });
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('names the pull command on a node the plan assigns work to', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      const now = 1_000_000;
+      const deps = { store, now: () => now, phmVersion: version };
+      const nodes = () => new DriveNodes(store, { now: () => now });
+      // 'box' advertises build and 'other' does not, so a build job routes to
+      // box alone — `pull` is present exactly where the command returns work.
+      const box = executeNodeFleet('join', ['--node', 'box', '--owner', 'acme', '--caps', 'build'], nodes()) as { session: number };
+      executeNodeFleet('join', ['--node', 'other', '--owner', 'acme', '--caps', 'test'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', 'build'], nodes());
+      lines.length = 0;
+      expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      const json = JSON.parse(lines.join('\n')) as JsonView;
+      const routed = json.nodes.find(n => n.nodeId === 'box')!;
+      const idle = json.nodes.find(n => n.nodeId === 'other')!;
+      expect(routed.pull).toBe(`phm node pull --node box --session ${box.session}`);
+      expect(idle.pull).toBeUndefined();
+      // list shares the same rendering.
+      lines.length = 0;
+      expect(await cmdNodeFleet('list', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      const listed = JSON.parse(lines.join('\n')) as JsonView;
+      expect(listed.nodes.find(n => n.nodeId === 'box')!.pull).toBe(routed.pull);
+      expect(listed.nodes.find(n => n.nodeId === 'other')!.pull).toBeUndefined();
     } finally { vi.restoreAllMocks(); }
   });
 });
