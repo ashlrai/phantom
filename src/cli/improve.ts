@@ -740,6 +740,7 @@ function observeEvidenceDegraded(report: ExperimentObserveReport): boolean {
   const src = report.evidence.sources;
   return d(report.evidence.jobs_state)
     || d(report.evidence.queue_stamps.queue_state)
+    || d(report.policy_documents.store_state)
     || d(src.merge_events_state)
     || d(src.revert_ledger_state)
     || d(src.authority_state)
@@ -779,6 +780,10 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
   console.log(`${e.id} ${e.state} ${e.kind} permille=${e.candidatePermille} digest=${e.digest.slice(0, 12)} rows=${e.journalRows}`);
   if (!e.jobSurface) console.log(`  note: kind '${e.kind}' has no per-job dispatch surface — ab=/arm= labels are never stamped, so arm tallies stay empty by construction`);
   console.log(`  metric=${e.metric.name} ${e.metric.direction} predictedDelta=${e.metric.predictedDelta} column=${e.metric_column ?? 'unresolved'} floor=${e.allocation.minCompletedPerArm}/arm`);
+  const pd = r.policy_documents;
+  const policyCell = (a: { state: string; kind?: string; surface?: string }): string =>
+    a.state === 'stored' ? `stored:${a.kind ?? 'unknown'}/${a.surface ?? 'unknown'}` : a.state;
+  console.log(`  policy docs store=${pd.store_state}${pd.corrupt > 0 ? ` corrupt=${pd.corrupt}` : ''} base=${policyCell(pd.base)} candidate=${policyCell(pd.candidate)}`);
   console.log(`  evidence jobs=${r.evidence.jobs_state}${r.evidence.jobs_truncated ? ' (truncated)' : ''} outcomes=${r.evidence.outcomes} labeled=${r.evidence.labeled_outcomes}`);
   const foldBits = [
     r.evidence.malformed_rows > 0 ? `malformed=${r.evidence.malformed_rows}` : null,
