@@ -1232,4 +1232,131 @@ describe('experimentBacklogItems', () => {
     // The stamp tail still proved flowing — the live-exposure cell emits.
     expect(items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'))).toHaveLength(1);
   });
+
+  // -- apply-pass write failures (metrics/improve-experiment-policy-apply.jsonl) --
+
+  const applyPassJournalPath = (runsDir: string): string =>
+    join(runsDir, 'metrics', 'improve-experiment-policy-apply.jsonl');
+
+  /** Raw {v:1, at, state, signals[], detail} rows — the persisted contract the cell validates. */
+  function writeApplyPassRows(
+    runsDir: string,
+    rows: ReadonlyArray<{ at: string; signals?: string[]; state?: string; detail?: string }>,
+  ): void {
+    const path = applyPassJournalPath(runsDir);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `${rows.map((r) => JSON.stringify({
+      v: 1,
+      at: r.at,
+      state: r.state ?? ((r.signals ?? []).length > 0 ? 'degraded' : 'ok'),
+      signals: r.signals ?? [],
+      detail: r.detail ?? '',
+    })).join('\n')}\n`);
+  }
+
+  it('emits the apply-writes item when prompt-overlay write failures recur across days', async () => {
+    const j = journal();
+    const runsDir = join(j.dir, 'runs');
+    const path = applyPassJournalPath(runsDir);
+    mkdirSync(dirname(path), { recursive: true });
+    const row = (at: string, signals: string[] = [], detail = ''): string => JSON.stringify({
+      v: 1, at, state: signals.length > 0 ? 'degraded' : 'ok', signals, detail,
+    });
+    writeFileSync(path, [
+      row('2026-12-01T10:00:00.000Z', ['write-failed'], 'fApplied=1 fWriteFailed=2 src=journal:read store:read queue:read jobs:read'),
+      row('2026-12-02T09:00:00.000Z', ['write-failed'], 'fWriteFailed=1'),
+      row('2026-12-03T08:00:00.000Z', ['write-failed'], 'fWriteFailed=3'),
+      // A clean pass OLDER than the last signal is not recovery.
+      row('2026-12-03T07:00:00.000Z'),
+      // Malformed and foreign rows are counted, never folded.
+      row('not-a-date'),
+      'garbage line',
+      '{"v":2,"at":"2026-12-03T09:00:00.000Z","state":"ok","signals":[],"detail":""}',
+      '',
+    ].join('\n'));
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    const writes = items.filter((i) => i.id.startsWith('improve-exp-apply-writes-'));
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.priority).toBe(3);
+    expect(writes[0]!.prompt).toContain("'write-failed'");
+    expect(writes[0]!.prompt).toContain('3 adverse pass row(s)');
+    expect(writes[0]!.prompt).toContain('EXPERIMENT POLICY ab=');
+    expect(writes[0]!.prompt).toContain('malformed row(s) skipped');
+    expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+  });
+
+  it('emits no apply-writes item below the recurring bar or inside a single UTC day', async () => {
+    const j = journal();
+    const runsDir = join(j.dir, 'runs');
+    writeApplyPassRows(runsDir, [
+      { at: '2026-12-02T09:00:00.000Z', signals: ['write-failed'] },
+      { at: '2026-12-03T08:00:00.000Z', signals: ['write-failed'] },
+    ]);
+    const below = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    expect(below.filter((i) => i.id.startsWith('improve-exp-apply-writes-'))).toHaveLength(0);
+
+    const runsDir2 = join(j.dir, 'runs2');
+    writeApplyPassRows(runsDir2, [
+      { at: '2026-12-03T01:00:00.000Z', signals: ['write-failed'] },
+      { at: '2026-12-03T05:00:00.000Z', signals: ['write-failed'] },
+      { at: '2026-12-03T09:00:00.000Z', signals: ['write-failed'] },
+    ]);
+    const sameDay = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir: runsDir2, now: NOW });
+    expect(sameDay.filter((i) => i.id.startsWith('improve-exp-apply-writes-'))).toHaveLength(0);
+  });
+
+  it('suppresses the apply-writes item once a clean pass lands after the last failure', async () => {
+    const j = journal();
+    const runsDir = join(j.dir, 'runs');
+    writeApplyPassRows(runsDir, [
+      { at: '2026-12-01T10:00:00.000Z', signals: ['write-failed'] },
+      { at: '2026-12-02T09:00:00.000Z', signals: ['write-failed'] },
+      { at: '2026-12-03T08:00:00.000Z', signals: ['write-failed'] },
+      // The write path recovered: a signal-free pass newer than the last failure.
+      { at: '2026-12-03T10:00:00.000Z' },
+    ]);
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    expect(items.filter((i) => i.id.startsWith('improve-exp-apply-writes-'))).toHaveLength(0);
+  });
+
+  it('suppresses the apply-writes item when the last failure aged out of the recency bound', async () => {
+    const j = journal();
+    const runsDir = join(j.dir, 'runs');
+    writeApplyPassRows(runsDir, [
+      { at: '2026-11-30T10:00:00.000Z', signals: ['write-failed'] },
+      { at: '2026-12-01T09:00:00.000Z', signals: ['write-failed'] },
+      // Last sighting 26h before NOW — inside the 7-day window but past the 24h recency bound.
+      { at: '2026-12-02T10:00:00.000Z', signals: ['write-failed'] },
+    ]);
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    expect(items.filter((i) => i.id.startsWith('improve-exp-apply-writes-'))).toHaveLength(0);
+  });
+
+  it('emits nothing for a missing apply-pass journal and no item for a non-fleet repository', async () => {
+    const j = journal();
+    const missing = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir: join(j.dir, 'runs'), now: NOW });
+    expect(missing).toHaveLength(0);
+
+    const runsDir = join(j.dir, 'runs');
+    writeApplyPassRows(runsDir, [
+      { at: '2026-12-01T10:00:00.000Z', signals: ['write-failed'] },
+      { at: '2026-12-02T09:00:00.000Z', signals: ['write-failed'] },
+      { at: '2026-12-03T08:00:00.000Z', signals: ['write-failed'] },
+    ]);
+    const foreign = await experimentBacklogItems({ repo: 'someone/else', journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    expect(foreign).toHaveLength(0);
+  });
+
+  it('emits the degraded item when the apply-pass journal cannot be read', async () => {
+    const j = journal();
+    const runsDir = join(j.dir, 'runs');
+    // A directory at the journal path — present but not a regular file.
+    mkdirSync(applyPassJournalPath(runsDir), { recursive: true });
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    const degraded = items.filter((i) => i.id.startsWith('improve-exp-apply-pass-journal-'));
+    expect(degraded).toHaveLength(1);
+    expect(degraded[0]!.priority).toBe(3);
+    expect(degraded[0]!.prompt).toContain('cannot be read');
+    expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+  });
 });
