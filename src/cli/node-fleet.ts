@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { statfsSync } from 'node:fs';
 import { homedir, hostname, totalmem } from 'node:os';
 import type { NodesStore, RouteAssignment } from '../core/drive/nodes/index.js';
-import { PROVIDER_LOGIN_COMMANDS, providerLaneCap, signedOutProviderCaps, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
+import { PROVIDER_LOGIN_COMMANDS, providerLaneCap, signedOutProviderCaps, unverifiedCliCaps, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import type { ProviderProbe } from '../core/drive/nodes/worker.js';
 import { UsageError, joinHintCommand, knownOwnerScopes, nodeFleetListItems, ownerScopesFromState, parseNodeFleetFlags, runNodeFleet } from '../core/drive/nodes/commands.js';
 import { nodeSampleHostId } from '../core/drive/nodes/capacity-sample.js';
@@ -172,6 +172,217 @@ const JOIN_REPLY_POINTERS = {
     guideUrl: `${CONTRIBUTOR_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}`,
   },
 } as const;
+
+/** The advertisement fields a join reply reports about what this machine can
+ * offer — the bare join's auto-detected sign-in lanes, its installed community
+ * CLIs and their `--caps` hint, the sign-in-free local-model path, the
+ * per-provider and gh sign-in verdicts with their login fixes, and the
+ * explicit `--caps` honesty fields (unverifiedCaps, capSuggestions,
+ * replacedVersionCaps, replacedLocalModelCaps, packCaps). The probes run
+ * before the store write on every join, so a successful join and a refused
+ * one (node-live, a store refusal) report the identical set: a refusal that
+ * dropped them would leave the leave-and-rejoin its fix names less informed
+ * than the join that was refused — the capsHint a bare join computes is
+ * exactly what a re-join needs to also advertise the installed CLIs. `caps`
+ * is the advertised set the join resolved — the reply's own `caps` on
+ * success, the `--caps` flag's final value on a refusal, which the join block
+ * already rewrote to the same advertised list. Async only for the localLanes
+ * endpoint probe, which stays an annotation that degrades to 'unknown'. */
+async function joinAdvertisementReply(input: {
+  autoCaps: string[] | undefined;
+  installedClis: string[] | undefined;
+  localLaneInit: string | null;
+  providerProbes: ProviderProbe[] | undefined;
+  joinGhAuth: GhAuthVerdict | undefined;
+  joinAuth: NodeAuth | undefined;
+  caps: unknown;
+  joinReplacedVersionCaps: string[] | undefined;
+  joinReplacedLocalModelCaps: string[] | undefined;
+  localLaneError: string | null;
+  localLaneReport: LocalLaneJoinReport | null;
+  cliBinaryDeps: ProviderBinaryDeps | undefined;
+  localLanes: LocalLaneProbeDeps | undefined;
+}): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {};
+  const { autoCaps, installedClis, localLaneInit, providerProbes, joinGhAuth, joinAuth,
+    caps, joinReplacedVersionCaps, joinReplacedLocalModelCaps, localLaneError,
+    localLaneReport, cliBinaryDeps, localLanes } = input;
+  if (autoCaps !== undefined) {
+    out['autoCaps'] = autoCaps;
+    // Installed CLIs ride only when the probe found some: an empty list
+    // would claim "probed, found none" where the field's absence already
+    // says the bare-join machine probe was stubbed or found nothing worth
+    // naming.
+    if (installedClis !== undefined && installedClis.length > 0) {
+      out['installedClis'] = installedClis;
+      // The --caps value that advertises the detected community CLIs while
+      // keeping the sign-in lanes — the same union the text renderer spells
+      // out, so a --json consumer need not recompute it to re-join with
+      // those caps. It is a hint only: installed is not signed in, and the
+      // operator still chooses which of them to advertise.
+      out['capsHint'] = [...new Set([...autoCaps, ...installedClis])].sort().join(',');
+    }
+    // The sign-in-free compute path rides the bare join's reply: on a
+    // supported machine with no local-lanes.json yet, `phm node lanes
+    // --init` is the one command that advertises omlx caps — a path
+    // --caps cannot name and the sign-in probes never cover. Bare joins
+    // only, like autoCaps/installedClis: an explicit --caps is the
+    // operator's complete advertisement choice.
+    if (localLaneInit !== null) out['localLaneInit'] = localLaneInit;
+  }
+  // A provider CLI whose sign-in state needs a fix is named with its
+  // verdict: 'signed-out' is the CLI's own refusal (its login command
+  // fixes it), 'unknown' a check that could not complete — never a
+  // verdict — and 'absent' no allowlisted binary at all, the install
+  // gap ghSignIn's 'absent' and contributor status's providerSignIn
+  // already name. On a bare join the lane probe dropped every non-ok
+  // provider from autoCaps, so "no sign-ins detected" would otherwise
+  // read as "nothing installed"; on an explicit --caps naming a
+  // provider lane the same check ran once at join and the cap may
+  // already advertise a CLI that cannot serve. 'ok' providers need no
+  // line — they are the autoCaps. One exception keeps the reply to one
+  // fact per line: an absent provider the advertisement already claims
+  // (a `claude` or `pack:claude-file` cap) stays with unverifiedCliCaps,
+  // which names that missing binary on explicit joins — reporting it
+  // here too would print the same gap twice.
+  const claimedProviders = new Set<NodeProvider>();
+  if (Array.isArray(caps)) {
+    for (const cap of caps) {
+      const provider = providerLaneCap(cap);
+      if (provider !== null) claimedProviders.add(provider);
+    }
+  }
+  const signIn: [string, string][] = (providerProbes ?? [])
+    .filter(p => p.signIn === 'failed' || p.signIn === 'unknown' ||
+      (p.signIn === 'absent' && !claimedProviders.has(p.provider)))
+    .map((p): [string, string] => [p.provider, p.signIn === 'failed' ? 'signed-out' : p.signIn]);
+  // gh never joins this map: it is the auth lane, not a provider, and its
+  // verdicts already have dedicated fields — ghAuth when the lane is
+  // advertised, ghSignIn when the bare join's probe kept it out (a wider
+  // net than 'missing' alone: 'unknown' reports too). Naming it here as
+  // well printed the same `gh auth login` fix twice on one reply.
+  if (signIn.length > 0) out['providerSignIn'] = Object.fromEntries(signIn);
+  // providerLogin is providerSignIn's action half for --json consumers —
+  // the same per-provider login command the text lines name inline,
+  // keyed per reported provider so a scripted join fixes a 'signed-out'
+  // or 'unknown' verdict without re-deriving the command (claude's is
+  // `claude auth login`, not the `claude login` a guess would try) or
+  // making a second `phm node contributor status` read for it. Emitted
+  // only beside providerSignIn and only for the verdicts a login
+  // answers — 'signed-out' and 'unknown' — since 'ok' needs none and
+  // 'absent' needs the install first: the same boundary contributor
+  // status draws, so the two surfaces never disagree on which verdict a
+  // login command fixes.
+  const loginEntries = signIn
+    .filter(([, verdict]) => verdict === 'signed-out' || verdict === 'unknown')
+    .map(([provider]) => [provider,
+      (PROVIDER_LOGIN_COMMANDS as Readonly<Record<string, string>>)[provider] ?? `${provider} login`] as const);
+  if (loginEntries.length > 0) out['providerLogin'] = Object.fromEntries(loginEntries);
+  // The node joined without its lane caps; name the broken file so the
+  // first-run output says why instead of looking never-configured. The
+  // localLanes object is the same projection contributor status prints —
+  // localLaneReportObject builds 'invalid' (the parse error), 'held'
+  // (the plan's backoff reason) and 'advertised' (the picked model and
+  // slots behind the merged omlx caps, plus the endpoint the
+  // omlx-chat pack calls — the same honesty check `phm node lanes`
+  // runs, paid here only when caps are actually advertised: loopback
+  // GET, refused is instant, 2 s ceiling) — so the mutating join and
+  // the readiness read can never describe one lane state in two
+  // vocabularies. A probe or import failure degrades the endpoint to
+  // 'unknown' — never a join failure.
+  const { localLaneReportObject, probeOmlxCli, probeOmlxEndpoint } = await import('../core/drive/nodes/local-model-caps.js');
+  let laneEndpoint: 'up' | 'down' | 'unknown' | undefined;
+  let laneCli: OmlxCliState | undefined;
+  if (localLaneReport?.state === 'advertised') {
+    try { laneEndpoint = await probeOmlxEndpoint(localLanes?.endpoint); } catch { /* annotation only */ }
+    // A proven-down endpoint's fix depends on whether the `omlx` CLI
+    // itself resolves — absent, `omlx serve` cannot be the whole remedy.
+    // Probed only on 'down', the one verdict whose wording it refines.
+    if (laneEndpoint === 'down') { try { laneCli = probeOmlxCli(localLanes?.cli); } catch { /* annotation only */ } }
+  }
+  const laneObj = localLaneReportObject(localLaneError, localLaneReport, laneEndpoint, laneCli);
+  if (laneObj !== undefined) out['localLanes'] = laneObj;
+  // An advertised gh cap routes gh jobs only while the node's auth report
+  // is ok, so the reply names this machine's login state at join — where
+  // `gh auth login` is still cheap — instead of leaving the first unrouted
+  // plan to discover the mismatch. joinAuth is the verdict the join
+  // already stamped on the record above; reporting it here costs no
+  // second probe.
+  if (joinAuth !== undefined) out['ghAuth'] = joinAuth;
+  // The bare join's gh probe ran even when its verdict kept gh out of
+  // autoCaps — only 'ok' advertises the lane — so a missing, absent or
+  // unverifiable login would otherwise vanish into "no gh sign-in
+  // detected". ghSignIn carries that skipped verdict in the probe's wide
+  // vocabulary — 'absent' included, since no node record stores it — and
+  // gh is the CLI the contributor flow itself needs, so name the skipped
+  // lane and its fix at join, where `gh auth login` is still cheap,
+  // instead of leaving the first unrouted gh job to find the gap.
+  if (autoCaps !== undefined && joinGhAuth !== undefined && joinGhAuth !== 'ok' &&
+      !(Array.isArray(caps) && caps.includes('gh'))) {
+    out['ghSignIn'] = joinGhAuth;
+  }
+  // ghLogin is the gh verdicts' action half — the same `gh auth login`
+  // the text lines name inline — for the --json consumer providerLogin
+  // serves on provider lanes. It reads the probe's wide verdict, kept
+  // on both join paths, and emits only for the verdicts a login
+  // answers: 'missing' (gh ran and proved no usable login) and
+  // 'unknown' (the check could not complete). 'absent' needs the
+  // install first, 'ok' needs none, and a probe that never ran — or
+  // threw — claims no command: the same boundary providerLogin draws,
+  // with an 'absent' folded to ghAuth 'unknown' still withholding it.
+  if (joinGhAuth === 'missing' || joinGhAuth === 'unknown') out['ghLogin'] = 'gh auth login';
+  // An explicit --caps is the operator's unverified claim: the sign-in
+  // probe a bare join pays already required each lane's binary, so only
+  // a manual advertisement can name an agent CLI this machine does not
+  // have. Name those caps — jobs requiring them will route here and
+  // cannot run until the CLI is installed — instead of letting the reply
+  // read as a verified advertisement. File presence at allowlisted
+  // paths only; a miss warns, it never refuses the join.
+  if (autoCaps === undefined && Array.isArray(caps)) {
+    const unverified = unverifiedCliCaps(caps as string[], cliBinaryDeps ?? {});
+    if (unverified.length > 0) out['unverifiedCaps'] = unverified;
+    // A --caps name that near-misses a known lane advertises a capability
+    // no job requires: cap names are an open namespace so the join stands,
+    // but the node takes no work for the lane the operator meant — the
+    // same first-run dead end unverifiedCaps names for a missing binary,
+    // one step earlier. capSpellSuggestions names each suspect's likely
+    // spelling; explicit --caps only, where a human typed the names (a
+    // bare join's are machine-detected and cannot be mistyped).
+    const { capSpellSuggestions } = await import('../core/drive/nodes/cap-suggest.js');
+    const capSuggestions = capSpellSuggestions(caps as string[]);
+    if (Object.keys(capSuggestions).length > 0) out['capSuggestions'] = capSuggestions;
+    // join owns the phm-<version> build stamp: standaloneJoinCaps swaps
+    // every version cap --caps carried for this build's own, so a
+    // requested spelling the advertisement does not carry is named here
+    // — the same adjusted-input honesty the fields above give. Only an
+    // explicit --caps can carry one (a bare join's detected lanes never
+    // do), which is also why this rides the same gate.
+    if (joinReplacedVersionCaps !== undefined) out['replacedVersionCaps'] = joinReplacedVersionCaps;
+    // The lane plan owns the omlx-* caps the same way: standaloneJoinCaps
+    // swaps every requested local cap the plan does not produce for the
+    // plan's own set, so a tier this machine cannot serve is named here
+    // rather than advertised — the same adjusted-input honesty, under
+    // the same explicit --caps gate (a bare join's caps are
+    // machine-detected and never carry an omlx spelling).
+    if (joinReplacedLocalModelCaps !== undefined) out['replacedLocalModelCaps'] = joinReplacedLocalModelCaps;
+  }
+  // A pack:* cap advertises an automated runner for that pack — the claim
+  // a pool worker's `packs` probe earns — and this reply only prints on
+  // the standalone registry, where `phm node worker` does not run. No
+  // node here has that runner, so jobs requiring the cap still route
+  // (caps are the operator's open-namespace claim) but arrive for a
+  // manual pull/complete: an embedded-task pack like codex-file finishes
+  // by hand, a runner-contract pack releases instead. Name the advertised
+  // pack caps so the reply does not read as verified runner capacity —
+  // the same honesty unverifiedCaps gives a missing CLI. Bare joins never
+  // emit pack caps (detection finds lanes, not runners), so only an
+  // explicit --caps can carry them.
+  if (Array.isArray(caps)) {
+    const packCaps = (caps as string[]).filter(cap => cap.startsWith('pack:'));
+    if (packCaps.length > 0) out['packCaps'] = packCaps;
+  }
+  return out;
+}
 
 
 /** "enqueued 5 min ago" for a pending job's wait age, measured against the
@@ -2228,6 +2439,16 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
   // shape, so the pointers' `<scope>` placeholder can never leak into an
   // envelope that must not echo what the operator typed.
   let joinParsed = false;
+  // The advertisement fields a join reply reports (autoCaps through packCaps),
+  // computed once inside the join block where the probe results and the
+  // resolved caps are in scope, then spread onto BOTH the success reply and a
+  // refused join's error envelope — the probes ran before the store write
+  // either way, so a node-live or store refusal reports the identical set a
+  // successful join would. Function-scoped like joinParsed so the catch can
+  // read it; undefined for every non-join verb and for a join refused before
+  // its probes ran (unsupported-runtime, missing-flag, bad-caps), where there
+  // is honestly nothing probed to report.
+  let joinAdvertisement: Record<string, unknown> | undefined;
   try {
     // `join --watch` is a dispatcher-level keep-alive like `beat --watch`: the
     // watch flags are stripped here so the fleet parser never sees them, and a
@@ -2264,7 +2485,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     }
     // Parsing happens first and the store modules load after it, so a usage error never touches (or creates) state.
     const [{ DriveNodes }, { probeGhAuth, nodeAuthOf }, { ashlrHomePath },
-      { localPhmVersion, planNodeSelfUpdate }, { installedAgentClis, unverifiedCliCaps }] = await Promise.all([
+      { localPhmVersion, planNodeSelfUpdate }, { installedAgentClis }] = await Promise.all([
       import('../core/drive/nodes/index.js'), import('../core/drive/nodes/auth-probe.js'),
       import('../core/cloud/store.js'),
       import('../core/drive/nodes/phm-version.js'),
@@ -2468,6 +2689,18 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         providerProbes = deps.providerStates?.() ??
           (deps.providerLanes === undefined ? probeProviderStates() : undefined);
       }
+      // Every probe the reply reports has now run and the advertised caps are
+      // final, so build the advertisement fields once here — `advertised` and
+      // the probe lets are in scope — and stash them for the success reply
+      // below and the refused-join catch alike. `caps` is the same deduped,
+      // sorted list runNodeFleet's reply carries as `caps` (advertisedCaps),
+      // so a refused join names exactly what a successful one would.
+      joinAdvertisement = await joinAdvertisementReply({
+        autoCaps, installedClis, localLaneInit, providerProbes, joinGhAuth, joinAuth,
+        caps: [...new Set(advertised.caps)].sort(),
+        joinReplacedVersionCaps, joinReplacedLocalModelCaps, localLaneError, localLaneReport,
+        cliBinaryDeps: deps.cliBinaryDeps, localLanes: deps.localLanes,
+      });
     }
     // rejoinWatch: this path only runs with no pool config (or an injected
     // store), so a session-expired fix may name `join --watch` — the command
@@ -2534,180 +2767,11 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       out['guide'] = JOIN_REPLY_POINTERS.guide;
       out['guideUrl'] = JOIN_REPLY_POINTERS.guideUrl;
       out['contributorFleet'] = JOIN_REPLY_POINTERS.contributorFleet;
-      if (autoCaps !== undefined) {
-        out['autoCaps'] = autoCaps;
-        // Installed CLIs ride only when the probe found some: an empty list
-        // would claim "probed, found none" where the field's absence already
-        // says the bare-join machine probe was stubbed or found nothing worth
-        // naming.
-        if (installedClis !== undefined && installedClis.length > 0) {
-          out['installedClis'] = installedClis;
-          // The --caps value that advertises the detected community CLIs while
-          // keeping the sign-in lanes — the same union the text renderer spells
-          // out, so a --json consumer need not recompute it to re-join with
-          // those caps. It is a hint only: installed is not signed in, and the
-          // operator still chooses which of them to advertise.
-          out['capsHint'] = [...new Set([...autoCaps, ...installedClis])].sort().join(',');
-        }
-        // The sign-in-free compute path rides the bare join's reply: on a
-        // supported machine with no local-lanes.json yet, `phm node lanes
-        // --init` is the one command that advertises omlx caps — a path
-        // --caps cannot name and the sign-in probes never cover. Bare joins
-        // only, like autoCaps/installedClis: an explicit --caps is the
-        // operator's complete advertisement choice.
-        if (localLaneInit !== null) out['localLaneInit'] = localLaneInit;
-      }
-      // A provider CLI whose sign-in state needs a fix is named with its
-      // verdict: 'signed-out' is the CLI's own refusal (its login command
-      // fixes it), 'unknown' a check that could not complete — never a
-      // verdict — and 'absent' no allowlisted binary at all, the install
-      // gap ghSignIn's 'absent' and contributor status's providerSignIn
-      // already name. On a bare join the lane probe dropped every non-ok
-      // provider from autoCaps, so "no sign-ins detected" would otherwise
-      // read as "nothing installed"; on an explicit --caps naming a
-      // provider lane the same check ran once at join and the cap may
-      // already advertise a CLI that cannot serve. 'ok' providers need no
-      // line — they are the autoCaps. One exception keeps the reply to one
-      // fact per line: an absent provider the advertisement already claims
-      // (a `claude` or `pack:claude-file` cap) stays with unverifiedCliCaps,
-      // which names that missing binary on explicit joins — reporting it
-      // here too would print the same gap twice.
-      const claimedProviders = new Set<NodeProvider>();
-      if (Array.isArray(caps)) {
-        for (const cap of caps as string[]) {
-          const provider = providerLaneCap(cap);
-          if (provider !== null) claimedProviders.add(provider);
-        }
-      }
-      const signIn: [string, string][] = (providerProbes ?? [])
-        .filter(p => p.signIn === 'failed' || p.signIn === 'unknown' ||
-          (p.signIn === 'absent' && !claimedProviders.has(p.provider)))
-        .map((p): [string, string] => [p.provider, p.signIn === 'failed' ? 'signed-out' : p.signIn]);
-      // gh never joins this map: it is the auth lane, not a provider, and its
-      // verdicts already have dedicated fields — ghAuth when the lane is
-      // advertised, ghSignIn when the bare join's probe kept it out (a wider
-      // net than 'missing' alone: 'unknown' reports too). Naming it here as
-      // well printed the same `gh auth login` fix twice on one reply.
-      if (signIn.length > 0) out['providerSignIn'] = Object.fromEntries(signIn);
-      // providerLogin is providerSignIn's action half for --json consumers —
-      // the same per-provider login command the text lines name inline,
-      // keyed per reported provider so a scripted join fixes a 'signed-out'
-      // or 'unknown' verdict without re-deriving the command (claude's is
-      // `claude auth login`, not the `claude login` a guess would try) or
-      // making a second `phm node contributor status` read for it. Emitted
-      // only beside providerSignIn and only for the verdicts a login
-      // answers — 'signed-out' and 'unknown' — since 'ok' needs none and
-      // 'absent' needs the install first: the same boundary contributor
-      // status draws, so the two surfaces never disagree on which verdict a
-      // login command fixes.
-      const loginEntries = signIn
-        .filter(([, verdict]) => verdict === 'signed-out' || verdict === 'unknown')
-        .map(([provider]) => [provider,
-          (PROVIDER_LOGIN_COMMANDS as Readonly<Record<string, string>>)[provider] ?? `${provider} login`] as const);
-      if (loginEntries.length > 0) out['providerLogin'] = Object.fromEntries(loginEntries);
-      // The node joined without its lane caps; name the broken file so the
-      // first-run output says why instead of looking never-configured. The
-      // localLanes object is the same projection contributor status prints —
-      // localLaneReportObject builds 'invalid' (the parse error), 'held'
-      // (the plan's backoff reason) and 'advertised' (the picked model and
-      // slots behind the merged omlx caps, plus the endpoint the
-      // omlx-chat pack calls — the same honesty check `phm node lanes`
-      // runs, paid here only when caps are actually advertised: loopback
-      // GET, refused is instant, 2 s ceiling) — so the mutating join and
-      // the readiness read can never describe one lane state in two
-      // vocabularies. A probe or import failure degrades the endpoint to
-      // 'unknown' — never a join failure.
-      const { localLaneReportObject, probeOmlxCli, probeOmlxEndpoint } = await import('../core/drive/nodes/local-model-caps.js');
-      let laneEndpoint: 'up' | 'down' | 'unknown' | undefined;
-      let laneCli: OmlxCliState | undefined;
-      if (localLaneReport?.state === 'advertised') {
-        try { laneEndpoint = await probeOmlxEndpoint(deps.localLanes?.endpoint); } catch { /* annotation only */ }
-        // A proven-down endpoint's fix depends on whether the `omlx` CLI
-        // itself resolves — absent, `omlx serve` cannot be the whole remedy.
-        // Probed only on 'down', the one verdict whose wording it refines.
-        if (laneEndpoint === 'down') { try { laneCli = probeOmlxCli(deps.localLanes?.cli); } catch { /* annotation only */ } }
-      }
-      const laneObj = localLaneReportObject(localLaneError, localLaneReport, laneEndpoint, laneCli);
-      if (laneObj !== undefined) out['localLanes'] = laneObj;
-      // An advertised gh cap routes gh jobs only while the node's auth report
-      // is ok, so the reply names this machine's login state at join — where
-      // `gh auth login` is still cheap — instead of leaving the first unrouted
-      // plan to discover the mismatch. joinAuth is the verdict the join
-      // already stamped on the record above; reporting it here costs no
-      // second probe.
-      if (joinAuth !== undefined) out['ghAuth'] = joinAuth;
-      // The bare join's gh probe ran even when its verdict kept gh out of
-      // autoCaps — only 'ok' advertises the lane — so a missing, absent or
-      // unverifiable login would otherwise vanish into "no gh sign-in
-      // detected". ghSignIn carries that skipped verdict in the probe's wide
-      // vocabulary — 'absent' included, since no node record stores it — and
-      // gh is the CLI the contributor flow itself needs, so name the skipped
-      // lane and its fix at join, where `gh auth login` is still cheap,
-      // instead of leaving the first unrouted gh job to find the gap.
-      if (autoCaps !== undefined && joinGhAuth !== undefined && joinGhAuth !== 'ok' &&
-          !(Array.isArray(caps) && caps.includes('gh'))) {
-        out['ghSignIn'] = joinGhAuth;
-      }
-      // ghLogin is the gh verdicts' action half — the same `gh auth login`
-      // the text lines name inline — for the --json consumer providerLogin
-      // serves on provider lanes. It reads the probe's wide verdict, kept
-      // on both join paths, and emits only for the verdicts a login
-      // answers: 'missing' (gh ran and proved no usable login) and
-      // 'unknown' (the check could not complete). 'absent' needs the
-      // install first, 'ok' needs none, and a probe that never ran — or
-      // threw — claims no command: the same boundary providerLogin draws,
-      // with an 'absent' folded to ghAuth 'unknown' still withholding it.
-      if (joinGhAuth === 'missing' || joinGhAuth === 'unknown') out['ghLogin'] = 'gh auth login';
-      // An explicit --caps is the operator's unverified claim: the sign-in
-      // probe a bare join pays already required each lane's binary, so only
-      // a manual advertisement can name an agent CLI this machine does not
-      // have. Name those caps — jobs requiring them will route here and
-      // cannot run until the CLI is installed — instead of letting the reply
-      // read as a verified advertisement. File presence at allowlisted
-      // paths only; a miss warns, it never refuses the join.
-      if (autoCaps === undefined && Array.isArray(caps)) {
-        const unverified = unverifiedCliCaps(caps as string[], deps.cliBinaryDeps ?? {});
-        if (unverified.length > 0) out['unverifiedCaps'] = unverified;
-        // A --caps name that near-misses a known lane advertises a capability
-        // no job requires: cap names are an open namespace so the join stands,
-        // but the node takes no work for the lane the operator meant — the
-        // same first-run dead end unverifiedCaps names for a missing binary,
-        // one step earlier. capSpellSuggestions names each suspect's likely
-        // spelling; explicit --caps only, where a human typed the names (a
-        // bare join's are machine-detected and cannot be mistyped).
-        const { capSpellSuggestions } = await import('../core/drive/nodes/cap-suggest.js');
-        const capSuggestions = capSpellSuggestions(caps as string[]);
-        if (Object.keys(capSuggestions).length > 0) out['capSuggestions'] = capSuggestions;
-        // join owns the phm-<version> build stamp: standaloneJoinCaps swaps
-        // every version cap --caps carried for this build's own, so a
-        // requested spelling the advertisement does not carry is named here
-        // — the same adjusted-input honesty the fields above give. Only an
-        // explicit --caps can carry one (a bare join's detected lanes never
-        // do), which is also why this rides the same gate.
-        if (joinReplacedVersionCaps !== undefined) out['replacedVersionCaps'] = joinReplacedVersionCaps;
-        // The lane plan owns the omlx-* caps the same way: standaloneJoinCaps
-        // swaps every requested local cap the plan does not produce for the
-        // plan's own set, so a tier this machine cannot serve is named here
-        // rather than advertised — the same adjusted-input honesty, under
-        // the same explicit --caps gate (a bare join's caps are
-        // machine-detected and never carry an omlx spelling).
-        if (joinReplacedLocalModelCaps !== undefined) out['replacedLocalModelCaps'] = joinReplacedLocalModelCaps;
-      }
-      // A pack:* cap advertises an automated runner for that pack — the claim
-      // a pool worker's `packs` probe earns — and this reply only prints on
-      // the standalone registry, where `phm node worker` does not run. No
-      // node here has that runner, so jobs requiring the cap still route
-      // (caps are the operator's open-namespace claim) but arrive for a
-      // manual pull/complete: an embedded-task pack like codex-file finishes
-      // by hand, a runner-contract pack releases instead. Name the advertised
-      // pack caps so the reply does not read as verified runner capacity —
-      // the same honesty unverifiedCaps gives a missing CLI. Bare joins never
-      // emit pack caps (detection finds lanes, not runners), so only an
-      // explicit --caps can carry them.
-      if (Array.isArray(caps)) {
-        const packCaps = (caps as string[]).filter(cap => cap.startsWith('pack:'));
-        if (packCaps.length > 0) out['packCaps'] = packCaps;
-      }
+      // The advertisement fields — autoCaps through packCaps — were built once
+      // inside the join block (joinAdvertisementReply) from the probe results
+      // and the resolved caps, so this reply and a refused join's error
+      // envelope carry the identical set.
+      Object.assign(out, joinAdvertisement ?? {});
       // A join into a scope already holding routable work names it: the
       // keep-alive line says how to stay live, but a first-run node also needs
       // to know there is work to pull and the command that takes it. Count the
@@ -3222,8 +3286,17 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // never reach this catch (the pool dispatcher answers its own
       // envelopes), so `join` here is always the standalone join these
       // pointers describe. Parse-level refusals (joinParsed false) stay
-      // minimal — see the flag's declaration.
+      // minimal — see the flag's declaration. joinAdvertisement rides too
+      // when the join's probes already ran before the refusal (node-live, a
+      // store error): the machine-capability fields a successful join reports
+      // — autoCaps, capsHint, installedClis, the sign-in verdicts — are exactly
+      // what the leave-and-rejoin the fix names needs, so the refused envelope
+      // carries the identical set rather than dropping what the probes paid
+      // for. It stays undefined for a join refused before its probes
+      // (unsupported-runtime, missing-flag, bad-caps) and every non-join verb,
+      // where there is honestly nothing probed to report.
       ...(verb === 'join' && joinParsed ? JOIN_REPLY_POINTERS : {}),
+      ...(joinAdvertisement ?? {}),
       error: { code, message, fix } }));
     else console.error(`${message} Fix: ${fix}`);
     return known ? error.exit : 1;
