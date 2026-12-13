@@ -86,6 +86,19 @@ export interface ChannelsStatusOptions {
   requests?: CommsQueueRead;
 }
 
+/**
+ * One measured-or-unknown table cell, shared by the `phm channels status`
+ * rollup and the `phantom.channels.v1` overview table so the spellings can
+ * never disagree: null renders '-', booleans yes/no, 'unknown' and numbers
+ * pass through as their own words.
+ */
+export function channelCell(value: string | number | boolean | null | 'unknown'): string {
+  if (value === null) return '-';
+  if (value === true) return 'yes';
+  if (value === false) return 'no';
+  return String(value);
+}
+
 /** Map an inbox `source` label back to its channel kind. */
 export function channelKindForSource(source: string): InboundChannel | 'other' {
   const value = source.trim().toLowerCase();
@@ -473,6 +486,37 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
     ...(inbox.tailTruncated === true ? { inboxTailTruncated: true as const } : {}),
     channels: rows,
   };
+}
+
+/**
+ * The `phm channels status` human view as lines — the `inbox:` health line,
+ * the per-channel rollup table and each row's `next` step — shared by the
+ * `ashlr fleet channels-status` spelling so the surfaces can never disagree.
+ * A floor count reads "≥n" — never a complete total passed off as fact.
+ */
+export function channelsStatusLines(status: ChannelsStatus): string[] {
+  const lines = [
+    `inbox: ${status.inbox}  (${status.inboxTailTruncated === true ? 'bounded tail truncated — received counts are floors' : 'counts from the bounded inbox tail'})`,
+  ];
+  const head = ['channel', 'ready', 'credential', 'paired', 'received', 'pending', 'last seen'];
+  const body = status.channels.map((row) => [
+    row.kind,
+    channelCell(row.ready),
+    row.credential,
+    channelCell(row.paired),
+    // A floor count reads "≥n" — never a complete total passed off as fact.
+    row.received !== 'unknown' && status.inboxTailTruncated === true ? `≥${row.received}` : channelCell(row.received),
+    channelCell(row.pendingOutbound),
+    channelCell(row.lastSeenAt),
+  ]);
+  const widths = head.map((h, i) => Math.max(h.length, ...body.map((r) => r[i]!.length)));
+  const line = (cols: string[]): string => cols.map((c, i) => c.padEnd(widths[i]!)).join(' ').trimEnd();
+  lines.push(line(head));
+  for (const cols of body) lines.push(line(cols));
+  for (const row of status.channels) {
+    if (row.next) lines.push(`  ${row.kind}: ${row.next}`);
+  }
+  return lines;
 }
 
 // ---------------------------------------------------------------------------

@@ -31,9 +31,10 @@
 import {
   addChannel,
   buildChannelsStatus,
+  channelCell,
+  channelsStatusLines,
   type ChannelAddInput,
   type ChannelAddResult,
-  type ChannelStatusRow,
 } from '../core/fleet/channels.js';
 import { readChannelsOverview, CHANNELS_OVERVIEW_SCHEMA, type ChannelOverviewState, type ChannelsReader } from '../core/fleet/channels-overview.js';
 import { INBOUND_CHANNELS, type InboundChannel } from '../core/fleet/channel-envelope.js';
@@ -65,34 +66,6 @@ function badUsage(message?: string): number {
 function refuseRead(args: string[], envelope: Record<string, unknown>, message: string): number {
   if (args.includes('--json')) console.log(JSON.stringify(envelope));
   return badUsage(message);
-}
-
-function cell(value: string | number | boolean | null | 'unknown'): string {
-  if (value === null) return '-';
-  if (value === true) return 'yes';
-  if (value === false) return 'no';
-  return String(value);
-}
-
-function printStatusTable(rows: ChannelStatusRow[], inboxTailTruncated = false): void {
-  const head = ['channel', 'ready', 'credential', 'paired', 'received', 'pending', 'last seen'];
-  const body = rows.map((row) => [
-    row.kind,
-    cell(row.ready),
-    row.credential,
-    cell(row.paired),
-    // A floor count reads "≥n" — never a complete total passed off as fact.
-    row.received !== 'unknown' && inboxTailTruncated ? `≥${row.received}` : cell(row.received),
-    cell(row.pendingOutbound),
-    cell(row.lastSeenAt),
-  ]);
-  const widths = head.map((h, i) => Math.max(h.length, ...body.map((r) => r[i]!.length)));
-  const line = (cols: string[]): string => cols.map((c, i) => c.padEnd(widths[i]!)).join(' ').trimEnd();
-  console.log(line(head));
-  for (const cols of body) console.log(line(cols));
-  for (const row of rows) {
-    if (row.next) console.log(`  ${row.kind}: ${row.next}`);
-  }
 }
 
 function when(value: string | null | 'unknown', now: number): string {
@@ -128,9 +101,9 @@ export async function cmdChannelsOverview(args: string[], reader?: ChannelsReade
     when(row.lastInboundAt, now),
     when(row.lastOutboundAt, now),
     // A floor count reads "≥n" — never a complete total passed off as fact.
-    row.messages24hFloor === true && typeof row.messages24h === 'number' ? `≥${row.messages24h}` : cell(row.messages24h),
-    cell(row.pendingOutbound),
-    row.verifiedSenders === null ? '-' : cell(row.verifiedSenders),
+    row.messages24hFloor === true && typeof row.messages24h === 'number' ? `≥${row.messages24h}` : channelCell(row.messages24h),
+    channelCell(row.pendingOutbound),
+    row.verifiedSenders === null ? '-' : channelCell(row.verifiedSenders),
     row.address ?? '-',
   ]);
   const widths = head.map((h, i) => Math.max(h.length, ...body.map((r) => r[i]!.length)));
@@ -155,8 +128,10 @@ async function cmdStatus(args: string[]): Promise<number> {
     console.log(JSON.stringify(status, null, 2));
     return 0;
   }
-  console.log(`inbox: ${status.inbox}  (${status.inboxTailTruncated === true ? 'bounded tail truncated — received counts are floors' : 'counts from the bounded inbox tail'})`);
-  printStatusTable(status.channels, status.inboxTailTruncated === true);
+  // The human lines render through the one shared `channelsStatusLines`
+  // core helper `ashlr fleet channels-status` also prints, so the
+  // spellings can never disagree.
+  for (const line of channelsStatusLines(status)) console.log(line);
   return 0;
 }
 
