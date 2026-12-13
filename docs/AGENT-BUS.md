@@ -5404,6 +5404,12 @@ desktop source does not prevent CLI or teammate observations.
 (the native `phm mcp` gateway tool) serve the same `agent-mesh.v1` read to
 MCP-connected agents — the identical `readAgentMesh` projection through one
 shared adapter, with every store root server-owned and no arguments accepted.
+`phm fleet mesh [--root <abs>] [--frame <cli>] [--json]` serves the identical
+read on the fleet CLI — the same `readAgentMesh` projection rendered by the
+shared `formatAgentMeshLines` text and `frameAgentMesh` block `agents mesh
+status` prints, with `--json` carrying the frame as `framed` and an
+unreadable store answering its own status at exit 1 rather than framing;
+the verb writes nothing and accepts no observation input.
 
 `phm agentnet peers mesh --json` and `phm agentnet peers work-feed --json` expose
 these shared projections to every enrolled, authenticated peer, independent of

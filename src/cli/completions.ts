@@ -196,6 +196,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     'intent-import', 'intent-read', 'intent-summary', 'kept-worktrees', 'lane-hold', 'lane-idle', 'lane-reward', 'lane-share',
     'lane-stall', 'lane-starve', 'lane-supply', 'lane-target', 'lane-truth', 'launch-stall-why', 'launchable', 'leader-facts', 'leader-health', 'leader-thread', 'load',
     'login-health', 'machine', 'main-health', 'main-red-age', 'main-repair-time', 'map', 'mason-digest', 'mason-thread', 'memory',
+    'mesh',
     'job', 'merge-identity', 'merge-latency', 'merge-queue-age', 'merge-recover', 'merge-retry', 'message-graph', 'messages', 'metrics',
     'mission', 'needs', 'needs-answer', 'needs-resolve', 'orchestrate', 'order-state', 'orders', 'org', 'org-board', 'org-sync',
     'output-eval', 'outside-outcomes', 'owner-history', 'owner-live', 'owner-pull', 'owner-thread', 'pace', 'peer-ledger', 'pool-reach', 'pools', 'processes', 'profile', 'proof',

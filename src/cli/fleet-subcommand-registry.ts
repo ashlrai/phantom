@@ -318,6 +318,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'merge-recover': () => import('./fleet-merge-recover.js'),
   'merge-retry': () => import('./fleet-merge-retry.js'),
   'merge-status': () => import('./fleet-merge-status.js'),
+  'mesh': () => import('./fleet-mesh.js'),
   'message-graph': () => import('./fleet-message-graph.js'),
   'messages': () => import('./fleet-messages.js'),
   'meter-drop': () => import('./fleet-meter-drop.js'),
