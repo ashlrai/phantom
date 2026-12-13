@@ -489,8 +489,10 @@ function nightlyLines(report: NightlyReport): string[] {
 // arms for queued tasks and stamps the labels onto router-queue.md
 // lines — dry-run by default, --apply rewrites the queue under ready.lock;
 // apply resolves each stamped job's arm policyDigest through the
-// policy-document store and appends the arm's prompt fragment to the
-// job's dispatch prompt file — dry-run by default, --apply writes.
+// policy-document store and applies the arm's policy before launch —
+// 'prompt' fragments append to the job's dispatch prompt file,
+// 'routing' lane hints write onto the job's preferred_lane queue
+// surfaces — dry-run by default, --apply writes.
 // ---------------------------------------------------------------------------
 
 const EXPERIMENT_USAGE = `Usage:
@@ -895,10 +897,12 @@ async function experimentStampCmd(args: string[]): Promise<number> {
 /**
  * Per-job policy application (src/core/improve/experiment-policy-apply.ts):
  * the consumer the stamp labels were missing — resolves each stamped
- * job's arm policyDigest through the policy-document store and appends
- * the arm's prompt fragment to the job's dispatch prompt file for
- * live 'prompt'-kind experiments. Read-only plan by default; --apply
- * writes the prompt overlays (tmp+rename, idempotent).
+ * job's arm policyDigest through the policy-document store and applies
+ * the arm's policy before launch: 'prompt' fragments append to the
+ * job's dispatch prompt file, 'routing' lane hints write onto the
+ * job's preferred_lane queue surfaces, for live per-job-kind
+ * experiments. Read-only plan by default; --apply writes the overlays
+ * (prompt tmp+rename, queue surfaces under ready.lock; idempotent).
  */
 async function experimentApplyCmd(args: string[]): Promise<number> {
   const json = args.includes('--json');
@@ -915,32 +919,52 @@ async function experimentApplyCmd(args: string[]): Promise<number> {
   const degraded = ['corrupt', 'unreadable', 'not-file', 'too-large', 'error'].includes(res.journalState) ||
     ['unreadable', 'not-file', 'too-large', 'error'].includes(res.queueState) ||
     ['unreadable', 'not-file', 'error'].includes(res.jobsState) ||
+    ['unreadable', 'not-file', 'too-large', 'error'].includes(res.readyState) ||
     ['unreadable', 'not-file', 'too-large'].includes(res.storeState);
   if (json) {
     console.log(JSON.stringify(res, null, 2));
     return res.error !== undefined || degraded ? 1 : 0;
   }
-  console.log(`journal=${res.journalState} live=${res.liveExperiments} prompt=${res.livePromptExperiments} store=${res.storeState}${res.storeCorrupt ? ` corrupt=${res.storeCorrupt}` : ''} queue=${res.queueState} jobs=${res.jobsState}${res.jobsTruncated ? ' (truncated)' : ''}`);
-  if (res.plan === null) {
+  console.log(`journal=${res.journalState} live=${res.liveExperiments} prompt=${res.livePromptExperiments} routing=${res.liveRoutingExperiments} store=${res.storeState}${res.storeCorrupt ? ` corrupt=${res.storeCorrupt}` : ''} queue=${res.queueState} jobs=${res.jobsState}${res.jobsTruncated ? ' (truncated)' : ''} ready=${res.readyState}`);
+  if (res.plan === null && res.routingPlan === null) {
     if (res.journalState === 'missing') console.log('no experiment journal — nothing to apply');
     else if (res.journalState !== 'read') console.log(`journal ${res.journalState} — unverifiable exposure applies nothing`);
-    else if (res.livePromptExperiments === 0) console.log('no live prompt-kind exposure — nothing to apply');
+    else if (res.livePromptExperiments === 0 && res.liveRoutingExperiments === 0) console.log('no live per-job-kind exposure — nothing to apply');
     else console.log(`queue=${res.queueState} — nothing to apply`);
   } else {
-    const c = res.plan.counts;
-    console.log(`  labeled=${c.labeled} planned=${c.planned} foreign=${c.foreignExperiment} badArm=${c.badArm} executed=${c.executed} default=${c.policyDefault} unknown=${c.policyUnknown} mismatch=${c.policyMismatch} invalid=${c.policyInvalid}${res.plan.overlaysTruncated ? ' (overlay cap reached; rerun to continue)' : ''}`);
-    for (const e of res.plan.experiments) {
-      console.log(`  live ${e.id} ${e.state} permille=${e.candidatePermille} base=${e.base.resolution} candidate=${e.candidate.resolution}`);
+    if (res.plan !== null) {
+      const c = res.plan.counts;
+      console.log(`  prompt labeled=${c.labeled} planned=${c.planned} foreign=${c.foreignExperiment} badArm=${c.badArm} executed=${c.executed} default=${c.policyDefault} unknown=${c.policyUnknown} mismatch=${c.policyMismatch} invalid=${c.policyInvalid}${res.plan.overlaysTruncated ? ' (overlay cap reached; rerun to continue)' : ''}`);
+      for (const e of res.plan.experiments) {
+        console.log(`  live ${e.id} ${e.state} permille=${e.candidatePermille} base=${e.base.resolution} candidate=${e.candidate.resolution}`);
+      }
+      for (const o of res.plan.overlays.slice(0, 20)) {
+        console.log(`  ${o.status} ${o.jobId} -> ${o.experimentId} arm=${o.arm} surface=${o.surface}`);
+      }
+      if (res.plan.overlays.length > 20) console.log(`  … ${res.plan.overlays.length - 20} more`);
     }
-    for (const o of res.plan.overlays.slice(0, 20)) {
-      console.log(`  ${o.status} ${o.jobId} -> ${o.experimentId} arm=${o.arm} surface=${o.surface}`);
+    if (res.routingPlan !== null) {
+      const c = res.routingPlan.counts;
+      console.log(`  routing labeled=${c.labeled} resolved=${c.resolved} planned=${c.planned} covered=${c.alreadyCovered} uncovered=${c.uncovered} queueEdits=${c.queueEdits} readyEdits=${c.readyEdits} noRow=${c.readyNoRow} invalidCell=${c.readyInvalid}${res.routingPlan.editsTruncated ? ' (edit cap reached; rerun to continue)' : ''}`);
+      for (const e of res.routingPlan.experiments) {
+        console.log(`  live ${e.id} ${e.state} permille=${e.candidatePermille} base=${e.base.resolution} candidate=${e.candidate.resolution}`);
+      }
+      for (const o of [...res.routingPlan.queueEdits, ...res.routingPlan.readyEdits].slice(0, 20)) {
+        console.log(`  ${o.jobId} -> ${o.experimentId} arm=${o.arm} preferred_lane=${o.preferredLane}`);
+      }
+      const routingEditCount = res.routingPlan.queueEdits.length + res.routingPlan.readyEdits.length;
+      if (routingEditCount > 20) console.log(`  … ${routingEditCount - 20} more`);
     }
-    if (res.plan.overlays.length > 20) console.log(`  … ${res.plan.overlays.length - 20} more`);
     if (res.files !== null) {
       const f = res.files;
-      console.log(`  files applied=${f.applied} already=${f.alreadyApplied} missing=${f.promptMissing} unsafe=${f.promptUnsafe} tooLarge=${f.promptTooLarge} failed=${f.writeFailed}`);
-    } else {
-      console.log('dry run — pass --apply to write prompt overlays');
+      console.log(`  prompt files applied=${f.applied} already=${f.alreadyApplied} missing=${f.promptMissing} unsafe=${f.promptUnsafe} tooLarge=${f.promptTooLarge} failed=${f.writeFailed}`);
+    }
+    if (res.routingFiles !== null) {
+      const f = res.routingFiles;
+      console.log(`  queue surfaces attempts=${f.attempts} queueWrites=${f.queueWrites} readyWrites=${f.readyWrites} pending=${f.pending} failed=${f.writeFailed}`);
+    }
+    if (res.files === null && res.routingFiles === null) {
+      console.log('dry run — pass --apply to write overlays');
     }
   }
   if (res.error !== undefined) console.error(`! ${res.error}`);
