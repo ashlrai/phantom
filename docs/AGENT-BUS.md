@@ -1164,7 +1164,19 @@ with `room`/`topic` required under the channel-name grammar, the shared
 page filters as arguments and `with` routing to the same exchange read —
 so an MCP-connected agent reads a `group:<room>:<topic>` subscription
 that need not be a registered channel without shelling out to `phm`;
-it accepts no caller root or path and never publishes or writes. Presence
+it accepts no caller root or path and never publishes or writes.
+`phm fleet bus-group <room> <topic>` is the fleet CLI spelling of the
+same read — the identical `parseAgentBusGroupArgs`/`readAgentBusGroup`
+projection `phm comms bus group read` and both MCP tools serve, so an
+agent that lives on `phm fleet` reads a `group:<room>:<topic>`
+subscription without shelling out to `comms` or reaching for an MCP
+server: `--root <absolute>` retargets the bus store and identity-registry
+roots the fleet reads share, `--frame <cli>` prints the same receipts as
+one bounded untrusted block under the AGENT BUS MESSAGES markers and
+`--json` carries it as `framed` beside the full page, the
+usage-error vs read-verdict split keeps a malformed room, topic or
+filter at exit 2 and the store's own `unavailable`/`retryable`/`full`/
+`conflict` at exit 1, and the read writes nothing. Presence
 stays what it always was: an untrusted, expiring observation —
 never proof of identity, membership or authority.
 
