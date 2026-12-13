@@ -4901,6 +4901,7 @@ import { diskGuardBacklogItems } from './disk-guard-backlog.js';
 import { queueGateBacklogItems } from './queue-gate-backlog.js';
 import { parkedDepBacklogItems } from './parked-dep-backlog.js';
 import { mergerateParkBacklogItems } from './mergerate-park-backlog.js';
+import { repoReapBacklogItems } from './repo-reap-backlog.js';
 import { readySkipBacklogItems } from './ready-skip-backlog.js';
 import { devinStopBacklogItems } from './devin-stop-backlog.js';
 import { codexLocalHealthBacklogItems } from './codex-local-health-backlog.js';
@@ -11505,6 +11506,29 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository since both files describe this
   // install's dispatch machinery.
   await feed('mergerateParkBacklogItems', () => mergerateParkBacklogItems({ repo }));
+
+  // Standing repo reaper verdicts: queue/repo-reap.json, the atomic
+  // repo-reap.v1 report contrib/mac/repo_reap.py rewrites every run
+  // (cwd_inventory, rejected_roots, diskguard, counts, actions[]), plus
+  // queue/repo-reap.log, the appended per-run human report dispatchd
+  // spawns the reaper (detached, at most every 30 minutes via the
+  // queue/.repo-reap.stamp gate, always dry-run — --apply and
+  // live_enabled stay a separate Security-pinned change) into. Until
+  // now neither surface had a reader in src/ — the disk-maint journals
+  // cover the TypeScript sweeps, a different reaper — so a cwd/proc
+  // inventory that keeps failing every target blind, an unpushed-work
+  // publish path that keeps failing (those commits have no other
+  // preservation path), duplicate clones piling up in permanent
+  // coverage holds, targets streaking the same hold signature run after
+  // run, and configured roots failing validation silently never became
+  // work. Cells emit on the recorded-run recurrence bars and the
+  // snapshot tallies only, waits are stated as stamp-gated cadence
+  // lower bounds (the log carries no timestamps), a missing report is
+  // designed absence (REPO_REAP_OFF/paused reaper is indistinguishable
+  // from silence, so there is no stall cell), and items emit only for
+  // the fleet's own repository since both files describe this
+  // install's reaper and disk.
+  await feed('repoReapBacklogItems', () => repoReapBacklogItems({ repo }));
 
   // Dispatchd ready-queue skip verdicts: the runs-root
   // dispatch-events.log's SKIP_RETIRED_CHECK / SKIP_RETIRED /
