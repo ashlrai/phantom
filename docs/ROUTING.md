@@ -3795,7 +3795,17 @@ outcome dialect the sibling fleet readers share: a terminal phase across
 `phase`/`state`/`outcome`/`status`/`result`/`conclusion`, or a `merged` /
 `closed` event name when no phase field resolves — a resolved phase stays
 authoritative over the event name, `mergedAt`/`closedAt` stay the preferred
-stamps on terminal rows, and every other spelling resolves nothing. Unknown
+stamps on terminal rows, and every other spelling resolves nothing. The
+read also prepends the synthesized `job_terminated` rows the runs
+directory's termination journals carry — the dispatch-events.log REAP
+kills plus the stray-stop reaper's queue audit ledgers, the same
+kill evidence every sibling outcome consumer joins — and a closing
+post-pass resolves `merged: false` only for jobs every verdict source
+left unresolved and only when the newest kill stamp postdates the job's
+last recorded attempt boundary: a kill that ended the standing attempt
+is the recorded non-merge, a relaunch boundary after it belongs to a
+newer attempt still in flight, and any recorded jobs-ledger or
+reward-ledger verdict stays authoritative. Unknown
 fields stay `null` in JSON and
 `unknown` in text — the fold never infers a merge from a PR URL or VERIFIED
 marker, and a PR URL claimed by two jobs attaches to neither. This is the
