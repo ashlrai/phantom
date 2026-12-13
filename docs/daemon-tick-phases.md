@@ -713,7 +713,19 @@ policy. Prompt writes are tmp+rename inside `queue/prompts/` and
 idempotent through the overlay's `ab=<id>` marker, so a file restock
 regenerates or a pass that races a launch self-heals on the next tick;
 `phm improve experiment apply [--apply] [--json]` runs the same pass by
-hand. `routing`-kind exposure still stamps and tallies but has no
+hand. Every completed pass also journals one bounded row to
+`metrics/improve-experiment-policy-apply.jsonl`
+(`src/core/improve/experiment-policy-apply-pass-journal.ts`) — healthy
+passes included, so the journal doubles as the pass's heartbeat the
+pass-cadence feed watches — carrying the experiment-journal, store,
+queue and jobs-ledger read states, the live-experiment and plan tallies
+and the per-file apply verdict; a corrupt experiment journal, an
+unreadable policy-document store (every arm digest resolving `unknown`
+plans zero overlays while the phase records ok), corrupt store lines, an
+unreadable queue or jobs ledger, an overlay plan that hit its per-pass
+cap or a failed prompt write now leaves a degraded or error row instead
+of looking identical to a healthy pass over a fleet with no live prompt
+exposure. `routing`-kind exposure still stamps and tallies but has no
 consumer — its arms run identical policy until a dispatch-side lane
 decision consumer lands.
 A `weight-replay-sync` off-tick job on the same `selfImprove` cadence

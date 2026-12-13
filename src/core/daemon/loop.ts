@@ -5973,8 +5973,32 @@ export async function tick(
       // single-flight.
       launchOffTickJob('experiment-policy-apply', async signal => {
         const { syncExperimentPolicyApply } = await import('../improve/experiment-policy-apply.js');
-        const result = await syncExperimentPolicyApply({ signal, apply: true });
+        const { appendExperimentPolicyApplyPass, appendExperimentPolicyApplyPassError } = await import('../improve/experiment-policy-apply-pass-journal.js');
+        let result;
+        try {
+          result = await syncExperimentPolicyApply({ signal, apply: true });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead apply leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendExperimentPolicyApplyPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
         if (signal.aborted) return skipTickPhase('experiment-policy-apply: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a degraded store
+        // read (every digest resolving 'unknown' plans zero overlays
+        // while the phase records ok), corrupt store lines, an adverse
+        // queue/jobs read or a failed prompt write stops looking
+        // identical to a healthy quiet window. A journal problem must
+        // never surface as a pass failure. Recorded before the verdict
+        // throws below so the degraded/error outcome lands its signals,
+        // not just the tick ledger's error bit.
+        try {
+          appendExperimentPolicyApplyPass(result);
+        } catch { /* pass journal is observability only */ }
         if (result.error !== undefined) throw new Error(`experiment-policy-apply: ${result.error}`);
         const degraded = ['corrupt', 'unreadable', 'not-file', 'too-large', 'error'];
         if (degraded.includes(result.journalState) || degraded.includes(result.queueState) || degraded.includes(result.jobsState) || degraded.includes(result.storeState)) {
