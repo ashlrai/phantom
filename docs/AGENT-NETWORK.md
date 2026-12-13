@@ -379,6 +379,18 @@ phm channels slack map --topic leaders --json
 phm channels slack map --topic leaders --snapshot ./slack-audience.json --json
 ```
 
+`ashlr fleet slack status|map|replies` serves the same offline reads on the
+fleet CLI — the identical `buildSlackBridgeStatus`/`buildSlackMapReport`
+projections, flags, JSON documents and human lines through the shared core
+renderers, so an agent confined to `ashlr fleet` answers "is the bridge
+configured and mapped, which topic routes where, would the audience gates
+admit a post, and which ingested requests still lack a same-thread sent
+receipt" without shelling out to `phm channels`. `replies` is the
+reply-binding evidence document the `fleet_slack_replies`/
+`ashlr_comms_slack_replies` tools serve; `phm channels slack probe|run`
+stay on the channels spelling — they authenticate and drive the live
+transport, which is not a read.
+
 Ask `Phantom status` in the mapped Slack conversation. Each threaded reply
 carries a plain state line: RECEIVED, ASSIGNED (owner and claim), RUNNING,
 BLOCKED (dependency), or VERIFIED (PR and head). Missing evidence says unknown.
