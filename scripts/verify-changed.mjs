@@ -835,6 +835,36 @@ const affectsDocFacts = (path) =>
  */
 const CUSTODY_PACKAGE_INPUT = /^tools\/custody\/(?:Package\.swift|(?:Sources|Tests)\/)/;
 
+/**
+ * The suite a vitest snapshot module belongs to, by the default
+ * `<dir>/__snapshots__/<suite file>.snap` layout vitest writes (no
+ * snapshotResolver is configured). Returns null for snaps outside the
+ * convention — a custom resolver's output or a stray file — which stay
+ * syntax-check-only.
+ */
+function snapSuitePath(snapPath) {
+  const match = /^(.*)\/__snapshots__\/(.+)\.snap$/i.exec(snapPath);
+  return match === null ? null : `${match[1]}/${match[2]}`;
+}
+
+/**
+ * The on-disk verdict for snap-resolved suite candidates. Selection is
+ * pure path math and `existing` only ever holds changed paths, so a snap
+ * naming a since-deleted suite still resolves — the run sites keep only
+ * candidates with a real file, the same statSync/isFile check `existing`
+ * applies to changed paths (ENOENT/ENOTDIR drop, anything else throws).
+ */
+export function snapSuitesOnDisk(root, paths) {
+  return paths.filter((path) => {
+    try {
+      return statSync(resolve(root, path)).isFile();
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
+      throw error;
+    }
+  });
+}
+
 /** Pure selection: keep deleted paths for the web decision, but never lint them. */
 export function selectChangedFiles(changedPaths, existingPaths) {
   const changed = [...new Set(changedPaths)].filter(Boolean).sort();
@@ -846,6 +876,17 @@ export function selectChangedFiles(changedPaths, existingPaths) {
   // that give it a local test verdict. Deletions stay in the list: removing
   // a suite can leave a dangling registrar import the run must surface.
   const colocatedBackend = colocatedBackendTestFiles(changed);
+  const snapFiles = changed.filter((path) => existing.has(path) && /\.snap$/i.test(path));
+  // A snapshot module's script parse is its only grammar verdict, but the
+  // __snapshots__ layout names the suite that owns it — so a changed snap
+  // also selects that suite for the same changed-suite run a touched
+  // .test.ts gets. Without it a hand-edited or merge-drifted snapshot that
+  // still parses ships silently until the next full lane run. Selection is
+  // pure path math — `existing` only ever holds changed paths, so the
+  // owning suite's on-disk verdict is deferred to snapSuitesOnDisk at the
+  // run sites, which drops snaps whose suite is gone; the lane-glob split
+  // below and the run sites' Set dedupe cover the rest.
+  const snapSuites = [...new Set(snapFiles.map(snapSuitePath).filter((path) => path !== null))];
   return {
     lintFiles: changed.filter((path) => existing.has(path) && /\.(?:[cm]?js|[cm]?ts|tsx|jsx)$/.test(path)),
     pythonFiles: changed.filter((path) => existing.has(path) && /\.py$/.test(path)),
@@ -868,7 +909,12 @@ export function selectChangedFiles(changedPaths, existingPaths) {
     workflowRunFiles: changed.filter((path) => existing.has(path) && WORKFLOW_RUN_FILE.test(path)),
     tomlFiles: changed.filter((path) => existing.has(path) && (/\.toml$/.test(path) || CARGO_LOCK_FILE.test(path))),
     cssFiles: changed.filter((path) => existing.has(path) && /\.css$/i.test(path)),
-    snapFiles: changed.filter((path) => existing.has(path) && /\.snap$/i.test(path)),
+    snapFiles,
+    // The owning suites snapSuites resolved to, split by the same lane
+    // globs the changed-suite filters use — merged into the changed
+    // unit/web runs below.
+    snapUnitFiles: snapSuites.filter((path) => UNIT_TEST_FILE.test(path) && !NON_UNIT_TEST_FILES.has(path)),
+    snapWebFiles: snapSuites.filter((path) => WEB_TEST_FILE.test(path)),
     patchFiles: changed.filter((path) => existing.has(path) && /\.(?:patch|diff)$/i.test(path)),
     htmlFiles: changed.filter((path) => existing.has(path) && HTML_FILE.test(path) && !path.startsWith('test/fixtures/')),
     seatbeltFiles: changed.filter((path) => existing.has(path) && /\.sb$/i.test(path)),
@@ -3029,7 +3075,11 @@ export function runCssSyntaxCheck(root, files, spawn = spawnSync) {
  * survives until vitest loads the suite. `node --check` refuses the unknown
  * extension, but node's script parser is available in-process through
  * `vm.Script`, so like the JSON check there is no preflight or SKIP path.
- * The error stack's first line already carries `path:line`.
+ * The error stack's first line already carries `path:line`. A parseable
+ * snapshot can still be semantically stale, so selectChangedFiles also
+ * resolves each `__snapshots__` module to its owning suite and the
+ * changed unit/web suite runs give that suite the verdict a touched
+ * `.test.ts` gets.
  */
 export function runSnapSyntaxCheck(root, files, read = readFileSync) {
   const failures = [];
@@ -5380,7 +5430,11 @@ async function main() {
   // keep the text-reader merge from queueing it a second time there.
   const textReaderUnitFiles = textReaderTests.unit.filter(
     (file) => !(selection.docFactsCheck && file === DOC_FACTS_SUITE));
-  if (selection.changedUnitTestFiles.length === 0 && colocatedUnitTests.length === 0 && textReaderUnitFiles.length === 0) {
+  // Snap-resolved suites are pure path candidates — keep only the ones
+  // with a file on disk (a snapshot module can outlive its suite).
+  const snapUnitFiles = snapSuitesOnDisk(root, selection.snapUnitFiles);
+  const snapWebFiles = snapSuitesOnDisk(root, selection.snapWebFiles);
+  if (selection.changedUnitTestFiles.length === 0 && colocatedUnitTests.length === 0 && textReaderUnitFiles.length === 0 && snapUnitFiles.length === 0) {
     console.log('PASS changed unit tests skipped: no changed or text-reading vitest unit-lane suite');
   } else {
     const vitest = vitestPreflight(root);
@@ -5390,10 +5444,13 @@ async function main() {
       if (colocatedUnitTests.length > 0) {
         console.log(`changed unit tests: ${colocatedUnitTests.length} suite(s) register the changed colocated backend suite(s)`);
       }
+      if (snapUnitFiles.length > 0) {
+        console.log(`changed unit tests: ${snapUnitFiles.length} suite(s) own a changed snapshot module`);
+      }
       if (textReaderUnitFiles.length > 0) {
         console.log(`changed unit tests: ${textReaderUnitFiles.length} suite(s) read a changed file as text or walk its corpus`);
       }
-      const unitFiles = [...new Set([...selection.changedUnitTestFiles, ...colocatedUnitTests, ...textReaderUnitFiles])];
+      const unitFiles = [...new Set([...selection.changedUnitTestFiles, ...colocatedUnitTests, ...textReaderUnitFiles, ...snapUnitFiles])];
       const runFiles = unitFiles.slice(0, MAX_CHANGED_UNIT_TESTS);
       if (unitFiles.length > runFiles.length) {
         console.log(`WARN changed unit tests: running first ${runFiles.length} of ${unitFiles.length}; the rest stay with Merge Gate's related-test selection`);
@@ -5403,7 +5460,7 @@ async function main() {
       }
     }
   }
-  const webTestFiles = [...new Set([...selection.changedWebTestFiles, ...textReaderTests.web])];
+  const webTestFiles = [...new Set([...selection.changedWebTestFiles, ...snapWebFiles, ...textReaderTests.web])];
   if (webTestFiles.length === 0) {
     console.log('PASS changed web tests skipped: no changed or text-reading web-lane suite');
   } else {
@@ -5411,6 +5468,9 @@ async function main() {
     if (!vitest.ok) {
       console.log(`SKIP changed web tests: ${vitest.reason}; Merge Gate runs them on CI`);
     } else {
+      if (snapWebFiles.length > 0) {
+        console.log(`changed web tests: ${snapWebFiles.length} suite(s) own a changed snapshot module`);
+      }
       if (textReaderTests.web.length > 0) {
         console.log(`changed web tests: ${textReaderTests.web.length} suite(s) read a changed file as text or walk its corpus`);
       }
