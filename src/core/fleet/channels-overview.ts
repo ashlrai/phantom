@@ -516,3 +516,63 @@ export function createDefaultChannelsReader(opts: DefaultChannelsReaderOptions =
 export async function readChannelsOverview(reader: ChannelsReader = createDefaultChannelsReader()): Promise<ChannelsOverview> {
   return buildChannelsOverview(await reader());
 }
+
+const OVERVIEW_STATE_WORDS: Record<ChannelOverviewState, string> = {
+  connected: 'connected', 'not-set-up': 'not set up', failing: 'failing', unknown: 'unknown',
+};
+
+function overviewCell(value: string | number | boolean | null | 'unknown'): string {
+  if (value === null) return '-';
+  if (value === true) return 'yes';
+  if (value === false) return 'no';
+  return String(value);
+}
+
+function overviewWhen(value: string | null | 'unknown', now: number): string {
+  if (value === null) return 'never';
+  if (value === 'unknown') return 'unknown';
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return 'unknown';
+  const mins = Math.max(0, Math.round((now - ms) / 60_000));
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  return hours < 48 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
+}
+
+/**
+ * The one human rendering of a `phantom.channels.v1` overview — the table
+ * `phm channels` prints and `ashlr fleet channels-overview` prints, so the
+ * two spellings can never disagree on a row's words. Failing channels sort
+ * first inside the projection itself; each failing or next-step row gets a
+ * plain indented line under the table, a floor `messages24h` reads "≥n"
+ * (never a complete total passed off as fact) and the partial-receipts note
+ * appears only when a row carries `lastOutboundReceiptsPartial`. Every
+ * 'unknown' cell stays the word "unknown" — the renderer invents nothing.
+ */
+export function channelsOverviewLines(overview: ChannelsOverview): string[] {
+  const now = Date.parse(overview.at);
+  const head = ['channel', 'state', 'last in', 'last out', '24h', 'pending', 'verified', 'address'];
+  const body = overview.channels.map((row) => [
+    row.label,
+    row.state === 'unknown' && row.reason ? `unknown: ${row.reason}` : OVERVIEW_STATE_WORDS[row.state],
+    overviewWhen(row.lastInboundAt, now),
+    overviewWhen(row.lastOutboundAt, now),
+    // A floor count reads "≥n" — never a complete total passed off as fact.
+    row.messages24hFloor === true && typeof row.messages24h === 'number' ? `≥${row.messages24h}` : overviewCell(row.messages24h),
+    overviewCell(row.pendingOutbound),
+    row.verifiedSenders === null ? '-' : overviewCell(row.verifiedSenders),
+    row.address ?? '-',
+  ]);
+  const widths = head.map((h, i) => Math.max(h.length, ...body.map((r) => r[i]!.length)));
+  const line = (cols: string[]): string => cols.map((c, i) => c.padEnd(widths[i]!)).join('  ').trimEnd();
+  const lines = [line(head), ...body.map(line)];
+  for (const row of overview.channels) {
+    if (row.state === 'failing' && row.reason) lines.push(`  ${row.label}: ${row.reason}`);
+    if (row.next) lines.push(`  ${row.label} next: ${row.next}`);
+  }
+  if (overview.channels.some((row) => row.lastOutboundReceiptsPartial === true)) {
+    lines.push('  note: delivery-receipts tail partial — last-out may understate the newest proven send');
+  }
+  return lines;
+}
