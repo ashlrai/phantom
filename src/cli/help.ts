@@ -970,8 +970,9 @@ export function agentDocsText(): string {
   lines.push('verbs (next, message, claim, work-claim, work-claim-next) over MCP;');
   lines.push('append-class and KILL-gated like every bus write.');
   lines.push('Agent bus claims: ashlr_agent_bus_claims — the live coordination');
-  lines.push('claims read (`phm agents bus claim list`/`fleet_bus_claims`) over MCP;');
-  lines.push('read-only, the claim table\'s own fleet-wide listing.');
+  lines.push('claims read (`phm agents bus claim list`/`phm fleet bus-claims`/');
+  lines.push('`fleet_bus_claims`) over MCP; read-only, the claim table\'s own');
+  lines.push('fleet-wide listing.');
   lines.push('Agent bus work claims: ashlr_agent_bus_work_claims — the durable');
   lines.push('per-envelope work-claim journal (`phm agents bus work claims`/');
   lines.push('`phm fleet work-claims`/`fleet_work_claims`) over MCP; read-only,');

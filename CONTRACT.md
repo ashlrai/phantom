@@ -5709,6 +5709,23 @@ undefined for non-claim bodies so opaque mail still appends),
 `busClaimJobRef(BusWorkFeedJob)` projects one announced feed job to the
 `BusClaimJobRef` claim views share — id, announcer, status, title, newest
 detail and the `postId`/`statusId` receipt citations.
+`busClaimJobLabel(job)` renders one `BusClaimJobRef` (plus an optional
+`dispatch` spec) as the shared
+`RQ-1(running) "title" detail="…" [dispatch] post=<id> [status=<id>]`
+label — secrets scrubbed, control characters flattened, fields
+display-clipped — that `claim list --jobs`, the `work claim`/
+`work claim-next` result lines and every fleet claims-list spelling
+print identically.
+`formatBusClaimsList(result, {jobs?})` renders the whole claims-list
+page — one line per live claim (key, owner label, origin, lease expiry,
+source id, the `--jobs` blocked-job join when asked) plus the
+`claims=… source=… as-of=…` summary carrying the owner/excludeOwner
+resolution reports, the feed/job/diverged/result/provider/status/tier/
+announcer/excludeAnnouncer/to/priority/channel/topic/id scope counts and
+the matched/omitted page counts — shared by `phm agents bus claim list`
+and `ashlr fleet bus-claims` so the surfaces can never disagree on a
+row's text; a non-ok result prints its own `… claims=unknown … as-of=…`
+state line.
 `busClaimRepoMatch(row, repo)` is the exported read-only repo-scope
 predicate `listBusClaims`'s `repo` filter and `work mine --repo`'s
 claims post-filter share: the claim row provably scopes to the
@@ -5899,7 +5916,8 @@ beyond the shown page: the same honest-truncation pair `work feed
 whole table. `matched`/`omitted` are present only when `limit` was given;
 absent `limit` returns the whole filtered list exactly as before.
 `phm agents bus claim list [--key] [--owner] [--exclude-owner] [--origin] [--contains] [--since] [--before] [--job] [--jobs] [--diverged] [--result] [--provider] [--status] [--tier] [--announcer] [--exclude-announcer] [--to] [--priority] [--channel] [--topic] [--id] [--limit]`
-prints it.
+and `ashlr fleet bus-claims` (the same flags plus `--root`/`--frame`)
+print it through `formatBusClaimsList`.
 `listBusWorkStatuses(BusWorkStatusesOptions)` (`root?`, `now?`, `job?`,
 `owner?`, `excludeOwner?`, `holder?`, `status?`, `provider?`, `repo?`, `claimKey?`,
 `since?`, `before?`, `contains?`, `claims?`, `open?`, `claimable?`,

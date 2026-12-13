@@ -17,10 +17,11 @@ import { CLAIM_MAX_LEASE_MS, claimKeyRepoMatch, claimKeysOverlap, parseClaimKey,
 import { agentChannelNameSchema, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { busReadContains, busReadContainsMatch } from './bus-unified.js';
-import { BUS_FEED_OPEN_STATUSES, busWorkFeedExchangeMatcher, busWorkFeedHoldIndex, busWorkFeedJobCitesEnvelope, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
+import { BUS_FEED_OPEN_STATUSES, busWorkFeedExchangeMatcher, busWorkFeedHoldIndex, busWorkFeedJobCitesEnvelope, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch,
   BUS_WORK_FEED_CONTAINS_MAX, busWorkJobDivergedResult, projectBusWorkFeedView, readBusWorkFeed,
   type BusWorkFeedHold, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
+import { scrubSecrets } from '../util/scrub.js';
 
 export interface BusClaimOptions {
   /** Coordination store root; defaults to the shared fleet root. */
@@ -1357,6 +1358,83 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
     ...(channelJobs === undefined ? {} : { channelJobs }),
     ...(topicJobs === undefined ? {} : { topicJobs }),
     ...(idJobs === undefined ? {} : { idJobs }) };
+}
+
+/** `RQ-1(running) "Fix the feed" detail="why" [tier=.. scope=.. acceptance=..] post=<id> [status=<id>]` — the
+ * blocked job named by its announcement title, newest status detail, declared
+ * dispatch spec when it carries one and the retained receipts behind it,
+ * display-clipped. Shared by the claims list's `--jobs` join and the
+ * `work claim`/`work claim-next` result lines so every surface renders the
+ * same job label. */
+export function busClaimJobLabel(job: BusClaimJobRef & { dispatch?: WorkDispatch }): string {
+  // eslint-disable-next-line no-control-regex
+  const flat = (value: string): string => scrubSecrets(value).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const clip = (value: string, max: number): string => {
+    const text = flat(value);
+    return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  };
+  const title = clip(job.title, 80);
+  const detail = job.detail === undefined ? '' : clip(job.detail, 80);
+  return `${job.id}(${job.status})${title === '' ? '' : ` "${title}"`}` +
+    `${detail === '' ? '' : ` detail="${detail}"`}` +
+    `${busWorkJobDispatch(job.dispatch)}` +
+    ` post=${job.postId}${job.statusId === null ? '' : ` status=${job.statusId}`}`;
+}
+
+/**
+ * Human-readable claims-list lines shared by `phm agents bus claim list` and
+ * `ashlr fleet bus-claims`: one line per live claim — key, owner label, origin
+ * class, lease expiry and source id — with the `--jobs` join appending the
+ * announced feed jobs the claim provably blocks (`jobs=none`, `jobs=unknown`
+ * while the feed read is not ok, or the `busClaimJobLabel` list), then the
+ * `claims=… source=… as-of=…` summary carrying the owner/excludeOwner
+ * resolution reports, the feed/job/diverged/result/provider/status/tier/
+ * announcer/excludeAnnouncer/to/priority/channel/topic/id scope counts and the
+ * matched/omitted page counts, so every surface renders the same table
+ * identically. A non-ok result prints its own state line — `invalid`
+ * callers print their flag-specific usage message instead, the same split the
+ * agents bus dispatcher keeps.
+ */
+export function formatBusClaimsList(result: BusClaimsListResult, options: { jobs?: boolean } = {}): string[] {
+  const feedNote = result.feed === undefined ? '' : ` feed=${result.feed}`;
+  const feedSkippedNote = result.feedSkipped === undefined || result.feedSkipped === 0 ? '' : ` feedSkipped=${result.feedSkipped}`;
+  if (result.status !== 'ok') {
+    return [`${result.status} claims=unknown${feedNote}${feedSkippedNote} as-of=${result.asOf}`];
+  }
+  const wantsJobs = options.jobs === true;
+  const ownerNote = result.owner === undefined ? '' :
+    ` owner=${result.owner.ref} identity=${result.owner.identity ?? 'label'} registry=${result.owner.registry}`;
+  const excludeNote = result.excludeOwner === undefined ? '' :
+    ` excludeOwner=${result.excludeOwner.ref} identity=${result.excludeOwner.identity ?? 'label'} registry=${result.excludeOwner.registry}`;
+  const jobNote = result.job === undefined ? '' :
+    ` job=${result.job.id} announced=${result.job.announced} keys=${result.job.claimKeys}`;
+  const divergedNote = result.divergedJobs === undefined ? '' : ` divergedJobs=${result.divergedJobs}`;
+  const resultNote = result.resultJobs === undefined ? '' : ` resultJobs=${result.resultJobs}`;
+  const providerNote = result.providerJobs === undefined ? '' : ` providerJobs=${result.providerJobs}`;
+  const statusNote = result.statusJobs === undefined ? '' : ` statusJobs=${result.statusJobs}`;
+  const tierNote = result.tierJobs === undefined ? '' : ` tierJobs=${result.tierJobs}`;
+  const announcerNote = result.announcerJobs === undefined ? '' : ` announcerJobs=${result.announcerJobs}`;
+  const excludeAnnouncerNote = result.excludeAnnouncerJobs === undefined ? '' : ` excludeAnnouncerJobs=${result.excludeAnnouncerJobs}`;
+  const toNote = result.toJobs === undefined ? '' : ` toJobs=${result.toJobs}`;
+  const priorityNote = result.priorityJobs === undefined ? '' : ` priorityJobs=${result.priorityJobs}`;
+  const channelNote = result.channelJobs === undefined ? '' : ` channelJobs=${result.channelJobs}`;
+  const topicNote = result.topicJobs === undefined ? '' : ` topicJobs=${result.topicJobs}`;
+  const idNote = result.idJobs === undefined ? '' : ` idJobs=${result.idJobs}`;
+  // `limit` pages the filtered list: matched is the true filtered total
+  // before the slice and omitted the claims beyond the shown page — the
+  // same honest-truncation pair work feed --limit reports, so a cut
+  // never passes a truncated slice off as the whole table.
+  const pageNote = result.matched === undefined ? '' : ` matched=${result.matched} omitted=${result.omitted ?? 0}`;
+  return [
+    ...result.claims.map(row => {
+      const base = `${row.key} owner=${row.owner} origin=${row.origin} until=${new Date(row.leaseUntil).toISOString()} source=${row.sourceId}`;
+      if (!wantsJobs) return base;
+      if (result.feed !== 'ok') return `${base} jobs=unknown`;
+      const blocked = row.jobs ?? [];
+      return `${base} jobs=${blocked.length === 0 ? 'none' : blocked.map(busClaimJobLabel).join(',')}`;
+    }),
+    `claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${feedNote}${feedSkippedNote}${jobNote}${divergedNote}${resultNote}${providerNote}${statusNote}${tierNote}${announcerNote}${excludeAnnouncerNote}${toNote}${priorityNote}${channelNote}${topicNote}${idNote}${pageNote} as-of=${result.asOf}`,
+  ];
 }
 
 // ─── Job-level claims ───────────────────────────────────────────────
