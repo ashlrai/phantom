@@ -7762,3 +7762,138 @@ per-lane merge-retry
 evidence rides the
 journal whatever pick the
 record names.
+
+A fifty-fourth registered
+policy, `merge-review-block-rate`,
+ranks the same eligible
+candidates by the recorded
+merge-review-block share over
+each lane's queue-observed
+cohort outcomes in this
+(repo, work_class) —
+outcomes whose standing
+`merge_queue` record carries
+a recorded `'review'`
+member of `blocked_reasons`
+(the merge queue's own
+reviewDecision block:
+CHANGES_REQUESTED or
+REVIEW_REQUIRED at
+observation time) — over
+`merge_queue_known`, the
+same coverage
+`merge-queue-friction`
+divides by. This is the
+review-gate slice
+merge-queue-friction
+structurally cannot isolate:
+that policy counts every
+recorded friction kind
+alike — a review block
+reads the same there as a
+queue wait, a
+required-checks or conflict
+block, a failed check, a
+retry or a recut request —
+while `merge-conflict-rate`
+counts every recorded
+collision alike,
+`merge-check-failure-rate`
+every observed check
+failure and
+`merge-retry-rate` every
+retry receipt. This
+measures only the friction
+where the queue's review
+gate held the standing PR —
+the slice most attributable
+to whether the lane's work
+satisfies the repo's review
+decision. The blocked
+reason rides the producer's
+closed vocabulary, so a
+fresh block and a block
+still standing at the next
+observation mark the
+outcome the same way. The
+tally runs over every
+queue-observed member
+outcome like the sibling
+evidence fields — held
+merges, resolved failures
+and in-flight claims alike
+— because the receipt is
+recorded on the PR
+regardless of the job's
+merge resolution; a
+review-blocked-then-merged
+PR still burned the stall
+the merge verdict cannot
+see. An outcome with no
+joined queue record
+contributes nothing:
+unknown queue behavior is
+never scored as clean or
+review-blocked. The share
+is correlational cohort
+evidence, never a causal
+claim — review blocks
+reflect reviewer
+availability and repo
+review policy as much as
+lane choice, and a
+repo-wide review backlog
+hits every lane alike. A
+lane is evidenced only when
+at least `minSupport` (3)
+of its cohort outcomes carry
+recorded merge-queue
+evidence — the same bar
+merge-queue-friction
+applies, since the rate
+shares its denominator;
+lanes below that bar stay
+unranked, and the policy
+reports
+`insufficient_support`
+(`no_merge_review_block_evidence`)
+when no eligible lane
+reaches the bar, never a
+guessed pick. The lowest
+recorded share wins — a
+lane whose PRs keep
+drawing review blocks is
+the worse bet even when
+its total friction or
+collision rate looks
+ordinary — live keeps
+ties, and a disagreement
+means an evidenced lane
+strictly recorded a lower
+review-block share than
+the live lane's. Its
+evidence is the outcome
+fold the sync already
+reads, so
+`route-shadow-eval-sync`
+evaluates it beside
+`merge-retry-rate` on
+every request — no
+separate journal — and
+`phm route shadow eval
+--policy merge-review-block-rate`
+runs the same comparison
+by hand. Each record's
+`lane_stats` entries also
+carry `merge_review_block_rate`
+— divided by the same
+`merge_queue_known`
+coverage
+`merge_queue_friction_rate`
+reports, so the figures
+read on one denominator —
+for every policy, so the
+per-lane merge-review-block
+evidence rides the
+journal whatever pick the
+record names.
