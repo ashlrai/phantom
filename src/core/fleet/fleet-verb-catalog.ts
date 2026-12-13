@@ -161,6 +161,11 @@ const READ_ONLY_HELPERS = new Set([
   // live-envelope join, formatBusWorkClaims/frameBusWorkClaims only project —
   // the 'Claim' inner word is the journal's name, never a mutation.
   'cmdFleetWorkClaims', 'listBusWorkClaims', 'formatBusWorkClaims', 'frameBusWorkClaims',
+  // The live coordination-claims read and its renderers (bus-claims,
+  // bus-cli-adapters): listBusClaims scans the one coordination store's live
+  // leases, formatBusClaimsList/busClaimJobLabel only project rows and the
+  // blocked-job labels — reads and renderers, never claim mutations.
+  'cmdFleetBusClaims', 'listBusClaims', 'formatBusClaimsList', 'busClaimJobLabel',
   // Stigmergy trail read + renderers (trail-claims-list, bus-cli-adapters):
   // the filtered marker scan and its text/frame projections only read.
   'listTrailClaimsFiltered', 'formatTrailClaimsListText', 'formatTrailClaimRow',

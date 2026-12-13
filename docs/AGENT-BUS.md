@@ -5782,6 +5782,11 @@ so a host can hand the whole held-scope table to a CLI's next turn as
 data in a single block; `--json` carries it as `framed` beside the full
 projection, and a read that cannot complete still answers its own status
 line rather than an invented claim list.
+`phm fleet bus-claims` accepts the same flags on the fleet surface — the
+live claims-table read beside `fleet bus-claim`'s acquire/renew/release
+writes, `fleet work-claims`' durable journal and `fleet work-mine`'s
+per-agent holds, answering "who holds this claim key" and "what is live
+across every origin" without leaving the fleet CLI — and
 `fleet_bus_claims` (the isolated fleet MCP tool) serves the same
 `listBusClaims` read with `key`, `owner`, `excludeOwner`, `contains`,
 `origin`, `repo`, `since`, `before`, `job`, `jobs`, `diverged`, `result`,
