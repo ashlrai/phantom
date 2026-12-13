@@ -10278,6 +10278,34 @@ two spellings can never disagree on the letter list; each dispatcher keeps
 its own flag-specific line for a non-ok result (`invalid: <reason>` or
 `<status>: <reason>`).
 
+`src/core/fleet/bus-transport-host.ts` is the host wiring that makes the bus
+transport router (`bus-transport.ts`, `bus-transport-file.ts`,
+`bus-transport-external.ts` — docs/AGENT-BUS.md "Transports and routing")
+runnable: `createHostBusRouter(options?)` builds the one route table this
+host serves — a single file-bus transport claiming every role (`*`) at
+priority 0, dead letters recorded back into the same store by
+`createFileDeadLetterSink` — with `root`/`now` retargeting the store and
+`healthTimeoutMs`/`maxAttempts`/`backoff`/`sleep` passing through to the
+router for bounded tests; egress is never configured, so only the local
+transport is ever registered. `planBusTransportRoute(role, options?)`
+answers `{ status: 'ok', role, plan, asOf }` — the `CandidatePlan`
+`router.plan` computes (live transports health-ranked `up`/`degraded`,
+lower route priority first, then registration order; skipped transports
+with `down`/`egress-not-approved`/`refused-earlier` reasons) — or
+`{ status: 'invalid' }` for a role outside the printable-ASCII 1-128 token
+grammar, before any probe runs. `sendBusTransportMessage(input, options?)`
+delivers one `TransportEnvelope` through `router.deliver` and returns the
+`DeliveryReport` untouched: `from`/`to`/`kind`/`body` required, `priority`
+default `P2`, `id` default a fresh uuid, `correlationId` default the
+resolved id, `ttlMs` default `BUS_TRANSPORT_SEND_DEFAULT_TTL_MS` (24 h);
+`to` naming the reserved `bus.dead-letter` sink address answers `invalid`
+before routing — the same reservation the unified bus's sends keep — and
+every other malformed field falls through to the router's own
+`checkTransportEnvelope` `invalid` verdict. The verb surface is
+`phm fleet bus-transport plan|send` (`src/cli/fleet-bus-transport.ts`);
+`plan` exits 0 on `ok`, `send` exits 0 on `delivered`, 1 on `dead-lettered`
+or `held` and 2 on `invalid`/usage.
+
 `fleet.specialist-identity.v1` adds a read-only identity/outcome projection over
 specialist roster metadata, orchestration assignments and real jobs.jsonl rows.
 Optional role, capabilities, machine/lane affinity and peer mappings persist in
