@@ -2110,10 +2110,13 @@ function nodePoolLine(configured: boolean): string {
  *  refuses on the same store, so the clause names the reason and the repair
  *  the fleet verbs print — a silent null would leave a contributor whose
  *  registry is damaged reading "no nodes" with no signal the compute path is
- *  down. Absent on a healthy read, a never-joined machine and a pool Mac —
- *  the same "check never ran / known state" silence every optional clause
- *  keeps. */
-function localNodesStoreLine(reason: LocalNodesStoreReason | undefined): string {
+ *  down. `nodesDir` is the store directory's operator-facing spelling — the
+ *  same home-contracted path the fleet verbs' store failures print, so a
+ *  relocated $ASHLR_HOME names its real store instead of the default
+ *  ~/.ashlr one. Absent on a healthy read, a never-joined machine and a pool
+ *  Mac — the same "check never ran / known state" silence every optional
+ *  clause keeps. */
+function localNodesStoreLine(reason: LocalNodesStoreReason | undefined, nodesDir: string): string {
   if (reason === undefined) return '';
   const detail = reason === 'corrupt' ? 'nodes.json is damaged'
     : reason === 'capacity' ? 'nodes.json is over the 16 MiB bound'
@@ -2121,8 +2124,8 @@ function localNodesStoreLine(reason: LocalNodesStoreReason | undefined): string 
     : reason === 'unsafe' ? 'the nodes directory fails its privacy checks'
     : 'the store could not be read';
   const fix = reason === 'unsafe'
-    ? '~/.ashlr/nodes must be a private (0700) directory you own with no symlinks'
-    : 'inspect ~/.ashlr/nodes/nodes.json — if it cannot be repaired, move it aside and rejoin (the store never resets its records on its own)';
+    ? `${nodesDir} must be a private (0700) directory you own with no symlinks`
+    : `inspect ${nodesDir}/nodes.json — if it cannot be repaired, move it aside and rejoin (the store never resets its records on its own)`;
   return ` This machine's local node registry could not be read (${detail}) — every \`phm node\` verb fails until it is repaired: ${fix}.`;
 }
 
@@ -3491,9 +3494,19 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     // module is already loaded by the probe above, so this import is a
     // cache hit, not a new load on the status path.
     const { omlxEndpointFix } = await import('../core/drive/nodes/local-model-caps.js');
+    // The broken-store clause names the store's real path — the same
+    // home-contracted spelling the fleet verbs' store failures print — so
+    // a relocated $ASHLR_HOME never sends the repair at ~/.ashlr. Resolved
+    // only when a store failure was reported; a home that cannot resolve
+    // keeps the default spelling rather than failing the report.
+    let nodesDirLabel = '~/.ashlr/nodes';
+    if (localNodesStore !== undefined) {
+      try { nodesDirLabel = (await import('../core/cloud/store.js')).ashlrHomePath('nodes'); }
+      catch { /* keep the default spelling */ }
+    }
     console.log([
     'No contributor enrollment: the public broker is not deployed (enrolled:false).',
-    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), nodePoolLine(nodePool === true), localNodesStoreLine(localNodesStore), installedClisLine(installedClis, capsHint, autoCapsHint, (localNodesFinal?.length ?? 0) > 0), localLaneLine(laneReply, omlxEndpointFix),
+    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), nodePoolLine(nodePool === true), localNodesStoreLine(localNodesStore, nodesDirLabel), installedClisLine(installedClis, capsHint, autoCapsHint, (localNodesFinal?.length ?? 0) > 0), localLaneLine(laneReply, omlxEndpointFix),
     gitLine(git ?? 'unknown', gitVersion), gitIdentityLine(gitIdentity ?? 'unknown'), gitSigningLine(gitSigning ?? 'unknown'),
     npmLine(npm), pnpmLine(pnpm, pnpmVersion), npmRegistryLine(npmRegistry),
     githubGitLine(githubGit), githubApiLine(githubApi), ghAuthLine(ghAuth ?? 'unknown'), ghScopesLine(ghScopes),
