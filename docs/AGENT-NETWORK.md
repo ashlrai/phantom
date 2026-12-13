@@ -571,7 +571,13 @@ member's contributed limits. With no `org.toml`, the command succeeds with
 `org.plan.v1` and `state: "not-configured"` — `file` names the org.toml path
 probed, and `message` carries the same guidance `org join` and `org show` give
 for a missing file (where a copy comes from, or `phm org init` to start one),
-which text mode prints after "planning skipped"; the
+which text mode prints after "planning skipped". A machine with no org leader
+to copy a file from also gets the self-serve contributor paths in the same
+message — `phm fleet supply --contributor --json` for pickable work,
+`phm node contributor status --json` for readiness and `phm node join --owner
+<scope> --watch` to offer the machine's compute (see
+[add a computer](add-a-computer.md) and
+[contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md)). The
 leader skips team planning and does not interpret null plan fields as zero
 capacity or empty work. An invalid or unreadable org file is still rejected.
 Solo fleet planning is independent.

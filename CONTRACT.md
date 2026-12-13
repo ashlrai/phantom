@@ -5295,7 +5295,13 @@ is missing setup, not a refused request, so `org.error.v1` carries
 `error.code: "not-configured"` (not `"rejected"`) and `error.file` naming the
 org.toml path probed (the `--file` override when given), the same fields
 `org.plan.v1`'s `state: "not-configured"` answer exposes. A present but
-invalid or unreadable file keeps `code: "rejected"`.
+invalid or unreadable file keeps `code: "rejected"`. Because a machine with
+no org.toml may be an outside contributor with no org leader to copy one
+from, the not-configured `message` — on `org.error.v1`, `org.plan.v1`'s
+`message` field and text mode alike — also names the self-serve paths the
+contributor surfaces carry: `phm fleet supply --contributor --json`,
+`phm node contributor status --json` and `phm node join --owner <scope>
+--watch`, with `docs/CONTRIBUTE-WITH-AN-AGENT.md` as the guide.
 
 **Org leave.** `phm org leave --member <id> --machine <id>` revokes this
 computer's opt-in by removing the `<member>.<machine>.json` join record from
