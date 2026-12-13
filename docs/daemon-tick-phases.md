@@ -50,7 +50,8 @@ The state-reporting producer syncs — `reward-sync`, `pr-telemetry-sync`,
 `telemetry-sync`, `skill-nudge`, `empty-tag-sync`, `model-cap-sync`,
 `swapout-sync`, `visit-sync`, `ci-boundary-sync`, `learn-propose`,
 `weight-replay-sync`, `tune-weights-sync`, `prompt-eval-sync`,
-`judge-playbook-sync`, `experiment-stamp`, `route-shadow-eval-sync`,
+`judge-playbook-sync`, `experiment-stamp`, `experiment-policy-apply`,
+`route-shadow-eval-sync`,
 `retro-sweep-sync`, `test-supply-probe` and `eval-prs-export` — never
 throw; they return a `state` (or, for
 `experiment-stamp` and `visit-sync`, per-source read states) describing the
@@ -691,6 +692,30 @@ exposure stamps nothing; queue rewrites go through the dispatcher's
 never throws, and writes only `queue/router-queue.md` under the runs
 dir; `phm improve experiment stamp [--apply] [--json]` runs the same
 pass by hand.
+An `experiment-policy-apply` off-tick job on the same `selfImprove`
+cadence is the first consumer that turns a stamped arm into behavior
+(`src/core/improve/experiment-policy-apply.ts`): for every live
+`improve.experiment.v1` record of kind `prompt` it resolves each
+READY/CLAIMED `router-queue.md` line's stamped `ab=`/`arm=` labels
+through the sibling `improve.policy-document.v1` store — the candidate
+arm's `candidate.policyDigest`, the control arm's `base.policyDigest` —
+and appends the document's prompt fragment, delimited and bounded, to
+the job's dispatch prompt file (`queue/prompts/<job>.md`, the file
+restock generates and dispatchd reads at claim) before launch, so the
+two arms run prompts that actually differ and `completedPerArm` measures
+a real policy delta instead of task-mix noise. Only the stamp's own
+labels allocate overlays (never re-derived), jobs with an
+execution-or-terminal jobs-ledger row are skipped exactly like the
+stamp pass skips them, a digest with no stored document resolves
+`default` and runs the incumbent prompt, and an unreadable store leaves
+every resolution `unknown` — nothing applies rather than a guessed
+policy. Prompt writes are tmp+rename inside `queue/prompts/` and
+idempotent through the overlay's `ab=<id>` marker, so a file restock
+regenerates or a pass that races a launch self-heals on the next tick;
+`phm improve experiment apply [--apply] [--json]` runs the same pass by
+hand. `routing`-kind exposure still stamps and tallies but has no
+consumer — its arms run identical policy until a dispatch-side lane
+decision consumer lands.
 A `weight-replay-sync` off-tick job on the same `selfImprove` cadence
 folds the same bounded outcome projection `phm eval dataset` uses into a
 router-eval.v1 dataset, replays the learned weight table
@@ -1075,6 +1100,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `eval-prs-export` | 2 min          | `TICK_PHASE_EVAL_PRS_EXPORT_MS`; interval-gated resident off-tick gh → metrics/eval-prs.json feed |
 | `learn-propose`   | 1 min            | `TICK_PHASE_LEARN_PROPOSE_MS`; resident off-tick jobs-ledger → harness-hypothesis feed |
 | `experiment-stamp` | 1 min       | `TICK_PHASE_EXPERIMENT_STAMP_MS`; resident off-tick live-exposure → router-queue.md arm-label writer |
+| `experiment-policy-apply` | 1 min | `TICK_PHASE_EXPERIMENT_POLICY_APPLY_MS`; resident off-tick stamped 'prompt'-arm → prompts/<job>.md policy-fragment writer |
 | `weight-replay-sync` | 2 min        | `TICK_PHASE_WEIGHT_REPLAY_SYNC_MS`; resident off-tick learned-weight replay feed |
 | `tune-weights-sync` | 2 min          | `TICK_PHASE_TUNE_WEIGHTS_SYNC_MS`; resident off-tick learned-weight proposal → router-weights.jsonl writer feed |
 | `prompt-eval-sync` | 2 min          | `TICK_PHASE_PROMPT_EVAL_SYNC_MS`; resident off-tick prompt-arm eval → promotions-registry refresh feed |
