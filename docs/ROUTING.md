@@ -7274,3 +7274,123 @@ entries also carry
 policy, so the per-lane billed
 ACU evidence rides the journal
 whatever pick the record names.
+
+A fiftieth registered policy,
+`merge-check-failure-rate`,
+ranks the same eligible
+candidates by the recorded
+merge-check-failure share over
+each lane's queue-observed
+cohort outcomes in this (repo,
+work_class) — outcomes whose
+standing `merge_queue` record
+carries at least one failed
+check observation
+(`check_failures > 0`, the
+producer's own count of
+`check_observed` rows whose
+conclusion is `failure`,
+required and unrelated check
+failures alike) — over
+`merge_queue_known`, the same
+coverage `merge-queue-friction`
+divides by. This is the
+check-failure slice
+merge-queue-friction
+structurally cannot isolate:
+that policy counts every
+recorded friction kind alike —
+a failed check observation
+reads the same there as a
+review block, a conflict, a
+merge retry or a recut request —
+while this measures only the
+friction where the merge
+queue's own observer recorded
+a check verdict of failure on
+the standing PR's heads, the
+slice most attributable to
+whether the lane's work passes
+the repo's checks.
+`ci-first-pass` scores the
+job's own recorded CI verdict
+while this reads the queue-side
+observation record — re-run
+heads, unrelated checks and
+post-review pushes the
+job-level verdict never sees.
+The `required_checks` blocked
+reason stays out of the tally:
+it can record pending checks
+still running, never a failed
+verdict, so only the observed
+failure conclusion marks it.
+The tally runs over every
+queue-observed member outcome
+like the sibling evidence
+fields — held merges, resolved
+failures and in-flight claims
+alike — because the receipts
+are recorded on the PR
+regardless of the job's merge
+resolution; a
+failed-check-then-merged PR
+still burned the CI cycle the
+merge verdict cannot see. An
+outcome with no joined queue
+record contributes nothing:
+unknown queue behavior is
+never scored as clean or
+check-failed. The share is
+correlational cohort evidence,
+never a causal claim — check
+failures reflect suite
+flakiness and repo state as
+much as lane choice, and a
+repo-wide CI outage hits
+every lane alike. A lane is
+evidenced only when at least
+`minSupport` (3) of its cohort
+outcomes carry recorded
+merge-queue evidence — the same
+bar merge-queue-friction
+applies, since the two rates
+share the denominator; lanes
+below that bar stay unranked,
+and the policy reports
+`insufficient_support`
+(`no_merge_check_failure_evidence`)
+when no eligible lane reaches
+the bar, never a guessed pick.
+The lowest recorded share
+wins — a lane whose PRs keep
+failing recorded checks is the
+worse bet even when its total
+friction rate looks ordinary —
+live keeps ties, and a
+disagreement means an
+evidenced lane strictly
+recorded a lower check-failure
+share than the live lane's. Its
+evidence is the outcome fold
+the sync already reads, so
+`route-shadow-eval-sync`
+evaluates it beside
+`merge-queue-friction` on
+every request — no separate
+journal — and `phm route shadow
+eval --policy
+merge-check-failure-rate` runs
+the same comparison by hand.
+Each record's `lane_stats`
+entries also carry
+`merge_check_failure_rate` —
+divided by the same
+`merge_queue_known` coverage
+`merge_queue_friction_rate`
+reports, so the two figures
+read on one denominator — for
+every policy, so the per-lane
+merge-check-failure evidence
+rides the journal whatever
+pick the record names.
