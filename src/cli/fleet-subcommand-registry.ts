@@ -544,6 +544,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'tick-profile': () => import('./fleet-tick-profile.js'),
   'tick-wall': () => import('./fleet-tick-wall.js'),
   'trail': () => import('./fleet-trail.js'),
+  'trail-write': () => import('./fleet-trail-write.js'),
   'trim': () => import('./fleet-trim.js'),
   'tsc-warm': () => import('./fleet-tsc-warm.js'),
   'ttm': () => import('./fleet-ttm.js'),

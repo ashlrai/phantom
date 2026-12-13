@@ -206,7 +206,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     'running', 'runtime', 'runtime-identity', 'seat-handoffs', 'self-tick', 'session-handoffs', 'slack', 'slack-trace', 'starved', 'status-api',
     'stranded', 'stray-slots', 'stray-stop', 'stuck',
     'stuck-fixes', 'stuck-prs', 'superseded', 'superseded-close', 'surface-owner', 'sync',
-    'tailnet-peers', 'teammate-latency', 'teammate-texts', 'teammates', 'trail', 'trim', 'usage-history', 'wakes', 'waste',
+    'tailnet-peers', 'teammate-latency', 'teammate-texts', 'teammates', 'trail', 'trail-write', 'trim', 'usage-history', 'wakes', 'waste',
     'work-board', 'work-claim', 'work-claim-next', 'work-claims', 'work-feed', 'work-mine', 'work-result', 'work-state', 'work-status', 'work-statuses', 'work-write', 'workers', 'worklog', 'worktree-stale', 'wt-audit',
     'yield', 'graph', 'release-backlog', 'verbs',
   ],
