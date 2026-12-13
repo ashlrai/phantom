@@ -403,6 +403,11 @@ BEGIN/END UNTRUSTED BOT SEATS markers, and `phm bots list|show|explain
 triggers, lane needs, memory pointer and needs-you titles — under
 BEGIN/END UNTRUSTED BOT RECORDS markers, each with `--json` carrying the
 block as `framed` beside the full result at the same 32 KiB clip bound.
+`ashlr fleet bots list|show <id>|explain <id> --frame <cli>` prints the
+same records under the same BOT RECORDS markers — the fleet-CLI
+spelling of the `phm bots list|show|explain` reads — with `--json`
+carrying the block as `framed` beside the full `phantom-bots.v1`/
+`phantom-bot.v1`/`phantom-bot-explain.v1` result.
 `phm fleet teammate-texts --frame <cli>` frames the unanswered iMessage
 texts allowlisted teammates sent that still wait for a reply — every
 preview is channel-relayed text — under BEGIN/END UNTRUSTED TEAMMATE
@@ -5966,7 +5971,16 @@ explanation, which never calls a model backend (`backends: []`), so the
 decision is always the deterministic fallback. The fleet server's
 `fleet_bots`/`fleet_bot` run the identical shared adapter in
 `src/core/agents/phantom-bot-mcp.ts`, so the two surfaces can never
-disagree on the argument rule or the honest verdicts. Every key outside
+disagree on the argument rule or the honest verdicts — and
+`ashlr fleet bots list|show <id>|explain <id>` spells the same reads on
+the fleet CLI through the same `readAgentBusBots`/`readAgentBusBot`
+projections, the id taking the identical `BOT_ID_PATTERN` grammar and
+`parseAgentBusBotArgs` rule, the bot store, runs dir and route-sources
+root staying server-owned and a throwing or absent store read reporting
+the readers' own `unavailable` verdict — so an agent confined to
+`ashlr fleet` answers "which bots are configured and what is each
+configured to do" without shelling out to `phm` or reaching for an MCP
+server. Every key outside
 each tool's own argument set is refused before any store read, the bot
 store, runs dir and route-sources root stay server-owned at the real
 account home, and a throwing store read reports `status: "unavailable"`

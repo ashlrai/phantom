@@ -285,7 +285,17 @@ configuration text, never authenticated identity, presence or
 authority — and the reads grant no claim, dispatch, merge or execution
 authority. Every key outside each tool's own argument set is refused
 before any store read, and the bot store, runs dir and route-sources
-root stay server-owned at the real account home.
+root stay server-owned at the real account home. The fleet CLI spells
+the same definition reads `ashlr fleet bots list|show <id>|explain <id>`
+— the identical `readAgentBusBots`/`readAgentBusBot` projections and
+`BOT_ID_PATTERN`/`parseAgentBusBotArgs` id rule, `--frame <cli>`
+printing the records as one bounded untrusted block under the BOT
+RECORDS markers with `--json` carrying it as `framed`, and the same
+`unavailable` verdict on a throwing or absent store — so an agent
+living on `ashlr fleet` answers "which bots are configured and what is
+each configured to do" without shelling out to `phm bots` or reaching
+for an MCP server; the seat roster, handoff plan, creation plan and
+seat messaging stay on their own verbs.
 
 Every bots read that echoes stored agent-authored text — `seats`,
 `handoffs` and `handoff` (plan and `--apply` receipt), `list`, `show` and
