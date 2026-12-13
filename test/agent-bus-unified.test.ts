@@ -1,6 +1,7 @@
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   agentAddress, agentLabels, createAgentChannel, joinAgentChannel, leaveAgentChannel, readAgentRegistry,
@@ -5097,7 +5098,16 @@ describe('CLI session adapters', () => {
     for (const adapter of listBusCliAdapters()) {
       expect(adapter.providers.length).toBeGreaterThan(0);
       for (const provider of adapter.providers) expect(providers.has(provider)).toBe(true);
-      if (adapter.engine) expect(readFileSync(adapter.engine.module, 'utf8')).toContain(`export async function ${adapter.engine.entry}`);
+      if (adapter.engine) {
+        // Resolve the named runner from the repo root (this file's parent),
+        // not process.cwd(), so the check stays hermetic wherever vitest is
+        // launched. Match the entry as a whole exported name: a bare
+        // substring would also pass on a longer sibling export that merely
+        // shares the prefix (runCodexBusAdapterV2 for runCodexBusAdapter).
+        const source = readFileSync(fileURLToPath(new URL(`../${adapter.engine.module}`, import.meta.url)), 'utf8');
+        const entry = adapter.engine.entry.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        expect(source).toMatch(new RegExp(`export\\s+async\\s+function\\s+${entry}(?![A-Za-z0-9_$])`));
+      }
     }
     expect(getBusCliAdapter('gemini')).toBeUndefined();
   });
