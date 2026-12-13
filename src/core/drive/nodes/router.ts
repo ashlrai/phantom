@@ -115,7 +115,11 @@ export function openJobsForNode(state: NodesState, node: NodeRecord, owners?: Re
  * pull applies. `capsLanePlan` names that excluded local-model half: the
  * sorted union of required local-model caps the lane plan owns, so a fenced
  * count whose `capsNeeded` is empty still says which caps a `phm node lanes`
- * re-derivation — not a `--caps` paste — would serve. `declined` is
+ * re-derivation — not a `--caps` paste — would serve. `capsVersion` names the
+ * other excluded half: the sorted union of required `phm-<version>` build
+ * caps the node does not advertise, so a fenced count still says which build
+ * the node must run (`phm node self-update`) — no `--caps` paste can serve
+ * them either. `declined` is
  * session-scoped: it names jobs this
  * node's CURRENT session declined, so an expired record's stale session
  * still answers for the record it carries. Present only where the registry
@@ -124,11 +128,12 @@ export function fencedJobsForNode(
   state: NodesState,
   node: NodeRecord,
   owners?: ReadonlySet<string>,
-): { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsLanePlan?: string[] } {
+): { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsLanePlan?: string[]; capsVersion?: string[] } {
   const now = state.observedAt;
   const fencedBy = { caps: 0, auth: 0, declined: 0 };
   const capsNeeded = new Set<string>();
   const capsLanePlan = new Set<string>();
+  const capsVersion = new Set<string>();
   let jobs = 0;
   for (const job of state.jobs) {
     if (job.owner === undefined || node.owners?.includes(job.owner) !== true) continue;
@@ -144,7 +149,8 @@ export function fencedJobsForNode(
         if (b.startsWith('caps:')) {
           for (const cap of b.slice(5).split(',')) {
             if (isLocalModelCap(cap)) capsLanePlan.add(cap);
-            else if (!isVersionCap(cap)) capsNeeded.add(cap);
+            else if (isVersionCap(cap)) capsVersion.add(cap);
+            else capsNeeded.add(cap);
           }
         }
       } else if (kind === 'auth') fencedBy.auth++;
@@ -153,7 +159,8 @@ export function fencedJobsForNode(
   }
   return { jobs, caps: fencedBy.caps, auth: fencedBy.auth, declined: fencedBy.declined,
     capsNeeded: [...capsNeeded].sort(),
-    ...(capsLanePlan.size ? { capsLanePlan: [...capsLanePlan].sort() } : {}) };
+    ...(capsLanePlan.size ? { capsLanePlan: [...capsLanePlan].sort() } : {}),
+    ...(capsVersion.size ? { capsVersion: [...capsVersion].sort() } : {}) };
 }
 
 /** The parenthetical plan/status note for a job still awaiting a taker that

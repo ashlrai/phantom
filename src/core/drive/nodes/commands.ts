@@ -729,7 +729,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // fenced read: a pool witness's jobs claim through the pool worker,
       // not `phm node pull`. Best-effort — the join already landed, so a
       // failed snapshot keeps the bare answer rather than fail the enroll.
-      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[]; capsLanePlan?: string[] } | undefined;
+      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[]; capsLanePlan?: string[]; capsVersion?: string[] } | undefined;
       try {
         const state = nodes.snapshot();
         if (state.pool === undefined) {
@@ -738,7 +738,8 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
             const f = fencedJobsForNode(state, rec);
             if (f.jobs > 0) fenced = { jobs: f.jobs, caps: f.caps, auth: f.auth, declined: f.declined,
               ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}),
-              ...(f.capsLanePlan !== undefined && f.capsLanePlan.length ? { capsLanePlan: f.capsLanePlan } : {}) };
+              ...(f.capsLanePlan !== undefined && f.capsLanePlan.length ? { capsLanePlan: f.capsLanePlan } : {}),
+              ...(f.capsVersion !== undefined && f.capsVersion.length ? { capsVersion: f.capsVersion } : {}) };
           }
         }
       } catch { /* the join already landed; the fence read is an annotation */ }
@@ -816,7 +817,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // and each field stays off the reply while zero, the same
       // only-when-it-says-something rule the admission fields follow.
       let open: number | undefined;
-      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[]; capsLanePlan?: string[] } | undefined;
+      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[]; capsLanePlan?: string[]; capsVersion?: string[] } | undefined;
       try {
         const state = nodes.snapshot();
         if (state.pool === undefined) {
@@ -827,7 +828,8 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
             const f = fencedJobsForNode(state, rec);
             if (f.jobs > 0) fenced = { jobs: f.jobs, caps: f.caps, auth: f.auth, declined: f.declined,
               ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}),
-              ...(f.capsLanePlan !== undefined && f.capsLanePlan.length ? { capsLanePlan: f.capsLanePlan } : {}) };
+              ...(f.capsLanePlan !== undefined && f.capsLanePlan.length ? { capsLanePlan: f.capsLanePlan } : {}),
+              ...(f.capsVersion !== undefined && f.capsVersion.length ? { capsVersion: f.capsVersion } : {}) };
           }
         }
       } catch { /* the beat already landed; the work count is an annotation */ }
@@ -944,7 +946,8 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         const fenced = f.jobs === 0 ? undefined : { jobs: f.jobs, caps: f.caps, auth: f.auth,
           declined: f.declined,
           ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}),
-          ...(f.capsLanePlan !== undefined && f.capsLanePlan.length ? { capsLanePlan: f.capsLanePlan } : {}) };
+          ...(f.capsLanePlan !== undefined && f.capsLanePlan.length ? { capsLanePlan: f.capsLanePlan } : {}),
+          ...(f.capsVersion !== undefined && f.capsVersion.length ? { capsVersion: f.capsVersion } : {}) };
         // Claims this session still holds are none of the above: the jobs are
         // running under this node and session, so they are not routable and
         // never counted in `open` — yet "no job" would read as an idle node

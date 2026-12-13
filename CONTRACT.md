@@ -4797,13 +4797,15 @@ so the field stays absent there exactly as `beat` omits `open`. A status
 `NodeView` also carries `fenced` on a standalone registry: the complement of
 `openJobs`, the routable jobs in the same scope intersection that carry at
 least one cap, auth or decline fence, broken down as `{ jobs, caps, auth,
-declined, capsNeeded, capsLanePlan? }` — the same counts and sorted caps
+declined, capsNeeded, capsLanePlan?, capsVersion? }` — the same counts and sorted caps
 union an empty `pull`'s `fenced` block reports (`capsNeeded` excludes
 join-managed caps — `phm-<version>` build markers and the local-model lane
 caps the join's lane plan owns — which no honest `--caps` list can
 advertise; `capsLanePlan`, present only when non-empty, names that
 local-model half so an empty `capsNeeded` still says which caps a
-`phm node lanes` re-derivation would serve). It is absent on a pool
+`phm node lanes` re-derivation would serve; `capsVersion`, present only
+when non-empty, names the `phm-<version>` build half so the same count
+still says which build the node must run). It is absent on a pool
 witness and whenever `openJobs` is. A `beat` reply carries the same `fenced`
 complement beside its `open` count, in the empty `pull`'s shape — `capsNeeded`
 omitted while empty — present only when at least one scoped routable job is
@@ -4823,7 +4825,7 @@ beat recorded one, so an absent field reads "never self-reported", never a
 guessed 0. Those rows also carry `fenced`, the same fenced complement the
 `NodeView` field carries: the routable jobs in the record's own owner scopes
 that carry at least one cap, auth or decline fence, as `{ jobs, caps, auth,
-declined, capsNeeded, capsLanePlan? }` — present only when at least one job
+declined, capsNeeded, capsLanePlan?, capsVersion? }` — present only when at least one job
 is fenced, so an
 `openJobs: 0` beside it names work waiting behind a fence the node does not
 satisfy while `openJobs: 0` without it reads an empty queue. The standalone

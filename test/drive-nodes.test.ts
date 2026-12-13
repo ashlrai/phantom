@@ -916,10 +916,12 @@ describe('pull open-work count', () => {
     f.a.enqueue('needs-build', { owner: 'o', requires: ['phm-99.0.0'] });
     // The job is fenced on the missing build marker, but capsNeeded stays
     // empty: no --caps choice serves a version cap — self-update does — so
-    // the field is omitted rather than teach an unadvertisable cap.
+    // capsNeeded is omitted rather than teach an unadvertisable cap.
+    // capsVersion names the build the fence actually waits on, so an empty
+    // capsNeeded never reads as an unexplained fence.
     expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
       .toEqual({ pulled: false, slots: 1,
-        fenced: { jobs: 1, caps: 1, auth: 0, declined: 0 } });
+        fenced: { jobs: 1, caps: 1, auth: 0, declined: 0, capsVersion: ['phm-99.0.0'] } });
   });
   it('never lists a required local-model cap as an addable --caps either', () => {
     const f = fixture();
@@ -3299,16 +3301,18 @@ describe('text output names outcomes in plain words', () => {
       executeNodeFleet('enqueue', ['--job', 'needs-build', '--owner', 'acme', '--requires', 'phm-99.0.0'], nodes);
       expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
       const view = JSON.parse(last(lines)) as { nodes: { nodeId: string; openJobs?: number;
-        fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] } }[] };
+        fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsVersion?: string[] } }[] };
       const worker = view.nodes.find(n => n.nodeId === 'worker')!;
       expect(worker.openJobs).toBe(1);
       // jobs counts fenced jobs; caps/auth count fence kinds (needs-gh carries
-      // both); capsNeeded unions the addable caps and drops the version
-      // marker no --caps list can advertise — the pull fenced rule.
-      expect(worker.fenced).toEqual({ jobs: 3, caps: 3, auth: 1, declined: 0, capsNeeded: ['aider', 'gh'] });
-      // Text mode names the count, the fence kinds and the caps a rejoin adds.
+      // both); capsNeeded unions the addable caps, drops the version marker no
+      // --caps list can advertise onto capsVersion — the pull fenced rule.
+      expect(worker.fenced).toEqual({ jobs: 3, caps: 3, auth: 1, declined: 0,
+        capsNeeded: ['aider', 'gh'], capsVersion: ['phm-99.0.0'] });
+      // Text mode names the count, the fence kinds, the caps a rejoin adds and
+      // the build the version fence waits on.
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
-      expect(last(lines)).toContain('open=1 — fenced=3 (caps, auth) needs aider,gh');
+      expect(last(lines)).toContain('open=1 — fenced=3 (caps, auth) needs aider,gh; build caps phm-99.0.0 — `phm node self-update`');
       // --json stays the bare scoped view: the fenced block rides the node.
       expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toContain('fenced=3');
