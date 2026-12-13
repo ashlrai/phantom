@@ -187,7 +187,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     // misbehaves stays out until it is fixed.
     'activity', 'admission', 'agent-conversations', 'agent-follow', 'agent-inbox', 'agent-roster', 'api-pools', 'apps-follow', 'apps-recovery-state', 'apps-status', 'apps-watch', 'asks',
     'bin-diff', 'board', 'bot-seats', 'bots', 'brains', 'bridge-check', 'brief-send', 'bus-adapters', 'bus-claim', 'bus-claim-key', 'bus-claims', 'bus-dead-letters', 'bus-group', 'bus-hops', 'bus-mailbox', 'bus-read', 'bus-reply', 'bus-reply-stdin', 'bus-send', 'bus-show', 'bus-status', 'bus-transport', 'caps-route', 'channel-health', 'channel-list', 'channel-presence', 'channel-read', 'chat', 'ci-nightly', 'ci-plan',
-    'claim-bind', 'claim-drift', 'claim-notices', 'comms-agent', 'comms-diagnose', 'comms-health', 'comms-inbox', 'comms-requests', 'comms-status', 'config', 'conflict-risk', 'context-drain', 'coordination',
+    'claim-bind', 'claim-drift', 'claim-execution', 'claim-notices', 'comms-agent', 'comms-diagnose', 'comms-health', 'comms-inbox', 'comms-requests', 'comms-status', 'config', 'conflict-risk', 'context-drain', 'coordination',
     'cos', 'cos-decline', 'cos-loop', 'cos-reconcile', 'cos-work', 'dead-heads', 'dep-gate', 'dirty-landed', 'disk',
     'disk-forecast', 'disk-sweep', 'done-evaluate', 'done-plan', 'dot-handoff', 'drafts', 'drift', 'edges',
     'email-diagnosis', 'email-outbox', 'empty-merges', 'forum', 'glance', 'grok-usage', 'guardian-compact', 'guardian-retry', 'guardian-stuck', 'guardian-verify', 'guidance',
