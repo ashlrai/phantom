@@ -18,6 +18,16 @@ const LABEL = /^[\x21-\x7e]{1,128}$/;
 
 export async function cmdFleetWorkMine(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
+  // --json answers the standard read-only command envelope on stdout —
+  // {schemaVersion, command, readOnly, error:{code,message,fix}} — the same
+  // refusal shape the fleet-read verbs print, read off raw argv since the
+  // failing token can precede the flag; stderr keeps the prose usage and
+  // exit stays 2.
+  const invalid = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'work-mine', readOnly: true,
+      error: { code: 'usage', message: usage.split('\n')[0], fix: 'Run: phm fleet work-mine --help' } }));
+    console.error(usage); return 2;
+  };
   let root: string | undefined, agent: string | undefined, jobId: string | undefined,
     contains: string | undefined, sinceRaw: string | undefined, beforeRaw: string | undefined,
     priority: BusPriority | undefined, channel: string | undefined, topic: string | undefined,
@@ -34,16 +44,16 @@ export async function cmdFleetWorkMine(args: string[]): Promise<number> {
     if (key === '--diverged' && !diverged) { diverged = true; continue; }
     if (key === '--no-seats' && !noSeats) { noSeats = true; continue; }
     if (!key.startsWith('-')) {
-      if (agent !== undefined) { console.error(usage); return 2; }
+      if (agent !== undefined) { return invalid(); }
       agent = key;
       continue;
     }
     if (!['--root', '--job', '--contains', '--since', '--before', '--priority', '--channel',
       '--topic', '--from', '--exclude-from', '--with', '--id', '--in-reply-to', '--body-kind',
       '--result', '--thread', '--key', '--repo', '--status', '--provider', '--tier',
-      '--frame'].includes(key)) { console.error(usage); return 2; }
+      '--frame'].includes(key)) { return invalid(); }
     const value = args[++i];
-    if (!value || value.startsWith('--')) { console.error(usage); return 2; }
+    if (!value || value.startsWith('--')) { return invalid(); }
     if (key === '--root' && root === undefined) root = value;
     else if (key === '--job' && jobId === undefined) jobId = value;
     else if (key === '--contains' && contains === undefined) contains = value;
@@ -65,7 +75,7 @@ export async function cmdFleetWorkMine(args: string[]): Promise<number> {
     else if (key === '--key' && claimKey === undefined && parseClaimKey(value) !== undefined) claimKey = value;
     else if (key === '--repo' && repo === undefined) {
       const normalized = busWorkFeedRepoKey(value);
-      if (normalized === undefined) { console.error(usage); return 2; }
+      if (normalized === undefined) { return invalid(); }
       repo = normalized;
     } else if (key === '--status' && status === undefined &&
       (WORK_STATUSES as readonly string[]).includes(value)) status = value as WorkJob['status'];
@@ -75,22 +85,22 @@ export async function cmdFleetWorkMine(args: string[]): Promise<number> {
       (WORK_TIERS as readonly string[]).includes(value)) tier = value as WorkDispatch['tier'];
     else if (key === '--frame' && frame === undefined && (BUS_CLIS as readonly string[]).includes(value)) {
       frame = value as BusCli;
-    } else { console.error(usage); return 2; }
+    } else { return invalid(); }
   }
-  if (root !== undefined && (!isAbsolute(root) || root.includes('\0'))) { console.error(usage); return 2; }
+  if (root !== undefined && (!isAbsolute(root) || root.includes('\0'))) { return invalid(); }
   // No operand and no PHM_AGENT_ID: the digest has no subject — the same
   // required-agent rule `agents bus work mine` enforces.
   const target = agent ?? (process.env['PHM_AGENT_ID'] || undefined);
-  if (target === undefined) { console.error(usage); return 2; }
+  if (target === undefined) { return invalid(); }
   // The same --since/--before grammar every bus read takes — 15m, 2h, 1d,
   // epoch ms or an ISO time — resolved once at read start to a non-negative
   // safe-integer epoch-ms bound, the rule the agents bus read applies; a
   // value outside the grammar is a usage error here and an 'invalid' result
   // inside the core read.
   const since = sinceRaw === undefined ? undefined : parseSince(sinceRaw);
-  if (sinceRaw !== undefined && since === null) { console.error(usage); return 2; }
+  if (sinceRaw !== undefined && since === null) { return invalid(); }
   const before = beforeRaw === undefined ? undefined : parseSince(beforeRaw);
-  if (beforeRaw !== undefined && before === null) { console.error(usage); return 2; }
+  if (beforeRaw !== undefined && before === null) { return invalid(); }
   const options: BusWorkMineOptions = {
     ...(root === undefined ? {} : { root }),
     ...(jobId === undefined ? {} : { job: jobId }),

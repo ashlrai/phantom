@@ -88,10 +88,19 @@ describe('fleet bus-status', () => {
       ['extra'], ['--root', 'relative/path'], ['--root'], ['--frame'],
       ['--frame', 'gemini'], ['--unknown-flag'], ['--json', '--json'],
     ]) {
+      log.mockClear(); err.mockClear();
       expect(await cmdFleetBusStatus(['--root', fleetRoot, ...args]), args.join(' ')).toBe(2);
+      // A --json usage refusal answers the typed command envelope on
+      // stdout; every other refusal stays stderr-only.
+      if (args.includes('--json')) {
+        expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({
+          schemaVersion: 1, command: 'bus-status', readOnly: true,
+          error: { code: 'usage', fix: 'Run: phm fleet bus-status --help' } });
+      } else {
+        expect(log).not.toHaveBeenCalled();
+      }
+      expect(err).toHaveBeenCalled();
     }
-    expect(log.mock.calls).toHaveLength(0);
-    expect(err.mock.calls.length).toBeGreaterThan(0);
   });
 
   it('prints the identical probe lines the agents bus status read serves', async () => {

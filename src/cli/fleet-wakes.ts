@@ -17,6 +17,16 @@ const LABEL = /^[\x21-\x7e]{1,128}$/;
 
 export async function cmdFleetWakes(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
+  // --json answers the standard read-only command envelope on stdout —
+  // {schemaVersion, command, readOnly, error:{code,message,fix}} — the same
+  // refusal shape the fleet-read verbs print, read off raw argv since the
+  // failing token can precede the flag; stderr keeps the prose usage and
+  // exit stays 2.
+  const invalid = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'wakes', readOnly: true,
+      error: { code: 'usage', message: usage.split('\n')[0], fix: 'Run: phm fleet wakes --help' } }));
+    console.error(usage); return 2;
+  };
   let root: string | undefined, agent: string | undefined, sinceRaw: string | undefined,
     beforeRaw: string | undefined, jobId: string | undefined, from: string | undefined,
     excludeFrom: string | undefined, to: string | undefined, withPeer: string | undefined,
@@ -31,16 +41,16 @@ export async function cmdFleetWakes(args: string[]): Promise<number> {
     if (key === '--json' && !json) { json = true; continue; }
     if (key === '--all' && !all) { all = true; continue; }
     if (!key.startsWith('-')) {
-      if (agent !== undefined) { console.error(usage); return 2; }
+      if (agent !== undefined) { return invalid(); }
       agent = key;
       continue;
     }
     if (!['--root', '--since', '--before', '--job', '--from', '--exclude-from', '--to',
       '--with', '--channel', '--topic', '--contains', '--priority', '--id', '--thread',
       '--in-reply-to', '--body-kind', '--result', '--key', '--repo', '--referent',
-      '--frame'].includes(key)) { console.error(usage); return 2; }
+      '--frame'].includes(key)) { return invalid(); }
     const value = args[++i];
-    if (!value || value.startsWith('--')) { console.error(usage); return 2; }
+    if (!value || value.startsWith('--')) { return invalid(); }
     if (key === '--root' && root === undefined) root = value;
     else if (key === '--since' && sinceRaw === undefined) sinceRaw = value;
     else if (key === '--before' && beforeRaw === undefined) beforeRaw = value;
@@ -64,33 +74,33 @@ export async function cmdFleetWakes(args: string[]): Promise<number> {
     else if (key === '--key' && claimKey === undefined && parseClaimKey(value) !== undefined) claimKey = value;
     else if (key === '--repo' && repo === undefined) {
       const normalized = busWorkFeedRepoKey(value);
-      if (normalized === undefined) { console.error(usage); return 2; }
+      if (normalized === undefined) { return invalid(); }
       repo = normalized;
     } else if (key === '--referent' && referent === undefined &&
       (WAKE_REFERENT_STATES as readonly string[]).includes(value)) referent = value as WakeReferentState;
     else if (key === '--frame' && frame === undefined && (BUS_CLIS as readonly string[]).includes(value)) {
       frame = value as BusCli;
-    } else { console.error(usage); return 2; }
+    } else { return invalid(); }
   }
-  if (root !== undefined && (!isAbsolute(root) || root.includes('\0'))) { console.error(usage); return 2; }
+  if (root !== undefined && (!isAbsolute(root) || root.includes('\0'))) { return invalid(); }
   // --all is the fleet-wide read: it names no addressee, so an agent operand
   // beside it is a usage error — the same rule `agents bus wakes --all`
   // enforces. Without --all the operand falls back to PHM_AGENT_ID, the
   // same self-default the agents bus wakes read applies.
-  if (all && agent !== undefined) { console.error(usage); return 2; }
+  if (all && agent !== undefined) { return invalid(); }
   const target = agent ?? (process.env['PHM_AGENT_ID'] || undefined);
-  if (!all && target === undefined) { console.error(usage); return 2; }
+  if (!all && target === undefined) { return invalid(); }
   // The same --since/--before grammar every bus read takes — 15m, 2h, 1d,
   // epoch ms or an ISO time — resolved once at read start to a non-negative
   // safe-integer epoch-ms bound, the rule the MCP wakes parser applies;
   // --before is the exclusive upper bound on the hint's own queue time.
   const since = sinceRaw === undefined ? undefined : parseSince(sinceRaw);
   if (sinceRaw !== undefined && (typeof since !== 'number' || !Number.isSafeInteger(since) || since < 0)) {
-    console.error(usage); return 2;
+    return invalid();
   }
   const before = beforeRaw === undefined ? undefined : parseSince(beforeRaw);
   if (beforeRaw !== undefined && (typeof before !== 'number' || !Number.isSafeInteger(before) || before < 0)) {
-    console.error(usage); return 2;
+    return invalid();
   }
   const options: UnifiedBusOptions = root === undefined ? {} : { root };
   const filter = { job: jobId, from, excludeFrom, to, with: withPeer, channel, topic,
