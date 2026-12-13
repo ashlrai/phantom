@@ -328,3 +328,39 @@ export async function readLeaderThread(opts: LeaderThreadOptions & { runsDir?: s
     ...(omitted > 0 ? { matched: sorted.length, omitted } : {}),
   };
 }
+
+/** A plain line per message: time, who, channel, then the text. The one
+ * renderer `phm leader thread` and `ashlr fleet leader-thread` share, so the
+ * two spellings can never disagree about a row. */
+export function leaderThreadLine(entry: LeaderThreadEntry): string {
+  const when = entry.at === null ? 'time unknown    ' : entry.at.slice(0, 16).replace('T', ' ');
+  const who = entry.from === 'mason' ? 'Owner' : entry.from === 'leader' ? 'Leader' : entry.from === 'teammate' ? 'Teammate' : 'Unknown';
+  const refs = entry.refs.length > 0 ? `  [${entry.refs.map(n => `#${n}`).join(' ')}]` : '';
+  return `${when} ${who} (${entry.channel})\n  ${entry.text.replace(/\s+/g, ' ').trim()}${refs}`;
+}
+
+/** The same lines the plain read prints: one entry per `leaderThreadLine`
+ * call (its own newline inside), unreadable-source notes, and coverage
+ * notes only when the read hides something. The frame flattens each to one row. */
+export function leaderThreadLines(read: LeaderThreadRead, raw: string | undefined, beforeRaw: string | undefined, viewFiltered = false): string[] {
+  const lines: string[] = [];
+  if (read.thread.length === 0) {
+    if (viewFiltered) lines.push('No messages matching the filters.');
+    else if (raw !== undefined && beforeRaw !== undefined) lines.push('No messages in the window.');
+    else if (raw !== undefined) lines.push(`No messages since ${raw}.`);
+    else if (beforeRaw !== undefined) lines.push(`No messages before ${beforeRaw}.`);
+    else lines.push('No messages yet.');
+  }
+  for (const entry of read.thread) lines.push(leaderThreadLine(entry));
+  for (const [name, state] of Object.entries(read.sources)) if (state === 'unknown') lines.push(`(${name} could not be read)`);
+  // Coverage is stated only when it hides something: journal tails the
+  // 256 KiB bound cut, or entries the --limit slice dropped — a fully
+  // shown window adds nothing a reader can act on.
+  if (read.windowed !== undefined && read.windowed.length > 0) {
+    lines.push(`(windowed: ${read.windowed.join(', ')} journal${read.windowed.length === 1 ? '' : 's'} tail-truncated — older entries may be unobserved)`);
+  }
+  if (read.matched !== undefined && read.omitted !== undefined) {
+    lines.push(`matched=${read.matched} omitted=${read.omitted}`);
+  }
+  return lines;
+}

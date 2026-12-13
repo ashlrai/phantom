@@ -287,6 +287,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'leader-score': () => import('./fleet-leader-score.js'),
   'leader-search': () => import('./fleet-leader-search.js'),
   'leader-seat': () => import('./fleet-leader-seat.js'),
+  'leader-thread': () => import('./fleet-leader-thread.js'),
   'ledger-score': () => import('./fleet-ledger-score.js'),
   'leftovers': () => import('./fleet-leftovers.js'),
   'library-pins': () => import('./fleet-library-pins.js'),
