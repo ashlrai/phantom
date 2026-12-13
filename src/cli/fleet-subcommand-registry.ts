@@ -570,6 +570,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'work-status': () => import('./fleet-work-status.js'),
   'work-statuses': () => import('./fleet-work-statuses.js'),
   'work-trace': () => import('./fleet-work-trace.js'),
+  'work-write': () => import('./fleet-work-write.js'),
   'workers': () => import('./fleet-workers.js'),
   'worklog': () => import('./fleet-worklog.js'),
   'worktree-stale': () => import('./fleet-worktree-stale.js'),

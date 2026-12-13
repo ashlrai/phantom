@@ -2152,6 +2152,36 @@ absent when the fan-out did not run, `null` when the live claim table could
 not be read (unknown holders are never reported as none), and a hint that
 cannot be written is best-effort, never a failed send.
 
+`phm fleet work-write <op>` is the fleet CLI spelling of the same two
+writes — `post --job <id> --title <text> --repo <owner/name> [--claim
+<key>]... [--provider <p>] [--tier <t> --scope <text> --acceptance
+<text>]` and `status --job <id> --status <s> [--detail <text>]`, both
+over the shared `--to`/`--from`/`--priority`/`--id`/`--ttl`/
+`--wake|--no-wake` send envelope — dispatching to the identical
+`announceWork`/`updateWorkStatus` cores under the identical per-op flag
+scoping, so an agent confined to `ashlr fleet` announces work and moves
+its status — the announce-and-report half of the claim -> announce ->
+report loop — without shelling out to `phm` or reaching for an MCP
+server. `--from` resolves the same `actor('--from')` way (the flag, then
+`PHM_AGENT_ID`), `--id` deduplicates retries, `--root <absolute>`
+retargets the bus store and identity registry together while the wake
+queue and the KILL/pause send gate stay server-owned, and `--json` is
+accepted for spelling compatibility — the `UnifiedSendResult` receipt
+prints as one JSON line either way, the same object `agents bus work
+post|status --json` emits and `ashlr_agent_bus_work_write` returns as
+`agent-bus.work-write.v1`, the `statusRecorded`/`claimHoldersWoken`/
+`claimHolders` fields riding through untouched. The fleet surface keeps
+its own exit convention — posted/duplicate exit 0, an `invalid` verdict
+or usage error exits 2, every other refused or failed status exits 1 —
+where `agents bus` reports the same `invalid` verdict at exit 1. Every
+gate above holds identically: the live-feed conflict check, the
+announcer-only status rule, the provider default and schema check, the
+dead-letter `--to` refusal, the coordination `statuses` record and the
+claim-holder wake fan-out all behave exactly as described, and every
+announcement and status stays untrusted routing data that grants no
+authority, executes nothing and never permits a merge, a push or
+spending.
+
 `--open` on `phm fleet work-feed` and `phm agents bus work feed` implies
 `--claims` and keeps queued/rescheduled jobs with declared claim keys. Complete
 hold coverage excludes jobs whose every key is held; unavailable, absent or
