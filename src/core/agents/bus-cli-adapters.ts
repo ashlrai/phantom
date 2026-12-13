@@ -1428,6 +1428,11 @@ export function frameCommsRequests(cli: BusCli, lines: readonly string[]): strin
     omitted => `(${omitted} more request lines not shown; read the requests ledger again)`);
 }
 
+/** The metadata fields one outbound-draft list frame row prints — the list
+ * read's summary shape (no body, truncated digest) satisfies it, so a read
+ * that never carries the body can still frame its rows. */
+export type OutboundDraftListRow = Pick<OutboundDraft, 'id' | 'status' | 'channel' | 'to' | 'subject' | 'createdAt' | 'decidedAt'>;
+
 /** Recipient/source clip inside one outbound-draft frame row — the same bound the comms drafts fields take. */
 const OUTBOUND_DRAFT_FRAME_FIELD_MAX = 160;
 /** Subject clip inside one outbound-draft frame row — the comms drafts subject bound. */
@@ -1441,7 +1446,7 @@ const OUTBOUND_DRAFT_FRAME_SUBJECT_MAX = 160;
  * never authenticated, so the bracket names them as routing labels and the
  * subject stays data, clipped so one draft can never open a second framed
  * row. `decidedAt` appears only on a decided record. */
-function outboundDraftFrameLine(draft: OutboundDraft): string {
+function outboundDraftFrameLine(draft: OutboundDraftListRow): string {
   const decided = draft.decidedAt === undefined ? '' : ` decided=${draft.decidedAt}`;
   const to = commsFrameField(draft.to, OUTBOUND_DRAFT_FRAME_FIELD_MAX);
   const subject = commsFrameField(draft.subject, OUTBOUND_DRAFT_FRAME_SUBJECT_MAX);
@@ -1465,7 +1470,7 @@ function outboundDraftFrameLine(draft: OutboundDraft): string {
  * an inbox, a thread, a feed or the comms agent's own drafts — same 32 KiB
  * clip bound with the cut stated; identical for every CLI.
  */
-export function frameOutboundDraftList(cli: BusCli, drafts: readonly OutboundDraft[]): string {
+export function frameOutboundDraftList(cli: BusCli, drafts: readonly OutboundDraftListRow[]): string {
   return frameFormattedLines(cli, OUTBOUND_DRAFT_FRAME_BEGIN, OUTBOUND_DRAFT_FRAME_END,
     drafts.map(outboundDraftFrameLine),
     omitted => `(${omitted} more drafts not shown; read the drafts list again)`);
