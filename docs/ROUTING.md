@@ -7505,3 +7505,97 @@ policy, so the per-lane
 merge-recut evidence rides the
 journal whatever pick the
 record names.
+
+A fifty-second registered
+policy, `hint-execution-rate`,
+ranks the same eligible
+candidates by the recorded
+hint-execution share over
+each lane's hinted-and-
+executed cohort outcomes in
+this (repo, work_class) —
+`o.lane === market_preferred`
+over the outcomes whose
+newest work-market
+route_decision named the lane
+as the job's declared
+`preferred_lane` AND which
+carry a recorded claim and a
+standing execution lane. This
+is the launch-side sibling of
+`preferred-lane-keep-rate`:
+that policy measures whether
+the market's `chosen_lane`
+honored the hint when it
+decided (decision-side
+evidence, unlaunched jobs
+included); this measures
+whether the fleet's recorded
+execution lane honored it
+after dispatch resolved — the
+`batch_session` moves,
+launch-time
+`preferred_lane_fallback`s
+and hysteresis releases
+between the route_decision
+and the claim that the
+decision row structurally
+cannot see. A hinted job
+that never dispatched (no
+recorded claim or no
+standing execution lane)
+contributes nothing:
+execution fidelity is a
+launch-side measure and
+unknown execution is never
+scored as kept or
+overridden. The share is
+correlational cohort
+evidence, never a causal
+claim — it reflects live
+market state and per-lane
+capacity at claim time as
+much as lane fitness. A lane
+is evidenced only when at
+least `minSupport` (3) of
+its cohort outcomes carry a
+recorded hinted-and-executed
+verdict; lanes below that
+bar stay unranked, and the
+policy reports
+`insufficient_support`
+(`no_hint_execution_evidence`)
+when no eligible lane reaches
+the bar, never a guessed
+pick. The highest recorded
+share wins — a lane the fleet
+keeps executing hinted work
+on is the better bet for
+hinted work than one whose
+preferences keep landing on
+other lanes — live keeps
+ties, and a disagreement
+means an evidenced lane
+strictly recorded a higher
+execution-keep share than
+the live lane's. Its evidence
+is the outcome fold the sync
+already reads, so
+`route-shadow-eval-sync`
+evaluates it beside
+`preferred-lane-keep-rate` on
+every request — no separate
+journal — and `phm route shadow
+eval --policy hint-execution-rate`
+runs the same comparison by
+hand. Each record's
+`lane_stats` entries also
+carry `hint_exec_known` and
+`hint_exec_rate` — the
+hinted-and-executed evidence
+count and the
+execution-keep share — for
+every policy, so the per-lane
+hint-execution evidence rides
+the journal whatever pick
+the record names.

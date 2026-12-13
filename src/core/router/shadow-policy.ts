@@ -62,6 +62,7 @@ export const MERGE_CONFLICT_RATE_SHADOW_POLICY = 'merge-conflict-rate' as const;
 export const ACUS_PER_MERGE_SHADOW_POLICY = 'acus-per-merge' as const;
 export const MERGE_CHECK_FAILURE_RATE_SHADOW_POLICY = 'merge-check-failure-rate' as const;
 export const MERGE_RECUT_RATE_SHADOW_POLICY = 'merge-recut-rate' as const;
+export const HINT_EXECUTION_RATE_SHADOW_POLICY = 'hint-execution-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
@@ -96,7 +97,7 @@ export const SHADOW_POLICY_NAMES = [
   ALREADY_DONE_RATE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY,
   FAILURE_CLASS_COVERAGE_SHADOW_POLICY, MERGE_CONFLICT_RATE_SHADOW_POLICY,
   ACUS_PER_MERGE_SHADOW_POLICY, MERGE_CHECK_FAILURE_RATE_SHADOW_POLICY,
-  MERGE_RECUT_RATE_SHADOW_POLICY,
+  MERGE_RECUT_RATE_SHADOW_POLICY, HINT_EXECUTION_RATE_SHADOW_POLICY,
 ] as const;
 export type ShadowPolicyName = typeof SHADOW_POLICY_NAMES[number];
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
@@ -1590,6 +1591,41 @@ export interface ShadowLaneStats {
    */
   preferred_keep_rate?: number | null;
   /**
+   * Claimed-and-executed cohort outcomes whose newest work-market
+   * route_decision named the lane as preferred_lane — the
+   * hint-execution-rate policy's evidence count. The sibling
+   * preferred_known counts every hinted outcome including jobs
+   * that never dispatched; this count requires the launch-side
+   * evidence the execution-keep share divides kept outcomes by —
+   * a recorded claim (o.claimed) and a standing execution lane
+   * (o.lane non-null) — so a hinted job that never ran contributes
+   * nothing: execution fidelity is a launch-side measure and
+   * unknown execution is never scored as kept or overridden.
+   * Absent on records written before the field existed.
+   */
+  hint_exec_known?: number;
+  /**
+   * Executed-on-hint verdicts over hint_exec_known — the share of a
+   * lane's hinted-and-executed cohort outcomes whose standing
+   * execution lane IS the hinted lane (o.lane === preferred_lane):
+   * the claim-side hint-fidelity figure preferred-lane-keep-rate's
+   * decision-side preferred_keep_rate cannot see. That policy
+   * compares the market's chosen_lane to the hint at decision time;
+   * this compares the job's recorded execution lane to the hint
+   * after dispatch resolved — the batch_session moves,
+   * launch-time preferred_lane_fallbacks and hysteresis releases
+   * between the route_decision and the claim that the decision row
+   * structurally cannot observe. The highest recorded share wins —
+   * a lane the fleet keeps executing hinted work on is the better
+   * bet for hinted work than one whose preferences keep landing on
+   * other lanes. The figure is correlational cohort evidence,
+   * never a causal claim — it reflects live market state and
+   * per-lane capacity at claim time as much as lane fitness. Null
+   * when hint_exec_known is 0 — unknown, never zero. Absent on
+   * records written before the field existed.
+   */
+  hint_exec_rate?: number | null;
+  /**
    * Usage-evidenced cohort outcomes — member outcomes whose retained
    * window recorded any trace of the finish row's usage block: a
    * `usage_source` measurement-path label, a `usage_missing`
@@ -2830,6 +2866,36 @@ export function evaluateShadowPolicy(
     if (o.market_lane === o.market_preferred) t.kept += 1;
     preferredTallies.set(o.market_preferred, t);
   }
+  // The hint-execution evidence is the claim-side sibling of the
+  // preferred-lane keep tally above: it keys on the same hinted
+  // lane id (market_preferred — the job's declared preferred_lane
+  // on its newest route_decision) but gates on the launch-side
+  // evidence the execution-keep share needs — a recorded claim
+  // (o.claimed) and a standing execution lane (o.lane non-null).
+  // preferred-lane-keep-rate measures whether the market's
+  // chosen_lane honored the hint when it decided; this measures
+  // whether the fleet's recorded execution lane honored it after
+  // dispatch resolved — the batch_session moves,
+  // launch-time preferred_lane_fallbacks and hysteresis releases
+  // between the route_decision and the claim that the decision row
+  // structurally cannot see. A hinted job that never dispatched
+  // (o.claimed false or o.lane null — still queued, declined or
+  // evidence that aged out) contributes nothing: execution
+  // fidelity is a launch-side measure and unknown execution is
+  // never scored as kept or overridden. An outcome whose newest
+  // decision carried an open hint (market_preferred null)
+  // contributes nothing for the same reason the sibling tally
+  // skips it. Of the hinted-and-executed outcomes, o.lane ===
+  // market_preferred marks the keep — the job's standing
+  // execution lane IS the lane its spec hinted at.
+  const hintExecTallies = new Map<string, { executed: number; kept: number }>();
+  for (const o of outcomes) {
+    if (o.repo !== request.repo || o.work_class !== workClass || o.market_preferred === null || !o.claimed || o.lane === null) continue;
+    const t = hintExecTallies.get(o.market_preferred) ?? { executed: 0, kept: 0 };
+    t.executed += 1;
+    if (o.lane === o.market_preferred) t.kept += 1;
+    hintExecTallies.set(o.market_preferred, t);
+  }
   // The repeat-task evidence reads the attempt identity the outcome
   // fold already records: task_hash joins a job to the normalized
   // task text launch_precheck hashed at claim time, so two outcomes
@@ -2871,6 +2937,7 @@ export function evaluateShadowPolicy(
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
     const pt = preferredTallies.get(lane);
+    const ht = hintExecTallies.get(lane);
     const resolved = c.good + c.failures;
     return {
       lane, resolved, good: c.good, failures: c.failures, unknown: c.unknown,
@@ -2926,6 +2993,8 @@ export function evaluateShadowPolicy(
       failure_class_known: c.failureClassKnown, failure_class_coverage: c.failureClassKnown > 0 ? round4(c.failureClassCovered / c.failureClassKnown) : null,
       preferred_known: pt?.hinted ?? 0,
       preferred_keep_rate: pt !== undefined && pt.hinted > 0 ? round4(pt.kept / pt.hinted) : null,
+      hint_exec_known: ht?.executed ?? 0,
+      hint_exec_rate: ht !== undefined && ht.executed > 0 ? round4(ht.kept / ht.executed) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -5589,6 +5658,65 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['merge_recut_preference', 'no_escalation']
         : winners.length > 1 ? ['top_merge_recut_tie'] : ['live_merge_recut_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === HINT_EXECUTION_RATE_SHADOW_POLICY) {
+    // hint-execution-rate ranks the same eligible candidates by the
+    // recorded hint-execution share over each lane's
+    // hinted-and-executed cohort outcomes in this (repo,
+    // work_class) — o.lane === market_preferred over the outcomes
+    // whose newest work-market route_decision named the lane as the
+    // job's declared preferred_lane AND which carry a recorded
+    // claim and a standing execution lane. This is the
+    // launch-side sibling of preferred-lane-keep-rate: that policy
+    // measures whether the market's chosen_lane honored the hint
+    // when it decided (decision-side evidence, unlaunched jobs
+    // included); this measures whether the fleet's recorded
+    // execution lane honored it after dispatch resolved — the
+    // batch_session moves, launch-time preferred_lane_fallbacks and
+    // hysteresis releases between the route_decision and the claim
+    // that the decision row structurally cannot see. The tally is
+    // execution-side evidence keyed on the lane id the market named
+    // as preferred: an outcome whose newest decision carried an open
+    // hint (market_preferred null — work_market.py records null for
+    // an unhinted spec) contributes nothing, and a hinted job that
+    // never dispatched (o.claimed false or o.lane null — still
+    // queued, declined or evidence that aged out) contributes
+    // nothing either, since execution fidelity is a launch-side
+    // measure and unknown execution is never scored as kept or
+    // overridden. The share is correlational cohort evidence, never
+    // a causal claim — it reflects live market state and per-lane
+    // capacity at claim time as much as lane fitness. A lane is
+    // evidenced only when at least minSupport of its cohort outcomes
+    // carry a recorded hinted-and-executed verdict; lanes below that
+    // bar stay unranked — unknown execution fidelity is never scored
+    // as kept or overridden. The highest recorded share wins — a
+    // lane the fleet keeps executing hinted work on is the better
+    // bet for hinted work than one whose preferences keep landing on
+    // other lanes — live keeps ties, and a disagreement means an
+    // evidenced lane strictly recorded a higher execution-keep share
+    // than the live lane's. 'supported' requires at least one
+    // eligible lane reaching the evidence bar — anything less is the
+    // same honest absence the sibling policies return, never a
+    // guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.hint_exec_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_hint_execution_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.NEGATIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.hint_exec_rate!;
+      if (v > bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['hint_execution_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_hint_execution_tie'] : ['live_hint_execution_best'],
       lane_stats: laneStats,
     };
   }

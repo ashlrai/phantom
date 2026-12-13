@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  ACUS_PER_MERGE_SHADOW_POLICY, ALREADY_DONE_RATE_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, FAILURE_CLASS_COVERAGE_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_CHECK_FAILURE_RATE_SHADOW_POLICY, MERGE_CONFLICT_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, MERGE_RECUT_RATE_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
+  ACUS_PER_MERGE_SHADOW_POLICY, ALREADY_DONE_RATE_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, FAILURE_CLASS_COVERAGE_SHADOW_POLICY, HINT_EXECUTION_RATE_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_CHECK_FAILURE_RATE_SHADOW_POLICY, MERGE_CONFLICT_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, MERGE_RECUT_RATE_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, SESSION_POOL_LEASE_RATE_SHADOW_POLICY, SKIP_DECLINE_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, USAGE_COVERAGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA, SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT,
@@ -7651,6 +7651,192 @@ describe('evaluateShadowPolicy merge-recut-rate', () => {
       mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
       mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
       mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy hint-execution-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the hint-execution-rate ranking over the same outcome fold.
+  // A hinted-and-executed outcome carries a recorded preferred_lane on its
+  // newest work-market route_decision (market_preferred names the hinted
+  // lane) AND a recorded claim (claimed true) AND a standing execution lane
+  // (o.lane non-null); the numerator counts the outcomes whose o.lane equals
+  // the hint — the job's recorded execution lane IS the lane its spec hinted
+  // at after dispatch resolved. This is the launch-side sibling of
+  // preferred-lane-keep-rate: that policy compares the market's chosen_lane
+  // to the hint at decision time; this compares the job's execution lane to
+  // the hint after batch_session moves, launch-time preferred_lane_fallbacks
+  // and hysteresis releases resolved. An open hint (market_preferred null), a
+  // job that never dispatched (claimed false or o.lane null) and an outcome
+  // whose recorded execution lane differs from the hint all behave per the
+  // honest-absence rule: unhinted and unexecuted work contributes nothing.
+  const POLICY = { policy: HINT_EXECUTION_RATE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose hinted-and-executed cohort recorded the highest execution-keep share and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four hinted-and-executed outcomes hinting alpha —
+      // two kept (o.lane alpha), two overridden onto beta — execution-keep
+      // share 2/4. An open hint (market_preferred null), an unclaimed job
+      // and a claimed job with no execution lane contribute nothing to
+      // alpha's evidence bar.
+      mkOutcome('a1', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a2', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a3', 'beta', true, { claimed: true, market_preferred: 'alpha', market_lane: 'beta' }),
+      mkOutcome('a4', 'beta', true, { claimed: true, market_preferred: 'alpha', market_lane: 'beta' }),
+      { ...mkOutcome('a5', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }), lane: null },
+      mkOutcome('a6', 'alpha', true, { claimed: false, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a7', 'alpha', true, { claimed: true, market_preferred: null, market_lane: 'alpha' }),
+      // beta: four hinted-and-executed outcomes hinting beta — every one
+      // kept — execution-keep share 1, the strictly better launch-side
+      // hint-fidelity record.
+      mkOutcome('b1', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b2', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b3', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b4', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      // Hinted verdicts in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort — each is a
+      // non-keep (executed on alpha against a beta hint) that would visibly
+      // lower beta's rate if it did.
+      mkOutcome('x1', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', repo: 'other-repo' }),
+      mkOutcome('x2', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', repo: 'other-repo' }),
+      mkOutcome('x3', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', repo: 'other-repo' }),
+      mkOutcome('j1', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', work_class: 'judgment' }),
+      mkOutcome('j2', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', work_class: 'judgment' }),
+      mkOutcome('j3', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'hint-execution-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['hint_execution_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', hint_exec_known: 4, hint_exec_rate: 0.5 }),
+      expect.objectContaining({ lane: 'beta', hint_exec_known: 4, hint_exec_rate: 1 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the highest recorded execution-keep share, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      // alpha hinted-and-executed: two kept on alpha, one overridden onto
+      // beta — execution-keep share 2/3.
+      mkOutcome('a1', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a2', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a3', 'beta', true, { claimed: true, market_preferred: 'alpha', market_lane: 'beta' }),
+      // beta hinted-and-executed: one kept on beta, two overridden onto
+      // alpha — execution-keep share 1/3.
+      mkOutcome('b1', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b2', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha' }),
+      mkOutcome('b3', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha' }),
+    ], POLICY);
+    // alpha 2/3 vs beta 1/3 — live keeps the strictly better record.
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_hint_execution_best'],
+    });
+    // Equal recorded shares tie at the top: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      // Both lanes hint-executed at 1/3: one keep, two overrides each.
+      mkOutcome('a1', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a2', 'beta', true, { claimed: true, market_preferred: 'alpha', market_lane: 'beta' }),
+      mkOutcome('a3', 'beta', true, { claimed: true, market_preferred: 'alpha', market_lane: 'beta' }),
+      mkOutcome('b1', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b2', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha' }),
+      mkOutcome('b3', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha' }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_hint_execution_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the hinted-and-executed evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none carried a preferred_lane hint that also
+    // dispatched — execution fidelity is unknown, never a guessed pick.
+    const noHints = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { claimed: true }), mkOutcome('a2', 'alpha', true, { claimed: true }), mkOutcome('a3', 'alpha', true, { claimed: true }),
+      mkOutcome('b1', 'beta', true, { claimed: true }), mkOutcome('b2', 'beta', true, { claimed: true }), mkOutcome('b3', 'beta', true, { claimed: true }),
+    ], POLICY);
+    expect(noHints).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_hint_execution_evidence'],
+    });
+    expect(noHints.lane_stats[0]).toMatchObject({ hint_exec_known: 0, hint_exec_rate: null });
+    // Hinted but never dispatched contributes nothing either: the jobs
+    // carry preferred_lane hints yet no claim and no execution lane.
+    const unlaunched = evaluateShadowPolicy(req, mkSources(), live, [
+      { ...mkOutcome('a1', 'alpha', null, { claimed: false, market_preferred: 'alpha', market_lane: 'alpha' }), lane: null },
+      { ...mkOutcome('a2', 'alpha', null, { claimed: false, market_preferred: 'alpha', market_lane: 'alpha' }), lane: null },
+      { ...mkOutcome('a3', 'alpha', null, { claimed: false, market_preferred: 'alpha', market_lane: 'alpha' }), lane: null },
+      { ...mkOutcome('b1', 'beta', null, { claimed: false, market_preferred: 'beta', market_lane: 'beta' }), lane: null },
+      { ...mkOutcome('b2', 'beta', null, { claimed: false, market_preferred: 'beta', market_lane: 'beta' }), lane: null },
+      { ...mkOutcome('b3', 'beta', null, { claimed: false, market_preferred: 'beta', market_lane: 'beta' }), lane: null },
+    ], POLICY);
+    expect(unlaunched).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_hint_execution_evidence'],
+    });
+    expect(unlaunched.lane_stats[0]).toMatchObject({ hint_exec_known: 0, hint_exec_rate: null });
+    // Thin coverage stays unranked: beta's two hinted-and-executed
+    // outcomes are under the support bar even though both were kept.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a2', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'beta' }),
+      mkOutcome('a3', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('b1', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b2', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b3', 'beta', true, { claimed: true }),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_hint_execution_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ lane: 'beta', hint_exec_known: 2, hint_exec_rate: 1 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three hinted-and-executed outcomes, one kept — share 1/3.
+      mkOutcome('a1', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a2', 'beta', true, { claimed: true, market_preferred: 'alpha', market_lane: 'beta' }),
+      mkOutcome('a3', 'beta', true, { claimed: true, market_preferred: 'alpha', market_lane: 'beta' }),
+      // beta: three hinted-and-executed outcomes, all kept — share 1.
+      mkOutcome('b1', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b2', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b3', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      // beta hinted-and-executed outcomes in another repo and another work
+      // class must not leak into this request's 'standard'/'phantom' cohort —
+      // each is a non-keep (executed on alpha against a beta hint) that
+      // would visibly lower beta's rate if it did.
+      mkOutcome('x1', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', repo: 'other-repo' }),
+      mkOutcome('x2', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', repo: 'other-repo' }),
+      mkOutcome('x3', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', repo: 'other-repo' }),
+      mkOutcome('j1', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', work_class: 'judgment' }),
+      mkOutcome('j2', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', work_class: 'judgment' }),
+      mkOutcome('j3', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'beta', disagreed: true,
+      support_status: 'supported', reason_codes: ['hint_execution_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', hint_exec_known: 3, hint_exec_rate: 1 });
+  });
+
+  it('still honors the shared no_candidates gate before ranking hint-execution rate', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a2', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a3', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });
