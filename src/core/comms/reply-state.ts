@@ -171,3 +171,25 @@ export function readReplyState(requestId: string, opts: { root: string; now: num
   };
   return { ...base, text: line(base) };
 }
+
+/** The human lines every CLI spelling prints for a reply state: the state's
+ * own `text`, the as-of stamp and — for RUNNING and VERIFIED — the evidence
+ * detail lines, each untrusted field scrubbed and control-stripped exactly
+ * as `line` scrubs the text. Shared so `phm channels reply-state`,
+ * `phm work state` and `ashlr fleet reply-state` can never disagree. */
+export function replyStateLines(state: ReplyState): string[] {
+  const clean = (value: string) => scrubSecrets(value.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' '));
+  const lines = [...state.text.split('\n'), `Evidence as of: ${state.asOf}`];
+  if (state.state === 'RUNNING' && state.evidence.running) {
+    lines.push('Running evidence:', `Source: ${clean(state.evidence.running.source)}`,
+      `Recorded at: ${clean(state.evidence.running.at)}`);
+  }
+  if (state.state === 'VERIFIED' && state.evidence.verified) {
+    const proof = state.evidence.verified;
+    const fields = [['PR', proof.pr], ['Head', proof.head], ['Tests', proof.tests], ['Artifact', proof.artifact]] as const;
+    const detail = fields.filter(([, value]) => value != null && value !== '')
+      .map(([label, value]) => `${label}: ${clean(String(value))}`);
+    if (detail.length) lines.push('Verification details:', ...detail);
+  }
+  return lines;
+}

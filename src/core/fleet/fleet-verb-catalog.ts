@@ -178,6 +178,11 @@ const READ_ONLY_HELPERS = new Set([
   // `ashlr fleet leader-network` dispatch through — a read-only ledger
   // view, never a write.
   'runCommsLeaderNetworkCli',
+  // runReplyStateCli is the shared reply-state parse-and-render `phm
+  // channels reply-state`/`phm work state` and `ashlr fleet reply-state`
+  // dispatch through — the read-only phantom.channels.reply-state.v1
+  // projection, never a write.
+  'runReplyStateCli',
   // Claim-key, open/launch/run/retry and archive report fields — identifiers and
   // parsed data, never calls, so they carry no write of their own.
   'claimKey', 'claimKeys', 'claimReceipt', 'claimId', 'claimAt', 'claimTime', 'nClaims',
