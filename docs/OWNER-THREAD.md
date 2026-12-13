@@ -202,6 +202,23 @@ archived-window page and `phm comms send-owner` stays the reply verb, and
 an unreadable thread answers `unavailable` with every count null, never an
 invented empty conversation.
 
+`ashlr fleet mason-thread` is the fleet-CLI spelling of the merged
+cross-channel read `phm mason thread` prints — the identical
+`readMasonThread` projection, flag grammar (`--since`/`--before`/
+`--channel`/`--direction`/`--contains`/`--job`/`--frame`/`--json`), human
+lines and frame block, so the surfaces can never disagree: Mason's
+requests deduplicated across every channel into one item per request,
+each inbound item tagged with its reply state and its order-trace job
+ids. Where `phm fleet owner-thread` reads only the live owner thread's
+message window with per-channel delivery receipts, this read merges what
+the owner sent on every channel with the shared MASON-INBOX entries, so
+an agent confined to `ashlr fleet` answers "what did Mason ask for across
+every channel and where does each stand" in one call; the owner runs
+dir, the fleet bus root and the owner config stay server-owned
+fixed-home roots, an unreadable source is named in `gaps` — never an
+invented empty or complete thread — and the read writes nothing and
+sends nothing.
+
 The thread read joins the per-channel delivery receipts written at send time:
 `receipts` maps each outbound message id to `{ channel: { state, reason? } }`
 with `delivered`, `pending` or `failed`. A channel with no record is unknown —
