@@ -4732,6 +4732,7 @@ import { shadowRouteBacklogItems } from './shadow-route-backlog.js';
 import { feedbackSubmissionsBacklogItems } from './feedback-submissions-backlog.js';
 import { outsidePrBacklogItems } from './outside-pr-backlog.js';
 import { outsidePrAgentBacklogItems } from './outside-pr-agent-backlog.js';
+import { outsidePrModelBacklogItems } from './outside-pr-model-backlog.js';
 import { outsidePrCiBacklogItems } from './outside-pr-ci-backlog.js';
 import { outsidePrReviewBacklogItems } from './outside-pr-review-backlog.js';
 import { outsidePrHeldBacklogItems } from './outside-pr-held-backlog.js';
@@ -8028,6 +8029,26 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // question — intake guidance and attribution conventions — lives in
   // this repository's machinery.
   await feed('outsidePrAgentBacklogItems', () => outsidePrAgentBacklogItems({ repo }));
+
+  // Outside-PR declared-model journal: the same
+  // metrics/outside-pr-outcomes.jsonl rows folded per journaled `model`
+  // — the parenthesized label the body's declared "Agent used:" line
+  // records, resolved only when exactly one product and one label
+  // parse, and null on every other row. The agent sibling folds the
+  // product axis and the community-seat report quotes the label as
+  // seat metadata, but until now no fold keyed outcomes on the model
+  // axis at all, so a declared model label whose outside merges keep
+  // being reverted across repos — too spread out for any per-repo or
+  // per-agent cell to reach its bar — never became work. A model cell
+  // emits only at the same recurring bar of reverted merges inside the
+  // window ('unknown' verdicts and undeclared rows never count), the
+  // per-agent and per-repo spreads are quoted so single-attribution or
+  // single-repo concentration reads differently from a label-wide
+  // pattern, degraded scan coverage is quoted, truncated tails are
+  // stated as lower bounds, and items emit only for the fleet's own
+  // repository since the declared-model question — intake guidance and
+  // attribution conventions — lives in this repository's machinery.
+  await feed('outsidePrModelBacklogItems', () => outsidePrModelBacklogItems({ repo }));
 
   // Outside-PR CI-verdict journal: the same
   // metrics/outside-pr-outcomes.jsonl rows folded per repository on
