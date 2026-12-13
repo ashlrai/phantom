@@ -159,12 +159,51 @@ describe('expireStaleRequests', () => {
     expect(all.at(-1)?.id).toBe('live-q');
     expect(expireStaleRequests(NOW, 48 * HOUR)).toEqual({ expiredSent: 0, expiredPending: 0 });
     expect(statusOf('live-q')).toBe('pending');
-    // A rewrite leaves only the bounded tail — the journal shrinks to the cap.
+    // A rewrite compacts resolved history to the read window — the journal
+    // stays bounded while live rows are kept wherever they sit.
     markSent('live-q');
     const after = readFileSync(join(dir, 'requests.jsonl'), 'utf8');
     expect(Buffer.byteLength(after)).toBeLessThanOrEqual(8 * 1024 * 1024);
     expect(after).toContain('"status":"sent"');
     expect(statusOf('live-q')).toBe('sent');
+  });
+
+  it('preserves a live request older than the read window when a mutation rewrites the store', () => {
+    const dir = join(tmpHome, '.ashlr', 'comms');
+    mkdirSync(dir, { recursive: true });
+    const ancientPending = { id: 'ancient-pending', kind: 'test', type: 'question', text: 'still waiting', options: ['y', 'n'], status: 'pending', createdAt: iso(NOW - 999 * HOUR) };
+    const junk = `{"id":"hist","kind":"test","type":"report","text":"${'h'.repeat(1024)}","options":[],"status":"answered","createdAt":"${iso(NOW - 999 * HOUR)}"}\n`.repeat(9000);
+    const fresh = { id: 'live-q', kind: 'test', type: 'question', text: 'live', options: ['y', 'n'], status: 'pending', createdAt: iso(NOW - HOUR) };
+    writeFileSync(join(dir, 'requests.jsonl'), `${JSON.stringify(ancientPending)}\n${junk}${JSON.stringify(fresh)}\n`, 'utf8');
+
+    // The ancient pending row sits before the 8 MiB tail window: reads
+    // cannot see it, but it is live queue state — a rewrite must keep it.
+    expect(listRequests().some((r) => r.id === 'ancient-pending')).toBe(false);
+
+    markSent('live-q');
+
+    const after = readFileSync(join(dir, 'requests.jsonl'), 'utf8');
+    const kept = after.split('\n').filter((l) => l.includes('"id":"ancient-pending"'));
+    expect(kept).toHaveLength(1);
+    expect((JSON.parse(kept[0]!) as CommsRequest).status).toBe('pending');
+    expect(after).toContain('"id":"live-q"');
+    // Resolved history still compacts to the read window; kept live rows may
+    // push the file a few hundred bytes past the cap, never the history.
+    expect(Buffer.byteLength(after)).toBeLessThanOrEqual(8 * 1024 * 1024 + 4096);
+  });
+
+  it('expires a pending request older than the window instead of losing it to a rewrite', () => {
+    const dir = join(tmpHome, '.ashlr', 'comms');
+    mkdirSync(dir, { recursive: true });
+    const ancientStale = { id: 'ancient-stale', kind: 'test', type: 'question', text: 'ancient ask', options: ['y'], status: 'pending', createdAt: iso(NOW - 999 * HOUR) };
+    const junk = `{"id":"hist","kind":"test","type":"report","text":"${'h'.repeat(1024)}","options":[],"status":"answered","createdAt":"${iso(NOW - 999 * HOUR)}"}\n`.repeat(9000);
+    const fresh = { id: 'live-q', kind: 'test', type: 'question', text: 'live', options: ['y', 'n'], status: 'pending', createdAt: iso(NOW - HOUR) };
+    writeFileSync(join(dir, 'requests.jsonl'), `${JSON.stringify(ancientStale)}\n${junk}${JSON.stringify(fresh)}\n`, 'utf8');
+
+    // Windowed reads cannot see the stale row; before the fix the next
+    // mutation rewrote the file from the window and destroyed it unexpired.
+    expect(expireStaleRequests(NOW, 48 * HOUR)).toEqual({ expiredSent: 0, expiredPending: 1 });
+    expect(statusOf('live-q')).toBe('pending');
   });
 });
 
