@@ -1,3 +1,5 @@
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleetLeader, readFleetLeader } from '../src/cli/fleet-leader.js';
@@ -46,6 +48,22 @@ describe('ashlr fleet leader', () => {
       join('/fleet/runs', 'leader', 'opus-run-11020801.out'),
     ]);
     expect(report.runs[0]).toMatchObject({ status: 'failed', reason: 'failure reason' });
+  });
+  it('reads a real journal through the bounded tail reader when no reader is injected', async () => {
+    // The default events reader is a bounded tail of the append-only planner
+    // journal; a small file reads whole, so the fold is unchanged.
+    const root = await mkdtemp(join(tmpdir(), 'leader-tail-'));
+    try {
+      await mkdir(join(root, 'queue'), { recursive: true });
+      await writeFile(join(root, 'queue', 'dispatch-events.log'), `${event('01', 0)}\n${event('02', 0)}\n`);
+      vi.stubEnv('ASHLR_RUNS_DIR', root);
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      expect(await cmdFleetLeader(['--json'], { now })).toBe(0);
+      const report = JSON.parse(String(log.mock.calls.at(-1)![0]));
+      expect(report.runs).toHaveLength(2);
+      expect(report.runs.every((run: { status: string }) => run.status === 'ok')).toBe(true);
+      expect(report.failedInRow).toBe(0);
+    } finally { await rm(root, { recursive: true, force: true }); }
   });
   it('prints plain and JSON output, handles invalid input and dispatch errors', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
