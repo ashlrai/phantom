@@ -495,6 +495,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'safari-import': () => import('./fleet-safari-import.js'),
   'score': () => import('./fleet-score.js'),
   'seat-handoffs': () => import('./fleet-seat-handoffs.js'),
+  'seat-message': () => import('./fleet-seat-message.js'),
   'self-loop': () => import('./fleet-self-loop.js'),
   'self-loop-await': () => import('./fleet-self-loop-await.js'),
   'self-loop-record': () => import('./fleet-self-loop-record.js'),
